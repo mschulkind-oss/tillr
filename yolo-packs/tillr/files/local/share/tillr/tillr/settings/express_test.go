@@ -97,7 +97,7 @@ func TestLaneProtectedPathsSettings(t *testing.T) {
 		{"wildcard glob", "[lanes]\nprotected_paths = [\"~/.local/bin/*\"]\n", "lanes.protected_paths"},
 		{"other user tilde", "[lanes]\nprotected_paths = [\"~other/bin\"]\n", "lanes.protected_paths"},
 		{"lanes not a table", "lanes = \"bad\"\n", "lanes: expected a table"},
-		{"unknown lanes key", "[lanes]\nextra = true\n", "express or protected_paths"},
+		{"unknown lanes key", "[lanes]\nextra = true\n", "a known lanes key (express, protected_paths, env, whole_suite_test_ceiling or whole_suite_modules)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := root(t)

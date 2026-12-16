@@ -64,7 +64,7 @@ func TestGoShimWholeSuite(t *testing.T) {
 			cmd = "cd " + r.lane1 + " && " + cmd
 			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
 			if code != 1 || strings.Contains(out, "real-go") || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
-				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "shards tools/mod -k 6") {
+				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "has no `tools/tillr-gate`") || strings.Contains(errOut, "shards tools/mod -k 6") {
 				t.Errorf("%s %q: exit %d out %q err %q", shell, cmd, code, out, errOut)
 			}
 			if strings.Contains(errOut, "TILLR_SHIM_BYPASS") {
@@ -302,7 +302,7 @@ func TestGoShimScratchCloneWholeSuite(t *testing.T) {
 				out, errOut, code := r.run(t, nil, shell, "-c", "cd "+clone+" && "+cmd)
 				if code != 1 || strings.Contains(out, "real-go") ||
 					!strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
-					!strings.Contains(errOut, "shards tools/mod -k 6") {
+					!strings.Contains(errOut, "has no `tools/tillr-gate`") {
 					t.Errorf("%s %s (%s): exit %d out %q err %q", shell, cmd, clone, code, out, errOut)
 				}
 			}
@@ -329,4 +329,75 @@ func TestGoShimScratchCloneWholeSuite(t *testing.T) {
 	if !exists(grant+".used") || exists(grant) {
 		t.Errorf("grant was not spent")
 	}
+}
+
+func TestGoShimWholeSuiteConfigured(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	writeTests(t, filepath.Join(mod, "small"), 25)
+	writeTests(t, filepath.Join(mod, "big"), 26)
+	other := filepath.Join(r.lane1, "tools", "other")
+	mustWrite(t, filepath.Join(other, "go.mod"), "module other\n\ngo 1.21\n", 0o644)
+	writeTests(t, filepath.Join(other, "big"), 40)
+
+	install := func(t *testing.T, ceiling int64, modules []string) {
+		t.Helper()
+		env, err := InstallLaneShims(LaneShimSpec{
+			DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+			OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-lane-01",
+			WorkDir: r.lane1, LogDir: filepath.Dir(r.log), GitLanding: true,
+			WholeSuiteTestCeiling: ceiling, WholeSuiteModules: modules,
+		}, r.env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.env = env
+	}
+	refused := func(t *testing.T, extra []string, cmd string) bool {
+		t.Helper()
+		out, errOut, code := r.run(t, extra, "/bin/sh", "-c", "cd "+r.lane1+" && "+cmd)
+		if code == 1 && strings.Contains(errOut, "tillr-shim (go/whole-suite)") && !strings.Contains(out, "real-go") {
+			return true
+		}
+		if code != 0 || !strings.Contains(out, "real-go") {
+			t.Fatalf("%q: exit %d out %q err %q", cmd, code, out, errOut)
+		}
+		return false
+	}
+
+	t.Run("default ceiling refuses 26 tests and admits 25", func(t *testing.T) {
+		install(t, 0, nil)
+		if !refused(t, nil, "cd tools/mod/big && go test") || refused(t, nil, "cd tools/mod/small && go test") {
+			t.Fatal("default ceiling did not refuse 26 tests and admit 25")
+		}
+	})
+
+	t.Run("configured ceiling lowers the threshold", func(t *testing.T) {
+		install(t, 10, nil)
+		if !refused(t, nil, "cd tools/mod/small && go test") {
+			t.Fatal("ceiling 10 admitted an unnarrowed 25-test package")
+		}
+	})
+
+	t.Run("listed module is exempt; unlisted module stays refused", func(t *testing.T) {
+		install(t, 0, []string{"tools/mod"})
+		if refused(t, nil, "cd tools/mod && go test ./...") || refused(t, nil, "cd tools/mod/big && go test") {
+			t.Fatal("listed module tools/mod was refused")
+		}
+		if !refused(t, nil, "cd tools/other && go test ./...") {
+			t.Fatal("unlisted module tools/other was admitted")
+		}
+	})
+
+	t.Run("worker environment cannot widen the configured values", func(t *testing.T) {
+		install(t, 0, nil)
+		if !refused(t, []string{"TILLR_GO_WHOLE_SUITE_CEILING=1000"}, "cd tools/mod/big && go test") {
+			t.Fatal("worker-set ceiling bypassed the guard")
+		}
+		if !refused(t, []string{"TILLR_GO_WHOLE_SUITE_MODULES=tools/other"}, "cd tools/other && go test ./...") {
+			t.Fatal("worker-set module list bypassed the guard")
+		}
+	})
 }

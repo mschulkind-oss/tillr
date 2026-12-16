@@ -535,6 +535,11 @@ type Lanes struct {
 	Express        int64
 	ProtectedPaths []string
 	Env            map[string]string
+	// WholeSuiteTestCeiling is the most tests one unnarrowed go test may run without a
+	// whole-suite grant (0 means unset: the shim's default applies).
+	WholeSuiteTestCeiling int64
+	// WholeSuiteModules are repository-relative Go modules exempt from the go/whole-suite guard.
+	WholeSuiteModules []string
 }
 
 // EffectivePaths returns configured comment paths, defaulting to ["docs/design"]
@@ -826,6 +831,18 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, err
 				}
 				s.Lanes.ProtectedPaths = paths
+			case "lanes.whole_suite_test_ceiling":
+				n, ok := value.(int64)
+				if !ok || n < 1 {
+					return Settings{}, refuse(full, "a positive integer")
+				}
+				s.Lanes.WholeSuiteTestCeiling = n
+			case "lanes.whole_suite_modules":
+				mods, err := parseWholeSuiteModules(path, value)
+				if err != nil {
+					return Settings{}, err
+				}
+				s.Lanes.WholeSuiteModules = mods
 			case "lanes.env":
 				env, err := parseLaneEnv(path, value)
 				if err != nil {
@@ -1313,7 +1330,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					expected = "a known prose key (rewrite)"
 				}
 				if table == "lanes" {
-					expected = "a known lanes key (express or protected_paths)"
+					expected = "a known lanes key (express, protected_paths, env, whole_suite_test_ceiling or whole_suite_modules)"
 				}
 				if table == "worktrees" {
 					expected = "a known worktrees key (disk_budget_bytes or max_count)"
@@ -1754,6 +1771,78 @@ func parseLaneProtectedPaths(path string, value any) ([]string, error) {
 		paths = append(paths, str)
 	}
 	return paths, nil
+}
+
+// LaneWholeSuite is the [lanes] go/whole-suite configuration a lane shim enforces. A zero
+// TestCeiling means the key is unset.
+type LaneWholeSuite struct {
+	TestCeiling int64
+	Modules     []string
+}
+
+// ReadLaneWholeSuite reads only <root>/.tillr.toml's [lanes] whole_suite_test_ceiling and
+// whole_suite_modules. A missing file or key yields the zero LaneWholeSuite; unreadable or
+// malformed files and invalid values refuse, as ReadLaneProtectedPaths does.
+func ReadLaneWholeSuite(root string) (LaneWholeSuite, error) {
+	path := filepath.Join(root, ".tillr.toml")
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return LaneWholeSuite{}, nil
+	}
+	if err != nil {
+		return LaneWholeSuite{}, fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	return ParseLaneWholeSuite(path, raw)
+}
+
+// ParseLaneWholeSuite is ReadLaneWholeSuite over bytes already read; path only names the
+// file in refusals.
+func ParseLaneWholeSuite(path string, raw []byte) (LaneWholeSuite, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return LaneWholeSuite{}, fmt.Errorf("%s: expected valid TOML: %w", path, err)
+	}
+	lanes, present := tables["lanes"]
+	if !present {
+		return LaneWholeSuite{}, nil
+	}
+	values, ok := lanes.(map[string]any)
+	if !ok {
+		return LaneWholeSuite{}, fmt.Errorf("%s: lanes: expected a table", path)
+	}
+	var cfg LaneWholeSuite
+	if value, present := values["whole_suite_test_ceiling"]; present {
+		n, ok := value.(int64)
+		if !ok || n < 1 {
+			return LaneWholeSuite{}, fmt.Errorf("%s: lanes.whole_suite_test_ceiling: expected a positive integer", path)
+		}
+		cfg.TestCeiling = n
+	}
+	if value, present := values["whole_suite_modules"]; present {
+		mods, err := parseWholeSuiteModules(path, value)
+		if err != nil {
+			return LaneWholeSuite{}, err
+		}
+		cfg.Modules = mods
+	}
+	return cfg, nil
+}
+
+func parseWholeSuiteModules(path string, value any) ([]string, error) {
+	const expected = "an array of repository-relative module directories without whitespace, wildcards or .."
+	items, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: lanes.whole_suite_modules: expected %s", path, expected)
+	}
+	mods := make([]string, 0, len(items))
+	for _, item := range items {
+		str, ok := item.(string)
+		if !ok || str == "" || strings.ContainsAny(str, " \t\r\n\x00*?[") || !filepath.IsLocal(str) || filepath.Clean(str) != str || str == "." {
+			return nil, fmt.Errorf("%s: lanes.whole_suite_modules: expected %s", path, expected)
+		}
+		mods = append(mods, str)
+	}
+	return mods, nil
 }
 
 func parseCI(path string, values map[string]any) (CI, error) {

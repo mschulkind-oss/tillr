@@ -136,6 +136,15 @@ shim__go_repo_module() {
     return 1
 }
 
+# shim__go_gate_present: does the repository this lane builds in declare tools/tillr-gate (the
+# runner that spends a suite grant)?
+shim__go_gate_present() {
+    for __gz in "${TILLR_TARGET_DIR:-}" "${TILLR_REPO_ROOT:-}"; do
+        [ -n "$__gz" ] && [ -f "$__gz/tools/tillr-gate/go.mod" ] && return 0
+    done
+    return 1
+}
+
 # shim__go_has_grant <rel module>: is a loop suite grant present for this run and module?
 shim__go_has_grant() {
     [ -n "${TILLR_LOOP_STORE:-}" ] && [ -n "${TILLR_RUN_ID:-}" ] || return 1
@@ -387,7 +396,11 @@ shim__go_judge() {
                 ;;
         esac
     done
-    if [ "$__gj_whole" != 1 ] && [ "$__gj_total" -le 25 ]; then
+    # [lanes] whole_suite_modules (pinned by tillr-run) exempts a small module by exact path.
+    for __gj_m in ${TILLR_GO_WHOLE_SUITE_MODULES:-}; do
+        [ "$__gj_m" = "$__ge_rel" ] && return 0
+    done
+    if [ "$__gj_whole" != 1 ] && [ "$__gj_total" -le "${TILLR_GO_WHOLE_SUITE_CEILING:-25}" ]; then
         return 0
     fi
     shim__go_grant "$__ge_rel" && return 0
@@ -419,8 +432,13 @@ $__gw_repro"
         __gw_remedy="$__gw_remedy
   No reproduce command is staged in \$TILLR_EVIDENCE_FILE."
     fi
-    __gw_remedy="$__gw_remedy
+    if shim__go_gate_present; then
+        __gw_remedy="$__gw_remedy
   For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
+    else
+        __gw_remedy="$__gw_remedy
+  This repository has no \`tools/tillr-gate\`, so no whole-suite grant can be staged; narrow the run with a \`-run\` pattern instead."
+    fi
     # No shim_guard: TILLR_SHIM_BYPASS_GO_WHOLE_SUITE is never honored (OQ-ER2).
     shim_refuse go whole-suite "$SHIM_WHY" "$__gw_remedy" "$SHIM_HIT" "$@"
 }

@@ -28,3 +28,9 @@ flaw prevents cutting pieces; no write piece starts until the design seat answer
 An item declared by a block in a document is not a filed request and keeps its existing
 path: write no `flaw-call.json` and emit no amendment or other request-only path edit for
 it, because the loop rejects those as "not a filed request".
+
+Never write a whole-suite wrapper into a lane item's criteria or verification commands
+(`just check`, `go test ./...`, or `go test` on any package with more than 25 top-level
+tests without a `-run` pattern): the `go/whole-suite` shim refuses it. Split the criteria
+so each named check runs one package with a `-run` pattern, and leave the whole suite to the
+landing gate.

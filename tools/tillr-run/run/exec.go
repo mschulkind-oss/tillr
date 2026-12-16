@@ -409,11 +409,16 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	repoRoot := resolveExecRepoRoot(root, workDir, callerEnv, nonLanding)
 	var protectedPaths []string
+	var wholeSuite settings.LaneWholeSuite
 	var laneEnvDecls map[string]string
 	if repoRoot != "" {
 		protectedPaths, err = settings.ReadLaneProtectedPaths(repoRoot)
 		if err != nil {
 			return record.Envelope{}, Externalf("reading lane protected paths: %v", err)
+		}
+		wholeSuite, err = settings.ReadLaneWholeSuite(repoRoot)
+		if err != nil {
+			return record.Envelope{}, Externalf("reading lane whole-suite settings: %v", err)
 		}
 		laneEnvDecls, err = settings.ReadLaneEnv(repoRoot)
 		if err != nil {
@@ -740,20 +745,22 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(withoutEnv(env, "GIT_OPTIONAL_LOCKS"), "GIT_OPTIONAL_LOCKS=0")
 	}
 	env, err = InstallLaneShims(LaneShimSpec{
-		DurableDir:     durableDir,
-		RepoRoot:       repoRoot,
-		LaneRoot:       root,
-		TargetDir:      workDir,
-		OutputDir:      lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
-		StoreDir:       shimStore,
-		ExecID:         execID,
-		WorkDir:        workDir,
-		LogDir:         filepath.Join(filepath.Dir(root), "loop", req.RunID),
-		GitLanding:     !nonLanding,
-		ProtectedPaths: protectedPaths,
-		Access:         access,
-		NodeID:         req.effectiveNode(),
-		Seat:           req.Seat,
+		DurableDir:            durableDir,
+		RepoRoot:              repoRoot,
+		LaneRoot:              root,
+		TargetDir:             workDir,
+		OutputDir:             lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
+		StoreDir:              shimStore,
+		ExecID:                execID,
+		WorkDir:               workDir,
+		LogDir:                filepath.Join(filepath.Dir(root), "loop", req.RunID),
+		GitLanding:            !nonLanding,
+		ProtectedPaths:        protectedPaths,
+		WholeSuiteTestCeiling: wholeSuite.TestCeiling,
+		WholeSuiteModules:     wholeSuite.Modules,
+		Access:                access,
+		NodeID:                req.effectiveNode(),
+		Seat:                  req.Seat,
 	}, env)
 	if err != nil {
 		logFile.Close()

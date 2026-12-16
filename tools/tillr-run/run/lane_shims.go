@@ -23,7 +23,18 @@ const (
 	laneShimsReadyName = ".ready"
 	laneBashEnvName    = "lane-bash-env.sh"
 	shimRefusalLogName = "shim-refusals.jsonl"
+	// defaultWholeSuiteTestCeiling is the most tests an unnarrowed go test may run in one
+	// package without a whole-suite grant when .tillr.toml sets no ceiling.
+	defaultWholeSuiteTestCeiling = 25
 )
+
+// alwaysPinnedLaneShimKeys are pinned even when empty, so a worker's environment cannot
+// supply a value the repository left unset (an empty module list must stay empty).
+var alwaysPinnedLaneShimKeys = map[string]bool{
+	"TILLR_SEAT":                   true,
+	"TILLR_GO_WHOLE_SUITE_CEILING": true,
+	"TILLR_GO_WHOLE_SUITE_MODULES": true,
+}
 
 // LaneShimSpec names what one run's shim layer pins. Every path is made canonical (symlinks
 // resolved) before it is written to config.env.
@@ -41,9 +52,13 @@ type LaneShimSpec struct {
 	LogDir         string   // where shim-refusals.jsonl goes when TraceDir is empty
 	GitLanding     bool     // the run delivers by landing on a git trunk: the git shim's refusals apply
 	ProtectedPaths []string // additional protected paths from .tillr.toml [lanes] protected_paths (D-SIP1)
-	Access         string   // "read_only" or "write"; read_only refuses git/worktree mutations
-	NodeID         string   // workflow node id for refusal diagnostics
-	Seat           string   // seat name for refusal diagnostics
+	// WholeSuiteTestCeiling and WholeSuiteModules come from .tillr.toml [lanes]
+	// whole_suite_test_ceiling and whole_suite_modules; a zero ceiling means the default.
+	WholeSuiteTestCeiling int64
+	WholeSuiteModules     []string
+	Access                string // "read_only" or "write"; read_only refuses git/worktree mutations
+	NodeID                string // workflow node id for refusal diagnostics
+	Seat                  string // seat name for refusal diagnostics
 }
 
 // InstallLaneShims stages the read-only shim tree (reusing a content-hashed Tier-2 cache
@@ -99,6 +114,10 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		seat = lookupEnvValue(env, "TILLR_SEAT")
 	}
 	resolvedProtected := ResolveProtectedPaths(spec.RepoRoot, spec.ProtectedPaths, env)
+	wholeSuiteCeiling := spec.WholeSuiteTestCeiling
+	if wholeSuiteCeiling < 1 {
+		wholeSuiteCeiling = defaultWholeSuiteTestCeiling
+	}
 	pins := []struct{ key, val string }{
 		{"TILLR_SHIM_DIR", shimDir},
 		{"TILLR_SHIM_BIN", binDir},
@@ -123,6 +142,8 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_SEAT", seat},
 		{"TILLR_TRIAGE_GUARD_BIN", triageBin},
 		{"TILLR_PROTECTED_PATHS", strings.Join(resolvedProtected, "\n")},
+		{"TILLR_GO_WHOLE_SUITE_CEILING", strconv.FormatInt(wholeSuiteCeiling, 10)},
+		{"TILLR_GO_WHOLE_SUITE_MODULES", strings.Join(spec.WholeSuiteModules, " ")},
 	}
 	if spec.GitLanding {
 		pins = append(pins, struct{ key, val string }{"TILLR_GIT_LANDING", "1"})
@@ -130,7 +151,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	var cfg bytes.Buffer
 	cfg.WriteString("# tillr-run wrote this read-only file: boundary paths the lane shims trust.\n")
 	for _, p := range pins {
-		if p.val == "" && p.key != "TILLR_SEAT" {
+		if p.val == "" && !alwaysPinnedLaneShimKeys[p.key] {
 			continue
 		}
 		cfg.WriteString("export " + p.key + "=" + shellQuote(p.val) + "\n")
