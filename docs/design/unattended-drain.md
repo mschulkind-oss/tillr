@@ -4,7 +4,7 @@ status: accepted
 stage: DECIDED
 tags: [tillr, drain, gate, landing, lanes, design]
 summary: "Eight structural gaps stop the drain from running a night alone. Each gets one rule, a mechanism that enforces it, and a permanent scenario that fails if the gap returns."
-next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms)."
+next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms and t8 cancelled as already built in 0994e270)."
 depends-on:
   - landing-principles.md
   - ../reference/gate.md
@@ -25,10 +25,10 @@ Rule 2 (`D-UD1`), Rule 3's `outside_inputs`/`tier: live` schema and fork-package
 `D-UD3`; see ledger), Rule 4's `--max-agents` (`--lanes` alias) running-agent limit with
 `ItemWorktrees: true` and disk-only worktree budgeting ([`OQ-UD2`](#OQ-UD2)), Rule 5 (`D-UD4`),
 Rule 6's incident-class scenario suite and scenario-admitted binary rolling (`D-UD5`, `D-UD6`),
-Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`, `D-UD9`, `D-UD11`), and Rule 8's seven alert rules and three
-producers (`D-UD10`). `stage: DECIDED` is retained while
-[`unattended-drain-plan.md`](./unattended-drain-plan.md) cancels `t4` and until the unattended night
-of [Section 8](#8-what-done-looks-like) is verified.
+Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`, `D-UD9`, `D-UD11`), and Rule 8's seven alert rows and three
+producers ([`D-UD10`](#D-UD10)). `stage: DECIDED` is retained while
+[`unattended-drain-plan.md`](./unattended-drain-plan.md) cancels `t4` and `t8` and until the
+unattended night of [Section 8](#8-what-done-looks-like) is verified.
 
 > **In short.** An unattended drain fails in eight ways, not in dozens. It lets a change to its own
 > code land before that code's tests run, and then depends on a repair path, an operator and a
@@ -373,8 +373,9 @@ built on `main`)*:
   [`tools/tillr-watch/rules/drain-obstacle-hold.toml`](../../tools/tillr-watch/rules/drain-obstacle-hold.toml).
 - **Loop exit:**
   [`tools/tillr-watch/rules/drain-loop-fault.toml`](../../tools/tillr-watch/rules/drain-loop-fault.toml)
-  and
-  [`tools/tillr-watch/rules/drain-loop-no-pass.toml`](../../tools/tillr-watch/rules/drain-loop-no-pass.toml).
+  (immediate `predicate_match`) and
+  [`tools/tillr-watch/rules/drain-loop-no-pass.toml`](../../tools/tillr-watch/rules/drain-loop-no-pass.toml)
+  (`duration_without_event`, `threshold_duration = "5m"`, `window = "24h"`).
 - **Backend closed:**
   [`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml).
 - **Repair refused (per check):** `attachRepairedChecks` in
@@ -510,5 +511,5 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: deterministic incident-class scenario suite (`3bff258f`) in `tools/tillr/scenario/incident_scenarios_test.go` |
 | D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: `ReservedDecisionProblems` and `TestOperatorMovedRulesDeclareReservedDecision` (`5b84629d`) in `tools/tillr-drain/holdrules/` |
 | D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: report-only refusal handling and `TestReportOnlyFindingCannotRefuseCandidate` (`d48f7785`) in `tools/tillr-drain/drain/` |
-| D-UD10 | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Rule 8 alert rules (`trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
+| <a id="D-UD10"></a>[D-UD10](#D-UD10) | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Section 6.8 rows (covered by `trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
 | D-UD11 | Map a rewritten trunk landing to its unique patch-identical commit on `main` at pass start; with no unique match, hold `blocker-landing-not-on-trunk` on the owner and let `tillr drain accept-rewrite` map it. Designer's decision; the owner may overturn it | 2026-11-21 | [Rewritten blocker landings](#rewritten-blocker-landings) | Yes: `drain.trunk-rewrite-absorbed` and the hold rule in `tools/tillr-drain` |
