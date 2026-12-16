@@ -61,40 +61,58 @@ func pruneTerminalDoneWorks(r *store.Reader, s *PendingHistoryState, cowShared b
 	if threshold <= 0 || len(s.ByRun) <= threshold {
 		return s
 	}
-	rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('landed', 'closed', 'resolved-elsewhere', 'completed')`)
-	if err != nil {
-		if strings.Contains(err.Error(), "no such table") {
-			return s
-		}
-		return s
-	}
-	defer rows.Close()
-	terminal := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return s
-		}
-		terminal[id] = true
-	}
-	if err := rows.Err(); err != nil || len(terminal) == 0 {
-		return s
-	}
-
 	seen := map[*PendingWork]struct{}{}
-	var evictable []*PendingWork
+	var candidates []*PendingWork
+	itemIDs := make([]string, 0)
+	seenItems := map[string]bool{}
 	for _, w := range s.ByRun {
 		if w == nil || !w.Done || w.Examining || w.ReopenedPausedJudge {
-			continue
-		}
-		if !terminal[w.Decision.ItemID] {
 			continue
 		}
 		if _, ok := seen[w]; ok {
 			continue
 		}
 		seen[w] = struct{}{}
-		evictable = append(evictable, w)
+		candidates = append(candidates, w)
+		if id := w.Decision.ItemID; id != "" && !seenItems[id] {
+			seenItems[id] = true
+			itemIDs = append(itemIDs, id)
+		}
+	}
+	if len(itemIDs) == 0 {
+		return s
+	}
+	terminal := map[string]bool{}
+	for start := 0; start < len(itemIDs); start += 500 {
+		end := min(start+500, len(itemIDs))
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", end-start), ",")
+		args := make([]any, 0, end-start)
+		for _, id := range itemIDs[start:end] {
+			args = append(args, id)
+		}
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND state IN ('landed', 'closed', 'resolved-elsewhere', 'completed')`, args...)
+		if err != nil {
+			return s
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return s
+			}
+			terminal[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return s
+		}
+		rows.Close()
+	}
+	var evictable []*PendingWork
+	for _, w := range candidates {
+		if terminal[w.Decision.ItemID] {
+			evictable = append(evictable, w)
+		}
 	}
 	keepRecent := int(pendingHistoryKeepRecentDone.Load())
 	if keepRecent < 0 {

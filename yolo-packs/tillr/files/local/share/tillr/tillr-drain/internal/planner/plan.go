@@ -6554,10 +6554,16 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 	var whereParts []string
 	var args []any
 	allFinished := def.AllFinished()
-	if len(allFinished) > 0 {
+	activeStates := drainmodel.ActiveItemStates(def.AllStates(), allFinished)
+	if len(activeStates) > 0 {
+		whereParts = append(whereParts, `state IN (`+strings.TrimSuffix(strings.Repeat("?,", len(activeStates)), ",")+`)`)
+		for _, state := range activeStates {
+			args = append(args, state)
+		}
+	} else if len(allFinished) > 0 {
 		whereParts = append(whereParts, `state NOT IN (`+strings.TrimSuffix(strings.Repeat("?,", len(allFinished)), ",")+`)`)
-		for _, s := range allFinished {
-			args = append(args, s)
+		for _, state := range allFinished {
+			args = append(args, state)
 		}
 	}
 	seenExtra := map[string]bool{}

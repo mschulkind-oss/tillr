@@ -23,6 +23,27 @@ type Env struct {
 // TrunkRef is the repository's default trunk branch.
 const TrunkRef = settings.DefaultTrunkBranch
 
+// ActiveItemStates returns declared states that are not finished, including the
+// legacy in-progress state when the definition has not declared it finished.
+func ActiveItemStates(states, finishedStates []string) []string {
+	finished := make(map[string]bool, len(finishedStates))
+	included := make(map[string]bool, len(states))
+	for _, state := range finishedStates {
+		finished[state] = true
+	}
+	active := make([]string, 0, len(states)+1)
+	for _, state := range states {
+		included[state] = true
+		if !finished[state] {
+			active = append(active, state)
+		}
+	}
+	if !finished[StateInProgress] && !included[StateInProgress] {
+		active = append(active, StateInProgress)
+	}
+	return active
+}
+
 // Record kinds and producer metadata spoken by drain.
 const (
 	PassKind       = "drain.pass"

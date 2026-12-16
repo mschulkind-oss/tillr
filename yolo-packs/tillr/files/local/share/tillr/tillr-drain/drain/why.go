@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
@@ -58,12 +59,18 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 
 func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem string, policy *Policy) ([]itemRow, map[string]int, int, error) {
 	allFinished := def.AllFinished()
+	activeStates := drainmodel.ActiveItemStates(def.AllStates(), allFinished)
 	var placeArgs []any
 	placeQuery := `SELECT item_id, rank, state FROM items`
-	if len(allFinished) > 0 {
+	if len(activeStates) > 0 {
+		placeQuery += ` WHERE state IN (` + strings.TrimSuffix(strings.Repeat("?,", len(activeStates)), ",") + `)`
+		for _, state := range activeStates {
+			placeArgs = append(placeArgs, state)
+		}
+	} else if len(allFinished) > 0 {
 		placeQuery += ` WHERE state NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(allFinished)), ",") + `)`
-		for _, s := range allFinished {
-			placeArgs = append(placeArgs, s)
+		for _, state := range allFinished {
+			placeArgs = append(placeArgs, state)
 		}
 	}
 	placeQuery += ` ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END, rank, item_id`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,7 +189,8 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 		}); err != nil {
 			return err
 		}
-		return nil
+		_, err := tx.Exec(`ANALYZE`)
+		return err
 	}); err != nil {
 		t.Fatalf("seed write: %v", err)
 	}
@@ -223,6 +225,72 @@ func measureWhy(t *testing.T, storePath string) (WhyAnswer, int64, int64, int64)
 	}
 	t.Logf("why %s: eventLogReads=%d openItems=%d", storePath, store.EventLogReads()-evCallsBefore, len(answer.Rows))
 	return answer, store.SQLQueriesIssued() - qBefore, store.SQLRowsRead() - rBefore, store.EventRowsRead() - evBefore
+}
+
+func TestHotItemQueriesUseStateIndex(t *testing.T) {
+	path := seedWhyHistoryStore(t, 100)
+	s, err := store.OpenRead(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		queries := []struct {
+			name, sql string
+			args      []any
+			index     string
+		}{
+			{
+				name: "why active states",
+				sql: `SELECT item_id, rank, state FROM items
+					WHERE state IN ('not-started', 'blocked', 'in-queue', 'in-progress')
+					ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END, rank, item_id`,
+				index: "items_state",
+			},
+			{
+				name: "open items with extra ID",
+				sql: `SELECT item_id, rank, state FROM items
+					WHERE (state IN ('not-started', 'blocked', 'in-queue', 'in-progress') OR item_id IN (?))
+					ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END, rank, item_id`,
+				args: []any{"open-held"}, index: "items_state",
+			},
+			{
+				name: "prune terminal done works",
+				sql:  `SELECT item_id FROM items WHERE item_id IN (?, ?, ?) AND state IN ('landed', 'closed', 'resolved-elsewhere', 'completed')`,
+				args: []any{"item-done-0000", "item-done-0001", "item-done-0002"},
+			},
+		}
+		for _, tc := range queries {
+			rows, err := r.Query(`EXPLAIN QUERY PLAN `+tc.sql, tc.args...)
+			if err != nil {
+				return fmt.Errorf("explain %s: %w", tc.name, err)
+			}
+			var details []string
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+					rows.Close()
+					return err
+				}
+				details = append(details, detail)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			plan := strings.Join(details, " | ")
+			if !strings.Contains(plan, "SEARCH items") || strings.Contains(plan, "SCAN items") || (tc.index != "" && !strings.Contains(plan, tc.index)) {
+				return fmt.Errorf("%s query plan = %q, want indexed lookup without SCAN items", tc.name, plan)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWhyDoesNotScaleWithFinishedHistory(t *testing.T) {
