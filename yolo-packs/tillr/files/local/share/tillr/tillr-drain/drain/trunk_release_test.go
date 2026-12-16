@@ -1335,3 +1335,54 @@ func TestTrunkBrokenHoldAutoClearsWhenLandedFixerCheckIsGreenAtTip(t *testing.T)
 		})
 	}
 }
+
+// A dependent already blocked on item:<blocker> is released by the next acquittal pass once the
+// blocker's item:<target> resolution fulfils: the target lands after the blocker resolved, so the
+// blocker's own transition could not release the waiter.
+func TestItemWaiterUnblocksWhenResolvedElsewhereChainLandsLater(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "held-item", "blocker-item", "target-item")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := item.SetState(ctx, tx, "held-item", StateBlocked, l.cfg.Now(), item.WaitingOn{
+			Waiter: "item:blocker-item",
+			Reason: "needs blocker",
+		}); err != nil {
+			return err
+		}
+		_, err := item.SetStateWithReceipt(ctx, tx, "blocker-item", StateResolvedElsewhere, l.cfg.Now(), item.MoveReceipt{
+			Reason: "landed upstream", By: "tillr-drain/origin-reconcile", ResolvesVia: "item:target-item",
+		})
+		return err
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='held-item'`).Scan(&state); err != nil {
+			return err
+		}
+		if state != StateBlocked {
+			t.Fatalf("held-item before target lands: state=%q, want %q", state, StateBlocked)
+		}
+		return nil
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='target-item'`, "landed")
+		return err
+	})
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatalf("releaseTrunkAcquittals: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='held-item'`).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err := item.ReadWaitingOn(r, "held-item")
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || waiting != nil {
+			t.Fatalf("held-item after target landed: state=%q waiting=%+v, want %q nil", state, waiting, StateInQueue)
+		}
+		return nil
+	})
+}
