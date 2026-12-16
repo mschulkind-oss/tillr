@@ -15,19 +15,31 @@
 # open across intermediate attempts until landing or terminal item state, while
 # a settled alert stays closed across the next four attempts and reopens only
 # if the item accumulates five more attempts without landing.
+#
+# An open episode also resolves when its subject item is held: a drain.operator-hold,
+# drain.obstacle-hold, or drain.item-fault, or a judge-unreadable refusal. A held
+# item stops attempting, so its reminder stops; a retry that reaches the next
+# fifth-attempt milestone reopens the episode on its fingerprint.
 [[rule]]
 id = "drain-item-fifth-attempt"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["run.allocate", "land.landing"]
+events = [
+  "run.allocate",
+  "land.landing",
+  "drain.operator-hold",
+  "drain.obstacle-hold",
+  "drain.item-fault",
+  "drain.refusal",
+]
 
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
 match = 'event.kind == "run.allocate" and event.post_landing_attempt >= 5 and event.post_landing_attempt % 5 == 0'
-clear_when = 'event.kind == "land.landing" and event.result == "landed"'
+clear_when = '(event.kind == "land.landing" and event.result == "landed") or event.kind == "drain.operator-hold" or event.kind == "drain.obstacle-hold" or event.kind == "drain.item-fault" or (event.kind == "drain.refusal" and event.step == "judge-unreadable")'
 fingerprint = ["post_landing_attempt"]
 
 [rule.guidance]

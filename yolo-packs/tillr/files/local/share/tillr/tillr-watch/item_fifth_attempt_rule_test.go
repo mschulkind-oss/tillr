@@ -662,3 +662,103 @@ func TestDrainItemFifthAttemptRulePostLandingAttempts(t *testing.T) {
 		t.Fatalf("summary %q does not name attempt 5 and %q", notices[0].Bundle.Guidance.Summary, eighthRun)
 	}
 }
+
+func TestDrainItemFifthAttemptRuleResolvesOnHoldAndReopensAtNextMilestone(t *testing.T) {
+	const (
+		ruleID     = "drain-item-fifth-attempt"
+		itemID     = "item-request-held-a5"
+		firstRun   = "run-item-request-held-a5-a5-n1"
+		retryRun   = "run-item-request-held-a5-a10-n1"
+		holdKind   = "drain.operator-hold"
+		holdClear  = "drain.operator-hold-cleared"
+		allocKind  = "run.allocate"
+		holdReason = "retry-circuit-breaker"
+	)
+
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule in config/tillr/watch", ruleID)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rules[idx]}, Clock: func() time.Time { return now }}
+	pending := func() []watch.Notice {
+		t.Helper()
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return notices
+	}
+	appendEvent := func(kind, objectType, objectID string, payload map[string]any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: objectType, ObjectID: &objectID, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allocate := func(runID string, attempt int) {
+		t.Helper()
+		appendEvent(allocKind, "lane", "lane-5", map[string]any{
+			"run_id": runID, "item_id": itemID, "backend": "pi-plan", "lane_id": "lane-5",
+			"started_at": now.UTC().Format(time.RFC3339), "attempt": attempt, "post_landing_attempt": attempt,
+			"seat": "plan", "workflow": "planned-build@v1", "node": "plan",
+		})
+	}
+
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 4; attempt++ {
+		allocate(fmt.Sprintf("run-item-request-held-a5-a%d-n1", attempt), attempt)
+		now = now.Add(time.Hour)
+	}
+	allocate(firstRun, 5)
+	open := pending()
+	if len(open) != 1 || open[0].Bundle.Subject != itemID {
+		t.Fatalf("want one fifth-attempt notice for %s, got %+v", itemID, open)
+	}
+
+	now = now.Add(time.Hour)
+	appendEvent(holdKind, "item", itemID, map[string]any{"item_id": itemID, "reason": holdReason, "mover": "operator"})
+	if held := pending(); len(held) != 0 {
+		t.Fatalf("held subject must resolve its fifth-attempt episode, got %+v", held)
+	}
+
+	now = now.Add(time.Hour)
+	appendEvent(holdClear, "item", itemID, map[string]any{"item_id": itemID})
+	for attempt := 6; attempt <= 9; attempt++ {
+		now = now.Add(time.Hour)
+		allocate(fmt.Sprintf("run-item-request-held-a5-a%d-n1", attempt), attempt)
+	}
+	if quiet := pending(); len(quiet) != 0 {
+		t.Fatalf("attempts 6..9 after a hold must stay quiet, got %+v", quiet)
+	}
+
+	now = now.Add(time.Hour)
+	allocate(retryRun, 10)
+	reopened := pending()
+	if len(reopened) != 1 || reopened[0].Bundle.Subject != itemID || !strings.Contains(reopened[0].Bundle.Guidance.Summary, "attempt 10") {
+		t.Fatalf("want reopened attempt-10 notice for %s, got %+v", itemID, reopened)
+	}
+}

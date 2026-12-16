@@ -15,10 +15,13 @@ import (
 )
 
 const testAutoItemEventKind = "watch-test.auto-item-fact"
+
+const testItemAttemptEventKind = "watch-test.item-attempt"
 const testAutoItemClearKind = "watch-test.auto-item-clear"
 
 func init() {
 	_ = event.Register(testAutoItemEventKind, "watch-test")
+	_ = event.Register(testItemAttemptEventKind, "watch-test")
 	_ = event.Register(testAutoItemClearKind, "watch-test")
 }
 
@@ -340,5 +343,58 @@ func TestConsumerRemedyCommandFallbackUsesRealWatchFace(t *testing.T) {
 	}
 	if strings.Contains(got, "watch show") {
 		t.Fatalf("consumerRemedyCommand must not mention nonexistent 'watch show': %q", got)
+	}
+}
+
+func TestRouteAutoItemsConsumerRepoDefersConsumerItemRule(t *testing.T) {
+	s := openAutoItemTestStore(t)
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+
+	rules := []watch.Rule{
+		{
+			ID:       "core-auto-rule",
+			Scope:    "core",
+			Enabled:  true,
+			Severity: "warning",
+			Reads:    watch.Reads{Events: []string{testAutoItemEventKind}},
+			When:     watch.When{Pattern: watch.PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+			Delivery: watch.Delivery{
+				Remediation: watch.RemediationAutoItem,
+				Receiver:    "triage",
+				Template:    &watch.AutoItemTemplate{Title: "Fix core defect", Words: "Core defect on {{subject}}"},
+			},
+		},
+		{
+			ID:       "drain-item-fifth-attempt",
+			Scope:    "core",
+			Enabled:  true,
+			Severity: "warning",
+			Reads:    watch.Reads{Events: []string{testItemAttemptEventKind}},
+			When:     watch.When{Pattern: watch.PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+			Delivery: watch.Delivery{Remediation: watch.RemediationAutoItem, Receiver: "triage"},
+		},
+	}
+	coreAlertID := emitAndEvalAutoItem(t, s, rules, testAutoItemEventKind, "subj-core", now)
+	itemAlertID := emitAndEvalAutoItem(t, s, rules, testItemAttemptEventKind, "subj-item", now)
+
+	res, err := RouteAutoItems(ctx, s, now, AutoItemOptions{ConsumerRepo: true, Rules: rules})
+	if err != nil {
+		t.Fatalf("RouteAutoItems consumer: %v", err)
+	}
+	if len(res.Escalated) != 1 || res.Escalated[0] != coreAlertID {
+		t.Fatalf("core tillr-source rule must still escalate under D-OD8, got %+v", res)
+	}
+	if len(res.Deferred) != 1 || res.Deferred[0] != itemAlertID {
+		t.Fatalf("drain-item-fifth-attempt must defer to consumer triage, got %+v", res)
+	}
+
+	var rung int
+	var escTo string
+	_ = s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT escalation_rung, COALESCE(escalated_to, '') FROM alert_episodes WHERE alert_id = ?`, itemAlertID).Scan(&rung, &escTo)
+	})
+	if rung == 2 || escTo == "operator-session" {
+		t.Fatalf("deferred consumer-item alert was promoted: rung=%d escalated_to=%q", rung, escTo)
 	}
 }

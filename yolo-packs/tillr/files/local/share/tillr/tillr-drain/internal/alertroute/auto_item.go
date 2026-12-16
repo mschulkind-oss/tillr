@@ -14,6 +14,14 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
+// consumerItemRuleIDs names shipped core rules whose subject is an item the
+// operated repository already owns. A consumer repository defers these to its own
+// triage seat rather than refusing them under D-OD8, which covers only rules that
+// point at tillr code.
+var consumerItemRuleIDs = map[string]bool{
+	"drain-item-fifth-attempt": true,
+}
+
 // AutoItemDedupKey returns the canonical dedup_key for an auto-item watch alert.
 func AutoItemDedupKey(ruleID, subjectKey string) string {
 	return "watch:" + ruleID + ":" + subjectKey
@@ -135,7 +143,7 @@ func RouteAutoItems(ctx context.Context, s *store.Store, now time.Time, opts Aut
 		r := rulesByID[ep.RuleID]
 
 		// 1. Consumer-repo guard (D-OD8): refuse to file unbuildable tillr code items.
-		if opts.ConsumerRepo && isConsumerCoreRule(r) {
+		if opts.ConsumerRepo && isConsumerCoreRule(r) && !consumerItemRuleIDs[ep.RuleID] {
 			remedyCmd := consumerRemedyCommand(ep, s.Path())
 			reason := fmt.Sprintf("consumer repository lacks tillr source for core rule %s (%s); refusing to file unbuildable tillr code item (D-OD8)", ep.RuleID, ep.SubjectKey)
 			if _, err := eval.PromoteAutoItemConsumerEscalation(ctx, ep.AlertID, reason, remedyCmd); err != nil {
