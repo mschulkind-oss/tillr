@@ -976,6 +976,74 @@ func TestDoctorMissingGateChecksFixHint(t *testing.T) {
 	}
 }
 
+func TestDoctorGitLeanCharterEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	for _, corruptWorkflow := range []bool{false, true} {
+		name := "valid workflows"
+		if corruptWorkflow {
+			name = "corrupt workflow fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := buildDoctorFixture(t)
+			charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+			charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+			copyDoctorDir(t, charterSrc, charterDst)
+
+			definitionPath := filepath.Join(charterDst, "definition.json")
+			definitionBytes, err := os.ReadFile(definitionPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			storePath := filepath.Join(root, ".tillr", "state.db")
+			s, err := store.Open(context.Background(), storePath, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := definition.Set(context.Background(), s, definitionBytes); err != nil {
+				_ = s.Close()
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if corruptWorkflow {
+				brokenWorkflow := filepath.Join(charterDst, "workflows", "work-then-judge@v1.json")
+				if err := os.WriteFile(brokenWorkflow, []byte(`{"id":`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings := "[charter]\ndefinition = \"config/tillr/charters/git-lean/definition.json\"\nworkflows = \"config/tillr/charters/git-lean/workflows\"\n"
+			if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(settings), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{"landing_strategy":"after-merge"}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+			if corruptWorkflow {
+				if code == 0 {
+					t.Fatalf("exit code = 0, want non-zero (stdout=%q stderr=%q)", stdout, stderr)
+				}
+				if !strings.Contains(stdout, "work-then-judge@v1.json") {
+					t.Fatalf("doctor output does not name broken workflow: %s", stdout)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+			}
+			for _, line := range doctorLines(t, stdout) {
+				if strings.HasPrefix(line, "WARN") {
+					t.Errorf("unexpected warning line: %s", line)
+				}
+			}
+		})
+	}
+}
+
 func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 	t.Parallel()
 
