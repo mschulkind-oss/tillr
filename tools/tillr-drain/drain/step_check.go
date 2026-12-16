@@ -100,7 +100,7 @@ func landArgs(c Candidate) []string {
 	if c.WorkerHeadSHA != "" {
 		args = append(args, "--message-from", c.WorkerHeadSHA)
 	}
-	if c.LandingKind == "early" {
+	if c.LandingKind == "early" || c.BlockConflict != nil {
 		args = append(args, "--kind", "early")
 	}
 	return args

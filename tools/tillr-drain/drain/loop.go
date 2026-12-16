@@ -5909,7 +5909,7 @@ func (l *Loop) durableLandedRun(ctx context.Context, candidate Candidate) (strin
 // candidate's item, run, base and head, and whether one exists. Early landings, refusals and
 // squash conflicts are intermediate answers and never name a completed candidate.
 func (l *Loop) finalLandedReceipt(ctx context.Context, candidate Candidate) (string, bool, error) {
-	if l.cfg.Store == "" || candidate.ItemID == "" || candidate.RunID == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" || candidate.LandingKind == "early" {
+	if l.cfg.Store == "" || candidate.ItemID == "" || candidate.RunID == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" || candidate.LandingKind == "early" || candidate.BlockConflict != nil {
 		return "", false, nil
 	}
 	s, err := store.OpenRead(ctx, l.cfg.Store)
