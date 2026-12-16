@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	runner "github.com/mschulkind-oss/tillr-run/run"
 )
 
 // seedPiAgentDir makes the agent directory a trimmed worker's pi-subagents and
@@ -228,5 +230,147 @@ func TestPiResumeWithoutSessionFileLeavesRefusalToPi(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(f.agentDir, "sessions")); len(entries) != 0 {
 		t.Fatalf("a session directory was created for a missing session: %v", entries)
+	}
+}
+
+// Regression test for item-request-30c6ab2292: when D-LS6 lane safety shims are active on
+// PATH, the mv shim strictly refuses moving files under $TILLR_LANE_ROOT/.agent/sessions
+// ("belongs to another lane"). run-pi relocates the Pi session and rewrites its header cwd
+// in its node setup step without invoking mv or weakening D-LS6.
+func TestPiResumeRelocatesSessionWithLaneShimsActive(t *testing.T) {
+	adapter, err := filepath.Abs("backends/pi/run-pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := scratch(t, "pi-relocate-shims")
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Join(dir, "repo")
+	durableDir := filepath.Join(dir, "durable")
+	laneRoot := filepath.Join(dir, "lanes")
+	itemDir := filepath.Join(laneRoot, "item-request-30c6ab2292")
+	worktree := filepath.Join(itemDir, "worktree")
+	oldSlot := filepath.Join(laneRoot, "lane-01", "worktree")
+	agentDir := filepath.Join(laneRoot, ".agent")
+	binDir := filepath.Join(dir, "bin")
+	for _, d := range []string{repoRoot, durableDir, worktree, oldSlot, binDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedPiAgentDir(t, agentDir)
+	writeExecutable(t, filepath.Join(binDir, "pi"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGV\"\ncat > \"$STUB_INPUT\"\n")
+
+	session := "12345678-1234-1234-1234-123456789abc"
+	for name, body := range map[string]string{
+		"brief.md":          filledBrief(t, worktree),
+		"brace-literals":    "0\n",
+		"base_sha":          strings.Repeat("0", 40) + "\n",
+		"ending-capability": "footer\n",
+		"session-id":        session + "\n",
+		"resume-prompt":     "Continue from the prior pool-lane session.\n",
+	} {
+		if err := os.WriteFile(filepath.Join(itemDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	name := "2026-12-01T09-00-00-000Z_" + session + ".jsonl"
+	oldFile := filepath.Join(agentDir, "sessions", piSessionDirName(oldSlot), name)
+	newFile := filepath.Join(agentDir, "sessions", piSessionDirName(worktree), name)
+	writeSessionTranscript(t, oldFile, oldSlot, session)
+
+	// Build a hermetic base environment (dropping any ambient TILLR_* / PATH) and install
+	// the real D-LS6 lane shims at the front of PATH.
+	var baseEnv []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "TILLR_") || strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "BASH_ENV=") {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	baseEnv = append(baseEnv,
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"TILLR_RUN_ID=run-relocate-shim",
+		"TILLR_LANE_ID=item-request-30c6ab2292",
+		"TILLR_ITEM_ID=item-request-30c6ab2292",
+		"TILLR_SCRATCH_DIR="+durableDir,
+	)
+	shimmedEnv, err := runner.InstallLaneShims(runner.LaneShimSpec{
+		DurableDir: durableDir,
+		RepoRoot:   repoRoot,
+		LaneRoot:   laneRoot,
+		TargetDir:  worktree,
+		ExecID:     "exec-relocate-shim",
+		Access:     "write",
+	}, baseEnv)
+	if err != nil {
+		t.Fatalf("InstallLaneShims: %v", err)
+	}
+
+	// Prove D-LS6 remains strict: invoking mv on the session file under $TILLR_LANE_ROOT/.agent
+	// is still refused with "belongs to another lane".
+	mvCheck := exec.Command("/bin/sh", "-c", `mv -- "$1" "$2"`, "sh", oldFile, newFile)
+	mvCheck.Dir = worktree
+	mvCheck.Env = shimmedEnv
+	mvOut, mvErr := mvCheck.CombinedOutput()
+	if mvErr == nil {
+		t.Fatalf("expected D-LS6 mv shim to refuse moving %s, but mv succeeded", oldFile)
+	}
+	if !strings.Contains(string(mvOut), "belongs to another lane") {
+		t.Fatalf("expected D-LS6 mv shim refusal mentioning 'belongs to another lane', got: %s", mvOut)
+	}
+	if _, err := os.Stat(oldFile); err != nil {
+		t.Fatalf("old session file missing after refused mv: %v", err)
+	}
+
+	// Now run-pi must relocate the session cleanly despite the active D-LS6 shims on PATH.
+	argvFile := filepath.Join(dir, "argv")
+	inputFile := filepath.Join(dir, "input")
+	cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
+	cmd.Dir = worktree
+	cmd.Env = append(append([]string(nil), shimmedEnv...),
+		"PI_CODING_AGENT_DIR="+agentDir,
+		"TILLR_DEPLOYED_PI_AGENT_DIR="+agentDir,
+		"TILLR_PI_FEATURES=parked-tool-calls",
+		"STUB_ARGV="+argvFile,
+		"STUB_INPUT="+inputFile,
+		"YOLO_DURABLE_DIR="+durableDir,
+		"TILLR_SESSION_MODE=resume",
+		"TILLR_RESUME_PROMPT_FILE="+filepath.Join(itemDir, "resume-prompt"),
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("adapter with D-LS6 shims active: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("transcript still in prior pool-lane session dir: %v", err)
+	}
+	raw, err := os.ReadFile(newFile)
+	if err != nil {
+		t.Fatalf("transcript not relocated to item-lane session dir: %v", err)
+	}
+	lines := strings.SplitN(string(raw), "\n", 2)
+	var header map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
+		t.Fatal(err)
+	}
+	if header["cwd"] != worktree {
+		t.Fatalf("header cwd = %v, want %s", header["cwd"], worktree)
+	}
+	if len(lines) < 2 || !strings.Contains(lines[1], `"id":"m1"`) {
+		t.Fatalf("transcript body not preserved: %q", raw)
+	}
+	args, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "--session\n"+session+"\n") {
+		t.Fatalf("argv does not continue the session: %s", args)
+	}
+	if bytes.Contains(args, []byte("--fork")) || bytes.Contains(args, []byte("--session-id")) {
+		t.Fatalf("argv should continue with --session only, got: %s", args)
 	}
 }
