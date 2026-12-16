@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -360,5 +361,204 @@ func TestNonBlockingEndingCallKeepsExistingBehavior(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.durable, LandingOfferFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("non-blocking server must not write landing-offer.json, stat err = %v", err)
+	}
+}
+
+func TestRunLandingBlockingMCPRoundTripObstacleNoChangeAndMismatchedCallID(t *testing.T) {
+	f := newLandingFixture(t)
+	t.Chdir(f.repo)
+
+	reqR, reqW := io.Pipe()
+	respR, respW := io.Pipe()
+	var stderr bytes.Buffer
+
+	replies := make(chan map[string]any, 8)
+	scanErrCh := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(respR)
+		for scanner.Scan() {
+			var reply map[string]any
+			if err := json.Unmarshal(scanner.Bytes(), &reply); err != nil {
+				scanErrCh <- err
+				return
+			}
+			replies <- reply
+		}
+		scanErrCh <- scanner.Err()
+	}()
+
+	exitCh := make(chan int, 1)
+	go func() {
+		code := RunLanding(
+			[]string{"mcp", "--durable", f.durable, "--blocking", "--base", f.base, "--allow-no-change"},
+			reqR,
+			respW,
+			&stderr,
+		)
+		_ = respW.Close()
+		exitCh <- code
+	}()
+
+	send := func(msg map[string]any) {
+		t.Helper()
+		line, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reqW.Write(append(line, '\n')); err != nil {
+			t.Fatalf("write JSON-RPC request: %v", err)
+		}
+	}
+	readReply := func() map[string]any {
+		t.Helper()
+		select {
+		case reply := <-replies:
+			return reply
+		case <-time.After(blockingWaitLimit):
+			t.Fatal("timed out waiting for JSON-RPC reply")
+			return nil
+		}
+	}
+
+	// 1. Initialize + notifications/initialized + tools/list round-trip.
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2024-11-05"},
+	})
+	initReply := readReply()
+	if initResult, _ := initReply["result"].(map[string]any); initResult == nil {
+		t.Fatalf("initialize reply missing result: %v", initReply)
+	}
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/initialized",
+	})
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/list",
+	})
+	listReply := readReply()
+	listResult, _ := listReply["result"].(map[string]any)
+	rawTools, _ := listResult["tools"].([]any)
+	var toolNames []string
+	for _, item := range rawTools {
+		if m, ok := item.(map[string]any); ok {
+			toolNames = append(toolNames, strField(m, "name"))
+		}
+	}
+	if !slices.Contains(toolNames, "obstacle") || !slices.Contains(toolNames, "no_change") {
+		t.Fatalf("tools/list = %v, want both obstacle and no_change", toolNames)
+	}
+
+	// 2. Blocking obstacle call: mismatched call_id in landing-answer.json is ignored while waiting,
+	//    then matching landing-settled.json completes cleanly.
+	const obsCallID = "toolu_obs_roundtrip"
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": obstacleTool,
+			"arguments": map[string]any{
+				"kind":     "access",
+				"missing":  "deploy key",
+				"evidence": "ssh permission denied",
+			},
+			"_meta": map[string]any{"claudecode/toolUseId": obsCallID},
+		},
+	})
+	obsOffer := waitForOffer(t, f.durable, obsCallID)
+	if strField(obsOffer, "tool") != "obstacle" {
+		t.Fatalf("obstacle offer tool = %q, want obstacle", strField(obsOffer, "tool"))
+	}
+
+	writeBlockingTestRecord(t, f.durable, LandingAnswerFile, map[string]any{
+		"call_id": "toolu_mismatched",
+		"kind":    "gate",
+		"text":    "must be ignored",
+	})
+	if !IsBlockingCallPending(f.durable) {
+		t.Fatal("obstacle offer must remain pending after mismatched landing-answer.json")
+	}
+	select {
+	case unexpected := <-replies:
+		t.Fatalf("mismatched call_id unblocked obstacle call prematurely: %v", unexpected)
+	default:
+	}
+
+	writeBlockingTestRecord(t, f.durable, LandingSettledFile, map[string]any{
+		"call_id": obsCallID,
+		"outcome": "obstacle",
+	})
+	isError, text := toolResult(t, readReply())
+	if isError || text != "Landing settled." {
+		t.Fatalf("obstacle result = (isError %v, %q), want (false, Landing settled.)", isError, text)
+	}
+
+	// 3. Blocking no_change call: pre-existing mismatched landing-answer.json is ignored,
+	//    then matching landing-answer.json completes cleanly.
+	if err := os.Remove(filepath.Join(f.durable, LandingSettledFile)); err != nil {
+		t.Fatal(err)
+	}
+	const ncCallID = "toolu_nc_roundtrip"
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": noChangeTool,
+			"arguments": map[string]any{
+				"cause":         "already fixed on main",
+				"evidence":      "go test passed",
+				"why_no_change": "reproduction shows fix is present",
+			},
+			"_meta": map[string]any{"claudecode/toolUseId": ncCallID},
+		},
+	})
+	ncOffer := waitForOffer(t, f.durable, ncCallID)
+	if strField(ncOffer, "tool") != "no_change" {
+		t.Fatalf("no_change offer tool = %q, want no_change", strField(ncOffer, "tool"))
+	}
+	if !IsBlockingCallPending(f.durable) {
+		t.Fatal("no_change offer must remain pending while mismatched landing-answer.json is on disk")
+	}
+	select {
+	case unexpected := <-replies:
+		t.Fatalf("mismatched call_id unblocked no_change call prematurely: %v", unexpected)
+	default:
+	}
+
+	writeBlockingTestRecord(t, f.durable, LandingAnswerFile, map[string]any{
+		"call_id": ncCallID,
+		"kind":    "surfaced",
+		"text":    "No-change recorded.",
+	})
+	isError, text = toolResult(t, readReply())
+	if isError || text != "No-change recorded." {
+		t.Fatalf("no_change result = (isError %v, %q), want (false, No-change recorded.)", isError, text)
+	}
+
+	// 4. Closing stdin shuts down the server cleanly with exit code 0.
+	if err := reqW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exitCh:
+		if code != 0 {
+			t.Fatalf("RunLanding exit code = %d, want 0 (stderr %q)", code, stderr.String())
+		}
+	case <-time.After(blockingWaitLimit):
+		t.Fatal("timed out waiting for RunLanding to exit after stdin EOF")
+	}
+	select {
+	case err := <-scanErrCh:
+		if err != nil {
+			t.Fatalf("response scanner error: %v", err)
+		}
+	case <-time.After(blockingWaitLimit):
+		t.Fatal("timed out waiting for response scanner to finish")
 	}
 }
