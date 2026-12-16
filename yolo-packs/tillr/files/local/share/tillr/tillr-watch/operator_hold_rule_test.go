@@ -72,11 +72,15 @@ func TestDrainOperatorHoldRule(t *testing.T) {
 		t.Fatalf("a clear without a hold opened notices: %+v", notices)
 	}
 
-	// Holds that other shipped rules cover never open it: the drain records no
+	// Holds that other shipped rules cover, and non-hold auto-returns (classify-no-decision,
+	// report-missing) or drain-routed holds/objections, never open it: the drain records no
 	// drain.operator-hold for them, and the rule reads no other kind.
 	appendEvent(wire.ObstacleHeldKind, "item-o", wire.ObstacleHold{ItemID: "item-o", RunID: "run-o", Kind: "owner", Reason: "owner", Mover: "owner", Action: "retry"})
+	appendEvent(wire.ObstacleHeldKind, "item-od", wire.ObstacleHold{ItemID: "item-od", RunID: "run-od", Kind: "trunk", Reason: "trunk", Mover: "drain", Action: "wait"})
 	appendEvent(wire.ItemFaultHeldKind, "item-f", map[string]string{"item_id": "item-f", "reason": "decision-collision"})
 	appendEvent(wire.RefusalKind, "item-j", map[string]string{"item_id": "item-j", "step": "judge-unreadable"})
+	appendEvent(wire.RefusalKind, "item-cnd", map[string]string{"item_id": "item-cnd", "step": "classify-no-decision"})
+	appendEvent(wire.RefusalKind, "item-rm", map[string]string{"item_id": "item-rm", "step": "report-missing"})
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("holds covered by other shipped rules opened %s: %+v", ruleID, notices)
 	}

@@ -12,7 +12,7 @@ events = ["drain.refusal", "drain.revert"]
 for_each = "repaired_checks"
 group_by = "check_id"
 pattern = "count_in_window"
-match = 'event.kind == "drain.refusal" or (event.kind == "drain.revert" and event.result == "not-possible")'
+match = '(event.kind == "drain.refusal" and event.step not in ["classify-no-decision", "report-missing"]) or (event.kind == "drain.revert" and event.result == "not-possible")'
 threshold = 2
 window = "24h"
 

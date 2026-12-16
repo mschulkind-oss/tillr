@@ -174,7 +174,8 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 		t.Fatalf("repeated refusals on a single item opened notice: %+v", notices)
 	}
 
-	// 2. Excluded refusals (2026-11-24 trunk-already-red + conflict, and 2026-11-25 two merge conflicts on different files) do not fire.
+	// 2. Excluded refusals (2026-11-24 trunk-already-red + conflict, 2026-11-25 two merge conflicts on different files,
+	// classify-no-decision across distinct items, and single-item report-missing auto-returns) do not fire.
 	now = now.Add(2 * time.Minute)
 	appendLandingTo(s, "item-reset-0", wire.ResultLanded, now)
 	now = now.Add(2 * time.Minute)
@@ -183,6 +184,14 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	appendRefusalTo(s, "run-conflict-1", "item-inc-b", wire.RefusalConflict, "CONFLICT (content): Merge conflict in docs/a.md", []string{}, now)
 	now = now.Add(2 * time.Minute)
 	appendRefusalTo(s, "run-conflict-2", "item-inc-c", wire.RefusalConflict, "CONFLICT (content): Merge conflict in docs/b.md", []string{}, now)
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-cnd-1", "item-cnd-a", "classify-no-decision", "cross-package ambiguity", []string{}, now)
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-cnd-2", "item-cnd-b", "classify-no-decision", "cross-package ambiguity", []string{}, now)
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-rm-1", "item-rm-a", "report-missing", "missing-output: run run-rm-1 exited 0 and wrote no report", []string{"report-missing"}, now)
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-rm-2", "item-rm-a", "report-missing", "missing-output: run run-rm-2 exited 0 and wrote no report", []string{"report-missing"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("excluded refusals (trunk-already-red / conflicts) opened notice: %+v", notices)
 	}

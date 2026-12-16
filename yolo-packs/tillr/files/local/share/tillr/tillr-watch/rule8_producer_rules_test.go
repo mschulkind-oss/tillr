@@ -101,6 +101,28 @@ func TestRepairRefusedRule(t *testing.T) {
 		"step":    "no-op",
 		"item_id": "item-ord",
 	})
+	// Non-hold auto-return refusals (classify-no-decision, report-missing) on a fixer
+	// carry repaired_checks too, but must not count as repair refusals.
+	appendRuleTestEvent(t, s, "drain.refusal", "run", "run-fixer-cnd-1", t0.Add(15*time.Second), map[string]any{
+		"step":            "classify-no-decision",
+		"item_id":         "fixer-main-222222222222",
+		"repaired_checks": []map[string]string{{"check_id": "chk-c"}},
+	})
+	appendRuleTestEvent(t, s, "drain.refusal", "run", "run-fixer-cnd-2", t0.Add(30*time.Second), map[string]any{
+		"step":            "classify-no-decision",
+		"item_id":         "fixer-main-222222222222",
+		"repaired_checks": []map[string]string{{"check_id": "chk-c"}},
+	})
+	appendRuleTestEvent(t, s, "drain.refusal", "run", "run-fixer-rm-1", t0.Add(40*time.Second), map[string]any{
+		"step":            "report-missing",
+		"item_id":         "fixer-main-333333333333",
+		"repaired_checks": []map[string]string{{"check_id": "chk-d"}},
+	})
+	appendRuleTestEvent(t, s, "drain.refusal", "run", "run-fixer-rm-2", t0.Add(50*time.Second), map[string]any{
+		"step":            "report-missing",
+		"item_id":         "fixer-main-333333333333",
+		"repaired_checks": []map[string]string{{"check_id": "chk-d"}},
+	})
 	appendRuleTestEvent(t, s, "drain.refusal", "run", "run-fixer-1", t0.Add(time.Minute), map[string]any{
 		"step":            "gate",
 		"item_id":         "fixer-main-111111111111",
