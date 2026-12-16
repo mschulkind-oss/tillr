@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/checkdecl"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -97,7 +98,7 @@ sys.exit(6)`}
 
 func TestFastDeclarationRefusesTimeout(t *testing.T) {
 	budget, timeout := 100, 200
-	err := (checkFile{ID: "fast", Label: "fast", Command: []string{"true"}, Scope: "tree", Tier: "fast", BudgetMS: &budget, TimeoutMS: &timeout}).validate()
+	err := (checkdecl.File{ID: "fast", Label: "fast", Command: []string{"true"}, Scope: "tree", Tier: "fast", BudgetMS: &budget, TimeoutMS: &timeout}).Validate()
 	if err == nil || !strings.Contains(err.Error(), "timeout_ms") {
 		t.Fatalf("timeout admitted: %v", err)
 	}

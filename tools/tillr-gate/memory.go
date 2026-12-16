@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/checkdecl"
 	"github.com/mschulkind-oss/tillr-gate/internal/storage"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
@@ -66,35 +67,6 @@ func readTreeInputsScoped(root, tree string, pathspecs []string) ([]treeInput, e
 		inputs = append(inputs, treeInput{Path: path, Object: fields[2], Mode: fields[0]})
 	}
 	return inputs, nil
-}
-
-func parseReadRule(raw string) (pattern string, exclude, isDir bool) {
-	if strings.HasPrefix(raw, "!") {
-		exclude = true
-		raw = raw[1:]
-	}
-	slashed := filepath.ToSlash(raw)
-	isDir = strings.HasSuffix(slashed, "/")
-	pattern = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(raw)), "./")
-	return pattern, exclude, isDir
-}
-
-func validateReadRule(raw string) error {
-	if strings.HasPrefix(raw, "!") && strings.TrimSpace(raw[1:]) == "" {
-		return fmt.Errorf("exclusion has an empty pattern")
-	}
-	pattern, _, _ := parseReadRule(raw)
-	if strings.ContainsAny(pattern, "*?[") {
-		for _, seg := range strings.Split(pattern, "/") {
-			if seg == "**" {
-				continue
-			}
-			if _, err := path.Match(seg, ""); err != nil {
-				return fmt.Errorf("pattern %q: %w", raw, err)
-			}
-		}
-	}
-	return nil
 }
 
 func matchGlobSegments(pSegs, nSegs []string) bool {
@@ -152,7 +124,7 @@ func coversPath(reads []string, target string) bool {
 	}
 	included := false
 	for _, raw := range reads {
-		pattern, exclude, isDir := parseReadRule(raw)
+		pattern, exclude, isDir := checkdecl.ParseReadRule(raw)
 		if !exclude && matchReadRule(pattern, isDir, target) {
 			included = true
 			break
@@ -162,7 +134,7 @@ func coversPath(reads []string, target string) bool {
 		return false
 	}
 	for _, raw := range reads {
-		pattern, exclude, isDir := parseReadRule(raw)
+		pattern, exclude, isDir := checkdecl.ParseReadRule(raw)
 		if exclude && matchReadRule(pattern, isDir, target) {
 			return false
 		}
@@ -495,7 +467,7 @@ func concreteReadPathspecs(checks []PlanCheck, disabled map[string]bool) []strin
 			return nil
 		}
 		for _, raw := range check.Reads {
-			pattern, exclude, _ := parseReadRule(raw)
+			pattern, exclude, _ := checkdecl.ParseReadRule(raw)
 			if exclude {
 				continue
 			}

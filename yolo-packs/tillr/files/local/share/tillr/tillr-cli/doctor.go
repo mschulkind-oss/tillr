@@ -17,6 +17,7 @@ import (
 	// Match tillr-watch's producer registry so watch.LoadRules recognizes
 	// shipped drain/item/run/land/gate event kinds.
 	_ "github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-gate/checkdecl"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/reviewrules"
@@ -1012,37 +1013,11 @@ func checkDoctorGateChecks(checksDir string) doctorCheckResult {
 				fix:    file,
 			}
 		}
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		var decl struct {
-			ID      string   `json:"id"`
-			Label   string   `json:"label"`
-			Command []string `json:"command"`
-			Scope   string   `json:"scope"`
-			Tier    string   `json:"tier"`
-		}
-		if err := dec.Decode(&decl); err != nil {
+		decl, err := checkdecl.Parse(raw)
+		if err != nil {
 			return doctorCheckResult{
 				name:   "gate-checks",
-				detail: fmt.Sprintf("%s: invalid JSON: %v", file, err),
-				fix:    file,
-			}
-		}
-		var extra any
-		if err := dec.Decode(&extra); err != io.EOF {
-			return doctorCheckResult{
-				name:   "gate-checks",
-				detail: fmt.Sprintf("%s: must be a single JSON object", file),
-				fix:    file,
-			}
-		}
-		if strings.TrimSpace(decl.ID) == "" ||
-			strings.TrimSpace(decl.Label) == "" ||
-			len(decl.Command) == 0 ||
-			strings.TrimSpace(decl.Scope) == "" ||
-			strings.TrimSpace(decl.Tier) == "" {
-			return doctorCheckResult{
-				name:   "gate-checks",
-				detail: fmt.Sprintf("%s: requires non-empty id, label, command, scope, and tier", file),
+				detail: fmt.Sprintf("%s: %v", file, err),
 				fix:    file,
 			}
 		}

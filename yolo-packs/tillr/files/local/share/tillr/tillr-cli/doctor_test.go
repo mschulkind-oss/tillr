@@ -145,7 +145,7 @@ receiver = "foreground"
 	if err := os.MkdirAll(checksDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	checkJSON := `{"id":"go-test","label":"go test","command":["go","test","./..."],"scope":"tree","tier":"fast"}`
+	checkJSON := `{"id":"go-test","label":"go test","command":["go","test","./..."],"scope":"tree","tier":"fast","budget_ms":1000}`
 	if err := os.WriteFile(filepath.Join(checksDir, "go-test.json"), []byte(checkJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -779,6 +779,18 @@ func TestDoctorFailingChecks(t *testing.T) {
 			},
 			wantName: "gate-checks",
 			wantFix:  "go-test.json",
+		},
+		{
+			name: "heavy gate check without timeout_ms",
+			mutate: func(t *testing.T, root string) []string {
+				check := `{"id":"go-test","label":"go test","command":["go","test","./..."],"scope":"tree","tier":"heavy"}`
+				if err := os.WriteFile(filepath.Join(root, "tools", "gate", "checks", "go-test.json"), []byte(check), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			},
+			wantName: "gate-checks",
+			wantFix:  "timeout_ms is required for tier heavy",
 		},
 	}
 

@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/mschulkind-oss/tillr v0.0.0
 	github.com/mschulkind-oss/tillr-drain v0.0.0
+	github.com/mschulkind-oss/tillr-gate v0.0.0
 	github.com/mschulkind-oss/tillr-run v0.0.0
 	modernc.org/sqlite v1.61.0
 )
@@ -13,7 +14,6 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mschulkind-oss/tillr-gate v0.0.0 // indirect
 	github.com/mschulkind-oss/tillr-item v0.0.0 // indirect
 	github.com/mschulkind-oss/tillr-land v0.0.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
