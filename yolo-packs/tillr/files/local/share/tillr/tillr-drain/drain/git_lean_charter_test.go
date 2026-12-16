@@ -482,3 +482,100 @@ func TestGitLeanCharterEndToEndWorkThenJudge(t *testing.T) {
 		})
 	})
 }
+
+// TestGitLeanCharterRejectsBrokenCopies copies the shipped git-lean definition and workflow into
+// a temporary tree, breaks one thing at a time, and requires each load or check to fail with a
+// message that names the problem. A broken copy must neither panic nor load partially.
+func TestGitLeanCharterRejectsBrokenCopies(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	charterDir := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+	defBytes, err := os.ReadFile(filepath.Join(charterDir, "definition.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wfBytes, err := os.ReadFile(filepath.Join(charterDir, "workflows", "single-worker@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defCases := []struct {
+		name    string
+		content []byte
+		wantErr string
+	}{
+		{
+			name:    "truncated",
+			content: defBytes[:len(defBytes)/2],
+			wantErr: "definition",
+		},
+		{
+			name:    "unknown key",
+			content: bytes.Replace(defBytes, []byte(`"retention": "keep"`), []byte(`"retention": "keep", "bogus_hook": true`), 1),
+			wantErr: `unknown key "bogus_hook"`,
+		},
+		{
+			name:    "bad completes",
+			content: bytes.Replace(defBytes, []byte(`"completes": "landing"`), []byte(`"completes": "teleport"`), 1),
+			wantErr: `completes: must be landing or hook, got "teleport"`,
+		},
+	}
+	for _, tc := range defCases {
+		t.Run("definition/"+tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "definition.json")
+			if err := os.WriteFile(path, tc.content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			def, err := definition.Load(path)
+			if err == nil {
+				t.Fatalf("definition.Load(%s) succeeded with %q, want error", path, def.Name)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("definition.Load error = %q, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("definition/missing file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "absent.json")
+		if _, err := definition.Load(path); err == nil {
+			t.Fatalf("definition.Load(%s) succeeded for a missing file, want error", path)
+		}
+	})
+
+	wfCases := []struct {
+		name    string
+		content []byte
+	}{
+		{
+			name:    "truncated",
+			content: wfBytes[:len(wfBytes)/2],
+		},
+		{
+			name:    "edge to unknown stage",
+			content: bytes.Replace(wfBytes, []byte(`"edges": []`), []byte(`"edges": [{"from": "work", "to": "ghost"}]`), 1),
+		},
+	}
+	for _, tc := range wfCases {
+		t.Run("workflow/"+tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			wfPath := filepath.Join(tmp, "workflows", "single-worker@v1.json")
+			if err := os.MkdirAll(filepath.Dir(wfPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(wfPath, tc.content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if CheckWorkflows(tmp, wfPath, &out) {
+				t.Fatalf("CheckWorkflows(%s) passed a broken copy:\n%s", wfPath, out.String())
+			}
+			if out.Len() == 0 {
+				t.Fatalf("CheckWorkflows(%s) failed without an actionable message", wfPath)
+			}
+		})
+	}
+}
