@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TraceCostPage } from "../src/components/TraceCostPage";
 import { TraceExecutionDag } from "../src/components/TraceExecutionDag";
+import { TraceTimeBreakdown } from "../src/components/TraceTimeBreakdown";
 import { TraceSplitBanner } from "../src/components/TraceSplitBanner";
 import type {
   TraceItemDetailData,
@@ -313,7 +314,8 @@ test("TraceCostPage renders spend strip, split banner, waterfall, context manife
   expect(screen.getByRole("link", { name: /item-part-a/ })).toBeTruthy();
 
   // Waterfall, context manifest, and transcript
-  await screen.findByText("tools/tillr-view/serve.go");
+  // The inline node inspector and the waterfall both name the serve.go read.
+  await screen.findAllByText("tools/tillr-view/serve.go");
   expect(screen.getByText("3x")).toBeTruthy();
   expect(screen.getByText("200%")).toBeTruthy();
   expect(screen.getByText("Inspecting serve.go now.")).toBeTruthy();
@@ -321,6 +323,63 @@ test("TraceCostPage renders spend strip, split banner, waterfall, context manife
   // Clicking a waterfall bar focuses its tool call in transcript
   fireEvent.click(screen.getByRole("button", { name: /read: tools\/tillr-view\/serve\.go/ }));
   expect(screen.getByText(/serve\.go body/)).toBeTruthy();
+});
+
+test("TraceCostPage collapses the item picker once an item is selected and toggles it back", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/v1/trace/items") return new Response(JSON.stringify(envelope(sampleItems)));
+    if (url.pathname === "/api/v1/trace/items/item-expensive") return new Response(JSON.stringify(envelope(sampleDetail)));
+    if (url.pathname === "/api/v1/trace/runs/run-judge-1") return new Response(JSON.stringify(envelope(sampleRun)));
+    throw new Error(`Unexpected fetch: ${url.pathname}`);
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <TraceCostPage itemId="item-expensive" live={false} paused={false} />
+    </QueryClientProvider>,
+  );
+
+  await screen.findByRole("heading", { name: "Expensive neon build", level: 1 });
+  const toggle = screen.getByRole("button", { name: "Items" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("complementary", { name: /Items sorted/ })).toBeNull();
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("complementary", { name: /Items sorted/ })).toBeTruthy();
+});
+
+test("TraceTimeBreakdown shows the run header, three-way summary, and top six tools with show-all", () => {
+  const tools = Array.from({ length: 8 }, (_, i) => ({
+    id: `tool-${i}`,
+    turn_index: 1,
+    kind: "tool_call" as const,
+    name: `tool-${i}`,
+    label: `tool-${i}`,
+    started_at_ms: 0,
+    finished_at_ms: (i + 1) * 1000,
+    duration_ms: (i + 1) * 1000,
+    offset_ms: 0,
+  }));
+  render(
+    <TraceTimeBreakdown
+      run={sampleRun}
+      timeBreakdown={sampleRun.time_breakdown}
+      spans={tools}
+    />,
+  );
+
+  expect(screen.getByText("Tool exec")).toBeTruthy();
+  expect(screen.getByText("Model think")).toBeTruthy();
+  expect(screen.getByText("Overhead")).toBeTruthy();
+  const rows = () => document.querySelectorAll(".trace-top-tools__row");
+  expect(rows().length).toBe(6);
+  expect(rows()[0].textContent).toContain("tool-7");
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+  expect(rows().length).toBe(8);
 });
 
 const emptySplitInfo: TraceSplitInfo = {
@@ -432,4 +491,22 @@ test("TraceExecutionDag provides toolbar controls, expensive-only toggle, fullsc
   fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
   fireEvent.click(screen.getByRole("button", { name: /Jump to full drill-down/ }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("TraceExecutionDag shows the node inspector inline and jumps to turns and tools", () => {
+  const onJumpToDrilldown = vi.fn();
+  render(
+    <TraceExecutionDag
+      dag={sampleDetail.dag}
+      selectedRunId="run-judge-1"
+      onSelectRun={vi.fn()}
+      runDetail={sampleRun}
+      onJumpToDrilldown={onJumpToDrilldown}
+    />,
+  );
+
+  expect(screen.getByText("Node inspector")).toBeTruthy();
+  expect(screen.getByText("Model think")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Inspect turns & tools ↓" }));
+  expect(onJumpToDrilldown).toHaveBeenCalledTimes(1);
 });

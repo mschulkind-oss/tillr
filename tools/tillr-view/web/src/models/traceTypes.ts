@@ -78,6 +78,7 @@ export interface TraceDagNode {
   id: string;
   run_id: string;
   attempt: number;
+  reused_from_attempt?: number;
   stage: string;
   kind: string;
   seat: string;

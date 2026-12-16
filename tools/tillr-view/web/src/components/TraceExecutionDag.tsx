@@ -40,7 +40,7 @@ type DagFlowData = {
   dagNode: TraceDagNode;
   selected: boolean;
   dimmed: boolean;
-  onSelect: (runId: string) => void;
+  onSelect: (node: TraceDagNode) => void;
 };
 
 const NODE_WIDTH = 248;
@@ -61,11 +61,11 @@ function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
       data-status={dagNode.status}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
-      onClick={() => clickable && onSelect(dagNode.run_id)}
+      onClick={() => clickable && onSelect(dagNode)}
       onKeyDown={(e) => {
         if (clickable && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
-          onSelect(dagNode.run_id);
+          onSelect(dagNode);
         }
       }}
     >
@@ -87,6 +87,11 @@ function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
         <span className="trace-badge" data-tone="neutral">
           {dagNode.status}
         </span>
+        {dagNode.reused_from_attempt ? (
+          <span className="trace-badge" data-tone="neutral">
+            cached from a{dagNode.reused_from_attempt}
+          </span>
+        ) : null}
       </div>
       <div className="trace-dag-node__stats trace-mono">
         <span>{formatTraceDuration(dagNode.wall_ms)}</span>
@@ -105,9 +110,9 @@ const NODE_TYPES = { traceStage: TraceStageNode };
 
 function layoutDag(
   dag: TraceDag,
-  selectedRunId: string | null,
+  selectedNodeId: string | null,
   expensiveOnly: boolean,
-  onSelectRun: (runId: string) => void,
+  onSelectNode: (node: TraceDagNode) => void,
 ): { nodes: Node<DagFlowData>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
@@ -125,7 +130,7 @@ function layoutDag(
 
   const nodes: Node<DagFlowData>[] = dag.nodes.map((n) => {
     const pos = g.node(n.id) ?? { x: 0, y: 0 };
-    const selected = Boolean(n.run_id && n.run_id === selectedRunId);
+    const selected = Boolean(n.run_id && n.id === selectedNodeId);
     const dimmed = expensiveOnly && !n.expensive;
     return {
       id: n.id,
@@ -135,7 +140,7 @@ function layoutDag(
         dagNode: n,
         selected,
         dimmed,
-        onSelect: onSelectRun,
+        onSelect: onSelectNode,
       },
       draggable: false,
     };
@@ -176,14 +181,16 @@ interface DagInspectorDrawerProps {
   selectedNode: TraceDagNode | null;
   runDetail?: TraceRunDetailData | null;
   runLoading?: boolean;
+  jumpLabel: string;
   onJumpToDrilldown: () => void;
-  onCollapse: () => void;
+  onCollapse?: () => void;
 }
 
 function DagInspectorDrawer({
   selectedNode,
   runDetail,
   runLoading,
+  jumpLabel,
   onJumpToDrilldown,
   onCollapse,
 }: DagInspectorDrawerProps) {
@@ -200,14 +207,16 @@ function DagInspectorDrawer({
     <aside className="trace-dag-inspector" aria-label="Node inspector">
       <div className="trace-dag-inspector__head">
         <h3>Node inspector</h3>
-        <button
-          type="button"
-          className="trace-dag-btn"
-          onClick={onCollapse}
-          aria-label="Collapse node inspector"
-        >
-          Hide
-        </button>
+        {onCollapse ? (
+          <button
+            type="button"
+            className="trace-dag-btn"
+            onClick={onCollapse}
+            aria-label="Collapse node inspector"
+          >
+            Hide
+          </button>
+        ) : null}
       </div>
 
       {!selectedNode ? (
@@ -230,6 +239,11 @@ function DagInspectorDrawer({
               <span className="trace-badge" data-tone="neutral">
                 {selectedNode.status}
               </span>
+              {selectedNode.reused_from_attempt ? (
+                <span className="trace-badge" data-tone="neutral">
+                  cached from a{selectedNode.reused_from_attempt}
+                </span>
+              ) : null}
             </div>
             <div className="trace-dag-inspector__model-row">
               <span
@@ -375,7 +389,7 @@ function DagInspectorDrawer({
               className="trace-dag-btn trace-dag-btn--primary"
               onClick={onJumpToDrilldown}
             >
-              Jump to full drill-down ↓
+              {jumpLabel}
             </button>
           </div>
         </div>
@@ -387,7 +401,7 @@ function DagInspectorDrawer({
 interface DagFlowSurfaceProps {
   nodes: Node<DagFlowData>[];
   edges: Edge[];
-  selectedRunId: string | null;
+  selectedNodeId: string | null;
   expensiveOnly: boolean;
   expensiveCount: number;
   totalNodes: number;
@@ -405,7 +419,7 @@ interface DagFlowSurfaceProps {
 function DagFlowSurface({
   nodes,
   edges,
-  selectedRunId,
+  selectedNodeId,
   expensiveOnly,
   expensiveCount,
   totalNodes,
@@ -425,9 +439,9 @@ function DagFlowSurface({
   const dagKey = useMemo(() => nodes.map((n) => n.id).join("|"), [nodes]);
 
   const selectedFlowNode = useMemo(() => {
-    if (!selectedRunId) return null;
-    return nodes.find((n) => n.data.dagNode.run_id === selectedRunId) ?? null;
-  }, [nodes, selectedRunId]);
+    if (!selectedNodeId) return null;
+    return nodes.find((n) => n.id === selectedNodeId) ?? null;
+  }, [nodes, selectedNodeId]);
 
   const focusNode = useCallback(
     (target: Node<DagFlowData> | null, duration: number) => {
@@ -589,23 +603,35 @@ export function TraceExecutionDag({
   const [expensiveOnly, setExpensiveOnly] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  // Reused runs share one run_id across several nodes, so the clicked node id is kept too.
+  const [clickedNodeId, setClickedNodeId] = useState<string | null>(null);
   const expandButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  const selectedNode = useMemo(() => {
+    if (!selectedRunId) return null;
+    const byRun = dag.nodes.filter((n) => n.run_id === selectedRunId);
+    return byRun.find((n) => n.id === clickedNodeId) ?? byRun[0] ?? null;
+  }, [dag.nodes, selectedRunId, clickedNodeId]);
+  const selectedNodeId = selectedNode?.id ?? null;
+
+  const handleSelectNode = useCallback(
+    (node: TraceDagNode) => {
+      setClickedNodeId(node.id);
+      onSelectRun(node.run_id);
+    },
+    [onSelectRun],
+  );
+
   const { nodes, edges } = useMemo(
-    () => layoutDag(dag, selectedRunId, expensiveOnly, onSelectRun),
-    [dag, selectedRunId, expensiveOnly, onSelectRun],
+    () => layoutDag(dag, selectedNodeId, expensiveOnly, handleSelectNode),
+    [dag, selectedNodeId, expensiveOnly, handleSelectNode],
   );
 
   const expensiveCount = useMemo(
     () => dag.nodes.filter((n) => n.expensive).length,
     [dag.nodes],
   );
-
-  const selectedNode = useMemo(() => {
-    if (!selectedRunId) return null;
-    return dag.nodes.find((n) => n.run_id === selectedRunId) ?? null;
-  }, [dag.nodes, selectedRunId]);
 
   const handleCloseModal = useCallback(() => {
     setModalOpen(false);
@@ -657,7 +683,7 @@ export function TraceExecutionDag({
         <DagFlowSurface
           nodes={nodes}
           edges={edges}
-          selectedRunId={selectedRunId}
+          selectedNodeId={selectedNodeId}
           expensiveOnly={expensiveOnly}
           expensiveCount={expensiveCount}
           totalNodes={dag.nodes.length}
@@ -665,6 +691,17 @@ export function TraceExecutionDag({
           onToggleExpensiveOnly={() => setExpensiveOnly((v) => !v)}
           onOpenModal={() => setModalOpen(true)}
           expandButtonRef={expandButtonRef}
+          inspectorSlot={
+            modalOpen ? null : (
+              <DagInspectorDrawer
+                selectedNode={selectedNode}
+                runDetail={runDetail}
+                runLoading={runLoading}
+                jumpLabel="Inspect turns & tools ↓"
+                onJumpToDrilldown={() => onJumpToDrilldown?.()}
+              />
+            )
+          }
         />
       </ReactFlowProvider>
 
@@ -686,7 +723,7 @@ export function TraceExecutionDag({
                   <DagFlowSurface
                     nodes={nodes}
                     edges={edges}
-                    selectedRunId={selectedRunId}
+                    selectedNodeId={selectedNodeId}
                     expensiveOnly={expensiveOnly}
                     expensiveCount={expensiveCount}
                     totalNodes={dag.nodes.length}
@@ -702,6 +739,7 @@ export function TraceExecutionDag({
                           selectedNode={selectedNode}
                           runDetail={runDetail}
                           runLoading={runLoading}
+                          jumpLabel="Jump to full drill-down ↓"
                           onJumpToDrilldown={handleJumpFromModal}
                           onCollapse={() => setInspectorOpen(false)}
                         />

@@ -2,11 +2,9 @@ import {
   formatEstUSD,
   formatTraceDuration,
   type TraceSpan,
-  type TraceTimeBreakdown,
 } from "../models/traceTypes";
 
 export interface TraceWaterfallProps {
-  timeBreakdown: TraceTimeBreakdown;
   spans: TraceSpan[];
   selectedSpanId: string | null;
   selectedTurnIndex: number | null;
@@ -14,45 +12,20 @@ export interface TraceWaterfallProps {
 }
 
 export function TraceWaterfall({
-  timeBreakdown,
   spans,
   selectedSpanId,
   selectedTurnIndex,
   onSelectSpan,
 }: TraceWaterfallProps) {
   const maxAxisMS = Math.max(
-    timeBreakdown.total_wall_ms,
     ...spans.map((s) => s.offset_ms + s.duration_ms),
     1,
   );
 
-  const wallDenom = Math.max(timeBreakdown.total_wall_ms, 1);
-  const thinkPct = Math.min(100, (timeBreakdown.model_think_ms / wallDenom) * 100);
-  const toolPct = Math.min(100 - thinkPct, (timeBreakdown.tool_wait_ms / wallDenom) * 100);
-  const overheadPct = Math.max(0, 100 - thinkPct - toolPct);
-
   return (
-    <section className="trace-panel" aria-label="Time and tool waterfall">
+    <section className="trace-panel" aria-label="Turn and tool waterfall">
       <div className="trace-panel__head">
-        <h2>Time &amp; Tool Waterfall</h2>
-        <div className="trace-time-summary trace-mono">
-          <span>Wall {formatTraceDuration(timeBreakdown.total_wall_ms)}</span>
-          <span className="trace-time-chip" data-kind="model">
-            Model {formatTraceDuration(timeBreakdown.model_think_ms)} ({thinkPct.toFixed(0)}%)
-          </span>
-          <span className="trace-time-chip" data-kind="tool">
-            Tool {formatTraceDuration(timeBreakdown.tool_wait_ms)} ({toolPct.toFixed(0)}%)
-          </span>
-          <span className="trace-time-chip" data-kind="overhead">
-            Overhead {formatTraceDuration(timeBreakdown.overhead_ms)} ({overheadPct.toFixed(0)}%)
-          </span>
-        </div>
-      </div>
-
-      <div className="trace-time-bar" role="img" aria-label="Wall time split between model thinking, tool wait, and overhead">
-        <span className="trace-time-bar__seg" data-kind="model" style={{ width: `${thinkPct}%` }} />
-        <span className="trace-time-bar__seg" data-kind="tool" style={{ width: `${toolPct}%` }} />
-        <span className="trace-time-bar__seg" data-kind="overhead" style={{ width: `${overheadPct}%` }} />
+        <h2>Turn &amp; Tool Waterfall</h2>
       </div>
 
       {spans.length === 0 ? (

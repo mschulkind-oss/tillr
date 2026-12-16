@@ -8,6 +8,15 @@
   color: var(--ink-1);
 }
 
+.trace-page[data-picker="hidden"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.trace-picker-toggle[data-active="true"] {
+  color: var(--ink-1);
+  border-color: var(--accent);
+}
+
 .trace-mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -203,6 +212,12 @@
 }
 
 /* Main Workspace */
+.trace-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
 .trace-workspace {
   padding: var(--s4);
   display: flex;
@@ -657,6 +672,14 @@
   min-height: 0;
 }
 
+/* Inline inspector under the DAG canvas (outside the Expand modal). */
+.trace-panel .trace-dag-inspector {
+  width: auto;
+  max-height: 320px;
+  border-left: 0;
+  border-top: 1px solid var(--line);
+}
+
 .trace-dag-inspector__head {
   display: flex;
   align-items: center;
@@ -925,6 +948,99 @@
   background: var(--surface-2);
   font-size: 12px;
   color: var(--ink-2);
+}
+
+/* Time & Tool Breakdown */
+.trace-time-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.trace-time-breakdown__run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.trace-time-breakdown__run h2 {
+  font: var(--t-title);
+  margin: 0 var(--s2) 0 0;
+}
+
+.trace-time-breakdown__run-id {
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.trace-time-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+.trace-time-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.trace-time-summary-cell[data-kind="model"] { color: var(--state-moving); }
+.trace-time-summary-cell[data-kind="tool"] { color: var(--state-work); }
+.trace-time-summary-cell[data-kind="overhead"] { color: var(--ink-2); }
+
+.trace-time-summary-cell__label {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.trace-time-summary-cell__value {
+  font-size: 13px;
+  color: var(--ink-1);
+}
+
+.trace-top-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.trace-top-tools h3 {
+  font: var(--t-label);
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.trace-top-tools__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trace-top-tools__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 88px;
+  gap: var(--s2);
+  font-size: 12px;
+}
+
+.trace-top-tools__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-top-tools__dur {
+  text-align: right;
 }
 
 /* Waterfall */

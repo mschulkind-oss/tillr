@@ -37,7 +37,7 @@ export function TraceItemPicker({
   onQueryChange,
 }: TraceItemPickerProps) {
   return (
-    <aside className="trace-picker" aria-label="Items sorted by spend and duration">
+    <aside id="trace-item-picker" className="trace-picker" aria-label="Items sorted by spend and duration">
       <div className="trace-picker__head">
         <div className="trace-picker__title-row">
           <h2>Items</h2>

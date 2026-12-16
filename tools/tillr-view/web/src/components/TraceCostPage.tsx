@@ -16,6 +16,7 @@ import { TraceExecutionDag } from "./TraceExecutionDag";
 import { TraceItemPicker } from "./TraceItemPicker";
 import { TraceSpendStrip } from "./TraceSpendStrip";
 import { TraceSplitBanner } from "./TraceSplitBanner";
+import { TraceTimeBreakdown } from "./TraceTimeBreakdown";
 import { TraceTranscriptPanel } from "./TraceTranscriptPanel";
 import { TraceWaterfall } from "./TraceWaterfall";
 
@@ -32,6 +33,7 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const [selectedToolCallId, setSelectedToolCallId] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(!itemId);
   const drilldownRef = useRef<HTMLDivElement | null>(null);
 
   const itemsQuery = useTraceItemsQuery(sort, query, live, paused, true);
@@ -39,6 +41,11 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const totalCount = itemsQuery.data?.data.total_count ?? 0;
 
   const activeItemId = itemId || items[0]?.item_id || null;
+
+  // The picker is shown on bare /trace and collapsed once an item is selected.
+  useEffect(() => {
+    setPickerOpen(!itemId);
+  }, [itemId]);
 
   const itemQuery = useTraceItemQuery(activeItemId, live, paused);
   const detail = itemQuery.data?.data;
@@ -64,6 +71,7 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const runDetail = runQuery.data?.data;
 
   const handleSelectItem = (nextId: string) => {
+    setPickerOpen(false);
     navigate(`/trace/${encodeURIComponent(nextId)}`);
   };
 
@@ -95,21 +103,35 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   };
 
   return (
-    <main className="trace-page">
-      <TraceItemPicker
-        items={items}
-        totalCount={totalCount}
-        selectedItemId={activeItemId}
-        sort={sort}
-        query={query}
-        loading={itemsQuery.isPending}
-        error={itemsQuery.error}
-        onSelect={handleSelectItem}
-        onSortChange={setSort}
-        onQueryChange={setQuery}
-      />
+    <main className="trace-page" data-picker={pickerOpen ? "shown" : "hidden"}>
+      {pickerOpen ? (
+        <TraceItemPicker
+          items={items}
+          totalCount={totalCount}
+          selectedItemId={activeItemId}
+          sort={sort}
+          query={query}
+          loading={itemsQuery.isPending}
+          error={itemsQuery.error}
+          onSelect={handleSelectItem}
+          onSortChange={setSort}
+          onQueryChange={setQuery}
+        />
+      ) : null}
 
       <div className="trace-workspace">
+        <div className="trace-toolbar">
+          <button
+            type="button"
+            className="trace-pill-btn trace-picker-toggle"
+            aria-expanded={pickerOpen}
+            aria-controls="trace-item-picker"
+            data-active={pickerOpen ? "true" : undefined}
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            Items
+          </button>
+        </div>
         {!activeItemId ? (
           <section className="trace-panel">
             <h1>Trace &amp; Cost</h1>
@@ -213,8 +235,13 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
                       </div>
                     ) : null}
 
-                    <TraceWaterfall
+                    <TraceTimeBreakdown
+                      run={runDetail}
                       timeBreakdown={runDetail.time_breakdown}
+                      spans={runDetail.spans}
+                    />
+
+                    <TraceWaterfall
                       spans={runDetail.spans}
                       selectedSpanId={selectedSpanId}
                       selectedTurnIndex={selectedTurnIndex}

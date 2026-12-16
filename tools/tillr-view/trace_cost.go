@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -194,30 +195,31 @@ type traceSplitInfo struct {
 }
 
 type traceDagNode struct {
-	ID           string                `json:"id"`
-	RunID        string                `json:"run_id"`
-	Attempt      int                   `json:"attempt"`
-	Stage        string                `json:"stage"`
-	Kind         string                `json:"kind"`
-	Seat         string                `json:"seat"`
-	Backend      string                `json:"backend"`
-	Model        string                `json:"model"`
-	Expensive    bool                  `json:"expensive"`
-	Status       string                `json:"status"`
-	EndCause     string                `json:"end_cause,omitempty"`
-	StartedAtMS  int64                 `json:"started_at_ms"`
-	FinishedAtMS int64                 `json:"finished_at_ms"`
-	WallMS       int64                 `json:"wall_ms"`
-	Turns        int                   `json:"turns"`
-	InputTokens  int64                 `json:"input_tokens"`
-	OutputTokens int64                 `json:"output_tokens"`
-	CacheRead    int64                 `json:"cache_read"`
-	CacheWrite   int64                 `json:"cache_write"`
-	TotalTokens  int64                 `json:"total_tokens"`
-	EstCostUSD   float64               `json:"est_cost_usd"`
-	CostShare    float64               `json:"cost_share"`
-	Models       []traceModelBreakdown `json:"models"`
-	LogPresent   bool                  `json:"log_present"`
+	ID                string                `json:"id"`
+	RunID             string                `json:"run_id"`
+	Attempt           int                   `json:"attempt"`
+	ReusedFromAttempt int                   `json:"reused_from_attempt,omitempty"`
+	Stage             string                `json:"stage"`
+	Kind              string                `json:"kind"`
+	Seat              string                `json:"seat"`
+	Backend           string                `json:"backend"`
+	Model             string                `json:"model"`
+	Expensive         bool                  `json:"expensive"`
+	Status            string                `json:"status"`
+	EndCause          string                `json:"end_cause,omitempty"`
+	StartedAtMS       int64                 `json:"started_at_ms"`
+	FinishedAtMS      int64                 `json:"finished_at_ms"`
+	WallMS            int64                 `json:"wall_ms"`
+	Turns             int                   `json:"turns"`
+	InputTokens       int64                 `json:"input_tokens"`
+	OutputTokens      int64                 `json:"output_tokens"`
+	CacheRead         int64                 `json:"cache_read"`
+	CacheWrite        int64                 `json:"cache_write"`
+	TotalTokens       int64                 `json:"total_tokens"`
+	EstCostUSD        float64               `json:"est_cost_usd"`
+	CostShare         float64               `json:"cost_share"`
+	Models            []traceModelBreakdown `json:"models"`
+	LogPresent        bool                  `json:"log_present"`
 }
 
 type traceDagEdge struct {
@@ -1079,7 +1081,15 @@ func (s *server) buildTraceDAG(
 				if idx > 0 {
 					nid = fmt.Sprintf("%s-a%d-%s", rid, att.Attempt, gn.ID)
 				}
-				dag.Nodes = append(dag.Nodes, makeNode(nid, att.Attempt, gn.ID, gn.Kind, gn.Seat, gn.State, &run))
+				reusedFrom := 0
+				if owner := runAttemptFromID(rid); owner > 0 && owner != att.Attempt {
+					// A reused run keeps its owning attempt's ID; this attempt gets a distinct node.
+					reusedFrom = owner
+					nid = fmt.Sprintf("a%d-reused-%s", att.Attempt, rid)
+				}
+				node := makeNode(nid, att.Attempt, gn.ID, gn.Kind, gn.Seat, gn.State, &run)
+				node.ReusedFromAttempt = reusedFrom
+				dag.Nodes = append(dag.Nodes, node)
 				if prevRunNode != "" {
 					addEdge(prevRunNode, nid, "retry")
 				} else {
@@ -1142,7 +1152,11 @@ func (s *server) buildTraceDAG(
 		if run.Backend == "command" {
 			kind = "command"
 		}
-		dag.Nodes = append(dag.Nodes, makeNode(run.RunID, 1, stage, kind, run.Seat, singleRunState(run), &run))
+		attempt := runAttemptFromID(run.RunID)
+		if attempt == 0 {
+			attempt = 1
+		}
+		dag.Nodes = append(dag.Nodes, makeNode(run.RunID, attempt, stage, kind, run.Seat, singleRunState(run), &run))
 		if lastExtra != "" {
 			addEdge(lastExtra, run.RunID, "sequence")
 		}
@@ -1150,6 +1164,22 @@ func (s *server) buildTraceDAG(
 	}
 
 	return dag
+}
+
+// runAttemptPattern matches the attempt segment of a tillr run ID: "-a<N>" at the end or before "-".
+var runAttemptPattern = regexp.MustCompile(`-a([0-9]+)(?:-|$)`)
+
+// runAttemptFromID returns the attempt number encoded in a run ID, or 0 when the ID carries none.
+func runAttemptFromID(runID string) int {
+	m := runAttemptPattern.FindStringSubmatch(runID)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func (s *server) resolveRunLogPath(run storeRun) string {
