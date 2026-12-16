@@ -104,7 +104,6 @@ operator-retry
 over-budget-throttle
 owner-only-owed
 pack-sync-failed
-pi-extensions-build-failed
 predecessor-unstaged
 preserve-failed
 preserve-incomplete

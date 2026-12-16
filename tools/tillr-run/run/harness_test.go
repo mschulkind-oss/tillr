@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestExecPassesPiBuildsDirAndRecordsHarness(t *testing.T) {
+func TestExecRecordsHarness(t *testing.T) {
 	ctx := context.Background()
 	dir := scratch(t)
 	s, err := store.InitFixture(ctx, filepath.Join(dir, "fixture.sqlite3"))
@@ -23,16 +23,12 @@ func TestExecPassesPiBuildsDirAndRecordsHarness(t *testing.T) {
 
 	callerDurable := filepath.Join(dir, "jail-durable")
 	t.Setenv("YOLO_DURABLE_DIR", callerDurable)
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
-	if err := os.Unsetenv("TILLR_PI_BUILDS_DIR"); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("TILLR_HARNESS_RECORD_FILE", "stale-parent-file")
 
 	stub := filepath.Join(dir, "stub-adapter")
 	body := `#!/bin/sh
 set -eu
-printf 'builds=%s\ndurable=%s\nrecord=%s\n' "${TILLR_PI_BUILDS_DIR:-}" "${YOLO_DURABLE_DIR:-}" "${TILLR_HARNESS_RECORD_FILE:-}"
+printf 'durable=%s\nrecord=%s\n' "${YOLO_DURABLE_DIR:-}" "${TILLR_HARNESS_RECORD_FILE:-}"
 if [ -n "${STUB_HARNESS:-}" ]; then
     printf '%s\n' "$STUB_HARNESS" > "$TILLR_HARNESS_RECORD_FILE"
 fi
@@ -44,8 +40,8 @@ fi
 	laneRoot := filepath.Join(dir, "lanes")
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
-	t.Run("records rebuilt pi path and series key", func(t *testing.T) {
-		wantHarness := "/workspace/.yolo/durable/pi-builds/9f4cb487c31b/home/.local/bin/pi (series 9f4cb487c31b)"
+	t.Run("records pi harness", func(t *testing.T) {
+		wantHarness := "/usr/bin/pi (installed 1.0)"
 		t.Setenv("STUB_HARNESS", wantHarness)
 		req := run.Request{
 			RunID:      "run-rebuilt",
@@ -67,9 +63,8 @@ fi
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantBuilds := filepath.Join(callerDurable, "pi-builds")
 		runDurable := run.DurableDir(filepath.Join(laneRoot, "lane-1"), "run-rebuilt")
-		wantLog := "builds=" + wantBuilds + "\ndurable=" + runDurable + "\nrecord=" + filepath.Join(runDurable, "harness") + "\n"
+		wantLog := "durable=" + runDurable + "\nrecord=" + filepath.Join(runDurable, "harness") + "\n"
 		if string(logRaw) != wantLog {
 			t.Fatalf("child env log:\n%s\nwant:\n%s", logRaw, wantLog)
 		}

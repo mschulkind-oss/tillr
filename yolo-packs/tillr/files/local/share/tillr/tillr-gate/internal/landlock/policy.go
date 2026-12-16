@@ -177,8 +177,6 @@ func BuildPolicy(opts PolicyOptions) Policy {
 		for _, gc := range []string{
 			filepath.Join(home, ".gitconfig"),
 			filepath.Join(home, ".config", "git"),
-			// Installed pi-fork Node runtime used by pi-build-agent-dir verification.
-			filepath.Join(home, ".local", "share", "pi-fork"),
 		} {
 			if _, serr := os.Stat(gc); serr == nil && (repoAbs == "" || !isSubpath(gc, repoAbs)) {
 				addRO(gc)

@@ -106,8 +106,6 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 			"PI_CODING_AGENT_DIR=" + agentDir,
 			"TILLR_DEPLOYED_PI_AGENT_DIR=",
 			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"TILLR_PI_BUILDS_DIR=",
-			"TILLR_PI_AGENT_DIRS_DIR=",
 		},
 	}
 	rec, _, err := steps.Run(ctx, run.Request{

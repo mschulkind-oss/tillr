@@ -116,7 +116,7 @@ func DefaultFailureShapes() []FailureShapeRule {
 			Description: "Ad-hoc cmd.Env and PATH assembly across separate pi-* and lane launchers instead of one canonical environment constructor.",
 			MatchTags:   []string{"subprocess-env-leak", "env-leak", "path-leak"},
 			MatchAny: []string{
-				"cmd.env", "env/path", "env leak", "path leak", "tillr_pi_builds_dir",
+				"cmd.env", "env/path", "env leak", "path leak",
 				"tillr_trace_dir", "--no-session", "sibling-binary", "sibling binary",
 				"lane shim", "pi-compact", "harness env", "subprocess env",
 			},

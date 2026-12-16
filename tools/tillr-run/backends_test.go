@@ -830,7 +830,7 @@ printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"
 			"TILLR_RUN_BIN="+runBin,
 			"PI_CACHE_RETENTION=long",
 			"TILLR_PI_FEATURES=parked-tool-calls",
-			"TILLR_PI_AGENT_DIRS_DIR=",
+			"PI_CODING_AGENT_DIR="+t.TempDir(),
 			"STUB_CAPTURE="+captured,
 		)
 	}

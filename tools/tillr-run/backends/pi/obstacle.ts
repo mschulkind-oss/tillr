@@ -176,7 +176,7 @@ export default function obstacle(pi: any) {
 				tried: { type: "string" },
 				missing: { type: "string" },
 				question: { type: "string" },
-				fork: { type: "string", description: "For a delivery obstacle, name the one fork (from bin/pi-forks.list) the change belongs in." },
+				fork: { type: "string", description: "For a delivery obstacle, name the one fork from the repository fork catalog the change belongs in." },
 			},
 			additionalProperties: false,
 		},

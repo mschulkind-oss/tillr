@@ -17,8 +17,8 @@
 root, and reads the lane and run state back. `exec` is the run itself; `request` builds the
 request; `pause` requests a restart interruption; `lanes`, `status` and `release` inspect
 and clean up what a tick left behind. `copied-usage` detects repeated usage pairs;
-`mark-copied-usage` corrects one run whose usage came from an earlier run. Four Pi
-adapter helper faces — `pi-build-agent-dir`, `pi-stop-at-gap`, `pi-compact`, and
+`mark-copied-usage` corrects one run whose usage came from an earlier run. Three Pi
+adapter helper faces — `pi-stop-at-gap`, `pi-compact`, and
 `pi-landing-call-held` — back the Pi adapter and drain compaction. `native-agent` backs
 the built-in [`native`](./backends/native/README.md) adapter.
 
@@ -188,10 +188,8 @@ TILLR_CHILD_SESSIONS_ROOT Always: the pi-subagents directory in this run's scrat
 TILLR_CHILD_SESSIONS_MARKER Always: the child-sessions-recorded marker path in this run's scratch directory; its content is pi-subagents-v1 or claude-subagents-v1, its presence reports child-session recording, and its absence means not recorded. Each recorded child carries its model, tokens, tool-call count and cost, and the run's spend totals include the known child spend.
 TILLR_HARNESS_RECORD_FILE Always: the harness-record file in this run's scratch directory; an adapter writes one line naming the chosen binary, recorded on runs.harness.
 TILLR_SIDE_DUTY_DIR       Always: the side-duties directory in this run's scratch directory; an adapter appends non-fatal auxiliary duty failures (`duty\tdetail`) to `failures.tsv` so `tillr-run exec` raises a standing alarm without discarding finished work.
-TILLR_PI_BUILDS_DIR       When set on the caller or when the caller's scratch directory is set: the shared pi-builds directory snapshotted before per-run scratch isolation; otherwise unset, and the Pi adapter refuses in a series checkout rather than defaulting to a scratch or repository path.
 TILLR_READ_ONLY_GROUP     Only when read_only_group is nonempty: the group sharing a lane lease; otherwise unset.
-TILLR_PI_AGENT_DIRS_DIR   When set in the caller's environment or derivable from the caller's durable directory: the shared directory holding content-keyed trunk Pi agent directories; otherwise unset, and the Pi adapter and `pi-build-agent-dir` refuse `agent directories root not set`.
-TILLR_DEPLOYED_PI_AGENT_DIR When set in the caller's environment, else the caller's `PI_CODING_AGENT_DIR`: the deployed pi agent directory the extension builder reads; otherwise unset, and the Pi adapter refuses naming it. It is never defaulted to `$HOME/.pi/agent`.
+TILLR_DEPLOYED_PI_AGENT_DIR When set in the caller's environment, else the caller's `PI_CODING_AGENT_DIR`: the environment-provided pi agent directory the Pi adapter uses; otherwise unset, and the Pi adapter refuses naming it. It is never defaulted to `$HOME/.pi/agent` or a repository layout.
 TILLR_EXTENSION_SET_RECORD_FILE Always: the file path in this run's scratch directory where the Pi adapter records the selected extension set.
 TILLR_RUN_BIN             When unset on the caller and os.Executable resolves: the active tillr-run binary path; otherwise inherited.
 TILLR_LOOP_STORE          When unset on the caller and --store is set: the canonicalized store path; otherwise inherited.
@@ -209,39 +207,27 @@ not out of creating the run's directory. The terminal record's `artifact_refs` a
 includes a `scratch` entry naming that directory, also stored on the run row and returned
 by `status`. Logs, continuation prompts, and pause requests retain their normal locations.
 
-## Harness attribution and drain-only rebuilt pi
+## Harness attribution
 
 `tillr-run exec` reads the line written by the adapter to `TILLR_HARNESS_RECORD_FILE`
 and persists it on `runs.harness` and `run.Record.Harness` (as well as the `run.finish`
 event returned by `tillr-run status`), so every run record names the exact binary and
 build identity that served it.
 
-For the Pi backend, `exec` snapshots `TILLR_PI_BUILDS_DIR` from the caller's durable
-`pi-builds` directory (or an inherited `TILLR_PI_BUILDS_DIR`) before per-run scratch
-isolation. The [Pi adapter](./backends/pi/README.md#resolving-rebuilt-pi-privately)
-resolves a verified series-keyed build from that directory privately for drain runs —
-falling back to the previous verified build in `current.json` and then to `pi` on
-`PATH` — and records `<path> (series <key>)` or `<real-path> (installed <version>)`.
-Nothing is placed on shared `PATH`, so foreground `pi` sessions stay on the installed
-binary.
-
-When a landing on trunk touches the pi series' inputs (or lands on
-`refs/heads/patch/pi`), the drain invokes its `[roll]` command with `--pi` (`tillr-roll --pi`,
-which rebuilds `pi`). Runs already in flight finish on the `pi` they
-started with, later runs pick up the new verified build, and a failed build discards its
-staging directory without removing any working build or `current.json`, recording a
-post-landing `roll` (`pi`) failure without stopping the loop.
+The [Pi adapter](./backends/pi/README.md#resolving-the-pi-binary) resolves `pi` from
+`PI_HARNESS_BIN` or `PATH` and refuses clearly when no executable is available. It records
+`<real-path> (installed <version>)` or `<real-path> (installed unversioned)`. Tillr does
+not build a Pi binary or inspect repository-specific fork layouts; the environment supplies
+the required tool.
 
 ## Extension-set attribution
 
 Before starting a backend, `exec` clears any prior `extension-set` file in the run's
-scratch directory and exports `TILLR_EXTENSION_SET_RECORD_FILE` (along with the caller's
-`TILLR_PI_AGENT_DIRS_DIR`, or a path derived from the caller's durable directory before
-per-run scratch isolation). When the Pi adapter writes the selected extension set to that
-file, `exec` records it on `runs.extension_set` and `run.Record.ExtensionSet` (returned
-by `tillr-run status` and `run.finish`). See
-[trunk extension loading](./backends/pi/README.md#trunk-extension-loading-drain-workers-only)
-for how drain workers build, select, and hold extension sets.
+scratch directory and exports `TILLR_EXTENSION_SET_RECORD_FILE`. When the Pi adapter writes
+the selected extension set to that file, `exec` records it on `runs.extension_set` and
+`run.Record.ExtensionSet` (returned by `tillr-run status` and `run.finish`). The adapter
+uses the environment-provided agent directory (`TILLR_DEPLOYED_PI_AGENT_DIR`, or the
+caller's `PI_CODING_AGENT_DIR`) and verifies it is readable before running.
 
 ## Ending a settled harness that lingers
 

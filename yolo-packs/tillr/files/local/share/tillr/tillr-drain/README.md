@@ -161,7 +161,6 @@ Read:
   environment only; lane counts are machine-local), `push`, `roll`, `comments`, `workflows`,
   `prose`, `sync`, `candidate_size`, `preservation` (untracked-file bounds of a lane save: 256 files, 2 MiB a file, 16 MiB in all) and `ci` (`[[ci.target]]`).
 - The installed `tillr-run` brief template (`$TILLR_INSTALL_ROOT/tillr-run/backends/brief-template.md`, or `tools/tillr-run/backends/brief-template.md` when run from tillr's source checkout; or the `--brief-template` file), from which staging renders each brief.
-- `bin/pi-forks.list` under the root, for [fork handling](#fork-handling).
 
 Written:
 
@@ -178,7 +177,7 @@ Written:
 
 Environment the drain reads: `TILLR_INSTALL_ROOT` (absolute path to tillr's installed modules), `TILLR_SQLITE_TRACE` (`1` traces store statements),
 `TILLR_RESTART_REQUEST` and `TILLR_RESTART_FROM` (set by an in-place restart),
-`TILLR_PI_BUILDS_DIR`, and `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` ([landing calls](#landing-calls)). It marks every
+`CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` ([landing calls](#landing-calls)). It marks every
 process of a run with `TILLR_RUN_ID` and `TILLR_LOOP_STORE` (the canonical store path), and
 hands a rolling program `TILLR_GATE_SPANS_OUT`.
 

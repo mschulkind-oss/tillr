@@ -23,12 +23,9 @@ func AlarmPolicy(p *Policy, since time.Time) *alarms.Policy {
 // Observing alarms never decides whether a pass runs or succeeds. Keep the last
 // observed set only to report transitions. A store that cannot append a roll
 // failure leaves its alarm beside the database instead.
-func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPolicy *Policy, policyAt time.Time, reported *[]string, checkPiBuild func(context.Context), reportf func(string, ...any)) {
+func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPolicy *Policy, policyAt time.Time, reported *[]string, reportf func(string, ...any)) {
 	if ctx.Err() != nil {
 		return
-	}
-	if checkPiBuild != nil {
-		checkPiBuild(ctx)
 	}
 	s, err := store.OpenRead(ctx, storePath)
 	var active []alarms.Alarm

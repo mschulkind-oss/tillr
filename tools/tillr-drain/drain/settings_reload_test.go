@@ -96,39 +96,18 @@ func TestLandedRollCommandReachesRunningLoop(t *testing.T) {
 		"add roll command")
 
 	l.cfg.Steps = landStepsStub{land: func(_ context.Context, c Candidate) (LandOutcome, error) {
-		if c.BaseRef == piForkPatchRef {
-			return LandOutcome{Result: LandLanded, TrunkAfter: "54175817b6000000000000000000000000000000"}, nil
-		}
 		return LandOutcome{Result: LandLanded, TrunkAfter: settingsTip}, nil
 	}}
 
 	if _, err := l.landWithActions(ctx, Candidate{ItemID: "item-add-roll", RunID: "run-add-roll"}); err != nil {
 		t.Fatal(err)
 	}
-	waitAction(t, &l.rollAction, &l.piRollAction)
+	waitAction(t, &l.rollAction)
 
 	if whyOut := readSettingsAlarms(t, l.cfg.Store); strings.Contains(whyOut, alarms.SettingsDrift) {
 		t.Fatalf("unexpected settings-drift alarm after reloadable [roll] change:\n%s", whyOut)
 	}
 
-	// 2. A subsequent pi fork landing must use the landed [roll] command rather than
-	// skipping with "no [roll] command configured".
-	if _, err := l.landWithActions(ctx, Candidate{ItemID: "item-pi-fork", RunID: "run-pi-fork", BaseRef: piForkPatchRef}); err != nil {
-		t.Fatal(err)
-	}
-	waitAction(t, &l.piRollAction)
-
-	gotBytes, err := os.ReadFile(marker)
-	if err != nil {
-		t.Fatalf("expected landed [roll] command to run on subsequent fork landing, but marker was not written (%v);\nloop log:\n%s", err, l.reported())
-	}
-	got := strings.TrimSpace(string(gotBytes))
-	if !strings.Contains(got, "--pi") {
-		t.Fatalf("expected --pi roll invocation, got %q", got)
-	}
-	if strings.Contains(l.reported(), "no [roll] command configured") {
-		t.Fatalf("unexpected skip message after [roll] landed:\n%s", l.reported())
-	}
 }
 
 func TestLandedStartupOnlySettingsRaiseAlarmUntilRestart(t *testing.T) {

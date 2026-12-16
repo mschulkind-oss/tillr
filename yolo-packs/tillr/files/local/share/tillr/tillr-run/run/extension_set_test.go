@@ -22,16 +22,12 @@ func extensionSetOf(t *testing.T, payload []byte) string {
 	return v
 }
 
-func TestExecRecordsExtensionSetAndSnapshotsAgentDirs(t *testing.T) {
+func TestExecRecordsExtensionSet(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("derives agent dirs from caller YOLO_DURABLE_DIR and reads extension-set", func(t *testing.T) {
+	t.Run("reads extension-set from the caller environment", func(t *testing.T) {
 		s, root := leaseFixture(t)
 		callerDurable := filepath.Join(root, "caller-durable")
-		t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
-		// Ensure TILLR_PI_AGENT_DIRS_DIR and TILLR_SCRATCH_DIR are unset for this subtest so YOLO_DURABLE_DIR is used.
-		os.Unsetenv("TILLR_PI_AGENT_DIRS_DIR")
-		t.Setenv("TILLR_SCRATCH_DIR", "")
 		t.Setenv("YOLO_DURABLE_DIR", callerDurable)
 		t.Setenv("TILLR_EXTENSION_SET_RECORD_FILE", filepath.Join(root, "stale-parent-record"))
 
@@ -47,7 +43,7 @@ func TestExecRecordsExtensionSetAndSnapshotsAgentDirs(t *testing.T) {
 		seenEnv := filepath.Join(root, "seen-env")
 		script := filepath.Join(root, "adapter.sh")
 		body := "#!/bin/sh\nset -eu\n" +
-			"printf 'DIRS=%s\\nREC=%s\\nDURABLE=%s\\n' \"${TILLR_PI_AGENT_DIRS_DIR:-}\" \"${TILLR_EXTENSION_SET_RECORD_FILE:-}\" \"${YOLO_DURABLE_DIR:-}\" > \"" + seenEnv + "\"\n" +
+			"printf 'REC=%s\\nDURABLE=%s\\n' \"${TILLR_EXTENSION_SET_RECORD_FILE:-}\" \"${YOLO_DURABLE_DIR:-}\" > \"" + seenEnv + "\"\n" +
 			"printf '/tmp/built/agent (set abc123def456)\\n' > \"$TILLR_EXTENSION_SET_RECORD_FILE\"\n"
 		if err := os.WriteFile(script, []byte(body), 0755); err != nil {
 			t.Fatal(err)
@@ -75,8 +71,7 @@ func TestExecRecordsExtensionSetAndSnapshotsAgentDirs(t *testing.T) {
 		}
 		wantDurable := run.DurableDir(filepath.Join(lanes, "lane-ext"), "run-ext")
 		wantRec := filepath.Join(wantDurable, "extension-set")
-		wantDirs := filepath.Join(callerDurable, "pi-agent-dirs")
-		wantSeen := "DIRS=" + wantDirs + "\nREC=" + wantRec + "\nDURABLE=" + wantDurable + "\n"
+		wantSeen := "REC=" + wantRec + "\nDURABLE=" + wantDurable + "\n"
 		if string(rawEnv) != wantSeen {
 			t.Fatalf("child env mismatch:\ngot:\n%s\nwant:\n%s", rawEnv, wantSeen)
 		}
@@ -98,71 +93,6 @@ func TestExecRecordsExtensionSetAndSnapshotsAgentDirs(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
-		}
-	})
-
-	t.Run("prefers Tier-2 TILLR_SCRATCH_DIR over YOLO_DURABLE_DIR when TILLR_PI_AGENT_DIRS_DIR is unset", func(t *testing.T) {
-		s, root := leaseFixture(t)
-		tier2 := filepath.Join(root, "tier2-scratch")
-		t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
-		os.Unsetenv("TILLR_PI_AGENT_DIRS_DIR")
-		t.Setenv("TILLR_SCRATCH_DIR", tier2)
-		t.Setenv("YOLO_DURABLE_DIR", filepath.Join(root, "caller-durable"))
-
-		seenEnv := filepath.Join(root, "seen-tier2")
-		script := filepath.Join(root, "adapter-tier2.sh")
-		body := "#!/bin/sh\nset -eu\nprintf '%s' \"${TILLR_PI_AGENT_DIRS_DIR:-}\" > \"" + seenEnv + "\"\n"
-		if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := run.Exec(ctx, s, run.Request{
-			RunID:      "run-tier2",
-			LaneID:     "lane-tier2",
-			Backend:    "command",
-			Command:    []string{script},
-			WorkingDir: ".",
-		}, run.ExecOptions{LaneRoot: filepath.Join(root, "lanes"), Now: time.Now().UTC()}); err != nil {
-			t.Fatalf("Exec: %v", err)
-		}
-		raw, err := os.ReadFile(seenEnv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := filepath.Join(tier2, "tillr-run", "pi-agent-dirs")
-		if string(raw) != want {
-			t.Fatalf("TILLR_PI_AGENT_DIRS_DIR = %q, want %q", string(raw), want)
-		}
-	})
-
-	t.Run("preserves explicit empty TILLR_PI_AGENT_DIRS_DIR", func(t *testing.T) {
-		s, root := leaseFixture(t)
-		t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
-		t.Setenv("YOLO_DURABLE_DIR", filepath.Join(root, "caller-durable"))
-
-		seenEnv := filepath.Join(root, "seen-empty")
-		script := filepath.Join(root, "adapter-empty.sh")
-		body := "#!/bin/sh\nset -eu\n" +
-			"if [ \"${TILLR_PI_AGENT_DIRS_DIR+set}\" = set ]; then echo \"SET:${TILLR_PI_AGENT_DIRS_DIR}\"; else echo \"UNSET\"; fi > \"" + seenEnv + "\"\n"
-		if err := os.WriteFile(script, []byte(body), 0755); err != nil {
-			t.Fatal(err)
-		}
-
-		if _, err := run.Exec(ctx, s, run.Request{
-			RunID:      "run-empty",
-			LaneID:     "lane-empty",
-			Backend:    "command",
-			Command:    []string{script},
-			WorkingDir: ".",
-		}, run.ExecOptions{LaneRoot: filepath.Join(root, "lanes"), Now: time.Now().UTC()}); err != nil {
-			t.Fatalf("Exec: %v", err)
-		}
-		raw, err := os.ReadFile(seenEnv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(raw) != "SET:\n" {
-			t.Fatalf("expected explicit empty TILLR_PI_AGENT_DIRS_DIR, got %q", string(raw))
 		}
 	})
 

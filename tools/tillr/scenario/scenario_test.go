@@ -152,8 +152,8 @@ func TestHermeticIsolation(t *testing.T) {
 	if envMap["HTTP_PROXY"] != "http://127.0.0.1:1" || envMap["HTTPS_PROXY"] != "http://127.0.0.1:1" {
 		t.Errorf("fail-closed proxy not set: HTTP_PROXY=%q HTTPS_PROXY=%q", envMap["HTTP_PROXY"], envMap["HTTPS_PROXY"])
 	}
-	if envMap["TILLR_PI_BUILDS_DIR"] != "/tmp/world/fake-state/pi-builds" {
-		t.Errorf("TILLR_PI_BUILDS_DIR = %q", envMap["TILLR_PI_BUILDS_DIR"])
+	if envMap["PI_CODING_AGENT_DIR"] != "/tmp/world/fake-state/pi-agent" {
+		t.Errorf("PI_CODING_AGENT_DIR = %q", envMap["PI_CODING_AGENT_DIR"])
 	}
 	if envMap["GOCACHE"] == "" || strings.HasPrefix(envMap["GOCACHE"], "/tmp/world") {
 		t.Errorf("GOCACHE must resolve to host cache rather than empty sandbox home, got %q", envMap["GOCACHE"])

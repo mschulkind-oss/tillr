@@ -125,7 +125,7 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 		},
 	}
 
-	rc, err := roll.Roll(root, live, true, false, "", deps)
+	rc, err := roll.Roll(root, live, true, "", deps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

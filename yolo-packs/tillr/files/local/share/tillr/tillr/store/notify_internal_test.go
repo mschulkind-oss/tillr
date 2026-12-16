@@ -222,7 +222,6 @@ func TestObservationEventsDoNotPublishQueueWakeHints(t *testing.T) {
 		{"drain.capacity", eventPayloadPeek{}},
 		{"drain.settings-drift", eventPayloadPeek{}},
 		{"drain.settings-current", eventPayloadPeek{}},
-		{"drain.pi-build-stale", eventPayloadPeek{}},
 		{"drain.heavy-fault", eventPayloadPeek{}},
 		{"drain.heavy-fault-cleared", eventPayloadPeek{}},
 		{"drain.heavy-progress", eventPayloadPeek{}},

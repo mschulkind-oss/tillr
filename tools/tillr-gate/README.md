@@ -181,7 +181,7 @@ one `uvx vantage-check` run. The inputs are listed in
 A declaration names an optional local Git ref in `needs` with the prefix `ref:`:
 
 ```json
-{"needs": ["ref:refs/heads/patch/pi"]}
+{"needs": ["ref:refs/heads/feature/example"]}
 ```
 
 The name must be a full ref; a single `*` wildcard can also match a set of refs.

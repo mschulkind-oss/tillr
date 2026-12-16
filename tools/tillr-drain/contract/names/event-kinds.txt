@@ -118,8 +118,6 @@ drain.operator-hold-cleared
 drain.order-record
 drain.orphaned
 drain.patch-move-acknowledged
-drain.pi-build-current
-drain.pi-build-stale
 drain.pi-features
 drain.pi-settled-idle
 drain.pi-settled-idle-cleared

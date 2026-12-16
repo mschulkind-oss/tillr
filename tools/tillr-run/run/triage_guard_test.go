@@ -86,7 +86,6 @@ func TestTriageGuardTillrAllowlistAndRefusals(t *testing.T) {
 		"tillr item dep --add a b",
 		"tillr run status",
 		"tillr run lanes",
-		"tillr-run pi-build-agent-dir",
 		"tillr-run pi-stop-at-gap",
 		"tillr-run pi-compact",
 		"tillr-run extract-report",
@@ -373,7 +372,6 @@ func TestTriageExecInstallsGuardAndReadOnlyView(t *testing.T) {
 set -e
 # Verify env vars.
 [ "$GIT_OPTIONAL_LOCKS" = "0" ]
-[ -z "${TILLR_PI_AGENT_DIRS_DIR:-}" ]
 [ -n "$BASH_ENV" ]
 [ "$BASH_ENV" = "$TILLR_SEAT_BASH_ENV" ]
 [ "$TILLR_TRACE_DIR" = "` + wantTraceDir + `" ]

@@ -172,7 +172,7 @@ func framesForEvent(e event.Event, seq int64) []notify.Frame {
 func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 	switch kind {
 	case "drain.slot-idle", "drain.slot-idle-cleared", "drain.capacity",
-		"drain.pi-build-stale", "drain.pi-build-current", "drain.pi-settled-idle", "drain.pi-settled-idle-cleared",
+		"drain.pi-settled-idle", "drain.pi-settled-idle-cleared",
 		"drain.settings-drift", "drain.settings-current", "drain.gate-start-failed", "drain.gate-start-cleared",
 		"drain.installed-gate-fault", "drain.installed-gate-fault-cleared", "drain.unknown-backend-state", "drain.unknown-backend-state-cleared",
 		"drain.side-duty-failed", "drain.side-duty-cleared", "drain.revert-machinery-failed", "drain.revert-machinery-cleared",

@@ -187,7 +187,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 
 	install := func(commit string, noRequest bool) {
 		t.Helper()
-		rc, err := roll.Roll(root, live, noRequest, false, commit, deps)
+		rc, err := roll.Roll(root, live, noRequest, commit, deps)
 		if err != nil || rc != 0 {
 			t.Fatalf("roll(%s, noRequest=%v) = (%d, %v), want (0, nil)", commit, noRequest, rc, err)
 		}
@@ -195,7 +195,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 
 	expectBadRevision := func() {
 		t.Helper()
-		_, err := roll.Roll(root, live, true, false, "bad-requested-revision", deps)
+		_, err := roll.Roll(root, live, true, "bad-requested-revision", deps)
 		if err == nil {
 			t.Fatal("roll unexpectedly resolved a bad revision")
 		}
@@ -207,7 +207,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 
 	expectFailedBuild := func() {
 		t.Helper()
-		_, err := roll.Roll(root, live, true, false, old, deps)
+		_, err := roll.Roll(root, live, true, old, deps)
 		if err == nil {
 			t.Fatal("build unexpectedly succeeded")
 		}
@@ -249,7 +249,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	if err := os.Mkdir(rolled, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := roll.Roll(root, live, true, false, old, deps); err == nil {
+	if _, err := roll.Roll(root, live, true, old, deps); err == nil {
 		t.Fatal("roll unexpectedly stamped a directory")
 	} else {
 		var pathErr *os.PathError
@@ -265,7 +265,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	}
 
 	refuseRestart = true
-	if rc, err := roll.Roll(root, live, false, false, old, deps); err != nil || rc != 1 {
+	if rc, err := roll.Roll(root, live, false, old, deps); err != nil || rc != 1 {
 		t.Fatalf("roll with refused restart = (%d, %v), want (1, nil)", rc, err)
 	}
 	if got := mustRead(watch); got != current {
@@ -301,7 +301,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	}
 
 	refuseRestart = true
-	if rc, err := roll.Roll(root, live, false, false, old, deps); err != nil || rc != 1 {
+	if rc, err := roll.Roll(root, live, false, old, deps); err != nil || rc != 1 {
 		t.Fatalf("roll with refused restart = (%d, %v), want (1, nil)", rc, err)
 	}
 	expectBadRevision()
@@ -330,7 +330,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 			}
 			return os.Remove(path)
 		}
-		_, err := roll.Roll(root, live, false, false, old, deps)
+		_, err := roll.Roll(root, live, false, old, deps)
 		removeHook = nil
 		if err == nil || err.Error() != errMsg {
 			t.Fatalf("expected cleanup error %q, got %v", errMsg, err)
@@ -360,7 +360,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 		}
 		// Neither report line fills this buffer. Only flushing delivers the error.
 		deps.Stdout = bufio.NewWriter(fullFile)
-		_, rollErr := roll.Roll(root, live, !deferred, false, old, deps)
+		_, rollErr := roll.Roll(root, live, !deferred, old, deps)
 		deps.Stdout = nil
 		_ = fullFile.Close()
 		if !errors.Is(rollErr, syscall.ENOSPC) {

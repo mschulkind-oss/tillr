@@ -193,7 +193,7 @@ shim__mechanic_cli_allow() {
             ;;
         run)
             case $__mc_verb in
-                status | lanes | lane-rebase | pi-build-agent-dir | pi-stop-at-gap | pi-compact | extract-report)
+                status | lanes | lane-rebase | pi-stop-at-gap | pi-compact | extract-report)
                     return 0
                     ;;
                 *)

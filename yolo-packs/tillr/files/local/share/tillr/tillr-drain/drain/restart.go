@@ -325,7 +325,7 @@ func (l *Loop) adoptRestart(ctx context.Context) error {
 }
 
 func (l *Loop) restartActions() []*landingAction {
-	return []*landingAction{&l.rollAction, &l.piRollAction, &l.extRollAction, &l.pushAction}
+	return []*landingAction{&l.rollAction, &l.pushAction}
 }
 
 func (l *Loop) restartActionDeferred() bool {

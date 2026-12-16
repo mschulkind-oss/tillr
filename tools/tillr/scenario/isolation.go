@@ -52,8 +52,6 @@ func IsSecretOrHostEnvKey(key string) bool {
 	switch upper {
 	case "PI_CODING_AGENT_DIR",
 		"TILLR_DEPLOYED_PI_AGENT_DIR",
-		"TILLR_PI_BUILDS_DIR",
-		"TILLR_PI_AGENT_DIRS_DIR",
 		"YOLO_SESSION_HOMES",
 		"YOLO_DURABLE_DIR",
 		"BOARD_DB",
@@ -182,8 +180,6 @@ func BuildSandboxEnv(base []string, opts SandboxEnvOptions) ([]string, error) {
 		"XDG_CONFIG_HOME="+filepath.Join(opts.FakeStateDir, "xdg-config"),
 		"XDG_STATE_HOME="+filepath.Join(opts.FakeStateDir, "xdg-state"),
 		"PI_CODING_AGENT_DIR="+filepath.Join(opts.FakeStateDir, "pi-agent"),
-		"TILLR_PI_BUILDS_DIR="+filepath.Join(opts.FakeStateDir, "pi-builds"),
-		"TILLR_PI_AGENT_DIRS_DIR="+filepath.Join(opts.FakeStateDir, "pi-agent-dirs"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(opts.FakeStateDir, "claude"),
 		"GIT_CEILING_DIRECTORIES="+opts.WorldDir,
 		"GIT_CONFIG_NOSYSTEM=1",

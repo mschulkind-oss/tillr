@@ -961,7 +961,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			if isForkRebaseItem(spec.ItemID) {
 				method = "This fork part is the exception to the brief's one-new-commit rule: rebase `main` in the named fork checkout and leave its exact, linear rebased head for the gate. Do not squash the patch commits into one or add a wrapper commit."
 			}
-			brief = strings.Replace(brief, "## Method\n", "## Method\n\n"+method+" Do not run `bin/pi-forks export`: the lander alone moves the patch branch after the candidate build gate passes and refreshes the shared cache. Do not edit the shared cache or another lane's checkout.\n", 1)
+			brief = strings.Replace(brief, "## Method\n", "## Method\n\n"+method+" Do not move the patch branch yourself: the lander alone moves it after the candidate build gate passes and refreshes the shared cache. Do not edit the shared cache or another lane's checkout.\n", 1)
 		}
 		if item.IsCommentItem(spec.ItemID) {
 			brief = strings.Replace(brief, "When the work is done, **commit it in the target worktree**", "For a reply-only answer, the task's no-commit exception overrides the ordinary commit requirement below.\n\nWhen the work is done, **commit it in the target worktree**", 1)

@@ -172,7 +172,7 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		}
 		cmd := exec.CommandContext(ctx, compactBin, args...)
 		cmd.Dir = l.laneTarget(d.LaneID)
-		env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_COMPACTION_JOURNAL", "TILLR_NON_LANDING", "TILLR_REPO_ROOT", "TILLR_PI_BUILDS_DIR"),
+		env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_COMPACTION_JOURNAL", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"),
 			"BOARD_DRAIN_RUN="+d.RunRequest.RunID,
 			"BOARD_DRAIN_SESSION="+d.DesignerSessionID,
 			"TILLR_COMPACTION_JOURNAL="+path,
@@ -184,9 +184,6 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		}
 		if l.nonLanding {
 			env = append(env, "TILLR_NON_LANDING=1")
-		}
-		if buildsDir := l.piBuildsDir(); buildsDir != "" {
-			env = append(env, "TILLR_PI_BUILDS_DIR="+buildsDir)
 		}
 		cmd.Env = withGitCeilingEnv(env, l.cfg.LaneRoot)
 		var stderr strings.Builder
@@ -314,7 +311,7 @@ func (l *Loop) defaultPrePauseCompact(ctx context.Context, req PrePauseCompactRe
 			} else if req.LaneID != "" {
 				cmd.Dir = l.laneTarget(req.LaneID)
 			}
-			env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_NON_LANDING", "TILLR_REPO_ROOT", "TILLR_PI_BUILDS_DIR"),
+			env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"),
 				"BOARD_DRAIN_RUN="+req.RunID,
 				"BOARD_DRAIN_SESSION="+req.SessionID,
 			)
@@ -325,9 +322,6 @@ func (l *Loop) defaultPrePauseCompact(ctx context.Context, req PrePauseCompactRe
 			}
 			if l.nonLanding {
 				env = append(env, "TILLR_NON_LANDING=1")
-			}
-			if buildsDir := l.piBuildsDir(); buildsDir != "" {
-				env = append(env, "TILLR_PI_BUILDS_DIR="+buildsDir)
 			}
 			cmd.Env = withGitCeilingEnv(env, l.cfg.LaneRoot)
 			var stderr strings.Builder

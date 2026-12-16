@@ -283,10 +283,6 @@ const (
 	// ReasonBlockerLandingNotOnTrunk means a proof of the current history cannot
 	// contain the blocker's recorded landing, even after following known rewrites.
 	ReasonBlockerLandingNotOnTrunk = "blocker-landing-not-on-trunk"
-	// ReasonPiExtensionsBuildFailed is recorded on drain.post-landing-action when
-	// rebuilding the drain's trunk pi extension directory fails; the previous
-	// working extension set stays active and the loop continues.
-	ReasonPiExtensionsBuildFailed = "pi-extensions-build-failed"
 	// ReasonPreserveFailed holds an item whose settled run left work in its lane
 	// that the loop could not preserve. The lane is retained as it stands — not reset, and not
 	// released for the next staging to clear — and the item waits for the operator, who

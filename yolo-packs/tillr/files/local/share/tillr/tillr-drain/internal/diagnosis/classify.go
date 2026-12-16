@@ -46,23 +46,8 @@ var DefaultLiteralCauseTable = []LiteralCauseRule{
 	},
 	{
 		Category:  "authentication",
-		Literal:   "HOME is not set, so the session's credential directory under $HOME/.config/yolo-agent-env cannot be located.",
-		Component: "tools/tillr-run/backends/pi/pi-harness.sh",
-	},
-	{
-		Category:  "authentication",
-		Literal:   "pi builds root not set: TILLR_PI_BUILDS_DIR is unset",
-		Component: "tools/tillr-run/backends/pi/pi-harness.sh",
-	},
-	{
-		Category:  "authentication",
-		Literal:   "agent directories root not set: TILLR_PI_AGENT_DIRS_DIR is unset",
-		Component: "tools/tillr-run/pihelper/build_agent_dir.go",
-	},
-	{
-		Category:  "authentication",
 		Literal:   "agent directory not set:",
-		Component: "tools/tillr-run/pihelper/build_agent_dir.go",
+		Component: "tools/tillr-run/backends/pi/pi-agent-dir.sh",
 	},
 	{
 		Category:  "missing-binary",

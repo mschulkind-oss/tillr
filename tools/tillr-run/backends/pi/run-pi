@@ -530,8 +530,7 @@ try {
     done
     for package in pi-subagents pi-background-tasks; do
         pkg_dir="$agent_dir/yolo-patched/$package"
-        [ -d "$pkg_dir" ] || refuse "trimmed worker requires package directory '$pkg_dir'"
-        set -- "$@" -e "$pkg_dir"
+        [ -d "$pkg_dir" ] && set -- "$@" -e "$pkg_dir"
     done
     # The target's own copy, which is the lane's tree, not the trunk's.
     if [ -r AGENTS.md ]; then
@@ -617,7 +616,6 @@ if (piBin) {
     }
   } catch {}
 }
-distCandidates.push(path.join(os.homedir(), ".local/share/pi-fork/node_modules/@earendil-works/pi-coding-agent/dist/extensions"));
 let foundDist = false;
 for (const cand of distCandidates) {
   try {

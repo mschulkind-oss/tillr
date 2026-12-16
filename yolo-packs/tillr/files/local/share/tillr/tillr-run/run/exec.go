@@ -582,14 +582,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			}
 		}
 	}
-	piBuildsDir, hasPiBuilds := os.LookupEnv("TILLR_PI_BUILDS_DIR")
-	if !hasPiBuilds {
-		if callerDurable := os.Getenv("YOLO_DURABLE_DIR"); callerDurable != "" {
-			piBuildsDir = filepath.Join(callerDurable, "pi-builds")
-			hasPiBuilds = true
-		}
-	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_BRIEF_PATH", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_BRIEF_PATH", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
 		env = withoutEnv(env, key)
 	}
 	if ownRunTmpDir {
@@ -604,19 +597,6 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.ScratchEnv == nil || *req.ScratchEnv {
 		env = append(withoutEnv(env, "YOLO_DURABLE_DIR"), "YOLO_DURABLE_DIR="+durableDir)
 	}
-	if hasPiBuilds {
-		env = append(env, "TILLR_PI_BUILDS_DIR="+piBuildsDir)
-	}
-	agentDirsDir, hasAgentDirsDir := os.LookupEnv("TILLR_PI_AGENT_DIRS_DIR")
-	if !hasAgentDirsDir {
-		if scratchDir := strings.TrimSpace(os.Getenv("TILLR_SCRATCH_DIR")); scratchDir != "" {
-			agentDirsDir = filepath.Join(scratchDir, "tillr-run", "pi-agent-dirs")
-			hasAgentDirsDir = true
-		} else if callerDurable := os.Getenv("YOLO_DURABLE_DIR"); callerDurable != "" {
-			agentDirsDir = filepath.Join(callerDurable, "pi-agent-dirs")
-			hasAgentDirsDir = true
-		}
-	}
 	extSetPath := filepath.Join(durableDir, "extension-set")
 	if err := os.Remove(extSetPath); err != nil && !os.IsNotExist(err) {
 		logFile.Close()
@@ -626,10 +606,6 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if err := os.RemoveAll(sideDutyDir); err != nil {
 		logFile.Close()
 		return record.Envelope{}, Internalf("clearing prior side-duty records: %v", err)
-	}
-	env = withoutEnv(env, "TILLR_PI_AGENT_DIRS_DIR")
-	if hasAgentDirsDir {
-		env = append(env, "TILLR_PI_AGENT_DIRS_DIR="+agentDirsDir)
 	}
 	env = append(withoutEnv(env, "TILLR_EXTENSION_SET_RECORD_FILE"), "TILLR_EXTENSION_SET_RECORD_FILE="+extSetPath)
 	// The deployed agent directory is the caller's own: stated by TILLR_DEPLOYED_PI_AGENT_DIR,

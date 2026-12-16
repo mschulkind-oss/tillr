@@ -139,7 +139,6 @@ const (
 	ReasonQuestionRemoved            = drainmodel.ReasonQuestionRemoved
 	ReasonToolingDefect              = drainmodel.ReasonToolingDefect
 	ReasonBlockerLandingNotOnTrunk   = drainmodel.ReasonBlockerLandingNotOnTrunk
-	ReasonPiExtensionsBuildFailed    = drainmodel.ReasonPiExtensionsBuildFailed
 	ReasonPreserveFailed             = drainmodel.ReasonPreserveFailed
 	ReasonPreserveIncomplete         = drainmodel.ReasonPreserveIncomplete
 	ReasonPreservedWorkMissing       = drainmodel.ReasonPreservedWorkMissing

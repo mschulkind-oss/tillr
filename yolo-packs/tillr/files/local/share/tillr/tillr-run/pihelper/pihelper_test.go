@@ -285,32 +285,6 @@ INSERT INTO tasks VALUES ('t1', 'i1', 'wake', NULL);
 	}
 }
 
-func TestBuildAgentDirHelpers(t *testing.T) {
-	in := "{\n  // line comment\n  \"url\": \"https://a//b/*c*/\",\n  /* block\n  comment */\n  \"k\": 1\n}"
-	stripped := stripJSONC(in)
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(stripped), &parsed); err != nil {
-		t.Fatalf("stripJSONC produced invalid JSON: %v\n%s", err, stripped)
-	}
-	if parsed["url"] != "https://a//b/*c*/" {
-		t.Fatalf("stripJSONC corrupted string literal: %v", parsed["url"])
-	}
-
-	raw, err := canonicalJSON(map[string]any{"b": "<x>", "a": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != `{"a":1,"b":"<x>"}` {
-		t.Fatalf("unexpected canonicalJSON: %s", raw)
-	}
-
-	cmd := "XDG_DATA_HOME=/tmp/pnpm-xdg/data && find packages -name '*.test.ts' -type f -delete"
-	rewritten := rewriteBuildCmd(cmd, "/var/cache")
-	if strings.Contains(rewritten, "/tmp/pnpm-xdg") || strings.Contains(rewritten, "find packages") || !strings.Contains(rewritten, "node -e") {
-		t.Fatalf("unexpected rewriteBuildCmd: %s", rewritten)
-	}
-}
-
 func TestRunCompactNothingToCompactIsNoOp(t *testing.T) {
 	for _, piErr := range []string{
 		"Nothing to compact (session too small)",

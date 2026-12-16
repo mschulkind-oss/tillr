@@ -1,12 +1,10 @@
 package run
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -157,7 +155,7 @@ func InputsDigest(root, backendName string, b Backend, route string) string {
 
 	adapterBase := filepath.Base(adapterPath)
 	if b.Adapter == "pi" || adapterBase == "run-pi" {
-		hashPiInputs(root, writePart)
+		hashPiInputs(writePart)
 	}
 	if b.Adapter == "native" || adapterBase == "run-native" {
 		hashNativeInputs(writePart)
@@ -166,45 +164,9 @@ func InputsDigest(root, backendName string, b Backend, route string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func hashPiInputs(root string, writePart func(string, []byte)) {
-	if root != "" {
-		if raw, err := os.ReadFile(filepath.Join(root, "bin", "pi-forks.list")); err == nil {
-			writePart("pi-forks.list", raw)
-		}
-		if raw, err := os.ReadFile(filepath.Join(root, "yolo-packs", "matt", "pack.json")); err == nil {
-			writePart("pi-matt-pack.json", raw)
-		}
-		if _, err := os.Stat(filepath.Join(root, "bin", "pi-forks.list")); err == nil {
-			if _, err := os.Stat(filepath.Join(root, "yolo-packs", "matt", "pack.json")); err == nil {
-				tillrRun := os.Getenv("TILLR_RUN_BIN")
-				if tillrRun == "" {
-					tillrRun = "tillr-run"
-				}
-				cmd := exec.Command(tillrRun, "pi-build-agent-dir", "--key")
-				cmd.Dir = root
-				var out bytes.Buffer
-				cmd.Stdout = &out
-				if err := cmd.Run(); err == nil {
-					if key := strings.TrimSpace(out.String()); key != "" {
-						writePart("pi-extensions-key", []byte(key))
-					}
-				}
-			}
-		}
-	}
-	if buildsDir := strings.TrimSpace(os.Getenv("TILLR_PI_BUILDS_DIR")); buildsDir != "" {
-		if raw, err := os.ReadFile(filepath.Join(buildsDir, "current.json")); err == nil {
-			var cur struct {
-				Key string `json:"key"`
-				Pi  string `json:"pi"`
-				Dir string `json:"dir"`
-			}
-			if json.Unmarshal(raw, &cur) == nil {
-				if cur.Key != "" || cur.Pi != "" || cur.Dir != "" {
-					writePart("pi-harness-current", []byte(cur.Key+"\x00"+cur.Pi+"\x00"+cur.Dir))
-				}
-			}
-		}
+func hashPiInputs(writePart func(string, []byte)) {
+	if harness := strings.TrimSpace(os.Getenv("PI_HARNESS_BIN")); harness != "" {
+		writePart("pi-harness-bin", []byte(harness))
 	}
 	if deployed := strings.TrimSpace(os.Getenv("TILLR_DEPLOYED_PI_AGENT_DIR")); deployed != "" {
 		writePart("pi-deployed-agent-dir", []byte(deployed))

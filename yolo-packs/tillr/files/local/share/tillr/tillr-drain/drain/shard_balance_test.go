@@ -354,7 +354,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 
 	// 1. Failing roll records failing test name and shard runner failure line in drain.roll-failed.
 	t.Setenv("FAIL_IN_ROLL", "1")
-	_, rollErr := roll.Roll(repo, live, true, false, second, nil)
+	_, rollErr := roll.Roll(repo, live, true, second, nil)
 	var rf *roll.RollFailedError
 	if !errors.As(rollErr, &rf) {
 		t.Fatalf("expected *roll.RollFailedError, got %T: %v", rollErr, rollErr)
@@ -395,7 +395,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 	writeFixture("tools/tillr-view/web/dist/index.html", "<!doctype html>\n", 0o644)
 	runGit(t, repo, "commit", "-qam", "ready drain")
 	third := runGit(t, repo, "rev-parse", "HEAD")
-	rc, err := roll.Roll(repo, live, true, false, third, nil)
+	rc, err := roll.Roll(repo, live, true, third, nil)
 	if err != nil || rc != 0 {
 		t.Fatalf("Roll(third) = (%d, %v), want (0, nil)", rc, err)
 	}

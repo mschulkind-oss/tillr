@@ -228,9 +228,6 @@ type LoopConfig struct {
 	// ConfigDir is the per-user tillr configuration directory seat profiles resolve in;
 	// empty resolves it from TILLR_CONFIG_DIR, XDG_CONFIG_HOME and HOME.
 	ConfigDir string
-	// PiBuildsDir is the pi build state directory; empty resolves it from
-	// TILLR_PI_BUILDS_DIR and YOLO_DURABLE_DIR, else <root>/.yolo/durable/pi-builds.
-	PiBuildsDir string
 	// LiveScale lets an operator override the startup ordinary lane pool in the store.
 	LiveScale bool
 	// ExplicitLanes is the --max-agents (or alias --lanes) count explicitly passed on the CLI, or nil when omitted.
@@ -533,23 +530,21 @@ type Loop struct {
 		alarms           []string        // Previous pass's display, not an availability input.
 		terminalEndSkips map[string]bool // Already-reported endRuns skip lines on terminal items.
 	}
-	actors                               bgactors.State
-	endingCapabilities                   map[string]string
-	rollAction, piRollAction, pushAction landingAction
-	rollChecking                         atomic.Int32
-	piRollChecking                       atomic.Int32
-	greenPushAtStart                     atomic.Bool
-	ownerMigrationItem                   string
-	laneBootstrapReported                bool
-	staleRunsRepaired                    bool
-	orderWorkRetired                     bool // pass-owned check for interrupted pre-upgrade recorder work
-	releasedHoldsChecked                 bool // pass-owned check for prior hold reasons released on this start
+	actors                 bgactors.State
+	endingCapabilities     map[string]string
+	rollAction, pushAction landingAction
+	rollChecking           atomic.Int32
+	greenPushAtStart       atomic.Bool
+	ownerMigrationItem     string
+	laneBootstrapReported  bool
+	staleRunsRepaired      bool
+	orderWorkRetired       bool // pass-owned check for interrupted pre-upgrade recorder work
+	releasedHoldsChecked   bool // pass-owned check for prior hold reasons released on this start
 	// staleBaseChecked holds the owner conflicts already read for a stale base in this
 	// process: a conflict's run base and dispatch record never change, so one read answers.
 	staleBaseChecked      map[string]bool
 	gatePolicy            GatePolicy
 	domainPolicy          *drainpolicy.Holder
-	extRollAction         landingAction
 	restartMu             sync.Mutex
 	restartReplaced       atomic.Bool
 	stopInheritedReaper   func()
@@ -1319,7 +1314,6 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 	}
 	l.sweepStaleLoopPresence(ctx)
-	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item
 	// enters the store. A finding does not stop the loop — the documents without one were

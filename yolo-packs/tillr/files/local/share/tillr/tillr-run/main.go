@@ -87,8 +87,6 @@ func dispatch(args []string) int {
 		return claude.RunQuota(rest, os.Stdout, os.Stderr)
 	case "claude-design-guard":
 		return claude.RunDesignGuard(rest, os.Stdin, os.Stdout, os.Stderr)
-	case "pi-build-agent-dir":
-		return pihelper.RunBuildAgentDir(rest, os.Stdout, os.Stderr)
 	case "pi-stop-at-gap":
 		return pihelper.RunStopAtGap(rest, os.Environ(), os.Stdout, os.Stderr)
 	case "pi-compact":
@@ -540,7 +538,7 @@ func printRecord(env record.Envelope) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check, offer-check or native-agent"
+const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check, offer-check or native-agent"
 
 func offerCheckFace(args []string) int {
 	fs := newFlagSet("offer-check")

@@ -126,7 +126,7 @@ func TestChangedWebInputsRunNpmBuildBeforeObservatoryBuild(t *testing.T) {
 	git("commit", "-qam", "change web")
 	tip := git("rev-parse", "HEAD")
 	rec := &webRun{}
-	status, err := Roll(root, live, true, false, tip, webDeps(rec, false))
+	status, err := Roll(root, live, true, tip, webDeps(rec, false))
 	if err != nil || status != 0 {
 		t.Fatalf("Roll: status=%d err=%v", status, err)
 	}
@@ -151,7 +151,7 @@ func TestMissingDigestMatchingDistRebuildsEvenWhenInputsUnchanged(t *testing.T) 
 		t.Fatal(err)
 	}
 	rec := &webRun{}
-	if status, err := Roll(root, live, true, false, tip, webDeps(rec, false)); err != nil || status != 0 {
+	if status, err := Roll(root, live, true, tip, webDeps(rec, false)); err != nil || status != 0 {
 		t.Fatalf("Roll: status=%d err=%v", status, err)
 	}
 	if len(rec.npm) != 2 || !rec.viewTags {
@@ -163,7 +163,7 @@ func TestUnchangedWebInputsReuseDistWithoutNodeOrNpm(t *testing.T) {
 	root, live, tip, _, _ := webFixture(t)
 	stampDist(t, root)
 	rec := &webRun{}
-	if status, err := Roll(root, live, true, false, tip, webDeps(rec, false)); err != nil || status != 0 {
+	if status, err := Roll(root, live, true, tip, webDeps(rec, false)); err != nil || status != 0 {
 		t.Fatalf("Roll: status=%d err=%v", status, err)
 	}
 	if len(rec.npm) != 0 || rec.node != 0 {
@@ -215,7 +215,7 @@ func TestNpmCiGatedByPlatformAndLockfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &webRun{}
-	if status, err := Roll(root, live, true, false, tip, webDeps(rec, false)); err != nil || status != 0 {
+	if status, err := Roll(root, live, true, tip, webDeps(rec, false)); err != nil || status != 0 {
 		t.Fatalf("Roll: status=%d err=%v", status, err)
 	}
 	if len(rec.npm) != 1 || rec.npm[0][3] != "run" {
@@ -232,7 +232,7 @@ func TestFrontEndBuildFailureRefusesAndLeavesLiveUntouched(t *testing.T) {
 	git("commit", "-qam", "change web")
 	tip := git("rev-parse", "HEAD")
 	rec := &webRun{}
-	status, err := Roll(root, live, true, false, tip, webDeps(rec, true))
+	status, err := Roll(root, live, true, tip, webDeps(rec, true))
 	if status == 0 && err == nil {
 		t.Fatal("Roll succeeded despite a failed front-end build")
 	}

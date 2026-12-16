@@ -70,7 +70,7 @@ func TestThePiAdapterRefusesAPiWithoutParkedToolCalls(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit %d, want the refusal's 2: %s", code, out)
 			}
-			for _, want := range []string{"run-pi: refused:", "parked-tool-calls", "pi --features", "mschulkind-oss/tillr-pi"} {
+			for _, want := range []string{"run-pi: refused:", "parked-tool-calls", "pi --features"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("the refusal does not say %q: %s", want, out)
 				}
@@ -103,7 +103,7 @@ func TestThePiAdapterRefusesWhenTheFeatureProbeFails(t *testing.T) {
 					t.Fatalf("the refusal does not say %q: %s", want, out)
 				}
 			}
-			for _, unwanted := range []string{"lacks the feature", "mschulkind-oss/tillr-pi"} {
+			for _, unwanted := range []string{"lacks the feature"} {
 				if strings.Contains(out, unwanted) {
 					t.Fatalf("a failed probe must not say %q: %s", unwanted, out)
 				}

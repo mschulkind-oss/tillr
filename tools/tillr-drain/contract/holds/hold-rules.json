@@ -848,14 +848,6 @@
     "handler_id": "rung:whale"
   },
   {
-    "reason": "pi-extensions-build-failed",
-    "class": "waits on work",
-    "where": "roll",
-    "mover": "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir",
-    "handler_kind": "drain",
-    "handler_id": "drain:awaitDependency"
-  },
-  {
     "reason": "predecessor-unstaged",
     "class": "waits on work",
     "where": "lane",

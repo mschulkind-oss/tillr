@@ -289,8 +289,6 @@ func (l *cliTestLane) buildEnv(runID string, extra ...string) []string {
 		"TILLR_FAKE_ITEM_ID=item-cli-1",
 		"TILLR_RUN_ID="+runID,
 		"TILLR_GOAL_BASE="+l.baseSHA,
-		"TILLR_PI_BUILDS_DIR="+l.piBuilds,
-		"TILLR_PI_AGENT_DIRS_DIR=",
 		"PI_CODING_AGENT_DIR="+l.piAgent,
 		"CLAUDE_CONFIG_DIR="+l.claude,
 		"TILLR_NON_LANDING=1",

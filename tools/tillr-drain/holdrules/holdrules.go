@@ -300,7 +300,6 @@ var Rules = map[string]Rule{
 	// this reason is history and is returned at the next pass.
 	"conflict-fix":               {"ready", "land", "the next pass", HandlerDrain, "drain:dispatchConflictFix", "Merge conflict returned to worker"},
 	"conflict-exhausted":         {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolution attempts exhausted; ready to retry"},
-	"pi-extensions-build-failed": {"waits on work", "roll", "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir", HandlerDrain, "drain:awaitDependency", "Waiting for extension build failure to be resolved"},
 	"held behind release cutoff": {"parked", "queue", "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff", HandlerOwner, "rung:owner:parked", "Held behind the release cutoff"},
 	"live-proof-owed":            {"waits on work", "live", "the live runner or owner to record the owed live-run proof on the blocker", HandlerWorker, "seat:live-runner", "Waiting for live verification on a prerequisite"},
 	"upstream-live-failed":       {"waits on work", "land", "reopened blocker to land its fix and pass live proof", HandlerDrain, "drain:awaitDependency", "Waiting for a prerequisite to fix its live check failure"},

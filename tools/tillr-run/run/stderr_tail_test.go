@@ -60,8 +60,7 @@ exit 1
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 
 	backendsDir, err := filepath.Abs("../backends")
 	if err != nil {
@@ -154,8 +153,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 
 	backendsDir, err := filepath.Abs("../backends")
 	if err != nil {
@@ -252,8 +250,7 @@ exit 1
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 
 	backendsDir, err := filepath.Abs("../backends")
 	if err != nil {

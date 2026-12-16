@@ -114,7 +114,7 @@ func ClassifyHoldReason(reason string) string {
 
 	case "blocked", "waits-on-pieces", "awaits-rewrite",
 		"design-under-comment", "tooling-defect", "live-proof-owed",
-		"upstream-live-failed", "pi-extensions-build-failed",
+		"upstream-live-failed",
 		"diagnosis-ticket-held", "diagnosis-fleet-suspended",
 		"awaiting-replan":
 		return ReasonDependencyWait

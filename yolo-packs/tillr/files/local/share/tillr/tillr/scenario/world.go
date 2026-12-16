@@ -393,8 +393,6 @@ func CreateWorld(ctx context.Context, opts WorldOptions) (*World, error) {
 		filepath.Join(w.FakeStateDir, "cursors"),
 		filepath.Join(w.FakeStateDir, "barriers"),
 		filepath.Join(w.FakeStateDir, "captures"),
-		filepath.Join(w.FakeStateDir, "pi-builds"),
-		filepath.Join(w.FakeStateDir, "pi-agent-dirs"),
 		filepath.Join(w.FakeStateDir, "pi-agent"),
 		filepath.Join(w.FakeStateDir, "pi-agent", "yolo-patched", "pi-subagents"),
 		filepath.Join(w.FakeStateDir, "pi-agent", "yolo-patched", "pi-background-tasks"),
@@ -545,8 +543,6 @@ func (w *World) WriteEnvFile(providerURL, quotaURL string) error {
 	b.WriteString("export XDG_CONFIG_HOME=" + shellQuote(filepath.Join(w.FakeStateDir, "xdg-config")) + "\n")
 	b.WriteString("export XDG_STATE_HOME=" + shellQuote(filepath.Join(w.FakeStateDir, "xdg-state")) + "\n")
 	b.WriteString("export PI_CODING_AGENT_DIR=" + shellQuote(filepath.Join(w.FakeStateDir, "pi-agent")) + "\n")
-	b.WriteString("export TILLR_PI_BUILDS_DIR=" + shellQuote(filepath.Join(w.FakeStateDir, "pi-builds")) + "\n")
-	b.WriteString("export TILLR_PI_AGENT_DIRS_DIR=" + shellQuote(filepath.Join(w.FakeStateDir, "pi-agent-dirs")) + "\n")
 	b.WriteString("export CLAUDE_CONFIG_DIR=" + shellQuote(filepath.Join(w.FakeStateDir, "claude")) + "\n")
 	b.WriteString("export GIT_CEILING_DIRECTORIES=" + shellQuote(w.Dir) + "\n")
 	b.WriteString("export GIT_CONFIG_NOSYSTEM=1\n")

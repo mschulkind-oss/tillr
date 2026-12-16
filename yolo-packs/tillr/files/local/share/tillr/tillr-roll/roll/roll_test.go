@@ -700,7 +700,7 @@ func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testin
 		},
 	}
 
-	status, err := Roll(root, live, true, false, commitA, deps)
+	status, err := Roll(root, live, true, commitA, deps)
 	if err != nil || status != 0 {
 		t.Fatalf("Roll failed: status=%d err=%v", status, err)
 	}
@@ -821,7 +821,7 @@ func TestRequestsDuringARollYieldOneFurtherRollOfTheNewestTip(t *testing.T) {
 	ch3 := make(chan result, 1)
 
 	go func() {
-		s, e := Roll(root, live, true, false, "", deps)
+		s, e := Roll(root, live, true, "", deps)
 		ch1 <- result{s, e}
 	}()
 	select {
@@ -836,7 +836,7 @@ func TestRequestsDuringARollYieldOneFurtherRollOfTheNewestTip(t *testing.T) {
 	git("add", ".")
 	git("commit", "-qm", "B")
 	go func() {
-		s, e := Roll(root, live, true, false, "", deps)
+		s, e := Roll(root, live, true, "", deps)
 		ch2 <- result{s, e}
 	}()
 	select {
@@ -852,7 +852,7 @@ func TestRequestsDuringARollYieldOneFurtherRollOfTheNewestTip(t *testing.T) {
 	git("commit", "-qm", "C")
 	newest := git("rev-parse", "HEAD")
 	go func() {
-		s, e := Roll(root, live, true, false, "", deps)
+		s, e := Roll(root, live, true, "", deps)
 		ch3 <- result{s, e}
 	}()
 	select {
@@ -882,7 +882,7 @@ func TestFailedRollRecordsTheCommitAndFailingStep(t *testing.T) {
 	root, live, git := setupRollFixture(t, work, "broken view source\n")
 	commit := git("rev-parse", "HEAD")
 
-	_, err := Roll(root, live, true, false, "", &Deps{Stdout: io.Discard, Stderr: io.Discard})
+	_, err := Roll(root, live, true, "", &Deps{Stdout: io.Discard, Stderr: io.Discard})
 	var rf *RollFailedError
 	if !errors.As(err, &rf) {
 		t.Fatalf("expected RollFailedError, got %v", err)
@@ -969,92 +969,6 @@ func TestReportRefusesMismatchedDigestAndRefusedAnswer(t *testing.T) {
 	status, err = Report(old, newFacts, map[string]string{"view": "refused"}, []string{"view"}, live, &out)
 	if err != nil || status != 1 {
 		t.Fatalf("expected status=1 err=nil for refused, got status=%d err=%v", status, err)
-	}
-}
-
-func TestPiExtensionsInvokesBuildAgentDirWithoutRestarts(t *testing.T) {
-	work := t.TempDir()
-	root := filepath.Join(work, "repo")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	type call struct {
-		args []string
-		dir  string
-	}
-	var calls []call
-	deps := &Deps{
-		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			calls = append(calls, call{args: append([]string(nil), args...), dir: opts.Dir})
-			return CmdResult{}, nil
-		},
-	}
-
-	t.Setenv("TILLR_RUN_BIN", "")
-	status, err := RollPiExtensions(root, deps)
-	if err != nil || status != 0 {
-		t.Fatalf("RollPiExtensions failed: status=%d err=%v", status, err)
-	}
-	if len(calls) != 1 || len(calls[0].args) != 2 || calls[0].args[0] != "tillr-run" || calls[0].args[1] != "pi-build-agent-dir" || calls[0].dir != root {
-		t.Fatalf("calls without go.mod = %+v, want tillr-run pi-build-agent-dir", calls)
-	}
-
-	tillrRunDir := filepath.Join(root, "tools", "tillr-run")
-	if err := os.MkdirAll(tillrRunDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tillrRunDir, "go.mod"), []byte("module example.com/tillr-run\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	calls = nil
-	status, err = RollPiExtensions(root, deps)
-	if err != nil || status != 0 {
-		t.Fatalf("RollPiExtensions with go.mod failed: status=%d err=%v", status, err)
-	}
-	wantGo := []string{"go", "-C", tillrRunDir, "run", ".", "pi-build-agent-dir"}
-	if len(calls) != 1 || fmt.Sprint(calls[0].args) != fmt.Sprint(wantGo) || calls[0].dir != root {
-		t.Fatalf("calls with go.mod = %+v, want %v", calls, wantGo)
-	}
-
-	t.Setenv("TILLR_RUN_BIN", "/custom/tillr-run")
-	calls = nil
-	status, err = RollPiExtensions(root, deps)
-	if err != nil || status != 0 {
-		t.Fatalf("RollPiExtensions with TILLR_RUN_BIN failed: status=%d err=%v", status, err)
-	}
-	wantCustom := []string{"/custom/tillr-run", "pi-build-agent-dir"}
-	if len(calls) != 1 || fmt.Sprint(calls[0].args) != fmt.Sprint(wantCustom) || calls[0].dir != root {
-		t.Fatalf("calls with TILLR_RUN_BIN = %+v, want %v", calls, wantCustom)
-	}
-}
-
-func TestRollPiFlagInvokesPiForksBuildPi(t *testing.T) {
-	root := t.TempDir()
-	live := filepath.Join(root, "bin")
-	if err := os.MkdirAll(live, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	type call struct {
-		args []string
-		dir  string
-	}
-	var calls []call
-	deps := &Deps{
-		Git: func(dir string, args ...string) (string, error) {
-			return "", nil
-		},
-		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			calls = append(calls, call{args: append([]string(nil), args...), dir: opts.Dir})
-			return CmdResult{}, nil
-		},
-	}
-	status, err := Roll(root, live, true, true, "", deps)
-	if err != nil || status != 0 {
-		t.Fatalf("Roll --pi failed: status=%d err=%v", status, err)
-	}
-	want := []call{{args: []string{filepath.Join(root, "bin", "pi-forks"), "build-pi"}, dir: root}}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("calls = %+v, want %+v", calls, want)
 	}
 }
 
@@ -1208,7 +1122,7 @@ func main() {
 		},
 	}
 
-	status, err := Roll(root, live, true, false, commitA, deps)
+	status, err := Roll(root, live, true, commitA, deps)
 	if err != nil || status != 0 {
 		t.Fatalf("Roll failed: status=%d err=%v", status, err)
 	}
@@ -1250,7 +1164,7 @@ func main() { os.Exit(1) }
 	git("commit", "-qam", "break tillr-audit smoke")
 	commitB := git("rev-parse", "HEAD")
 
-	status, err = Roll(root, live, true, false, commitB, deps)
+	status, err = Roll(root, live, true, commitB, deps)
 	if err == nil || status == 0 {
 		t.Fatalf("expected Roll to fail on broken tillr-audit smoke, got status=%d err=%v", status, err)
 	}
@@ -1326,7 +1240,7 @@ func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
 			return Run(args, opts, nil)
 		},
 	}
-	if status, err := Roll(root, live, true, false, tip, redDeps); err == nil || status == 0 {
+	if status, err := Roll(root, live, true, tip, redDeps); err == nil || status == 0 {
 		t.Fatalf("red scenario roll succeeded: status=%d err=%v", status, err)
 	}
 	if _, err := os.Stat(filepath.Join(live, "tillr-drain")); !os.IsNotExist(err) {
@@ -1378,7 +1292,7 @@ func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
 			return Run(args, opts, nil)
 		},
 	}
-	if status, err := Roll(root, live, true, false, tip, greenDeps); err != nil || status != 0 {
+	if status, err := Roll(root, live, true, tip, greenDeps); err != nil || status != 0 {
 		t.Fatalf("green scenario roll failed: status=%d err=%v", status, err)
 	}
 	if sawScenarioBinDir == "" {

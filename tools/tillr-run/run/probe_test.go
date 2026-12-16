@@ -60,19 +60,6 @@ func TestInputsDigestStabilityAndSensitivity(t *testing.T) {
 	if err := os.WriteFile(adapter, []byte("#!/bin/sh\necho v1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "bin", "pi-forks.list"), []byte("earendil-works/pi patch/v1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "yolo-packs", "matt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "yolo-packs", "matt", "pack.json"), []byte(`{"name":"matt","version":"1"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	agentDir := filepath.Join(root, "agent")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -120,13 +107,10 @@ func TestInputsDigestStabilityAndSensitivity(t *testing.T) {
 		t.Fatalf("adapter change did not alter InputsDigest")
 	}
 
-	// Pi forks list change MUST alter InputsDigest.
-	if err := os.WriteFile(filepath.Join(root, "bin", "pi-forks.list"), []byte("earendil-works/pi patch/v2\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dForks := InputsDigest(root, "pi", b, "anthropic/claude-test")
-	if dForks == dAdapter {
-		t.Fatalf("pi-forks.list change did not alter InputsDigest")
+	// Environment-supplied agent directory change MUST alter InputsDigest.
+	t.Setenv("PI_CODING_AGENT_DIR", root)
+	if InputsDigest(root, "pi", b, "anthropic/claude-test") == dAdapter {
+		t.Fatalf("agent directory change did not alter InputsDigest")
 	}
 
 	// Native binary change MUST alter InputsDigest.

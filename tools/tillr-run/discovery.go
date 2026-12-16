@@ -98,13 +98,6 @@ func tillrRunSchema() discovery.Schema {
 				Example: "tillr-run claude-quota --help",
 			},
 			{
-				Name:    "pi-build-agent-dir",
-				Group:   "Backends",
-				Short:   "Stage a Pi build agent directory",
-				Usage:   "tillr-run pi-build-agent-dir [flags]",
-				Example: "tillr-run pi-build-agent-dir --help",
-			},
-			{
 				Name:    "pi-stop-at-gap",
 				Group:   "Backends",
 				Short:   "Watch for a pause request and stop a Pi session at a turn gap",

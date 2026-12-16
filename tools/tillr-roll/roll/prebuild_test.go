@@ -99,7 +99,7 @@ func TestRollSurvivesAFailedLauncherPrebuild(t *testing.T) {
 	deps.Run = func(args []string, opts RunOpts) (CmdResult, error) {
 		return CmdResult{}, os.ErrPermission
 	}
-	status, err := Roll(root, live, true, false, "", deps)
+	status, err := Roll(root, live, true, "", deps)
 	if err != nil || status != 0 {
 		t.Fatalf("Roll with a failed prebuild: status=%d err=%v", status, err)
 	}

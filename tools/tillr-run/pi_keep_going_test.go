@@ -323,15 +323,6 @@ func TestPiAdapterRefusesMissingPackagesSettingsAndNode(t *testing.T) {
 			if out, err := exec.Command("git", "init", worktree).CombinedOutput(); err != nil {
 				t.Fatalf("git init: %v: %s", err, out)
 			}
-			for _, p := range []string{"yolo-packs/matt/pack.json", "yolo-packs/matt/files/extensions/x.ts", "bin/pi-forks.list"} {
-				fp := filepath.Join(worktree, p)
-				if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(fp, []byte("{}"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
 		} else {
 			if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte("3da00ddcfa4e958bb43edd694018da26ba760c8d\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -350,17 +341,6 @@ func TestPiAdapterRefusesMissingPackagesSettingsAndNode(t *testing.T) {
 		if err := os.MkdirAll(agentDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if readOnly {
-			setDir := filepath.Join(dir, "agent-dirs", "testkey")
-			agentDir = filepath.Join(setDir, "agent")
-			if err := os.MkdirAll(agentDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(setDir, ".verified"), []byte("testkey\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			writeExecutable(t, filepath.Join(bin, "tillr-run"), "#!/bin/sh\nif [ \"$1\" = pi-build-agent-dir ] && [ \"$2\" = --key ]; then echo testkey; exit 0; fi\nexit 0\n")
-		}
 		return bin, worktree, agentDir
 	}
 
@@ -375,91 +355,50 @@ func TestPiAdapterRefusesMissingPackagesSettingsAndNode(t *testing.T) {
 		return append(env,
 			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"TILLR_PI_FEATURES=parked-tool-calls",
-			"TILLR_PI_BUILDS_DIR="+filepath.Join(dir, "pi-builds"),
-			"TILLR_PI_AGENT_DIRS_DIR="+filepath.Join(dir, "agent-dirs"),
-			"TILLR_DEPLOYED_PI_AGENT_DIR="+filepath.Join(dir, "deployed"),
+			"TILLR_DEPLOYED_PI_AGENT_DIR="+filepath.Join(dir, "agent"),
 			"TILLR_RUN_BIN="+filepath.Join(bin, "tillr-run"),
 		)
 	}
 
-	t.Run("trimmed missing package directory", func(t *testing.T) {
+	t.Run("trimmed absent yolo-patched packages allowed", func(t *testing.T) {
 		bin, worktree, agentDir := setup(t, false)
 		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 		cmd.Dir = worktree
 		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TILLR_PI_FEATURES=parked-tool-calls", "PI_CODING_AGENT_DIR="+agentDir, "TILLR_READ_ONLY_GROUP=")
 		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "refused") || !strings.Contains(string(out), "pi-subagents") {
-			t.Fatalf("expected refusal naming pi-subagents, got err=%v out=%s", err, out)
+		if err != nil {
+			t.Fatalf("expected trimmed worker to allow absent yolo-patched packages, got err=%v out=%s", err, out)
 		}
 	})
 
-	t.Run("read-only missing settings.json", func(t *testing.T) {
+	t.Run("missing environment agent directory refused", func(t *testing.T) {
 		bin, worktree, _ := setup(t, true)
 		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 		cmd.Dir = worktree
 		cmd.Env = readOnlyEnv(bin, worktree)
+		for i, e := range cmd.Env {
+			if strings.HasPrefix(e, "TILLR_DEPLOYED_PI_AGENT_DIR=") {
+				cmd.Env[i] = "TILLR_DEPLOYED_PI_AGENT_DIR=" + filepath.Join(t.TempDir(), "absent-agent")
+			}
+		}
 		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "settings.json") {
-			t.Fatalf("expected refusal naming settings.json, got err=%v out=%s", err, out)
+		if err == nil || !strings.Contains(string(out), "does not exist or is not readable") {
+			t.Fatalf("expected refusal naming the missing agent directory, got err=%v out=%s", err, out)
 		}
 	})
 
-	t.Run("read-only missing package in settings.json", func(t *testing.T) {
-		bin, worktree, agentDir := setup(t, true)
-		if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"packages":["~/.pi/agent/yolo-patched/missing-pkg"]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
-		cmd.Dir = worktree
-		cmd.Env = readOnlyEnv(bin, worktree)
-		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "missing-pkg") {
-			t.Fatalf("expected refusal naming missing-pkg, got err=%v out=%s", err, out)
-		}
-	})
-
-	t.Run("read-only missing node binary", func(t *testing.T) {
+	t.Run("unset agent directory refused", func(t *testing.T) {
 		bin, worktree, _ := setup(t, true)
-		noNodeBin := filepath.Join(t.TempDir(), "sysbin")
-		if err := os.MkdirAll(noNodeBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		for _, sysDir := range []string{"/bin", "/usr/bin"} {
-			entries, err := os.ReadDir(sysDir)
-			if err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
-				t.Fatal(err)
-			}
-			for _, entry := range entries {
-				if entry.Name() == "node" {
-					continue
-				}
-				dst := filepath.Join(noNodeBin, entry.Name())
-				if _, err := os.Lstat(dst); err == nil {
-					continue
-				}
-				if err := os.Symlink(filepath.Join(sysDir, entry.Name()), dst); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
 		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 		cmd.Dir = worktree
-		dir := filepath.Dir(bin)
-		cmd.Env = []string{
-			"PATH=" + bin + string(os.PathListSeparator) + noNodeBin,
-			"HOME=" + os.Getenv("HOME"),
-			"TILLR_PI_FEATURES=parked-tool-calls",
-			"TILLR_PI_BUILDS_DIR=" + filepath.Join(dir, "pi-builds"),
-			"TILLR_PI_AGENT_DIRS_DIR=" + filepath.Join(dir, "agent-dirs"),
-			"TILLR_DEPLOYED_PI_AGENT_DIR=" + filepath.Join(dir, "deployed"),
-			"TILLR_RUN_BIN=" + filepath.Join(bin, "tillr-run"),
+		for _, e := range readOnlyEnv(bin, worktree) {
+			if !strings.HasPrefix(e, "TILLR_DEPLOYED_PI_AGENT_DIR=") && !strings.HasPrefix(e, "PI_CODING_AGENT_DIR=") && !strings.HasPrefix(e, "YOLO_SESSION_HOMES=") {
+				cmd.Env = append(cmd.Env, e)
+			}
 		}
 		out, err := cmd.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "node") {
-			t.Fatalf("expected refusal naming node, got err=%v out=%s", err, out)
+		if err == nil || !strings.Contains(string(out), "agent directory not set") {
+			t.Fatalf("expected refusal for unset agent directory, got err=%v out=%s", err, out)
 		}
 	})
 }

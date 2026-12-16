@@ -63,7 +63,8 @@ cat "$STUB_STREAM"
 	t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
 	t.Setenv("TILLR_SESSION_MODE", "new")
 	t.Setenv("TILLR_TRACE_DIR", filepath.Join(dir, "trace"))
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
+	t.Setenv("TILLR_DEPLOYED_PI_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("TILLR_RUN_TMPDIR", "")
 
 	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
@@ -221,7 +222,8 @@ exit 17
 		"TILLR_PAUSE_REQUEST=",
 		"TILLR_RESUME_PROMPT_FILE=",
 		"TILLR_SESSION_MODE=new",
-		"TILLR_PI_AGENT_DIRS_DIR=",
+		"TILLR_DEPLOYED_PI_AGENT_DIR=",
+		"PI_CODING_AGENT_DIR="+t.TempDir(),
 	)
 	err = cmd.Run()
 	exitErr, ok := err.(*exec.ExitError)
@@ -296,7 +298,8 @@ printf 'inner\n' > "$TMPDIR/inner.log"
 		"TILLR_PAUSE_REQUEST=",
 		"TILLR_RESUME_PROMPT_FILE=",
 		"TILLR_SESSION_MODE=new",
-		"TILLR_PI_AGENT_DIRS_DIR=",
+		"TILLR_DEPLOYED_PI_AGENT_DIR=",
+		"PI_CODING_AGENT_DIR="+t.TempDir(),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run-pi failed: %v\n%s", err, out)

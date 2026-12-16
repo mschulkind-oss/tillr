@@ -386,8 +386,6 @@ exec "`+realTillrRun+`" "$@"
 	}
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	t.Setenv("TILLR_DEPLOYED_PI_AGENT_DIR", agentDir)
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
-	t.Setenv("TILLR_PI_BUILDS_DIR", t.TempDir())
 
 	adapters := []struct {
 		backend string

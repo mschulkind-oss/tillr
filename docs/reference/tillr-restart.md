@@ -24,8 +24,6 @@ covers:
   - tools/tillr-drain/drain/parallel_restart.go
   - tools/tillr-drain/drain/quota_continue.go
   - tools/tillr-drain/drain/post_landing.go
-  - tools/tillr-drain/drain/pi_roll.go
-  - tools/tillr-drain/drain/extension_roll.go
   - tools/tillr-drain/drain/push_refused.go
   - tools/tillr-run/run/pause.go
   - tools/tillr-run/pihelper/stop_at_gap.go

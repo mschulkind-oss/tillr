@@ -122,10 +122,6 @@ func (a *landingAction) submitWithIdle(landing string, run func(string), onIdle 
 	return ""
 }
 
-const piForkPatchRef = "refs/heads/patch/pi"
-
-var piSeriesPaths = []string{"yolo-packs/pi-fork/", "bin/pi-forks.list"}
-
 // rollBlocksDispatch reports whether a trunk landing that may roll or is rolling
 // tillr's binaries is in progress, so no worker or judge run is dispatched against
 // an adapter script from the new commit while old binaries are still installed.
@@ -165,11 +161,6 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 				l.signalGateWake()
 			}
 		}()
-	}
-	mayPiRoll := candidate.BaseRef == piForkPatchRef && l.cfg.PostLanding.Roll.Command != ""
-	if mayPiRoll {
-		l.piRollChecking.Add(1)
-		defer l.piRollChecking.Add(-1)
 	}
 	out, err := l.cfg.Steps.Land(ctx, candidate)
 	if err == nil && out.Result == LandLanded {
@@ -253,22 +244,7 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 		}
 	}
 	r := postLanding.Roll
-	if candidate.BaseRef == piForkPatchRef {
-		if r.Command == "" {
-			l.recordSkippedPiRoll(ctx, tip, "no [roll] command configured")
-			return
-		}
-		l.submitPiRoll(ctx, r.Command, tip, true)
-		return
-	}
-	if r.Command == "" {
-		return
-	}
-	if isExtensionPatchBranch(candidate.BaseRef) {
-		l.submitExtensionRoll(ctx, r.Command, tip)
-		return
-	}
-	if candidate.BaseRef != "" {
+	if r.Command == "" || candidate.BaseRef != "" {
 		return
 	}
 	l.rollChecking.Add(1)
@@ -346,12 +322,6 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			l.signalGateWake()
 			l.signalCIWatchWake()
 		})
-	}
-	if matchesRollPaths(changed, piSeriesPaths) {
-		l.submitPiRoll(ctx, r.Command, tip, false)
-	}
-	if matchesExtensionRollPaths(changed) {
-		l.submitExtensionRoll(ctx, r.Command, tip)
 	}
 }
 

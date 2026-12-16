@@ -1,8 +1,16 @@
 {
   "retired": [
     {
+      "test": "TestAdvanceWatermarkTransitionsAndCarryForward",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
       "test": "TestAsyncBracketStillChecksUntouchedSibling",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestCheckScopedPerCheckOverlapAndExemptions",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
     },
     {
       "test": "TestClaimFastStartOnlyOneWinner",
@@ -21,6 +29,78 @@
       "reason": "retired fresh-start shadow planner (start_view_state_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestConflictAnswersTheParkedCallOnTheWorkersBranch",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictFixFailureAndRetryHaveTheirOwnAttempts",
+      "reason": "conflict-fix run deleted; a returned conflict run is an ordinary producer resume (gp5)"
+    },
+    {
+      "test": "TestConflictFixResumesTheSessionOnTheTrunkTip",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictMovedCandidateCannotResumeAnotherLane",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictRepairPreservesDirtyOriginal",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictWithoutAParkedCallStillRestagesOnTheTrunk",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictedCandidateNotRelandedWithoutRepairOrTrunkMove",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestDesignerCompactPopulatesPiBuildsDirEnvWhenUnset",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestDesignerCompactUsesProcessStepsBaseEnvAndPiBuildsDir",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestDetachedHeavyEarlyRedRevertsCulpritAndRunsReplay",
+      "reason": "the trunk proof no longer bisects or reverts, so no early revert request is made"
+    },
+    {
+      "test": "TestExtensionRollAlongsideToolRoll",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollBlocksRestart",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollCoalescing",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollFailureAndClear",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollHoldRule",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollPatchBranch",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestExtensionRollTrunkPaths",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
       "test": "TestFastStartHoldBeforeClaimCancelsStart",
       "reason": "retired fresh-start shadow planner (start_claim_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
@@ -31,6 +111,66 @@
     {
       "test": "TestFastStartRespectsHigherPlacedLaneReleasedCandidate",
       "reason": "retired fresh-start shadow planner (start_lane_released_order_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestGateRefusalOnConflictRepairStagesBuildOnCandidateCommit",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestHeavyAttributesFirstRedAndGateFault",
+      "reason": "the trunk proof no longer attributes a first red landing"
+    },
+    {
+      "test": "TestHeavyDeferredGateFaultFilesFixerOnNextProofFailure",
+      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
+    },
+    {
+      "test": "TestHeavyDeferredGateFaultFollowedByPassingProofFilesNothing",
+      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
+    },
+    {
+      "test": "TestHeavyDefersOnlyRepairsWhoseDeclaredInputsWereTouched",
+      "reason": "it exercised the proof's automatic revert, which is removed"
+    },
+    {
+      "test": "TestHeavyFirstRedSkipsCommitsNotTouchingReadsAndFilesAgainstTipWhenNoneTouch",
+      "reason": "the trunk proof no longer searches for a first red commit"
+    },
+    {
+      "test": "TestHeavyHistoricalGoFailuresNeedNoFixerAfterFocusedPasses",
+      "reason": "it exercised the proof's automatic revert and focused rerun, both removed"
+    },
+    {
+      "test": "TestHeavyKeepsRecordedFirstRedOnLaterRedTip",
+      "reason": "the trunk proof no longer records a first red landing"
+    },
+    {
+      "test": "TestHeavyLegacyFailureRecoversWhileALaterDeclarationRuns",
+      "reason": "early recovery of a failing check is removed from the proof"
+    },
+    {
+      "test": "TestHeavyNoRevertReasonRecordedForEveryFixerPath",
+      "reason": "the proof no longer attempts or refuses an automatic revert"
+    },
+    {
+      "test": "TestHeavyProcessReplaysAFailedCheckWhileTheNextOneRuns",
+      "reason": "early recovery of a failing check is removed from the proof"
+    },
+    {
+      "test": "TestHeavyProofFailingSetSurvivesLoopRestartAndCancelledProof",
+      "reason": "the focused failing-test memory is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestHeavyProofRunsOnlyFailingTestsUntilTheyPassThenWholeSuite",
+      "reason": "the focused rerun is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestHeavyProofUnnamedFailureStillRunsWhole",
+      "reason": "the focused rerun is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestHeavyRunReuseCounts",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
     },
     {
       "test": "TestIdleUnchangedIgnoresStartSnapshotLastEventSeqOnly",
@@ -53,8 +193,20 @@
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestLoopStartupAndPassPiBuildStaleAlarm",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestMechanicalRebasePassBoundExhaustionFallsThroughToConflictFix",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
       "test": "TestNextStartDoesNotWaitOnASyncInItsRead",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestNonZeroConflictMarkersStillEnterConflictFix",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
     },
     {
       "test": "TestNoteLaneWriteCountsTheLane",
@@ -65,8 +217,52 @@
       "reason": "retired fresh-start shadow planner (start_view_notes_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestOperatorRetryAfterParallelWorkflowAndConflictFixUsesNextAttempt",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
       "test": "TestPendingOnlyPlansCompletionButNotFreshStart",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestPendingRestartHoldsConflictedGatedCandidate",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestPiBuildStaleAlarm",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestPiBuildStaleNotRaisedWhileRollInProgress",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestPostLandingPiRollCoalesces",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestPostLandingPiRollFailureAndSkipRaiseWhyCondition",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestPostLandingPiRollFailurePreservesWorkingPiAndRecordsAction",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestPostLandingPiSeriesRoll",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestReadGatePolicyRedCapDefaultsAndValidation",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestReadGatePolicyTestBudgetsAbsentAndValid",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestReadGatePolicyTestBudgetsRejectsInvalid",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
     },
     {
       "test": "TestReadStartItemsSignatureDetectsRawEditsAndIgnoresRowOrder",
@@ -75,6 +271,22 @@
     {
       "test": "TestReadStartItemsSignatureUsesNoTempSortOrJSONGroupArray",
       "reason": "retired fresh-start shadow planner (start_item_sync_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestReadStatusPopulatesDisabledCount",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusRecordsGateTierOnFirstRedLanding",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusReportsLiveRunningProofOnlyWhileLocked",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusUsesClassifier",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
     },
     {
       "test": "TestReleaseByNameLeavesAFoldedUnsettledRunHoldingItsLane",
@@ -99,6 +311,14 @@
     {
       "test": "TestRetractClaimRefreshesLaneAvailability",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestRollCommandWithNoPathsRunsOnlyForkRoll",
+      "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestScopesOverlapPrefixAndObservedReads",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
     },
     {
       "test": "TestStartCoordinatorPollsWithoutFilesystemWatcher",
@@ -233,6 +453,10 @@
       "reason": "retired fresh-start shadow planner (start_watcher_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestStatusReadsConfiguredTrunkBranchWithoutMain",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
       "test": "TestSyncReadsOnlyWhatItsInputsChanged",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
@@ -249,172 +473,16 @@
       "reason": "retired fresh-start shadow planner (start_lane_released_order_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
-      "test": "TestWriteHoldsIsOneTransaction",
-      "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
-    },
-    {
-      "test": "TestDetachedHeavyEarlyRedRevertsCulpritAndRunsReplay",
-      "reason": "the trunk proof no longer bisects or reverts, so no early revert request is made"
-    },
-    {
-      "test": "TestHeavyAttributesFirstRedAndGateFault",
-      "reason": "the trunk proof no longer attributes a first red landing"
-    },
-    {
-      "test": "TestHeavyDeferredGateFaultFilesFixerOnNextProofFailure",
-      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
-    },
-    {
-      "test": "TestHeavyDeferredGateFaultFollowedByPassingProofFilesNothing",
-      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
-    },
-    {
-      "test": "TestHeavyDefersOnlyRepairsWhoseDeclaredInputsWereTouched",
-      "reason": "it exercised the proof's automatic revert, which is removed"
-    },
-    {
-      "test": "TestHeavyFirstRedSkipsCommitsNotTouchingReadsAndFilesAgainstTipWhenNoneTouch",
-      "reason": "the trunk proof no longer searches for a first red commit"
-    },
-    {
-      "test": "TestHeavyHistoricalGoFailuresNeedNoFixerAfterFocusedPasses",
-      "reason": "it exercised the proof's automatic revert and focused rerun, both removed"
-    },
-    {
-      "test": "TestHeavyKeepsRecordedFirstRedOnLaterRedTip",
-      "reason": "the trunk proof no longer records a first red landing"
-    },
-    {
-      "test": "TestHeavyLegacyFailureRecoversWhileALaterDeclarationRuns",
-      "reason": "early recovery of a failing check is removed from the proof"
-    },
-    {
-      "test": "TestHeavyNoRevertReasonRecordedForEveryFixerPath",
-      "reason": "the proof no longer attempts or refuses an automatic revert"
-    },
-    {
-      "test": "TestHeavyProcessReplaysAFailedCheckWhileTheNextOneRuns",
-      "reason": "early recovery of a failing check is removed from the proof"
-    },
-    {
-      "test": "TestHeavyProofFailingSetSurvivesLoopRestartAndCancelledProof",
-      "reason": "the focused failing-test memory is removed; a failed test is disabled at once"
-    },
-    {
-      "test": "TestHeavyProofRunsOnlyFailingTestsUntilTheyPassThenWholeSuite",
-      "reason": "the focused rerun is removed; a failed test is disabled at once"
-    },
-    {
-      "test": "TestHeavyProofUnnamedFailureStillRunsWhole",
-      "reason": "the focused rerun is removed; a failed test is disabled at once"
-    },
-    {
-      "test": "TestConflictAnswersTheParkedCallOnTheWorkersBranch",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictFixResumesTheSessionOnTheTrunkTip",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictMovedCandidateCannotResumeAnotherLane",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictRepairPreservesDirtyOriginal",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictWithoutAParkedCallStillRestagesOnTheTrunk",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestConflictedCandidateNotRelandedWithoutRepairOrTrunkMove",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestGateRefusalOnConflictRepairStagesBuildOnCandidateCommit",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestMechanicalRebasePassBoundExhaustionFallsThroughToConflictFix",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestNonZeroConflictMarkersStillEnterConflictFix",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestOperatorRetryAfterParallelWorkflowAndConflictFixUsesNextAttempt",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
-      "test": "TestPendingRestartHoldsConflictedGatedCandidate",
-      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
-    },
-    {
       "test": "TestWarmFooterConflictFixFallsBackToFreshSession",
       "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
     },
     {
-      "test": "TestConflictFixFailureAndRetryHaveTheirOwnAttempts",
-      "reason": "conflict-fix run deleted; a returned conflict run is an ordinary producer resume (gp5)"
-    },
-    {
-      "test": "TestAdvanceWatermarkTransitionsAndCarryForward",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestCheckScopedPerCheckOverlapAndExemptions",
-      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
-    },
-    {
-      "test": "TestHeavyRunReuseCounts",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestReadGatePolicyRedCapDefaultsAndValidation",
-      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
-    },
-    {
-      "test": "TestReadGatePolicyTestBudgetsAbsentAndValid",
-      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
-    },
-    {
-      "test": "TestReadGatePolicyTestBudgetsRejectsInvalid",
-      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
-    },
-    {
-      "test": "TestReadStatusPopulatesDisabledCount",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestReadStatusRecordsGateTierOnFirstRedLanding",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestReadStatusReportsLiveRunningProofOnlyWhileLocked",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestReadStatusUsesClassifier",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestScopesOverlapPrefixAndObservedReads",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
-      "test": "TestStatusReadsConfiguredTrunkBranchWithoutMain",
-      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
-    },
-    {
       "test": "TestWatermarkMigrationAndCorruptFallback",
       "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestWriteHoldsIsOneTransaction",
+      "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     }
   ]
 }

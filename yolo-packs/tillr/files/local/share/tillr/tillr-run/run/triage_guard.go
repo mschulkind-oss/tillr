@@ -160,8 +160,6 @@ kill() {
 
 	env = withoutEnv(env, "GIT_OPTIONAL_LOCKS")
 	env = append(env, "GIT_OPTIONAL_LOCKS=0")
-	env = withoutEnv(env, "TILLR_PI_AGENT_DIRS_DIR")
-	env = append(env, "TILLR_PI_AGENT_DIRS_DIR=")
 	env = withoutEnv(env, "BASH_ENV")
 	env = append(env, "BASH_ENV="+bashEnvPath)
 	env = withoutEnv(env, "TILLR_SEAT_BASH_ENV")
@@ -433,7 +431,7 @@ case "$GROUP" in
         ;;
     run)
         case "$VERB" in
-            status|lanes|pi-build-agent-dir|pi-stop-at-gap|pi-compact|extract-report|-h|--help|--version)
+            status|lanes|pi-stop-at-gap|pi-compact|extract-report|-h|--help|--version)
                 run_real "$@"
                 ;;
             *)

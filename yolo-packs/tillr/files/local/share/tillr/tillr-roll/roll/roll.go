@@ -553,21 +553,7 @@ func RunScenarios(root, source, stage, work, tip, store string, buildEnv []strin
 }
 
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.
-func Roll(root, live string, noRequest, buildPi bool, commit string, deps *Deps) (int, error) {
-	if buildPi {
-		status, err := deps.git(root, "status", "--porcelain")
-		if err != nil {
-			return 1, err
-		}
-		if status != "" {
-			return 1, errors.New("refusing a dirty checkout")
-		}
-		if _, err := deps.run([]string{filepath.Join(root, "bin/pi-forks"), "build-pi"}, RunOpts{Dir: root}); err != nil {
-			return 1, err
-		}
-		return 0, nil
-	}
-
+func Roll(root, live string, noRequest bool, commit string, deps *Deps) (int, error) {
 	store := filepath.Join(root, ".tillr/state.db")
 	if err := os.MkdirAll(filepath.Dir(live), 0o755); err != nil {
 		return 1, err
@@ -627,25 +613,6 @@ func Roll(root, live string, noRequest, buildPi bool, commit string, deps *Deps)
 		_, _ = fmt.Fprintf(deps.stderr(), "tillr-roll: launcher prebuild skipped: %v\n", err)
 	}
 	return status, nil
-}
-
-// RollPiExtensions rebuilds the drain pi extensions agent directory without restarting drain/view.
-func RollPiExtensions(root string, deps *Deps) (int, error) {
-	var args []string
-	if runBin := strings.TrimSpace(os.Getenv("TILLR_RUN_BIN")); runBin != "" {
-		args = []string{runBin, "pi-build-agent-dir"}
-	} else {
-		tillrRunDir := filepath.Join(root, "tools", "tillr-run")
-		if info, err := os.Stat(filepath.Join(tillrRunDir, "go.mod")); err == nil && !info.IsDir() {
-			args = []string{"go", "-C", tillrRunDir, "run", ".", "pi-build-agent-dir"}
-		} else {
-			args = []string{"tillr-run", "pi-build-agent-dir"}
-		}
-	}
-	if _, err := deps.run(args, RunOpts{Dir: root}); err != nil {
-		return 1, err
-	}
-	return 0, nil
 }
 
 // defaultRestart asks one role's installed program to restart and wait, and reads the

@@ -98,10 +98,10 @@ func Read(r *store.Reader, now time.Time, policy *Policy, current ...Hold) ([]Al
 // change with the clock, so a caller that reads alarms repeatedly can keep one while the
 // store is unchanged and ask At for the clock-dependent quota alarms on each read.
 type Stored struct {
-	infra, rolls, piBuilds, piSettledIdle, settingsDrift, gateStart, installedGateFault, trunkProof, unknownBackendState, sideDuty []Alarm
-	unsettledWatch                                                                                                                 unsettledWatchSummary
-	holds                                                                                                                          []Hold
-	holdsErr                                                                                                                       error
+	infra, rolls, piSettledIdle, settingsDrift, gateStart, installedGateFault, trunkProof, unknownBackendState, sideDuty []Alarm
+	unsettledWatch                                                                                                       unsettledWatchSummary
+	holds                                                                                                                []Hold
+	holdsErr                                                                                                             error
 }
 
 // ReadStored reads the clock-independent part of the alarms.
@@ -111,10 +111,6 @@ func ReadStored(r *store.Reader) (*Stored, error) {
 		return nil, err
 	}
 	rolls, err := storeRollAlarm(r)
-	if err != nil {
-		return nil, err
-	}
-	piBuilds, err := piBuildStaleAlarm(r)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +146,7 @@ func ReadStored(r *store.Reader) (*Stored, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Stored{infra: infra, rolls: rolls, piBuilds: piBuilds, piSettledIdle: piSettledIdle, settingsDrift: settingsDrift, gateStart: gateStart, installedGateFault: installedGateFault, trunkProof: trunkProof, unknownBackendState: unknownBackendState, sideDuty: sideDuty, unsettledWatch: unsettledWatch}
+	s := &Stored{infra: infra, rolls: rolls, piSettledIdle: piSettledIdle, settingsDrift: settingsDrift, gateStart: gateStart, installedGateFault: installedGateFault, trunkProof: trunkProof, unknownBackendState: unknownBackendState, sideDuty: sideDuty, unsettledWatch: unsettledWatch}
 	// Read holds only for the cases Read read them in: when nothing is active before the
 	// quota alarms, At needs them only if a quota alarm appears, so the read is kept either
 	// way and its error is reported only when At needs the holds.
@@ -165,7 +161,16 @@ func (s *Stored) At(r *store.Reader, now time.Time, policy *Policy, current ...H
 	if err != nil {
 		return nil, err
 	}
-	active := append(append(append(append(append(append(append(append(append(append(append([]Alarm(nil), s.infra...), windows...), s.rolls...), s.piBuilds...), s.piSettledIdle...), s.settingsDrift...), s.gateStart...), s.installedGateFault...), s.trunkProof...), s.unknownBackendState...), s.sideDuty...)
+	active := append([]Alarm(nil), s.infra...)
+	active = append(active, windows...)
+	active = append(active, s.rolls...)
+	active = append(active, s.piSettledIdle...)
+	active = append(active, s.settingsDrift...)
+	active = append(active, s.gateStart...)
+	active = append(active, s.installedGateFault...)
+	active = append(active, s.trunkProof...)
+	active = append(active, s.unknownBackendState...)
+	active = append(active, s.sideDuty...)
 	unsettled, err := s.unsettledWatch.alarm(r, now)
 	if err != nil {
 		return nil, err

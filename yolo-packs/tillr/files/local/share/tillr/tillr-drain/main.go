@@ -1346,7 +1346,7 @@ func loopFace(args []string) int {
 	backoffBase := fs.Duration("backoff-base", drain.DefaultBackoffBase, "the wait before the next attempt after the first consecutive infrastructure failure; each further one doubles it, up to 5m. It is a wait and not a stop: the loop reports the failure and keeps trying, because the pile still holds work")
 	fallbackPoll := fs.Duration("fallback-poll", drain.DefaultFallbackPollInterval, "fallback store reconciliation poll interval when no relayed notification arrives (D-SN6)")
 	defaultNodeTimeout := fs.Duration("default-node-timeout", time.Duration(drain.DefaultNodeTimeoutMS)*time.Millisecond, "default wall timeout for build, design, and evaluation (verify, review, docs, plan) workflow nodes without an explicit timeout_ms (0 disables)")
-	classifyUnanchored := fs.Bool("classify-unanchored", true, "classify write_paths for an unanchored repository request before a lane is allocated, even with no bin/pi-forks.list")
+	classifyUnanchored := fs.Bool("classify-unanchored", true, "classify write_paths for an unanchored repository request before a lane is allocated, even when no fork catalog file is present")
 	noNotify := fs.Bool("no-notify", false, "disable local notification relay subscription and rely on fallback polling only (D-SN7)")
 	policyPath := fs.String("policy", "", "the backend policy (default <root>/config/tillr/backend-policy.json)")
 	profileName := fs.String("profile", "", "the named seat profile from the user's tillr configuration directory (backend-policy.<name>.json); --policy wins when both are given")

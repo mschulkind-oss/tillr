@@ -1547,7 +1547,6 @@ func TestExecResumeContinuesTheSameRunAndAppendsItsLog(t *testing.T) {
 func TestPiHelperFacesHelp(t *testing.T) {
 	faces := []string{
 		"claude-quota",
-		"pi-build-agent-dir",
 		"pi-stop-at-gap",
 		"pi-compact",
 		"pi-landing-call-held",
