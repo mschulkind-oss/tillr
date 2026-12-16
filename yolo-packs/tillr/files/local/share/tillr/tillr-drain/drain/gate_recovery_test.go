@@ -1187,3 +1187,25 @@ func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t 
 		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)
 	}
 }
+
+func TestRunDirectGateChecksRejectsInvalidFastTimeoutDeclaration(t *testing.T) {
+	wt := t.TempDir()
+	checksDir := filepath.Join(wt, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bad := `{"id":"bad","label":"bad","command":["true"],"scope":"tree","tier":"fast","budget_ms":1000,"timeout_ms":5000}`
+	if err := os.WriteFile(filepath.Join(checksDir, "bad.json"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	passed, detail, err := runDirectGateChecks(context.Background(), wt, "", "", wt)
+	if err != nil {
+		t.Fatalf("runDirectGateChecks error: %v", err)
+	}
+	if passed {
+		t.Fatalf("runDirectGateChecks unexpectedly passed on invalid fast timeout_ms declaration")
+	}
+	if !strings.Contains(detail, "timeout_ms is not allowed for tier fast") {
+		t.Fatalf("expected timeout_ms validation error in detail, got %q", detail)
+	}
+}

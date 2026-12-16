@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -61,6 +63,54 @@ func Parse(raw []byte) (File, error) {
 		return File{}, err
 	}
 	return file, nil
+}
+
+// ValidateDirectory reads and validates every direct *.json check declaration in dir,
+// rejecting non-regular files, invalid declarations, empty command entries, duplicate ids,
+// and directories with no *.json declarations.
+func ValidateDirectory(dir string) ([]File, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", dir, err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s contains no *.json check declarations", dir)
+	}
+	decls := make([]File, 0, len(names))
+	seenIDs := make(map[string]string, len(names))
+	for _, name := range names {
+		file := filepath.Join(dir, name)
+		info, err := os.Stat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("check declaration %s: expected a regular file", file)
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("reading check declaration %s: %w", file, err)
+		}
+		decl, err := Parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("check declaration %s: %w", file, err)
+		}
+		for _, arg := range decl.Command {
+			if strings.TrimSpace(arg) == "" {
+				return nil, fmt.Errorf("check declaration %s: command entries must not be empty", file)
+			}
+		}
+		if prev, dup := seenIDs[decl.ID]; dup {
+			return nil, fmt.Errorf("check declaration %s: id %q is already declared in %s", file, decl.ID, prev)
+		}
+		seenIDs[decl.ID] = file
+		decls = append(decls, decl)
+	}
+	return decls, nil
 }
 
 // Validate applies the declaration rules for id, label, command, scope, tier,

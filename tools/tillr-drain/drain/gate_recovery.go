@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-gate/checkdecl"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -199,15 +200,6 @@ WHERE kind IN (?, ?) AND seq > ? AND object_id = ?
 	return err == nil && count > 0
 }
 
-type directCheckDecl struct {
-	ID      string   `json:"id"`
-	Command []string `json:"command"`
-	Scope   string   `json:"scope"`
-	Tier    string   `json:"tier"`
-	Reads   []string `json:"reads"`
-	Needs   []string `json:"needs"`
-}
-
 // runDirectGateChecks reads the candidate worktree's configured checks_dir and runs
 // every fast declaration (tier == "fast") and landing check (scope == "change", passing
 // base and head, respecting declared reads when applicable) directly in the candidate
@@ -226,7 +218,7 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 	if err != nil {
 		return false, fmt.Sprintf("reading check directory %s: %v", checksDir, err), nil
 	}
-	var decls []directCheckDecl
+	var decls []checkdecl.File
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -240,12 +232,9 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 		if err != nil {
 			return false, fmt.Sprintf("reading check declaration %s: %v", path, err), nil
 		}
-		var decl directCheckDecl
-		if err := json.Unmarshal(raw, &decl); err != nil {
-			return false, fmt.Sprintf("parsing check declaration %s: %v", path, err), nil
-		}
-		if decl.ID == "" {
-			return false, fmt.Sprintf("check declaration %s has no id", path), nil
+		decl, err := checkdecl.Parse(raw)
+		if err != nil {
+			return false, fmt.Sprintf("check declaration %s: %v", path, err), nil
 		}
 		if decl.Tier == "fast" || decl.Scope == "change" {
 			decls = append(decls, decl)

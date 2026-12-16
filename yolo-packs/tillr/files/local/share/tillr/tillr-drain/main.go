@@ -43,6 +43,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-gate/checkdecl"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1781,6 +1782,17 @@ func loopFace(args []string) int {
 	}
 	if hooks == nil && (*gate == "" || *land == "" || *verdict == "") {
 		return failStartup(drain.Usagef("loop needs --gate, --land and --verdict: the three programs that judge a candidate, and the loop judges nothing itself"))
+	}
+	if !nonLanding && hooks == nil {
+		checksDir := filepath.Join(*root, filepath.FromSlash(repositorySettings.ChecksDir()))
+		_, statErr := os.Stat(checksDir)
+		if repositorySettings.Gate.ChecksDir != "" || statErr == nil {
+			if _, err := checkdecl.ValidateDirectory(checksDir); err != nil {
+				return failStartup(drain.Usagef("gate checks: %v", err))
+			}
+		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return failStartup(drain.Usagef("gate checks: %s: %v", checksDir, statErr))
+		}
 	}
 	var laneRootReason string
 	*laneRoot, laneRootReason = resolveLaneRoot(*root, *laneRoot)
