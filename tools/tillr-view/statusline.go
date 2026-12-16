@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -44,6 +45,7 @@ type statuslineLane struct {
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
 	Text               string             `json:"text"`
+	Charter            string             `json:"charter,omitempty"`
 	RunningLanes       int                `json:"running_lanes"`
 	TargetLanes        int                `json:"target_lanes"`
 	Queued             int                `json:"queued"`
@@ -228,6 +230,15 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		if !schemaSupported(version) {
 			return schemaMismatch{version: version}
 		}
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSpace(declared.Name)
+		if !declared.Default && name != "" && name != "default" && name != definition.GitLandingName {
+			out.Charter = name
+		}
+
 		session, active, sessionState, note, err := readLoopSessionState(r, now)
 		if err != nil {
 			return err
@@ -533,6 +544,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		} else {
 			parts = append(parts, "tillr idle")
 		}
+		if p.Charter != "" {
+			parts = append(parts, "charter: "+p.Charter)
+		}
 		if p.Queued > 0 {
 			parts = append(parts, fmt.Sprintf("%d queued", p.Queued))
 		}
@@ -558,6 +572,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
 	} else {
 		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+	}
+	if p.Charter != "" {
+		parts = append(parts, "charter: "+p.Charter)
 	}
 	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") {
 		parts = append(parts, stopReason)

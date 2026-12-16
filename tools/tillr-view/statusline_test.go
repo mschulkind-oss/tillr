@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -60,11 +61,64 @@ func TestStatuslineEmptyIdleStore(t *testing.T) {
 	if payload.Text != "tillr idle" {
 		t.Fatalf("payload.Text = %q, want %q", payload.Text, "tillr idle")
 	}
+	if payload.Charter != "" {
+		t.Fatalf("default payload.Charter = %q, want empty", payload.Charter)
+	}
 	if payload.RunningLanes != 0 || payload.TargetLanes != 0 || payload.Queued != 0 || payload.Blocked != 0 || payload.Alarms != 0 {
 		t.Fatalf("expected zero counts for empty store, got %+v", payload)
 	}
 	if payload.CongestionState != "" || payload.CacheHitPct != 0 || payload.TimeGoodputPct != 0 || payload.GateQueueWaitP50MS != 0 {
 		t.Fatalf("expected empty throughput metrics for empty store, got %+v", payload)
+	}
+}
+
+func TestStatuslineGitLeanCharter(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	ctx := context.Background()
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitionPath := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json")
+	raw, err := os.ReadFile(definitionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+
+	var textBuf bytes.Buffer
+	code := statuslineFace([]string{"--store", storePath, "--now", now.Format(time.RFC3339)}, &textBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline exited %d, want 0", code)
+	}
+	gotText := strings.TrimSpace(textBuf.String())
+	if gotText != "tillr idle · charter: git-lean" {
+		t.Fatalf("statusline text = %q, want charter on idle line", gotText)
+	}
+
+	var jsonBuf bytes.Buffer
+	code = statuslineFace([]string{"--store", storePath, "--now", now.Format(time.RFC3339), "--json"}, &jsonBuf)
+	if code != record.ExitOK {
+		t.Fatalf("statusline --json exited %d, want 0", code)
+	}
+	var payload statuslinePayload
+	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal statusline JSON: %v", err)
+	}
+	if payload.Charter != "git-lean" {
+		t.Fatalf("payload.Charter = %q, want %q", payload.Charter, "git-lean")
+	}
+	if payload.Text != gotText {
+		t.Fatalf("payload.Text = %q, want %q", payload.Text, gotText)
 	}
 }
 
