@@ -779,3 +779,97 @@ func TestRoadmapFocusTwoRoadmapsHeldByDispatchScope(t *testing.T) {
 		t.Fatalf("item-in-c (roadmap %s outside focus) not held by dispatch scope", roadmapC)
 	}
 }
+
+// A doc-triage item on a roadmap outside dispatch_roadmap_focus holds on the dispatch scope
+// like other intake sources, while the focused roadmap's doc-triage item is not scope-held.
+func TestRoadmapFocusHoldsOtherRoadmapDocTriageDesk(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const named = "docs/tillr/roadmap.md"
+	const other = "docs/other/roadmap.md"
+
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rows := []struct {
+			id      string
+			roadmap string
+			doc     string
+			rank    string
+		}{
+			{id: "doc-triage-named", roadmap: named, doc: "docs/design/named.md", rank: "r-00010"},
+			{id: "doc-triage-other", roadmap: other, doc: "docs/design/other.md", rank: "r-00020"},
+		}
+		for _, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, roadmap_file, design_doc, updated_at) VALUES (?, ?, 'in-queue', 'design', ?, 0, ?, ?, ?, 1)`,
+				r.id, r.id, r.rank, definition.IntakeSourceDocTriage, r.roadmap, r.doc); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		for _, lane := range []string{"lane-1", "lane-2"} {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root:     dir,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "bin/pi"}},
+		Seats:    map[string]string{"design": "pi"},
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceDocTriage}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchRoadmapFocus, []string{named}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	decisions := make(map[string]Decision)
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		envs, err := Plan(r, Pass{Now: "2026-12-07T15:00:00Z", AvailableLanes: &[]string{"lane-1", "lane-2"}}, pol, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if d := decisions["doc-triage-named"]; d.Reason == drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceDocTriage {
+		t.Fatalf("doc-triage-named = %+v, focused roadmap must not be scope-held", d)
+	}
+	if d := decisions["doc-triage-other"]; d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceDocTriage {
+		t.Fatalf("doc-triage-other = %+v, want hold %s: %s (other roadmap paused despite listed source)", d, drainmodel.ReasonIntakeSourcePaused, definition.IntakeSourceDocTriage)
+	}
+}

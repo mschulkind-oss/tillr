@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +85,27 @@ func TestScaleFaceWaitWithNoLoopReturnsAtOnceAndPauseSaysItHadNothingToPause(t *
 	}
 	if !strings.Contains(out, "no loop is running") {
 		t.Errorf("output does not say no loop is running: %q", out)
+	}
+}
+
+func TestScaleFaceWarnsWhenCommentsMaxRunningExceedsLanes(t *testing.T) {
+	root, storePath := configFixture(t)
+	writeScaleFixtureFile(t, filepath.Join(root, ".tillr.toml"), "[comments]\npaths = [\"docs/design/\"]\nmax_running = 4\n")
+	code, out := runScaleFace(t, "--root", root, "--store", storePath, "--lanes", "2")
+	if code != 0 {
+		t.Fatalf("scale exit %d: %s", code, out)
+	}
+	if !strings.Contains(out, "comments.max_running 4 exceeds ordinary lane target 2") {
+		t.Fatalf("scale output does not warn about the desk clamp: %q", out)
+	}
+	if code, out := runScaleFace(t, "--root", root, "--store", storePath, "--lanes", "4"); code != 0 || strings.Contains(out, "exceeds") {
+		t.Fatalf("scale to 4 lanes exit %d, warned=%v: %q", code, strings.Contains(out, "exceeds"), out)
+	}
+}
+
+func writeScaleFixtureFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

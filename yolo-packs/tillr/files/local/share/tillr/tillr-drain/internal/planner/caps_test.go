@@ -13,6 +13,7 @@ import (
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -322,5 +323,33 @@ func TestRenameClaimedAgentSlotUpdatesActiveRuns(t *testing.T) {
 	}
 	if p.lastCapDeferred != newKey {
 		t.Fatalf("lastCapDeferred = %q, want %q", p.lastCapDeferred, newKey)
+	}
+}
+
+func TestCommentsMaxRunningClampedToOrdinaryLanes(t *testing.T) {
+	t.Parallel()
+	if got := commentsMaxRunning(&settings.Comments{MaxRunning: 5}, 2); got != 2 {
+		t.Fatalf("explicit max_running 5 with 2 ordinary lanes = %d, want clamp to 2", got)
+	}
+	if got := commentsMaxRunning(&settings.Comments{MaxRunning: 1}, 2); got != 1 {
+		t.Fatalf("explicit max_running 1 with 2 ordinary lanes = %d, want 1", got)
+	}
+}
+
+func TestCommentDeskSlotCountsAgainstOrdinaryPool(t *testing.T) {
+	t.Parallel()
+	p := &planner{
+		RunningAgentLimit:    2,
+		ActiveOrdinaryAgents: map[string]string{"run-ord-1": "item-ord-1"},
+		ActiveExpressAgents:  map[string]string{},
+		activeMechanicAgents: map[string]string{},
+		Held:                 map[string]bool{"desk-a": true},
+		activeRuns:           map[string]ActiveRun{},
+	}
+	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build") {
+		t.Fatal("ordinary slot should be closed: 1 ordinary run plus 1 running desk fill ordinary_lanes=2")
+	}
+	if p.lastCapHold != "ordinary pool cap (2/2)" {
+		t.Fatalf("lastCapHold = %q, want ordinary pool cap (2/2)", p.lastCapHold)
 	}
 }

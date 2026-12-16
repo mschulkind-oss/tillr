@@ -1123,6 +1123,11 @@ func scaleFace(args []string) int {
 	} else {
 		if req.Ordinary != nil {
 			fmt.Printf("loop: saved machine-local ordinary lane target %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.Ordinary, *path)
+			if *root != "" {
+				if cfg, err := settings.Read(*root); err == nil && cfg.Comments != nil && cfg.Comments.MaxRunning > int64(*req.Ordinary) {
+					fmt.Printf("loop: comments.max_running %d exceeds ordinary lane target %d; comment desks are clamped to %d and share the ordinary lanes\n", cfg.Comments.MaxRunning, *req.Ordinary, *req.Ordinary)
+				}
+			}
 		}
 		if req.Express != nil {
 			fmt.Printf("loop: saved machine-local express lane target %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.Express, *path)

@@ -22,6 +22,8 @@ func TestCommentHoldScopeAndLiveRun(t *testing.T) {
 			id := takeFixtureComment(t, f, server.URL)
 			doc := "docs/design/example.md"
 			if mode == "other-document" {
+				// The open desk takes one ordinary lane; a second leaves room for the other document.
+				l.cfg.Lanes = append(l.cfg.Lanes, "lane-2")
 				doc = "docs/design/other.md"
 				writeForkFile(t, filepath.Join(f.root, doc), "# Another design\n")
 				runGit(t, f.root, "add", doc)

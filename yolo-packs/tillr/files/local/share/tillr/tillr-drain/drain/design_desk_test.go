@@ -121,7 +121,8 @@ func TestDeskCapacityAndDocumentWait(t *testing.T) {
 			t.Fatalf("unexpected decision %+v", d)
 		}
 	}
-	if dispatched != 3 || waiting != 1 {
+	// comments.max_running 3 is clamped to the one ordinary lane, so one desk runs.
+	if dispatched != 1 || waiting != 3 {
 		t.Fatalf("dispatches=%d waits=%d", dispatched, waiting)
 	}
 	// Changing the configured limit and persisting a lease exercises occupied
@@ -176,7 +177,9 @@ func TestDocumentDeskWait(t *testing.T) {
 	}
 }
 
-func TestDesignDeskLeavesPoolLaneFree(t *testing.T) {
+// A desk takes an ordinary_lanes slot rather than leaving the pool free: with one ordinary
+// lane, the desk runs and the build item waits for the pool.
+func TestDesignDeskSharesOrdinaryPool(t *testing.T) {
 	f, l := passFixture(t, "item-write", "item-build")
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Comments = &settings.Comments{Paths: []string{"docs/design/"}, MaxRunning: 3}
@@ -186,8 +189,14 @@ func TestDesignDeskLeavesPoolLaneFree(t *testing.T) {
 	for _, p := range mustPlan(t, l) {
 		seen[p.decision.ItemID] = p.decision
 	}
-	if seen["item-write"].LaneID != "desk-example" || seen["item-build"].LaneID != "lane-1" {
-		t.Fatalf("pool and desk assignments %+v", seen)
+	dispatched := 0
+	for _, d := range seen {
+		if d.Action == ActionDispatch {
+			dispatched++
+		}
+	}
+	if dispatched != 1 {
+		t.Fatalf("dispatched %d items on one ordinary lane beside a desk, want 1: %+v", dispatched, seen)
 	}
 }
 
@@ -480,5 +489,38 @@ func TestCommentDesksMaxRunningFollowsOrdinaryLanesAndHonorsExplicitSetting(t *t
 	}
 	if got := countDispatched([]string{"lane-1", "lane-2", "lane-3", "lane-4"}, cfgExplicit.Comments); got != 2 {
 		t.Fatalf("explicit max_running=2 with 4 ordinary lanes dispatched = %d, want 2", got)
+	}
+}
+
+// Comment desks share ordinary_lanes with ordinary work: an explicit comments.max_running
+// above the ordinary lane count is clamped to it, so five desks start only two at a time.
+func TestCommentDesksClampedToOrdinaryLanesWhenMaxRunningExceeds(t *testing.T) {
+	ids := make([]string, 0, 5)
+	for i := 0; i < 5; i++ {
+		ids = append(ids, fmt.Sprintf("item-comments-clamp%d-1", i))
+	}
+	f, l := passFixture(t, ids...)
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	for i := 0; i < 5; i++ {
+		doc := fmt.Sprintf("docs/design/clamp%d.md", i)
+		setDesignFenceAndDoc(t, f, fmt.Sprintf("item-comments-clamp%d-1", i), doc, doc)
+	}
+	lanes := []string{"lane-1", "lane-2"}
+	got := planDecisionByItem(t, f, Pass{
+		Now:            at.Format(time.RFC3339Nano),
+		AvailableLanes: &lanes,
+		ItemWorktrees:  true,
+		Comments:       &settings.Comments{MaxRunning: 5},
+		Build:          l.plannerBuild(),
+	}, l.cfg.Policy)
+	dispatched := 0
+	for _, id := range ids {
+		if got[id].Action == ActionDispatch {
+			dispatched++
+		}
+	}
+	if dispatched != 2 {
+		t.Fatalf("comment desks dispatched = %d, want 2 (max_running clamped to ordinary_lanes)", dispatched)
 	}
 }

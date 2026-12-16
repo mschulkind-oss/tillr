@@ -3454,7 +3454,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 				decision.DeferredBy = p.deskOwners[lane]
 				break
 			}
-			if countDocumentDesks(p.Held, p.Assigned) >= commentsMaxRunning(p.Tick.Comments, p.RunningAgentLimit) {
+			// Desks count toward the ordinary pool. Past ordinary_lanes, a desk may only
+			// overflow into an idle express slot (desk + ordinary <= ordinary + express).
+			desks := countDocumentDesks(p.Held, p.Assigned)
+			overOrdinary := len(p.ActiveOrdinaryAgents)+int(desks) >= p.ordinaryAgentLimit()
+			if desks >= commentsMaxRunning(p.Tick.Comments, p.RunningAgentLimit) || (overOrdinary && !p.deskExpressOverflowOpen(desk.CommentDesk(doc))) {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonDeskCapacity
 				decision.DeferredBy = doc
 				break
@@ -4922,6 +4926,26 @@ func (p *planner) borrowExpressSlot(desk string) {
 	}
 }
 
+// deskExpressOverflowOpen reports whether a desk past ordinary_lanes can still borrow an
+// express slot, mirroring borrowExpressSlot: an unbounded express pool always has room.
+func (p *planner) deskExpressOverflowOpen(desk string) bool {
+	if p.Tick.ItemWorktrees {
+		if !p.Tick.ExpressBounded() {
+			return true
+		}
+		return p.ActiveExpressAgents["desk:"+desk] != "" || len(p.ActiveExpressAgents) < p.Tick.ExpressLimit
+	}
+	if p.Tick.AvailableLanes == nil {
+		return false
+	}
+	for _, lane := range *p.Tick.AvailableLanes {
+		if drainmodel.IsExpressLane(lane) && !p.Assigned[lane] && !p.Held[lane] && p.WorkerLanes[lane] == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func isMechanicDecision(d Decision, row ItemRow) bool {
 	if d.Seat == item.SeatMechanic || row.Seat == item.SeatMechanic {
 		return true
@@ -5223,12 +5247,13 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 		return true
 	}
 	limit := p.ordinaryAgentLimit()
-	if len(p.ActiveOrdinaryAgents) < limit {
+	busy := len(p.ActiveOrdinaryAgents) + int(countDocumentDesks(p.Held, p.Assigned))
+	if busy < limit {
 		return true
 	}
 	p.LaneShort = true
 	if limit > 0 {
-		p.lastCapHold = fmt.Sprintf("ordinary pool cap (%d/%d)", len(p.ActiveOrdinaryAgents), limit)
+		p.lastCapHold = fmt.Sprintf("ordinary pool cap (%d/%d)", busy, limit)
 	}
 	return false
 }

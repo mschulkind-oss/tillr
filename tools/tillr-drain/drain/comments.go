@@ -61,14 +61,14 @@ func deskDocument(row itemRow, _ *settings.Comments) string {
 	return ""
 }
 
+// commentsMaxRunning caps comment desks at comments.max_running, and never above
+// ordinary_lanes: desks share the ordinary pool, so a larger setting cannot start more.
 func commentsMaxRunning(c *settings.Comments, ordinaryLanes int) int64 {
-	if c != nil && c.MaxRunning > 0 {
+	limit := int64(max(ordinaryLanes, 0))
+	if c != nil && c.MaxRunning > 0 && c.MaxRunning < limit {
 		return c.MaxRunning
 	}
-	if ordinaryLanes < 0 {
-		return 0
-	}
-	return int64(ordinaryLanes)
+	return limit
 }
 
 func countDocumentDesks(held, assigned map[string]bool) int64 {
