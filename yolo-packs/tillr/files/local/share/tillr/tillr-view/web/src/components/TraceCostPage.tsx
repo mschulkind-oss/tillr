@@ -9,11 +9,13 @@ import {
   formatEstUSD,
   type TraceSortKey,
   type TraceSpan,
+  type TraceSpendHighlight,
 } from "../models/traceTypes";
 import { TraceContextManifest } from "./TraceContextManifest";
 import { TraceCostCharts } from "./TraceCostCharts";
 import { TraceExecutionDag } from "./TraceExecutionDag";
 import { TraceItemPicker } from "./TraceItemPicker";
+import { TraceSpendBreakdown } from "./TraceSpendBreakdown";
 import { TraceSpendStrip } from "./TraceSpendStrip";
 import { TraceSplitBanner } from "./TraceSplitBanner";
 import { TraceTimeBreakdown } from "./TraceTimeBreakdown";
@@ -33,6 +35,7 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const [selectedToolCallId, setSelectedToolCallId] = useState<string | null>(null);
+  const [spendHighlight, setSpendHighlight] = useState<TraceSpendHighlight | null>(null);
   const [pickerOpen, setPickerOpen] = useState(!itemId);
   const drilldownRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,6 +63,7 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   }, [detail]);
 
   useEffect(() => {
+    setSpendHighlight(null);
     setSelectedRunId(defaultRunId);
     setSelectedTurnIndex(null);
     setSelectedSpanId(null);
@@ -155,10 +159,13 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
           </section>
         ) : (
           <>
-            <TraceSpendStrip
-              item={detail.item}
-              models={detail.model_summary}
-              seats={detail.seat_summary}
+            <TraceSpendStrip item={detail.item} />
+
+            <TraceSpendBreakdown
+              modelRows={detail.model_summary}
+              seatModelRows={detail.seat_model_summary}
+              highlight={spendHighlight}
+              onHighlight={setSpendHighlight}
             />
 
             <TraceSplitBanner
@@ -168,6 +175,8 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
 
             <TraceExecutionDag
               dag={detail.dag}
+              itemTotalTokens={detail.item.total_tokens}
+              spendHighlight={spendHighlight}
               selectedRunId={effectiveRunId}
               onSelectRun={handleSelectRun}
               runDetail={runDetail}

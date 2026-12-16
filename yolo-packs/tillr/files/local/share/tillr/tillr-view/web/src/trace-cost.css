@@ -604,6 +604,19 @@
   border-color: color-mix(in srgb, var(--state-cause) 55%, var(--line));
 }
 
+.trace-dag-node[data-weight="heavy"] {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+
+.trace-dag-node[data-weight="quiet"] {
+  opacity: 0.62;
+}
+
+.trace-dag-node[data-highlighted="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
 .trace-dag-node[data-selected="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
@@ -884,6 +897,20 @@
 
 .trace-dag-node__cost {
   font-weight: 600;
+}
+
+.trace-dag-node__share {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.trace-dag-node__share[data-weight="heavy"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .trace-dag-handle {
@@ -1405,4 +1432,138 @@
   .trace-waterfall__row {
     grid-template-columns: minmax(120px, 1fr) minmax(80px, 1fr) 84px;
   }
+}
+
+/* Spend & Leverage Breakdown panel */
+.trace-spend__tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.trace-spend__filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--s2);
+}
+
+.trace-spend__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--s3);
+  font: var(--t-label);
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+
+.trace-spend__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trace-spend-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 2px var(--s3);
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.trace-spend-row:hover {
+  background: var(--surface-2);
+}
+
+.trace-spend-row[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.trace-spend-row__label {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-spend-row__bars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.trace-spend-row__meta {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+
+.trace-spend-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.trace-spend-bar__track {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.trace-spend-bar__fill {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.trace-spend-bar[data-kind="price"] .trace-spend-bar__fill {
+  background: var(--state-cause);
+}
+
+.trace-spend-bar[data-kind="tokens"] .trace-spend-bar__fill {
+  background: var(--state-work);
+}
+
+.trace-spend-bar[data-kind="work"] .trace-spend-bar__fill {
+  background: var(--state-moving);
+}
+
+.trace-spend-bar__value {
+  font-size: 11px;
+}
+
+/* Run Profile block in the Node Inspector */
+.trace-run-profile__share,
+.trace-run-profile__tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.trace-run-profile__share li,
+.trace-run-profile__tool-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.trace-run-profile__tools,
+.trace-run-profile__repeat {
+  margin-top: var(--s2);
 }

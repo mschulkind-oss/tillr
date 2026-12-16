@@ -144,6 +144,23 @@ type traceSeatBreakdown struct {
 	CostShare   float64 `json:"cost_share"`
 }
 
+// traceSpendRow is one Model or (Seat, Model) line of an item's spend breakdown.
+// The *_pct fields are shares of the item totals for price, tokens and wall time.
+// A run's wall time is split across its models in proportion to their tokens.
+type traceSpendRow struct {
+	Seat        string  `json:"seat,omitempty"`
+	Model       string  `json:"model"`
+	Expensive   bool    `json:"expensive"`
+	Runs        int     `json:"runs"`
+	Turns       int     `json:"turns"`
+	WallMS      int64   `json:"wall_ms"`
+	TotalTokens int64   `json:"total_tokens"`
+	EstCostUSD  float64 `json:"est_cost_usd"`
+	PricePct    float64 `json:"price_pct"`
+	TokensPct   float64 `json:"tokens_pct"`
+	WorkPct     float64 `json:"work_pct"`
+}
+
 type traceItemRow struct {
 	ItemID             string                `json:"item_id"`
 	Title              string                `json:"title"`
@@ -235,11 +252,12 @@ type traceDag struct {
 }
 
 type traceItemDetailResponse struct {
-	Item         traceItemRow          `json:"item"`
-	SplitInfo    traceSplitInfo        `json:"split_info"`
-	ModelSummary []traceModelBreakdown `json:"model_summary"`
-	SeatSummary  []traceSeatBreakdown  `json:"seat_summary"`
-	DAG          traceDag              `json:"dag"`
+	Item             traceItemRow         `json:"item"`
+	SplitInfo        traceSplitInfo       `json:"split_info"`
+	ModelSummary     []traceSpendRow      `json:"model_summary"`
+	SeatSummary      []traceSeatBreakdown `json:"seat_summary"`
+	SeatModelSummary []traceSpendRow      `json:"seat_model_summary"`
+	DAG              traceDag             `json:"dag"`
 }
 
 type traceTimeBreakdown struct {
@@ -615,6 +633,73 @@ func finalizeModelBreakdowns(m map[string]*traceModelBreakdown, totalCost float6
 	return out
 }
 
+// spendCell accumulates one Model or (Seat, Model) line before shares are computed.
+type spendCell struct {
+	row    traceSpendRow
+	wallMS float64
+}
+
+// modelWallShare is the fraction of a run's wall time attributed to one of its models.
+// It follows the model's token share; a run with no tokens charges its primary model.
+func modelWallShare(rc runCostSummary, model string) float64 {
+	if rc.TotalTokens > 0 {
+		return float64(rc.Models[model].TotalTokens) / float64(rc.TotalTokens)
+	}
+	if model == rc.PrimaryModel {
+		return 1
+	}
+	return 0
+}
+
+// addSpendCell adds one run's usage for a model into the cell keyed by seat and model.
+func addSpendCell(cells map[string]*spendCell, seat, model string, b *traceModelBreakdown, wallMS float64) {
+	key := seat + "\x00" + model
+	c, ok := cells[key]
+	if !ok {
+		c = &spendCell{row: traceSpendRow{Seat: seat, Model: model, Expensive: b.Expensive}}
+		cells[key] = c
+	}
+	c.row.Runs += b.Runs
+	c.row.Turns += b.Turns
+	c.row.TotalTokens += b.TotalTokens
+	c.row.EstCostUSD += b.EstCostUSD
+	c.wallMS += wallMS
+}
+
+// finalizeSpendRows turns cells into rows sorted by price share, then token share.
+// Shares are taken against the item totals on itemRow.
+func finalizeSpendRows(cells map[string]*spendCell, itemRow traceItemRow) []traceSpendRow {
+	out := make([]traceSpendRow, 0, len(cells))
+	for _, c := range cells {
+		row := c.row
+		row.WallMS = int64(math.Round(c.wallMS))
+		row.EstCostUSD = roundUSD(row.EstCostUSD)
+		if itemRow.EstCostUSD > 0 {
+			row.PricePct = roundPct((c.row.EstCostUSD / itemRow.EstCostUSD) * 100.0)
+		}
+		if itemRow.TotalTokens > 0 {
+			row.TokensPct = roundPct((float64(row.TotalTokens) / float64(itemRow.TotalTokens)) * 100.0)
+		}
+		if itemRow.WallMS > 0 {
+			row.WorkPct = roundPct((float64(row.WallMS) / float64(itemRow.WallMS)) * 100.0)
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EstCostUSD != out[j].EstCostUSD {
+			return out[i].EstCostUSD > out[j].EstCostUSD
+		}
+		if out[i].TotalTokens != out[j].TotalTokens {
+			return out[i].TotalTokens > out[j].TotalTokens
+		}
+		if out[i].Seat != out[j].Seat {
+			return out[i].Seat < out[j].Seat
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out
+}
+
 func runWallMS(run storeRun, nowMS int64) int64 {
 	if run.StartedAtMS <= 0 {
 		return 0
@@ -905,8 +990,10 @@ func (s *server) traceItemPayload(r *store.Reader, req *http.Request) (any, *api
 	nowMS := s.clock().UnixMilli()
 	itemRow := buildTraceItemRow(item, iruns, usageMap, splits, partIdx, allEdges[id], len(splitInfo.Blocks), nowMS)
 
-	// Seat summary across all runs
+	// Seat, model and (seat, model) spend across all runs, in one pass over the runs.
 	seatMap := make(map[string]*traceSeatBreakdown)
+	modelCells := make(map[string]*spendCell)
+	seatModelCells := make(map[string]*spendCell)
 	for _, run := range iruns {
 		seat := run.Seat
 		if seat == "" {
@@ -922,11 +1009,17 @@ func (s *server) traceItemPayload(r *store.Reader, req *http.Request) (any, *api
 			seatMap[seat] = sb
 		}
 		rc := summarizeRunCost(run, usageMap[run.RunID])
+		wallMS := runWallMS(run, nowMS)
 		sb.Runs++
 		sb.Turns += rc.Turns
-		sb.WallMS += runWallMS(run, nowMS)
+		sb.WallMS += wallMS
 		sb.TotalTokens += rc.TotalTokens
 		sb.EstCostUSD += rc.EstCostUSD
+		for name, b := range rc.Models {
+			share := modelWallShare(rc, name)
+			addSpendCell(modelCells, "", name, b, float64(wallMS)*share)
+			addSpendCell(seatModelCells, seat, name, b, float64(wallMS)*share)
+		}
 	}
 	seatSummary := make([]traceSeatBreakdown, 0, len(seatMap))
 	for _, sb := range seatMap {
@@ -943,17 +1036,20 @@ func (s *server) traceItemPayload(r *store.Reader, req *http.Request) (any, *api
 		}
 		return seatSummary[i].Seat < seatSummary[j].Seat
 	})
+	modelSummary := finalizeSpendRows(modelCells, itemRow)
+	seatModelSummary := finalizeSpendRows(seatModelCells, itemRow)
 
 	// Build Execution DAG from item graph attempts + any standalone runs.
 	attempts, _ := readItemGraphIn(r, id, "", iruns, nil, s.loopDir())
 	dag := s.buildTraceDAG(iruns, attempts, usageMap, itemRow.EstCostUSD, nowMS)
 
 	return precleaned{raw: traceItemDetailResponse{
-		Item:         itemRow,
-		SplitInfo:    splitInfo,
-		ModelSummary: itemRow.Models,
-		SeatSummary:  seatSummary,
-		DAG:          dag,
+		Item:             itemRow,
+		SplitInfo:        splitInfo,
+		ModelSummary:     modelSummary,
+		SeatSummary:      seatSummary,
+		SeatModelSummary: seatModelSummary,
+		DAG:              dag,
 	}}, nil
 }
 

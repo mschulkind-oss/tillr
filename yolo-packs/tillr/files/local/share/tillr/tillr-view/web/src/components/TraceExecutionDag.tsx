@@ -25,10 +25,14 @@ import {
   type TraceDag,
   type TraceDagNode,
   type TraceRunDetailData,
+  type TraceSpan,
+  type TraceSpendHighlight,
 } from "../models/traceTypes";
 
 export interface TraceExecutionDagProps {
   dag: TraceDag;
+  itemTotalTokens: number;
+  spendHighlight: TraceSpendHighlight | null;
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
   runDetail?: TraceRunDetailData | null;
@@ -36,10 +40,18 @@ export interface TraceExecutionDagProps {
   onJumpToDrilldown?: () => void;
 }
 
+// Heavy nodes carry at least this share of item cost; quiet nodes are cached or below the light share.
+const HEAVY_COST_SHARE = 25;
+const QUIET_COST_SHARE = 5;
+
+type NodeWeight = "heavy" | "normal" | "quiet";
+
 type DagFlowData = {
   dagNode: TraceDagNode;
+  weight: NodeWeight;
   selected: boolean;
   dimmed: boolean;
+  highlighted: boolean;
   onSelect: (node: TraceDagNode) => void;
 };
 
@@ -48,8 +60,22 @@ const NODE_HEIGHT = 108;
 const FOCUS_ZOOM = 0.95;
 const LARGE_DAG_NODE_THRESHOLD = 6;
 
+function nodeWeight(node: TraceDagNode): NodeWeight {
+  if (node.cost_share >= HEAVY_COST_SHARE) return "heavy";
+  if (node.reused_from_attempt || (!node.expensive && node.cost_share < QUIET_COST_SHARE)) {
+    return "quiet";
+  }
+  return "normal";
+}
+
+// A node matches a spend highlight when its model matches and, for a seat row, its seat matches.
+function matchesSpend(node: TraceDagNode, highlight: TraceSpendHighlight): boolean {
+  if (node.model !== highlight.model) return false;
+  return highlight.seat === null || node.seat === highlight.seat;
+}
+
 function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
-  const { dagNode, selected, dimmed, onSelect } = data;
+  const { dagNode, weight, selected, dimmed, highlighted, onSelect } = data;
   const clickable = Boolean(dagNode.run_id);
 
   return (
@@ -57,6 +83,8 @@ function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
       className="trace-dag-node"
       data-selected={selected ? "true" : undefined}
       data-expensive={dagNode.expensive ? "true" : "false"}
+      data-weight={weight}
+      data-highlighted={highlighted ? "true" : undefined}
       data-dimmed={dimmed ? "true" : undefined}
       data-status={dagNode.status}
       role={clickable ? "button" : undefined}
@@ -98,7 +126,9 @@ function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
         <span>{dagNode.turns}t</span>
         <span className="trace-dag-node__cost">
           {formatEstUSD(dagNode.est_cost_usd)}
-          <span className="trace-muted"> ({dagNode.cost_share.toFixed(0)}%)</span>
+          <span className="trace-dag-node__share" data-weight={weight}>
+            {dagNode.cost_share.toFixed(0)}%
+          </span>
         </span>
       </div>
       <Handle type="source" position={Position.Right} className="trace-dag-handle" />
@@ -112,6 +142,7 @@ function layoutDag(
   dag: TraceDag,
   selectedNodeId: string | null,
   expensiveOnly: boolean,
+  spendHighlight: TraceSpendHighlight | null,
   onSelectNode: (node: TraceDagNode) => void,
 ): { nodes: Node<DagFlowData>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
@@ -128,18 +159,26 @@ function layoutDag(
   }
   dagre.layout(g);
 
+  const highlightedIds = new Set(
+    spendHighlight ? dag.nodes.filter((n) => matchesSpend(n, spendHighlight)).map((n) => n.id) : [],
+  );
+
   const nodes: Node<DagFlowData>[] = dag.nodes.map((n) => {
     const pos = g.node(n.id) ?? { x: 0, y: 0 };
     const selected = Boolean(n.run_id && n.id === selectedNodeId);
-    const dimmed = expensiveOnly && !n.expensive;
+    const highlighted = highlightedIds.has(n.id);
+    const dimmed =
+      (expensiveOnly && !n.expensive) || (spendHighlight !== null && !highlighted);
     return {
       id: n.id,
       type: "traceStage",
       position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - NODE_HEIGHT / 2 },
       data: {
         dagNode: n,
+        weight: nodeWeight(n),
         selected,
         dimmed,
+        highlighted,
         onSelect: onSelectNode,
       },
       draggable: false,
@@ -149,7 +188,9 @@ function layoutDag(
   const edges: Edge[] = dag.edges.map((e) => {
     const src = nodeById.get(e.source);
     const dst = nodeById.get(e.target);
-    const edgeDimmed = expensiveOnly && !(src?.expensive || dst?.expensive);
+    const edgeDimmed =
+      (expensiveOnly && !(src?.expensive || dst?.expensive)) ||
+      (spendHighlight !== null && !(highlightedIds.has(e.source) || highlightedIds.has(e.target)));
     const stroke = e.kind === "retry" ? "var(--state-moving)" : "var(--ink-3)";
     return {
       id: e.id,
@@ -177,10 +218,33 @@ function pct(part: number, total: number): number {
   return Math.min(100, Math.round((part / total) * 100));
 }
 
+interface ToolTotal {
+  name: string;
+  calls: number;
+  duration_ms: number;
+}
+
+// Groups a run's tool_call spans by tool name, longest total duration first.
+function topToolTotals(spans: TraceSpan[], limit: number): ToolTotal[] {
+  const byName = new Map<string, ToolTotal>();
+  for (const span of spans) {
+    if (span.kind !== "tool_call") continue;
+    const total = byName.get(span.name) ?? { name: span.name, calls: 0, duration_ms: 0 };
+    total.calls += 1;
+    total.duration_ms += span.duration_ms;
+    byName.set(span.name, total);
+  }
+  return [...byName.values()]
+    .sort((a, b) => b.duration_ms - a.duration_ms || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
 interface DagInspectorDrawerProps {
   selectedNode: TraceDagNode | null;
   runDetail?: TraceRunDetailData | null;
   runLoading?: boolean;
+  itemTotalTokens: number;
+  stageAttemptCount: number;
   jumpLabel: string;
   onJumpToDrilldown: () => void;
   onCollapse?: () => void;
@@ -190,6 +254,8 @@ function DagInspectorDrawer({
   selectedNode,
   runDetail,
   runLoading,
+  itemTotalTokens,
+  stageAttemptCount,
   jumpLabel,
   onJumpToDrilldown,
   onCollapse,
@@ -202,6 +268,8 @@ function DagInspectorDrawer({
   const toolPct = tb ? pct(tb.tool_wait_ms, wallTotal) : 0;
   const overheadPct = tb ? Math.max(0, 100 - modelPct - toolPct) : 0;
   const topReads = matchingRun ? matchingRun.context_reads.slice(0, 5) : [];
+  const topTools = matchingRun ? topToolTotals(matchingRun.spans, 2) : [];
+  const tokenShare = selectedNode ? pct(selectedNode.total_tokens, itemTotalTokens) : 0;
 
   return (
     <aside className="trace-dag-inspector" aria-label="Node inspector">
@@ -299,8 +367,18 @@ function DagInspectorDrawer({
             </div>
           </dl>
 
-          <section className="trace-dag-inspector__section">
-            <h4>Time breakdown</h4>
+          <section className="trace-dag-inspector__section trace-run-profile" aria-label="Run profile">
+            <h4>Run profile</h4>
+            <ul className="trace-run-profile__share trace-mono">
+              <li>
+                <span>Item cost share</span>
+                <span>{selectedNode.cost_share.toFixed(1)}%</span>
+              </li>
+              <li>
+                <span>Item token share</span>
+                <span>{tokenShare}%</span>
+              </li>
+            </ul>
             {tb ? (
               <>
                 <div className="trace-time-bar" aria-hidden="true">
@@ -354,6 +432,42 @@ function DagInspectorDrawer({
                 Timing breakdown unavailable for this node.
               </p>
             )}
+          </section>
+
+          <section className="trace-dag-inspector__section trace-run-profile__tools">
+            <h4>Top tools</h4>
+            {matchingRun ? (
+              topTools.length > 0 ? (
+                <ul className="trace-run-profile__tool-list trace-mono">
+                  {topTools.map((tool) => (
+                    <li key={tool.name}>
+                      <span>{tool.name}</span>
+                      <span>
+                        {formatTraceDuration(tool.duration_ms)} · {tool.calls}{" "}
+                        {tool.calls === 1 ? "call" : "calls"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="trace-dag-inspector__hint">No tool calls recorded in this run.</p>
+              )
+            ) : runLoading ? (
+              <p className="trace-dag-inspector__hint">Loading tool calls…</p>
+            ) : (
+              <p className="trace-dag-inspector__hint">Tool calls unavailable for this node.</p>
+            )}
+          </section>
+
+          <section className="trace-dag-inspector__section trace-run-profile__repeat">
+            <h4>Repeat runs</h4>
+            <p className="trace-dag-inspector__hint trace-mono">
+              a{selectedNode.attempt} of {stageAttemptCount}{" "}
+              {stageAttemptCount === 1 ? "attempt" : "attempts"} for {selectedNode.stage}
+              {selectedNode.reused_from_attempt
+                ? ` · reused from a${selectedNode.reused_from_attempt}`
+                : ""}
+            </p>
           </section>
 
           <section className="trace-dag-inspector__section">
@@ -594,6 +708,8 @@ function DagFlowSurface({
 
 export function TraceExecutionDag({
   dag,
+  itemTotalTokens,
+  spendHighlight,
   selectedRunId,
   onSelectRun,
   runDetail,
@@ -624,9 +740,17 @@ export function TraceExecutionDag({
   );
 
   const { nodes, edges } = useMemo(
-    () => layoutDag(dag, selectedNodeId, expensiveOnly, handleSelectNode),
-    [dag, selectedNodeId, expensiveOnly, handleSelectNode],
+    () => layoutDag(dag, selectedNodeId, expensiveOnly, spendHighlight, handleSelectNode),
+    [dag, selectedNodeId, expensiveOnly, spendHighlight, handleSelectNode],
   );
+
+  // Attempts per stage, so the inspector can say which attempt of a repeated stage is shown.
+  const stageAttemptCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of dag.nodes) counts.set(n.stage, (counts.get(n.stage) ?? 0) + 1);
+    return counts;
+  }, [dag.nodes]);
+  const stageAttemptCount = selectedNode ? (stageAttemptCounts.get(selectedNode.stage) ?? 1) : 1;
 
   const expensiveCount = useMemo(
     () => dag.nodes.filter((n) => n.expensive).length,
@@ -697,6 +821,8 @@ export function TraceExecutionDag({
                 selectedNode={selectedNode}
                 runDetail={runDetail}
                 runLoading={runLoading}
+                itemTotalTokens={itemTotalTokens}
+                stageAttemptCount={stageAttemptCount}
                 jumpLabel="Inspect turns & tools ↓"
                 onJumpToDrilldown={() => onJumpToDrilldown?.()}
               />
@@ -739,6 +865,8 @@ export function TraceExecutionDag({
                           selectedNode={selectedNode}
                           runDetail={runDetail}
                           runLoading={runLoading}
+                          itemTotalTokens={itemTotalTokens}
+                          stageAttemptCount={stageAttemptCount}
                           jumpLabel="Jump to full drill-down ↓"
                           onJumpToDrilldown={handleJumpFromModal}
                           onCollapse={() => setInspectorOpen(false)}

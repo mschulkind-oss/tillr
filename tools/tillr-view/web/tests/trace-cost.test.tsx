@@ -5,6 +5,7 @@ import { TraceCostPage } from "../src/components/TraceCostPage";
 import { TraceExecutionDag } from "../src/components/TraceExecutionDag";
 import { TraceTimeBreakdown } from "../src/components/TraceTimeBreakdown";
 import { TraceSplitBanner } from "../src/components/TraceSplitBanner";
+import { TraceSpendBreakdown } from "../src/components/TraceSpendBreakdown";
 import type {
   TraceItemDetailData,
   TraceSplitInfo,
@@ -114,10 +115,63 @@ const sampleDetail: TraceItemDetailData = {
     blocks: [],
     note: "Multi-item split-graph view is not yet built in v1; click any linked item to inspect its trace and cost individually.",
   },
-  model_summary: sampleItems.items[0].models,
+  model_summary: [
+    {
+      model: "gemini-4-neon",
+      expensive: true,
+      runs: 1,
+      turns: 3,
+      wall_ms: 35000,
+      total_tokens: 1925000,
+      est_cost_usd: 12.15,
+      price_pct: 97.6,
+      tokens_pct: 92.5,
+      work_pct: 77.8,
+    },
+    {
+      model: "claude-haiku-5.5",
+      expensive: false,
+      runs: 1,
+      turns: 1,
+      wall_ms: 10000,
+      total_tokens: 155000,
+      est_cost_usd: 0.3,
+      price_pct: 2.4,
+      tokens_pct: 7.5,
+      work_pct: 22.2,
+    },
+  ],
   seat_summary: [
     { seat: "judge", runs: 1, turns: 3, wall_ms: 35000, total_tokens: 1925000, est_cost_usd: 12.15, cost_share: 97.6 },
     { seat: "build", runs: 1, turns: 1, wall_ms: 10000, total_tokens: 155000, est_cost_usd: 0.30, cost_share: 2.4 },
+  ],
+  seat_model_summary: [
+    {
+      seat: "judge",
+      model: "gemini-4-neon",
+      expensive: true,
+      runs: 1,
+      turns: 3,
+      wall_ms: 35000,
+      total_tokens: 1925000,
+      est_cost_usd: 12.15,
+      price_pct: 97.6,
+      tokens_pct: 92.5,
+      work_pct: 77.8,
+    },
+    {
+      seat: "build",
+      model: "claude-haiku-5.5",
+      expensive: false,
+      runs: 1,
+      turns: 1,
+      wall_ms: 10000,
+      total_tokens: 155000,
+      est_cost_usd: 0.3,
+      price_pct: 2.4,
+      tokens_pct: 7.5,
+      work_pct: 22.2,
+    },
   ],
   dag: {
     nodes: [
@@ -451,6 +505,8 @@ test("TraceExecutionDag provides toolbar controls, expensive-only toggle, fullsc
   render(
     <TraceExecutionDag
       dag={sampleDetail.dag}
+      itemTotalTokens={sampleItems.items[0].total_tokens}
+      spendHighlight={null}
       selectedRunId="run-judge-1"
       onSelectRun={onSelectRun}
       runDetail={sampleRun}
@@ -498,6 +554,8 @@ test("TraceExecutionDag shows the node inspector inline and jumps to turns and t
   render(
     <TraceExecutionDag
       dag={sampleDetail.dag}
+      itemTotalTokens={sampleItems.items[0].total_tokens}
+      spendHighlight={null}
       selectedRunId="run-judge-1"
       onSelectRun={vi.fn()}
       runDetail={sampleRun}
@@ -509,4 +567,78 @@ test("TraceExecutionDag shows the node inspector inline and jumps to turns and t
   expect(screen.getByText("Model think")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Inspect turns & tools ↓" }));
   expect(onJumpToDrilldown).toHaveBeenCalledTimes(1);
+});
+
+test("TraceSpendBreakdown sorts by price, switches to seat × model, and toggles a dismissable highlight", () => {
+  const onHighlight = vi.fn();
+  const { rerender } = render(
+    <TraceSpendBreakdown
+      modelRows={sampleDetail.model_summary}
+      seatModelRows={sampleDetail.seat_model_summary}
+      highlight={null}
+      onHighlight={onHighlight}
+    />,
+  );
+
+  const rows = Array.from(document.querySelectorAll<HTMLButtonElement>(".trace-spend-row"));
+  expect(rows[0].textContent).toContain("gemini-4-neon");
+  expect(rows[1].textContent).toContain("claude-haiku-5.5");
+  expect(screen.getByText("% Price · % Tokens · % Work")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: /claude-haiku-5\.5/ }));
+  expect(onHighlight).toHaveBeenLastCalledWith({ seat: null, model: "claude-haiku-5.5" });
+
+  fireEvent.click(screen.getByRole("button", { name: "By Seat × Model" }));
+  fireEvent.click(screen.getByRole("button", { name: /build · claude-haiku-5\.5/ }));
+  expect(onHighlight).toHaveBeenLastCalledWith({ seat: "build", model: "claude-haiku-5.5" });
+
+  rerender(
+    <TraceSpendBreakdown
+      modelRows={sampleDetail.model_summary}
+      seatModelRows={sampleDetail.seat_model_summary}
+      highlight={{ seat: "build", model: "claude-haiku-5.5" }}
+      onHighlight={onHighlight}
+    />,
+  );
+  expect(screen.getByText("Highlighting build × claude-haiku-5.5")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear DAG highlight" }));
+  expect(onHighlight).toHaveBeenLastCalledWith(null);
+});
+
+test("TraceExecutionDag weights nodes by cost share and dims nodes outside a spend highlight", () => {
+  const { container } = render(
+    <TraceExecutionDag
+      dag={sampleDetail.dag}
+      itemTotalTokens={sampleItems.items[0].total_tokens}
+      spendHighlight={{ seat: null, model: "gemini-4-neon" }}
+      selectedRunId="run-judge-1"
+      onSelectRun={vi.fn()}
+      runDetail={sampleRun}
+    />,
+  );
+
+  const judge = container.querySelector('.trace-dag-node[data-highlighted="true"]');
+  expect(judge?.getAttribute("data-weight")).toBe("heavy");
+  const build = container.querySelector('.trace-dag-node[data-dimmed="true"]');
+  expect(build?.textContent).toContain("build");
+  expect(build?.getAttribute("data-weight")).toBe("quiet");
+});
+
+test("TraceExecutionDag inspector shows the run profile with top tools and repeat-run context", () => {
+  render(
+    <TraceExecutionDag
+      dag={sampleDetail.dag}
+      itemTotalTokens={sampleItems.items[0].total_tokens}
+      spendHighlight={null}
+      selectedRunId="run-judge-1"
+      onSelectRun={vi.fn()}
+      runDetail={sampleRun}
+    />,
+  );
+
+  const profile = screen.getByRole("region", { name: "Run profile" });
+  expect(profile.textContent).toContain("Item token share");
+  const tools = document.querySelector(".trace-run-profile__tool-list");
+  expect(tools?.textContent).toContain("read");
+  expect(screen.getByText(/of 1 attempt for judge/)).toBeTruthy();
 });

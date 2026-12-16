@@ -316,6 +316,20 @@ func TestTraceHTTPEndpoints(t *testing.T) {
 		t.Fatalf("expected 1 DAG node, got %v", dag["nodes"])
 	}
 
+	// Spend rows: the single model and single seat-model pair carry the whole item.
+	modelSummary := detail["model_summary"].([]any)
+	if len(modelSummary) != 1 {
+		t.Fatalf("expected 1 model_summary row, got %v", modelSummary)
+	}
+	modelRow := modelSummary[0].(map[string]any)
+	if modelRow["price_pct"] != float64(100) || modelRow["tokens_pct"] != float64(100) || modelRow["work_pct"] != float64(100) {
+		t.Fatalf("expected 100%% shares on the only model row, got %v", modelRow)
+	}
+	seatModelSummary := detail["seat_model_summary"].([]any)
+	if len(seatModelSummary) != 1 || seatModelSummary[0].(map[string]any)["seat"] != "judge" {
+		t.Fatalf("expected one judge seat-model row, got %v", seatModelSummary)
+	}
+
 	// 404 on unknown item
 	code, _, _ = h.get("/api/v1/trace/items/no-such-item")
 	if code != http.StatusNotFound {

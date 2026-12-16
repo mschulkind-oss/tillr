@@ -114,11 +114,33 @@ export interface TraceDag {
   edges: TraceDagEdge[];
 }
 
+// One Model or (Seat, Model) line of the spend breakdown; *_pct are shares of the item totals.
+export interface TraceSpendRow {
+  seat?: string;
+  model: string;
+  expensive: boolean;
+  runs: number;
+  turns: number;
+  wall_ms: number;
+  total_tokens: number;
+  est_cost_usd: number;
+  price_pct: number;
+  tokens_pct: number;
+  work_pct: number;
+}
+
+// A selected spend row; seat is null for a By Model selection.
+export interface TraceSpendHighlight {
+  seat: string | null;
+  model: string;
+}
+
 export interface TraceItemDetailData {
   item: TraceItemRow;
   split_info: TraceSplitInfo;
-  model_summary: TraceModelBreakdown[];
+  model_summary: TraceSpendRow[];
   seat_summary: TraceSeatBreakdown[];
+  seat_model_summary: TraceSpendRow[];
   dag: TraceDag;
 }
 

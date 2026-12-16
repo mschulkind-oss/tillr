@@ -3,17 +3,13 @@ import {
   formatTokensCompact,
   formatTraceDuration,
   type TraceItemRow,
-  type TraceModelBreakdown,
-  type TraceSeatBreakdown,
 } from "../models/traceTypes";
 
 export interface TraceSpendStripProps {
   item: TraceItemRow;
-  models: TraceModelBreakdown[];
-  seats: TraceSeatBreakdown[];
 }
 
-export function TraceSpendStrip({ item, models, seats }: TraceSpendStripProps) {
+export function TraceSpendStrip({ item }: TraceSpendStripProps) {
   const highExpensive = item.expensive_cost_share >= 50;
 
   return (
@@ -65,78 +61,6 @@ export function TraceSpendStrip({ item, models, seats }: TraceSpendStripProps) {
           </dd>
         </div>
       </dl>
-
-      <div className="trace-breakdowns">
-        <div className="trace-breakdown">
-          <div className="trace-breakdown__head">
-            <span>By Model</span>
-            <span className="trace-breakdown__hint">API-equiv est. share</span>
-          </div>
-          {models.length === 0 ? (
-            <p className="trace-empty-inline">No model usage recorded.</p>
-          ) : (
-            <>
-              <div className="trace-bar" role="img" aria-label="Cost breakdown by model">
-                {models.map((m) => (
-                  <span
-                    key={m.model}
-                    className="trace-bar__seg"
-                    data-tone={m.expensive ? "expensive" : "cheap"}
-                    style={{ width: `${Math.max(m.cost_share, 2)}%` }}
-                    title={`${m.model}: ${formatEstUSD(m.est_cost_usd)} est. (${m.cost_share.toFixed(1)}%)`}
-                  />
-                ))}
-              </div>
-              <ul className="trace-breakdown__legend">
-                {models.map((m) => (
-                  <li key={m.model}>
-                    <span className="trace-dot" data-tone={m.expensive ? "expensive" : "cheap"} />
-                    <span className="trace-mono">{m.model}</span>
-                    <span className="trace-mono trace-muted">
-                      {formatEstUSD(m.est_cost_usd)} est. ({m.cost_share.toFixed(1)}%) · {formatTokensCompact(m.total_tokens)} tok
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-
-        <div className="trace-breakdown">
-          <div className="trace-breakdown__head">
-            <span>By Seat / Stage</span>
-            <span className="trace-breakdown__hint">Where spend landed</span>
-          </div>
-          {seats.length === 0 ? (
-            <p className="trace-empty-inline">No seat breakdown recorded.</p>
-          ) : (
-            <>
-              <div className="trace-bar" role="img" aria-label="Cost breakdown by seat">
-                {seats.map((s, idx) => (
-                  <span
-                    key={s.seat}
-                    className="trace-bar__seg"
-                    data-seat-idx={idx % 4}
-                    style={{ width: `${Math.max(s.cost_share, 2)}%` }}
-                    title={`${s.seat}: ${formatEstUSD(s.est_cost_usd)} est. (${s.cost_share.toFixed(1)}%)`}
-                  />
-                ))}
-              </div>
-              <ul className="trace-breakdown__legend">
-                {seats.map((s, idx) => (
-                  <li key={s.seat}>
-                    <span className="trace-dot" data-seat-idx={idx % 4} />
-                    <span className="trace-mono">{s.seat}</span>
-                    <span className="trace-mono trace-muted">
-                      {formatEstUSD(s.est_cost_usd)} est. ({s.cost_share.toFixed(1)}%) · {s.runs} {s.runs === 1 ? "run" : "runs"} · {formatTraceDuration(s.wall_ms)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      </div>
     </section>
   );
 }
