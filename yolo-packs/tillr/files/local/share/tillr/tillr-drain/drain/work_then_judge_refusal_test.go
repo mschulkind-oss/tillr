@@ -1,0 +1,241 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+type workThenJudgeNormalFailSteps struct {
+	*gitLeanSteps
+	mu             sync.Mutex
+	rejectAttempts int
+	judgeCalls     int
+	workBriefs     []string
+}
+
+func (s *workThenJudgeNormalFailSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.mu.Lock()
+	s.runs = append(s.runs, req)
+	s.mu.Unlock()
+
+	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+	report := "RESULT: done\n"
+	switch req.NodeID {
+	case "work":
+		s.mu.Lock()
+		s.firstHead = runGit(s.t, target, "rev-parse", "HEAD")
+		s.mu.Unlock()
+		if raw, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile)); err == nil {
+			s.mu.Lock()
+			s.workBriefs = append(s.workBriefs, string(raw))
+			s.mu.Unlock()
+		}
+		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+			return run.Record{}, "", err
+		}
+		s.mu.Lock()
+		n := len(s.workBriefs)
+		s.mu.Unlock()
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), fmt.Sprintf("built-v%d\n", n))
+		runGit(s.t, target, "add", ".")
+		runGit(s.t, target, "commit", "-qm", fmt.Sprintf("build attempt %d", n))
+	case "judge":
+		s.mu.Lock()
+		s.judgeCalls++
+		call := s.judgeCalls
+		reject := call <= s.rejectAttempts
+		s.mu.Unlock()
+		if reject {
+			report = fmt.Sprintf("# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nFinding %d: tools/item-a/result.txt is missing required validation.\nRESULT: failed\n", call)
+		}
+	default:
+		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
+	}
+
+	path := filepath.Join(s.f.laneRoot, req.LaneID, "report-"+req.RunID+".md")
+	if err := os.WriteFile(path, []byte(report), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
+	rec := run.Record{
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     countPtr(0),
+		EndCause:     run.EndNormalExit,
+		StartedAt:    "2026-11-15T00:00:00Z",
+		FinishedAt:   "2026-11-15T00:00:00Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}},
+	}
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return rec, report, err
+	}
+	defer st.Close()
+	err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, report, err
+}
+
+// TestWorkThenJudgeNormalExitFailureRecordsRefusalAndRetries verifies that when a
+// work-then-judge@v1 judge node exits with exit code 0 and result=failed, workflow
+// settlement records a structured RefusalVerifyNotDone event carrying the judge's
+// findings and the planner automatically dispatches the next attempt on the work
+// node rather than holding on run-link-missing.
+func TestWorkThenJudgeNormalExitFailureRecordsRefusalAndRetries(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	// Run until attempt 1's judge has settled (work + judge = 2 runs).
+	for i := 0; i < 6 && len(steps.runs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("after attempt 1 runs = %+v, want [work judge]", steps.runs)
+	}
+	judgeRunID := steps.runs[1].RunID
+
+	// Verify structured drain.refusal event was recorded for the judge run with findings.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(
+			`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, judgeRunID,
+		).Scan(&raw); err != nil {
+			t.Fatalf("missing %s event for judge run %s: %v", RefusalKind, judgeRunID, err)
+		}
+		var payload refusalPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("unmarshal refusal payload: %v", err)
+		}
+		if payload.Step != RefusalVerifyNotDone {
+			t.Fatalf("refusal step = %q, want %q", payload.Step, RefusalVerifyNotDone)
+		}
+		if !strings.Contains(payload.Detail, "Finding 1: tools/item-a/result.txt is missing required validation.") {
+			t.Fatalf("refusal detail = %q, want judge finding", payload.Detail)
+		}
+		if strings.Contains(payload.Detail, "# run report") {
+			t.Fatalf("refusal detail unexpectedly kept run report header: %q", payload.Detail)
+		}
+		hold, err := commandNodeHold(r, "item-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hold != "" {
+			t.Fatalf("commandNodeHold = %q, want empty so planner retries automatically", hold)
+		}
+		return nil
+	})
+
+	// Check that the planner's next decision for item-a is an automatic dispatch (attempt 2, work),
+	// never a run-link-missing hold.
+	var next Decision
+	found := false
+	fixtureRead(t, f, func(r *store.Reader) error {
+		lanes := l.cfg.Lanes
+		envelopes, err := Plan(r, Pass{Root: f.root, Build: l.plannerBuild(), AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, env := range envelopes {
+			raw, err := json.Marshal(env.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var d Decision
+			if err := json.Unmarshal(raw, &d); err != nil {
+				t.Fatal(err)
+			}
+			if d.ItemID == "item-a" {
+				next = d
+				found = true
+				break
+			}
+		}
+		return nil
+	})
+	if !found {
+		t.Fatalf("planner produced no decision for item-a")
+	}
+	if next.Action == ActionHold && strings.HasPrefix(next.Reason, ReasonRunLinkMissing) {
+		t.Fatalf("planner held item-a on run-link-missing: %+v", next)
+	}
+	if next.Action != ActionDispatch || next.Reason != ReasonReturned || next.Attempt != 2 || next.NodeIndex != 0 {
+		t.Fatalf("next decision = %+v, want ActionDispatch / ReasonReturned / Attempt=2 / NodeIndex=0", next)
+	}
+	if next.Returned == nil || next.Returned.Cause != RefusalVerifyNotDone || !strings.Contains(next.Returned.Detail, "Finding 1:") {
+		t.Fatalf("next.Returned = %+v, want RefusalVerifyNotDone with Finding 1", next.Returned)
+	}
+
+	// Continue running passes: attempt 2's work receives the judge findings in its brief,
+	// attempt 2's judge approves, and the item lands.
+	for i := 0; i < 12 && result.Landed == 0; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("result.Landed = %d, want 1 (result=%+v, runs=%d)", result.Landed, result, len(steps.runs))
+	}
+	if len(steps.runs) != 4 || steps.runs[2].NodeID != "work" || steps.runs[3].NodeID != "judge" {
+		t.Fatalf("all runs = %+v, want [work judge work judge]", steps.runs)
+	}
+	if len(steps.workBriefs) < 2 || !strings.Contains(steps.workBriefs[1], "Finding 1: tools/item-a/result.txt is missing required validation.") {
+		t.Fatalf("attempt 2 work brief missing judge findings: %q", steps.workBriefs)
+	}
+}
+
+// TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker verifies that repeated
+// normal-exit judge failures retry automatically up to the existing retry-circuit-breaker
+// bound and then hold on retry-circuit-breaker rather than run-link-missing.
+func TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 20}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	for i := 0; i < 40; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+		if strings.Contains(result.Detail, ReasonRetryCircuitBreaker) {
+			break
+		}
+	}
+	if result.Landed != 0 {
+		t.Fatalf("result.Landed = %d, want 0", result.Landed)
+	}
+	if steps.judgeCalls < 2 {
+		t.Fatalf("judgeCalls = %d, want >= 2 automatic attempts before circuit breaker", steps.judgeCalls)
+	}
+	if strings.Contains(result.Detail, ReasonRunLinkMissing) {
+		t.Fatalf("result.Detail = %q, must not hold on run-link-missing", result.Detail)
+	}
+	if !strings.Contains(result.Detail, ReasonRetryCircuitBreaker) {
+		t.Fatalf("result.Detail = %q, want %s hold once ceiling is reached", result.Detail, ReasonRetryCircuitBreaker)
+	}
+}

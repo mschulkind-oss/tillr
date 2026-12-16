@@ -1403,6 +1403,22 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 			}
 		}
+		if isWorkThenJudgeNormalFailure(d, stage, rec, failedCommand) {
+			detail := workThenJudgeFailureDetail(l.readRunReport(rec), log, stage.ID)
+			c := Candidate{
+				ItemID:        d.ItemID,
+				LaneID:        d.LaneID,
+				RunID:         rec.RunID,
+				Worktree:      target,
+				BaseSHA:       l.settleBase(d.LaneID, base),
+				HeadSHA:       head,
+				Workflow:      d.WorkflowRef(),
+				RefusalDetail: detail,
+			}
+			if err := l.refuse(ctx, c, result, RefusalVerifyNotDone); err != nil {
+				return true, err
+			}
+		}
 		if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, l.settleBase(d.LaneID, base), "workflow node ended with "+footer); stop != "" {
 			return true, retainedAfter(d.LaneID, stop)
 		}
@@ -2647,4 +2663,30 @@ func lastWriterBeforeEvaluator(d Decision) bool {
 		}
 	}
 	return seenEvaluator
+}
+
+func isWorkThenJudgeNormalFailure(d Decision, stage WorkflowStage, rec run.Record, failedCommand bool) bool {
+	if failedCommand || d.Workflow == nil || d.Workflow.Name != "work-then-judge" || stage.Kind != "agent" || stage.ID != "judge" {
+		return false
+	}
+	return rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
+		(rec.EndCause == "" || rec.EndCause == run.EndNormalExit)
+}
+
+func workThenJudgeFailureDetail(report, log, stageID string) string {
+	text := strings.TrimSpace(report)
+	if text == "" {
+		text = strings.TrimSpace(log)
+	}
+	if strings.HasPrefix(text, "# run report") {
+		if _, body, ok := strings.Cut(text, "\n---\n"); ok {
+			if trimmed := strings.TrimSpace(body); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if text != "" {
+		return text
+	}
+	return "node " + stageID + " failed"
 }

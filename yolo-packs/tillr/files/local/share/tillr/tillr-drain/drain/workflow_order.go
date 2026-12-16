@@ -286,7 +286,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
-	if step == RefusalPlanOutput || step == RefusalClassifyNoDecision || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest {
+	if step == RefusalPlanOutput || step == RefusalClassifyNoDecision || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest || step == RefusalVerifyNotDone {
 		return "", nil
 	}
 	raised, err := conflictRaisedForDesign(r, id)
