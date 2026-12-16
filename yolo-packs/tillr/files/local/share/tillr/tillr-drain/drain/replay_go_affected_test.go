@@ -321,12 +321,12 @@ fork-check: triage -- 1 failed check(s), diagnosed from this run's own output an
 		}
 	})
 
-	t.Run("go-substrate concrete case", func(t *testing.T) {
+	t.Run("go-test concrete case", func(t *testing.T) {
 		raw := `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-substrate: tools/tillr's whole suite passes
+  triage go-test: tools/tillr's whole suite passes
        case: TestStoreLock -- github.com/mschulkind-oss/tillr/store (lock_test.go:42)
 `
-		pkgs, found, concrete := parseTriageGoTests(raw, "go-substrate/tools-tillr-s-whole-suite-passes")
+		pkgs, found, concrete := parseTriageGoTests(raw, "go-test/tools-tillr-s-whole-suite-passes")
 		if !found || !concrete {
 			t.Fatalf("found=%v concrete=%v, want true/true", found, concrete)
 		}
@@ -358,12 +358,12 @@ fork-check: triage -- 1 failed check(s), diagnosed from this run's own output an
 		}
 	})
 
-	t.Run("non-Go failure in gate-runner falls back to whole check", func(t *testing.T) {
+	t.Run("non-Go failure in go-test falls back to whole check", func(t *testing.T) {
 		raw := `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage gate-runner: tools/tillr-gate's whole suite passes
+  triage go-test: tools/tillr-gate's whole suite passes
        case: test_change_gate -- tools/gate/change-gate.test.py:88
 `
-		_, found, concrete := parseTriageGoTests(raw, "gate-runner/tools-tillr-gate-s-whole-suite-passes")
+		_, found, concrete := parseTriageGoTests(raw, "go-test/tools-tillr-gate-s-whole-suite-passes")
 		if !found || concrete {
 			t.Fatalf("found=%v concrete=%v, want true/false", found, concrete)
 		}
@@ -406,7 +406,7 @@ sys.exit(0)
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeReplayTestFile(t, filepath.Join(root, "tools", "gate", "checks", "go-tool-sample.json"), `{"id": "go-tool/tools-sample-s-whole-suite-passes", "scope": "tree", "tier": "heavy"}`+"\n")
+	writeReplayTestFile(t, filepath.Join(root, "tools", "gate", "checks", "go-test-sample.json"), `{"id": "go-test/tools-sample-s-whole-suite-passes", "scope": "tree", "tier": "heavy"}`+"\n")
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-qm", "base")
 	baseSHA := runGit(t, root, "rev-parse", "HEAD")
@@ -416,13 +416,13 @@ sys.exit(0)
 		LaneRoot:      laneRoot,
 		ReplayProgram: DefaultReplayProgram,
 	}
-	const checkID = "go-tool/tools-sample-s-whole-suite-passes"
+	const checkID = "go-test/tools-sample-s-whole-suite-passes"
 
 	t.Run("named passing case from triage runs only that case and skips the whole check", func(t *testing.T) {
 		_ = os.Remove(wholeCheckLog)
 		logPath := filepath.Join(t.TempDir(), "00-gate.log")
 		writeReplayTestFile(t, logPath, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        case: TestPass -- example.com/sample/pkga (a_test.go:3)
 `)
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -446,7 +446,7 @@ sys.exit(0)
 		_ = os.Remove(wholeCheckLog)
 		logPath := filepath.Join(t.TempDir(), "00-gate.log")
 		writeReplayTestFile(t, logPath, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        case: TestFailOnBase -- example.com/sample/pkga (a_test.go:4)
 `)
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -470,7 +470,7 @@ sys.exit(0)
 		_ = os.Remove(wholeCheckLog)
 		logPath := filepath.Join(t.TempDir(), "00-gate.log")
 		writeReplayTestFile(t, logPath, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        no case named in the output; reproduce with: sh -c 'cd tools/sample && go test ./...'
 `)
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -497,7 +497,7 @@ sys.exit(0)
 		_ = os.Remove(wholeCheckLog)
 		logPath := filepath.Join(t.TempDir(), "00-gate.log")
 		writeReplayTestFile(t, logPath, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        case: TestFailOnBase -- example.com/sample/pkga (a_test.go:4)
 `)
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -525,7 +525,7 @@ sys.exit(0)
 		_ = os.Remove(wholeCheckLog)
 		logPath := filepath.Join(t.TempDir(), "00-gate.log")
 		writeReplayTestFile(t, logPath, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        case: TestSub/pass -- example.com/sample/pkga (a_test.go:6)
        case: TestSub -- example.com/sample/pkga
 `)
@@ -624,10 +624,10 @@ sys.exit(1)
 		return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now())
 	})
 
-	const checkID = "go-tool/tools-sample-s-whole-suite-passes"
+	const checkID = "go-test/tools-sample-s-whole-suite-passes"
 	gateLog := filepath.Join(t.TempDir(), "00-gate.log")
 	writeReplayTestFile(t, gateLog, `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:
-  triage go-tool: tools/sample's whole suite passes
+  triage go-test: tools/sample's whole suite passes
        case: TestCandidateBrokeThis -- example.com/sample/pkga (a_test.go:3)
 `)
 

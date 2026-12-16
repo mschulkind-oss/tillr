@@ -44,8 +44,6 @@ type (
 	HeavyProgress          = heavyrun.HeavyProgress
 	HeavyProgressKey       = heavyrun.HeavyProgressKey
 	HeavyAttribution       = heavyrun.HeavyAttribution
-	LegacyGoCase           = heavyrun.LegacyGoCase
-	LegacyFailure          = heavyrun.LegacyFailure
 )
 
 const HeavyStepTmpEnv = heavyrun.HeavyStepTmpEnv
@@ -70,7 +68,6 @@ var (
 	StartHeavyReplayProgressWatcher   = heavyrun.StartHeavyReplayProgressWatcher
 	StartHeavyCheckLogProgressWatcher = heavyrun.StartHeavyCheckLogProgressWatcher
 	StartHeavyLogFileProgressWatcher  = heavyrun.StartHeavyLogFileProgressWatcher
-	ReadLegacyEvidence                = heavyrun.ReadLegacyEvidence
 	NextHeavyLegacyNonce              = heavyrun.NextHeavyLegacyNonce
 	RunOwnedHeavy                     = heavyrun.RunOwnedHeavy
 	RunCheckGroupStarted              = heavyrun.RunCheckGroupStarted

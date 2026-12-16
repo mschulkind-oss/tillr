@@ -28,10 +28,7 @@ func TestHeavyProcessJudgeIncludesDeclarationsAndLegacyAndReplaysOneCheck(t *tes
 	writeForkFile(t, filepath.Join(checks, "unit.json"), `{"id":"unit","label":"unit","scope":"tree","tier":"heavy","budget_ms":1,"timeout_ms":1000,"command":["sh","-c","echo declaration; sleep 0.01"],"reads":["value"],"remember":false}`)
 	// declarations are part of the tree judged, not a configuration in the scratch checkout.
 	tip := heavyCommit(t, root, "good")
-	legacy := executable(t, `cat > "$TILLR_GATE_SPANS_OUT" <<'JSON'
-{"check_spans":[{"check_id":"legacy","status":"CACHED","attributes_json":"{\"writes\":[\"value\"]}"}],"skipped_checks":[{"check_id":"external","reason":"fixture tool missing"},{"check_id":"fast","owed":true}]}
-JSON`)
-	steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: bin, RollingProgram: legacy, ReplayProgram: executable(t, "echo '{only}' >/dev/null\nexit 0")}
+	steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: bin, ReplayProgram: executable(t, "echo '{only}' >/dev/null\nexit 0")}
 	var replay []HeavyCheck
 	runner := HeavyRunner{Root: root, Lock: loopHeld(t, root), Work: filepath.Join(work, ".rolling", "worktree"), Trunk: TrunkRef, Judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 		checks, err := steps.JudgeHeavy(ctx, dir, only)
@@ -45,7 +42,7 @@ JSON`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Runs) != 1 || len(out.Runs[0].Checks) != 3 || out.Runs[0].Checks[0].OverBudgetMS == 0 {
+	if len(out.Runs) != 1 || len(out.Runs[0].Checks) != 1 || out.Runs[0].Checks[0].OverBudgetMS == 0 {
 		t.Fatalf("checks=%+v", out)
 	}
 	if green := heavyGit(t, root, "rev-parse", GreenRef); green != tip {
@@ -140,24 +137,18 @@ func TestGateAndHeavyProofStripSQLiteTraceFromCheckEnv(t *testing.T) {
 
 	gateOut := filepath.Join(envDir, "gate")
 	gateProg := executable(t, `printf '%s' "${TILLR_SQLITE_TRACE-<unset>}" > `+gateOut)
-	legacyOut := filepath.Join(envDir, "heavy-legacy")
-	legacyProg := executable(t, `printf '%s' "${TILLR_SQLITE_TRACE-<unset>}" > `+legacyOut+`
-cat > "$TILLR_GATE_SPANS_OUT" <<'JSON'
-{"check_spans":[{"check_id":"legacy","kind":"shell","label":"legacy","status":"PASS","attributes_json":"{\"writes\":[\"value\"]}"}]}
-JSON`)
 	replayOut := filepath.Join(envDir, "heavy-replay")
 	replayProg := executable(t, `printf '%s' "${TILLR_SQLITE_TRACE-<unset>}" > `+replayOut)
 
 	f, _ := passFixture(t, "item-a")
 	steps := &ProcessSteps{
-		Root:           root,
-		Store:          f.storePath,
-		Now:            time.Now,
-		LaneRoot:       work,
-		GateProgram:    gateProg,
-		HeavyGateBin:   bin,
-		RollingProgram: legacyProg,
-		ReplayProgram:  replayProg,
+		Root:          root,
+		Store:         f.storePath,
+		Now:           time.Now,
+		LaneRoot:      work,
+		GateProgram:   gateProg,
+		HeavyGateBin:  bin,
+		ReplayProgram: replayProg,
 		// A loop started with TILLR_SQLITE_TRACE=1 traces its own writes; the base is that loop's.
 		BaseEnv: append(os.Environ(), "TILLR_SQLITE_TRACE=1"),
 	}
@@ -168,26 +159,23 @@ JSON`)
 	if err != nil || outcome.Outcome != GatePassed {
 		t.Fatalf("gate: %+v / %v", outcome, err)
 	}
+	if _, err := steps.Replay(context.Background(), Candidate{
+		ItemID: "item-a", LaneID: "lane-1", RunID: "run-1",
+		Worktree: root, BaseSHA: base, HeadSHA: heavyGit(t, root, "rev-parse", "HEAD"),
+	}, base, []string{"unit"}); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
 	runner := HeavyRunner{
 		Root:  root,
 		Lock:  loopHeld(t, root),
 		Work:  filepath.Join(work, ".rolling", "worktree"),
 		Trunk: TrunkRef,
-		Judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
-			checks, err := steps.JudgeHeavy(ctx, dir, only)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := steps.JudgeHeavy(ctx, dir, "legacy"); err != nil {
-				return nil, err
-			}
-			return checks, nil
-		},
+		Judge: steps.JudgeHeavy,
 	}
 	if _, err := runner.Run(context.Background()); err != nil {
 		t.Fatalf("heavy run: %v", err)
 	}
-	for _, name := range []string{"gate", "heavy-decl", "heavy-legacy", "heavy-replay"} {
+	for _, name := range []string{"gate", "heavy-decl", "heavy-replay"} {
 		got, err := os.ReadFile(filepath.Join(envDir, name))
 		if err != nil {
 			t.Fatalf("reading %s: %v", name, err)
@@ -267,7 +255,7 @@ JSON`)
 			if err != nil {
 				return nil, err
 			}
-			if _, err := steps.JudgeHeavy(ctx, dir, "legacy"); err != nil {
+			if _, err := steps.JudgeHeavy(ctx, dir, "py"); err != nil {
 				return nil, err
 			}
 			return checks, nil

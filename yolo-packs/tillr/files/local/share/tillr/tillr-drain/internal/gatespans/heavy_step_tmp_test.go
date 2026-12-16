@@ -17,21 +17,24 @@ func TestHeavyStepUsesAndCleansStepTmpOnPassFailAndCancel(t *testing.T) {
 	runCase := func(t *testing.T, mode string) {
 		t.Helper()
 		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tools", "gate", "checks", "unit.json"), []byte(`{"id":"unit","label":"unit","scope":"tree","tier":"heavy","command":["true"]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"config", "user.name", "Test"},
+			{"config", "user.email", "test@example.invalid"},
+			{"commit", "--allow-empty", "-q", "-m", "init"},
+		} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
 		laneRoot := t.TempDir()
-		spansDir := filepath.Join(dir, ".tillr")
-		if err := os.MkdirAll(spansDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		spans := GateSpansFile{
-			CheckSpans: []GateSpan{{CheckID: "unit", Kind: "script", Label: "unit", Status: "PASS", AttributesJSON: `{}`}},
-		}
-		rawSpans, err := json.Marshal(spans)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(spansDir, "gate-spans.json"), rawSpans, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		verdictJSON := `{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"pass"}]}}`
 
 		seenEnvPath := filepath.Join(dir, "seen-env")
 		readyPath := filepath.Join(dir, "ready")
@@ -43,9 +46,9 @@ func TestHeavyStepUsesAndCleansStepTmpOnPassFailAndCancel(t *testing.T) {
 set -eu
 printf '%%s\n%%s\n%%s\n%%s' "$TMPDIR" "$GOTMPDIR" "$TILLR_NOTIFY_DIR" "$NODE_DISABLE_COMPILE_CACHE" > %q
 printf 'scratch\n' > "$TMPDIR/work.txt"
-cp %q "$TILLR_GATE_SPANS_OUT"
+printf '%%s\n' %q
 exit 0
-`, seenEnvPath, filepath.Join(spansDir, "gate-spans.json"))
+`, seenEnvPath, verdictJSON)
 		case "fail":
 			body = fmt.Sprintf(`#!/bin/sh
 set -eu
@@ -67,8 +70,8 @@ while true; do sleep 1; done
 		}
 
 		cfg := HeavyJudgeConfig{
-			HeavyLegacyProgram: script,
-			LaneRoot:           laneRoot,
+			GateProgram: script,
+			LaneRoot:    laneRoot,
 		}
 		ctx := context.WithValue(t.Context(), HeavyUnownedKey{}, true)
 		var cancel context.CancelFunc
@@ -86,19 +89,19 @@ while true; do sleep 1; done
 			}()
 		}
 
-		_, err = RunHeavyLegacy(ctx, cfg, dir, "")
+		_, err := JudgeHeavy(ctx, cfg, dir, "unit")
 		switch mode {
 		case "pass":
 			if err != nil {
-				t.Fatalf("RunHeavyLegacy pass: %v", err)
+				t.Fatalf("JudgeHeavy pass: %v", err)
 			}
 		case "fail":
 			if err == nil {
-				t.Fatal("RunHeavyLegacy fail: expected error, got nil")
+				t.Fatal("JudgeHeavy fail: expected error, got nil")
 			}
 		case "cancel":
 			if err == nil {
-				t.Fatal("RunHeavyLegacy cancel: expected error, got nil")
+				t.Fatal("JudgeHeavy cancel: expected error, got nil")
 			}
 		}
 
@@ -136,6 +139,12 @@ while true; do sleep 1; done
 func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tools", "gate", "checks", "unit.json"), []byte(`{"id":"unit","label":"unit","scope":"tree","tier":"heavy","command":["true"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
 		{"init", "-q"},
 		{"config", "user.name", "Test"},
@@ -170,23 +179,23 @@ func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
 
 	passLane := t.TempDir()
 	passScript := filepath.Join(dir, "pass.sh")
-	if err := os.WriteFile(passScript, []byte(fmt.Sprintf(`#!/bin/sh
+	if err := os.WriteFile(passScript, []byte(`#!/bin/sh
 set -eu
 printf 'ok\n' > "$TMPDIR/diag.log"
-cp %q "$TILLR_GATE_SPANS_OUT"
+printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"pass"}]}}\n'
 exit 0
-`, filepath.Join(spansDir, "gate-spans.json"))), 0o755); err != nil {
+`), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RunHeavyLegacy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
-		HeavyLegacyProgram: passScript,
-		LaneRoot:           passLane,
-	}, dir, ""); err != nil {
-		t.Fatalf("RunHeavyLegacy pass: %v", err)
+	if _, err := JudgeHeavy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
+		GateProgram: passScript,
+		LaneRoot:    passLane,
+	}, dir, "unit"); err != nil {
+		t.Fatalf("JudgeHeavy pass: %v", err)
 	}
 	var passArt []string
 	_ = filepath.Walk(passLane, func(p string, info os.FileInfo, walkErr error) error {
-		if walkErr == nil && info.IsDir() && strings.HasSuffix(p, "-artifacts") {
+		if walkErr == nil && info.IsDir() && strings.HasPrefix(filepath.Base(p), "th-artifacts") {
 			passArt = append(passArt, p)
 		}
 		return nil
@@ -207,15 +216,15 @@ exit 3
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RunHeavyLegacy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
-		HeavyLegacyProgram: failScript,
-		LaneRoot:           failLane,
-	}, dir, ""); err == nil {
+	if _, err := JudgeHeavy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
+		GateProgram: failScript,
+		LaneRoot:    failLane,
+	}, dir, "unit"); err == nil {
 		t.Fatal("expected error from failing heavy step")
 	}
 	var artDir string
 	_ = filepath.Walk(failLane, func(p string, info os.FileInfo, walkErr error) error {
-		if walkErr == nil && info.IsDir() && strings.HasSuffix(p, "-artifacts") {
+		if walkErr == nil && info.IsDir() && strings.HasPrefix(filepath.Base(p), "th-artifacts") {
 			artDir = p
 		}
 		return nil

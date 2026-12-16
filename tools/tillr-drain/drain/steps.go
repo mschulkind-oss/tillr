@@ -2662,12 +2662,6 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	classified := s.classify(ctx, checkresult.Observation{Source: checkresult.JudgingProgram, ExitCode: &exitNum})
 	coverage := readRollingCoverage(spans)
 	var declared map[string][]string
-	if classified.Outcome == checkresult.Fail || (classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled) {
-		declared, err = legacyCheckWatches(ctx, dir)
-		if err != nil {
-			return RollingOutcome{Known: false, ExitCode: exitNum, Detail: err.Error() + "; " + stderr.String(), Coverage: coverage}, nil
-		}
-	}
 	switch {
 	case classified.Outcome == checkresult.Pass:
 		if rollingLogErr == "" && rollingLog != "" {

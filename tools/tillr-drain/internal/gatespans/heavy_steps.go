@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -87,7 +85,6 @@ type HeavyJudgeConfig struct {
 	CheckProcessEnv      func(base []string, extra ...string) []string
 	CommandArgv          func(program string) []string
 	GateProgram          string
-	HeavyLegacyProgram   string
 	ReplayProgram        string
 	HeavyReplaySelectors *sync.Map
 	LogSampleInterval    time.Duration
@@ -225,61 +222,8 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				rest = append(rest, id)
 			}
 		}
-		legacyFirst := false
-		if cfg.HeavyLegacyProgram != "" && len(paths) > 0 && len(rest) > 0 {
-			watches, err := LegacyCheckWatches(ctx, dir)
-			if err != nil {
-				return nil, err
-			}
-			for _, reads := range watches {
-				if HeavyReadsChanged(reads, paths) {
-					legacyFirst = true
-					break
-				}
-			}
-		}
 		result := []HeavyCheck{}
-		runLegacy := func() error {
-			legacy, err := RunHeavyLegacy(ctx, cfg, dir, "")
-			result = append(result, legacy...)
-			if err == nil {
-				failed := []string{}
-				logs := []string{}
-				silent := []string{}
-				for _, check := range legacy {
-					if drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
-						failed = append(failed, check.CheckID)
-						if check.LogPath == "" {
-							silent = append(silent, check.CheckID)
-						} else if !slices.Contains(logs, check.LogPath) {
-							logs = append(logs, check.LogPath)
-						}
-					}
-				}
-				if len(failed) == 0 {
-					failed = append(failed, "none")
-				}
-				line := fmt.Sprintf("loop: heavy legacy program judged %d checks; failing: %s", len(legacy), strings.Join(failed, ", "))
-				if len(logs) > 0 {
-					line += "; output: " + strings.Join(logs, ", ")
-				}
-				HeavyProgressReport(ctx, "%s\n", line)
-				if len(silent) > 0 {
-					HeavyProgressReport(ctx, "loop: heavy DEFECT: failed legacy check %s left no output, so the fixer has nothing to read; the legacy program must write its failure to stdout or stderr\n", strings.Join(silent, ", "))
-					HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("failed legacy check %s left no output", strings.Join(silent, ", ")))
-				}
-				for _, check := range legacy {
-					HeavyCheckEnded(ctx, check)
-				}
-			}
-			return err
-		}
-		for position, id := range append(first, rest...) {
-			if legacyFirst && position == len(first) {
-				if err := runLegacy(); err != nil {
-					return result, err
-				}
-			}
+		for _, id := range append(first, rest...) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -311,10 +255,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				result = append(result, check)
 			}
 		}
-		if !legacyFirst {
-			err = runLegacy()
-		}
-		return result, err
+		return result, nil
 	}
 	result := []HeavyCheck{}
 	if _, exists := declared[only]; only == "" || exists {
@@ -450,11 +391,9 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			HeavySideDutyReport(ctx, "watchdog-output", "")
 		}
 		result = append(result, env...)
-		if only != "" {
-			return result, nil
-		}
+		return result, nil
 	}
-	return RunHeavyLegacy(ctx, cfg, dir, only)
+	return nil, drainmodel.Externalf("heavy check %s is not declared", only)
 }
 
 // HeavyChangedPaths compares the commit under proof with the green pointer.
@@ -471,254 +410,6 @@ func HeavyChangedPaths(ctx context.Context, dir string) ([]string, error) {
 		return nil, nil
 	}
 	return strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"), nil
-}
-
-func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]HeavyCheck, error) {
-	result := []HeavyCheck{}
-	program := cfg.HeavyLegacyProgram
-	selector := ""
-	if only != "" {
-		if cfg.ReplayProgram == "" {
-			return nil, drainmodel.Externalf("cannot attribute legacy check %s: no replay program", only)
-		}
-		var value any
-		var ok bool
-		if cfg.HeavyReplaySelectors != nil {
-			value, ok = cfg.HeavyReplaySelectors.Load(only)
-		}
-		if !ok {
-			return nil, drainmodel.Externalf("legacy check %s has no kind/label replay metadata", only)
-		}
-		selector = value.(string)
-		program = cfg.ReplayProgram
-	} else {
-		program = strings.ReplaceAll(program, "{since}", "--all")
-	}
-	if program == "" {
-		return result, nil
-	}
-	// Substitute after tokenization: a legacy label may contain spaces, but
-	// its kind:label selector is one argv value, never multiple arguments.
-	argv := cfg.argv(program)
-	for i := range argv {
-		argv[i] = strings.ReplaceAll(argv[i], "{only}", selector)
-	}
-	spans := filepath.Join(cfg.LaneRoot, ".rolling", "heavy.spans.json")
-	if only != "" {
-		// A replay can run beside the proof's own program, whose evidence this must not remove.
-		spans = filepath.Join(cfg.LaneRoot, ".rolling", "heavy.replay.spans.json")
-	}
-
-	if err := os.MkdirAll(filepath.Dir(spans), 0755); err != nil {
-		return nil, err
-	}
-	if err := os.Remove(spans); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	extraEnv := []string{"TILLR_GATE_SPANS_OUT=" + spans}
-	extraEnv = append(extraEnv, FixerExtraEnv(ctx)...)
-	var replayProgressPath string
-	if only != "" && HasHeavyStoreProgress(ctx) {
-		replayProgressPath = filepath.Join(cfg.LaneRoot, ".rolling", "heavy-replay-progress.json")
-		if err := os.Remove(replayProgressPath); err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-		extraEnv = append(extraEnv, "TILLR_GO_SHARDS_PROGRESS_OUT="+replayProgressPath)
-	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = dir
-	cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
-	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
-	stepFailed := false
-	if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
-		artDest := ""
-		if logPath != "" {
-			artDest = strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
-		}
-		defer func() {
-			defer unlockTmp()
-			if stepFailed && artDest != "" {
-				PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
-			}
-			_ = os.RemoveAll(stepTmp)
-		}()
-		cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
-		if artDest != "" {
-			cmd.Env = append(cmd.Env, HeavyStepArtifactsEnv+"="+artDest)
-		}
-	}
-	if err := cfg.applyPriority(ctx, cmd); err != nil {
-		return nil, err
-	}
-	var stderr drainmodel.StderrTail
-	cmd.Stderr = &stderr
-	// The program's whole output goes to a file under the proof's log directory for
-	// this commit, so a failure that cannot be reproduced still leaves something to read.
-	logFailed := false
-	if logPath != "" {
-		if logFile, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o644); openErr == nil {
-			defer logFile.Close()
-			cmd.Stdout = logFile
-			cmd.Stderr = io.MultiWriter(logFile, &stderr)
-		} else {
-			logFailed = true
-			HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("could not open heavy log %s: %v", logPath, openErr))
-			logPath = ""
-		}
-	} else if cfg.LaneRoot != "" {
-		logFailed = true
-		HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("could not resolve or create heavy log directory under %s", cfg.LaneRoot))
-	}
-	stopReplayWatch := StartHeavyReplayProgressWatcher(ctx, replayProgressPath, only)
-	stopLogWatch := func() {}
-	if only != "" && logPath != "" {
-		stopLogWatch = StartHeavyLogFileProgressWatcher(ctx, logPath, only, cfg.LogSampleInterval)
-	}
-	runErr := RunOwnedHeavy(ctx, cmd, "legacy")
-	stopReplayWatch()
-	stopLogWatch()
-	if replayProgressPath != "" {
-		_ = os.Remove(replayProgressPath)
-	}
-	if CleanupLost(runErr) {
-		stepFailed = true
-		return nil, runErr
-	}
-	if ctx.Err() != nil {
-		stepFailed = true
-		return nil, ctx.Err()
-	}
-	if cmd.ProcessState == nil {
-		stepFailed = true
-		return nil, drainmodel.Externalf("legacy heavy program did not start: %v: %s", runErr, stderr.String())
-	}
-	exitNum := cmd.ProcessState.ExitCode()
-	exitClassified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: only, Source: checkresult.BinaryProgram, ExitCode: &exitNum})
-	if exitClassified.Outcome != checkresult.Pass {
-		stepFailed = true
-	}
-	if only != "" {
-		verdict := "error"
-		switch exitClassified.Outcome {
-		case checkresult.Pass:
-			verdict = "pass"
-		case checkresult.Fail:
-			verdict = "fail"
-		}
-		kept := LegacyKeptLog(logPath, verdict)
-		if exitClassified.Outcome == checkresult.Fail && kept == "" {
-			HeavyProgressReport(ctx, "loop: heavy DEFECT: the replay of legacy check %s failed and left no output\n", only)
-			HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("replay of legacy check %s failed and left no output", only))
-		} else if !logFailed {
-			HeavySideDutyReport(ctx, "heavy-log", "")
-		}
-		return []HeavyCheck{{CheckID: only, Result: verdict, Detail: stderr.String(), LogPath: kept}}, nil
-	}
-	failures, err := ReadLegacyEvidence(ctx)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(spans)
-	if err != nil {
-		return nil, drainmodel.Externalf("legacy heavy program gave no check evidence (exit %d): %v: %s", exitNum, err, stderr.String())
-	}
-	var file GateSpansFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, err
-	}
-	watches, err := LegacyCheckWatches(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	rev, _ := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD")
-	var perCheckLogs map[string]string
-	if cfg.LaneRoot != "" && rev != "" {
-		perCheckLogs = remotesync.ExtractForkCheckLogs(ctx, dir, rev, spans, logPath, "", filepath.Join(cfg.LaneRoot, ".rolling", "logs", rev))
-	}
-	for _, span := range file.CheckSpans {
-		if span.CheckID == "" {
-			continue
-		}
-		spanClassified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: span.CheckID, Source: checkresult.LegacySpan, Word: span.Status})
-		verdict := "error"
-		detail := ""
-		switch spanClassified.Outcome {
-		case checkresult.Pass:
-			verdict = "pass"
-		case checkresult.Unavailable:
-			if spanClassified.Detail == checkresult.DetailQuarantined {
-				verdict = "fail"
-				detail = checkresult.DetailQuarantined
-			} else {
-				verdict = "unavailable"
-			}
-		case checkresult.Fail:
-			verdict = "fail"
-		case checkresult.Unknown:
-			if spanClassified.Detail == checkresult.DetailStalled {
-				verdict = "stalled"
-			}
-		}
-		var attrs struct {
-			Reads   []string `json:"reads"`
-			Watches []string `json:"watches"`
-			Writes  []string `json:"writes"`
-		}
-		if err := json.Unmarshal([]byte(span.AttributesJSON), &attrs); err != nil {
-			return nil, err
-		}
-		reads := append(append(attrs.Reads, attrs.Watches...), attrs.Writes...)
-		if watches != nil {
-			declared, ok := watches[span.CheckID]
-			if !ok {
-				declared, ok = watches[span.Kind+"\x00"+span.Label]
-			}
-			if !ok {
-				return nil, drainmodel.Externalf("legacy check %s has no declared watches", span.CheckID)
-			}
-			reads = declared
-		}
-		if span.Kind != "" && span.Label != "" && cfg.HeavyReplaySelectors != nil {
-			cfg.HeavyReplaySelectors.Store(span.CheckID, span.Kind+":"+span.Label)
-		}
-		failure := failures[span.CheckID]
-		kept, logRef := "", ""
-		if (spanClassified.Outcome == checkresult.Unavailable && spanClassified.Detail == checkresult.DetailQuarantined) || spanClassified.Outcome == checkresult.Fail || spanClassified.Outcome == checkresult.Unknown {
-			kept, logRef = failure.Log, failure.Log
-			if logRef == "" {
-				// Custom legacy programs need not use the observation adapter.
-				logRef = perCheckLogs[span.CheckID]
-				kept = LegacyKeptLog(logPath, verdict)
-				if logRef == "" {
-					logRef = kept
-				}
-				if kept == "" {
-					kept = logRef
-				}
-			}
-		}
-		check := HeavyCheck{CheckID: span.CheckID, Result: verdict, Detail: detail, DurationMS: (span.EndNS - span.StartNS) / 1000000, Reads: reads, LogPath: kept, LogRef: logRef}
-		if span.Kind == "go-tool" && spanClassified.Outcome == checkresult.Fail {
-			result = append(result, GoSuiteFailures(span.Label, failure, check)...)
-			continue
-		}
-		result = append(result, check)
-	}
-	for _, skip := range file.SkippedChecks {
-		if skip.Owed || skip.CheckID == "" {
-			continue
-		}
-		result = append(result, HeavyCheck{CheckID: skip.CheckID, Result: "not-owed", Detail: skip.Reason})
-	}
-	if exitClassified.Outcome != checkresult.Pass && exitClassified.Outcome != checkresult.Fail {
-		result = append(result, HeavyCheck{CheckID: "legacy-runner", Result: "error", Detail: fmt.Sprintf("exit %d: %s", exitNum, stderr.String()), LogPath: LegacyKeptLog(logPath, "error")})
-	}
-	if only == "" {
-		for _, check := range result {
-			HeavyStoreWholeStepCheck(ctx, check)
-		}
-	}
-	return result, nil
 }
 
 // LegacyLogPath is where the legacy program's output for the commit checked out in dir

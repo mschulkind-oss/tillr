@@ -59,8 +59,6 @@ type (
 	fastGateTimingPayload = gatespans.FastGateTimingPayload
 	HeavyStep             = gatespans.HeavyStep
 	heavyDeclaration      = gatespans.HeavyDeclaration
-	legacyWatch           = gatespans.LegacyWatch
-	legacyDeclaration     = gatespans.LegacyDeclaration
 	goModuleInfo          = gatespans.GoModuleInfo
 	StallObservation      = gatespans.StallObservation
 
@@ -105,7 +103,6 @@ var (
 	startHeavyReplayProgressWatcher   = gatespans.StartHeavyReplayProgressWatcher
 	startHeavyCheckLogProgressWatcher = gatespans.StartHeavyCheckLogProgressWatcher
 	startHeavyLogFileProgressWatcher  = gatespans.StartHeavyLogFileProgressWatcher
-	readLegacyEvidence                = gatespans.ReadLegacyEvidence
 	nextHeavyLegacyNonce              = gatespans.NextHeavyLegacyNonce
 	runOwnedHeavy                     = gatespans.RunOwnedHeavy
 	runCheckGroupStarted              = gatespans.RunCheckGroupStarted
@@ -209,7 +206,7 @@ func (s *ProcessSteps) heavyJudgeConfig() gatespans.HeavyJudgeConfig {
 	return gatespans.HeavyJudgeConfig{
 		LaneRoot: s.LaneRoot, SelfExe: s.selfExe, Priority: s.priority,
 		CheckProcessEnv: s.checkProcessEnv, CommandArgv: s.commandArgv,
-		GateProgram: s.HeavyGateBin, HeavyLegacyProgram: s.RollingProgram,
+		GateProgram:   s.HeavyGateBin,
 		ReplayProgram: s.ReplayProgram, HeavyReplaySelectors: &s.heavyReplaySelectors,
 		LogSampleInterval: s.heavyLogSampleInterval, BaseEnv: s.BaseEnv,
 	}
@@ -222,9 +219,6 @@ func (s *ProcessSteps) JudgeHeavy(ctx context.Context, dir, only string) ([]Heav
 }
 func heavyChangedPaths(ctx context.Context, dir string) ([]string, error) {
 	return gatespans.HeavyChangedPaths(ctx, dir)
-}
-func (s *ProcessSteps) runHeavyLegacy(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
-	return gatespans.RunHeavyLegacy(s.classifyCtx(ctx), s.heavyJudgeConfig(), dir, only)
 }
 func legacyLogPath(ctx context.Context, laneRoot, dir, only string) string {
 	return gatespans.LegacyLogPath(ctx, laneRoot, dir, only)
@@ -250,16 +244,6 @@ func (s *ProcessSteps) judgeHeavyGo(ctx context.Context, dir, id string) ([]Heav
 }
 func privateGoReplayGitConfig(ctx context.Context, dir, dest string) error {
 	return gatespans.PrivateGoReplayGitConfig(ctx, dir, dest)
-}
-
-func legacyCheckDeclarations(ctx context.Context, dir string) ([]legacyDeclaration, error) {
-	return gatespans.LegacyCheckDeclarations(ctx, dir)
-}
-func legacyCheckWatches(ctx context.Context, dir string) (map[string][]string, error) {
-	return gatespans.LegacyCheckWatches(ctx, dir)
-}
-func legacyWatchFiles(root string, files []string, watch legacyWatch) ([]string, error) {
-	return gatespans.LegacyWatchFiles(root, files, watch)
 }
 
 func (s *ProcessSteps) replayConfig(c Candidate) gatespans.ReplayConfig {

@@ -245,64 +245,6 @@ exit 0`)
 	}
 }
 
-func TestSiteD21RunHeavyLegacyUsesClassifier(t *testing.T) {
-	ctx := context.WithValue(context.Background(), heavyUnownedKey{}, true)
-	f, _ := oqgp7Fixture(t, "item-d21")
-	script := executable(t, `printf '%s\n' '{"check_spans":[{"check_id":"leg-a","status":"PASS","attributes_json":"{}"}]}' > "$TILLR_GATE_SPANS_OUT"
-echo "replay output"
-exit 0`)
-	steps := &ProcessSteps{
-		Root:           f.root,
-		LaneRoot:       f.laneRoot,
-		Store:          f.storePath,
-		RollingProgram: script,
-		ReplayProgram:  script,
-		Now:            time.Now,
-	}
-	steps.heavyReplaySelectors.Store("leg-a", "kind:leg-a")
-
-	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
-		if o.Source == checkresult.BinaryProgram && o.ExitCode != nil && *o.ExitCode == 0 {
-			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
-		}
-		if o.Source == checkresult.LegacySpan && o.Check == "leg-a" {
-			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
-		}
-		return checkresult.Classify(o)
-	}
-
-	whole, err := steps.runHeavyLegacy(ctx, f.root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(whole) != 1 || whole[0].Result != "fail" {
-		t.Fatalf("runHeavyLegacy(whole) = %+v, want [Result: fail]", whole)
-	}
-
-	single, err := steps.runHeavyLegacy(ctx, f.root, "leg-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(single) != 1 || single[0].Result != "fail" {
-		t.Fatalf("runHeavyLegacy(single) = %+v, want [Result: fail]", single)
-	}
-
-	// Whole-program BinaryProgram(0) -> Unknown appends the legacy-runner error check.
-	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
-		if o.Source == checkresult.BinaryProgram && o.Check == "" && o.ExitCode != nil && *o.ExitCode == 0 {
-			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailError}
-		}
-		return checkresult.Classify(o)
-	}
-	wholeUnknown, err := steps.runHeavyLegacy(ctx, f.root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(wholeUnknown) != 2 || wholeUnknown[1].CheckID != "legacy-runner" || wholeUnknown[1].Result != "error" {
-		t.Fatalf("runHeavyLegacy(whole Unknown) = %+v, want legacy-runner error check", wholeUnknown)
-	}
-}
-
 func TestSiteD22JudgeHeavyGoUsesClassifier(t *testing.T) {
 	t.Parallel()
 	ctx := context.WithValue(context.Background(), heavyUnownedKey{}, true)

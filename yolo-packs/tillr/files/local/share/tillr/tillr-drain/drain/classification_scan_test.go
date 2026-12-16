@@ -36,11 +36,6 @@ var slice1cDrainSites = []drainSiteRef{
 	// D4
 	{"internal/gatespans/gate_stall.go", "GateStallContext"},
 	{"internal/planner/pass.go", "FoldPendingHistory"},
-	// D5
-	{"remotesync/fork_drift.go", "ReadForkConflicts"},
-	// D6
-	{"drain/fork_drift.go", "settleGateFailure"},
-	{"drain/fork_drift.go", "markForkGateUnanswered"},
 	// D7
 	{"drain/heavy_revert.go", "judgeRequired"},
 	{"drain/heavy_revert.go", "JudgeRequired"},
@@ -100,8 +95,6 @@ var slice1dDrainSites = []drainSiteRef{
 	{"internal/gatespans/heavy_steps.go", "JudgeHeavy"},
 	{"internal/gatespans/heavy_steps.go", "DecodeHeavyVerdict"},
 	{"internal/gatespans/heavy_steps.go", "LegacyKeptLog"},
-	// D21
-	{"internal/gatespans/heavy_steps.go", "RunHeavyLegacy"},
 	// D22
 	{"internal/gatespans/heavy_go.go", "JudgeHeavyGo"},
 	// D23

@@ -76,24 +76,6 @@ func (l *Loop) gateCheckInventoryWithHeavy(ctx context.Context) (proof, heavy ma
 			other[check.ID] = kind
 		}
 	}
-	legacy, err := legacyCheckDeclarations(ctx, l.cfg.Root)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	for _, check := range legacy {
-		if check.ID == "" {
-			continue
-		}
-		if check.Tier == "rolling" {
-			proof[check.ID] = true
-		} else if !proof[check.ID] {
-			tier := check.Tier
-			if tier == "" {
-				tier = "non-proof"
-			}
-			other[check.ID] = tier
-		}
-	}
 	return proof, heavy, other, nil
 }
 

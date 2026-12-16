@@ -60,55 +60,6 @@ exit 1`)
 	})
 }
 
-func TestLegacyDynamicWatchesIncludeWholeSelection(t *testing.T) {
-	t.Parallel()
-	root, _ := heavyRepo(t)
-	if err := os.MkdirAll(filepath.Join(root, "tools"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "tests"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(root, "tests/untouched_test.go"), "test")
-	writeForkFile(t, filepath.Join(root, "tests/other_test.go"), "test")
-	writeForkFile(t, filepath.Join(root, "outside.go"), "outside")
-	heavyCommit(t, root, "watched sources")
-	writeForkFile(t, filepath.Join(root, "tools/fork-check.py"), `import json
-print(json.dumps({'declarations':[{'id':'dynamic','selected_by':[], 'selects':[{'regex':r'^tests/.*_test\.go$'}], 'watches':[{'paths':True}]}]}))
-`)
-	watches, err := legacyCheckWatches(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := strings.Join(watches["dynamic"], ",")
-	for _, path := range []string{"tests/untouched_test.go", "tests/other_test.go"} {
-		if !strings.Contains(got, path) {
-			t.Fatalf("dynamic selection lost %s: %v", path, watches)
-		}
-	}
-	if strings.Contains(got, "outside.go") {
-		t.Fatalf("dynamic selection admitted unrelated file: %v", watches)
-	}
-}
-
-func TestLegacyRegistryIncludesInProcessChecks(t *testing.T) {
-	t.Parallel()
-	root, _ := heavyRepo(t)
-	if err := os.MkdirAll(filepath.Join(root, "tools"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(root, "tools/fork-check.py"), `import json
-print(json.dumps({'declarations':[], 'in_process':[{'id':'file-size','watches':[]}]}))
-`)
-	watches, err := legacyCheckWatches(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := watches["file-size"]; !ok {
-		t.Fatalf("in-process check absent: %v", watches)
-	}
-}
-
 func TestFixerBroadWatchRetainsSafeSources(t *testing.T) {
 	f, l := passFixture(t)
 	for _, path := range []string{"tools/tillr-item/sync_test.go", "tools/gate/checks/unit.json", "tools/tillr-gate/run.go", "yolo-packs/tillr/files/local/share/tillr/tillr-gate/run.go"} {

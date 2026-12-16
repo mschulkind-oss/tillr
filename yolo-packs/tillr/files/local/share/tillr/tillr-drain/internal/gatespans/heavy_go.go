@@ -321,6 +321,18 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 	return checks
 }
 
+type LegacyGoCase struct {
+	Package      string `json:"package"`
+	Name         string `json:"name"`
+	Log          string `json:"log"`
+	TimeoutPanic string `json:"timeout_panic"`
+}
+
+type LegacyFailure struct {
+	Log   string         `json:"log"`
+	Cases []LegacyGoCase `json:"cases"`
+}
+
 func GoSuiteFailures(label string, evidence LegacyFailure, suite HeavyCheck) []HeavyCheck {
 	module, ok := strings.CutSuffix(label, "'s whole suite passes")
 	if !ok || !goToolModule.MatchString(module) {

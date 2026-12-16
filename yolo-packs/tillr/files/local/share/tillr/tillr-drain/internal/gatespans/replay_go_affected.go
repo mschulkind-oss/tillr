@@ -21,7 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr/goflags"
 )
 
-const GoAffectedCheckID = "go-affected/affected-tillr-go-test-packages-pass"
+const GoAffectedCheckID = "go-affected"
 
 // ReplayConfig supplies step-runner and candidate scalar inputs for scoped Go replay.
 type ReplayConfig struct {
@@ -117,9 +117,7 @@ func AppendGitConfigEnv(env []string, pairs ...[2]string) []string {
 // whole suite.
 func IsReplayGoCheck(check string) bool {
 	return check == GoAffectedCheckID ||
-		strings.HasPrefix(check, "go-tool/") ||
-		strings.HasPrefix(check, "go-substrate/") ||
-		strings.HasPrefix(check, "gate-runner/")
+		strings.HasPrefix(check, "go-test")
 }
 
 // ReadReplayGoFailingTests extracts concrete failing Go package -> test names for
