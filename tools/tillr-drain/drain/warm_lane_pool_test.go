@@ -161,3 +161,90 @@ func TestLanePoolStageFallsBackWhenPoolFull(t *testing.T) {
 		t.Fatalf("expected wtB to be a directory, got mode %v", infoB.Mode())
 	}
 }
+
+// Two item worktrees that both link the same warm slot (a collision left by an earlier
+// run) must not wedge re-staging: the restaged item detaches only its own symlink and
+// acquires a fresh slot, while the other item's symlink and the shared slot stay intact.
+func TestLanePoolRestageRecoversFromTwoSymlinkSlotCollision(t *testing.T) {
+	f := newStageFixture(t,
+		fencedItemRecord("item-a", "in-queue", "base.txt"),
+		fencedItemRecord("item-b", "in-queue", "base.txt"),
+	)
+	writeFile(t, filepath.Join(f.root, ".tillr.toml"), "[pool]\nenabled = true\n")
+	writeFile(t, filepath.Join(f.root, ".gitignore"), "*.marker\n")
+	git(t, f.root, "add", ".tillr.toml", ".gitignore")
+	git(t, f.root, "commit", "-m", "enable pool")
+	f.base = strings.TrimSpace(git(t, f.root, "rev-parse", "HEAD"))
+
+	tier2 := t.TempDir()
+	pool := lanepool.NewWarmPool(lanepool.WarmPoolConfig{
+		RepoRoot: f.root,
+		LaneRoot: f.laneRoot,
+		MaxSlots: 2,
+		Getenv: func(key string) string {
+			if key == detachedpool.ScratchDirEnv {
+				return tier2
+			}
+			return os.Getenv(key)
+		},
+	})
+	defer pool.DestroyIdle(context.Background())
+
+	stager := f.stager()
+	stager.WarmPool = pool
+
+	ctx := context.Background()
+	specA := f.spec("item-a")
+	specA.ItemID = "item-a"
+	specA.RunID = "run-item-a-1"
+	if err := stager.Stage(ctx, specA); err != nil {
+		t.Fatalf("Stage item-a: %v", err)
+	}
+	wtA := filepath.Join(f.laneRoot, "item-a", drain.WorktreeDir)
+	slotA, err := filepath.EvalSymlinks(wtA)
+	if err != nil {
+		t.Fatalf("EvalSymlinks wtA: %v", err)
+	}
+	marker := filepath.Join(slotA, "other-item.marker")
+	writeFile(t, marker, "keep\n")
+
+	// Item-b's worktree is a second symlink to item-a's slot: the collision.
+	wtB := filepath.Join(f.laneRoot, "item-b", drain.WorktreeDir)
+	if err := os.MkdirAll(filepath.Dir(wtB), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(slotA, wtB); err != nil {
+		t.Fatalf("symlink wtB: %v", err)
+	}
+
+	specB := f.spec("item-b")
+	specB.ItemID = "item-b"
+	specB.RunID = "run-item-b-1"
+	if err := stager.Stage(ctx, specB); err != nil {
+		t.Fatalf("Stage item-b over collision: %v", err)
+	}
+
+	infoB, err := os.Lstat(wtB)
+	if err != nil {
+		t.Fatalf("Lstat wtB: %v", err)
+	}
+	if infoB.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("item-b worktree is not a symlink to a warm slot (mode %v): recovery did not acquire a pool slot", infoB.Mode())
+	}
+	slotB, err := filepath.EvalSymlinks(wtB)
+	if err != nil {
+		t.Fatalf("EvalSymlinks wtB: %v", err)
+	}
+	if slotB == slotA {
+		t.Fatalf("item-b still links the colliding slot %q", slotA)
+	}
+	if !pool.Owns(slotB) {
+		t.Fatalf("item-b links %q, which is not a pool-owned slot: fresh Acquire was bypassed", slotB)
+	}
+	if got, err := filepath.EvalSymlinks(wtA); err != nil || got != slotA {
+		t.Fatalf("item-a symlink disturbed: target=%q err=%v, want %q", got, err, slotA)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "keep\n" {
+		t.Fatalf("shared slot contents disturbed: content=%q err=%v", string(got), err)
+	}
+}

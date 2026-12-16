@@ -74,6 +74,12 @@ func DefaultMaxSlots(ordinary, express int) int {
 
 var errSlotReferenced = errors.New("warm lane slot is referenced by another live worktree")
 
+// IsSlotReferenced reports whether err means a warm lane slot is still referenced by another
+// live worktree symlink, so ReuseSlot refused to reset it.
+func IsSlotReferenced(err error) bool {
+	return errors.Is(err, errSlotReferenced)
+}
+
 // WarmPool manages a bounded set of durable Tier-2 warm lane worktrees
 // (slot-0..slot-N) with selective clean exclusions and lockfile-hash-gated
 // dependency sync.

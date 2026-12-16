@@ -1451,9 +1451,18 @@ func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec Sta
 		if lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
 			if target, rerr := filepath.EvalSymlinks(worktree); rerr == nil && s.WarmPool.Owns(target) {
 				if err := s.WarmPool.ReuseSlot(ctx, target, branch, spec.BaseSHA); err != nil {
-					return "", nil, Externalf("reusing warm lane slot %s: %v", target, err)
+					if !lanepool.IsSlotReferenced(err) {
+						return "", nil, Externalf("reusing warm lane slot %s: %v", target, err)
+					}
+					// Another live item still links this slot, so it must stay intact: detach only
+					// this item's symlink and acquire a fresh slot below.
+					if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
+						return "", nil, Externalf("removing colliding worktree symlink %s: %v", worktree, rmErr)
+					}
+					lerr = os.ErrNotExist
+				} else {
+					return "", nil, nil
 				}
-				return "", nil, nil
 			} else if os.IsNotExist(rerr) {
 				danglingTarget := resolveWarmSymlinkTarget(worktree)
 				if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
