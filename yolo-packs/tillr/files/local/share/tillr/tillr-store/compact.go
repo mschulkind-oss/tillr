@@ -41,6 +41,7 @@ var housekeepingEventKinds = []string{
 	"drain.cgroup-pids",
 	"drain.tmp-usage",
 	"drain.lane-cpu",
+	"drain.heavy-progress",
 	"drain.inputs",
 	"drain.fast-gate-timing",
 	"drain.backend-probe",

@@ -283,6 +283,51 @@ func TestCompactArchivesTerminalAndHousekeepingAndPreservesActive(t *testing.T) 
 	}
 }
 
+func TestCompactPrunesHeavyProgressButPreservesActiveItemReference(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	db := openRawSQLite(t, dbPath)
+
+	oldMs := time.Now().UTC().Add(-30 * 24 * time.Hour).UnixMilli()
+	insertTestItem(t, db, "item-active", "in-queue", oldMs)
+	insertTestItem(t, db, "item-terminal", "landed", oldMs)
+
+	seqHeavy := insertTestEvent(t, db, oldMs, "drain.heavy-progress", strPtr("commit"), strPtr("green-old"), `{"phase":"started"}`)
+	seqActive := insertTestEvent(t, db, oldMs, "drain.heavy-progress", strPtr("item"), strPtr("item-active"), `{"phase":"stalled"}`)
+	seqTerminal := insertTestEvent(t, db, oldMs, "drain.heavy-progress", strPtr("item"), strPtr("item-terminal"), `{"phase":"ended"}`)
+	seqAnchor := insertTestEvent(t, db, oldMs+time.Hour.Milliseconds(), "drain.heartbeat", nil, nil, `{"anchor":true}`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := run(t, "compact", "--store", dbPath, "--retain-days", "14", "--json")
+	if code != 0 {
+		t.Fatalf("compact exited %d: %s", code, out)
+	}
+	var env compactEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decoding compact JSON: %v\n%s", err, out)
+	}
+	if env.Payload.EligibleCount != 2 || env.Payload.ArchivedCount != 2 || env.Payload.DeletedCount != 2 {
+		t.Fatalf("counts: eligible=%d archived=%d deleted=%d, want 2/2/2", env.Payload.EligibleCount, env.Payload.ArchivedCount, env.Payload.DeletedCount)
+	}
+
+	archived := readGzipJSONL(t, env.Payload.ArchivePath)
+	if len(archived) != 2 || archived[0].Seq != seqHeavy || archived[1].Seq != seqTerminal {
+		t.Fatalf("archived seqs = %+v, want [%d, %d]", archived, seqHeavy, seqTerminal)
+	}
+	remainingDB := openRawSQLite(t, dbPath)
+	gotRemaining := remainingSeqs(t, remainingDB)
+	wantRemaining := []int64{seqActive, seqAnchor}
+	if len(gotRemaining) != len(wantRemaining) {
+		t.Fatalf("remaining seqs = %v, want %v", gotRemaining, wantRemaining)
+	}
+	for i := range wantRemaining {
+		if gotRemaining[i] != wantRemaining[i] {
+			t.Fatalf("remaining[%d] = %d, want %d", i, gotRemaining[i], wantRemaining[i])
+		}
+	}
+}
+
 func TestCompactNeverDeletesMaxSeqAnchorRow(t *testing.T) {
 	dbPath := setupCompactFixture(t)
 	db := openRawSQLite(t, dbPath)
