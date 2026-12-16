@@ -19,14 +19,19 @@ import (
 
 func syncWithIndex(t *testing.T, s *store.Store, idx *vantage.VantageIndex, at time.Time, docs ...item.SyncDocument) item.SyncReport {
 	t.Helper()
+	return syncWithInput(t, s, item.SyncInput{
+		Documents: docs,
+		Index:     idx,
+		At:        at,
+	})
+}
+
+func syncWithInput(t *testing.T, s *store.Store, in item.SyncInput) item.SyncReport {
+	t.Helper()
 	var report item.SyncReport
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		var err error
-		report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
-			Documents: docs,
-			Index:     idx,
-			At:        at,
-		})
+		report, err = item.Sync(context.Background(), tx.Reader(), tx, in)
 		return err
 	}); err != nil {
 		t.Fatalf("sync failed: %v", err)
@@ -472,6 +477,104 @@ depends-on:
 	}
 }
 
+func TestGraduationCriterionRoadmapTarget(t *testing.T) {
+	const rawIndex = `{
+		"index": {
+			"config": {
+				"stages": {"BUILT": "built", "CURRENT": "done"}
+			},
+			"documents": [
+				{"path": "docs/design/built.md", "status": "accepted", "stage": "BUILT", "questions": []}
+			]
+		}
+	}`
+	idx := vantage.ParseIndex([]byte(rawIndex), "graduation-roadmap-fixture")
+	built := doc("docs/design/built.md", "---\ntitle: Built Design\nstage: BUILT\n---\n# Built\n")
+	rootRoadmap := doc("roadmap.md", "# Roadmap\n- [Built](docs/design/built.md)\n")
+	docsRoadmap := doc("docs/tillr/roadmap.md", "# Roadmap\n- [Built](../design/built.md)\n")
+
+	tests := []struct {
+		name          string
+		roadmaps      []string
+		configRoadmap []string
+		documents     []item.SyncDocument
+		wantSuffix    string
+	}{
+		{
+			name:       "explicit custom single roadmap",
+			roadmaps:   []string{"roadmap.md"},
+			documents:  []item.SyncDocument{rootRoadmap, built},
+			wantSuffix: "and update roadmap.md.",
+		},
+		{
+			name:          "configured custom single roadmap",
+			configRoadmap: []string{"roadmap.md"},
+			documents:     []item.SyncDocument{rootRoadmap, built},
+			wantSuffix:    "and update roadmap.md.",
+		},
+		{
+			name:       "explicit tillr roadmap",
+			roadmaps:   []string{"docs/tillr/roadmap.md"},
+			documents:  []item.SyncDocument{docsRoadmap, built},
+			wantSuffix: "and update docs/tillr/roadmap.md.",
+		},
+		{
+			name:       "duplicate normalized roadmap",
+			roadmaps:   []string{"roadmap.md", " ./roadmap.md ", "roadmap.md"},
+			documents:  []item.SyncDocument{rootRoadmap, built},
+			wantSuffix: "and update roadmap.md.",
+		},
+		{
+			name:     "multiple roadmaps use generic label",
+			roadmaps: []string{"roadmap.md", "other-roadmap.md"},
+			documents: []item.SyncDocument{
+				rootRoadmap,
+				doc("other-roadmap.md", "# Other roadmap\n"),
+				built,
+			},
+			wantSuffix: "and update the repository roadmap.",
+		},
+		{
+			name:       "unspecified roadmap uses generic label",
+			documents:  []item.SyncDocument{rootRoadmap, built},
+			wantSuffix: "and update the repository roadmap.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := syncStore(t)
+			root := ""
+			if tt.configRoadmap != nil {
+				root = t.TempDir()
+				quoted := make([]string, len(tt.configRoadmap))
+				for i, roadmap := range tt.configRoadmap {
+					quoted[i] = `"` + roadmap + `"`
+				}
+				config := "[sync]\nroadmaps = [" + strings.Join(quoted, ", ") + "]\n"
+				if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(config), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			report := syncWithInput(t, s, item.SyncInput{
+				Root:      root,
+				Roadmaps:  tt.roadmaps,
+				Documents: tt.documents,
+				Index:     &idx,
+				At:        syncAt,
+			})
+			if len(report.Created) != 1 || report.Created[0] != "item-graduate-design-built" {
+				t.Fatalf("created = %v, want graduation item", report.Created)
+			}
+			criterion := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-graduate-design-built' AND criterion_id='c1'`)
+			if !strings.HasSuffix(criterion, tt.wantSuffix) {
+				t.Fatalf("c1 = %q, want suffix %q", criterion, tt.wantSuffix)
+			}
+		})
+	}
+}
+
 func TestSyncMirrorsBuiltDesignToGraduationAndIsIdempotent(t *testing.T) {
 	s := syncStore(t)
 	rawIndex := `{
@@ -519,7 +622,7 @@ func TestSyncMirrorsBuiltDesignToGraduationAndIsIdempotent(t *testing.T) {
 			t.Fatalf("%s row = state=%q seat=%q rank=%q design_doc=%q body_ref=%q title=%q", want.id, state, seat, rank, designDoc, bodyRef, title)
 		}
 		crit := column(t, s, `SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, want.id)
-		if !strings.Contains(crit, "docs/reference/") || !strings.Contains(crit, "docs/tillr/roadmap.md") {
+		if !strings.Contains(crit, "docs/reference/") || !strings.HasSuffix(crit, "and update the repository roadmap.") {
 			t.Fatalf("%s c1 = %q, want graduation rules", want.id, crit)
 		}
 	}

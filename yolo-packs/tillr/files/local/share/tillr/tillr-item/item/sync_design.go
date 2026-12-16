@@ -255,6 +255,42 @@ func effectiveDesignDirs(in SyncInput) []string {
 	return settings.DefaultDesignDirs
 }
 
+func configuredRoadmaps(in SyncInput) []string {
+	roadmaps := in.Roadmaps
+	if len(roadmaps) == 0 && in.Root != "" {
+		if cfg, err := settings.Read(in.Root); err == nil {
+			roadmaps = cfg.Sync.Roadmaps
+		}
+	}
+
+	seen := make(map[string]bool, len(roadmaps))
+	cleaned := make([]string, 0, len(roadmaps))
+	for _, raw := range roadmaps {
+		roadmap := strings.TrimSpace(raw)
+		if roadmap == "" {
+			continue
+		}
+		roadmap = filepath.ToSlash(filepath.Clean(roadmap))
+		for strings.HasPrefix(roadmap, "./") {
+			roadmap = strings.TrimPrefix(roadmap, "./")
+		}
+		if roadmap == "" || roadmap == "." || seen[roadmap] {
+			continue
+		}
+		seen[roadmap] = true
+		cleaned = append(cleaned, roadmap)
+	}
+	return cleaned
+}
+
+func graduationRoadmapTarget(in SyncInput) string {
+	roadmaps := configuredRoadmaps(in)
+	if len(roadmaps) == 1 {
+		return roadmaps[0]
+	}
+	return "the repository roadmap"
+}
+
 func inDesignDir(target string, dirs []string) bool {
 	return docshare.InDesignDir(target, dirs)
 }
@@ -1304,14 +1340,15 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		out.updates = append(out.updates, tr)
 	}
 
-	if err := planDesignGraduations(rd, index, held, finished, blocks, d, gradCandidates, &out); err != nil {
+	roadmapTarget := graduationRoadmapTarget(in)
+	if err := planDesignGraduations(rd, index, held, finished, blocks, d, gradCandidates, roadmapTarget, &out); err != nil {
 		return out, err
 	}
 
 	return out, nil
 }
 
-func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, finished func(string) bool, blocks []syncBlock, d definition.Definition, candidates []string, out *designMirrorPlan) error {
+func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, finished func(string) bool, blocks []syncBlock, d definition.Definition, candidates []string, roadmapTarget string, out *designMirrorPlan) error {
 	declaredIDs := make(map[string]bool, len(blocks))
 	unfinishedBlockDocs := make(map[string]bool)
 	for _, b := range blocks {
@@ -1485,7 +1522,7 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
-					Text:        fmt.Sprintf("Graduate %s into docs/reference/ (or its documented reference target) following system-doc and doc-constellation rules, rewrite inbound links, retire or remove the superseded design doc, and update docs/tillr/roadmap.md.", target),
+					Text:        fmt.Sprintf("Graduate %s into docs/reference/ (or its documented reference target) following system-doc and doc-constellation rules, rewrite inbound links, retire or remove the superseded design doc, and update %s.", target, roadmapTarget),
 					ClaimClass:  ClaimVerification,
 				},
 			},
