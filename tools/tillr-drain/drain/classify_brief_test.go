@@ -322,3 +322,40 @@ func TestClassifyNoDecisionOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyBriefInjectsPrecomputedBundleAndNoDecisionHandling(t *testing.T) {
+	f, _ := generatedFixture(t)
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
+	values := briefValues{
+		{Placeholder: "ITEM_ID", Text: "item-bundle"}, {Placeholder: "TITLE", Text: "Bundle routing"},
+		{Placeholder: "TASK", Text: "fallback task"}, {Placeholder: "RUN_ID", Text: "run-bundle"},
+		{Placeholder: "BACKEND", Text: "fixture"}, {Placeholder: "BASE_SHA", Text: baseSHA},
+		{Placeholder: "TARGET", Text: f.root}, {Placeholder: "TARGET_KIND", Text: "trunk"},
+		{Placeholder: "DATE", Text: "2026-01-02"}, {Placeholder: "TIMEOUT_SECONDS", Text: "60"},
+	}
+	brief, err := stager.classifyBrief(StageSpec{
+		RunID: "run-bundle",
+		Node:  &WorkflowStage{ID: "classify", Seat: "classify", Access: "read", Prompt: "Classify delivery."},
+	}, stagedItem{ItemID: "item-bundle", Title: "Bundle routing"}, values, []byte("Route the bundle."), nil,
+		filepath.Join(f.laneRoot, "lane-1", "scratch", "run-bundle"))
+	if err != nil {
+		t.Fatalf("classifyBrief: %v", err)
+	}
+	for _, want := range []string{
+		"## Precomputed context",
+		"### Context: repo:build-contract",
+		"### Context: repo:tree-and-packages",
+		"### Context: docs:index",
+		"### Context: seat:intake-rules",
+		"## Targeted context expansion",
+		`{"outcome": "no-decision", "reason": "<missing context>"}`,
+	} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("classify brief missing %q", want)
+		}
+	}
+	if strings.Index(brief, "## Precomputed context") > strings.Index(brief, "## Settled decisions") {
+		t.Fatal("precomputed context must precede the settled decisions section")
+	}
+}

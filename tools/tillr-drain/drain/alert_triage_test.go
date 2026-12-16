@@ -643,6 +643,9 @@ func TestExpansionBriefAlertTriageIncludesEvidenceBundleContext(t *testing.T) {
 			t.Errorf("triage brief missing %q", want)
 		}
 	}
+	if strings.Contains(string(raw), "Inspect supporting evidence") || !strings.Contains(string(raw), "Start from the Alert Evidence Bundle") {
+		t.Error("triage brief must start from the Alert Evidence Bundle, not from store/log CLI probing")
+	}
 }
 
 func TestAlertTriageBriefRendersAndPassesPreflight(t *testing.T) {
