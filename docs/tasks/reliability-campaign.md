@@ -42,6 +42,25 @@ Keep the automated drain stopped during this campaign. Preserve live work, owner
 pins. Committed code, pushed code, verified code and installed code are separate facts.
 A test must not invent new retry limits, lease expiration or exactly-once external effects.
 
+## Recently landed Wave 2 repairs
+
+These confirmed repairs are shipped on `main`; the entries remain verification facts even
+where wider campaign coverage is still open.
+
+- Proved `test-fix-open` defects now close when the named test passes on newer trunk code:
+  `304e168f` hardens the auto-close and `5edd858c` handles parent test disables and retry resets.
+- Exit-0 `agy` judge `verdict.json` files are accepted at `225637b6` even when `RESULT: done`
+  is omitted, provided the envelope and status are healthy.
+- The blocking MCP landing-tool design is recorded at `43ef532a`.
+- Pi session reuse across slots and `unread_report_restart` recovery landed in `61bf200d` and
+  `1b7d6671`; `176e3c18` holds `report-missing` and gate refusals by their recorded step.
+- Junk shell and Git plumbing obstacles no longer create defects at `4e943da9`.
+- `mcp__tillr__obstacle` is accepted without `HEAD`, and `classify` no-decision alerts are
+  classified at `fd717439`.
+- Dead-keeper PID liveness and non-fast-forward push classification landed at `242fe28d`.
+- `tillr-store compact --telemetry` and `--telemetry-only` landed at current `HEAD`
+  `fe881602`; their flags are implemented on the compact command.
+
 ## A: Prepare
 
 ### A1: Calibrate historical incidents
@@ -59,29 +78,28 @@ On 2026-12-15 UTC the owner prioritized the first review tier from the Tillr boa
 These are reports, not 20 confirmed defects. Keep them separate from the original 18.
 The groups below name the failure to try to reproduce, not a shared verdict for the group.
 
-- **Gate and landing:** `TILLR-61-trunk-proof-disables-entire-go-test-check` and
-  `TILLR-129-tillr-gate-skips-go-affected-check` — introduce a known failing second case
-  and check which tests actually run. For `TILLR-65-candidates-stale-base-miss-new-gate-checks`
-  and `TILLR-27-rewrite-history-missing-worktree-mismatch`, change the gate definition or
-  remove the disposable checkout before recovery. Require current proof and preserve the candidate.
-- **Capacity and settlement:** `TILLR-102-workflow-restart-capacity-deadlock`,
-  `TILLR-99-run-link-missing-closed-conflict-deadlock`, `TILLR-110-lane-holds-unlanded-change-no-lane-loop`,
-  `TILLR-83-split-closing-triggers-blocked-with-running-attempt-fault` and
-  `TILLR-140-preserve-failed-ref-missing-refault-loop` — vary restart, release, closure and
-  missing evidence. Check both the affected item and whether unrelated ready work can run.
-- **Conflict and retry:** `TILLR-112-conflict-answer-ping-pong-no-breaker`,
-  `TILLR-22-conflict-answer-malformed-amendment-deadlock`, `TILLR-96-conflict-answer-pgr-landing-loop`
-  and `TILLR-232-request-design-fence-spin` — repeat unchanged answers or refusals, then
-  supply the missing prerequisite or corrected input. Count attempts and identify who can act next.
-- **Resources and monitoring:** `TILLR-77-wal-checkpoint-starvation-open-readers`,
-  `TILLR-72-watch-wait-owner-whale-misses-alerts` and `TILLR-92-drain-steady-state-cpu-and-io-optimizations`
-  — measure SQLite checkpoint progress with and without a held reader, alert delivery with a
-  waiting subscriber, and processor use and bytes read over comparable idle intervals.
-- **Worker and workflow contracts:** `TILLR-15-unread-report-repeats-infinite-loop`,
-  `TILLR-19-stalled-agy-run-no-timeout`, `TILLR-227-parallel-group-missing-ending-capability`
-  and `TILLR-85-principle-zero-retains-classify-write-paths` — exercise unreadable output,
-  silent workers, parallel completion and design promotion. Check the documented recovery
-  or alert, completion authority and permitted write paths, not just the exit status.
+- **Gate and landing:** trunk-proof coverage that disables an entire Go test check, gate
+  skips for custom Go-affected checks, stale-candidate new gate checks and rewrite-history
+  worktree mismatches — introduce a known failing second case and check which tests actually
+  run. Change the gate definition or remove the disposable checkout before recovery. Require
+  current proof and preserve the candidate.
+- **Capacity and settlement:** workflow restart capacity deadlocks, missing run-link receipt
+  conflicts, lanes holding unlanded changes, split-closing running-attempt faults and missing
+  preserved-ref refault loops — vary restart, release, closure and missing evidence. Check
+  both the affected item and whether unrelated ready work can run.
+- **Conflict and retry:** conflict-answer ping-pong without a breaker, malformed amendments,
+  post-gate landing loops and repeated request-design fences — repeat unchanged answers or
+  refusals, then supply the missing prerequisite or corrected input. Count attempts and
+  identify who can act next.
+- **Resources and monitoring:** WAL checkpoint starvation with open readers, missed owner
+  whale alerts and steady-state drain CPU or disk reads — measure SQLite checkpoint progress
+  with and without a held reader, alert delivery with a waiting subscriber, and processor use
+  and bytes read over comparable idle intervals.
+- **Worker and workflow contracts:** unread-report loops, stalled runs without timeouts,
+  parallel groups missing ending capability and Principle-Zero classification write paths —
+  exercise unreadable output, silent workers, parallel completion and design promotion. Check
+  the documented recovery or alert, completion authority and permitted write paths, not just
+  the exit status.
 
 For each report, C1 records the owning layer, tested revision, setup, expected and actual
 outcome, and a control that distinguishes failure from success. Use B5 for competing actions
