@@ -1047,6 +1047,51 @@ func TestDoctorGitLeanCharterEndToEnd(t *testing.T) {
 func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 	t.Parallel()
 
+	t.Run("git-lean store with built-in config warns without failing", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+
+		defBytes, err := os.ReadFile(filepath.Join(charterDst, "definition.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePath := filepath.Join(root, ".tillr", "state.db")
+		s, err := store.Open(context.Background(), storePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := definition.Set(context.Background(), s, defBytes); err != nil {
+			_ = s.Close()
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		want := "WARN charter-store: store .tillr/state.db uses charter git-lean, but .tillr.toml uses the built-in git-landing charter — re-initialize or migrate the store"
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
+		}
+	})
+
+	t.Run("git-landing store with built-in config stays silent", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if strings.Contains(stdout, "WARN charter-store:") {
+			t.Fatalf("unexpected charter-store warning for matching built-in charter:\n%s", stdout)
+		}
+	})
+
 	t.Run("matching git-lean store stays silent", func(t *testing.T) {
 		root := buildDoctorFixture(t)
 		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")

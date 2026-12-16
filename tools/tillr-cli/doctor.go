@@ -625,20 +625,21 @@ func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, se
 		return ""
 	}
 	_, definitionPath, configured := resolveDoctorCharterPaths(root, cfg)
-	if !configured {
-		return ""
+	cfgCharter := definition.GitLandingName
+	if configured {
+		definitionFile, err := os.Open(definitionPath)
+		if err != nil {
+			return ""
+		}
+		cfgDef, readErr := definition.Read(definitionFile)
+		closeErr := definitionFile.Close()
+		if readErr != nil || closeErr != nil {
+			return ""
+		}
+		cfgCharter = cfgDef.Name
 	}
 	info, err := os.Stat(storePath)
 	if err != nil || info.IsDir() {
-		return ""
-	}
-	definitionFile, err := os.Open(definitionPath)
-	if err != nil {
-		return ""
-	}
-	cfgDef, readErr := definition.Read(definitionFile)
-	closeErr := definitionFile.Close()
-	if readErr != nil || closeErr != nil {
 		return ""
 	}
 
@@ -648,10 +649,13 @@ func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, se
 		storeRec, err = definition.ForStore(context.Background(), s)
 		return err
 	})
-	if err != nil || storeRec.Name == "" || cfgDef.Name == "" || storeRec.Name == cfgDef.Name {
+	if err != nil || storeRec.Name == "" || cfgCharter == "" || storeRec.Name == cfgCharter {
 		return ""
 	}
-	return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml configures %s — re-initialize or migrate the store", storeRec.Name, cfgDef.Name)
+	if !configured {
+		return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml uses the built-in %s charter — re-initialize or migrate the store", storeRec.Name, cfgCharter)
+	}
+	return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml configures %s — re-initialize or migrate the store", storeRec.Name, cfgCharter)
 }
 
 func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doctorCheckResult {
