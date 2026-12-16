@@ -113,6 +113,14 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
+			name:        "tillr-run triage build reads tillr-watch",
+			importPath:  "github.com/mschulkind-oss/tillr-run/run",
+			activeTests: []string{"TestTriageExecRecordTriageWritesToRelativeStore"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/tillr-watch"),
+			},
+		},
+		{
 			name:        "Pi cache retention builds its own runner",
 			importPath:  "github.com/mschulkind-oss/tillr-run",
 			activeTests: []string{"TestPiAdapterCacheRetentionPerBackend"},
