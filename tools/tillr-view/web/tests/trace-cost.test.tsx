@@ -2,8 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TraceCostPage } from "../src/components/TraceCostPage";
+import { TraceSplitBanner } from "../src/components/TraceSplitBanner";
 import type {
   TraceItemDetailData,
+  TraceSplitInfo,
   TraceItemsData,
   TraceRunDetailData,
 } from "../src/models/traceTypes";
@@ -318,4 +320,66 @@ test("TraceCostPage renders spend strip, split banner, waterfall, context manife
   // Clicking a waterfall bar focuses its tool call in transcript
   fireEvent.click(screen.getByRole("button", { name: /read: tools\/tillr-view\/serve\.go/ }));
   expect(screen.getByText(/serve\.go body/)).toBeTruthy();
+});
+
+const emptySplitInfo: TraceSplitInfo = {
+  is_parent: false,
+  is_child: false,
+  children: [],
+  blocked_by: [],
+  blocks: [],
+};
+
+test("TraceSplitBanner shows a neutral Dependencies strip without the split caveat for dependencies-only items", () => {
+  const onSelectItem = vi.fn();
+  const { container } = render(
+    <TraceSplitBanner
+      splitInfo={{
+        ...emptySplitInfo,
+        blocked_by: [{ item_id: "item-cheap", title: "Cheap flash build", state: "landed" }],
+        blocks: [{ item_id: "item-after", title: "After build", state: "queued" }],
+      }}
+      onSelectItem={onSelectItem}
+    />,
+  );
+
+  expect(screen.getByText("Dependencies")).toBeTruthy();
+  expect(screen.queryByText("Split Item")).toBeNull();
+  expect(screen.queryByText(/Multi-item split-graph view is not yet built/)).toBeNull();
+  expect(screen.getByText("Blocked by:")).toBeTruthy();
+  expect(screen.getByText("Blocks:")).toBeTruthy();
+  expect(container.querySelector('.trace-split[data-kind="dependencies"]')).toBeTruthy();
+  expect(container.querySelector('.trace-split[data-kind="split"]')).toBeNull();
+
+  fireEvent.click(screen.getByRole("link", { name: /item-cheap/ }));
+  expect(onSelectItem).toHaveBeenCalledWith("item-cheap");
+});
+
+test("TraceSplitBanner shows the amber Split Item callout with the v1 note for split parents and children", () => {
+  const { container } = render(
+    <TraceSplitBanner
+      splitInfo={{
+        ...emptySplitInfo,
+        is_parent: true,
+        children: [{ item_id: "item-part-a", title: "Part A", state: "queued" }],
+        blocked_by: [{ item_id: "item-cheap", title: "Cheap flash build", state: "landed" }],
+      }}
+      onSelectItem={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText("Split Item")).toBeTruthy();
+  expect(
+    screen.getByText(/Multi-item split-graph view is not yet built in v1; click any linked child\/parent item/),
+  ).toBeTruthy();
+  expect(screen.getByText("Split children (1):")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /item-part-a/ })).toBeTruthy();
+  expect(screen.getByText("Blocked by:")).toBeTruthy();
+  expect(container.querySelector('.trace-split[data-kind="split"]')).toBeTruthy();
+  expect(screen.queryByText("Dependencies")).toBeNull();
+});
+
+test("TraceSplitBanner renders nothing for items with no split or dependency links", () => {
+  const { container } = render(<TraceSplitBanner splitInfo={emptySplitInfo} onSelectItem={vi.fn()} />);
+  expect(container.innerHTML).toBe("");
 });

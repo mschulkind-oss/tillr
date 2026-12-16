@@ -374,8 +374,8 @@
 .trace-dot[data-series="input"] { background: var(--state-moving); }
 .trace-dot[data-series="output"] { background: var(--state-work); }
 
-/* Split & Related Banner */
-.trace-split {
+/* Split Item callout (amber) and quiet Dependencies strip (neutral) */
+.trace-split[data-kind="split"] {
   background: color-mix(in srgb, var(--state-moving) 8%, var(--surface-1));
   border-color: color-mix(in srgb, var(--state-moving) 45%, var(--line));
 }

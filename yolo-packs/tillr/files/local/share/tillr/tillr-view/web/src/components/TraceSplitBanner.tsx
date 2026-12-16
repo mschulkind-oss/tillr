@@ -45,24 +45,50 @@ function RelatedLinkList({
   );
 }
 
+const V1_SPLIT_NOTE =
+  "Multi-item split-graph view is not yet built in v1; click any linked child/parent item to inspect its trace and cost individually.";
+
 export function TraceSplitBanner({ splitInfo, onSelectItem }: TraceSplitBannerProps) {
-  const hasAny =
+  const isSplitItem =
     splitInfo.is_parent ||
     splitInfo.is_child ||
-    splitInfo.children.length > 0 ||
-    splitInfo.blocked_by.length > 0 ||
-    splitInfo.blocks.length > 0;
+    splitInfo.parent !== undefined ||
+    splitInfo.children.length > 0;
+  const hasDependencies = splitInfo.blocked_by.length > 0 || splitInfo.blocks.length > 0;
 
-  if (!hasAny) return null;
+  if (!isSplitItem && !hasDependencies) return null;
+
+  const dependencyLinks = (
+    <>
+      <RelatedLinkList
+        label="Blocked by"
+        items={splitInfo.blocked_by}
+        onSelectItem={onSelectItem}
+      />
+      <RelatedLinkList
+        label="Blocks"
+        items={splitInfo.blocks}
+        onSelectItem={onSelectItem}
+      />
+    </>
+  );
+
+  if (!isSplitItem) {
+    return (
+      <section className="trace-split" data-kind="dependencies" aria-label="Dependencies">
+        <div className="trace-split__head">
+          <strong>Dependencies</strong>
+        </div>
+        <div className="trace-split__body">{dependencyLinks}</div>
+      </section>
+    );
+  }
 
   return (
-    <section className="trace-split" aria-label="Split and related items">
+    <section className="trace-split" data-kind="split" aria-label="Split item">
       <div className="trace-split__head">
-        <strong>Split &amp; Related Items</strong>
-        <span className="trace-split__notice">
-          {splitInfo.note ||
-            "Multi-item split-graph view is not yet built in v1; click any linked item to inspect its trace and cost individually."}
-        </span>
+        <strong>Split Item</strong>
+        <span className="trace-split__notice">{splitInfo.note || V1_SPLIT_NOTE}</span>
       </div>
       <div className="trace-split__body">
         {splitInfo.parent ? (
@@ -77,16 +103,7 @@ export function TraceSplitBanner({ splitInfo, onSelectItem }: TraceSplitBannerPr
           items={splitInfo.children}
           onSelectItem={onSelectItem}
         />
-        <RelatedLinkList
-          label="Blocked by"
-          items={splitInfo.blocked_by}
-          onSelectItem={onSelectItem}
-        />
-        <RelatedLinkList
-          label="Blocks"
-          items={splitInfo.blocks}
-          onSelectItem={onSelectItem}
-        />
+        {dependencyLinks}
       </div>
     </section>
   );
