@@ -239,3 +239,144 @@ func TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker(t *testing.T) {
 		t.Fatalf("result.Detail = %q, want %s hold once ceiling is reached", result.Detail, ReasonRetryCircuitBreaker)
 	}
 }
+
+// TestWorkThenJudgeChangesRequestedWithResultDoneRoutesBackToWork verifies that
+// when a work-then-judge@v1 judge node emits "**Verdict: CHANGES REQUESTED ...**"
+// with concrete blockers yet closes with "RESULT: done", tillr-drain does not
+// forward the rejected candidate to the gate/landing and instead records
+// RefusalVerifyNotDone and routes back to work with the judge's findings.
+func TestWorkThenJudgeChangesRequestedWithResultDoneRoutesBackToWork(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &workThenJudgeContradictionSteps{gitLeanSteps: base}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	for i := 0; i < 6 && len(steps.runs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("after attempt 1 runs = %+v, want [work judge]", steps.runs)
+	}
+	if result.Landed != 0 {
+		t.Fatalf("result.Landed = %d after rejected judge report, want 0", result.Landed)
+	}
+	if len(steps.judgeBriefs) == 0 || !strings.Contains(steps.judgeBriefs[0], "RESULT: failed") {
+		t.Fatalf("judge brief missing strict RESULT: failed contract: %q", steps.judgeBriefs)
+	}
+
+	judgeRunID := steps.runs[1].RunID
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(
+			`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, judgeRunID,
+		).Scan(&raw); err != nil {
+			t.Fatalf("missing %s event for judge run %s: %v", RefusalKind, judgeRunID, err)
+		}
+		var payload refusalPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("unmarshal refusal payload: %v", err)
+		}
+		if payload.Step != RefusalVerifyNotDone {
+			t.Fatalf("refusal step = %q, want %q", payload.Step, RefusalVerifyNotDone)
+		}
+		if !strings.Contains(payload.Detail, "Blocker 1: missing edge-case test.") {
+			t.Fatalf("refusal detail = %q, want judge blocker", payload.Detail)
+		}
+		return nil
+	})
+
+	for i := 0; i < 12 && result.Landed == 0; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("result.Landed = %d, want 1 (result=%+v, runs=%d)", result.Landed, result, len(steps.runs))
+	}
+	if len(steps.runs) != 4 || steps.runs[2].NodeID != "work" || steps.runs[3].NodeID != "judge" {
+		t.Fatalf("all runs = %+v, want [work judge work judge]", steps.runs)
+	}
+	if len(steps.workBriefs) < 2 || !strings.Contains(steps.workBriefs[1], "Blocker 1: missing edge-case test.") {
+		t.Fatalf("attempt 2 work brief missing judge findings: %q", steps.workBriefs)
+	}
+}
+
+type workThenJudgeContradictionSteps struct {
+	*gitLeanSteps
+	mu          sync.Mutex
+	judgeCalls  int
+	workBriefs  []string
+	judgeBriefs []string
+}
+
+func (s *workThenJudgeContradictionSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.mu.Lock()
+	s.runs = append(s.runs, req)
+	s.mu.Unlock()
+
+	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+	briefRaw, _ := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+	report := "RESULT: done\n"
+	switch req.NodeID {
+	case "work":
+		s.mu.Lock()
+		s.firstHead = runGit(s.t, target, "rev-parse", "HEAD")
+		s.workBriefs = append(s.workBriefs, string(briefRaw))
+		n := len(s.workBriefs)
+		s.mu.Unlock()
+		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+			return run.Record{}, "", err
+		}
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), fmt.Sprintf("built-v%d\n", n))
+		runGit(s.t, target, "add", ".")
+		runGit(s.t, target, "commit", "-qm", fmt.Sprintf("build attempt %d", n))
+	case "judge":
+		s.mu.Lock()
+		s.judgeCalls++
+		call := s.judgeCalls
+		s.judgeBriefs = append(s.judgeBriefs, string(briefRaw))
+		s.mu.Unlock()
+		if call == 1 {
+			report = "# run report\n\nexit code: 0\ncomplete: yes\nresult: done\n\n---\n# Judge Review\n\n**Verdict: CHANGES REQUESTED — 1 blocker**\n\n- Blocker 1: missing edge-case test.\n\nRESULT: done\n"
+		} else {
+			report = "**Verdict: APPROVE**\n\nLooks good.\n\nRESULT: done\n"
+		}
+	default:
+		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
+	}
+
+	path := filepath.Join(s.f.laneRoot, req.LaneID, "report-"+req.RunID+".md")
+	if err := os.WriteFile(path, []byte(report), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
+	exit0 := 0
+	rec := run.Record{
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     &exit0,
+		EndCause:     run.EndNormalExit,
+		StartedAt:    "2026-11-15T00:00:00Z",
+		FinishedAt:   "2026-11-15T00:00:00Z",
+		StatedEnding: run.ResolveStatedEnding(run.StatedEndingInput{Capability: run.EndingFooter, State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: &exit0, ReportBody: report}),
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}},
+	}
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return rec, report, err
+	}
+	defer st.Close()
+	err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, report, err
+}

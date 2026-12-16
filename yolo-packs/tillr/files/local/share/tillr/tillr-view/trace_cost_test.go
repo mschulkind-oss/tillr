@@ -22,11 +22,11 @@ func TestTraceRateCalculator(t *testing.T) {
 
 	t.Run("exact rates and expensive classification", func(t *testing.T) {
 		cases := []struct {
-			model      string
-			in, out    int64
-			cr, cw     int64
-			wantUSD    float64
-			expensive  bool
+			model     string
+			in, out   int64
+			cr, cw    int64
+			wantUSD   float64
+			expensive bool
 		}{
 			{"github-copilot/gemini-4-neon", 1_000_000, 100_000, 1_000_000, 0, 3.0 + 1.5 + 0.15, true},
 			{"gemini-4-hydrogen", 1_000_000, 1_000_000, 1_000_000, 0, 1.5 + 7.5 + 0.075, true},

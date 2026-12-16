@@ -249,6 +249,13 @@ func statedEndingFromFooterReport(reportBody string) *StatedEnding {
 	}
 	switch resultWord {
 	case "done", "no_change":
+		if HasChangesRequestedVerdict(reportBody) {
+			return &StatedEnding{
+				Cause:    "fail",
+				Evidence: "verdict CHANGES REQUESTED contradicts RESULT: " + resultWord,
+				Source:   "footer",
+			}
+		}
 		return &StatedEnding{Cause: "submitted", Source: "footer"}
 	case "failed":
 		return &StatedEnding{Cause: "fail", Source: "footer"}
@@ -275,6 +282,28 @@ func statedEndingFromFooterReport(reportBody string) *StatedEnding {
 	default:
 		return &StatedEnding{Cause: "missing-output", Source: "silent-exit"}
 	}
+}
+
+// HasChangesRequestedVerdict reports whether reportBody declares a
+// Verdict: CHANGES REQUESTED line (ignoring Markdown emphasis/heading wrappers).
+func HasChangesRequestedVerdict(reportBody string) bool {
+	var lastVerdict string
+	for _, line := range strings.Split(strings.ReplaceAll(reportBody, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		trimmed = strings.TrimLeft(trimmed, "#>-* \t")
+		trimmed = strings.ReplaceAll(trimmed, "*", "")
+		trimmed = strings.ReplaceAll(trimmed, "_", "")
+		trimmed = strings.ReplaceAll(trimmed, "`", "")
+		trimmed = strings.TrimSpace(trimmed)
+		if len(trimmed) < len("verdict:") || !strings.EqualFold(trimmed[:len("verdict:")], "verdict:") {
+			continue
+		}
+		lastVerdict = strings.ToLower(strings.TrimSpace(trimmed[len("verdict:"):]))
+	}
+	return strings.HasPrefix(lastVerdict, "changes requested") ||
+		strings.HasPrefix(lastVerdict, "changes-requested") ||
+		strings.HasPrefix(lastVerdict, "changes_requested") ||
+		strings.HasPrefix(lastVerdict, "changesrequested")
 }
 
 func strMap(m map[string]any, k string) string {

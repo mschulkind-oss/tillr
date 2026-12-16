@@ -162,4 +162,40 @@ func TestResolveStatedEnding(t *testing.T) {
 			t.Fatalf("command: pass=%+v fail=%+v", p, f)
 		}
 	})
+
+	t.Run("changes requested verdict contradicts RESULT done", func(t *testing.T) {
+		for _, body := range []string{
+			"**Verdict: CHANGES REQUESTED — 1 blocker**\n\n- Missing test.\n\nRESULT: done\n",
+			"## Verdict: CHANGES REQUESTED\n\nBlocker 1\nRESULT: done\n",
+			"- **Verdict:** changes requested (fix X)\nRESULT: done\n",
+			"**Verdict: CHANGES_REQUESTED**\n\nRESULT: done\n",
+		} {
+			got := ResolveStatedEnding(StatedEndingInput{
+				Capability: EndingFooter,
+				State:      StateExited,
+				EndCause:   EndNormalExit,
+				ExitCode:   &exit0,
+				ReportBody: body,
+			})
+			if got == nil || got.Cause != "fail" || got.Source != "footer" {
+				t.Fatalf("got %+v for %q, want fail from footer", got, body)
+			}
+		}
+
+		for _, body := range []string{
+			"**Verdict: APPROVE**\n\nLooks good.\n\nRESULT: done\n",
+			"Implemented detection for `CHANGES REQUESTED` verdict contradicting `RESULT: done`.\nRESULT: done\n",
+		} {
+			got := ResolveStatedEnding(StatedEndingInput{
+				Capability: EndingFooter,
+				State:      StateExited,
+				EndCause:   EndNormalExit,
+				ExitCode:   &exit0,
+				ReportBody: body,
+			})
+			if got == nil || got.Cause != "submitted" || got.Source != "footer" {
+				t.Fatalf("got %+v for %q, want submitted from footer", got, body)
+			}
+		}
+	})
 }

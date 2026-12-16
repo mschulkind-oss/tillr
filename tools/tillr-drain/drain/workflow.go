@@ -1379,7 +1379,12 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if (d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker")) && stage.Kind == "agent" && footer == "failed" && !failedCommand {
 		return false, nil
 	}
-	if failedCommand || (stage.Kind == "agent" && footer == "failed") {
+	var judgeReport string
+	if d.Workflow != nil && d.Workflow.Name == "work-then-judge" && stage.Kind == "agent" && stage.ID == "judge" {
+		judgeReport = l.readRunReport(rec)
+	}
+	judgeRejected := isWorkThenJudgeRejected(d, stage, rec, judgeReport, log, footer, failedCommand)
+	if failedCommand || (stage.Kind == "agent" && (footer == "failed" || judgeRejected)) {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
 		}
@@ -1403,8 +1408,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 			}
 		}
-		if isWorkThenJudgeNormalFailure(d, stage, rec, failedCommand) {
-			detail := workThenJudgeFailureDetail(l.readRunReport(rec), log, stage.ID)
+		if isWorkThenJudgeNormalFailure(d, stage, rec, failedCommand) || judgeRejected {
+			detail := workThenJudgeFailureDetail(judgeReport, log, stage.ID)
 			c := Candidate{
 				ItemID:        d.ItemID,
 				LaneID:        d.LaneID,
@@ -2689,6 +2694,22 @@ func isWorkThenJudgeNormalFailure(d Decision, stage WorkflowStage, rec run.Recor
 	}
 	return rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
 		(rec.EndCause == "" || rec.EndCause == run.EndNormalExit)
+}
+
+func isWorkThenJudgeRejected(d Decision, stage WorkflowStage, rec run.Record, report, log, footer string, failedCommand bool) bool {
+	if failedCommand || d.Workflow == nil || d.Workflow.Name != "work-then-judge" || stage.Kind != "agent" || stage.ID != "judge" {
+		return false
+	}
+	if footer == "failed" {
+		return isWorkThenJudgeNormalFailure(d, stage, rec, failedCommand)
+	}
+	if footer == "done" || footer == "no_change" {
+		if rec.StatedEnding != nil && rec.StatedEnding.Cause == "fail" {
+			return true
+		}
+		return run.HasChangesRequestedVerdict(report) || run.HasChangesRequestedVerdict(log)
+	}
+	return false
 }
 
 func workThenJudgeFailureDetail(report, log, stageID string) string {

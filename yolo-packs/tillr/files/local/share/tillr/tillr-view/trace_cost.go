@@ -1310,16 +1310,16 @@ type piStreamLine struct {
 }
 
 type piStreamMsg struct {
-	Role             string          `json:"role"`
-	Model            string          `json:"model"`
-	Timestamp        int64           `json:"timestamp"`
-	RequestStartedAt int64           `json:"requestStartedAt"`
-	DurationMS       int64           `json:"durationMs"`
-	ToolCallID       string          `json:"toolCallId"`
-	ToolName         string          `json:"toolName"`
-	IsError          bool            `json:"isError"`
-	Content          logContent      `json:"content"`
-	Usage            *piStreamUsage  `json:"usage"`
+	Role             string         `json:"role"`
+	Model            string         `json:"model"`
+	Timestamp        int64          `json:"timestamp"`
+	RequestStartedAt int64          `json:"requestStartedAt"`
+	DurationMS       int64          `json:"durationMs"`
+	ToolCallID       string         `json:"toolCallId"`
+	ToolName         string         `json:"toolName"`
+	IsError          bool           `json:"isError"`
+	Content          logContent     `json:"content"`
+	Usage            *piStreamUsage `json:"usage"`
 }
 
 type piStreamUsage struct {
@@ -1389,9 +1389,9 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		pendingAssistantMsg *piStreamMsg
 		pendingToolResults  []piStreamMsg
 		readAggs            = make(map[string]*contextReadAgg)
-		toolByID     = make(map[string]*traceToolCallDetail)
-		toolSpanByID = make(map[string]int) // index in resp.Spans
-		toolTurnByID = make(map[string]int)
+		toolByID            = make(map[string]*traceToolCallDetail)
+		toolSpanByID        = make(map[string]int) // index in resp.Spans
+		toolTurnByID        = make(map[string]int)
 	)
 
 	recordClock := func(ms int64) {

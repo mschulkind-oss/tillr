@@ -138,6 +138,12 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 				brief += " or commit"
 			}
 			brief += "; write your findings in the report and finish with RESULT: done, or report a named obstacle when blocked. The item criteria describe the whole workflow, not this node.\n"
+		} else if spec.Node.ID == "judge" && spec.Node.Seat == "review" {
+			brief += "Read only: do not change files in the target"
+			if landing {
+				brief += " or commit"
+			}
+			brief += ". End with RESULT: done only when approving the candidate; when requesting changes or reporting blockers, end with RESULT: failed (never RESULT: done), or report a named obstacle with RESULT: blocked when blocked. The item criteria describe the whole workflow, not this node.\n"
 		} else {
 			brief += "Read only: do not change files in the target"
 			if landing {
