@@ -265,6 +265,11 @@ func (p *WarmPool) Acquire(ctx context.Context, branch, rev string) (string, fun
 			return "", func() {}, err
 		}
 
+		if err := p.detachIdleBranchHolders(ctx, branch, slotPath); err != nil {
+			p.unclaimOnError(ctx, slotPath, fromIdle, gen)
+			return "", func() {}, err
+		}
+
 		err = p.prepareSlot(ctx, tier2Root, slotPath, branch, wantRev, fromIdle, false)
 		if err != nil {
 			p.unclaimOnError(ctx, slotPath, fromIdle, gen)
@@ -1095,6 +1100,71 @@ func (p *WarmPool) verifySlotUncollided(slotPath string, allowSingleReferrer boo
 		return fmt.Errorf("%w: warm lane slot %s is referenced by multiple live worktree symlinks: %s", errSlotReferenced, clean, strings.Join(refs, ", "))
 	}
 	return nil
+}
+
+// detachIdleBranchHolders detaches idle sibling slots whose HEAD still names
+// refs/heads/<branch>, because git refuses to check that branch out in target
+// while another worktree holds it. Only idle, unlinked slots are touched; a
+// leased, linked, or mid-transition sibling is left alone.
+func (p *WarmPool) detachIdleBranchHolders(ctx context.Context, branch, target string) error {
+	if branch == "" {
+		return nil
+	}
+	targetClean := canonicalSlotPath(target)
+	ref := "refs/heads/" + branch
+	referrers, scanOK := p.lockWithReferrers()
+	var candidates []string
+	if scanOK {
+		for _, dir := range p.idle {
+			clean := canonicalSlotPath(dir)
+			if clean == targetClean || len(referrers[clean]) > 0 || p.inUse[clean] || p.preparing[clean] || p.detaching[clean] || p.removing[clean] || p.slotLocks[clean] != nil {
+				continue
+			}
+			candidates = append(candidates, clean)
+		}
+	}
+	p.mu.Unlock()
+	for _, clean := range candidates {
+		out, err := p.slotGitOutput(ctx, clean, "symbolic-ref", "-q", "HEAD")
+		if err != nil || strings.TrimSpace(out) != ref {
+			continue
+		}
+		if err := p.detachIdleSlot(ctx, clean); err != nil {
+			return fmt.Errorf("detaching idle sibling warm lane slot %s from %s: %w", clean, ref, err)
+		}
+	}
+	return nil
+}
+
+// detachIdleSlot detaches HEAD of one idle slot while holding it in inUse and
+// detaching, then returns it to the idle list whether or not the detach worked.
+func (p *WarmPool) detachIdleSlot(ctx context.Context, clean string) error {
+	referrers, scanOK := p.lockWithReferrers()
+	idleIdx := slices.IndexFunc(p.idle, func(dir string) bool { return canonicalSlotPath(dir) == clean })
+	if !scanOK || idleIdx < 0 || len(referrers[clean]) > 0 || p.inUse[clean] || p.preparing[clean] || p.detaching[clean] || p.removing[clean] || p.slotLocks[clean] != nil {
+		p.mu.Unlock()
+		return nil
+	}
+	p.idle = slices.Delete(p.idle, idleIdx, idleIdx+1)
+	p.inUse[clean] = true
+	p.detaching[clean] = true
+	p.epoch++
+	p.mu.Unlock()
+
+	detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	_, detachErr := p.slotGitOutput(detachCtx, clean, "checkout", "--detach", "--force", "HEAD")
+
+	p.mu.Lock()
+	delete(p.detaching, clean)
+	delete(p.inUse, clean)
+	p.epoch++
+	if !slices.ContainsFunc(p.idle, func(dir string) bool { return canonicalSlotPath(dir) == clean }) {
+		p.idle = append(p.idle, clean)
+	}
+	p.broadcastWaiterLocked()
+	p.mu.Unlock()
+	return detachErr
 }
 
 func (p *WarmPool) prepareSlot(ctx context.Context, tier2Root, slotPath, branch, rev string, fromIdle, allowSingleReferrer bool) error {

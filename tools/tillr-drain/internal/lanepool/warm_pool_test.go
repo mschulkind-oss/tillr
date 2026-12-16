@@ -1350,3 +1350,56 @@ func TestWarmPoolSlotFlockReleasedOnReclaimAndReuse(t *testing.T) {
 		t.Fatalf("HeldCount after ReclaimOrphaned = %d, want 0", pool.HeldCount())
 	}
 }
+
+func TestWarmPoolAcquireDetachesIdleSiblingHoldingBranch(t *testing.T) {
+	t.Parallel()
+	repo, commit1 := initTestRepo(t)
+	laneRoot := t.TempDir()
+
+	pool := NewWarmPool(WarmPoolConfig{
+		RepoRoot: repo,
+		LaneRoot: laneRoot,
+		MaxSlots: 2,
+		Getenv:   func(string) string { return "" },
+	})
+	defer pool.DestroyIdle(context.Background())
+	ctx := context.Background()
+	const branch = "tillr/test/shared"
+
+	slotA, relA, err := pool.Acquire(ctx, "tillr/test/item-a", commit1)
+	if err != nil {
+		t.Fatalf("Acquire item-a: %v", err)
+	}
+	slotB, relB, err := pool.Acquire(ctx, "tillr/test/item-b", commit1)
+	if err != nil {
+		t.Fatalf("Acquire item-b: %v", err)
+	}
+	relA()
+	relB()
+
+	// Park branch on an idle sibling slot, as a prior run that left it checked out would.
+	idleSibling := slotA
+	if _, err := exec.Command("git", "-C", idleSibling, "checkout", "-B", branch).CombinedOutput(); err != nil {
+		t.Fatalf("checkout -B %s in idle sibling: %v", branch, err)
+	}
+
+	slot, rel, err := pool.Acquire(ctx, branch, commit1)
+	if err != nil {
+		t.Fatalf("Acquire %s with idle sibling holding it: %v", branch, err)
+	}
+	defer rel()
+	if slot == idleSibling {
+		t.Fatalf("Acquire returned the sibling %q that holds %s", slot, branch)
+	}
+	if slot != slotA && slot != slotB {
+		t.Fatalf("Acquire returned unknown slot %q", slot)
+	}
+	out, err := exec.Command("git", "-C", slot, "symbolic-ref", "-q", "HEAD").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "refs/heads/"+branch {
+		t.Fatalf("target slot HEAD = (%q, %v), want refs/heads/%s", strings.TrimSpace(string(out)), err, branch)
+	}
+	out, err = exec.Command("git", "-C", idleSibling, "symbolic-ref", "-q", "HEAD").CombinedOutput()
+	if err == nil {
+		t.Fatalf("idle sibling %q still holds %q after Acquire", idleSibling, strings.TrimSpace(string(out)))
+	}
+}
