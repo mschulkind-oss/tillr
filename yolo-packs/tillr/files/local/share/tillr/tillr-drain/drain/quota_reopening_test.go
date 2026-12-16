@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -483,11 +484,19 @@ func TestReopenRampUpParallelNodesRespectProbeLimit(t *testing.T) {
 		drainOwned(t, l, &LoopResult{})
 	}()
 
+	baseSHA := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
 	for _, lane := range l.cfg.Lanes {
 		if err := os.MkdirAll(l.laneDirPath(lane), 0755); err != nil {
 			t.Fatal(err)
 		}
-		writeForkFile(t, filepath.Join(l.laneDirPath(lane), "brief.md"), "# brief\n")
+		// Lane metadata that the primary stager writes; parallel siblings copy it
+		// when they stage, so a missing file holds the sibling before dispatch.
+		laneDir := l.laneDirPath(lane)
+		writeForkFile(t, filepath.Join(laneDir, "brief.md"), "# brief\n")
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
+		writeForkFile(t, filepath.Join(laneDir, endingCapabilityFile), "footer\n")
+		writeForkFile(t, filepath.Join(laneDir, FenceFile), "briefs/\n")
+		writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
 	}
 	// Reopen fixture (1 probe slot available).
 	l.scale.reopenRamp.ObserveShut(map[string]bool{"fixture": true}, at)
