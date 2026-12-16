@@ -76,9 +76,22 @@ func piCurrentText(deltas, settled, snapshotVals []string) string {
 		return strings.Join(deltas, "")
 	}
 	if len(settled) > 0 {
-		return strings.Join(settled, "")
+		return piJoinTurns(settled)
 	}
-	return strings.Join(snapshotVals, "")
+	return piJoinTurns(snapshotVals)
+}
+
+// piJoinTurns joins whole assistant turns, starting each turn on its own line so that
+// back-to-back turns ending in a `RESULT:` footer do not glue onto one line.
+func piJoinTurns(turns []string) string {
+	var b strings.Builder
+	for _, turn := range turns {
+		if b.Len() > 0 && turn != "" && !strings.HasSuffix(b.String(), "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteString(turn)
+	}
+	return b.String()
 }
 
 func piIsPromptMessage(message map[string]any) bool {
@@ -247,6 +260,13 @@ func PiDialect(streamText string, liveProbe bool) DialectResult {
 			}
 		}
 
+		if recordType == "message_start" && len(deltas) > 0 && !strings.HasSuffix(deltas[len(deltas)-1], "\n") {
+			if msg := asMap(record["message"]); msg != nil {
+				if role, _ := asString(msg["role"]); role == "assistant" {
+					deltas = append(deltas, "\n")
+				}
+			}
+		}
 		if update := asMap(record["assistantMessageEvent"]); update != nil {
 			if ut, _ := asString(update["type"]); ut == "text_delta" {
 				if d, ok := asString(update["delta"]); ok {

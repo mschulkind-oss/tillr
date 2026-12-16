@@ -436,3 +436,36 @@ func TestProviderErrorLastTurnIsNamedNotEmpty(t *testing.T) {
 		t.Fatalf("report still calls the refused turn empty:\n%s", stdout)
 	}
 }
+
+func TestBackToBackResultTurnsKeepFooterOnItsOwnLine(t *testing.T) {
+	firstAssistant := map[string]any{"id": "m1", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "RESULT: done"}}}
+	secondAssistant := map[string]any{"id": "m2", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "RESULT: done"}}}
+	events := []map[string]any{
+		{"type": "session", "version": 3, "id": "11111111-1111-7111-8111-111111111111"},
+		{"type": "agent_start"},
+		{"type": "message_start", "message": map[string]any{"id": "m1", "role": "assistant", "content": []any{}}},
+		{"type": "message_update", "message": firstAssistant, "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "RESULT: done"}},
+		{"type": "message_end", "message": firstAssistant},
+		{"type": "turn_end", "message": firstAssistant},
+		{"type": "agent_end", "messages": []any{firstAssistant}},
+		{"type": "agent_start"},
+		{"type": "message_start", "message": map[string]any{"id": "m2", "role": "assistant", "content": []any{}}},
+		{"type": "message_update", "message": secondAssistant, "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "RESULT: done"}},
+		{"type": "message_end", "message": secondAssistant},
+		{"type": "turn_end", "message": secondAssistant},
+		{"type": "agent_end", "messages": []any{secondAssistant}},
+		{"type": "agent_settled"},
+	}
+
+	code, stdout, stderr := runPiEvents(t, events)
+	if code != 0 {
+		t.Fatalf("code = %d, want 0\n%s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "\nresult: done\n") {
+		t.Fatalf("missing result: done in:\n%s", stdout)
+	}
+	_, body, _ := strings.Cut(stdout, "\n---\n")
+	if strings.TrimSpace(body) != "RESULT: done\nRESULT: done" {
+		t.Fatalf("body = %q, want the two footers on separate lines", body)
+	}
+}
