@@ -10,6 +10,7 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    "goldfish.json",
     "tools/gate/",
     "tools/tillr/",
     "tools/go-test-durations.json",

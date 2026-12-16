@@ -1118,6 +1118,11 @@
     "builds": [
       "github.com/mschulkind-oss/tillr-gate"
     ],
+    "read_tests": {
+      "goldfish.json": [
+        "TestGoldfishManifestValid"
+      ]
+    },
     "reads": [
       ".gitignore",
       ".justfile",
@@ -1127,6 +1132,7 @@
       "bin/",
       "config/",
       "docs/",
+      "goldfish.json",
       "hooks/",
       "mise.toml",
       "tools/gate/",

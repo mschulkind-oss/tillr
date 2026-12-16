@@ -1,0 +1,59 @@
+{
+  "id": "goldfish-cli",
+  "label": "CLI ergonomics anti-rot checks (goldfish.json probes and goldfish check --level 2)",
+  "command": [
+    "sh",
+    "-c",
+    "cd tools/gate && CGO_ENABLED=0 GOFLAGS=\"${GOFLAGS:+$GOFLAGS }-trimpath\" go test -tags goldfish_cli -run '^TestGoldfishCLIAntiRot$' ."
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 180000,
+  "reads": [
+    "goldfish.json",
+    "tools/gate/checks/goldfish-cli.json",
+    "tools/gate/goldfish_cli_test.go",
+    "tools/gate/goldfish_manifest_test.go",
+    "tools/statemap/",
+    "tools/tillr/",
+    "tools/tillr-bridge/",
+    "tools/tillr-cli/",
+    "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-store/",
+    "tools/tillr-trace/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/"
+  ],
+  "lane_gate_selects": [
+    "goldfish.json",
+    "tools/gate/checks/goldfish-cli.json",
+    "tools/gate/goldfish_cli_test.go",
+    "tools/gate/goldfish_manifest_test.go",
+    "tools/statemap/",
+    "tools/tillr/cmd/tillr-audit/",
+    "tools/tillr-bridge/",
+    "tools/tillr-cli/",
+    "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-store/",
+    "tools/tillr-trace/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/"
+  ],
+  "tools": [
+    "sh",
+    "go",
+    "git"
+  ]
+}

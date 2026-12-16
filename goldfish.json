@@ -1,0 +1,646 @@
+{
+  "discovery_args": ["__schema"],
+  "binaries": [
+    {
+      "name": "statemap",
+      "module": "tools/statemap",
+      "pkg": "./cmd/statemap",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0,
+          "expect_stdout_contains": ["usage:"]
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_exit": 2
+        },
+        {
+          "name": "check-missing-json",
+          "kind": "refusal",
+          "args": ["check", "-json", "nonexistent.sm"],
+          "expect_exit": 1,
+          "expect_json": true
+        }
+      ]
+    },
+    {
+      "name": "tillr",
+      "module": "tools/tillr-cli",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-store",
+      "module": "tools/tillr-store",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-item",
+      "module": "tools/tillr-item",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-land",
+      "module": "tools/tillr-land",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-drain",
+      "module": "tools/tillr-drain",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-run",
+      "module": "tools/tillr-run",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-gate",
+      "module": "tools/tillr-gate",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-view",
+      "module": "tools/tillr-view",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-watch",
+      "module": "tools/tillr-watch",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-trace",
+      "module": "tools/tillr-trace",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-loop",
+      "module": "tools/tillr-loop",
+      "pkg": ".",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-roll",
+      "module": "tools/tillr-roll",
+      "pkg": ".",
+      "goldfish_level": 0,
+      "probes": [
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-bridge",
+      "module": "tools/tillr-bridge",
+      "pkg": ".",
+      "goldfish_level": 0,
+      "probes": [
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "version",
+          "kind": "read-only",
+          "args": ["--version"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    },
+    {
+      "name": "tillr-audit",
+      "module": "tools/tillr",
+      "pkg": "./cmd/tillr-audit",
+      "goldfish_level": 2,
+      "discovery_args": ["__schema"],
+      "probes": [
+        {
+          "name": "schema-v1",
+          "kind": "read-only",
+          "args": ["__schema"],
+          "expect_exit": 0,
+          "expect_json": true,
+          "expect_schema_v1": true
+        },
+        {
+          "name": "help",
+          "kind": "read-only",
+          "args": ["--help"],
+          "expect_exit": 0
+        },
+        {
+          "name": "docs",
+          "kind": "read-only",
+          "args": ["docs"],
+          "expect_exit": 0
+        },
+        {
+          "name": "unknown-subcommand",
+          "kind": "refusal",
+          "args": ["__nonexistent-subcommand__"],
+          "expect_nonzero": true
+        },
+        {
+          "name": "unknown-flag",
+          "kind": "refusal",
+          "args": ["--__nonexistent-flag__"],
+          "expect_nonzero": true
+        }
+      ]
+    }
+  ]
+}
