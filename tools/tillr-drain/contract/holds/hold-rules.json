@@ -131,7 +131,7 @@
     "reason": "candidate-record-mismatch",
     "class": "needs you",
     "where": "lane",
-    "mover": "restore the recorded candidate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "mover": "restore the recorded candidate and clear the fault; for a candidate a trunk rewrite orphaned, switch the lane to the pinned commit the detail names and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
     "handler_kind": "whale",
     "handler_id": "rung:whale"
   },

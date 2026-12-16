@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -274,6 +275,7 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 		}
 	}
 	if err == nil {
+		l.pinOrphanedHeldCandidates(ctx, h.Observed)
 		l.trunkState.MarkPinned()
 	}
 	return h, err
@@ -335,4 +337,172 @@ func (l *Loop) holdRewrite(ctx context.Context, c Candidate, h trunkHistory) err
 		l.reportf("loop: holding %s (%s); restore the trunk's history\n", c.ItemID, h.Reason())
 	}
 	return errTrunkRewritten
+}
+
+// A trunk rewrite orphans a held candidate when the candidate's commit is outside the new
+// trunk's ancestry and the candidate's fork point with the new trunk lay on a trunk history a
+// recorded rewrite replaced. The predicate is on the candidate's own commit, not on whether
+// its base is still on trunk: a sibling commit on a surviving base is the usual incident shape.
+
+// trunkRewriteOldTips lists the trunk tips that recorded trunk rewrites replaced, from the
+// absorbed rewrite rows and from a lost tip not yet absorbed.
+func (l *Loop) trunkRewriteOldTips(ctx context.Context) ([]string, error) {
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var olds []string
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		h, err := readTrunkHistory(tx)
+		if err != nil {
+			return err
+		}
+		if h.Lost != "" {
+			olds = append(olds, h.Lost)
+		}
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='trunk_rewrites')`).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		rows, err := tx.Query(`SELECT old_sha FROM trunk_rewrites`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var old string
+			if err := rows.Scan(&old); err != nil {
+				return err
+			}
+			olds = append(olds, old)
+		}
+		return rows.Err()
+	})
+	return olds, err
+}
+
+// orphanedByRewrite reports whether head lies outside tip's ancestry because a recorded
+// rewrite replaced a trunk that contained head's fork point with tip. A replaced tip whose
+// object is no longer present is skipped rather than aborting the scan.
+func (l *Loop) orphanedByRewrite(ctx context.Context, head, tip string) (bool, error) {
+	if head == "" || tip == "" {
+		return false, nil
+	}
+	onTrunk, err := trunkAncestor(ctx, l.cfg.Root, head, tip)
+	if err != nil || onTrunk {
+		return false, err
+	}
+	fork, err := l.git(ctx, l.cfg.Root, "merge-base", head, tip)
+	fork = strings.TrimSpace(fork)
+	if err != nil || fork == "" {
+		return false, nil
+	}
+	olds, err := l.trunkRewriteOldTips(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, old := range olds {
+		if old == "" || old == tip {
+			continue
+		}
+		replaced, err := trunkAncestor(ctx, l.cfg.Root, old, tip)
+		if err != nil || replaced {
+			continue
+		}
+		onOld, err := trunkAncestor(ctx, l.cfg.Root, fork, old)
+		if err != nil || !onOld {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// keepOrphanPin makes the run pin reach the candidate's recorded commit. A pin that already
+// contains the candidate is left alone. A pin at an ancestor of the candidate moves forward.
+// A pin that diverged from the candidate moves to <pin>-displaced rather than being dropped,
+// so no commit it protected becomes unreachable. Nothing is restored, replayed or superseded.
+func (l *Loop) keepOrphanPin(ctx context.Context, c Candidate) error {
+	ref := pinRef(c.RunID)
+	cur, err := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", ref)
+	cur = strings.TrimSpace(cur)
+	if err == nil && cur != "" && cur != c.HeadSHA {
+		if _, aerr := l.git(ctx, l.cfg.Root, "merge-base", "--is-ancestor", c.HeadSHA, cur); aerr == nil {
+			return nil
+		}
+		if _, aerr := l.git(ctx, l.cfg.Root, "merge-base", "--is-ancestor", cur, c.HeadSHA); aerr != nil {
+			if _, uerr := l.git(ctx, l.cfg.Root, "update-ref", ref+"-displaced", cur); uerr != nil {
+				return uerr
+			}
+		}
+	}
+	return l.pinCandidateHead(ctx, c)
+}
+
+// orphanNote is the detail for a trunk-rewrite-orphaned candidate. It names the item, run,
+// recorded candidate and pin ref, and a restore path that keeps the pinned commit.
+func (l *Loop) orphanNote(c Candidate, tip string) string {
+	return fmt.Sprintf("trunk rewrite orphaned candidate: item %s, run %s, recorded candidate %s is not on trunk %s; pin ref %s keeps it reachable. Restore it without superseding: git -C %s switch --detach %s, then tillr drain clear-fault. tillr drain retry naming the run supersedes the candidate instead",
+		c.ItemID, c.RunID, c.HeadSHA, tip, pinRef(c.RunID), l.laneTarget(c.LaneID), c.HeadSHA)
+}
+
+// headMismatchDetail is the candidate-record-mismatch detail for a lane whose HEAD is not the
+// recorded candidate. When a trunk rewrite orphaned the candidate it keeps the pin and names
+// the non-destructive restore path.
+func (l *Loop) headMismatchDetail(ctx context.Context, c Candidate, head string) string {
+	detail := fmt.Sprintf("lane HEAD %s differs from recorded candidate %s", head, c.HeadSHA)
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tip == "" {
+		return detail
+	}
+	orphan, err := l.orphanedByRewrite(ctx, c.HeadSHA, tip)
+	if err != nil || !orphan {
+		return detail
+	}
+	if err := l.keepOrphanPin(ctx, c); err != nil {
+		return detail + "; " + fmt.Sprintf("trunk rewrite orphaned candidate: item %s, run %s, recorded candidate %s; pin ref %s could not be kept: %v", c.ItemID, c.RunID, c.HeadSHA, pinRef(c.RunID), err)
+	}
+	return detail + "; " + l.orphanNote(c, tip)
+}
+
+// pinOrphanedHeldCandidates runs when trunk observation records a rewrite. Every held
+// candidate the rewrite left outside trunk ancestry keeps its pin and is reported by item,
+// run, recorded candidate and pin ref. Failures are reported, never fatal to observation.
+func (l *Loop) pinOrphanedHeldCandidates(ctx context.Context, tip string) {
+	if l == nil || l.nonLanding || tip == "" {
+		return
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return
+	}
+	var faults map[string]ItemFault
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		faults, err = ReadItemFaults(tx)
+		return err
+	})
+	r.Close()
+	if err != nil {
+		return
+	}
+	for _, f := range faults {
+		if f.RunID == "" || f.HeadSHA == "" {
+			continue
+		}
+		orphan, err := l.orphanedByRewrite(ctx, f.HeadSHA, tip)
+		if err != nil || !orphan {
+			continue
+		}
+		c := Candidate{ItemID: f.ItemID, RunID: f.RunID, LaneID: f.LaneID, HeadSHA: f.HeadSHA}
+		if err := l.keepOrphanPin(ctx, c); err != nil {
+			l.reportf("loop: trunk rewrite orphaned held candidate: item %s, run %s, recorded candidate %s; pin ref %s could not be kept: %v\n", c.ItemID, c.RunID, c.HeadSHA, pinRef(c.RunID), err)
+			continue
+		}
+		l.reportf("loop: trunk rewrite orphaned held candidate: item %s, run %s, recorded candidate %s, pin ref %s; trunk now %s\n", c.ItemID, c.RunID, c.HeadSHA, pinRef(c.RunID), tip)
+	}
 }

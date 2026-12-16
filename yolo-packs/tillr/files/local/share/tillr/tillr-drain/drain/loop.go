@@ -4942,7 +4942,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		return "", false, l.candidateFault(ctx, candidate, err.Error())
 	}
 	if head != candidate.HeadSHA {
-		return "", false, l.candidateFault(ctx, candidate, fmt.Sprintf("lane HEAD %s differs from recorded candidate %s", head, candidate.HeadSHA))
+		return "", false, l.candidateFault(ctx, candidate, l.headMismatchDetail(ctx, candidate, head))
 	}
 	if _, err := l.git(ctx, candidate.Worktree, "cat-file", "-e", candidate.BaseSHA+"^{commit}"); err != nil {
 		if ctx.Err() != nil {
@@ -6096,7 +6096,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		return "", false, l.candidateFault(ctx, candidate, err.Error())
 	}
 	if head != candidate.HeadSHA {
-		return "", false, l.candidateFault(ctx, candidate, fmt.Sprintf("lane HEAD %s differs from recorded candidate %s", head, candidate.HeadSHA))
+		return "", false, l.candidateFault(ctx, candidate, l.headMismatchDetail(ctx, candidate, head))
 	}
 	if candidate.Judge != nil {
 		checked, err := l.checkJudgeForLanding(ctx, candidate)
