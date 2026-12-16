@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/mschulkind-oss/tillr/pack/cred"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -23,6 +24,9 @@ func DecodeStrictTOML(path string, raw []byte, dst any) error {
 
 // DecodeManifest strictly decodes a pack.toml file into a Manifest.
 func DecodeManifest(path string, raw []byte) (Manifest, error) {
+	if err := cred.RefuseLiteralSecrets(filepath.ToSlash(path), raw); err != nil {
+		return Manifest{}, err
+	}
 	var m Manifest
 	if err := DecodeStrictTOML(path, raw, &m); err != nil {
 		return Manifest{}, err
