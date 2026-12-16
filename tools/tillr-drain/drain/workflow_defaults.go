@@ -125,6 +125,9 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 					return w, currentDefault, "default", err
 				}
 				w, err := loadDefaultWorkflow(root, row.Seat, currentDefault, policy)
+				if err == nil {
+					err = applyWorkThenJudgeItemSeat(w, row.Seat, policy)
+				}
 				return w, currentDefault, "default", err
 			}
 		}
@@ -161,6 +164,9 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 				}
 			}
 		}
+		if err := applyWorkThenJudgeItemSeat(&w, row.Seat, policy); err != nil {
+			return nil, selected, source, err
+		}
 		return &w, selected, source, nil
 	}
 	if strings.HasPrefix(row.ItemID, "item-part-") {
@@ -191,7 +197,27 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 	} else {
 		w, err = loadWorkflowWith(root, selected, policy, row.WorkflowArgs)
 	}
+	if err == nil {
+		err = applyWorkThenJudgeItemSeat(w, row.Seat, policy)
+	}
 	return w, selected, source, err
+}
+
+// applyWorkThenJudgeItemSeat gives the work stage of work-then-judge@v1 the item's seat and
+// leaves the judge stage on its own review seat. An unmapped seat fails as single-worker@v1 does.
+func applyWorkThenJudgeItemSeat(w *Workflow, seat string, policy *Policy) error {
+	if w == nil || w.Name != "work-then-judge" || seat == "" {
+		return nil
+	}
+	if policy != nil && policy.Seats[seat] == "" {
+		return fmt.Errorf("workflow-unknown-seat: work: seat %s is not mapped by policy; %s", seat, policy.SeatDeclaration())
+	}
+	for i := range w.Stages {
+		if w.Stages[i].ID == "work" {
+			w.Stages[i].Seat = seat
+		}
+	}
+	return nil
 }
 
 func recordWorkflowSelection(tx *store.Tx, d Decision) error {
