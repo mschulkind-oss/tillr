@@ -40,14 +40,28 @@ type Doc struct {
 	Body []byte
 }
 
-// Index maps a decision ID to the settled decision it names.
-type Index map[string]Decision
+// Index maps a decision ID to its settled decisions, one entry per origin: the store, or
+// one tracked document. An ID with more than one entry is declared in several origins, so
+// a bare mention of it names no single decision.
+type Index map[string][]Decision
 
 // Build merges the active store rows and the docs blobs into one index. Paths under
-// yolo-packs/ are delivered snapshots and are skipped. When an ID appears in both
-// sources, owner authority wins if either marks it so and the docs source is kept.
+// yolo-packs/ are delivered snapshots and are skipped. A store row and a document entry
+// for the same ID are one decision: owner authority wins if either marks it so and the
+// docs source is kept. Entries from different documents stay apart.
 func Build(rows []StoreRow, docs []Doc) Index {
 	idx := Index{}
+	for _, d := range docs {
+		if strings.HasPrefix(d.Path, "yolo-packs/") || strings.Contains(d.Path, "/yolo-packs/") {
+			continue
+		}
+		for _, dec := range ledgerRows(d.Path, string(d.Body)) {
+			idx.addDoc(dec)
+		}
+		for _, dec := range answeredQuestions(d.Path, string(d.Body)) {
+			idx.addDoc(dec)
+		}
+	}
 	for _, r := range rows {
 		id := strings.TrimSpace(r.ID)
 		if id == "" {
@@ -57,36 +71,45 @@ func Build(rows []StoreRow, docs []Doc) Index {
 		if r.DecidedBy == AuthorityOwner {
 			a = AuthorityOwner
 		}
-		idx.add(Decision{ID: id, Authority: a, Source: StoreSource, Summary: summarize(r.Text)})
-	}
-	for _, d := range docs {
-		if strings.HasPrefix(d.Path, "yolo-packs/") || strings.Contains(d.Path, "/yolo-packs/") {
-			continue
-		}
-		for _, dec := range ledgerRows(d.Path, string(d.Body)) {
-			idx.add(dec)
-		}
-		for _, dec := range answeredQuestions(d.Path, string(d.Body)) {
-			idx.add(dec)
-		}
+		idx.addStore(Decision{ID: id, Authority: a, Source: StoreSource, Summary: summarize(r.Text)})
 	}
 	return idx
 }
 
-func (idx Index) add(d Decision) {
-	old, ok := idx[d.ID]
-	if !ok {
-		idx[d.ID] = d
+// origin is the store or the document path a decision's Source came from.
+func origin(source string) string {
+	path, _, _ := strings.Cut(source, "#")
+	return path
+}
+
+// addDoc merges d into the entry of the same document, if any, and otherwise appends it.
+func (idx Index) addDoc(d Decision) {
+	entries := idx[d.ID]
+	for i := range entries {
+		if origin(entries[i].Source) == origin(d.Source) {
+			mergeAuthority(&entries[i], d)
+			return
+		}
+	}
+	idx[d.ID] = append(entries, d)
+}
+
+// addStore merges a store row into the one entry it duplicates. With no entry, or with
+// entries in several documents, the row stands on its own.
+func (idx Index) addStore(d Decision) {
+	entries := idx[d.ID]
+	if len(entries) == 1 {
+		mergeAuthority(&entries[0], d)
 		return
 	}
-	owner := old.Authority == AuthorityOwner || d.Authority == AuthorityOwner
-	if strings.HasPrefix(d.Source, "docs/") && !strings.HasPrefix(old.Source, "docs/") {
-		old = d
-	}
-	if owner {
+	idx[d.ID] = append(entries, d)
+}
+
+// mergeAuthority makes old owner-authored when d is, keeping old's source.
+func mergeAuthority(old *Decision, d Decision) {
+	if d.Authority == AuthorityOwner {
 		old.Authority = AuthorityOwner
 	}
-	idx[d.ID] = old
 }
 
 func summarize(s string) string {
@@ -276,19 +299,12 @@ func Candidates(text string) []string {
 	return out
 }
 
-// DeclaredIDs normalizes DECISIONS: entries, dropping any `<path>#` prefix.
-func DeclaredIDs(entries []string) []string {
-	var out []string
-	for _, e := range entries {
-		if _, after, ok := strings.Cut(e, "#"); ok {
-			e = after
-		}
-		e = strings.Trim(e, "`.,;()[]")
-		if e != "" {
-			out = append(out, e)
-		}
+// declaredRef splits a DECISIONS: entry into its optional `<path>` and its ID.
+func declaredRef(entry string) (path, id string) {
+	if p, after, ok := strings.Cut(entry, "#"); ok {
+		path, entry = strings.Trim(strings.TrimSpace(p), "`"), after
 	}
-	return out
+	return path, strings.Trim(strings.TrimSpace(entry), "`.,;()[]")
 }
 
 // Match is the result of checking candidate text against the index.
@@ -298,30 +314,60 @@ type Match struct {
 	Unverified []string // declared but absent from the index, sorted
 }
 
-// Verify keeps the tokens of text and of the declared entries that are exact keys in the
-// index, and reports declared entries that are not. requestWords may be empty, which
-// names nothing.
+// lookup returns the decision a token names. A path-qualified token names the entry from
+// that document. A bare token names a decision only when exactly one origin declares it.
+func (idx Index) lookup(path, id string) (Decision, bool) {
+	entries := idx[id]
+	if path != "" {
+		for _, d := range entries {
+			if origin(d.Source) == path {
+				return d, true
+			}
+		}
+		return Decision{}, false
+	}
+	if len(entries) != 1 {
+		return Decision{}, false
+	}
+	return entries[0], true
+}
+
+// Verify keeps the tokens of text and of the declared entries that name a decision in the
+// index, and reports declared entries that do not. A declared ID that several documents
+// declare is reported as unverified until it is path-qualified. requestWords may be empty,
+// which names nothing.
 func (idx Index) Verify(declared []string, text, requestWords string) Match {
 	m := Match{Named: map[string]bool{}}
-	declared = DeclaredIDs(declared)
 	seen := map[string]bool{}
-	for _, tok := range append(append([]string(nil), declared...), Candidates(text)...) {
-		if d, ok := idx[tok]; ok && !seen[tok] {
-			seen[tok] = true
-			m.Decisions = append(m.Decisions, d)
-			if NamesToken(requestWords, tok) {
-				m.Named[tok] = true
-			}
+	us := map[string]bool{}
+	add := func(id string, d Decision) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		m.Decisions = append(m.Decisions, d)
+		if NamesToken(requestWords, id) {
+			m.Named[id] = true
+		}
+	}
+	for _, entry := range declared {
+		path, id := declaredRef(entry)
+		if id == "" {
+			continue
+		}
+		if d, ok := idx.lookup(path, id); ok {
+			add(id, d)
+		} else if !us[id] {
+			us[id] = true
+			m.Unverified = append(m.Unverified, id)
+		}
+	}
+	for _, tok := range Candidates(text) {
+		if d, ok := idx.lookup("", tok); ok {
+			add(tok, d)
 		}
 	}
 	sort.Slice(m.Decisions, func(i, j int) bool { return m.Decisions[i].ID < m.Decisions[j].ID })
-	us := map[string]bool{}
-	for _, d := range declared {
-		if _, ok := idx[d]; !ok && !us[d] {
-			us[d] = true
-			m.Unverified = append(m.Unverified, d)
-		}
-	}
 	sort.Strings(m.Unverified)
 	return m
 }

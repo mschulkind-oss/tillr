@@ -40,10 +40,10 @@ func TestIndexIsClosedAndVerifiesTokens(t *testing.T) {
 			t.Errorf("%s must not be indexed", id)
 		}
 	}
-	if d := idx["ADR-04"]; d.Authority != AuthorityOwner || d.Source != "docs/a.md#decision-ledger" {
+	if d := idx["ADR-04"]; len(d) != 1 || d[0].Authority != AuthorityOwner || d[0].Source != "docs/a.md#decision-ledger" {
 		t.Errorf("duplicate ID: %+v", d)
 	}
-	if d := idx["OQ-DONE"]; d.Authority != AuthorityOwner || d.Source != "docs/a.md#OQ-DONE" || d.Summary != "Ship it." {
+	if d := idx["OQ-DONE"]; len(d) != 1 || d[0].Authority != AuthorityOwner || d[0].Source != "docs/a.md#OQ-DONE" || d[0].Summary != "Ship it." {
 		t.Errorf("answered OQ: %+v", d)
 	}
 	m := idx.Verify([]string{"docs/a.md#R-OD1", "OQ-OPEN"}, "see utf-8, run-pi, D-STORE and ADR-04", "keep R-OD1, not R-OD10")
@@ -148,5 +148,34 @@ func TestFormatConflict(t *testing.T) {
 	}
 	if !strings.Contains(whyDoc, "revising D-OD3 requires refiling or dispatching a design revision") {
 		t.Fatalf("designer-only supersede guidance missing:\n%s", whyDoc)
+	}
+}
+
+func TestVerifyDoesNotMatchDuplicateIDAcrossDocs(t *testing.T) {
+	t.Parallel()
+	designerDoc := "## Decision Ledger\n\n| ID | Decision | Date |\n| --- | --- | --- |\n| D4 | Designer rule. | 2026-11-02 |\n"
+	ownerDoc := "## Decision Ledger\n\n| ID | Decision | Date |\n| --- | --- | --- |\n| D4 | Owner rule, owner. | 2026-11-03 |\n"
+	idx := Build(nil, []Doc{
+		{Path: "docs/design/a.md", Body: []byte(designerDoc)},
+		{Path: "docs/design/b.md", Body: []byte(ownerDoc)},
+	})
+
+	if m := idx.Verify(nil, "the finding names D4", ""); len(m.Decisions) != 0 {
+		t.Fatalf("bare D4 is ambiguous across two docs and must not match: %+v", m.Decisions)
+	}
+	if m := idx.Verify([]string{"D4"}, "", ""); len(m.Decisions) != 0 || !reflect.DeepEqual(m.Unverified, []string{"D4"}) {
+		t.Fatalf("bare declared D4 must be unverified: %+v", m)
+	}
+
+	m := idx.Verify([]string{"docs/design/a.md#D4"}, "", "")
+	if len(m.Decisions) != 1 || m.Decisions[0].Authority != AuthorityDesigner || m.Decisions[0].Source != "docs/design/a.md#decision-ledger" {
+		t.Fatalf("path-qualified D4 must match only its own doc: %+v", m.Decisions)
+	}
+	m = idx.Verify([]string{"docs/design/b.md#D4"}, "", "")
+	if len(m.Decisions) != 1 || m.Decisions[0].Authority != AuthorityOwner || m.Decisions[0].Source != "docs/design/b.md#decision-ledger" {
+		t.Fatalf("path-qualified D4 must match the owner doc: %+v", m.Decisions)
+	}
+	if m := idx.Verify([]string{"docs/design/c.md#D4"}, "", ""); len(m.Decisions) != 0 || !reflect.DeepEqual(m.Unverified, []string{"D4"}) {
+		t.Fatalf("D4 from an unindexed doc must be unverified: %+v", m)
 	}
 }
