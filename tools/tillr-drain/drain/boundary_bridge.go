@@ -220,16 +220,6 @@ func (l *Loop) settlePartialDelivery(ctx context.Context, c Candidate, sha strin
 	return boundary.SettlePartialDelivery(ctx, l.env(), c.ItemID, c.RunID, c.BaseRef, sha, appendEffectOn)
 }
 
-func checkoutForDelivery(root, lane string, d deliveryDecision) ForkTarget {
-	return boundary.CheckoutForDelivery(root, lane, d)
-}
-
-func forkFence(fork ForkTarget, paths []string) []string { return boundary.ForkFence(fork, paths) }
-
-func itemDeliveryFence(fork ForkTarget, paths []string) []string {
-	return boundary.ItemDeliveryFence(fork, paths)
-}
-
 func (l *Loop) clearStaleIndexLock(ctx context.Context, lane, runID string) error {
 	return boundary.ClearStaleIndexLock(ctx, l.env(), l.laneTarget(lane), lane, runID, l.git)
 }

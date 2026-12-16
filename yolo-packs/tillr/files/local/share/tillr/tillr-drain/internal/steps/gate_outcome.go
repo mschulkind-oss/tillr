@@ -2,7 +2,6 @@ package steps
 
 import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-land/land"
 )
@@ -72,10 +71,7 @@ type GateOutcome struct {
 	// FailingChecks is the check ids the gate recorded as failed. It is the set the
 	// trunk-already-red replay re-runs on the base; a gate failure that names none cannot
 	// be replayed and takes the ordinary refusal.
-	FailingChecks  []string
-	ForkConflicts  map[string]remotesync.ForkObservation
-	Unfinished     bool // some planned checks could not be judged
-	UnansweredFork bool // an INV-2 was unable to reach a verdict
+	FailingChecks []string
 	// SuspectPaths is the candidate's changed paths, the first half of a fixer's fence.
 	SuspectPaths []string
 	// CheckWatches maps a check id to the read and write paths its plan declared, the

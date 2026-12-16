@@ -533,9 +533,6 @@ func (l *Loop) deleteWorktreeAtPath(ctx context.Context, worktree string) error 
 func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate) error {
 	end := l.beginLaneStaging(c.lane)
 	defer end()
-	if err := l.restoreForkDelivery(ctx, c.lane, c.runID); err != nil {
-		return fmt.Errorf("restoring fork checkout before collection: %w", err)
-	}
 	return l.deleteWorktreeAtPath(ctx, l.laneTarget(c.lane))
 }
 
@@ -1376,10 +1373,6 @@ func (l *Loop) restoreReclaimedLane(ctx context.Context, c endedLaneCandidate) b
 	// snapshots even if it only partly completes. Clean lanes never enter this bracket.
 	end := l.beginLaneStaging(c.lane)
 	defer end()
-	if err := l.restoreForkDelivery(ctx, c.lane, c.runID); err != nil {
-		l.reportf("loop: lane %s fork checkout could not be restored after saving ended item %s: %v\n", c.lane, c.itemID, err)
-		return false
-	}
 	if err := l.resetLane(ctx, c.lane); err != nil {
 		l.reportf("loop: lane %s could not be restored after saving ended item %s: %v\n", c.lane, c.itemID, err)
 		return false

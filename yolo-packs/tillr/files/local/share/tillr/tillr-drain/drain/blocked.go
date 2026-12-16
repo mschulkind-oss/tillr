@@ -336,9 +336,6 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		case ObstacleAccess:
 			nextActor = "owner"
 			ev = strings.TrimSpace(obs.Fields["MISSING"] + " " + obs.Fields["EVIDENCE"])
-		case ObstacleDelivery:
-			nextActor = "owner"
-			ev = strings.TrimSpace(obs.Fields["FORK"])
 		}
 		if nextActor != "" && ev != "" {
 			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "objection", NextActor: nextActor, Evidence: ev}, "structured:obstacle")

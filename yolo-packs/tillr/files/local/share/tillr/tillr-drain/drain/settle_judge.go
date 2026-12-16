@@ -864,8 +864,6 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendingWork, timing *PassTiming) runCompletion {
 	local := &LoopResult{}
 	completion := runCompletion{id: d.RunRequest.RunID, itemID: d.ItemID, step: ActionJudge, result: local, timing: timing}
-	initialForkCheckout := l.laneForkTarget(d.LaneID)
-	initialForkRef := l.lanePatchRef(d.LaneID)
 	ctx, recordTiming := l.timeHandoff(ctx, work.Decision, "gate")
 	defer recordTiming()
 
@@ -896,16 +894,6 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 				completion.outcome.err = relErr
 			}
 			endRelease()
-		}
-	}
-	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" {
-		checkout := l.laneForkTarget(d.LaneID)
-		ref := l.lanePatchRef(d.LaneID)
-		if checkout == "" {
-			checkout, ref = initialForkCheckout, initialForkRef
-		}
-		if checkout != "" && ref != "" {
-			l.reportForkCheckoutLeftover(context.WithoutCancel(ctx), d, checkout, ref, l.cfg.Now().UTC())
 		}
 	}
 	if completion.outcome.stop != stopLaneRetained && !l.isRestartReplaced() {

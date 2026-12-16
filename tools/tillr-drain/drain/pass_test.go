@@ -177,29 +177,6 @@ func applyTerminal(tx *store.Tx, rec run.Record) error {
 	return err
 }
 
-func TestALiveLeaseFromAnEarlierPassDefersTheSameFork(t *testing.T) {
-	f, l := passFixture(t, "item-a", "item-b")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return recordFixtureFork(tx, "item-a", "item-b")
-	})
-	plans := mustPlan(t, l)
-	ok, _, err := l.applyPlan(context.Background(), plans[0], runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
-	if err != nil || !ok {
-		t.Fatalf("first dispatch %v / %v", ok, err)
-	}
-	next := mustPlan(t, l)
-	if got := next[1].decision; got.Reason != ReasonForkHeld || got.DeferredBy != "item-a" {
-		t.Fatalf("second pass lost live fork owner: %+v", got)
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return applyTerminal(tx, run.Record{RunID: plans[0].decision.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}})
-	})
-	next = mustPlan(t, l)
-	if got := next[1].decision; got.Reason != ReasonForkHeld || got.DeferredBy != "item-a" {
-		t.Fatalf("terminal release lost fork ownership before examination: %+v", got)
-	}
-}
-
 type persistentSteps struct {
 	recordingSteps
 	store       string

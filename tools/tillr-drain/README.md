@@ -849,7 +849,6 @@ An **obstacle** is one of seven named reasons:
 | `trunk` (`CHECKS`, `BASE`) | The named checks are replayed on the base and tip. All red: a trunk fixer is filed and the item waits on it. Red only on the base: the lane is rebased onto the tip and the session continues. |
 | `tooling` (`COMMAND`, `EVIDENCE`, `PATHS`) | A defect item `defect-<digest>`; the item holds as `tooling-defect` behind it. |
 | `seat` (`TRIED`, `MISSING`, and a change in the worktree) | Routes directly to the `design` seat (raising a design-seat conflict asking for a plan or split, or an owner hold for a generated repair item). |
-| `delivery` (`FORK`) | Restages the item onto the named fork checkout from `bin/pi-forks.list`. |
 
 Workers must never run `git checkout -- .`, `git restore .`, `git reset --hard`, or `git clean`
 before raising an obstacle or parking: passing edits must be left in the working tree (or
@@ -1513,24 +1512,6 @@ flag. It reads no candidate artifact, opens no store and moves no ref. Both
 any dispatch. A command that does not advertise support is named once as `unchecked` and the
 loop starts. A supported command that refuses the check stops startup with exit 2.
 
-## Fork handling
-
-The drain carries handling for patch-series forks of an outside tool, slated for removal by
-[roadmap entry 4](../../docs/tillr/roadmap.md#2-a-core-that-carries-only-its-own-code). The
-fork it serves in this repository is `mschulkind-oss/tillr-pi`, a fork of upstream pi that
-carries only what the adapter requires. What the code does:
-
-- **Target.** A request names one fork from `bin/pi-forks.list`. The `plan` step of
-  `planned-build@v1`, or the read-only `classify` seat, records the delivery as repository,
-  fork or both. A mixed item delivers the fork first.
-- **Staging.** A fork piece's checkout is `.forks/lanes/<lane>/<fork>`, started at the
-  delivered patch tip. The worker commits there and publishes nothing; the lander alone
-  moves `refs/heads/patch/<fork>`.
-- **Gate.** [`tillr-drain fork-gate`](forkgate/forkgate.go) runs the `fork-build` check on a clean copy of
-  the candidate head, then `fork-quality` from its `FORK_QUALITY` table.
-- **Holds.** A held fork candidate is pinned under `refs/tillr/held-forks/`
-  ([`remotesync/held_fork.go`](./remotesync/held_fork.go)).
-
 ## The deny-list and the session
 
 Per-item path fences do not decide which files a candidate may change. Before the gate, the
@@ -1623,10 +1604,6 @@ prefix in `holdrules.For` when it carries detail after a colon, and run
 
 ## Known gaps
 
-- **Fork handling is repository-specific code in the core.** It reads `bin/pi-forks.list`
-  and calls `bin/pi-forks`, and this tree ships neither (`fd pi-forks bin` returns
-  nothing). [Roadmap entry 4](../../docs/tillr/roadmap.md#2-a-core-that-carries-only-its-own-code)
-  removes it.
 - **An escape outside the lanes is only observed.** A rogue ref or stray worktree does not
   hold its item; the `boundary.check` event names it for an operator.
 - **No drain face resets a lane.** [Resetting a lane](#resetting-a-lane) is three Git

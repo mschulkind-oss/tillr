@@ -111,7 +111,6 @@ The only other ending is an **obstacle**:
 | `seat` | Task exceeds model capability after attempt | `TRIED:`, `MISSING:` | Routes to design |
 | `owner` | Owner-only decision | `QUESTION:` | Design answers or asks owner |
 | `access` | Missing external credential/setting | `MISSING:`, `EVIDENCE:` | Held for owner |
-| `delivery` | Belongs in a fork checkout | `FORK:` one name from `bin/pi-forks.list` | Restaged onto fork |
 
 Merge conflicts, failing tests, slow suites, and unfinished work are not obstacles, and are work to continue. Never run `git checkout -- .`, `git restore .`, `git reset --hard`, or `git clean` before raising an obstacle or parking: leave passing edits in the working tree (or committed on the lane branch).
 

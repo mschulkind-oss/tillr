@@ -536,50 +536,6 @@ func TestVerifyReturnOnColdSecondLane(t *testing.T) {
 
 // A fork-series candidate is pinned in its source fork, and the build step
 // fetches it into another lane's fork checkout at the verified commit.
-func TestVerifyReturnForkSeriesColdSecondLane(t *testing.T) {
-	var fork2 string
-	l, s, f := verifyReturnFixture(t, true, func(w *workflowSteps) *verifyReturnSteps {
-		return &verifyReturnSteps{workflowSteps: w, verdict: verifyFinding, forkName: "pi"}
-	})
-	fork1 := filepath.Join(f.root, ".forks/lanes/lane-1/pi")
-	fork2 = filepath.Join(f.root, ".forks/lanes/lane-2/pi")
-	if err := os.MkdirAll(fork1, 0755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, fork1, "init", "-q", "-b", "main")
-	writeForkFile(t, filepath.Join(fork1, "base.txt"), "fork base\n")
-	runGit(t, fork1, "add", ".")
-	runGit(t, fork1, "commit", "-qm", "fork base")
-	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
-	runGit(t, f.root, "add", ".gitignore")
-	runGit(t, f.root, "commit", "-qm", "ignore fork checkout")
-	runGit(t, f.root, "fetch", "--no-tags", fork1, "refs/heads/main:refs/heads/patch/pi")
-	if err := os.MkdirAll(filepath.Dir(fork2), 0755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, f.root, "clone", "-q", "--no-tags", "-b", "main", fork1, fork2)
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return recordFixtureFork(tx, "item-a", "item-b")
-	})
-	offerColdLane(t, f, l, s)
-	runVerifyReturn(t, f, l, s, func() bool { return s.lands >= 1 })
-	if s.plans != 1 || len(s.repairs) != 1 {
-		t.Fatalf("plans=%d repairs=%d, want 1 and 1", s.plans, len(s.repairs))
-	}
-	if got := s.repairs[0].LaneID; got != "lane-2" {
-		t.Errorf("repair lane = %s, want lane-2", got)
-	}
-	if s.repairHead[0] != s.verified {
-		t.Errorf("repair started at %s, not the verified fork commit %s", s.repairHead[0], s.verified)
-	}
-	if s.pinnedAtRepair != s.verified {
-		t.Errorf("pin %s = %q at the repair, want %s", pinRef(s.verifiedRun), s.pinnedAtRepair, s.verified)
-	}
-	if status := runGit(t, fork2, "status", "--porcelain"); status != "" {
-		t.Errorf("lane-2 fork checkout is dirty: %s", status)
-	}
-}
-
 func TestVerifyAndNotDoneRefusalPromptLines(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))

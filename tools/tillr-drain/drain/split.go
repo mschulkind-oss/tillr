@@ -1705,7 +1705,7 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 	if p.Tick.DisableFilingRead || !p.Lands() || row.State != readyState || depBlocked {
 		return false
 	}
-	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {
+	if IsGeneratedRepair(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {
 		return false
 	}
 	if !p.FiledRequests[row.ItemID] {

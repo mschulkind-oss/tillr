@@ -315,13 +315,6 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain keep --help",
 			},
 			{
-				Name:    "fork-gate",
-				Group:   "Maintenance & Internal",
-				Short:   "Run fork gate checks",
-				Usage:   "tillr-drain fork-gate [flags]",
-				Example: "tillr-drain fork-gate --help",
-			},
-			{
 				Name:    "loop-adapter",
 				Group:   "Maintenance & Internal",
 				Short:   "Invoke the embedded tillr-loop hook adapter",

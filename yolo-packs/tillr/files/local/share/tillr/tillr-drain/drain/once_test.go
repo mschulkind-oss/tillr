@@ -153,29 +153,6 @@ func TestOnceRecordsTheDecisionsPlanMakes(t *testing.T) {
 	}
 }
 
-// A fork deferral is recorded as the answer it was: the row names the item whose patch
-// branch holds the delivery, so the loop's durable record answers "why wasn't this one run"
-// without the terminal that printed it.
-func TestOnceRecordsTheItemAForkDeferralWaitsBehind(t *testing.T) {
-	t.Parallel()
-	storePath := fixture(t, itemRecord("item_041", "in-queue"), itemRecord("item_042", "in-queue"))
-	recordForkDelivery(t, storePath, "item_041", "item_042")
-	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1", "lane-2"}, 2, policy(t, "/bin/true"))
-
-	onceOK(t, storePath, tickPath, "record-sink", filepath.Join(scratch(t, "sink"), "requests.json"))
-	rows := dispatchRows(t, storePath)
-	if len(rows) != 2 {
-		t.Fatalf("the store holds %d rows, want 2: %+v", len(rows), rows)
-	}
-	// dispatchRows orders by item_id, so the deferred row is second.
-	if rows[0].Action != drain.ActionDispatch || rows[0].DeferredBy != "" {
-		t.Fatalf("the first row is %+v, want a dispatch with no deferred_by", rows[0])
-	}
-	if rows[1].Action != drain.ActionHold || rows[1].Reason != drain.ReasonForkHeld || rows[1].DeferredBy != "item_041" {
-		t.Fatalf("the second row is %+v, want a %s hold behind item_041", rows[1], drain.ReasonForkHeld)
-	}
-}
-
 // The runner is handed exactly the dispatch decisions' requests: one per dispatch, none
 // for a hold, in decision order.
 func TestOnceHandsOverExactlyTheDispatchRequests(t *testing.T) {

@@ -168,9 +168,6 @@ func cloneReplayOutcome(out ReplayOutcome) ReplayOutcome {
 	if len(out.CheckLogs) > 0 {
 		out.CheckLogs = maps.Clone(out.CheckLogs)
 	}
-	if len(out.forkConflicts) > 0 {
-		out.forkConflicts = maps.Clone(out.forkConflicts)
-	}
 	return out
 }
 

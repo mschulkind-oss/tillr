@@ -29,7 +29,6 @@ const (
 	ObstacleTooling    = triage.ObstacleTooling
 	ObstacleSeat       = triage.ObstacleSeat
 	ObstacleOwner      = triage.ObstacleOwner
-	ObstacleDelivery   = triage.ObstacleDelivery
 
 	SeatNeedsAttempt = triage.SeatNeedsAttempt
 	ObstacleContract = triage.ObstacleContract

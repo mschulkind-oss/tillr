@@ -246,8 +246,6 @@ func obstacleFields(kind string) (map[string]string, []string) {
 		return map[string]string{"CHECKS": "go-test-fixture", "BASE": "0123456789abcdef"}, []string{"go-test-fixture"}
 	case drain.ObstacleTooling:
 		return map[string]string{"COMMAND": "fixture-tool --run", "EVIDENCE": "exit 2: missing binary", "PATHS": "tools/fixture/"}, nil
-	case drain.ObstacleDelivery:
-		return map[string]string{"FORK": "fixture-fork"}, nil
 	case drain.ObstacleSeat:
 		return map[string]string{"TRIED": "one edit", "MISSING": "a wider change"}, nil
 	default:

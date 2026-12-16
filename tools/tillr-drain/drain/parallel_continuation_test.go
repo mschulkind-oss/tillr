@@ -88,43 +88,6 @@ func TestParallelReadersRetainUnjudgedHoldWhenContinuationCannotAnswer(t *testin
 	}
 }
 
-func TestParallelReadersRecoverForkBaseFromStagingArchive(t *testing.T) {
-	f, l, steps := parallelFixture(t)
-	fork := filepath.Join(f.root, ".forks/lanes/lane-1/pi")
-	if err := os.MkdirAll(fork, 0755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, fork, "init", "-q", "-b", "main")
-	writeForkFile(t, filepath.Join(fork, "base.txt"), "fork base\n")
-	runGit(t, fork, "add", ".")
-	runGit(t, fork, "commit", "-qm", "fork base")
-	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
-	runGit(t, f.root, "add", ".gitignore")
-	runGit(t, f.root, "commit", "-qm", "ignore fork checkout")
-	base := runGit(t, fork, "rev-parse", "HEAD")
-	runGit(t, f.root, "fetch", "--no-tags", fork, "refs/heads/main:refs/heads/patch/pi")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return recordFixtureFork(tx, "item-a")
-	})
-	deadOwnerClaim(t, f, l, mustPlan(t, l)[0])
-	work := pendingForTest(t, f, "item-a")
-	d := work.Decision
-	// Stage succeeds, but the owner dies before recording the actual target base.
-	spec := StageSpec{LaneID: d.LaneID, ItemID: d.ItemID, RunID: d.RunRequest.RunID, Backend: d.RunRequest.Backend, BaseSHA: work.BaseSHA, WorkingDir: WorktreeDir, Node: &d.Workflow.Stages[d.NodeIndex]}
-	if err := l.cfg.Stage.Stage(context.Background(), spec); err != nil {
-		t.Fatal(err)
-	}
-	result := &LoopResult{}
-	if _, err := l.pass(context.Background(), result); err != nil {
-		t.Fatal(err)
-	}
-	drainOwned(t, l, result)
-	got := pendingForTest(t, f, "item-a")
-	if steps.started != 4 || result.Rejected != 0 || got.Decision.NodeBaseSHA != base {
-		t.Fatalf("fork recovery: started=%d rejected=%d base=%s want=%s", steps.started, result.Rejected, got.Decision.NodeBaseSHA, base)
-	}
-}
-
 func TestResumeParallelReaderUsesOwnSessionAndFence(t *testing.T) {
 	f, l, steps := parallelFixture(t)
 	steps.wallNode = "-n2"

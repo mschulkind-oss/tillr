@@ -7,7 +7,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
-	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/steps"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -94,7 +93,6 @@ type Candidate struct {
 	WorkerHeadSHA      string                   `json:"worker_head_sha,omitempty"`
 	RetirementTreeSHA  string                   `json:"retirement_tree_sha,omitempty"`
 	WorkerSession      *flowgraph.WorkerSession `json:"worker_session,omitempty"`
-	InheritedDrift     []stager.ForkObservation `json:"inherited_drift,omitempty"`
 	DeferGateJudgment  bool                     `json:"-"` // an ordinary phase's result may not be the final gate verdict
 	Reenabled          []string                 `json:"-"` // disabled-list entries the candidate removes; each runs once after the gate
 	ReenabledErr       error                    `json:"-"` // the disabled list could not be read at base or head

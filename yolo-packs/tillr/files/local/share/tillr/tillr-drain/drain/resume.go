@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -375,12 +374,6 @@ func rederiveFence(ctx context.Context, cfg ResumeConfig, row resumeRun, laneDir
 	if !hasBlockConflict {
 		recorded.AllowedPaths = nil
 	}
-	if fork := checkoutForDelivery(cfg.Root, row.LaneID, recorded.Delivery); fork.Fork != "" && (node == nil || !classificationNode(*node)) {
-		recorded.AllowedPaths = []string{fork.Path + "/"}
-		if node != nil {
-			node.WriteScope = WorkflowScope{Paths: forkFence(fork, node.WriteScope.Paths)}
-		}
-	}
 	fence := fencePaths(recorded.AllowedPaths)
 	if node != nil {
 		stage := *node
@@ -394,13 +387,6 @@ func rederiveFence(ctx context.Context, cfg ResumeConfig, row resumeRun, laneDir
 		}
 	}
 	itemFence := fencePaths(recorded.AllowedPaths)
-	for _, paths := range [][]string{fence, itemFence} {
-		for i, raw := range paths {
-			if _, name, suffix, ok := item.ForkCheckoutPath(raw); ok {
-				paths[i] = ".forks/lanes/" + row.LaneID + "/" + name + suffix
-			}
-		}
-	}
 	for _, dir := range []string{laneDir, RunDir(cfg.Root, runID)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, Externalf("creating %s: %v", dir, err)

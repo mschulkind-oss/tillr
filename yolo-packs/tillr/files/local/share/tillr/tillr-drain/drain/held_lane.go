@@ -41,22 +41,12 @@ func (l *Loop) pinnedCandidate(ctx context.Context, c Candidate) error {
 	if c.RunID == "" || c.HeadSHA == "" {
 		return fmt.Errorf("candidate has no run or head")
 	}
-	head, err := l.revParse(ctx, l.cfg.Root, candidatePinRef(c)+"^{commit}")
+	head, err := l.revParse(ctx, l.cfg.Root, pinRef(c.RunID)+"^{commit}")
 	if err != nil {
 		return err
 	}
 	if head != c.HeadSHA {
 		return fmt.Errorf("pin names %s, want %s", head, c.HeadSHA)
-	}
-	if c.BaseRef != "" {
-		ref := candidatePinRef(c)
-		out, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref)
-		if err != nil || strings.TrimSpace(out) != ref+" "+c.HeadSHA {
-			return fmt.Errorf("fork pin %s is not a direct ref to %s", ref, c.HeadSHA)
-		}
-		if _, err := l.git(ctx, l.cfg.Root, "merge-base", "--is-ancestor", c.BaseSHA, c.HeadSHA); err != nil {
-			return fmt.Errorf("fork pin does not retain its recorded base: %w", err)
-		}
 	}
 	return nil
 }
@@ -221,17 +211,6 @@ func clearCandidateRelease(tx *store.Tx, c Candidate, at time.Time) error {
 func (l *Loop) recordedHeadKeep(ctx context.Context, work *pendingWork, reason string) (string, error) {
 	c := *work.Candidate
 	if c.BaseRef != "" {
-		trunk := work.ReleasePending
-		if trunk == "" {
-			var err error
-			trunk, err = l.revParse(ctx, l.cfg.Root, l.trunkRef())
-			if err != nil {
-				return "", err
-			}
-		}
-		if err := l.checkHeldForkRelease(ctx, c, trunk, work.ReleasePending != ""); err != nil {
-			return err.Error(), nil
-		}
 		return "", nil
 	}
 	if work.Decision.Workflow != nil {
@@ -330,14 +309,8 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 	}
 	if l.cfg.ItemWorktrees && work.Candidate != nil && work.Candidate.LaneID == work.Candidate.ItemID {
 		c := *work.Candidate
-		var pinErr error
-		if c.BaseRef != "" {
-			pinErr = l.pinHeldFork(ctx, c)
-		} else {
-			pinErr = l.pinCandidateHead(ctx, c)
-		}
-		if pinErr != nil {
-			return false, pinErr
+		if err := l.pinCandidateHead(ctx, c); err != nil {
+			return false, err
 		}
 		return false, nil
 	}
@@ -401,14 +374,9 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 		return false, err
 	}
 	if kept == "" && work.ReleasePending == "" {
-		var pinErr error
-		if c.BaseRef != "" {
-			pinErr = l.pinHeldFork(ctx, c)
-		} else {
-			pinErr = l.pin(ctx, c.RunID, c.HeadSHA)
-			if pinErr == nil {
-				pinErr = writeItemPin(ctx, l.git, l.cfg.Root, c.ItemID, c.HeadSHA)
-			}
+		pinErr := l.pin(ctx, c.RunID, c.HeadSHA)
+		if pinErr == nil {
+			pinErr = writeItemPin(ctx, l.git, l.cfg.Root, c.ItemID, c.HeadSHA)
 		}
 		if pinErr != nil {
 			kept = "candidate pin failed: " + pinErr.Error()
@@ -437,8 +405,6 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 			stage, err = l.saveHeldLaneStage(ctx, c)
 		} else if stage == nil {
 			err = fmt.Errorf("saved lane stage is missing")
-		} else if c.BaseRef != "" {
-			err = l.verifyHeldForkRefs(ctx, c, stage.Fork)
 		}
 		if err != nil {
 			kept = "candidate staging inputs cannot be saved or read back: " + err.Error()
@@ -523,13 +489,7 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 			// while holding the lane claim (and registry/run-start locks) so
 			// store.CheckIO is respected and no operator can claim the checkout.
 			if released {
-				var resetErr error
-				if c.BaseRef != "" {
-					resetErr = l.resetHeldFork(ctx, c, resetSHA)
-				} else {
-					resetErr = l.resetLaneToRegistryLocked(ctx, c.LaneID, resetSHA)
-				}
-				if resetErr != nil {
+				if resetErr := l.resetLaneToRegistryLocked(ctx, c.LaneID, resetSHA); resetErr != nil {
 					released, kept = false, "lane reset failed: "+resetErr.Error()
 				}
 			}
@@ -729,13 +689,6 @@ func (l *Loop) assignPinnedCandidate(tx *store.Tx, work *pendingWork, d *Decisio
 	c := *work.Candidate
 	oldTarget, oldLane := c.Worktree, c.LaneID
 	c.LaneID, c.Worktree = d.LaneID, l.lanePath(d.LaneID)
-	if c.BaseRef != "" {
-		fork, err := l.heldForkTarget(c, d.LaneID)
-		if err != nil {
-			return err
-		}
-		c.Worktree = fork.Checkout
-	}
 	req := *d.RunRequest
 	req.LaneID = d.LaneID
 	req.WorkingDir = rebaseHeldPath(req.WorkingDir, oldTarget, c.Worktree)
@@ -746,18 +699,38 @@ func (l *Loop) assignPinnedCandidate(tx *store.Tx, work *pendingWork, d *Decisio
 	return appendEffect(tx, candidateAssignedKind, c.RunID, work, at)
 }
 
+func rebaseHeldPath(path string, from string, to string) string {
+	if path == "" || from == "" || to == "" {
+		return path
+	}
+	rel, err := filepath.Rel(from, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	if rel == "." {
+		return to
+	}
+	return filepath.Join(to, rel)
+}
+
+func (l *Loop) saveHeldLaneStage(_ context.Context, c Candidate) (*heldLaneStage, error) {
+	body, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), FenceFile))
+	if err != nil {
+		return nil, err
+	}
+	nodeBase := l.laneFile(c.LaneID, BaseSHAFile)
+	if nodeBase == "" {
+		nodeBase = c.BaseSHA
+	}
+	return &heldLaneStage{SourceLane: c.LaneID, NodeFence: string(body), NodeBase: nodeBase}, nil
+}
+
 // stagePinnedCandidate materializes the exact held commit, without a new worker
 // or another attempt. The saved fence covers the whole item, not only its last node.
 func (l *Loop) stagePinnedCandidate(ctx context.Context, work *pendingWork) error {
 	c := *work.Candidate
 	if err := l.pinnedCandidate(ctx, c); err != nil {
 		return err
-	}
-	if c.BaseRef != "" {
-		if err := l.stageHeldFork(ctx, work, c); err != nil {
-			return err
-		}
-		return l.markPinnedStaged(ctx, work)
 	}
 	// Reuse ordinary worktree admission without rendering another worker brief
 	// or overwriting the archived run inputs and session. Admission compares a

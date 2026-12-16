@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -41,13 +39,10 @@ const DeliveryShape = `{"kind": "repo", "write_paths": ["<file>"]}, {"kind": "fo
 
 const DeliveryPrompt = `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
 
-// DeliveryPromptFor returns the classify task prompt tailored to the repository's
-// declared forks. When known is empty, no forks exist and no fork catalog file is named.
-func DeliveryPromptFor(known map[string]bool) string {
-	if len(known) == 0 {
-		return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}. This repository declares no forks, so "kind" must be "repo" (omit "fork"). "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never infer the target from fence entries.`
-	}
-	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. Valid forks: ` + strings.Join(ForkNames(known), ", ") + `. For fork or both, name exactly one fork from that list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+// DeliveryPromptFor returns the classify task prompt. Repositories declare no forks,
+// so delivery is always classified as "repo".
+func DeliveryPromptFor(_ map[string]bool) string {
+	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}. This repository declares no forks, so "kind" must be "repo" (omit "fork"). "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never infer the target from fence entries.`
 }
 
 type DeliveryParseError struct{ Err error }
@@ -506,32 +501,9 @@ func withoutDeliveryStage(w *workflow.Workflow, id string) *workflow.Workflow {
 	return &copy
 }
 
-// Forks are available only where the repository declares a fork catalog. The
-// catalog determines valid names, never an item's checkout paths.
-func DeliveryCatalog(root string) (map[string]bool, error) {
-	if root == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "bin", "pi-forks.list"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	known := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
-			continue
-		}
-		name := filepath.Base(fields[0])
-		if len(fields) < 2 || name == "." || name == ".." || strings.ContainsAny(name, `\:`) {
-			return nil, fmt.Errorf("invalid fork catalog entry: %s", line)
-		}
-		known[name] = true
-	}
-	return known, nil
+// DeliveryCatalog returns nil because repositories no longer declare fork catalogs.
+func DeliveryCatalog(_ string) (map[string]bool, error) {
+	return nil, nil
 }
 
 func RecordedDelivery(ctx context.Context, storePath, id string) (DeliveryDecision, error) {
@@ -723,34 +695,6 @@ func (d DeliveryDecision) ActiveFork() string {
 		return d.Fork
 	}
 	return ""
-}
-
-func CheckoutForDelivery(root, lane string, d DeliveryDecision) remotesync.ForkTarget {
-	fork := d.ActiveFork()
-	if fork == "" {
-		return remotesync.ForkTarget{}
-	}
-	path := ".forks/lanes/" + lane + "/" + fork
-	return remotesync.ForkTarget{Checkout: filepath.Join(root, filepath.FromSlash(path)), Ref: "refs/heads/patch/" + fork, Path: path, Fork: fork}
-}
-
-// ForkFence applies containment only after the target has been decided. A
-// repository fence does not select a fork, nor does it restrict the fork piece.
-func ForkFence(fork remotesync.ForkTarget, paths []string) []string {
-	var scoped []string
-	for _, p := range paths {
-		if _, name, suffix, ok := item.ForkCheckoutPath(p); ok && name == fork.Fork {
-			scoped = append(scoped, fork.Path+suffix)
-		}
-	}
-	return scoped
-}
-
-func ItemDeliveryFence(fork remotesync.ForkTarget, paths []string) []string {
-	if narrowed := ForkFence(fork, paths); len(narrowed) > 0 {
-		return narrowed
-	}
-	return []string{fork.Path + "/"}
 }
 
 // Pieces returns delivery targets in landing order. An empty target denotes the repository.

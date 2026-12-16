@@ -1247,7 +1247,6 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		outcome.CheckReads = s.gateCheckReads(candidate, outcome.CheckWatches)
 		if s.Root != "" {
 			runDir := RunDir(s.Root, candidate.RunID)
-			outcome.ForkConflicts, outcome.Unfinished, outcome.UnansweredFork = readForkConflicts(filepath.Join(runDir, GateSpansFile))
 			wrapperWholeLog := ""
 			for _, c := range gateFailingChecks(runDir, candidate.RunID) {
 				if c.LogRef == "" {
@@ -1302,7 +1301,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		DurationMS: outcome.DurationMS,
 	}
 	verdictHandled = true
-	if (candidate.DeferGateJudgment || len(outcome.ForkConflicts) > 0 || outcome.UnansweredFork) && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
+	if candidate.DeferGateJudgment && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
 		outcome.Finish = func(final GateOutcome) error {
 			judgment.Outcome, judgment.DurationMS = final.Outcome, final.DurationMS
 			switch final.Outcome {
@@ -2390,12 +2389,6 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		case checkresult.Pass:
 		case checkresult.Fail:
 			out.Red = append(out.Red, check)
-			if observation, ok := replayForkConflict(check, combined.String()); ok {
-				if out.forkConflicts == nil {
-					out.forkConflicts = make(map[string]forkObservation)
-				}
-				out.forkConflicts[check] = observation
-			}
 			if s.LaneRoot != "" && rev != "" {
 				logDir := filepath.Join(s.LaneRoot, ".rolling", "logs", rev)
 				replayLog := replayVerdictCheckLog(dir, stdout.Bytes(), check, logDir)

@@ -132,7 +132,6 @@ the one that holds:
 | `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the change you made and what its tests showed; `MISSING:` what you could not do | The item routes to the `design` seat for a plan or split |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
 | `access` | Access outside the repository is missing: a host credential, subscription, spending limit, or host setting | `MISSING:` what access outside the repository is needed and what needs it; `EVIDENCE:` the command output or refusal showing it is missing | The item is held for the owner in the same pass with your words as the question, and no design run is dispatched |
-| `delivery` | The change belongs in a fork checkout this run was not staged for | `FORK:` the one fork name from `bin/pi-forks.list`, with no comma or slash | The loop restages the item onto that fork |
 
 These are not obstacles, and are work to continue: a patch that does not apply cleanly, a
 merge conflict, a test that fails, a suite that takes long, and work not

@@ -71,7 +71,7 @@ type storedWorkflowSelection struct {
 
 func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
 	// Generated repairs and rebase requests already specify their work and delivery.
-	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
+	if IsGeneratedRepair(row.ItemID) {
 		seat := row.Seat
 		if seat == "" {
 			seat = "build"
@@ -95,7 +95,7 @@ func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[stri
 }
 
 func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
-	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
+	if IsGeneratedRepair(row.ItemID) {
 		seat := row.Seat
 		if seat == "" {
 			seat = "build"

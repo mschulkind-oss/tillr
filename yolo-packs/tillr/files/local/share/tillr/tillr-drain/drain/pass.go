@@ -4613,8 +4613,6 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		result:      local,
 		timing:      timing,
 	}
-	initialForkCheckout := l.laneForkTarget(d.LaneID)
-	initialForkRef := l.lanePatchRef(d.LaneID)
 	ctx, recordTiming := l.timeHandoff(ctx, work.Decision, "examination")
 	defer recordTiming()
 	if work.NeedsStage {
@@ -4698,9 +4696,6 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 						_, err = l.saveEndedItemWork(ctx, d.LaneID, saveRunID, d.ItemID, state, "workflow released after item ended ("+state+")")
 					} else {
 						err = l.preserveWorkFromBase(ctx, d.LaneID, d.RunRequest.RunID, base, "orphaned workflow released")
-					}
-					if err == nil {
-						err = l.restoreForkDelivery(ctx, d.LaneID, d.RunRequest.RunID)
 					}
 					if err == nil && !l.laneWorktreeMissing(d.LaneID) {
 						err = l.resetLane(ctx, d.LaneID)
@@ -4806,16 +4801,6 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		completion.outcome.err = l.holdExaminationFailure(ctx, d, work, completion.step, completion.outcome.err)
 		endHold()
 		completion.outcome = retainedOutcome(completion.outcome)
-	}
-	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" && !(work.LaneReleased && work.Candidate == nil) {
-		checkout := l.laneForkTarget(d.LaneID)
-		ref := l.lanePatchRef(d.LaneID)
-		if checkout == "" {
-			checkout, ref = initialForkCheckout, initialForkRef
-		}
-		if checkout != "" && ref != "" {
-			l.reportForkCheckoutLeftover(context.WithoutCancel(ctx), d, checkout, ref, l.cfg.Now().UTC())
-		}
 	}
 	// If examination finished without error or refusal yet left the run still
 	// unsettled and claimable, record a fault hold naming why before releasing

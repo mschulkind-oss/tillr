@@ -325,44 +325,6 @@ func TestWorkflowContinuationKeepsBackendPolicy(t *testing.T) {
 	}
 }
 
-func TestWorkflowForkContinuationKeepsItsOwnReservation(t *testing.T) {
-	f, l, steps := workflowLoopFixture(t, "")
-	l.pollOnly = true // Exercise pre-gate continuation through store polling, not the live handoff.
-	fork := filepath.Join(f.root, ".forks/lanes/lane-1/pi")
-	if err := os.MkdirAll(fork, 0755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, fork, "init", "-q", "-b", "main")
-	writeForkFile(t, filepath.Join(fork, "base.txt"), "fork base\n")
-	runGit(t, fork, "add", ".")
-	runGit(t, fork, "commit", "-qm", "fork base")
-	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
-	runGit(t, f.root, "add", ".gitignore")
-	runGit(t, f.root, "commit", "-qm", "ignore fork checkout")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return recordFixtureFork(tx, "item-a", "item-b")
-	})
-	steps.fork = fork
-	base := runGit(t, fork, "rev-parse", "HEAD")
-	runGit(t, f.root, "fetch", "--no-tags", fork, "refs/heads/main:refs/heads/patch/pi")
-	result := &LoopResult{}
-	for i := 0; i < 3; i++ {
-		if _, err := l.pass(context.Background(), result); err != nil {
-			t.Fatal(err)
-		}
-		drainOwned(t, l, result)
-	}
-	if len(steps.runs) != 2 {
-		t.Fatalf("fork blocked its own continuation: %+v", steps.runs)
-	}
-	if got := l.laneBase("lane-1"); got != base {
-		t.Fatalf("fork base changed %s -> %s", base, got)
-	}
-	if got := l.laneTarget("lane-1"); got != fork {
-		t.Fatalf("target %s", got)
-	}
-}
-
 func TestWorkflowPlanningWithoutPolicy(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		t.Run(strconv.FormatBool(ready), func(t *testing.T) {

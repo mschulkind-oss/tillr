@@ -350,25 +350,6 @@ func TestItemDirectoryIdleEpochsOrdinaryAgentsWhyAndForkCheckout(t *testing.T) {
 		}
 	})
 
-	t.Run("fork_checkout_under_item_id", func(t *testing.T) {
-		f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
-		l := f.loop(t, &recordingSteps{}, stubStager{})
-		fork := checkoutForDelivery(f.root, "item-a", deliveryDecision{Kind: "fork", Fork: "pi"})
-		wantRel := ".forks/lanes/item-a/pi"
-		if fork.Path != wantRel {
-			t.Fatalf("fork.Path = %q, want %q", fork.Path, wantRel)
-		}
-		laneDir := l.laneDirPath("item-a")
-		if err := os.MkdirAll(laneDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeForkFile(t, filepath.Join(laneDir, TargetFile), fork.Checkout+"\n")
-		writeForkFile(t, filepath.Join(laneDir, ItemFenceFile), fork.Path+"/\n")
-		if got := l.laneTarget("item-a"); got != fork.Checkout {
-			t.Fatalf("laneTarget(item-a) = %q, want %q", got, fork.Checkout)
-		}
-	})
-
 	t.Run("recheck_lane_children_restores_item_dir", func(t *testing.T) {
 		f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 		l := f.loop(t, &recordingSteps{}, stubStager{})

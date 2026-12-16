@@ -1347,14 +1347,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		if footer != "done" && footer != "failed" && !noChangeAllowed {
 			if footer == "blocked" || footer == "trunk-broken" {
-				if obs := parseObstacle(log); obs.Kind == ObstacleDelivery && obs.Problem == "" && effectiveAccess == "write" {
-					c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: l.settleBase(d.LaneID, base), HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID)}
-					_, retained, _, err := l.settleDeliveryObstacle(ctx, c, d, obs, result, true)
-					if retained != "" && err == nil {
-						return true, retainedAfter(d.LaneID, retained)
-					}
-					return true, err
-				} else if d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker") {
+				if d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker") {
 					return false, nil
 				}
 				if writer, finding := missingCandidateFinding(d, base, head, dirty, log); writer >= 0 {

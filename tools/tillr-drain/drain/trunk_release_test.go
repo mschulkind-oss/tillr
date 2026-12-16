@@ -506,7 +506,7 @@ func TestAcquittedCandidateWithGoneCommitIsRedone(t *testing.T) {
 	f, l, steps, reqID, fixer, firstCand := acquittedCandidateFixture(t)
 
 	// Remove the kept candidate's pin ref so the candidate commit is gone.
-	runGit(t, f.root, "update-ref", "-d", candidatePinRef(firstCand))
+	runGit(t, f.root, "update-ref", "-d", pinRef(firstCand.RunID))
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := item.Close(ctx, tx, fixer, "false red", "operator", l.cfg.Now())
 		return err
@@ -1168,7 +1168,7 @@ func TestItemWorktreeReleaseTrunkAcquittalsSkipsLandedBlockerAndPreRebasedPin(t 
 		rebasedHead := ownerCommit(t, firstCand.Worktree, "rebased.txt")
 		// preRebaseRepairedTrunk intentionally keeps refs/tillr/runs/<runID> at origHead
 		// while recording candidatePreparedKind with HeadSHA=rebasedHead, RebasedFromHead=origHead.
-		runGit(t, f.root, "update-ref", candidatePinRef(firstCand), origHead)
+		runGit(t, f.root, "update-ref", pinRef(firstCand.RunID), origHead)
 		rebasedCand := firstCand
 		rebasedCand.HeadSHA = rebasedHead
 		rebasedCand.RebasedFromHead = origHead

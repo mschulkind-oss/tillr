@@ -514,7 +514,7 @@ func (l *Loop) candidateCommitAvailable(ctx context.Context, work *pendingWork) 
 			if c.RebasedFromHead == "" {
 				return false
 			}
-			if _, pinErr := l.revParse(ctx, l.cfg.Root, candidatePinRef(c)+"^{commit}"); pinErr != nil {
+			if _, pinErr := l.revParse(ctx, l.cfg.Root, pinRef(c.RunID)+"^{commit}"); pinErr != nil {
 				return false
 			}
 		}

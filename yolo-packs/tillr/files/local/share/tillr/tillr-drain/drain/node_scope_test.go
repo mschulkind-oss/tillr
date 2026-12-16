@@ -350,7 +350,7 @@ func TestNodeScopeRenameChecksSourceDeletion(t *testing.T) {
 }
 
 func TestNodeScopeSerialBoundaries(t *testing.T) {
-	for _, mode := range []string{"serial", "escape", "fork"} {
+	for _, mode := range []string{"serial", "escape"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, old := workflowLoopFixture(t, "")
 			steps := &scopedWorkflowSteps{workflowSteps: old, escape: mode == "escape"}
@@ -360,28 +360,6 @@ func TestNodeScopeSerialBoundaries(t *testing.T) {
 				return err
 			})
 			prefix := ""
-			if mode == "fork" {
-				fork := filepath.Join(f.root, ".forks/lanes/lane-1/pi")
-				if err := os.MkdirAll(fork, 0755); err != nil {
-					t.Fatal(err)
-				}
-				runGit(t, fork, "init", "-q", "-b", "main")
-				writeForkFile(t, filepath.Join(fork, "base.txt"), "base\n")
-				runGit(t, fork, "add", ".")
-				runGit(t, fork, "commit", "-qm", "base")
-				writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
-				runGit(t, f.root, "add", ".gitignore")
-				runGit(t, f.root, "commit", "-qm", "ignore fork")
-				runGit(t, f.root, "fetch", "--no-tags", fork, "refs/heads/main:refs/heads/patch/pi")
-				fixtureWrite(t, f, func(tx *store.Tx) error {
-					if _, err := tx.Exec(`UPDATE items SET allowed_paths='[".forks/lanes/lane-1/pi/tools/item-a/"]' WHERE item_id='item-a'`); err != nil {
-						return err
-					}
-					return recordFixtureFork(tx, "item-a")
-				})
-				steps.fork = fork
-				prefix = ".forks/lanes/lane-1/pi/"
-			}
 			raw := `{"name":"scout-then-build","version":1,"stages":[{"id":"one","kind":"agent","seat":"build","access":"write","write_scope":["` + prefix + `tools/item-a/one/"]},{"id":"two","kind":"agent","seat":"build","access":"write","write_scope":["` + prefix + `tools/item-a/two/"]}],"edges":[{"from_node":"one","to_node":"two"}]}`
 			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), raw)
 			runGit(t, f.root, "add", "config")

@@ -127,8 +127,8 @@ type StageSpec struct {
 	ConflictAnswerOnTrunk bool
 }
 
-func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, isFork bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
-	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) || isForkRebaseItem(itemID) {
+func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, _ bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
+	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) {
 		return false
 	}
 	if w == nil {
@@ -140,8 +140,8 @@ func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, ite
 	return stage.ID == "work" && (stage.Kind == "" || stage.Kind == "agent") && stage.Access == "write"
 }
 
-func allowsPlanNoChange(w *Workflow, stage *WorkflowStage, itemID string, isFork bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
-	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) || isForkRebaseItem(itemID) {
+func allowsPlanNoChange(w *Workflow, stage *WorkflowStage, itemID string, _ bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
+	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) {
 		return false
 	}
 	if w == nil || w.Name != "planned-build" || w.Version != 1 || w.Revision != 0 || stage == nil {
@@ -303,15 +303,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 || repeatedUnfixedApplies(spec) || (spec.Node != nil && classificationNode(*spec.Node)) {
 		delivery = deliveryDecision{}
 	}
-	fork := checkoutForDelivery(s.Root, spec.LaneID, delivery)
 	if spec.BlockConflict == nil {
 		recorded.AllowedPaths = nil
 	}
-	isFork := fork.Fork != ""
-	if isFork {
-		recorded.AllowedPaths = []string{fork.Path + "/"}
-	}
-	if !isFork && spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA == spec.KeptHeadSHA {
+	if spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA == spec.KeptHeadSHA {
 		// A kept candidate offered against its own head offers an empty range, and the
 		// work already committed then falls outside every later base..head. Recover the
 		// boundary the candidate diverged from the trunk at; leave the value alone when
@@ -324,40 +319,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	target, targetKind := primaryWorktree, "lane worktree"
 	baseSHA := spec.BaseSHA
-	if isFork {
-		if err := s.ensureForkCheckout(ctx, spec, fork); err != nil {
-			endRead()
-			return err
-		}
-		if spec.KeptHeadSHA != "" {
-			if err := s.restageForkAtKeptHead(ctx, spec, fork); err != nil {
-				endRead()
-				return err
-			}
-		} else if !spec.Continue {
-			if err := s.refreshForkCheckout(ctx, fork); err != nil {
-				endRead()
-				return err
-			}
-		}
-		// The candidate's base is the fork's own HEAD, not the trunk: the patch branch is
-		// the delivery the item moves, and the lane worktree the boundary watches is still
-		// cut from the trunk below.
-		head, err := s.git(ctx, fork.Checkout, "rev-parse", "HEAD")
-		if err != nil {
-			endRead()
-			return err
-		}
-		baseSHA = strings.TrimSpace(head)
-		if spec.Continue {
-			baseSHA = spec.BaseSHA
-		}
-		target, targetKind = fork.Checkout, "fork checkout"
-	}
 	itemBaseSHA := baseSHA
 	worktreeSpec := spec
 	restoredFromPin := ""
-	if !isFork && !isPoolLaneName(spec.LaneID) {
+	if !isPoolLaneName(spec.LaneID) {
 		if _, statErr := os.Stat(primaryWorktree); os.IsNotExist(statErr) {
 			if spec.Continue {
 				_, slotPath, release, rErr := s.restoreCollectedWorktree(ctx, spec, laneDir, primaryWorktree)
@@ -386,13 +351,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 		}
 	}
-	if spec.KeptHeadSHA != "" && !isFork {
+	if spec.KeptHeadSHA != "" {
 		worktreeSpec.BaseSHA = spec.KeptHeadSHA
 	}
 	if spec.KeptItemBaseSHA != "" {
 		// Where the checkout starts (or a prior node started) does not bound
 		// the offer. Every kept candidate is offered against its recorded item base.
-		if !isFork && spec.Continue {
+		if spec.Continue {
 			if head, hErr := s.git(ctx, target, "rev-parse", "HEAD"); hErr == nil {
 				if head = strings.TrimSpace(head); head != "" && spec.KeptItemBaseSHA == head {
 					if mb, mbErr := s.git(ctx, s.Root, "merge-base", s.trunkRef(), head); mbErr == nil {
@@ -408,7 +373,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	itemAllowed := append([]string(nil), recorded.AllowedPaths...)
 	if spec.Node != nil {
 		if spec.Continue && spec.KeptItemBaseSHA == "" {
-			if spec.ItemBaseSHA != "" && !isFork {
+			if spec.ItemBaseSHA != "" {
 				itemBaseSHA = spec.ItemBaseSHA
 			} else {
 				baseDir := laneDir
@@ -446,9 +411,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			baseSHA = strings.TrimSpace(head)
 		}
 		node := *spec.Node
-		if isFork {
-			node.WriteScope = WorkflowScope{Paths: forkFence(fork, node.WriteScope.Paths)}
-		}
 		scope, err := node.ScopePaths(itemAllowed)
 		if err != nil {
 			endRead()
@@ -601,7 +563,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				db.Close()
 			}
 		}
-		if spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA != "" && !isFork {
+		if spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA != "" {
 			if diff, derr := s.git(ctx, target, "diff", spec.KeptItemBaseSHA+".."+spec.KeptHeadSHA); derr == nil {
 				lctx.CandidateDiff = diff
 			}
@@ -627,7 +589,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				db.Close()
 			}
 		}
-		if spec.RepeatedUnfixed.BaseSHA != "" && spec.RepeatedUnfixed.HeadSHA != "" && spec.RepeatedUnfixed.HeadSHA != spec.RepeatedUnfixed.BaseSHA && !isFork {
+		if spec.RepeatedUnfixed.BaseSHA != "" && spec.RepeatedUnfixed.HeadSHA != "" && spec.RepeatedUnfixed.HeadSHA != spec.RepeatedUnfixed.BaseSHA {
 			if diff, derr := s.git(ctx, target, "diff", spec.RepeatedUnfixed.BaseSHA+".."+spec.RepeatedUnfixed.HeadSHA); derr == nil {
 				rctx.CandidateDiff = diff
 			}
@@ -835,7 +797,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	} else if spec.Isolated {
 		metadataDir = run.NodeDir(laneDir, spec.RunID)
 	}
-	eligibleForCallEnding := (spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks) && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
+	eligibleForCallEnding := (spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks) && !spec.Isolated && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
 		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
 			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write"))
 	if spec.SessionID != "" {
@@ -878,7 +840,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		capability = spec.EndingCapability
 	}
 	stagedUnprovedBase := trunkNotice != ""
-	if !isFork && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
+	if !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
 		green, greenErr := heavyGreen(ctx, s.Root)
 		if greenErr == nil {
 			if green == "" {
@@ -956,17 +918,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	spec.EndingCapability = capability
 	if !classifyOnly {
-		if isFork {
-			method := "Commit the change in the named fork checkout, on its own branch."
-			if isForkRebaseItem(spec.ItemID) {
-				method = "This fork part is the exception to the brief's one-new-commit rule: rebase `main` in the named fork checkout and leave its exact, linear rebased head for the gate. Do not squash the patch commits into one or add a wrapper commit."
-			}
-			brief = strings.Replace(brief, "## Method\n", "## Method\n\n"+method+" Do not move the patch branch yourself: the lander alone moves it after the candidate build gate passes and refreshes the shared cache. Do not edit the shared cache or another lane's checkout.\n", 1)
-		}
 		if item.IsCommentItem(spec.ItemID) {
 			brief = strings.Replace(brief, "When the work is done, **commit it in the target worktree**", "For a reply-only answer, the task's no-commit exception overrides the ordinary commit requirement below.\n\nWhen the work is done, **commit it in the target worktree**", 1)
 		}
-		if c := spec.RetryCandidate; c != nil && c.Available && spec.preservedConflict != nil && !isFork {
+		if c := spec.RetryCandidate; c != nil && c.Available && spec.preservedConflict != nil {
 			brief += fmt.Sprintf("\n## Retried candidate\n\nPrevious run: %s. The kept candidate %s (original base %s) is available for inspection, but was not checked out because this run starts on the trunk to resolve the kept-work conflict.\n\nPrevious hold:\n\n%s\n", c.RunID, c.HeadSHA, c.BaseSHA, quoteBriefLines(c.Detail))
 		} else {
 			brief += retryCandidateBrief(spec.RetryCandidate)
@@ -1029,25 +984,23 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			return Externalf("reusing shared dependencies in %s: %v", worktree, err)
 		}
 	}
-	if !isFork {
-		if actualHead, hErr := s.git(ctx, worktree, "rev-parse", "HEAD"); hErr == nil {
-			actualHead = strings.TrimSpace(actualHead)
-			if actualHead != "" && (actualHead != baseSHA || actualHead != itemBaseSHA) {
-				trunkRef := s.trunkRef()
-				if !strings.HasPrefix(trunkRef, "refs/") {
-					trunkRef = "refs/heads/" + trunkRef
+	if actualHead, hErr := s.git(ctx, worktree, "rev-parse", "HEAD"); hErr == nil {
+		actualHead = strings.TrimSpace(actualHead)
+		if actualHead != "" && (actualHead != baseSHA || actualHead != itemBaseSHA) {
+			trunkRef := s.trunkRef()
+			if !strings.HasPrefix(trunkRef, "refs/") {
+				trunkRef = "refs/heads/" + trunkRef
+			}
+			if onTrunk, tErr := containsCommit(ctx, worktree, actualHead, trunkRef); tErr == nil && onTrunk {
+				// Advance baseSHA/itemBaseSHA forward to actualHead when the
+				// worktree sits at a newer trunk commit, but never roll them
+				// backward to an older commit (for example a reverted candidate
+				// whose commit SHA was fast-forwarded onto trunk before revert).
+				if behind, bErr := containsCommit(ctx, worktree, actualHead, baseSHA); bErr != nil || !behind {
+					baseSHA = actualHead
 				}
-				if onTrunk, tErr := containsCommit(ctx, worktree, actualHead, trunkRef); tErr == nil && onTrunk {
-					// Advance baseSHA/itemBaseSHA forward to actualHead when the
-					// worktree sits at a newer trunk commit, but never roll them
-					// backward to an older commit (for example a reverted candidate
-					// whose commit SHA was fast-forwarded onto trunk before revert).
-					if behind, bErr := containsCommit(ctx, worktree, actualHead, baseSHA); bErr != nil || !behind {
-						baseSHA = actualHead
-					}
-					if behind, bErr := containsCommit(ctx, worktree, actualHead, itemBaseSHA); bErr != nil || !behind {
-						itemBaseSHA = actualHead
-					}
+				if behind, bErr := containsCommit(ctx, worktree, actualHead, itemBaseSHA); bErr != nil || !behind {
+					itemBaseSHA = actualHead
 				}
 			}
 		}
@@ -1225,27 +1178,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			stagedFile{"request-flaws.json", mustJSON(map[string]any{"flaws": item.RequestFlaws()}) + "\n"},
 		)
 	}
-	if isFork {
-		files = append(files,
-			stagedFile{TargetFile, fork.Checkout + "\n"},
-			stagedFile{PatchRefFile, fork.Ref + "\n"},
-		)
-	} else {
-		// The lane is reused: an earlier fork-series item's target and patch ref would
-		// otherwise send this ordinary item's checks into that fork checkout and its
-		// landing onto that patch branch.
-		for _, name := range []string{TargetFile, PatchRefFile} {
-			path := filepath.Join(laneDir, name)
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return Externalf("clearing %s: %v", path, err)
-			}
+	for _, name := range []string{TargetFile, PatchRefFile} {
+		path := filepath.Join(laneDir, name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return Externalf("clearing %s: %v", path, err)
 		}
 	}
 	if !spec.Continue && !isNodeCheckout && !spec.Isolated {
 		if err := trunkgreen.Reset(laneDir); err != nil {
 			return Externalf("resetting %s: %v", trunkgreen.FileName, err)
 		}
-		if stagedUnprovedBase && !isFork && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && itemBaseSHA != "" {
+		if stagedUnprovedBase && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && itemBaseSHA != "" {
 			if err := trunkgreen.MarkStagedUnproved(laneDir, itemBaseSHA); err != nil {
 				return Externalf("marking unproved base on %s: %v", spec.LaneID, err)
 			}
@@ -1333,48 +1276,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 // on.
 func (s *LaneStager) readItem(ctx context.Context, itemID string) (stagedItem, error) {
 	return readStagedItem(ctx, s.Store, s.Root, itemID)
-}
-
-// ensureForkCheckout makes sure a fork-series item's checkout is there. A checkout the
-// writer already materialized is left alone; one that is missing is materialized from the
-// shared cache by the same driver a person uses, with PI_FORKS_ROOT naming this repository
-// so a linked-worktree copy of the driver cannot put a second .forks inside the lane.
-// Materializing is not the stage's design of the checkout: it is the driver's, and a
-// refusal here names the command to run when the driver is not available.
-func (s *LaneStager) ensureForkCheckout(ctx context.Context, spec StageSpec, fork ForkTarget) error {
-	if info, err := os.Stat(fork.Checkout); err == nil && info.IsDir() {
-		return nil
-	}
-	driver := filepath.Join(s.Root, "bin", "pi-forks")
-	if info, err := os.Stat(driver); err != nil || info.IsDir() {
-		return Externalf("the fork checkout %s is not there and %s is not a driver this repository has: run `bin/pi-forks setup --lane %s --fork %s` before staging this item",
-			fork.Checkout, driver, spec.LaneID, fork.Fork)
-	}
-	materialize := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, driver, args...)
-		cmd.Dir = s.Root
-		cmd.Env = append(os.Environ(), "PI_FORKS_ROOT="+s.Root)
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			return Externalf("materializing the fork checkout %s: %v: %s %s",
-				fork.Checkout, err, strings.TrimSpace(stderr.String()), strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	if _, err := os.Stat(filepath.Join(s.Root, ".forks", fork.Fork)); os.IsNotExist(err) {
-		if err := materialize("setup", "--fork", fork.Fork); err != nil {
-			return err
-		}
-	}
-	if err := materialize("setup", "--lane", spec.LaneID, "--fork", fork.Fork); err != nil {
-		return err
-	}
-	if info, err := os.Stat(fork.Checkout); err != nil || !info.IsDir() {
-		return Externalf("the fork driver answered success but %s is not a directory: a lane staged there cannot run", fork.Checkout)
-	}
-	return nil
 }
 
 // ensureWorktree makes the lane's worktree the run is confined to, from the base sha.
@@ -2057,10 +1958,6 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		settled = "This is a trunk fixer the loop filed for a red check: its criterion is the whole brief. A `trunk` obstacle is not open to it, since repairing the trunk is its work. " + GeneratedRepairRule + "\n\n" + trunkRepairBriefRule
 	} else if (spec.TrunkRepair || recorded.TrunkRepair) && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil {
 		settled = trunkRepairBriefRule
-	}
-	if isForkRebaseItem(recorded.ItemID) && spec.Conflict == nil {
-		task = "Carry out the current fork rebase request's criterion. The lane's delivery target says which piece to perform; this request has no document block."
-		settled = "The gate observed upstream drift. Keep the two delivery pieces separate when a fork piece is required. An unresolved conflict that needs a product decision is an `owner` obstacle."
 	}
 	if IsDefectItem(recorded.ItemID) && spec.Conflict == nil {
 		settled = "This is a tooling-defect item the loop filed for a tool another item's worker could not use: its criterion, with the evidence it quotes, is the whole brief. " + GeneratedRepairRule

@@ -154,8 +154,8 @@ func TestUnitScopeWithinAndScopeForLane(t *testing.T) {
 		t.Fatal("expected cleaned traversal outside outer dir to fail ScopeWithin")
 	}
 
-	got := ScopeForLane([]string{".forks/lanes/lane-1/pi-subagents/src/", "tools/tillr-drain/"}, "lane-6")
-	want := []string{".forks/lanes/lane-6/pi-subagents/src/", "tools/tillr-drain/"}
+	got := ScopeForLane([]string{"tools/tillr-drain/", "docs/"}, "lane-6")
+	want := []string{"tools/tillr-drain/", "docs/"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ScopeForLane got %v want %v", got, want)
 	}

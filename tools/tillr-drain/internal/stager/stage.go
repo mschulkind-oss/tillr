@@ -15,7 +15,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
@@ -143,10 +142,6 @@ func TillrModule(p string) (string, bool) {
 	}
 	return module, true
 }
-
-// ForkTarget is a checkout selected by the recorded delivery decision and the
-// patch ref the lander publishes.
-type ForkTarget = remotesync.ForkTarget
 
 // OutOfFence is the fixed half of the brief's fence section: the state outside the fence
 // that is never a run's to touch, whatever command it chose. It is stated in paths because a

@@ -91,18 +91,12 @@ func InheritWorkflowScope(w *Workflow, scope WorkflowScope) error {
 // WorkflowCheckPathPrefix is a symbolic path prefix used only in file-check expansion, never at runtime.
 const WorkflowCheckPathPrefix = "__tillr_check_argument__/"
 
-// ScopeForLane uses the same lane remapping as the item's staged fork fence.
-func ScopeForLane(paths []string, lane string) []string {
+// ScopeForLane returns a copy of paths for lane-scoped workflow validation.
+func ScopeForLane(paths []string, _ string) []string {
 	if paths == nil {
 		return nil
 	}
-	result := append([]string(nil), paths...)
-	for i, p := range result {
-		if _, name, suffix, ok := item.ForkCheckoutPath(p); ok {
-			result[i] = ".forks/lanes/" + lane + "/" + name + suffix
-		}
-	}
-	return result
+	return append([]string(nil), paths...)
 }
 
 // WorkflowPiece is a single piece element in a "pieces" workflow argument.

@@ -2454,11 +2454,6 @@ func (l *Loop) prepareContinuedLane(ctx context.Context, decision Decision, item
 			"commit or remove the files, or reset the lane deliberately",
 			"lane %s holds uncommitted work (%s)", decision.LaneID, first)
 	}
-	if target != l.lanePath(decision.LaneID) {
-		stager := &LaneStager{Root: l.cfg.Root, Store: l.cfg.Store, LaneRoot: l.cfg.LaneRoot, Now: l.cfg.Now}
-		err := stager.restageForkAtKeptHead(ctx, StageSpec{LaneID: decision.LaneID, ItemID: itemID, KeptHeadSHA: expectedHead}, ForkTarget{Checkout: target, Ref: l.lanePatchRef(decision.LaneID)})
-		return err == nil, err
-	}
 	contained, err := containsCommit(ctx, l.cfg.Root, head, expectedHead)
 	if err != nil {
 		return false, err
@@ -2548,9 +2543,7 @@ func isPerItemStageFailure(spec StageSpec, err error) bool {
 	if err == nil || store.IsBusy(err) || isStageTimeout(err) {
 		return false
 	}
-	var forkErr *forkCheckoutUnretainedError
-	var forkRefusal *forkCheckoutRefusalError
-	if errors.As(err, &forkErr) || errors.As(err, &forkRefusal) || errors.Is(err, syscall.ENAMETOOLONG) {
+	if errors.Is(err, syscall.ENAMETOOLONG) {
 		return true
 	}
 	msg := err.Error()
@@ -3028,18 +3021,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						}
 						spec.Continue = false
 					} else {
-						var rebase string
-						if forkTarget != "" {
-							var err error
-							rebase, err = l.forkRebaseDir(ctx, forkTarget)
-							if err != nil {
-								if holdErr := failStage("inspect fork rebase", err); holdErr != nil {
-									return nil, holdErr
-								}
-								continue
-							}
-						}
-						if previous != "" && restartWriter(decision) && rebase == "" {
+						if previous != "" && restartWriter(decision) {
 							itemBase, scopeBase, err := l.committedRestartBases(ctx, decision.LaneID, nodeBase)
 							if err != nil {
 								if holdErr := failStage("inspect restart lane", err); holdErr != nil {
@@ -3067,26 +3049,17 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						if resumeCommitted {
 							resetTo = "HEAD"
 						}
-						if forkTarget != "" {
-							if err := l.resetForkWork(ctx, forkTarget, previous, resetTo); err != nil {
-								if holdErr := failStage("reset workflow fork", err); holdErr != nil {
-									return nil, holdErr
-								}
-								continue
+						if _, err := l.git(ctx, target, "reset", "--hard", resetTo); err != nil {
+							if holdErr := failStage("reset workflow lane", err); holdErr != nil {
+								return nil, holdErr
 							}
-						} else {
-							if _, err := l.git(ctx, target, "reset", "--hard", resetTo); err != nil {
-								if holdErr := failStage("reset workflow lane", err); holdErr != nil {
-									return nil, holdErr
-								}
-								continue
+							continue
+						}
+						if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
+							if holdErr := failStage("clean workflow lane", err); holdErr != nil {
+								return nil, holdErr
 							}
-							if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
-								if holdErr := failStage("clean workflow lane", err); holdErr != nil {
-									return nil, holdErr
-								}
-								continue
-							}
+							continue
 						}
 					}
 				}
@@ -5699,7 +5672,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		if IsTrunkFixer(candidate.ItemID) {
 			outcome, acquitted, err = l.settleFixerPhase2Refusal(ctx, &candidate, &gate, result, fixerPhase1)
 		} else {
-			outcome, acquitted, err = l.settleGateFailure(ctx, &candidate, gate, result)
+			outcome, acquitted, err = l.settleTrunkAlreadyRed(ctx, &candidate, gate, result)
 		}
 		if err != nil {
 			if conflict := asCandidateRebaseConflict(err); conflict != nil {
@@ -5721,7 +5694,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			if !rebasedRepaired {
 				candidate.RefusalDetail = ""
-				candidate.InheritedDrift = nil
 				candidate.ReplayCheckLogs = nil
 				return "", false, errGateRebasedRepaired
 			}
@@ -5736,9 +5708,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			break
 		}
 		if outcome == GateErrored {
-			if err := l.markForkGateUnanswered(candidate); err != nil {
-				return "", false, err
-			}
 			gate.Outcome = GateErrored
 			if err := gate.FinishJudgment(); err != nil {
 				return "", false, err
@@ -6089,12 +6058,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		}
 	}
 	defer finishPreLand()
-	if isForkRebaseItem(candidate.ItemID) {
-		// A newer release must not replace the request between validating this
-		// piece and recording its delivery receipt.
-		l.forkRebaseMu.Lock()
-		defer l.forkRebaseMu.Unlock()
-	}
 	if replay, err := l.recoverRemoteSyncReplay(ctx); err != nil {
 		return "", false, err
 	} else if replay != nil {
@@ -6134,14 +6097,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}
 	if head != candidate.HeadSHA {
 		return "", false, l.candidateFault(ctx, candidate, fmt.Sprintf("lane HEAD %s differs from recorded candidate %s", head, candidate.HeadSHA))
-	}
-	if isForkRebaseItem(candidate.ItemID) {
-		if detail, err := l.checkForkRebasePiece(ctx, candidate); err != nil {
-			return "", false, err
-		} else if detail != "" {
-			candidate.RefusalDetail = detail
-			return "", false, l.refuse(ctx, candidate, result, RefusalDeliveryOrder)
-		}
 	}
 	if candidate.Judge != nil {
 		checked, err := l.checkJudgeForLanding(ctx, candidate)
@@ -6469,7 +6424,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	} else {
 		l.reportf("loop: landed %s (%s)\n", candidate.ItemID, candidate.HeadSHA)
 	}
-	l.reportInheritedDrift(ctx, candidate)
 	if item.IsCommentItem(candidate.ItemID) {
 		if err := l.settleCommentLanding(ctx, candidate, landed.TrunkAfter); err != nil {
 			l.reportf("loop: comment settlement for %s: %v\n", candidate.ItemID, err)
@@ -6655,15 +6609,6 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 		if dirty := strings.TrimSpace(status); dirty != "" {
 			return fmt.Sprintf("%s: the candidate worktree is not clean, so the commit is not the change that was judged: %s",
 				ScopeEscape, strings.Join(strings.Split(dirty, "\n"), "; ")), nil, nil
-		}
-	}
-	if candidate.Worktree != "" && candidate.Worktree == l.laneForkTarget(candidate.LaneID) {
-		rebase, err := l.forkRebaseDir(ctx, candidate.Worktree)
-		if err != nil {
-			return "", nil, err
-		}
-		if rebase != "" {
-			return ScopeEscape + ": the fork checkout is still rebasing, so its detached HEAD is not a finished candidate", nil, nil
 		}
 	}
 	diffBase := candidate.BaseSHA
@@ -6994,9 +6939,6 @@ func (l *Loop) abandonFromBase(ctx context.Context, lane, runID, headSHA, base s
 		if retain {
 			return ""
 		}
-	}
-	if err := l.restoreForkDelivery(ctx, lane, runID); err != nil {
-		return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
 	}
 	if err := l.resetLane(ctx, lane); err != nil {
 		// The reset is not the tick's outcome: the next tick's own stage step resets the

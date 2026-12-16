@@ -30,10 +30,9 @@ type LaneKept struct {
 // The stage-local fence is separate from the whole-item fence. Workflow
 // artifacts and reports already live in immutable run directories, not here.
 type HeldLaneStage struct {
-	SourceLane string          `json:"source_lane"`
-	NodeFence  string          `json:"node_fence"`
-	NodeBase   string          `json:"node_base"`
-	Fork       *HeldForkInputs `json:"fork,omitempty"`
+	SourceLane string `json:"source_lane"`
+	NodeFence  string `json:"node_fence"`
+	NodeBase   string `json:"node_base"`
 }
 
 func init() {

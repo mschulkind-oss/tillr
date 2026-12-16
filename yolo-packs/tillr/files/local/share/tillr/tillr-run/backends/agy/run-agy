@@ -12,8 +12,7 @@
 # whether a writing seat still builds under it, so this adapter does not claim it and
 # README.md says so. The canary of design §1 is what measures it, on an attended run.
 #
-# Two measured traps are handled here rather than left to the operator, both from
-# yolo-packs/matt-agentwork/skills/paired-design/SKILL.md:
+# Two measured traps are handled here rather than left to the operator:
 #
 #   * `YOLO_NO_LAUNCH_FLAGS=1` — in a jail `agy` is a launcher that injects its own
 #     `--model`, and two `--model` flags fail the parse before anything runs, so a model

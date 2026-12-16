@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -10,36 +11,21 @@ import (
 
 // Type aliases to tools/tillr-drain/internal/stager.
 type (
-	pendingLogCopy              = stager.PendingLogCopy
-	forkCheckoutUnretainedError = stager.ForkCheckoutUnretainedError
-	forkCheckoutRefusalError    = stager.ForkCheckoutRefusalError
-	forkObservation             = stager.ForkObservation
-	ForkLeftover                = stager.ForkLeftover
-	heldForkInputs              = stager.HeldForkInputs
-	laneKept                    = stager.LaneKept
-	heldLaneStage               = stager.HeldLaneStage
-	laneCopyCleared             = stager.LaneCopyCleared
-	answeredOwnerQuestion       = stager.AnsweredOwnerQuestion
-	answeredDesignConflict      = stager.AnsweredDesignConflict
-	recordedRetryReason         = stager.RecordedRetryReason
-	ForkTarget                  = stager.ForkTarget
-	ConflictBrief               = stager.ConflictBrief
-	stagedItem                  = stager.StagedItem
-	briefValue                  = stager.BriefValue
-	briefValues                 = stager.BriefValues
+	pendingLogCopy         = stager.PendingLogCopy
+	laneKept               = stager.LaneKept
+	heldLaneStage          = stager.HeldLaneStage
+	laneCopyCleared        = stager.LaneCopyCleared
+	answeredOwnerQuestion  = stager.AnsweredOwnerQuestion
+	answeredDesignConflict = stager.AnsweredDesignConflict
+	recordedRetryReason    = stager.RecordedRetryReason
+	ConflictBrief          = stager.ConflictBrief
+	stagedItem             = stager.StagedItem
+	briefValue             = stager.BriefValue
+	briefValues            = stager.BriefValues
 )
 
 // Constants re-exported from tools/tillr-drain/internal/stager.
 const (
-	forkCommitsKind             = stager.ForkCommitsKind
-	forkDriftCheck              = stager.ForkDriftCheck
-	forkRebaseKind              = stager.ForkRebaseKind
-	forkDriftNoticeKind         = stager.ForkDriftNoticeKind
-	forkRebasePrefix            = stager.ForkRebasePrefix
-	forkRebaseCriterion         = stager.ForkRebaseCriterion
-	ForkLeftoverKind            = stager.ForkLeftoverKind
-	maxLeftoverPayloadFiles     = stager.MaxLeftoverPayloadFiles
-	heldForkRefFormat           = stager.HeldForkRefFormat
 	candidateLaneKind           = stager.CandidateLaneKind
 	candidateReleaseStartedKind = stager.CandidateReleaseStartedKind
 	candidateAssignedKind       = stager.CandidateAssignedKind
@@ -73,7 +59,6 @@ const (
 
 // Variables re-exported from tools/tillr-drain/internal/stager.
 var (
-	forkCommitPattern        = stager.ForkCommitPattern
 	errCandidateLaneReleased = stager.ErrCandidateLaneReleased
 	errTrunkAcquittedHeld    = stager.ErrTrunkAcquittedHeld
 	docsDocumentPattern      = stager.DocsDocumentPattern
@@ -114,62 +99,6 @@ func writeReplayCheckLog(ctx context.Context, dir string, rev string, checkID st
 
 func filterCheckLogs(logs map[string]string, allowed []string) map[string]string {
 	return stager.FilterCheckLogs(logs, allowed)
-}
-
-func forkCheckoutRefusalf(format string, args ...any) error {
-	return stager.ForkCheckoutRefusalf(format, args...)
-}
-
-func wasDeliveredForkHead(ctx context.Context, git func(context.Context, string, ...string) (string, error), root string, ref string, head string) (bool, error) {
-	return stager.WasDeliveredForkHead(ctx, git, root, ref, head)
-}
-
-func isForkRebaseItem(id string) bool {
-	return stager.IsForkRebaseItem(id)
-}
-
-func readForkConflicts(path string) (observations map[string]stager.ForkObservation, unfinished, unansweredFork bool) {
-	return stager.ReadForkConflicts(path)
-}
-
-func readForkConflictsWith(path string, classify func(checkresult.Observation) checkresult.Result) (observations map[string]stager.ForkObservation, unfinished, unansweredFork bool) {
-	return stager.ReadForkConflictsWith(path, classify)
-}
-
-func replayForkConflict(check string, text string) (stager.ForkObservation, bool) {
-	return stager.ReplayForkConflict(check, text)
-}
-
-func readForkRebaseState(r *store.Reader, o stager.ForkObservation) (open string, last stager.ForkObservation, seenRef string, foundRef bool, err error) {
-	return stager.ReadForkRebaseState(r, o)
-}
-
-func parsePorcelainZ(out string) []string {
-	return stager.ParsePorcelainZ(out)
-}
-
-func formatForkLeftoverHolds(files []string, totalFiles int, unretainedHead string, deliveryTip string) string {
-	return stager.FormatForkLeftoverHolds(files, totalFiles, unretainedHead, deliveryTip)
-}
-
-func forkTargetAtLane(root string, ref string, lane string) (stager.ForkTarget, error) {
-	return stager.ForkTargetAtLane(root, ref, lane)
-}
-
-func checkHeldStagePath(path string) error {
-	return stager.CheckHeldStagePath(path)
-}
-
-func rebaseHeldPath(path string, from string, to string) string {
-	return stager.RebaseHeldPath(path, from, to)
-}
-
-func rebindForkFence(body string, from stager.ForkTarget, to stager.ForkTarget) string {
-	return stager.RebindForkFence(body, from, to)
-}
-
-func forkRefLines(refs string) []string {
-	return stager.ForkRefLines(refs)
 }
 
 func isFiledRequest(r *store.Reader, itemID string) (bool, error) {

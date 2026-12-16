@@ -342,28 +342,6 @@ func TestPlanHoldsWhenNoLaneIsAvailable(t *testing.T) {
 	}
 }
 
-// Two items classified to deliver one fork's patch branch cannot run at once,
-// even with disjoint fences. The recorded delivery names the branch they share.
-func TestPlanHoldsASecondItemDeliveringTheSameFork(t *testing.T) {
-	t.Parallel()
-	storePath := fixture(t, itemRecord("item_041", "in-queue"), itemRecord("item_042", "in-queue"))
-	recordForkDelivery(t, storePath, "item_041", "item_042")
-	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1", "lane-2"}, 2, policy(t, "/bin/true"))
-
-	records := plan(t, storePath, tickPath)
-	if got := decisionFor(t, records, "item_041"); got.Action != drain.ActionDispatch {
-		t.Fatalf("item_041 is %q / %q, want dispatch", got.Action, got.Reason)
-	}
-	got := decisionFor(t, records, "item_042")
-	if got.Action != drain.ActionHold || got.Reason != drain.ReasonForkHeld || got.DeferredBy != "item_041" {
-		t.Fatalf("item_042 is %q / %q behind %q, want hold / %s behind item_041",
-			got.Action, got.Reason, got.DeferredBy, drain.ReasonForkHeld)
-	}
-	if got.RunRequest != nil {
-		t.Fatalf("a fork-held item carries a run_request")
-	}
-}
-
 // Two ordinary items with disjoint fences run together, because each has its own worktree and
 // its own land lock. A tick that serialized them would be the batch barrier back as a plan.
 func TestPlanDispatchesTwoItemsWithDisjointFences(t *testing.T) {

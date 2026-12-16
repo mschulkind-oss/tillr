@@ -288,7 +288,6 @@ func (l *Loop) handleStaleBaseGate(ctx context.Context, candidate *Candidate, st
 	}
 	if !rebasedRepaired {
 		candidate.RefusalDetail = ""
-		candidate.InheritedDrift = nil
 		candidate.ReplayCheckLogs = nil
 		return "", false, errGateRebasedRepaired
 	}

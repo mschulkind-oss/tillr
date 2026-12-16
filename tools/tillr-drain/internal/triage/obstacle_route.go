@@ -43,7 +43,6 @@ type RouteOutcome struct {
 
 // RouteDeps provides the loop-coupled callbacks required by RouteObstacle.
 type RouteDeps struct {
-	SettleDelivery            func(ctx context.Context) (string, bool, error)
 	HasRequestWords           func(ctx context.Context, itemID string) bool
 	ResolveKeptFixer          func(ctx context.Context, itemID string) (bool, error)
 	ForgetSegment             func(runID string)
@@ -66,19 +65,12 @@ type RouteDeps struct {
 	Reportf                   func(format string, args ...any)
 }
 
-// RouteObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, and tooling.
+// RouteObstacle takes a complete obstacle the loop acts on itself: trunk and tooling.
 // It answers Handled=false for a kind the blocked route takes (reportedBlock): access holds directly for
 // the owner with no design run, and definition, owner, and tested seat obstacles go to the design seat,
 // or to the owner for a generated repair item, and so does a generated item's tooling obstacle.
 func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutcome {
 	o := in.Obstacle
-	if o.Kind == ObstacleDelivery && o.Problem == "" {
-		retained, refused, err := deps.SettleDelivery(ctx)
-		if err != nil {
-			return RouteOutcome{Err: err, Handled: true}
-		}
-		return RouteOutcome{Stop: retained, Handled: true, Refused: refused}
-	}
 	head := in.HeadSHA
 	returnToWorker := func(detail, key string) RouteOutcome {
 		if err := deps.RefuseNoOp(ctx, head, detail, key); err != nil {

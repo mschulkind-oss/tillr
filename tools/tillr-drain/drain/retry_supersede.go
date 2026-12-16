@@ -204,24 +204,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 	itemID := s.work.Decision.ItemID
 	record := candidateSuperseded{Candidate: c, RetryID: s.retry.RetryID, Fault: s.fault, PinRef: pinRef(runID)}
 	repo := l.cfg.Root
-	if c.BaseRef != "" {
-		repo = c.Worktree
-		if s.work.LaneReleased {
-			// A released held fork may no longer have its original checkout.
-			// The separate held-candidate pin is portable across lanes.
-			if err := l.pinnedCandidate(ctx, c); err == nil {
-				repo, record.PinRef = l.cfg.Root, candidatePinRef(c)
-			}
-		}
-	}
 	pinned, err := l.git(ctx, repo, "for-each-ref", "--format=%(objectname)", record.PinRef)
-	if repo != l.cfg.Root && (err != nil || strings.TrimSpace(pinned) == "") {
-		// Older runs imported their fork pin into root. Read that pin if it
-		// still exists (even if the original checkout is gone), never write it.
-		if legacy, lookupErr := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", record.PinRef); lookupErr == nil && strings.TrimSpace(legacy) != "" {
-			pinned, err = legacy, nil
-		}
-	}
 	if err != nil {
 		return err
 	}
