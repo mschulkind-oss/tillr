@@ -60,6 +60,18 @@ func isTerminalOrphanMachineState(state string) bool {
 	return slices.Contains(run.DeclaredRunMachine().Terminal, state)
 }
 
+// settledRunStateForMachine is the runs.state a row whose machine_state is already
+// terminal is settled to. The machine state is not transitioned, because the run
+// machine has no edge out of "succeeded" or "failed".
+func settledRunStateForMachine(machineState string) string {
+	switch machineState {
+	case run.RunMachineInterrupted, run.RunMachineCancelled:
+		return run.StateInterrupted
+	default:
+		return run.StateExited
+	}
+}
+
 // GatherDeadOrphanedRuns scans runs still marked state='running' outside any write
 // transaction and returns those whose worker PID/session is dead and that have no
 // live OS process or in-memory loop worker.
@@ -105,7 +117,7 @@ func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, at time.
 				qRows.Close()
 				return err
 			}
-			if c.runID == "" || isTerminalOrphanMachineState(c.machineState) {
+			if c.runID == "" {
 				continue
 			}
 			if pid.Valid && pid.Int64 > 0 && start.Valid && start.String != "" {
@@ -310,7 +322,7 @@ func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, can
 			   FROM runs WHERE run_id = ?`,
 			cand.RunID,
 		).Scan(&runState, &machineState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && (runState != run.StateRunning || isTerminalOrphanMachineState(machineState))) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
 			continue
 		}
 		if err != nil {
@@ -322,7 +334,14 @@ func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, can
 		if backend == "" {
 			backend = cand.Backend
 		}
-		if laneID != "" && backend != "" {
+		terminalMachine := isTerminalOrphanMachineState(machineState)
+		if terminalMachine {
+			// The run already finished (for example a judge node that wrote its verdict),
+			// so only its stale state='running' is settled; its machine state stays.
+			if _, err := tx.Exec(`UPDATE runs SET state = ? WHERE run_id = ? AND state = ?`, settledRunStateForMachine(machineState), cand.RunID, run.StateRunning); err != nil {
+				return reaped, err
+			}
+		} else if laneID != "" && backend != "" {
 			startedAt := at.UTC()
 			if startedAtMS > 0 {
 				startedAt = time.UnixMilli(startedAtMS).UTC()
@@ -361,12 +380,12 @@ func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, can
 				return reaped, err
 			}
 		}
-		if hasNodeRuns {
+		if !terminalMachine && hasNodeRuns {
 			if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID); err != nil {
 				return reaped, err
 			}
 		}
-		if hasReadOnly {
+		if !terminalMachine && hasReadOnly {
 			if err := run.SettleReadOnlyRun(tx, cand.RunID); err != nil {
 				return reaped, err
 			}
@@ -403,7 +422,7 @@ func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, can
 				}
 			}
 		}
-		if !cand.AlreadyOrph {
+		if !terminalMachine && !cand.AlreadyOrph {
 			if err := runhistory.AppendEffect(tx, runhistory.LoopOrphanedKind, cand.RunID, struct{}{}, at); err != nil {
 				return reaped, err
 			}

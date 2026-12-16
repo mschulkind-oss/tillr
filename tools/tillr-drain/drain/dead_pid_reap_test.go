@@ -417,3 +417,101 @@ func TestStartupDeadRunReapSkipsTerminalSucceededRunWithActiveResumeAndDeadOwner
 		t.Fatalf("runs.machine_state = %q, want %q", machineState, run.RunMachineSucceeded)
 	}
 }
+
+// Regression test for TILLR-193: a judge node whose worker PID is dead, whose
+// runs row reached machine_state "succeeded" (artifacts/verdict=pass written before
+// the owning loop exited), and which still holds a lane lease must be settled by
+// startup reap. It must leave runs.state out of "running" and free the lane, and
+// must not stay in run-live across restarts.
+func TestStartupDeadRunReapSettlesFinishedJudgeRunWithDeadPIDAndStaleLease(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
+
+	plans := mustPlan(t, l)
+	if len(plans) == 0 || plans[0].decision.Action != ActionDispatch {
+		t.Fatalf("initial plan = %+v, want dispatch for item-a", plans)
+	}
+	p := plans[0]
+	runID := p.decision.RunRequest.RunID
+	laneID := p.decision.LaneID
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	runStreams(t, f, runID)
+
+	exitZero := 0
+	rec := run.Record{
+		RunID:        runID,
+		ItemID:       p.decision.ItemID,
+		LaneID:       laneID,
+		Backend:      "codex",
+		Workflow:     "work-then-judge@v1",
+		Node:         "judge",
+		State:        run.StateExited,
+		ExitCode:     &exitZero,
+		EndCause:     run.EndNormalExit,
+		StartedAt:    l.cfg.Now().UTC().Format(time.RFC3339),
+		FinishedAt:   l.cfg.Now().UTC().Format(time.RFC3339),
+		ArtifactRefs: []run.ArtifactRef{},
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal run.Record: %v", err)
+	}
+	selfPID := os.Getpid()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.Apply(ctx, tx, record.Envelope{
+			RecordVersion: record.SupportedVersion,
+			Kind:          run.RecordKind,
+			ID:            "run-record-" + runID,
+			Producer:      record.Producer{System: record.System, Utility: "test", Version: "1"},
+			CreatedAt:     l.cfg.Now().UTC(),
+			Subject:       &record.Subject{Kind: "run", ID: runID},
+			Payload:       body,
+		}); err != nil {
+			return err
+		}
+		// The judge run finished with machine_state succeeded, but its row still reads
+		// running with a dead worker PID and the lane is still leased to it.
+		if _, err := tx.Exec(
+			`UPDATE lanes SET state = ?, retention_state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`,
+			run.LaneStateLeased, run.LaneRetentionLeased, runID, laneID,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`UPDATE runs SET state = ?, runner_pid = ?, runner_start = ? WHERE run_id = ?`,
+			run.StateRunning, selfPID, "999999999-recycled", runID,
+		)
+		return err
+	})
+
+	if _, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); err != nil {
+		t.Fatalf("reapDeadAndExpired failed on finished judge run: %v", err)
+	}
+
+	if holder := laneHolder(t, f, laneID); holder != "" {
+		t.Fatalf("stale lane %s still leased to %q after reap, want free", laneID, holder)
+	}
+	var state, machineState string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT state, machine_state FROM runs WHERE run_id = ?`, runID).Scan(&state, &machineState)
+	})
+	if state == run.StateRunning {
+		t.Fatalf("runs.state = %q after reap with terminal machine_state %q, want settled", state, machineState)
+	}
+	if machineState != run.RunMachineSucceeded {
+		t.Fatalf("runs.machine_state = %q, want %q", machineState, run.RunMachineSucceeded)
+	}
+	if orphanedRuns(t, f)[runID] {
+		t.Fatalf("finished judge run %s must not be marked drain.orphaned", runID)
+	}
+
+	if _, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); err != nil {
+		t.Fatalf("second reapDeadAndExpired failed: %v", err)
+	}
+}
