@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,13 +80,17 @@ func (l *Loop) isTriageRunActive(runID string) bool {
 	return ok
 }
 
-func (l *Loop) allocateTriageSlot() string {
+// allocateTriageSlotAvoiding reserves the first triage lane that is neither
+// held by an in-memory triage run nor in busyStore, the set of triage lanes the
+// store records a running run on. A run that outlives its in-memory slot (for
+// example one left by an earlier loop process) must never share its lane.
+func (l *Loop) allocateTriageSlotAvoiding(busyStore map[string]bool) string {
 	l.triageMu.Lock()
 	defer l.triageMu.Unlock()
 	limit := l.maxConcurrentTriage()
 	for i := 1; i <= limit; i++ {
 		slot := fmt.Sprintf("triage-%d", i)
-		if !l.triageSlots[slot] {
+		if !l.triageSlots[slot] && !busyStore[slot] {
 			l.triageSlots[slot] = true
 			return slot
 		}
@@ -263,6 +268,51 @@ func (l *Loop) recordTriageCooldown(keys []string, at time.Time, cooldown time.D
 			}
 		}
 	}
+}
+
+// readBusyTriageLanes returns the triage-* lane IDs that the store shows as
+// occupied: a live run (staged, running or stopping) on the lane, or a lane
+// row leased to a run. Triage lane allocation must avoid all of them.
+func readBusyTriageLanes(rd *store.Reader) (map[string]bool, error) {
+	busy := map[string]bool{}
+	var hasRuns, hasLanes bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs')`).Scan(&hasRuns); err != nil {
+		return nil, err
+	}
+	if hasRuns {
+		rows, err := rd.Query(`SELECT DISTINCT lane_id FROM runs WHERE state IN ('staged', 'running', 'stopping') AND lane_id LIKE 'triage-%'`)
+		if err != nil {
+			return nil, err
+		}
+		if err := scanTriageLaneIDs(rows, busy); err != nil {
+			return nil, err
+		}
+	}
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='lanes')`).Scan(&hasLanes); err != nil {
+		return nil, err
+	}
+	if hasLanes {
+		rows, err := rd.Query(`SELECT DISTINCT lane_id FROM lanes WHERE state = ? AND lane_id LIKE 'triage-%'`, run.LaneStateLeased)
+		if err != nil {
+			return nil, err
+		}
+		if err := scanTriageLaneIDs(rows, busy); err != nil {
+			return nil, err
+		}
+	}
+	return busy, nil
+}
+
+func scanTriageLaneIDs(rows *sql.Rows, busy map[string]bool) error {
+	defer rows.Close()
+	for rows.Next() {
+		var laneID string
+		if err := rows.Scan(&laneID); err != nil {
+			return err
+		}
+		busy[strings.TrimSpace(laneID)] = true
+	}
+	return rows.Err()
 }
 
 func readActiveRunningLaneItems(rd *store.Reader, now time.Time) (map[string]bool, error) {
@@ -837,6 +887,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	var eligible []watch.EligibleTriageEpisode
 	var recentStoreRows []recentTriagedEpisode
 	var activeLaneItems map[string]bool
+	var runningTriageLanes map[string]bool
 	var knownItems map[string]bool
 	var dispatchSources []string
 	var dispatchRoadmaps []string
@@ -904,6 +955,10 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 					return nil
 				}
 				activeLaneItems, qErr = readActiveRunningLaneItems(rd, now)
+				if qErr != nil {
+					return qErr
+				}
+				runningTriageLanes, qErr = readBusyTriageLanes(rd)
 				if qErr != nil {
 					return qErr
 				}
@@ -1035,7 +1090,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		if avail <= 0 {
 			return
 		}
-		slot := l.allocateTriageSlot()
+		slot := l.allocateTriageSlotAvoiding(runningTriageLanes)
 		if slot == "" {
 			return
 		}
@@ -1550,6 +1605,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		return
 	}
 	var shut map[string]bool
+	var runningTriageLanes map[string]bool
 	rdStore, openErr = store.OpenRead(ctx, l.cfg.Store)
 	if openErr != nil {
 		l.reportf("loop: outside-work triage read failed: %v\n", openErr)
@@ -1574,6 +1630,23 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 	if _, reapErr := l.reapDeadAndExpired(ctx, now, nil); reapErr != nil {
 		l.reportf("loop: outside-work triage pre-dispatch reap failed: %v\n", reapErr)
 	}
+	// Read the triage lanes still running after the reap, so a stale run the reap
+	// just ended frees its lane for reuse.
+	rdStore, openErr = store.OpenRead(ctx, l.cfg.Store)
+	if openErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", openErr)
+		return
+	}
+	readErr = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		runningTriageLanes, err = readBusyTriageLanes(rd)
+		return err
+	})
+	_ = rdStore.Close()
+	if readErr != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", readErr)
+		return
+	}
 	for _, sourceID := range sources {
 		if ctx.Err() != nil {
 			return
@@ -1581,7 +1654,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		if l.maxConcurrentTriage()-l.activeTriageCount() <= 0 {
 			return
 		}
-		slot := l.allocateTriageSlot()
+		slot := l.allocateTriageSlotAvoiding(runningTriageLanes)
 		if slot == "" {
 			return
 		}

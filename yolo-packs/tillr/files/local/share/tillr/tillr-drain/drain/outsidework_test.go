@@ -1521,3 +1521,50 @@ func TestOutsideWorkTriageDispatchHonorsBackendCap(t *testing.T) {
 		t.Fatalf("triage runs after cap released = %d, want 1", len(triageRuns))
 	}
 }
+
+// An outside-work triage dispatch must not reuse triage-1 while a live lease
+// holds it; with a second triage lane free it takes triage-2.
+func TestOutsideWorkTriageSkipsStoreRunningTriageLane(t *testing.T) {
+	ctx := context.Background()
+	var lanes []string
+	steps := &outsideWorkTestSteps{}
+	steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+		lanes = append(lanes, req.LaneID)
+		code := 0
+		return run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat, State: run.StateExited, ExitCode: &code}, nil
+	}
+
+	f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha")
+	pol := *l.currentPolicy()
+	pol.Seats = map[string]string{item.SeatBuild: "fixture", item.SeatTriage: "fixture"}
+	pol.ReadOnlySeats = []string{item.SeatTriage}
+	pol.Escalate = map[string][]string{item.SeatTriage: {}}
+	l.cfg.Policy = &pol
+	l.cfg.MaxConcurrentTriage = 2
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-alpha'`, StateLanded); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES('triage-1', 'leased', 'leased', NULL, 4102444800000)`); err != nil {
+			return err
+		}
+		_, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+			SourceItemID: "item-alpha",
+			SourceRunID:  "run-alpha-1",
+			At:           time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+			Entries:      []item.OutsideWorkEntry{{Title: "Scope defect", Words: "Outside-work defect details."}},
+		})
+		return err
+	})
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceRequest, definition.IntakeSourceAlertTriage}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	l.dispatchOutsideWorkTriage(ctx)
+	l.triageWG.Wait()
+	if len(lanes) != 1 || lanes[0] != "triage-2" {
+		t.Fatalf("outside-work triage lanes = %v, want [triage-2] (triage-1 is leased)", lanes)
+	}
+}

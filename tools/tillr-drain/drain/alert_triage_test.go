@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -1212,6 +1213,121 @@ func TestAlertTriageDebounceCooldownWindow(t *testing.T) {
 		l.triageWG.Wait()
 		if runs.Load() != 2 {
 			t.Fatalf("expected 2 triage runs for distinct rules with non-item subject 'global', got %d", runs.Load())
+		}
+	})
+}
+
+// requireNoLeaseCollision fails when the partition snapshot reports a
+// cross-item lease collision, the fault a second triage run on triage-1 causes.
+func requireNoLeaseCollision(t *testing.T, part statepartition.Partition) {
+	t.Helper()
+	for _, flt := range part.Faults {
+		if flt.Kind == statepartition.FaultCrossItemLeaseCollision {
+			t.Fatalf("%s fault: %+v", statepartition.FaultCrossItemLeaseCollision, flt)
+		}
+	}
+}
+
+// dispatchTriageBesideBusyLane seeds a busy row through busy, dispatches one
+// alert triage with maxTriage lanes, and returns the lanes the triage runs used.
+// Each dispatched run is recorded as running in the store so the partition
+// snapshot sees it, as the real run would be.
+func dispatchTriageBesideBusyLane(t *testing.T, maxTriage int, busy func(*store.Tx) error) []string {
+	t.Helper()
+	rules := triageTestRules()
+	f := newRefusalLoopFixture(t, "item-tri-1")
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "item-tri-1", triageTestBaseNow.Add(time.Second))
+	fixtureWrite(t, f, busy)
+
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+	eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+
+	var lanes []string
+	var mu sync.Mutex
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			mu.Lock()
+			lanes = append(lanes, req.LaneID)
+			mu.Unlock()
+			if err := fixtureWriteError(f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, 'item-tri-1', ?, 'fixture', 'running', ?, 0)`,
+					req.RunID, req.LaneID, triageTestBaseNow.UnixMilli())
+				return err
+			}); err != nil {
+				return run.Record{}, "", err
+			}
+			_ = eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+				RunID:       req.RunID,
+				Outcome:     "linked",
+				OutcomeKind: "fix-fault",
+				ItemID:      "item-tri-1",
+				Finding:     "triaged beside a busy triage lane",
+			})
+			code := 0
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	l.cfg.MaxConcurrentTriage = maxTriage
+	l.dispatchAlertTriage(context.Background())
+	l.triageWG.Wait()
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		part, err := statepartition.PartitionSnapshot(r)
+		if err != nil {
+			return err
+		}
+		requireNoLeaseCollision(t, part)
+		return nil
+	})
+	return lanes
+}
+
+// A triage run still holding triage-1 (recorded in the store, with no in-memory
+// slot, as after a loop restart) must keep a second triage dispatch off
+// triage-1: it takes a free lane, or waits when none is free. A lease row or a
+// staged or stopping run on triage-1 blocks it the same way.
+func TestAlertTriageNeverSharesStoreRunningTriageLane(t *testing.T) {
+	runRow := func(runID, state string) func(*store.Tx) error {
+		return func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, 'item-other', 'triage-1', 'fixture', ?, ?, 0)`,
+				runID, state, triageTestBaseNow.UnixMilli())
+			return err
+		}
+	}
+
+	t.Run("second dispatch takes a free lane", func(t *testing.T) {
+		lanes := dispatchTriageBesideBusyLane(t, 2, runRow("triage-live-prior", "running"))
+		if len(lanes) != 1 || lanes[0] != "triage-2" {
+			t.Fatalf("triage dispatch lanes = %v, want [triage-2] (triage-1 is running in the store)", lanes)
+		}
+	})
+
+	t.Run("no free lane waits", func(t *testing.T) {
+		lanes := dispatchTriageBesideBusyLane(t, 1, runRow("triage-live-only", "running"))
+		if len(lanes) != 0 {
+			t.Fatalf("triage dispatched onto a lane a live triage run holds: %v", lanes)
+		}
+	})
+
+	for _, state := range []string{"staged", "stopping"} {
+		t.Run("live "+state+" run takes the lane", func(t *testing.T) {
+			lanes := dispatchTriageBesideBusyLane(t, 2, runRow("triage-live-"+state, state))
+			if len(lanes) != 1 || lanes[0] != "triage-2" {
+				t.Fatalf("triage dispatch lanes = %v, want [triage-2] (triage-1 has a %s run)", lanes, state)
+			}
+		})
+	}
+
+	t.Run("leased triage lane is taken", func(t *testing.T) {
+		lanes := dispatchTriageBesideBusyLane(t, 2, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES('triage-1', 'leased', 'leased', NULL, NULL)`)
+			return err
+		})
+		if len(lanes) != 1 || lanes[0] != "triage-2" {
+			t.Fatalf("triage dispatch lanes = %v, want [triage-2] (triage-1 is leased)", lanes)
 		}
 	})
 }
