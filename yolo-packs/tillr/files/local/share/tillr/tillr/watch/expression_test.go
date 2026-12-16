@@ -174,3 +174,66 @@ func TestWatchExpressionSyntax(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchExpressionAllMatch(t *testing.T) {
+	values := map[string]any{
+		"one":     []any{"intake-source-paused: sync-plan"},
+		"two":     []any{"intake-source-paused: sync-design", "intake-source-paused: sync-plan"},
+		"mixed":   []any{"backend-window", "intake-source-paused: sync-plan"},
+		"reverse": []any{"intake-source-paused", "backend-window"},
+		"genuine": []any{"backend-window", "worktree-bound"},
+		"bare":    []any{"intake-source-paused:"},
+		"number":  []any{"backend-window", json.Number("3")},
+		"empty":   []any{},
+		"text":    "backend-window",
+		"null":    nil,
+	}
+	const pattern = `"^(backend-window|intake-source-paused(: .+)?)$"`
+	for _, tt := range []struct {
+		text string
+		want bool
+	}{
+		{`all_match(event.one, ` + pattern + `)`, true},
+		{`all_match(event.two, ` + pattern + `)`, true},
+		{`all_match(event.mixed, ` + pattern + `)`, true},
+		{`all_match(event.reverse, ` + pattern + `)`, true},
+		{`all_match(event.genuine, ` + pattern + `)`, false},
+		{`all_match(event.bare, ` + pattern + `)`, false},
+		{`all_match(event.number, ` + pattern + `)`, false},
+		{`all_match(event.empty, ` + pattern + `)`, false},
+		{`all_match(event.text, ` + pattern + `)`, false},
+		{`all_match(event.null, ` + pattern + `)`, false},
+		{`all_match(event.absent, ` + pattern + `)`, false},
+		{`not all_match(event.genuine, ` + pattern + `)`, true},
+		{`not all_match(event.one, ` + pattern + `)`, false},
+		{`all_match(["backend-window"], "^backend-window$")`, true},
+	} {
+		t.Run(tt.text, func(t *testing.T) {
+			exp, err := ParseExpression(tt.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !exp.Supported() {
+				t.Fatalf("want supported expression")
+			}
+			if got := exp.Eval(func(name string) any { return values[name] }); got != tt.want {
+				t.Fatalf("Eval = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWatchExpressionAllMatchSyntax(t *testing.T) {
+	for _, text := range []string{
+		`all_match(event.reasons)`,
+		`all_match(event.reasons, event.pattern)`,
+		`all_match(event.reasons, "[")`,
+		`all_match(event.reasons, "a") .x`,
+		`all_match(, "a")`,
+		`all_match(event.reasons, "a",)`,
+	} {
+		if _, err := ParseExpression(text); err == nil {
+			t.Errorf("%s: want syntax error", text)
+		}
+	}
+}

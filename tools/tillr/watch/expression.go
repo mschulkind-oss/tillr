@@ -388,6 +388,9 @@ func (p *parser) value() (operand, termMeta) {
 		}
 		name := t.text + p.dotted()
 		if p.take("(") {
+			if name == "all_match" {
+				return p.allMatch()
+			}
 			first := p.tok
 			args := p.values(")")
 			suffix := p.dotted()
@@ -475,6 +478,45 @@ func (p *parser) value() (operand, termMeta) {
 		p.fail("expected an operand")
 		return nil, termMeta{}
 	}
+}
+
+// allMatch parses all_match(list, "pattern") after its opening parenthesis.
+// The pattern is a quoted RE2 expression, checked here like matches.
+func (p *parser) allMatch() (operand, termMeta) {
+	list, _ := p.value()
+	p.expect(",")
+	if p.err == nil && p.tok.kind != "string" {
+		p.fail("all_match requires a quoted regular expression")
+	}
+	if p.err != nil {
+		return nil, termMeta{}
+	}
+	pattern := p.stringValue()
+	p.expect(")")
+	if p.dotted() != "" {
+		p.fail("all_match takes no suffix")
+	}
+	if p.err != nil {
+		return nil, termMeta{}
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		p.fail("invalid RE2 regular expression: %v", err)
+		return nil, termMeta{}
+	}
+	return func(v expressionValues) any {
+		items, ok := list(v).([]any)
+		if !ok || len(items) == 0 {
+			return false
+		}
+		for _, item := range items {
+			s, ok := item.(string)
+			if !ok || !re.MatchString(s) {
+				return false
+			}
+		}
+		return true
+	}, termMeta{kind: "call"}
 }
 
 func (p *parser) project(ref projectionOperand) operand {

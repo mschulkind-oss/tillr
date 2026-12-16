@@ -1,5 +1,13 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a worker slot
 # stays free while a ready item waits for 2 minutes.
+#
+# A slot idle only because the drain is intentionally waiting does not alarm: a
+# dispatch-scope pause (intake-source-paused, optionally naming its source) or a
+# backend quota window (backend-window), in any order and combination, is the
+# whole reason set. Any other reason
+# in the transition, or no reason at all, still starts the timer. The drain emits
+# slot-idle once per idle transition, so a reason change while already idle is
+# not seen here.
 [[rule]]
 id = "drain-slot-idle"
 scope = "core"
@@ -11,7 +19,7 @@ events = ["drain.slot-idle", "drain.slot-idle-cleared"]
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.slot-idle"'
+after = 'event.kind == "drain.slot-idle" and not all_match(event.reasons, "^(backend-window|intake-source-paused(: .+)?)$")'
 match = 'event.kind == "drain.slot-idle-cleared"'
 threshold_duration = "2m"
 window = "24h"
