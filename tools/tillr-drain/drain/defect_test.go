@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -214,4 +216,72 @@ func TestToolingDefectConsumerRepoNeverFilesTillrLandGateDefect(t *testing.T) {
 			t.Fatalf("unrelated defect items = %d, want 0 in consumer repo for land failure", n)
 		}
 	})
+}
+
+func TestToolingDefectHoldReleasesOnlyWhenDefectCloses(t *testing.T) {
+	ctx := context.Background()
+	closers := map[string]func(*store.Tx, string) error{
+		"closed": func(tx *store.Tx, defect string) error {
+			_, err := item.Close(ctx, tx, defect, "cleared manually", "operator", time.Now())
+			return err
+		},
+		StateResolvedElsewhere: func(tx *store.Tx, defect string) error {
+			_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateResolvedElsewhere, defect)
+			return err
+		},
+	}
+	for name, closeDefect := range closers {
+		t.Run(name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixture(t, "")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state='closed'`)
+				return err
+			})
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "update-ref", GreenRef, base)
+			l.cfg.Steps = &obstacleRequestSteps{t: t, f: f}
+
+			waiting := fileFixtureRequestWith(t, f, "Item held behind tooling defect\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+			defect, err := l.fileDefectItem(ctx, waiting, Obstacle{
+				Kind: ObstacleTooling,
+				Fields: map[string]string{
+					"COMMAND":  "just check-ci",
+					"EVIDENCE": "recipe failed",
+					"PATHS":    "tools/tillr-drain/drain/defect.go",
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.holdBehindDefect(ctx, Candidate{ItemID: waiting, LaneID: "lane-1", RunID: "run-1"}, defect, "just check-ci"); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertHeld := func(want bool) {
+				t.Helper()
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var state string
+					if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, waiting).Scan(&state); err != nil {
+						return err
+					}
+					w, _, err := item.ReadWaitingOn(r, waiting)
+					if err != nil {
+						return err
+					}
+					if held := w != nil; held != want || (want && state != StateBlocked) {
+						t.Fatalf("held=%t state=%s waiting=%+v, want held=%t", held, state, w, want)
+					}
+					return nil
+				})
+			}
+			assertHeld(true)
+			fixtureWrite(t, f, func(tx *store.Tx) error { return closeDefect(tx, defect) })
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertHeld(false)
+		})
+	}
 }

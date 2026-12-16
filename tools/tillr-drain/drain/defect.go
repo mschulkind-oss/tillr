@@ -39,6 +39,13 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 			o = l.augmentObstacleForFailedMethod(o, wmRes.FailureMethodKey, wmRes.ContestedTracked)
 		}
 	}
+	if triage.IsEphemeralToolingCommand(o.Field("COMMAND")) {
+		if err := l.recordObstacleHold(ctx, d, o); err != nil {
+			return err
+		}
+		l.reportf("loop: %s named a tooling obstacle on shell or git plumbing: no defect item filed, held for operator\n", d.ItemID)
+		return nil
+	}
 	if !l.toolingPathsExistInRepo(o, d.LaneID) {
 		if err := l.recordObstacleHold(ctx, d, o); err != nil {
 			return err

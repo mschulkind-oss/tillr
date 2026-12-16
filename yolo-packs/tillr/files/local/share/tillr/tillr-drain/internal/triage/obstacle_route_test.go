@@ -154,3 +154,73 @@ func TestRouteObstacleToolingMissingPathsHoldsForOperator(t *testing.T) {
 		t.Fatalf("filed=%v heldBehind=%v, want both false", filed, heldBehind)
 	}
 }
+
+func TestRouteObstacleToolingOnPlumbingHoldsWithoutDefect(t *testing.T) {
+	t.Parallel()
+	var held, filed bool
+	out := RouteObstacle(context.Background(), RouteInput{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    "run-1",
+		Seat:     "build",
+		Backend:  "pi-build",
+		BaseSHA:  "base",
+		HeadSHA:  "base",
+		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "git rev-parse --verify HEAD", "EVIDENCE": "fatal: Needed a single revision", "PATHS": "tools/tillr-drain"}},
+	}, RouteDeps{
+		HasRequestWords:   func(context.Context, string) bool { return false },
+		ToolingPathsExist: func(context.Context, Obstacle) bool { return true },
+		RecordObstacleHold: func(context.Context, Obstacle) error {
+			held = true
+			return nil
+		},
+		AbandonFromBase: func(context.Context, string, string, string, string, string) string { return "" },
+		FileDefectItem: func(context.Context, string, Obstacle) (string, error) {
+			filed = true
+			return "defect-should-not-file", nil
+		},
+		HoldBehindDefect: func(context.Context, string, string) error { return nil },
+		Reportf:          func(string, ...any) {},
+	})
+	if !out.Handled || out.Err != nil {
+		t.Fatalf("RouteObstacle(tooling on plumbing) = %+v, want Handled=true, Err=nil", out)
+	}
+	if filed {
+		t.Fatal("tooling obstacle on git plumbing filed a defect item")
+	}
+	if !held {
+		t.Fatal("tooling obstacle on git plumbing was not held for operator")
+	}
+}
+
+func TestRouteObstacleToolingOnRepoToolFilesDefect(t *testing.T) {
+	t.Parallel()
+	var filed bool
+	RouteObstacle(context.Background(), RouteInput{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    "run-1",
+		Seat:     "build",
+		Backend:  "pi-build",
+		BaseSHA:  "base",
+		HeadSHA:  "base",
+		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "just check-ci", "EVIDENCE": "recipe failed", "PATHS": "tools/gate"}},
+	}, RouteDeps{
+		HasRequestWords:   func(context.Context, string) bool { return false },
+		ToolingPathsExist: func(context.Context, Obstacle) bool { return true },
+		RecordObstacleHold: func(context.Context, Obstacle) error {
+			t.Fatal("repo tool obstacle held for operator instead of filing a defect")
+			return nil
+		},
+		AbandonFromBase: func(context.Context, string, string, string, string, string) string { return "" },
+		FileDefectItem: func(context.Context, string, Obstacle) (string, error) {
+			filed = true
+			return "defect-check-ci", nil
+		},
+		HoldBehindDefect: func(context.Context, string, string) error { return nil },
+		Reportf:          func(string, ...any) {},
+	})
+	if !filed {
+		t.Fatal("repo tool obstacle did not file a defect item")
+	}
+}

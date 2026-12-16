@@ -103,6 +103,20 @@ func ToolingCommandName(command string) string {
 	return ""
 }
 
+// ephemeralToolingCommands names shell and git plumbing. A tooling obstacle whose command
+// is one of these failed in a lane's scratch shell, not in a repository tool, so it files no
+// defect item: the defect would be junk, and holding the item behind it waits on nothing.
+var ephemeralToolingCommands = map[string]bool{
+	"sh": true, "bash": true, "git": true, "env": true, "awk": true, "sed": true, "rg": true, "fd": true,
+	"xargs": true, "cat": true, "echo": true, "true": true, "false": true, "test": true, "[": true,
+}
+
+// IsEphemeralToolingCommand reports whether a tooling obstacle's COMMAND runs shell or git
+// plumbing rather than a repository tool, so the loop files no defect item for it.
+func IsEphemeralToolingCommand(command string) bool {
+	return ephemeralToolingCommands[ToolingCommandName(command)]
+}
+
 // NormalizeToolingError normalizes a tooling obstacle's error text for deduplication:
 // lane-specific scratch/worktree paths and transient per-process temp paths/PIDs are
 // canonicalized and whitespace runs collapsed.

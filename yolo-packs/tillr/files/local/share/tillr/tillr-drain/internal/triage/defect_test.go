@@ -93,3 +93,35 @@ func TestSameToolingDefectDeduplicatesByNormalizedCommandAndError(t *testing.T) 
 		t.Fatal("expected empty command and empty error not to match")
 	}
 }
+
+func TestIsEphemeralToolingCommandSkipsShellAndGitPlumbing(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"git rev-parse --verify HEAD",
+		"git merge-base main HEAD",
+		"/usr/bin/awk -F: '{print $1}' file",
+		"FOO=1 sed -i s/a/b/ file",
+		"sh -c 'echo hi'",
+		"[ -f go.mod ]",
+		"rg needle",
+	} {
+		if !IsEphemeralToolingCommand(command) {
+			t.Fatalf("IsEphemeralToolingCommand(%q) = false, want true", command)
+		}
+	}
+}
+
+func TestIsEphemeralToolingCommandKeepsRepoToolDefects(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"just check-ci",
+		"tillr-gate check",
+		"go test ./internal/triage",
+		"tools/tillr-drain/bin/tillr-drain loop",
+		"",
+	} {
+		if IsEphemeralToolingCommand(command) {
+			t.Fatalf("IsEphemeralToolingCommand(%q) = true, want false", command)
+		}
+	}
+}

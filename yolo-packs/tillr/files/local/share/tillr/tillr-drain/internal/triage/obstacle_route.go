@@ -233,6 +233,13 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 		if IsGeneratedRepair(in.ItemID) {
 			return RouteOutcome{}
 		}
+		if deps.RecordObstacleHold != nil && IsEphemeralToolingCommand(o.Field("COMMAND")) {
+			if err := deps.RecordObstacleHold(ctx, o); err != nil {
+				return RouteOutcome{Err: err, Handled: true}
+			}
+			deps.Reportf("loop: %s named a tooling obstacle on shell or git plumbing: no defect item filed, held for operator\n", in.ItemID)
+			return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "tooling obstacle on shell or git plumbing: held for operator"), Handled: true}
+		}
 		if deps.RecordObstacleHold != nil && deps.ToolingPathsExist != nil && !deps.ToolingPathsExist(ctx, o) {
 			if err := deps.RecordObstacleHold(ctx, o); err != nil {
 				return RouteOutcome{Err: err, Handled: true}
