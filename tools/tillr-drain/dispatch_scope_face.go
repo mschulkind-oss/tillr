@@ -6,25 +6,32 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 type dispatchScopeOutput struct {
-	Mode        string   `json:"mode"`
-	Sources     []string `json:"sources,omitempty"`
-	Roadmaps    []string `json:"roadmaps,omitempty"`
-	Unpaused    []string `json:"unpaused,omitempty"`
-	Changed     bool     `json:"changed"`
-	LoopPresent bool     `json:"loop_present"`
+	Mode     string   `json:"mode"`
+	Sources  []string `json:"sources,omitempty"`
+	Roadmaps []string `json:"roadmaps,omitempty"`
+	// LinkedRoadmaps are the child roadmaps reached from Roadmaps through synced links.
+	LinkedRoadmaps []string `json:"linked_roadmaps,omitempty"`
+	Unpaused       []string `json:"unpaused,omitempty"`
+	Changed        bool     `json:"changed"`
+	LoopPresent    bool     `json:"loop_present"`
 }
 
 // repeatedFlag collects every occurrence of a repeatable string flag in order.
@@ -44,6 +51,39 @@ func normalizeRoadmapPath(given string) (string, error) {
 		return "", drain.Usagef("dispatch-scope: --roadmap requires a roadmap path")
 	}
 	return filepath.ToSlash(filepath.Clean(trimmed)), nil
+}
+
+// linkedRoadmapsFor reads the synced roadmap links read-only and returns the roadmaps reached
+// from roots that are not roots themselves, sorted. A missing store reaches nothing.
+func linkedRoadmapsFor(ctx context.Context, storePath string, roots []string) ([]string, error) {
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer s.Close()
+	var links map[string][]string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		links, readErr = item.ReadRoadmapLinks(r)
+		return readErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	var linked []string
+	for roadmap := range planner.ExpandDispatchRoadmapSet(roots, links) {
+		if !slices.Contains(roots, roadmap) {
+			linked = append(linked, roadmap)
+		}
+	}
+	sort.Strings(linked)
+	return linked, nil
 }
 
 func splitCSVTargets(csv string) []string {
@@ -220,14 +260,19 @@ func dispatchScopeFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	linked, err := linkedRoadmapsFor(ctx, *path, roadmaps)
+	if err != nil {
+		return fail(err)
+	}
 	effective := runtimeconfig.EffectiveDispatchIntakeSources(current, roadmaps)
 	out := dispatchScopeOutput{
-		Mode:        "all",
-		Sources:     effective,
-		Roadmaps:    roadmaps,
-		Unpaused:    unpaused,
-		Changed:     changed,
-		LoopPresent: live,
+		Mode:           "all",
+		Sources:        effective,
+		Roadmaps:       roadmaps,
+		LinkedRoadmaps: linked,
+		Unpaused:       unpaused,
+		Changed:        changed,
+		LoopPresent:    live,
 	}
 	if len(effective) > 0 {
 		out.Mode = "scoped"
@@ -249,6 +294,9 @@ func dispatchScopeFace(args []string) int {
 	}
 	if len(out.Roadmaps) > 0 {
 		fmt.Printf("dispatch-scope: roadmap focus: %s (other roadmaps paused)\n", strings.Join(out.Roadmaps, ", "))
+	}
+	if len(out.LinkedRoadmaps) > 0 {
+		fmt.Printf("dispatch-scope: linked child roadmaps: %s\n", strings.Join(out.LinkedRoadmaps, ", "))
 	}
 	if len(out.Unpaused) > 0 {
 		fmt.Printf("dispatch-scope: manually unpaused targets: %s\n", strings.Join(out.Unpaused, ", "))

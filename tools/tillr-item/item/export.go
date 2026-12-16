@@ -74,6 +74,7 @@ type QueueExportPayload struct {
 	CommentIntakeDocuments      []ExportCommentIntakeDocument    `json:"comment_intake_documents"`
 	Followups                   []ExportFollowup                 `json:"item_followups"`
 	DocumentDependencies        []ExportDocumentDependency       `json:"document_dependencies"`
+	RoadmapLinks                []ExportRoadmapLink              `json:"roadmap_links"`
 	DocumentChangeNotices       []ExportDocumentChangeNotice     `json:"document_change_notices"`
 	QuestionWaits               []ExportQuestionWait             `json:"item_question_waits"`
 	QuestionOverrides           []ExportQuestionOverride         `json:"item_question_overrides"`
@@ -361,6 +362,11 @@ type ExportFollowup struct {
 	UpdatedAt      string  `json:"updated_at"`
 }
 
+type ExportRoadmapLink struct {
+	ParentRoadmap string `json:"parent_roadmap"`
+	ChildRoadmap  string `json:"child_roadmap"`
+}
+
 type ExportDocumentDependency struct {
 	DependentDoc  string `json:"dependent_doc"`
 	DependencyDoc string `json:"dependency_doc"`
@@ -493,6 +499,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		CommentIntakeDocuments:      []ExportCommentIntakeDocument{},
 		Followups:                   []ExportFollowup{},
 		DocumentDependencies:        []ExportDocumentDependency{},
+		RoadmapLinks:                []ExportRoadmapLink{},
 		DocumentChangeNotices:       []ExportDocumentChangeNotice{},
 		QuestionWaits:               []ExportQuestionWait{},
 		QuestionOverrides:           []ExportQuestionOverride{},
@@ -985,6 +992,27 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 	}
 	if err := fRows.Err(); err != nil {
 		return record.Envelope{}, Internalf("iterating item_followups: %v", err)
+	}
+
+	// roadmap_links, when the store has the table.
+	if hasRoadmapLinks, err := tableExists(r, "roadmap_links"); err != nil {
+		return record.Envelope{}, err
+	} else if hasRoadmapLinks {
+		rlRows, err := r.Query(`SELECT parent_roadmap, child_roadmap FROM roadmap_links ORDER BY parent_roadmap ASC, child_roadmap ASC`)
+		if err != nil {
+			return record.Envelope{}, Internalf("querying roadmap_links: %v", err)
+		}
+		defer rlRows.Close()
+		for rlRows.Next() {
+			var rl ExportRoadmapLink
+			if err := rlRows.Scan(&rl.ParentRoadmap, &rl.ChildRoadmap); err != nil {
+				return record.Envelope{}, Internalf("scanning roadmap_links: %v", err)
+			}
+			payload.RoadmapLinks = append(payload.RoadmapLinks, rl)
+		}
+		if err := rlRows.Err(); err != nil {
+			return record.Envelope{}, Internalf("iterating roadmap_links: %v", err)
+		}
 	}
 
 	// document_dependencies & document_change_notices.
@@ -1957,6 +1985,12 @@ func restoreSecondaryTables(ctx context.Context, tx *store.Tx, payload QueueExpo
 		if _, err := tx.Exec(`INSERT INTO document_dependencies (dependent_doc, dependency_doc, last_seen_blob) VALUES (?, ?, ?) ON CONFLICT(dependent_doc, dependency_doc) DO NOTHING`,
 			dd.DependentDoc, dd.DependencyDoc, dd.LastSeenBlob); err != nil {
 			return Internalf("inserting document_dependencies %s->%s: %v", dd.DependentDoc, dd.DependencyDoc, err)
+		}
+	}
+	for _, rl := range payload.RoadmapLinks {
+		if _, err := tx.Exec(`INSERT INTO roadmap_links (parent_roadmap, child_roadmap) VALUES (?, ?) ON CONFLICT(parent_roadmap, child_roadmap) DO NOTHING`,
+			rl.ParentRoadmap, rl.ChildRoadmap); err != nil {
+			return Internalf("inserting roadmap_links %s->%s: %v", rl.ParentRoadmap, rl.ChildRoadmap, err)
 		}
 	}
 	for _, dcn := range payload.DocumentChangeNotices {

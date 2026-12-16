@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS design_without_item (
   first_seen INTEGER NOT NULL
 );
 
+-- Roadmap links are sync observations: each row is a directed Markdown link from a
+-- synced parent roadmap to a synced child roadmap. Sync replaces the set as a whole.
+CREATE TABLE IF NOT EXISTS roadmap_links (
+  parent_roadmap TEXT NOT NULL,
+  child_roadmap  TEXT NOT NULL,
+  PRIMARY KEY (parent_roadmap, child_roadmap)
+);
+
 CREATE TABLE IF NOT EXISTS item_criteria (
   item_id      TEXT NOT NULL REFERENCES items(item_id),
   criterion_id TEXT NOT NULL,

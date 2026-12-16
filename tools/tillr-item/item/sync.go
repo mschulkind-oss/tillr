@@ -634,6 +634,9 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err := replaceDesignWithoutItems(tx, report.Warnings, in.At.UnixMilli(), plan.allowedDocs, plan.designMirror.mirroredRoadmaps); err != nil {
 		return SyncReport{}, err
 	}
+	if err := replaceRoadmapLinks(tx, in); err != nil {
+		return SyncReport{}, err
+	}
 	if err := projectDocumentDependencies(ctx, tx, in, plan.designMirror.index); err != nil {
 		return SyncReport{}, err
 	}

@@ -821,6 +821,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var releaseState heavy.ReleaseModeState
 	var dispatchSources []string
 	var dispatchRoadmaps []string
+	var dispatchRoadmapLinks map[string][]string
 	var dispatchUnpaused []string
 	var followups map[string][]string
 	exclByID := ExclusiveByIDFromRows(items)
@@ -852,6 +853,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return storelog.ReadFailure(err)
 		}
 		dispatchRoadmaps, err = runtimeconfig.ReadDispatchRoadmapFocusFromReader(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		dispatchRoadmapLinks, err = item.ReadRoadmapLinks(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -953,7 +958,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				dispatchUnpausedSet[id] = true
 			}
 		}
-		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchRoadmapSet(dispatchRoadmaps), dispatchUnpausedSet, edges, splitParts, followups)
+		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), dispatchUnpausedSet, edges, splitParts, followups)
 	}
 	var conditionConfigs map[string]settings.Condition
 	if len(conditionWaits) > 0 && root != "" {
@@ -2996,17 +3001,6 @@ func computeDispatchScopeAdmitted(
 
 // dispatchRoadmapSet indexes the roadmap paths of an active dispatch_roadmap_focus; nil when
 // no focus is set, so no item is admitted by the focus.
-func dispatchRoadmapSet(roadmaps []string) map[string]bool {
-	if len(roadmaps) == 0 {
-		return nil
-	}
-	set := make(map[string]bool, len(roadmaps))
-	for _, roadmap := range roadmaps {
-		set[roadmap] = true
-	}
-	return set
-}
-
 func dispatchScopeHoldReason(item ItemRow) string {
 	src := effectiveItemIntakeSource(item)
 	if src == "" {
@@ -3026,6 +3020,10 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 		return "", storelog.ReadFailure(err)
 	}
 	dispatchRoadmaps, err := runtimeconfig.ReadDispatchRoadmapFocusFromReader(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	dispatchRoadmapLinks, err := item.ReadRoadmapLinks(r)
 	if err != nil {
 		return "", storelog.ReadFailure(err)
 	}
@@ -3088,7 +3086,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 			unpausedSet[id] = true
 		}
 	}
-	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, dispatchRoadmapSet(dispatchRoadmaps), unpausedSet, edges, splitParts, followups)
+	admitted := computeDispatchScopeAdmitted(def, items, states, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), unpausedSet, edges, splitParts, followups)
 	if admitted[itemID] {
 		return "", nil
 	}
