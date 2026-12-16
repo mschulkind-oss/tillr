@@ -14,6 +14,35 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// TestDeltaThresholdsSettledRuling pins the OQ-PC4 boundaries: 15 commits and
+// 400 lines pass, 16 commits and 401 lines trigger, age over 24h triggers, and
+// changed-file count alone never triggers compaction.
+func TestDeltaThresholdsSettledRuling(t *testing.T) {
+	th := DefaultDeltaThresholds()
+	cases := []struct {
+		name       string
+		stats      DeltaStats
+		age        time.Duration
+		wantExceed bool
+	}{
+		{"15_commits_passes", DeltaStats{Commits: 15, Lines: 1}, time.Hour, false},
+		{"16_commits_triggers", DeltaStats{Commits: 16, Lines: 1}, time.Hour, true},
+		{"400_lines_passes", DeltaStats{Commits: 1, Lines: 400}, time.Hour, false},
+		{"401_lines_triggers", DeltaStats{Commits: 1, Lines: 401}, time.Hour, true},
+		{"24h_age_passes", DeltaStats{Commits: 1, Lines: 1}, 24 * time.Hour, false},
+		{"over_24h_age_triggers", DeltaStats{Commits: 1, Lines: 1}, 24*time.Hour + time.Nanosecond, true},
+		{"many_files_do_not_trigger", DeltaStats{Commits: 1, Lines: 1, Files: 5000}, time.Hour, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, reason := th.Exceeds(tc.stats, tc.age, true)
+			if got != tc.wantExceed {
+				t.Fatalf("Exceeds = %v (%s), want %v", got, reason, tc.wantExceed)
+			}
+		})
+	}
+}
+
 func TestDeltaThresholdsBoundaries(t *testing.T) {
 	th := DefaultDeltaThresholds()
 
