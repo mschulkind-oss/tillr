@@ -1546,7 +1546,7 @@ func normalizeWaitingRefusalRow(r *store.Reader, row *waitingRow, latestRunID st
 			runID = row.Cause.RunID
 		}
 		if runID == "" && r != nil && row.ItemID != "" {
-			_ = r.QueryRow(`SELECT run_id FROM runs WHERE item_id = ? ORDER BY started_at DESC, event_seq DESC, run_id DESC LIMIT 1`, row.ItemID).Scan(&runID)
+			_ = r.QueryRow(`SELECT run_id FROM runs WHERE item_id = ? ORDER BY started_at DESC, finished_at DESC, event_seq DESC, run_id DESC LIMIT 1`, row.ItemID).Scan(&runID)
 		}
 		detail := ""
 		if _, rest, ok := strings.Cut(row.Why, ":"); ok {

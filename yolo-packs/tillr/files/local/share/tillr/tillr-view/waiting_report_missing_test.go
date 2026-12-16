@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
@@ -126,5 +127,62 @@ func TestWaitingReportMissingClassifyNoDecisionAndOrdinaryHold(t *testing.T) {
 	}
 	if apiByID["item-classify-hold"].Why != wantCNDWhy || apiByID["item-classify-hold"].Class != "waits on work" {
 		t.Fatalf("API classify-no-decision row = %+v", apiByID["item-classify-hold"])
+	}
+}
+
+func TestWhyPassRecordedRowReportMissingAndClassifyNoDecision(t *testing.T) {
+	itRM := storeItem{ItemID: "item-rm", Kind: "task", State: "in-queue"}
+	rowRM := whyPassRecordedRow(itRM, 1, readiness.ItemDecision{
+		DecisionID: "d-rm",
+		Action:     "hold",
+		Reason:     "report-missing: missing report.md",
+		RunID:      "run-rm-99",
+		LaneID:     "lane-a",
+		SinceMS:    1700000000000,
+	})
+	if rowRM.Why != "worker exited without writing its summary report: missing report.md" {
+		t.Fatalf("report-missing why = %q", rowRM.Why)
+	}
+	if rowRM.Mover != "drain; authorize a retry: tillr drain retry --item item-rm --run run-rm-99" {
+		t.Fatalf("report-missing mover = %q", rowRM.Mover)
+	}
+	if rowRM.HumanPhrase != "Worker finished without writing its summary report" {
+		t.Fatalf("report-missing human_phrase = %q", rowRM.HumanPhrase)
+	}
+
+	rowRMNoRun := whyPassRecordedRow(itRM, 2, readiness.ItemDecision{
+		DecisionID: "d-rm-norun",
+		Action:     "hold",
+		Reason:     "report-missing",
+		SinceMS:    1700000000000,
+	})
+	if rowRMNoRun.Why != "worker exited without writing its summary report" {
+		t.Fatalf("report-missing (no detail) why = %q", rowRMNoRun.Why)
+	}
+	if rowRMNoRun.Mover != "drain; authorize a retry: tillr drain retry --item item-rm --run <its latest finished run>" {
+		t.Fatalf("report-missing (no run) mover = %q", rowRMNoRun.Mover)
+	}
+
+	itCND := storeItem{ItemID: "item-cnd", Kind: "task", State: "in-queue"}
+	rowCND := whyPassRecordedRow(itCND, 3, readiness.ItemDecision{
+		DecisionID: "d-cnd",
+		Action:     "hold",
+		Reason:     "classify-no-decision: cross-package ambiguity",
+		SinceMS:    1700000000000,
+	})
+	if rowCND.Class != "waits on work" || rowCND.Where != "queue" {
+		t.Fatalf("classify-no-decision class/where = (%q, %q), want (waits on work, queue)", rowCND.Class, rowCND.Where)
+	}
+	if rowCND.HumanPhrase != "Classification declined to decide; retrying with expanded context" {
+		t.Fatalf("classify-no-decision human_phrase = %q", rowCND.HumanPhrase)
+	}
+	if rowCND.Why != "classification declined to decide; retrying with expanded context: cross-package ambiguity" {
+		t.Fatalf("classify-no-decision why = %q", rowCND.Why)
+	}
+	if rowCND.Mover != "drain; retry classification with expanded context" {
+		t.Fatalf("classify-no-decision mover = %q", rowCND.Mover)
+	}
+	if rowCND.Class == "needs you" || strings.Contains(rowCND.Why, "unparseable") {
+		t.Fatalf("classify-no-decision leaked operator/unparseable framing: %+v", rowCND)
 	}
 }

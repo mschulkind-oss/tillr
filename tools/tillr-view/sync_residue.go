@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ func statusText(p statusPayload) string {
 		fmt.Fprintln(&b, alarm)
 	}
 	fmt.Fprintf(&b, "status at %s\n", p.GeneratedAt.UTC().Format(time.RFC3339))
+	if p.Charter != "" && p.Charter != definition.GitLandingName {
+		fmt.Fprintf(&b, "charter: %s\n", p.Charter)
+	}
 	for _, it := range p.Items {
 		fmt.Fprintf(&b, "item: %s [%s] %s\n", it.ItemID, it.State, it.Title)
 		writeItemQuestions(&b, it)

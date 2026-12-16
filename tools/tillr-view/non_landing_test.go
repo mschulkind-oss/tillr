@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/definition"
@@ -273,5 +274,87 @@ func TestLandingCompletesAndFinishedByState(t *testing.T) {
 	}
 	if got, ok := snapResp.Data.FinishedByState["landed"]; !ok || got != 0 {
 		t.Fatalf("snapshot finished_by_state = %v, want landed=0", snapResp.Data.FinishedByState)
+	}
+}
+
+func TestStatusCharterGitLeanAndDefault(t *testing.T) {
+	// 1. Default-charter store emits "charter": "git-landing" in JSON and omits charter from human header.
+	hDefault := newServeHarness(t)
+	var asText bool
+	envDefault, code := statusFaceFormat([]string{"--store", hDefault.store, "--root", t.TempDir(), "--json"}, &asText)
+	if code != record.ExitOK || asText {
+		t.Fatalf("default statusFaceFormat(--json) = (%d, asText=%v), want (0, false)", code, asText)
+	}
+	var rawDefault map[string]any
+	if err := json.Unmarshal(envDefault.Payload, &rawDefault); err != nil {
+		t.Fatalf("unmarshal default payload: %v", err)
+	}
+	if rawDefault["charter"] != definition.GitLandingName {
+		t.Fatalf("default status --json charter = %v, want %q", rawDefault["charter"], definition.GitLandingName)
+	}
+	var pDefault statusPayload
+	if err := json.Unmarshal(envDefault.Payload, &pDefault); err != nil {
+		t.Fatalf("unmarshal default statusPayload: %v", err)
+	}
+	if text := statusText(pDefault); strings.Contains(text, "charter:") {
+		t.Fatalf("default statusText unexpectedly contains charter header:\n%s", text)
+	}
+
+	// 2. git-lean store emits "charter": "git-lean" in --json and shows "charter: git-lean" in human output.
+	hLean := newServeHarness(t)
+	s, err := store.Open(context.Background(), hLean.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitLeanRaw := []byte(`{
+		"definition": "git-lean",
+		"version": 1,
+		"states": ["not-started", "blocked", "in-queue", "landed", "resolved-elsewhere", "closed"],
+		"ready": "in-queue",
+		"blocked": "blocked",
+		"closed": "closed",
+		"finished": ["landed", "resolved-elsewhere", "closed"],
+		"transitions": [
+			{"from": "not-started", "to": "in-queue"},
+			{"from": "in-queue", "to": "landed"},
+			{"from": "in-queue", "to": "blocked"},
+			{"from": "in-queue", "to": "closed"},
+			{"from": "blocked", "to": "in-queue"}
+		],
+		"prerequisites": [],
+		"completes": "landing",
+		"retention": "keep",
+		"brief_template": "",
+		"hooks": null
+	}`)
+	if _, err := definition.Set(context.Background(), s, gitLeanRaw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	plainDir := t.TempDir()
+	envJSON, code := statusFaceFormat([]string{"--store", hLean.store, "--root", plainDir, "--json"}, &asText)
+	if code != record.ExitOK || asText {
+		t.Fatalf("git-lean statusFaceFormat(--json) = (%d, asText=%v), want (0, false)", code, asText)
+	}
+	var rawLean map[string]any
+	if err := json.Unmarshal(envJSON.Payload, &rawLean); err != nil {
+		t.Fatalf("unmarshal git-lean payload: %v", err)
+	}
+	if rawLean["charter"] != "git-lean" {
+		t.Fatalf("git-lean status --json charter = %v, want %q", rawLean["charter"], "git-lean")
+	}
+
+	envText, code := statusFaceFormat([]string{"--store", hLean.store, "--root", plainDir, "--text"}, &asText)
+	if code != record.ExitOK || !asText {
+		t.Fatalf("git-lean statusFaceFormat(--text) = (%d, asText=%v), want (0, true)", code, asText)
+	}
+	var pLean statusPayload
+	if err := json.Unmarshal(envText.Payload, &pLean); err != nil {
+		t.Fatalf("unmarshal git-lean statusPayload: %v", err)
+	}
+	if text := statusText(pLean); !strings.Contains(text, "charter: git-lean\n") {
+		t.Fatalf("git-lean human status output missing %q:\n%s", "charter: git-lean", text)
 	}
 }

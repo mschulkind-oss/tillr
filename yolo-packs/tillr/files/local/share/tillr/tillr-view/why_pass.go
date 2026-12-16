@@ -332,6 +332,7 @@ func whyPassRecordedRow(it storeItem, place int, d readiness.ItemDecision) whyPa
 	row.HumanPhrase = holdrules.For(reason).HumanPhrase
 	switch {
 	case reason == "report-missing" || strings.HasPrefix(reason, "report-missing:"):
+		row.HumanPhrase = holdrules.For("report-missing").HumanPhrase
 		row.Why = "worker exited without writing its summary report"
 		if _, rest, ok := strings.Cut(reason, ":"); ok && strings.TrimSpace(rest) != "" {
 			row.Why += ": " + strings.TrimSpace(rest)
