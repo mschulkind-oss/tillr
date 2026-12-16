@@ -4,7 +4,7 @@ status: accepted
 stage: DECIDED
 tags: [tillr, drain, gate, landing, lanes, design]
 summary: "Eight structural gaps stop the drain from running a night alone. Each gets one rule, a mechanism that enforces it, and a permanent scenario that fails if the gap returns."
-next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms and t8 cancelled as already built in 0994e270)."
+next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms, t5 cancelled as already built in 95833c6a and f17092df, and t8 cancelled as already built in 0994e270)."
 depends-on:
   - landing-principles.md
   - ../reference/gate.md
@@ -21,14 +21,15 @@ Audited against `main` on 2026-12-16: all eight rules' core mechanisms are built
 2026-12-03 `pre_gate_budget_ms` dividing-line ruling in
 [Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)
 and 2026-12-09 [Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)),
-Rule 2 (`D-UD1`), Rule 3's `outside_inputs`/`tier: live` schema and fork-package scoping (`D-UD2`,
-`D-UD3`; see ledger), Rule 4's `--max-agents` (`--lanes` alias) running-agent limit with
-`ItemWorktrees: true` and disk-only worktree budgeting ([`OQ-UD2`](#OQ-UD2)), Rule 5 (`D-UD4`),
-Rule 6's incident-class scenario suite and scenario-admitted binary rolling (`D-UD5`, `D-UD6`),
-Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`, `D-UD9`, `D-UD11`), and Rule 8's seven alert rows and three
-producers ([`D-UD10`](#D-UD10)). `stage: DECIDED` is retained while
-[`unattended-drain-plan.md`](./unattended-drain-plan.md) cancels `t4` and `t8` and until the
-unattended night of [Section 8](#8-what-done-looks-like) is verified.
+Rule 2 (`D-UD1`), Rule 3's `outside_inputs`/`tier: live` schema and fork-package scoping
+([`D-UD2`](#D-UD2), [`D-UD3`](#D-UD3); see ledger), Rule 4's `--max-agents` (`--lanes` alias)
+running-agent limit with `ItemWorktrees: true` and disk-only worktree budgeting
+([`OQ-UD2`](#OQ-UD2)), Rule 5 (`D-UD4`), Rule 6's incident-class scenario suite and
+scenario-admitted binary rolling (`D-UD5`, `D-UD6`), Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`,
+`D-UD9`, `D-UD11`), and Rule 8's seven alert rows and three producers ([`D-UD10`](#D-UD10)).
+`stage: DECIDED` is retained while [`unattended-drain-plan.md`](./unattended-drain-plan.md)
+cancels `t4`, `t5`, and `t8` and until the unattended night of [Section 8](#8-what-done-looks-like)
+is verified.
 
 > **In short.** An unattended drain fails in eight ways, not in dozens. It lets a change to its own
 > code land before that code's tests run, and then depends on a repair path, an operator and a
@@ -504,8 +505,8 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | <a id="OQ-UD3"></a>[OQ-UD3](#OQ-UD3) | Owner ruling: for now, accept that the operator and designers stop when the subscription runs out | 2026-11-21 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Accepted for now: no out-of-session delivery built |
 | <a id="OQ-UD4"></a>[OQ-UD4](#OQ-UD4) | Withdrawn: the owner retired the fence on 2026-11-19, so nothing was left to rule. What is owed is that ruling's build | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: active item path fences retired in favor of the shared-state deny-list (`5b84629d`, `dbccfb24`) in `tools/tillr-drain` |
 | D-UD1 | A revert is a landing and is never abandoned because the trunk moved | 2026-11-21 | [Rule 2](#62-rule-2-a-red-trunk-is-repaired-by-a-step-that-cannot-be-outrun) | Yes: moved-trunk revert replay, gate-tier recording on first-red landings, and guaranteed repair for finished red verdicts (`334f8f12`, `4e08b1eb`, `e5e0bfec`) in `tools/tillr/heavy` and `tools/tillr-drain` |
-| D-UD2 | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Partial: `outside_inputs` and `tier: live` schema and non-refusing runtime reporting built (`95833c6a`, `f17092df`) in `tools/tillr-gate`; `rg -n '"outside_inputs"\|"tier":\s*"live"' tools/gate/checks/ --glob '*.json'` currently finds 0 declarations on `main` |
-| D-UD3 | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Yes: `--upstream-base` fork-package scoping built in `tools/tillr-gate` (`f17092df`, `TestForkGateAndRebasePackageSelection`); the repository's fork-delivery subsystem was later removed in `bd2ffa38` |
+| <a id="D-UD2"></a>[D-UD2](#D-UD2) | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Partial: `outside_inputs` and `tier: live` schema and non-refusing runtime reporting built (`95833c6a`, `f17092df`) in `tools/tillr-gate`; `rg -n '"outside_inputs"\|"tier":\s*"live"' tools/gate/checks/ --glob '*.json'` currently finds 0 declarations on `main` |
+| <a id="D-UD3"></a>[D-UD3](#D-UD3) | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Yes: `--upstream-base` fork-package scoping and `isLiveCredentialEnv` credential stripping built in `tools/tillr-gate` (`f17092df`, `TestForkGateAndRebasePackageSelection`, `TestForkGateRunsWithoutLiveCredentials`); the repository's fork-delivery subsystem was later removed in `bd2ffa38` |
 | D-UD4 | The loop ends only on an operator stop or an unreadable store; fault injection at every effectful step enforces it | 2026-11-21 | [Rule 5](#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) | Yes: `effectfulPassSteps` and `TestEffectfulStepFaultInjection` (`a7e6391d`, `ac8649a5`) in `tools/tillr-drain/drain/` |
 | D-UD5 | A drain build is admitted to the live queue by the scenario suite, and a roll holds no start | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: `RunScenarios` roll gating and `BuildStamp.ScenarioRun` without holding starts (`913545ff`) in `tools/tillr-roll` and `tools/tillr-drain` |
 | D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: deterministic incident-class scenario suite (`3bff258f`) in `tools/tillr/scenario/incident_scenarios_test.go` |
