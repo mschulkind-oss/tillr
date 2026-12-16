@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,27 @@ func TestProbeEvidenceFileIsOwnerOnly(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if strings.Contains(string(b), "abcdefghijk") {
 		t.Fatalf("evidence leaked: %s", b)
+	}
+}
+
+func TestLegacyBackendProbeEventsStayReadable(t *testing.T) {
+	t.Parallel()
+	var legacy BackendProbePayload
+	if err := json.Unmarshal([]byte(`{"success":true}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.Success || legacy.Trigger != "" || legacy.ClosingOutcomeSeq != 0 {
+		t.Fatalf("legacy success event decoded as %+v", legacy)
+	}
+	raw, err := json.Marshal(BackendProbePayload{Success: true, Trigger: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := top["success"].(bool); !ok || !v {
+		t.Fatalf("top-level success must stay a bool: %s", raw)
 	}
 }
