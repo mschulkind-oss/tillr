@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -20,6 +21,16 @@ import (
 const IdenticalRepeatPrefix = "Identical repeat:"
 
 const backendQuotaRefusedKind = "drain.backend-quota-refused"
+
+// staleBaseRecordedKind is the drain.stale-base finding lanepool.StaleBaseKind records for
+// a run staged on a base that lacked the commit its item was ready on.
+const staleBaseRecordedKind = "drain.stale-base"
+
+func init() {
+	if err := event.Register(staleBaseRecordedKind, drainmodel.Utility); err != nil {
+		panic(err)
+	}
+}
 
 // ConflictAfterRestartPrefix opens the text of the conflict a squash conflict of a fresh
 // attempt raises for the operator after a conflict restart (D-JL12).
@@ -198,6 +209,16 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	return st
 }
 
+// hasGateNoVerdictCause reports whether a gate refusal's causes include gate:no-verdict.
+func hasGateNoVerdictCause(causes []storelog.RefusalCause) bool {
+	for _, c := range causes {
+		if c.Cause == "gate:no-verdict" {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadCircuitBreakerStatesForItems evaluates the per-item retry circuit breaker for each
 // named item from the store's runs, refusals, gate verdicts, retries, and amendment events.
 func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[string]CircuitBreakerState, error) {
@@ -308,6 +329,9 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	// 2. Read refusal and gate-verdict events for those runs to classify failed attempts.
 	refusalStep := map[string]string{}
 	gateFailed := map[string]bool{}
+	gatePassed := map[string]bool{}
+	gateNoVerdictRefusal := map[string]bool{}
+	staleBaseRun := map[string]bool{}
 	quotaRefusedSeq := map[string]int64{}
 	finishSeq := map[string]int64{}
 	judgeRequested := map[string]bool{}
@@ -324,10 +348,10 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		evRows, err := r.Query(
 			`SELECT seq, kind, object_id, payload FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?, ?, ?, ?)
+			    AND kind IN (?, ?, ?, ?, ?, ?, ?)
 			  ORDER BY seq`,
 			string(runIDsJSON), storelog.RefusalKind, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
-			run.FinishKind, backendQuotaRefusedKind, "drain.judge.request",
+			run.FinishKind, backendQuotaRefusedKind, "drain.judge.request", staleBaseRecordedKind,
 		)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
@@ -355,11 +379,17 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 				finishSeq[objID] = seq
 			case storelog.RefusalKind:
 				var p struct {
-					Step string `json:"step"`
+					Step          string                  `json:"step"`
+					RefusalCauses []storelog.RefusalCause `json:"refusal_causes"`
 				}
 				if json.Unmarshal(raw, &p) == nil && p.Step != "" {
 					refusalStep[objID] = p.Step
+					if p.Step == RefusalGate && hasGateNoVerdictCause(p.RefusalCauses) {
+						gateNoVerdictRefusal[objID] = true
+					}
 				}
+			case staleBaseRecordedKind:
+				staleBaseRun[objID] = true
 			case storelog.GateVerdictKind, storelog.LegacyGateVerdictKind:
 				var p struct {
 					Result  string `json:"result"`
@@ -372,6 +402,9 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 					}
 					if res == "fail" {
 						gateFailed[objID] = true
+					}
+					if res == "pass" {
+						gatePassed[objID] = true
 					}
 				}
 			}
@@ -630,6 +663,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			acquitted = true
 		}
 		if isPostGate || (isJudge && infraRefusal) {
+			acquitted = true
+		}
+		// A gate that reached no verdict on a stale base, whose gate verdict passed, is
+		// acquitted: the base lacked what made the item ready, not the candidate.
+		if gateNoVerdictRefusal[rr.runID] && gatePassed[rr.runID] && staleBaseRun[rr.runID] {
 			acquitted = true
 		}
 		switch {
