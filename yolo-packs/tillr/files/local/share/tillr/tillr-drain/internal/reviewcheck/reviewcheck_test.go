@@ -586,3 +586,59 @@ func TestValidateLandingExcludesBuiltWebDistPaths(t *testing.T) {
 		t.Fatal("ValidateLanding accepted unread tools source path")
 	}
 }
+
+func TestReviewCheckPlanAcceptsSettledQuestionHoldFromPlanText(t *testing.T) {
+	t.Parallel()
+	in := PlanInput{PlanPath: "p-plan.md", TopicPath: "p.md", OpenQuestions: []string{"OQ-X1"}, VerdictPath: "v",
+		PlanText: "## Task t1\n\nWaits on questions: OQ-X1, OQ-GW1\n"}
+	settled := `{"outcome":"objection","findings":[{"task":"t1","check":"question-hold","question":"OQ-GW1","why":"settled question still listed"}]}`
+	if _, err := ValidatePlan([]byte(settled), in); err != nil {
+		t.Fatalf("settled question-hold finding from plan text refused: %v", err)
+	}
+	for name, q := range map[string]string{
+		"empty question":       ``,
+		"bare prefix":          `OQ-`,
+		"invented question":    `OQ-ZZ9`,
+		"prefix of plan id":    `OQ-GW`,
+		"not an OQ id in plan": `GW1`,
+	} {
+		raw := strings.Replace(settled, `"question":"OQ-GW1"`, `"question":"`+q+`"`, 1)
+		if _, err := ValidatePlan([]byte(raw), in); err == nil {
+			t.Errorf("%s: accepted question %q", name, q)
+		}
+	}
+	unknown := strings.Replace(settled, "OQ-GW1", "OQ-NOPE", 1)
+	if _, err := ValidatePlan([]byte(unknown), in); err == nil {
+		t.Error("question absent from open list and plan text accepted")
+	}
+}
+
+func TestReviewCheckComplianceAcceptsPolicyPrefix(t *testing.T) {
+	t.Parallel()
+	in := complianceIn()
+	prefixed := `{"outcome":"objection","findings":[{"policy":"Policy design-document-style","heading":"options","rule_quote":"Options say what  the person","file":"docs/a.md","place":"Q","line_quote":"- Option A: bare label","why":"bare label"}]}`
+	v, err := ValidateCompliance([]byte(prefixed), in)
+	if err != nil {
+		t.Fatalf("'Policy <id>' verdict refused: %v", err)
+	}
+	if got := v.Findings[0].Policy; got != "design-document-style" {
+		t.Errorf("policy normalized to %q, want bare id", got)
+	}
+	if key := ComplianceKey(v.Findings); !strings.Contains(key, "design-document-style\x1foptions") || strings.Contains(key, "Policy ") {
+		t.Errorf("compliance key not canonical: %q", key)
+	}
+	unknown := strings.Replace(prefixed, "Policy design-document-style", "Policy nope", 1)
+	if _, err := ValidateCompliance([]byte(unknown), in); err == nil {
+		t.Error("'Policy <unknown id>' accepted")
+	}
+}
+
+func TestReviewCheckComplianceBriefStatesBarePolicyAndEscaping(t *testing.T) {
+	t.Parallel()
+	b := ComplianceBrief(complianceIn())
+	for _, want := range []string{"bare rulebook ID", "without the \"Policy \" prefix", "must be written as \\\""} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}

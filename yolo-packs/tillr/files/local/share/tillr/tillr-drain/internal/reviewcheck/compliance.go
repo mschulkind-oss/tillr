@@ -50,6 +50,10 @@ you can quote both of these, word for word:
 Do not object to anything you cannot quote a rule for. Do not object from taste,
 propose a rewrite or write replacement text. Pass is the answer when nothing can be quoted.
 
+"policy" is the bare rulebook ID exactly as it follows "Policy " in the headings below, written
+without the "Policy " prefix. All JSON string values must be valid escaped JSON: a double quote
+inside any value (including "line_quote") must be written as \" and a backslash as \\.
+
 Write your verdict to the file named below as one JSON object with this exact schema
 (do not add extra keys):
 {"outcome": "pass"|"objection",
@@ -209,6 +213,14 @@ func ValidateCompliance(raw []byte, in ComplianceInput) (ComplianceVerdict, erro
 	}
 	for i, f := range v.Findings {
 		at := fmt.Sprintf("finding %d", i+1)
+		if _, ok := rules[f.Policy]; !ok {
+			if bare, found := strings.CutPrefix(f.Policy, "Policy "); found {
+				if _, ok := rules[bare]; ok {
+					f.Policy = bare
+					v.Findings[i].Policy = bare
+				}
+			}
+		}
 		byHeading, ok := rules[f.Policy]
 		if !ok {
 			return v, fmt.Errorf("%s: policy %q is not matched by this change", at, f.Policy)

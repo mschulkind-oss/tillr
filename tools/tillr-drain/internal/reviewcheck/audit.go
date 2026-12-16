@@ -106,11 +106,36 @@ func ValidatePlan(raw []byte, in PlanInput) (PlanVerdict, error) {
 		} else if strings.TrimSpace(f.Task) == "" {
 			return v, fmt.Errorf("%s: task is required", at)
 		}
-		if f.Check == CheckQuestion && !open[f.Question] {
+		if f.Check == CheckQuestion && !open[f.Question] && !settledInPlan(f.Question, in.PlanText) {
 			return v, fmt.Errorf("%s: question %q is not an open question of the topic", at, f.Question)
 		}
 	}
 	return v, nil
+}
+
+// settledInPlan reports whether q is a non-empty OQ-* question id that appears as a
+// whole token in the plan text. Such a question-hold finding reports a question the
+// plan still lists under Waits on questions after the topic closed it, so it is
+// accepted; an id absent from both the open list and the plan text is still invented.
+func settledInPlan(q, planText string) bool {
+	if !strings.HasPrefix(q, "OQ-") || len(q) == len("OQ-") {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(planText[from:], q)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(q)
+		if (start == 0 || !idChar(planText[start-1])) && (end == len(planText) || !idChar(planText[end])) {
+			return true
+		}
+		from = end
+	}
+}
+
+func idChar(c byte) bool {
+	return c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
 }
 
 // PlanKey is the wording-independent repeat key of a plan objection: the sorted
