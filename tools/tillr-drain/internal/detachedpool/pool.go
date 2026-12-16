@@ -460,6 +460,7 @@ func (p *Pool) destroySlot(dir string) {
 	if dir == "" || p.cfg.RepoRoot == "" {
 		return
 	}
+	reapSlotProcessGroups(dir)
 	if err := p.withRegistryLock(context.Background(), func() error {
 		_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "unlock", dir)
 		_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "remove", "--force", dir)
