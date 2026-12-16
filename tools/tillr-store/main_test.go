@@ -77,6 +77,30 @@ func TestCheckReportsAFixtureStore(t *testing.T) {
 	}
 }
 
+func TestInitReportsDefinitionCharter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "board.sqlite3")
+	definitionPath := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json")
+	code, out := run(t, "init", "--store", path, "--definition", definitionPath)
+	if code != 0 {
+		t.Fatalf("init exited %d: %s", code, out)
+	}
+	var record struct {
+		Kind    string `json:"kind"`
+		Payload struct {
+			Charter string `json:"charter"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(out, &record); err != nil {
+		t.Fatalf("init did not emit a record: %v\n%s", err, out)
+	}
+	if record.Kind != "store.report" {
+		t.Fatalf("init emitted kind %q", record.Kind)
+	}
+	if record.Payload.Charter != "git-lean" {
+		t.Fatalf("charter is %q, want git-lean", record.Payload.Charter)
+	}
+}
+
 func TestCheckReportsActiveGitLeanCharter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "board.sqlite3")
 	definitionPath := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json")

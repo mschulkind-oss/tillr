@@ -532,23 +532,19 @@ func eventRecords(events []event.Event) []eventRecord {
 	return out
 }
 
-// charterOf reads the active declaration through the store reader used by all
+// charterOf reads the active declaration through the store API used by all
 // definition-aware consumers. A missing or unreadable declaration is omitted rather
 // than changing the report face's answer.
 func charterOf(s *store.Store) string {
-	charter := ""
-	_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rec, err := definition.ForReader(r)
-		if err == nil {
-			charter = rec.Name
-		}
-		return nil
-	})
-	return charter
+	rec, err := definition.ForStore(context.Background(), s)
+	if err != nil {
+		return ""
+	}
+	return rec.Name
 }
 
-// reportOf is the report one snapshot describes. Every field comes from the one read,
-// so the report describes the same moment as the events beside it.
+// reportOf builds a store report from snap. The charter is read separately through
+// definition.ForStore rather than from snap, so it reflects the active declaration.
 func reportOf(s *store.Store, snap store.Snapshot, action string) report {
 	charter := charterOf(s)
 	return report{
