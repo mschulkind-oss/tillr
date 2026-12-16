@@ -259,6 +259,16 @@ func (s *ProcessSteps) replayWorktree(ctx context.Context, rev string) (string, 
 
 // childEnvValue reads one variable as this step set's children see it: the last ChildEnv
 // entry naming it, else the loop's own environment.
+func hasEnvKey(env []string, name string) bool {
+	prefix := name + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *ProcessSteps) childEnvValue(name string) string {
 	if s != nil {
 		for i := len(s.ChildEnv) - 1; i >= 0; i-- {
@@ -438,6 +448,11 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if s.nonLanding {
 		runEnv = withoutProcessEnv(runEnv, "TILLR_TRACE_DIR")
 		runEnv = append(runEnv, "TILLR_NON_LANDING=1")
+		if traceDir, err := filepath.Abs(s.runOutputDir(req.RunID)); err == nil {
+			runEnv = append(runEnv, "TILLR_TRACE_DIR="+traceDir)
+		}
+	} else if !hasEnvKey(s.ChildEnv, "TILLR_TRACE_DIR") {
+		runEnv = withoutProcessEnv(runEnv, "TILLR_TRACE_DIR")
 		if traceDir, err := filepath.Abs(s.runOutputDir(req.RunID)); err == nil {
 			runEnv = append(runEnv, "TILLR_TRACE_DIR="+traceDir)
 		}
