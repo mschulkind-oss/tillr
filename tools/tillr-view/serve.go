@@ -945,6 +945,7 @@ type itemView struct {
 // snapshotData is the two-item drain view: every item projected, with its runs and the
 // stage each run reached.
 type snapshotData struct {
+	Charter         string                  `json:"charter,omitempty"`
 	Completes       string                  `json:"completes,omitempty"`
 	FinishedByState map[string]int          `json:"finished_by_state,omitempty"`
 	Push            *pushSummary            `json:"push,omitempty"`
@@ -1211,6 +1212,9 @@ func (s *server) snapshotPost(raw any, req *http.Request) (any, *apiFailure) {
 		"running_work":      cleanRunningWork,
 		"sources":           cleanSources,
 	}
+	if built.data.Charter != "" {
+		wire["charter"] = built.data.Charter
+	}
 	if wire["needs_you"], err = marshalClean(built.data.NeedsYou); err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot needs_you: %v", err)
 	}
@@ -1265,6 +1269,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	out.Charter = declared.Name
 	out.Completes = declared.Parsed.Completes
 	out.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), items)
 	stored, err := alarms.ReadStored(r)

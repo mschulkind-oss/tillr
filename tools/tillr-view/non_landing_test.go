@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -356,5 +359,57 @@ func TestStatusCharterGitLeanAndDefault(t *testing.T) {
 	}
 	if text := statusText(pLean); !strings.Contains(text, "charter: git-lean\n") {
 		t.Fatalf("git-lean human status output missing %q:\n%s", "charter: git-lean", text)
+	}
+}
+
+func TestSnapshotCharterGitLeanAndDefault(t *testing.T) {
+	// 1. Default-charter store returns HTTP 200 with "charter": "git-landing".
+	hDefault := newServeHarness(t)
+	status, _, rawDefault := hDefault.get("/api/v1/snapshot")
+	if status != http.StatusOK {
+		t.Fatalf("default GET /api/v1/snapshot = %d: %s", status, rawDefault)
+	}
+	var respDefault struct {
+		Data struct {
+			Charter string `json:"charter"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rawDefault, &respDefault); err != nil {
+		t.Fatalf("unmarshal default snapshot: %v", err)
+	}
+	if respDefault.Data.Charter != definition.GitLandingName {
+		t.Fatalf("default snapshot charter = %q, want %q", respDefault.Data.Charter, definition.GitLandingName)
+	}
+
+	// 2. git-lean store initialized with config/tillr/charters/git-lean/definition.json returns HTTP 200 with "charter": "git-lean".
+	hLean := newServeHarness(t)
+	gitLeanRaw, err := os.ReadFile(filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json"))
+	if err != nil {
+		t.Fatalf("read git-lean definition.json: %v", err)
+	}
+	s, err := store.Open(context.Background(), hLean.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(context.Background(), s, gitLeanRaw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	status, _, rawLean := hLean.get("/api/v1/snapshot")
+	if status != http.StatusOK {
+		t.Fatalf("git-lean GET /api/v1/snapshot = %d: %s", status, rawLean)
+	}
+	var respLean struct {
+		Data struct {
+			Charter string `json:"charter"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rawLean, &respLean); err != nil {
+		t.Fatalf("unmarshal git-lean snapshot: %v", err)
+	}
+	if respLean.Data.Charter != "git-lean" {
+		t.Fatalf("git-lean snapshot charter = %q, want %q", respLean.Data.Charter, "git-lean")
 	}
 }
