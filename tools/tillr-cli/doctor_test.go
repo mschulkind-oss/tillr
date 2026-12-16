@@ -178,10 +178,10 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 9 {
-		t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
+	if len(lines) != 10 {
+		t.Fatalf("got %d lines, want 10:\n%s", len(lines), stdout)
 	}
-	wantOrder := []string{"store", "settings", "policy", "brief-template", "default-workflow", "review-rules", "watch-rules", "gate-checks"}
+	wantOrder := []string{"store", "settings", "policy", "brief-template", "charter", "default-workflow", "review-rules", "watch-rules", "gate-checks"}
 	for i, name := range wantOrder {
 		if !strings.HasPrefix(lines[i], "ok   "+name+":") {
 			t.Errorf("line %d = %q, want prefix %q", i, lines[i], "ok   "+name+":")
@@ -193,6 +193,175 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 			t.Errorf("warning %q does not contain %q", warning, want)
 		}
 	}
+}
+
+func copyDoctorDir(t *testing.T, src, dst string) {
+	t.Helper()
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		dstPath := filepath.Join(dst, entry.Name())
+		if entry.IsDir() {
+			copyDoctorDir(t, srcPath, dstPath)
+			continue
+		}
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dstPath, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDoctorCharterValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git-lean name passes", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\nname = \"git-lean\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "ok   charter:") || !strings.Contains(stdout, "git-lean") {
+			t.Fatalf("charter check did not pass cleanly:\n%s", stdout)
+		}
+	})
+
+	t.Run("missing charter directory reports path", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("charter = \"missing-charter\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, "config/tillr/charters/missing-charter") {
+			t.Fatalf("missing charter diagnostic is not actionable:\n%s", stdout)
+		}
+	})
+
+	t.Run("malformed workflow reports workflow path", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		badWorkflow := filepath.Join(charterDst, "workflows", "single-worker@v1.json")
+		if err := os.WriteFile(badWorkflow, []byte(`{"name":"bad"`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, badWorkflow) || !strings.Contains(stdout, "invalid json") {
+			t.Fatalf("malformed workflow diagnostic is not actionable:\n%s", stdout)
+		}
+	})
+
+	t.Run("malformed definition reports invalid definition", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		badDefinition := filepath.Join(charterDst, "definition.json")
+		if err := os.WriteFile(badDefinition, []byte(`{"name":`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, badDefinition) || !strings.Contains(stdout, "invalid definition") {
+			t.Fatalf("malformed definition diagnostic is not actionable:\n%s", stdout)
+		}
+	})
+
+	t.Run("explicit workflows_dir valid relative to root", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		customDir := filepath.Join(root, "custom-workflows")
+		copyDoctorDir(t, filepath.Join(charterDst, "workflows"), customDir)
+		if err := os.RemoveAll(filepath.Join(charterDst, "workflows")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows_dir = \"custom-workflows\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "ok   charter:") {
+			t.Fatalf("explicit workflows_dir did not pass cleanly:\n%s", stdout)
+		}
+	})
+
+	t.Run("explicit workflows_dir missing relative to root", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+		missingDir := filepath.Join(root, "missing-workflows")
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows_dir = \"missing-workflows\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, missingDir) {
+			t.Fatalf("missing workflows_dir diagnostic is not actionable:\n%s", stdout)
+		}
+	})
+
+	t.Run("standalone workflows_dir fails charter", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\nworkflows_dir = \"custom-workflows\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1\n%s", code, stdout)
+		}
+		if !strings.Contains(stdout, "FAIL charter:") || !strings.Contains(stdout, "name or path") || !strings.Contains(stdout, "workflows_dir") {
+			t.Fatalf("standalone workflows_dir diagnostic is not actionable:\n%s", stdout)
+		}
+	})
+
+	t.Run("no custom charter stays green", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "ok   charter: no custom charter configured") {
+			t.Fatalf("no-custom charter check was not green:\n%s", stdout)
+		}
+	})
 }
 
 func TestDoctorOmitsGatePolicyWarningWhenConfigured(t *testing.T) {
@@ -246,8 +415,8 @@ func TestDoctorReadOnlyOnEmptyDir(t *testing.T) {
 		t.Fatalf("exit code = %d, want 1 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 8 {
-		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
+	if len(lines) != 9 {
+		t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
 	}
 	entries, err := os.ReadDir(emptyDir)
 	if err != nil {
@@ -436,8 +605,8 @@ func TestDoctorFailingChecks(t *testing.T) {
 				t.Fatalf("exit code = %d, want 1\nstdout:\n%s", code, stdout)
 			}
 			lines := doctorLines(t, stdout)
-			if len(lines) != 9 {
-				t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
+			if len(lines) != 10 {
+				t.Fatalf("got %d lines, want 10:\n%s", len(lines), stdout)
 			}
 			var found string
 			for _, line := range lines {
@@ -491,8 +660,8 @@ receiver = "foreground"
 		t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 9 {
-		t.Fatalf("got %d lines, want 9:\n%s", len(lines), stdout)
+	if len(lines) != 10 {
+		t.Fatalf("got %d lines, want 10:\n%s", len(lines), stdout)
 	}
 	for _, line := range lines {
 		if !strings.HasPrefix(line, "ok   ") && !strings.HasPrefix(line, "WARN gate-policy:") {

@@ -219,18 +219,22 @@ type Settings struct {
 	Prose     Prose
 	// WorkflowDefaults maps seats to workflow references; the drain validates files.
 	WorkflowDefaults map[string]string
-	CandidateSize    CandidateSizeLimits
-	Preservation     Preservation
-	Review           Review
-	Mechanic         MechanicSettings
-	OutsideWork      OutsideWorkSettings
-	WorkingMethods   WorkingMethods
-	CI               CI
-	Tickets          Tickets
-	Conditions       map[string]Condition
-	Hooks            Hooks
-	Pool             Pool
-	Storage          Storage
+	// Charter optionally declares a repository-selected charter and workflow directory.
+	CharterName         string
+	CharterPath         string
+	CharterWorkflowsDir string
+	CandidateSize       CandidateSizeLimits
+	Preservation        Preservation
+	Review              Review
+	Mechanic            MechanicSettings
+	OutsideWork         OutsideWorkSettings
+	WorkingMethods      WorkingMethods
+	CI                  CI
+	Tickets             Tickets
+	Conditions          map[string]Condition
+	Hooks               Hooks
+	Pool                Pool
+	Storage             Storage
 }
 
 // Pool configures Tier-2 warm lane worktree pooling, selective clean exclusions,
@@ -660,8 +664,22 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks, pool or storage)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks, pool or storage)")
+		}
+		if table == "charter" {
+			if str, ok := tables[table].(string); ok {
+				str = strings.TrimSpace(str)
+				if str == "" {
+					return Settings{}, refuse(table, "a charter name or repository-relative charter path")
+				}
+				if strings.Contains(str, "/") || strings.Contains(str, "\\") || filepath.Ext(str) != "" {
+					s.CharterPath = str
+				} else {
+					s.CharterName = str
+				}
+				continue
+			}
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -738,6 +756,19 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			value := values[key]
 			full := table + "." + key
 			switch full {
+			case "charter.name", "charter.path", "charter.definition", "charter.workflows", "charter.workflows_dir":
+				str, ok := value.(string)
+				if !ok || strings.TrimSpace(str) == "" {
+					return Settings{}, refuse(full, "a nonempty string")
+				}
+				switch key {
+				case "name":
+					s.CharterName = str
+				case "path", "definition":
+					s.CharterPath = str
+				case "workflows", "workflows_dir":
+					s.CharterWorkflowsDir = str
+				}
 			case "working_methods.file":
 				str, ok := value.(string)
 				if !ok || !validRepoFilePath(str) {
@@ -1241,6 +1272,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				expected := "a known push key (what, remote, ref or hold_while_disabled; after_landing is the legacy spelling of what = \"tip\")"
 				if table == "trunk" {
 					expected = "a known trunk key (branch)"
+				}
+				if table == "charter" {
+					expected = "a known charter key (name, path, definition, workflows or workflows_dir)"
 				}
 				if table == "brief" {
 					expected = "a known brief key (template)"

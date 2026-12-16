@@ -92,6 +92,34 @@ added_line_limit = 900
 	}
 }
 
+func TestCharterSettingsParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		body                              string
+		wantName, wantPath, wantWorkflows string
+	}{
+		{name: "top-level name", body: `charter = "git-lean"`, wantName: "git-lean"},
+		{name: "top-level path", body: `charter = "config/tillr/charters/git-lean"`, wantPath: "config/tillr/charters/git-lean"},
+		{name: "table name", body: "[charter]\nname = \"git-lean\"\n", wantName: "git-lean"},
+		{name: "table path and workflows", body: "[charter]\npath = \"config/tillr/charters/git-lean\"\nworkflows = \"workflows/custom\"\n", wantPath: "config/tillr/charters/git-lean", wantWorkflows: "workflows/custom"},
+		{name: "table definition and workflows dir", body: "[charter]\ndefinition = \"charters/git-lean/definition.json\"\nworkflows_dir = \"custom-workflows\"\n", wantPath: "charters/git-lean/definition.json", wantWorkflows: "custom-workflows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := root(t)
+			if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(tc.body), 0644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := settings.Read(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.CharterName != tc.wantName || got.CharterPath != tc.wantPath || got.CharterWorkflowsDir != tc.wantWorkflows {
+				t.Fatalf("charter settings = name %q, path %q, workflows %q; want %q, %q, %q", got.CharterName, got.CharterPath, got.CharterWorkflowsDir, tc.wantName, tc.wantPath, tc.wantWorkflows)
+			}
+		})
+	}
+}
+
 func TestPreservationBoundsParseWithDefaults(t *testing.T) {
 	dir := t.TempDir()
 	got, err := settings.Read(dir)
@@ -155,6 +183,7 @@ func TestRefusalsNameFileKeyAndExpectation(t *testing.T) {
 		{"[trunk]\nbranch = 'dev//v2'", "trunk.branch", "valid short branch name"},
 		{"[trunk]\nbranch = 'dev.lock'", "trunk.branch", "valid short branch name"},
 		{"[trunk]\nbranch = '@'", "trunk.branch", "valid short branch name"},
+		{"[charter]\nnaem = 'git-lean'", "charter.naem", "a known charter key"},
 		{"[trunk]\nbranch = 'dev branch'", "trunk.branch", "valid short branch name"},
 		{"[trunk]\nbranch = 'dev~1'", "trunk.branch", "valid short branch name"},
 		{"[drain]\nother = 'x'", "drain.other", "profile"},
