@@ -4,6 +4,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakesAsync, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
 import { checkObstacleTrunkGuard, readEffectiveBase } from "./rebase_trunk.ts";
+import { awaitEndingCall } from "./ending-call.ts";
 
 function readRecord(path: string) {
 	try {
@@ -181,7 +182,7 @@ export default function obstacle(pi: any) {
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: ObstacleArgs, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: ObstacleArgs, signal: AbortSignal, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
@@ -190,7 +191,7 @@ export default function obstacle(pi: any) {
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("Pi has no session file; cannot offer obstacle.");
 			const prep = prepareObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
-			if ("result" in prep) return prep.result;
+			if ("result" in prep) return awaitEndingCall(prep.result, callId, YOLO_DURABLE_DIR, signal);
 			let wakes: string[];
 			try {
 				wakes = await queryOwedWakesAsync(since, "reporting an obstacle", sessionId);
@@ -198,7 +199,7 @@ export default function obstacle(pi: any) {
 				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), sessionFile);
 				throw error;
 			}
-			return finishObstacle(prep, callId, wakes, sessionFile);
+			return awaitEndingCall(finishObstacle(prep, callId, wakes, sessionFile), callId, YOLO_DURABLE_DIR, signal);
 		},
 	});
 }

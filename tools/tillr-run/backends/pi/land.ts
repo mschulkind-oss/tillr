@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { queryOwedWakesAsync, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
+import { awaitEndingCall } from "./ending-call.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 import { validateWorkingMethodsList, workingMethodEntrySchema } from "./working_methods.ts";
 
@@ -278,7 +279,7 @@ export default function land(pi: any) {
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown; flake_claims?: unknown; working_methods?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown; flake_claims?: unknown; working_methods?: unknown }, signal: AbortSignal, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
@@ -287,7 +288,7 @@ export default function land(pi: any) {
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("Pi has no session file; cannot offer land.");
 			const prep = prepareLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
-			if ("result" in prep) return prep.result;
+			if ("result" in prep) return awaitEndingCall(prep.result, callId, YOLO_DURABLE_DIR, signal);
 			let wakes: string[];
 			try {
 				wakes = await queryOwedWakesAsync(since, "offering", sessionId);
@@ -295,7 +296,7 @@ export default function land(pi: any) {
 				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), sessionFile);
 				throw error;
 			}
-			return finishLand(prep, callId, ctx.cwd, YOLO_DURABLE_DIR, wakes, sessionFile, args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
+			return awaitEndingCall(finishLand(prep, callId, ctx.cwd, YOLO_DURABLE_DIR, wakes, sessionFile, args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods), callId, YOLO_DURABLE_DIR, signal);
 		},
 	});
 }

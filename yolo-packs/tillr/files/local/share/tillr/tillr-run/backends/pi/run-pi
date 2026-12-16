@@ -95,6 +95,17 @@ apply_cache_retention() {
 apply_cache_retention
 if [ "$probe" -eq 0 ]; then
     preflight_brief "$brief"
+    if [ "${TILLR_CALL_BLOCKS:-}" = 1 ]; then
+        TILLR_ENDING_CAPABILITY=call-blocks
+        export TILLR_ENDING_CAPABILITY
+    elif [ "${TILLR_ENDING_CAPABILITY+set}" != set ]; then
+        staged_capability=$(lane_path "$brief" ending-capability)
+        if [ -r "$staged_capability" ]; then
+            TILLR_ENDING_CAPABILITY=$(cat "$staged_capability")
+            export TILLR_ENDING_CAPABILITY
+        fi
+        unset staged_capability
+    fi
 fi
 pi_apply_yolo_session_home
 pi_resolve_harness
@@ -381,11 +392,16 @@ if [ -n "$goal_base" ]; then
     capability=$(lane_path "$brief" ending-capability)
     [ -r "$capability" ] || refuse "the staged ending-capability file '$capability' is missing or unreadable"
     cap_val=$(cat "$capability")
+    if [ "${TILLR_ENDING_CAPABILITY:-}" = call-blocks ]; then
+        cap_val=call-blocks
+    fi
     case $cap_val in
-        call-suspends)
+        call-suspends|call-blocks)
             require_harness node
-            TILLR_CALL_SUSPENDS=1
-            export TILLR_CALL_SUSPENDS
+            if [ "$cap_val" = call-suspends ] && [ "${TILLR_ENDING_CAPABILITY:-}" != call-blocks ]; then
+                TILLR_CALL_SUSPENDS=1
+                export TILLR_CALL_SUSPENDS
+            fi
             set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/land.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/obstacle.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/surface_work.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/rebase_trunk.ts"
             if node -e '
 const fs = require("node:fs");
@@ -400,7 +416,7 @@ process.exit(ok ? 0 : 1);
             then
                 set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/no_change.ts"
             fi
-            if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+            if [ "$cap_val" = call-suspends ] && [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
                 [ -n "$session" ] && [ "${TILLR_SESSION_MODE:-new}" = resume ] || refuse "landing answer requires an existing Pi session"
                 landing_dir=$YOLO_DURABLE_DIR
                 landing_prompt=$landing_dir/landing-prompt
@@ -454,7 +470,7 @@ try {
         footer)
             ;;
         *)
-            refuse "the staged ending-capability '$capability' holds '$cap_val' (expected footer or call-suspends)"
+            refuse "the staged ending-capability '$capability' holds '$cap_val' (expected footer, call-suspends, or call-blocks)"
             ;;
     esac
     # The writer's session carries what its work uses and nothing an interactive session

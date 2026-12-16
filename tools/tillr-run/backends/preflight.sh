@@ -143,7 +143,7 @@ preflight_brief() {
     cap_val=
     IFS= read -r cap_val < "$capability" || true
     case $cap_val in
-        call-suspends)
+        call-suspends|call-blocks)
             contract="the common sections and Finishing"
             headings="${REQUIRED_HEADINGS%
 Report shape
@@ -156,7 +156,7 @@ Finishing"
         footer)
             ;;
         *)
-            refuse "the brief '$1' has unrecognized ending-capability '$cap_val' in '$capability' (expected footer or call-suspends)"
+            refuse "the brief '$1' has unrecognized ending-capability '$cap_val' in '$capability' (expected footer, call-suspends, or call-blocks)"
             ;;
     esac
     while IFS= read -r heading; do

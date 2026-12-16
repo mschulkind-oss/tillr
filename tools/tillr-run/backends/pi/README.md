@@ -15,8 +15,9 @@ prompt-file flag, and effort is Pi's own `--thinking` level rather than the muse
 | `extract-report` | The dialect: Pi's event stream in, `report.md` out. |
 | `tillr-run pi-compact` | Compact an existing session by id, without a user prompt. |
 | [`keep-going.ts`](./keep-going.ts) | The pi extension that answers an ending that misses the goal, in the same session. |
-| [`land.ts`](./land.ts) | Records a landing offer and parks the call. |
-| [`obstacle.ts`](./obstacle.ts) | Validates and records a named obstacle and parks the call. |
+| [`land.ts`](./land.ts) | Records a landing offer; parks under `call-suspends` or blocks for settlement under opt-in `call-blocks`. |
+| [`obstacle.ts`](./obstacle.ts) | Validates and records a named obstacle; uses the selected ending capability. |
+| [`ending-call.ts`](./ending-call.ts) | Polls call-id-matched answer and settlement records for `call-blocks`. |
 | `tillr-run pi-landing-call-held` | Checks the active transcript branch before a promptless landing continuation. |
 | [`testdata/land.test.mjs`](./testdata/land.test.mjs) | Exercises offer validation, parking and adapter arguments. |
 | [`testdata/keep-going.test.mjs`](./testdata/keep-going.test.mjs) | Checks that a parked call is not nudged. |
@@ -53,6 +54,13 @@ operating system's argument-size limit.
 person's session. Those names are spelled only inside the adapters; no policy, brief or
 `run.request` learns them.
 
+A staged `ending-capability` of `call-suspends` keeps the parked-tool-call behavior. The opt-in
+`call-blocks` capability uses the same ending tools but leaves them awaiting matching
+`landing-answer.json` or `landing-settled.json` records in the live Pi process; it does not
+require `parked-tool-calls`. Setting `TILLR_CALL_BLOCKS=1` opts a run into this mode and lets
+`run-pi` accept upstream Pi when its feature probe lacks `parked-tool-calls`. With neither opt-in,
+the existing feature requirement and `call-suspends`/`footer` behavior are unchanged.
+
 A backend's cache retention is declared on its row in the backend policy via
 `cache_retention` (`"short"`, `"none"`, or `"long"`), which staging passes to `run-pi` as
 `--cache-retention <mode>`. When `cache_retention` is `"short"` or `"none"`, `run-pi`
@@ -76,17 +84,18 @@ Exit: the harness's own code, 124 from the wall, 2 from a refusal.
 
 A *feature* is a name pi prints for `pi --features`, a JSON list of strings. The adapter
 never assumes which build of pi it was given: once it has resolved the binary it runs
-`pi --features` and refuses, before any model request, when a name it requires is absent.
+`pi --features` and refuses, before any model request, when a name it requires is absent—except
+that opt-in `call-blocks` does not require `parked-tool-calls`.
 
 | Feature | What it is | Why the adapter requires it |
 | --- | --- | --- |
 | `parked-tool-calls` | A tool may answer `park: true`; pi then prints a `{"type":"parked"}` event and exits 0 with the call unanswered, and opening the session again with no prompt replays that call. | The [`land`](./land.ts) and [`obstacle`](./obstacle.ts) tools end a worker's turn this way. |
 
 Upstream pi ([earendil-works/pi](https://github.com/earendil-works/pi)) does not have
-`parked-tool-calls`. [mschulkind-oss/tillr-pi](https://github.com/mschulkind-oss/tillr-pi)
-does: it is a fork of upstream pi that carries only the changes this adapter requires, with
-the intent of offering them upstream. The adapter checks the feature name, not the fork, so
-any pi that lists the name runs.
+`parked-tool-calls`. The default `call-suspends` path therefore still requires
+[mschulkind-oss/tillr-pi](https://github.com/mschulkind-oss/tillr-pi), or any Pi that advertises
+the feature. Opt-in `call-blocks` supports upstream Pi without the feature; the blocking mode
+remains explicit so existing parked-call behavior does not change by default.
 
 The refusal names the binary, the missing feature and what the probe answered:
 
@@ -105,8 +114,7 @@ with `PI_OFFLINE=1` and `PI_TELEMETRY=0` and an empty standard input.
 takes as stated and does not probe. It exists for tests whose stand-in `pi` is a short
 shell script; setting it for a real run only moves the failure to the first parked call.
 [`pi_features_test.go`](../../pi_features_test.go) covers the refusals, the accepted
-probe and the stated list. Running without the feature is a
-[roadmap entry](../../../../docs/tillr/roadmap.md), not built.
+probe and the stated list.
 
 ### Resolving rebuilt pi privately
 

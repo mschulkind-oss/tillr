@@ -265,6 +265,25 @@ PI_REQUIRED_FEATURES="parked-tool-calls"
 # any pi that lists the feature runs. `TILLR_PI_FEATURES`, a space-separated list, states
 # the features instead and skips the probe, for a caller that has already established them.
 pi_require_features() {
+    _pi_callblocks=0
+    if [ "${TILLR_ENDING_CAPABILITY:-}" = call-blocks ] || [ "${TILLR_CALL_BLOCKS:-}" = 1 ]; then
+        TILLR_ENDING_CAPABILITY=call-blocks
+        export TILLR_ENDING_CAPABILITY
+        _pi_callblocks=1
+    fi
+    # call-blocks answers the land and obstacle tools without parking, so it needs no
+    # parked-tool-calls; stock upstream pi then runs without a --features probe.
+    _pi_required=
+    for _pi_need in $PI_REQUIRED_FEATURES; do
+        if [ "$_pi_callblocks" = 1 ] && [ "$_pi_need" = parked-tool-calls ]; then
+            continue
+        fi
+        _pi_required="$_pi_required $_pi_need"
+    done
+    if [ -z "$_pi_required" ]; then
+        unset _pi_callblocks _pi_required _pi_need
+        return 0
+    fi
     if [ "${TILLR_PI_FEATURES+set}" = set ]; then
         _pi_have=$TILLR_PI_FEATURES
         _pi_source="TILLR_PI_FEATURES states"
@@ -301,7 +320,7 @@ try {
 ' 2>/dev/null || true)
         _pi_source="\`pi --features\` lists"
     fi
-    for _pi_need in $PI_REQUIRED_FEATURES; do
+    for _pi_need in $_pi_required; do
         case " $_pi_have " in
             *" $_pi_need "*) ;;
             *)
@@ -309,7 +328,7 @@ try {
                 ;;
         esac
     done
-    unset _pi_have _pi_probe _pi_source _pi_need _pi_errfile _pi_rc _pi_attempt _pi_err_line _pi_how
+    unset _pi_callblocks _pi_required _pi_have _pi_probe _pi_source _pi_need _pi_errfile _pi_rc _pi_attempt _pi_err_line _pi_how
 }
 
 pi_prepare_harness_env() {

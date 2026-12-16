@@ -10,6 +10,7 @@ import {
 	validateOutsideWorkEntry,
 } from "./outside_work.ts";
 import { readEffectiveBase } from "./rebase_trunk.ts";
+import { awaitEndingCall } from "./ending-call.ts";
 
 function readRecord(path: string) {
 	try {
@@ -138,7 +139,7 @@ export default function surfaceWork(pi: any) {
 			},
 			additionalProperties: false,
 		},
-		async execute(callId: string, args: SurfaceWorkArgs, _signal: unknown, _update: unknown, ctx: any) {
+		async execute(callId: string, args: SurfaceWorkArgs, signal: AbortSignal, _update: unknown, ctx: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
@@ -146,7 +147,7 @@ export default function surfaceWork(pi: any) {
 				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
 			const transcript = ctx.sessionManager.getSessionFile() ?? "";
 			const prep = prepareSurfaceWork(callId, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
-			if ("result" in prep) return prep.result;
+			if ("result" in prep) return awaitEndingCall(prep.result, callId, YOLO_DURABLE_DIR, signal);
 			let wakes: string[];
 			try {
 				wakes = await queryOwedWakesAsync(since, "calling surface_work", sessionId);
@@ -154,7 +155,7 @@ export default function surfaceWork(pi: any) {
 				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
 				throw error;
 			}
-			return finishSurfaceWork(prep, callId, args, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, wakes, transcript);
+			return awaitEndingCall(finishSurfaceWork(prep, callId, args, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, wakes, transcript), callId, YOLO_DURABLE_DIR, signal);
 		},
 	});
 }

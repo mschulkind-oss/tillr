@@ -566,6 +566,9 @@ export default function keepGoing(pi: any) {
 	pi.on("agent_before_settle", async (event: any, ctx: any) => {
 		const durable = process.env.YOLO_DURABLE_DIR;
 		if (durable && existsSync(join(durable, "adapter-fault.json"))) return;
+		if (process.env.TILLR_ENDING_CAPABILITY === "call-blocks" && durable && existsSync(join(durable, "landing-settled.json"))) {
+			return { entries: [...(event?.entries ?? []), { type: "custom", customType: "tillr-goal", data: { action: "settle", reason: "the landing call settled" } }] };
+		}
 		const effectiveBase = resolveEffectiveBase(durable, base);
 		const sessionEntries = ctx?.sessionManager?.getEntries?.();
 		if (Array.isArray(sessionEntries)) {
@@ -577,7 +580,7 @@ export default function keepGoing(pi: any) {
 			}
 		}
 		const pause = process.env.TILLR_PAUSE_REQUEST;
-		if (process.env.TILLR_CALL_SUSPENDS === "1") {
+		if (process.env.TILLR_CALL_SUSPENDS === "1" || process.env.TILLR_ENDING_CAPABILITY === "call-blocks") {
 			if ((pause && existsSync(pause)) || last?.stopReason !== "stop" ||
 				(event?.outcome !== undefined && event.outcome !== "completed")) return;
 			const text = textOf(last);
