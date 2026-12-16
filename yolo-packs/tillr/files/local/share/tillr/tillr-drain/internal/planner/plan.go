@@ -2141,6 +2141,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					orig := p.inputDecision(conflict.RunID)
 					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
 						w, resumeNode, loadErr = orig.Workflow, orig.NodeIndex, nil
+						if idx, ok := producingWriteStage(orig.Workflow, orig.NodeIndex); ok {
+							resumeNode = idx
+						}
 						retainedGraph = true
 						if resumeNode > 0 && hasNodes {
 							reusedFrom = orig.Attempt
@@ -4724,6 +4727,21 @@ func (p *planner) unclassifiedRunReason(itemID, latest string) string {
 // worker (ReasonReturned), or nil. It is the latest run's hold reason, read the way
 // retryHoldReason reads it, for the four outcomes a worker can act on; the refusal's own
 // record supplies the evidence.
+// producingWriteStage returns the nearest writing stage before a read-only stage (a judge
+// reviewing what a work stage wrote). A conflict answer that settles an obstacle the judge
+// raised resumes that producing stage, never the judge itself.
+func producingWriteStage(w *flowgraph.Workflow, idx int) (int, bool) {
+	if w == nil || idx < 0 || idx >= len(w.Stages) || w.Stages[idx].Access != "read_only" {
+		return 0, false
+	}
+	for i := idx - 1; i >= 0; i-- {
+		if w.Stages[i].Access == "write" {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 	latest := p.Latest[itemID]
 	if latest == "" || !p.mayBeARetry(itemID) {
