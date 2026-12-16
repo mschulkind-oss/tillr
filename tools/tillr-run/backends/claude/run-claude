@@ -157,11 +157,25 @@ if [ "$probe" -eq 1 ]; then
 fi
 
 err=$(lane_path "$brief" stream.err)
+capability=$(lane_path "$brief" ending-capability)
+staged_capability=
+if [ -r "$capability" ]; then
+    staged_capability=$(cat "$capability")
+fi
+# TILLR_CALL_BLOCKS=1 opts a call-suspends or call-blocks delivery run into call-blocks
+# (docs/design/blocking-mcp-landing-tool.md section 3): the landing MCP server holds each
+# ending call itself, so the run never suspends. A lane staged call-blocks is always a
+# call-blocks run. A footer run is never a call-blocks run, and any other value keeps the
+# call-suspends wiring below unchanged.
+call_blocks=
+if [ "$staged_capability" = call-blocks ] || { [ "${TILLR_CALL_BLOCKS:-}" = 1 ] && [ "$staged_capability" = call-suspends ]; }; then
+    call_blocks=1
+fi
 # A continuation replaces only the first prompt, never the staged brief.
 if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
     # A call-blocks run never resumes by answer, so a leftover landing-answer.json must not
     # send brief.md again.
-    if [ "${TILLR_CALL_BLOCKS:-}" = 1 ] || [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+    if [ "${TILLR_CALL_BLOCKS:-}" = 1 ] || [ -n "$call_blocks" ] || [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
         refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
     fi
 fi
@@ -256,19 +270,6 @@ target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n
 if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] && [ -r "$(lane_path "$brief" base_sha)" ] &&
     ! grep -Eq '^Run only node .+ on the .+ seat; access: read_only\.$' "$brief"; then
     goal_base=$(tr -d ' \n' <"$(lane_path "$brief" base_sha)")
-fi
-capability=$(lane_path "$brief" ending-capability)
-staged_capability=
-if [ -r "$capability" ]; then
-    staged_capability=$(cat "$capability")
-fi
-# TILLR_CALL_BLOCKS=1 opts a call-suspends or call-blocks delivery run into call-blocks
-# (docs/design/blocking-mcp-landing-tool.md section 3): the landing MCP server holds each
-# ending call itself, so the run never suspends. A footer run is never a call-blocks run, and
-# any other value keeps the call-suspends wiring below unchanged.
-call_blocks=
-if [ "${TILLR_CALL_BLOCKS:-}" = 1 ] && { [ "$staged_capability" = call-suspends ] || [ "$staged_capability" = call-blocks ]; }; then
-    call_blocks=1
 fi
 if [ -n "$goal_base" ] && { [ -n "$call_blocks" ] || [ "$staged_capability" = call-suspends ]; }; then
     require_harness "${TILLR_RUN_BIN:-tillr-run}"

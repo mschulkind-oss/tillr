@@ -146,6 +146,18 @@ func TestDefaultPreToolUseStillDefersEndingToolWithOffer(t *testing.T) {
 // a blank line between invocations), plus the scratch durable directory.
 func runClaudeAdapterStaged(t *testing.T, staged string, env ...string) (harnessArgv, runArgv string, durable string) {
 	t.Helper()
+	harnessArgv, runArgv, durable, out, err := runClaudeAdapterStagedResult(t, staged, nil, env...)
+	if err != nil {
+		t.Fatalf("run-claude: %v\n%s", err, out)
+	}
+	return harnessArgv, runArgv, durable
+}
+
+// runClaudeAdapterStagedResult is runClaudeAdapterStaged without the failure check: it returns
+// the adapter's combined output and exit error, for runs that must refuse. Each durableFiles
+// entry is written into the scratch durable directory before the run.
+func runClaudeAdapterStagedResult(t *testing.T, staged string, durableFiles map[string]string, env ...string) (harnessArgv, runArgv string, durable string, out []byte, runErr error) {
+	t.Helper()
 	adapter, err := filepath.Abs(filepath.Join("..", "backends", "claude", "run-claude"))
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +168,11 @@ func runClaudeAdapterStaged(t *testing.T, staged string, env ...string) (harness
 	durable = filepath.Join(dir, "durable")
 	for _, d := range []string{bin, worktree, durable} {
 		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range durableFiles {
+		if err := os.WriteFile(filepath.Join(durable, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,10 +216,8 @@ func runClaudeAdapterStaged(t *testing.T, staged string, env ...string) (harness
 		"STUB_HARNESS_ARGV="+harnessArgv, "STUB_RUN_ARGV="+runArgv,
 	)
 	cmd.Env = append(cmd.Env, env...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("run-claude: %v\n%s", err, out)
-	}
-	return harnessArgv, runArgv, durable
+	out, runErr = cmd.CombinedOutput()
+	return harnessArgv, runArgv, durable, out, runErr
 }
 
 func readStubFile(t *testing.T, path string) string {
@@ -259,5 +274,41 @@ func TestRunClaudeCallBlocksNeverHijacksFooterRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(durable, "ending-capability")); !os.IsNotExist(err) {
 		t.Fatalf("footer run wrote a durable ending-capability, stat err = %v", err)
+	}
+}
+
+// TestRunClaudeStagedCallBlocksWithoutEnvAttachesBlockingWiring proves that a lane staged
+// call-blocks gets the blocking landing wiring even when TILLR_CALL_BLOCKS is unset.
+func TestRunClaudeStagedCallBlocksWithoutEnvAttachesBlockingWiring(t *testing.T) {
+	harness, run, durable := runClaudeAdapterStaged(t, "call-blocks", "TILLR_CALL_BLOCKS=")
+	if args := readStubFile(t, harness); !strings.Contains(args, "--mcp-config\n"+durable+"/claude-mcp.json\n") || !strings.Contains(args, "--settings\n"+durable+"/claude-settings.json\n") {
+		t.Fatalf("call-blocks lane lacks the landing MCP config and settings:\n%s", args)
+	}
+	if prep := readStubFile(t, run); !strings.Contains(prep, "claude-landing\nprepare\n") || !strings.Contains(prep, "--blocking\n") {
+		t.Fatalf("call-blocks lane did not prepare with --blocking:\n%s", prep)
+	}
+}
+
+// TestRunClaudeStagedCallBlocksRefusesPromptlessResumeWithLeftoverAnswer proves that a
+// call-blocks lane refuses a promptless resume when a leftover landing-answer.json is present,
+// even with TILLR_CALL_BLOCKS unset, and never starts the harness.
+func TestRunClaudeStagedCallBlocksRefusesPromptlessResumeWithLeftoverAnswer(t *testing.T) {
+	harness, run, durable, out, err := runClaudeAdapterStagedResult(t, "call-blocks",
+		map[string]string{"landing-answer.json": "{\"call_id\":\"toolu_old\",\"text\":\"stale\"}\n"},
+		"TILLR_CALL_BLOCKS=", "TILLR_SESSION_MODE=resume")
+	if err == nil {
+		t.Fatalf("call-blocks promptless resume with a leftover answer ran, want a refusal:\n%s", out)
+	}
+	if !strings.Contains(string(out), "resume mode requires TILLR_RESUME_PROMPT_FILE") {
+		t.Fatalf("refusal = %q, want the resume prompt refusal", out)
+	}
+	if args := readStubFile(t, harness); args != "" {
+		t.Fatalf("refused resume started the harness:\n%s", args)
+	}
+	if prep := readStubFile(t, run); prep != "" {
+		t.Fatalf("refused resume invoked tillr-run:\n%s", prep)
+	}
+	if _, err := os.Stat(filepath.Join(durable, "landing-answer.json")); err != nil {
+		t.Fatalf("refused resume changed the leftover landing-answer.json: %v", err)
 	}
 }
