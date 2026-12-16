@@ -660,7 +660,11 @@ func TestExecMigratesARunsTableThatPredatesTheItemColumn(t *testing.T) {
 		t.Fatalf("creating the store failed: %v", err)
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`ALTER TABLE runs DROP COLUMN item_id`)
+		_, err := tx.Exec(`DROP INDEX IF EXISTS runs_live`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`ALTER TABLE runs DROP COLUMN item_id`)
 		return err
 	}); err != nil {
 		s.Close()
