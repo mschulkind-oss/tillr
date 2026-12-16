@@ -16,6 +16,39 @@ import (
 
 const NodeEndingKind = "drain.node-ending"
 
+// ObjectionInfo is the structured routing evidence carried by a stated objection.
+type ObjectionInfo struct {
+	NextActor string
+	Evidence  string
+}
+
+// ObjectionFromRecord reports a structured objection without consulting log text.
+func ObjectionFromRecord(rec run.Record) (ObjectionInfo, bool) {
+	if rec.StatedEnding == nil || rec.StatedEnding.Cause != "objection" {
+		return ObjectionInfo{}, false
+	}
+	return ObjectionInfo{NextActor: strings.TrimSpace(rec.StatedEnding.NextActor), Evidence: strings.TrimSpace(rec.StatedEnding.Evidence)}, true
+}
+
+// MinimalObstacle synthesizes the smallest routable obstacle when the named actor is
+// known. Unknown actors conservatively route to the definition/design path. The fields
+// carry the objection's evidence in the field each kind requires, so the obstacle report
+// keeps that evidence.
+func (info ObjectionInfo) MinimalObstacle() (kind string, fields map[string]string) {
+	evidence := strings.TrimSpace(info.Evidence)
+	switch actor := strings.ToLower(strings.TrimSpace(info.NextActor)); actor {
+	case "owner":
+		return actor, map[string]string{"QUESTION": evidence}
+	case "seat":
+		return actor, map[string]string{"MISSING": evidence}
+	case "access":
+		return actor, map[string]string{"MISSING": evidence, "EVIDENCE": evidence}
+	case "tooling", "trunk", "delivery":
+		return actor, map[string]string{"EVIDENCE": evidence}
+	}
+	return "definition", map[string]string{"EVIDENCE": evidence}
+}
+
 func init() {
 	if err := event.Register(NodeEndingKind, drainmodel.Utility); err != nil {
 		panic(err)

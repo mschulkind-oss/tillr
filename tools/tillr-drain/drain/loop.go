@@ -2336,6 +2336,7 @@ type laneOutcome struct {
 	err             error
 	laneRefusal     *LaneRefusalError
 	unsettledReason string
+	refused         bool
 }
 
 // holdLocal captures the item content on a staging refusal, not its place in line.
@@ -4120,6 +4121,28 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if offered && footer != "blocked" {
 		if owErr := l.settleOfferedOutsideWork(ctx, request.ItemID, request.RunID); owErr != nil {
 			return laneOutcome{err: owErr}
+		}
+	}
+	if decision.BlockConflict == nil {
+		if info, objected := statedending.ObjectionFromRecord(record); objected && workerContract(decision, request) {
+			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
+				return laneOutcome{err: err}
+			} else if stale {
+				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported objection on a stale base")}
+			}
+			obs := statedObstacle(log, info)
+			if obs.Problem == "" {
+				if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, obs, result); handled {
+					return outcome
+				}
+			}
+			if decision.NodeBaseSHA == "" {
+				decision.NodeBaseSHA = l.settleBase(lane, mainSHA)
+			}
+			if err := l.reportedBlock(ctx, decision, formatObstacleReport(obs)); err != nil {
+				return laneOutcome{err: err}
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported stated objection")}
 		}
 	}
 	if footer == "no_change" && l.allowsNoChangeDecision(decision) {

@@ -38,11 +38,12 @@ type RouteOutcome struct {
 	Stop    string
 	Err     error
 	Handled bool
+	Refused bool
 }
 
 // RouteDeps provides the loop-coupled callbacks required by RouteObstacle.
 type RouteDeps struct {
-	SettleDelivery            func(ctx context.Context) (string, error)
+	SettleDelivery            func(ctx context.Context) (string, bool, error)
 	HasRequestWords           func(ctx context.Context, itemID string) bool
 	ResolveKeptFixer          func(ctx context.Context, itemID string) (bool, error)
 	ForgetSegment             func(runID string)
@@ -72,11 +73,11 @@ type RouteDeps struct {
 func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutcome {
 	o := in.Obstacle
 	if o.Kind == ObstacleDelivery && o.Problem == "" {
-		retained, err := deps.SettleDelivery(ctx)
+		retained, refused, err := deps.SettleDelivery(ctx)
 		if err != nil {
 			return RouteOutcome{Err: err, Handled: true}
 		}
-		return RouteOutcome{Stop: retained, Handled: true}
+		return RouteOutcome{Stop: retained, Handled: true, Refused: refused}
 	}
 	head := in.HeadSHA
 	returnToWorker := func(detail, key string) RouteOutcome {
@@ -84,7 +85,7 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			return RouteOutcome{Err: err, Handled: true}
 		}
 		deps.ForgetSegment(in.RunID)
-		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
+		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true, Refused: true}
 	}
 	isRequest := !IsGeneratedItem(in.ItemID) && deps.HasRequestWords(ctx, in.ItemID)
 	if isRequest {

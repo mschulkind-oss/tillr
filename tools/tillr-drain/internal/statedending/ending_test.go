@@ -7,6 +7,37 @@ import (
 	"github.com/mschulkind-oss/tillr/graphstore"
 )
 
+func TestObjectionFromRecordAndMinimalObstacle(t *testing.T) {
+	for _, actor := range []string{"tooling", "trunk", "delivery", "design", "owner", "seat", "access", "", "unknown"} {
+		t.Run(actor, func(t *testing.T) {
+			info, ok := ObjectionFromRecord(run.Record{StatedEnding: &run.StatedEnding{Cause: "objection", NextActor: actor, Evidence: " reason "}})
+			if !ok || info.Evidence != "reason" || info.NextActor != actor {
+				t.Fatalf("ObjectionFromRecord = (%+v, %v)", info, ok)
+			}
+			kind, fields := info.MinimalObstacle()
+			want := actor
+			if want == "design" || want == "" || want == "unknown" {
+				want = "definition"
+			}
+			if kind != want {
+				t.Fatalf("MinimalObstacle kind = %q, want %q", kind, want)
+			}
+			evidenceField := map[string]string{"owner": "QUESTION", "seat": "MISSING", "access": "MISSING"}[want]
+			if evidenceField == "" {
+				evidenceField = "EVIDENCE"
+			}
+			if fields[evidenceField] != "reason" {
+				t.Fatalf("MinimalObstacle fields = %v, want %s=reason", fields, evidenceField)
+			}
+		})
+	}
+	for _, rec := range []run.Record{{}, {StatedEnding: &run.StatedEnding{Cause: "submitted"}}, {StatedEnding: &run.StatedEnding{Cause: "missing-output"}}} {
+		if info, ok := ObjectionFromRecord(rec); ok || info != (ObjectionInfo{}) {
+			t.Errorf("ObjectionFromRecord(%+v) = (%+v, %v), want empty false", rec, info, ok)
+		}
+	}
+}
+
 func TestValidateEndingClosedCauses(t *testing.T) {
 	for _, cause := range []string{"submitted", "backend-closed", "missing-output", "refused-by-check"} {
 		if err := ValidateEnding(graphstore.KindWork, graphstore.Ending{Cause: cause}); err != nil {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -17,6 +18,27 @@ import (
 // command node.
 func workerContract(d Decision, req run.Request) bool {
 	return req.Backend != "command" && d.BlockConflict == nil && !item.IsCommentItem(req.ItemID) && (d.Seat == "" || d.Seat == "build")
+}
+
+// statedObstacle is the obstacle a stated objection routes: the report's own obstacle, with
+// the objection's evidence filled into the field its kind requires where the report left
+// that field out. A report that names no kind takes the objection's actor as its kind. Its
+// Problem is recomputed from the merged fields, so it is "" only when the obstacle is complete.
+func statedObstacle(log string, info statedending.ObjectionInfo) Obstacle {
+	kind, fields := info.MinimalObstacle()
+	obs := parseObstacle(log)
+	if obs.Kind == "" {
+		obs = Obstacle{Kind: kind, Fields: map[string]string{}}
+	}
+	if obs.Kind == kind {
+		for name, value := range fields {
+			if obs.Field(name) == "" {
+				obs.Fields[name] = value
+			}
+		}
+	}
+	obs.Problem = obs.ValidateProblem()
+	return obs
 }
 
 // laneAttempted answers whether a run left an attempt in its lane: a commit off the base, or
@@ -50,7 +72,7 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 				return laneOutcome{err: err}, true
 			}
 			l.forgetSegment(req.RunID)
-			return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, base, "returned to its worker: tooling obstacle answered by recorded working method")}, true
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, base, "returned to its worker: tooling obstacle answered by recorded working method"), refused: true}, true
 		} else if wmRes.Matched {
 			o = l.augmentObstacleForFailedMethod(o, wmRes.FailureMethodKey, wmRes.ContestedTracked)
 		}
@@ -69,9 +91,9 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		HasReplayStep:         hasReplayStep,
 		DecoupleHeavyFailures: l.decoupleHeavyFailures(ctx),
 	}, triage.RouteDeps{
-		SettleDelivery: func(ctx context.Context) (string, error) {
-			_, retained, err := l.settleDeliveryObstacle(ctx, candidate, d, o, result, false)
-			return retained, err
+		SettleDelivery: func(ctx context.Context) (string, bool, error) {
+			_, retained, refused, err := l.settleDeliveryObstacle(ctx, candidate, d, o, result, false)
+			return retained, refused, err
 		},
 		HasRequestWords: func(ctx context.Context, itemID string) bool {
 			words, err := requestWordsFor(ctx, l.cfg.Store, itemID)
@@ -152,7 +174,7 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		},
 		Reportf: l.reportf,
 	})
-	return laneOutcome{stop: out.Stop, err: out.Err}, out.Handled
+	return laneOutcome{stop: out.Stop, err: out.Err, refused: out.Refused}, out.Handled
 }
 
 // settleDeliveryObstacle settles a complete `OBSTACLE: delivery` from a writing run, a
@@ -161,17 +183,17 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 // work, records the fork delivery decision ("both" when work was preserved, fork first),
 // clears the repository workflow selection and the lane's session so the fork piece starts
 // fresh in its own checkout, and releases the lane. It answers the lane's retained stop, if any.
-func (l *Loop) settleDeliveryObstacle(ctx context.Context, c Candidate, d Decision, o Obstacle, result *LoopResult, node bool) (bool, string, error) {
+func (l *Loop) settleDeliveryObstacle(ctx context.Context, c Candidate, d Decision, o Obstacle, result *LoopResult, node bool) (bool, string, bool, error) {
 	if o.Kind != ObstacleDelivery || o.Problem != "" {
-		return false, "", nil
+		return false, "", false, nil
 	}
 	recorded, err := l.recordedDelivery(ctx, c.ItemID)
 	if err != nil {
-		return true, "", err
+		return true, "", false, err
 	}
 	known, err := deliveryCatalog(l.cfg.Root)
 	if err != nil {
-		return true, "", err
+		return true, "", false, err
 	}
 	dc := boundary.DeliveryObstacleCase{Fork: o.Field("FORK"), Known: known, GeneratedRepair: IsGeneratedRepair(c.ItemID), ForkStaged: l.laneForkTarget(c.LaneID) != "", Recorded: recorded}
 	outcome := func(name string) error {
@@ -182,41 +204,41 @@ func (l *Loop) settleDeliveryObstacle(ctx context.Context, c Candidate, d Decisi
 	}
 	if problem := dc.Problem(); problem != "" {
 		if err := outcome("refused"); err != nil {
-			return true, "", err
+			return true, "", false, err
 		}
 		c.RefusalDetail = missingOutputDetail("the delivery obstacle does not apply: " + problem)
 		if err := l.refuse(ctx, c, result, RefusalNoOp); err != nil {
-			return true, "", err
+			return true, "", false, err
 		}
 		l.forgetSegment(c.RunID)
 		if stop := l.abandonFromBase(ctx, c.LaneID, c.RunID, c.HeadSHA, c.BaseSHA, "returned to its worker: delivery obstacle does not apply"); stop != "" || !node {
-			return true, stop, nil
+			return true, stop, true, nil
 		}
-		return true, "", l.markExamined(ctx, d)
+		return true, "", true, l.markExamined(ctx, d)
 	}
 	paths, err := l.uncommittedPaths(ctx, c.Worktree)
 	if err != nil {
-		return true, "", err
+		return true, "", false, err
 	}
 	preserved := c.HeadSHA != c.BaseSHA || len(paths) > 0
 	if err := outcome("blocked"); err != nil {
-		return true, "", err
+		return true, "", false, err
 	}
 	l.forgetSegment(c.RunID)
 	if stop := l.abandonFromBase(ctx, c.LaneID, c.RunID, c.HeadSHA, c.BaseSHA, "delivery obstacle: restaged onto fork "+dc.Fork); stop != "" {
-		return true, stop, nil
+		return true, stop, false, nil
 	}
 	if err := l.recordDeliveryRestage(ctx, c.ItemID, dc.Decision(preserved)); err != nil {
-		return true, "", err
+		return true, "", false, err
 	}
 	if err := os.Remove(filepath.Join(l.laneDirPath(c.LaneID), SessionIDFile)); err != nil && !os.IsNotExist(err) {
-		return true, "", err
+		return true, "", false, err
 	}
 	l.reportf("loop: %s named a delivery obstacle: restaged onto fork %s\n", c.ItemID, dc.Fork)
 	if node {
-		return true, "", l.markExamined(ctx, d)
+		return true, "", false, l.markExamined(ctx, d)
 	}
-	return true, "", nil
+	return true, "", false, nil
 }
 
 // recordDeliveryRestage appends the delivery decision and drops the repository run's

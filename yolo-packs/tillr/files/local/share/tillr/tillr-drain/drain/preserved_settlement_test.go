@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,7 +14,11 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -35,6 +40,267 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	writeForkFile(t, filepath.Join(l.laneTarget(d.LaneID), "base.txt"), "earlier work\n")
 	return f, l, d, rec
+}
+
+type objectionCountingSteps struct {
+	*recordingSteps
+	gates int
+}
+
+func (s *objectionCountingSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	s.gates++
+	return s.recordingSteps.Gate(ctx, c)
+}
+
+func TestObjectionSettlementSkipsGateAndPreservesWorkerCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name, actor, report string
+		commit              bool
+	}{
+		{"tooling-footer", "tooling", "OBSTACLE: tooling\nCOMMAND: go test\nPATHS: tools/x\nEVIDENCE: unavailable\nRESULT: blocked\n", false},
+		{"tooling-incomplete-footer-with-commit", "tooling", "OBSTACLE: tooling\n", true},
+		{"design-fallback", "design", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, d, rec := savedFixture(t)
+			steps := &objectionCountingSteps{recordingSteps: &recordingSteps{}}
+			l.cfg.Steps = steps
+			judgeFreshDispatches := 0
+			l.cfg.PostGateReaders = func(context.Context, Candidate, postgatereview.Session) ([]byte, error) {
+				judgeFreshDispatches++
+				return nil, errors.New("objected run dispatched a judge-fresh reader")
+			}
+			if tc.commit {
+				target := l.laneTarget(d.LaneID)
+				writeForkFile(t, filepath.Join(target, "worker.txt"), "preserve me\n")
+				runGit(t, target, "add", "worker.txt")
+				runGit(t, target, "commit", "-qm", "worker commit")
+			}
+			rec.StatedEnding = &run.StatedEnding{Cause: "objection", NextActor: tc.actor, Evidence: "blocked by the stated obstacle"}
+			report := tc.report
+			out := l.settle(context.Background(), d, rec, report, runGit(t, f.root, "rev-parse", TrunkRef), "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
+			if out.err != nil {
+				t.Fatalf("settle: %+v", out)
+			}
+			if steps.gates != 0 {
+				t.Fatalf("objected run invoked gate %d times", steps.gates)
+			}
+			if judgeFreshDispatches != 0 {
+				t.Fatalf("objected run dispatched %d judge-fresh readers, want 0", judgeFreshDispatches)
+			}
+			if tc.commit {
+				ref := preservedPrefix + rec.RunID
+				if got := runGit(t, f.root, "show", ref+":worker.txt"); got != "preserve me" {
+					t.Fatalf("worker commit was not preserved at %s: %q", ref, got)
+				}
+			}
+		})
+	}
+}
+
+func TestObjectionStatedObstacleKeepsEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, actor, evidence, report string
+		wantKind                      string
+		wantComplete                  bool
+		wantReportLine                string
+	}{
+		{"owner-question", "owner", "which schema wins?", "", "owner", true, "QUESTION: which schema wins?"},
+		{"seat-missing", "seat", "the model cannot run the migration", "", "seat", false, "MISSING: the model cannot run the migration"},
+		{"access-missing", "access", "the signing key is absent", "", "access", true, "MISSING: the signing key is absent"},
+		{"unknown-actor-definition", "design", "the brief contradicts the tree", "", "definition", false, "EVIDENCE: the brief contradicts the tree"},
+		{"tooling-no-command-never-routes", "tooling", "hung", "OBSTACLE: tooling\nPATHS: tools/x\nRESULT: blocked\n", "tooling", false, "EVIDENCE: hung"},
+		{"tooling-complete-keeps-command", "tooling", "hung", "OBSTACLE: tooling\nCOMMAND: go test ./drain\nPATHS: tools/x\nRESULT: blocked\n", "tooling", true, "COMMAND: go test ./drain"},
+		{"report-kind-wins-over-actor", "owner", "e", "OBSTACLE: definition\nCRITERIA: c1\nRESULT: blocked\n", "definition", false, "CRITERIA: c1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obs := statedObstacle(tc.report, statedending.ObjectionInfo{NextActor: tc.actor, Evidence: tc.evidence})
+			if obs.Kind != tc.wantKind {
+				t.Fatalf("kind = %q, want %q", obs.Kind, tc.wantKind)
+			}
+			if complete := obs.Problem == ""; complete != tc.wantComplete {
+				t.Fatalf("complete = %v (problem %q), want %v", complete, obs.Problem, tc.wantComplete)
+			}
+			if report := formatObstacleReport(obs); !strings.Contains(report, tc.wantReportLine) {
+				t.Fatalf("formatted report lost %q:\n%s", tc.wantReportLine, report)
+			}
+		})
+	}
+}
+
+func TestObjectionNodeSettlementSkipsCandidateAdmission(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	d.Workflow = &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}}
+	d.NodeIndex = 0
+	d.Seat = "build"
+	rec.StatedEnding = &run.StatedEnding{Cause: "objection", NextActor: "design", Evidence: "the brief is inconsistent"}
+	handled, err := l.settleNodeFormat(context.Background(), d, rec, "", runGit(t, f.root, "rev-parse", TrunkRef), &LoopResult{}, false, nil)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want handled without error", handled, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, rec.RunID).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "blocked" {
+			t.Fatalf("node outcome %q, want blocked", outcome)
+		}
+		var examined int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, examinationDoneKind, rec.RunID).Scan(&examined); err != nil {
+			return err
+		}
+		if examined != 1 {
+			t.Fatalf("examinationDoneKind count = %d, want 1: the objection must end at markExamined", examined)
+		}
+		return nil
+	})
+	stale, err := l.staleBlockedReport(context.Background(), d)
+	if err != nil || stale {
+		t.Fatalf("staleBlockedReport on a base that lacks nothing = (%v, %v), want (false, nil)", stale, err)
+	}
+}
+
+func TestObjectionNodeStatedToolingAnsweredByRecordedMethod(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	d.Workflow = &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}}
+	d.NodeIndex = 0
+	d.Seat = "build"
+	method := item.WorkingMethodEntry{
+		MethodKey:  "pip/offline-wheelhouse",
+		Summary:    "Install from /opt/wheelhouse offline",
+		Commands:   []string{"pip install"},
+		Paths:      []string{"pyproject.toml"},
+		Symptom:    "Temporary failure in name resolution",
+		Recipe:     "pip install --no-index --find-links /opt/wheelhouse -r requirements.txt",
+		RetireWhen: "wheelhouse flag wired into .justfile",
+	}
+	if err := l.settleLandedWorkingMethodsInTxOrDirect(context.Background(), "item-working-methods", "run-working-methods", runGit(t, f.root, "rev-parse", TrunkRef), []item.WorkingMethodEntry{method}); err != nil {
+		t.Fatal(err)
+	}
+	rec.StatedEnding = &run.StatedEnding{Cause: "objection", NextActor: "tooling", Evidence: method.Symptom}
+	report := "OBSTACLE: tooling\nCOMMAND: pip install -r requirements.txt\nPATHS: pyproject.toml\nEVIDENCE: Temporary failure in name resolution\n"
+	handled, err := l.settleNodeFormat(context.Background(), d, rec, report, runGit(t, f.root, "rev-parse", TrunkRef), &LoopResult{}, false, nil)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want handled without error", handled, err)
+	}
+	assertObjectionNodeOutcome(t, f, rec.RunID, "refused")
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var answered, refused int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.tooling-obstacle-answered-by-method'`).Scan(&answered); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.refusal' AND object_id = ?`, rec.RunID).Scan(&refused); err != nil {
+			return err
+		}
+		if answered != 1 || refused != 1 {
+			t.Fatalf("answered/refused events = %d/%d, want 1/1", answered, refused)
+		}
+		return nil
+	})
+}
+
+func TestObjectionNodeRouteObstacleRecordsTerminalOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name, report, want string
+	}{
+		{"blocking-hold", "OBSTACLE: tooling\nCOMMAND: go test ./missing\nPATHS: missing/tool\nEVIDENCE: unavailable\n", "blocked"},
+		{"refusal-no-op", "OBSTACLE: delivery\nFORK: not-a-real-fork\n", "refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, d, rec := savedFixture(t)
+			d.Workflow = &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}}
+			d.NodeIndex = 0
+			d.Seat = "build"
+			rec.StatedEnding = &run.StatedEnding{Cause: "objection", NextActor: "tooling", Evidence: "the obstacle applies"}
+			handled, err := l.settleNodeFormat(context.Background(), d, rec, tc.report, runGit(t, f.root, "rev-parse", TrunkRef), &LoopResult{}, false, nil)
+			if err != nil || !handled {
+				t.Fatalf("settleNodeFormat = (%v, %v), want handled without error", handled, err)
+			}
+			assertObjectionNodeOutcome(t, f, rec.RunID, tc.want)
+		})
+	}
+}
+
+func TestObjectionNodeStaleBaseIsBlockedWithoutConflict(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+	if s, err := store.Open(ctx, f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+		s.Close()
+	}
+	work, _ := staleDispatch(t, f, l, "item-a")
+	d := work.Decision
+	d.Workflow = &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}}
+	d.NodeIndex = 0
+	d.Seat = "build"
+	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit, StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), StatedEnding: &run.StatedEnding{Cause: "objection", NextActor: "design", Evidence: "the staged base lacks the ready item"}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	handled, err := l.settleNodeFormat(ctx, d, rec, "", work.BaseSHA, &LoopResult{}, false, nil)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want handled without error", handled, err)
+	}
+	assertObjectionNodeOutcome(t, f, rec.RunID, "blocked")
+	if c, ok := conflictOf(t, f, d.ItemID); ok {
+		t.Fatalf("stale objection raised conflict: %+v", c)
+	}
+}
+
+func TestObjectionNodeFooterlessExplicitCleanWorktree(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	d.Workflow = &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}}
+	d.WorkflowSource = "explicit"
+	d.NodeIndex = 0
+	d.Seat = "build"
+	rec.StatedEnding = &run.StatedEnding{Cause: "objection", NextActor: "design", Evidence: "the explicit brief is inconsistent"}
+	handled, err := l.settleNodeFormat(context.Background(), d, rec, "", runGit(t, f.root, "rev-parse", TrunkRef), &LoopResult{}, false, nil)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want objection handled rather than unread-report restart", handled, err)
+	}
+	assertObjectionNodeOutcome(t, f, rec.RunID, "blocked")
+}
+
+func assertObjectionNodeOutcome(t *testing.T, f refusalLoopFixture, runID, want string) {
+	t.Helper()
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, runID).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != want {
+			t.Fatalf("node outcome %q, want %q", outcome, want)
+		}
+		var examined int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, examinationDoneKind, runID).Scan(&examined); err != nil {
+			return err
+		}
+		if examined != 1 {
+			t.Fatalf("examinationDoneKind count = %d, want 1", examined)
+		}
+		return nil
+	})
+}
+
+func TestObjectionSubmittedSettlementStillRunsGate(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	steps := &objectionCountingSteps{recordingSteps: &recordingSteps{}}
+	l.cfg.Steps = steps
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "worker.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), ItemFenceFile), "worker.txt\n")
+	target := l.laneTarget(d.LaneID)
+	writeForkFile(t, filepath.Join(target, "worker.txt"), "submitted\n")
+	runGit(t, target, "add", "-A")
+	runGit(t, target, "commit", "-qm", "submitted work")
+	rec.StatedEnding = &run.StatedEnding{Cause: "submitted"}
+	out := l.settle(context.Background(), d, rec, "RESULT: done\n", runGit(t, f.root, "rev-parse", TrunkRef), "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
+	if out.err != nil {
+		t.Fatalf("settle: %+v", out)
+	}
+	if steps.gates == 0 {
+		t.Fatal("submitted run did not reach the gate")
+	}
 }
 
 func TestSettlementSavesBlockedNoCandidateAndOrphanedWork(t *testing.T) {

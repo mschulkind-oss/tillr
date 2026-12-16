@@ -1042,7 +1042,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if artifactsCompleted && !readableFooter(footer) {
 		footer = "done"
 	}
-	if stage.Kind == "agent" && !offered && !artifactsCompleted && footer != "blocked" && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
+	if _, objected := statedending.ObjectionFromRecord(rec); stage.Kind == "agent" && !offered && !artifactsCompleted && footer != "blocked" && !objected && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
 		// An exit-zero agent run with no report is a refusal to its builder, never a read
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
@@ -1106,6 +1106,50 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		if class == AttemptInfrastructure {
 			return true, l.holdFailedWorkflowNode(ctx, d, base, rec, result)
+		}
+		if !offered && d.BlockConflict == nil && d.RunRequest != nil && workerContract(d, *d.RunRequest) && effectiveAccess == "write" {
+			if info, objected := statedending.ObjectionFromRecord(rec); objected {
+				if stale, err := l.staleBlockedReport(ctx, d); err != nil {
+					return true, err
+				} else if stale {
+					if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+						return true, err
+					}
+					if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, base, "reported objection on a stale base"); stop != "" {
+						return true, retainedAfter(d.LaneID, stop)
+					}
+					return true, l.markExamined(ctx, d)
+				}
+				obs := statedObstacle(log, info)
+				if obs.Problem == "" {
+					if outcome, handled := l.routeObstacle(ctx, d, *d.RunRequest, d.LaneID, "", base, obs, result); handled {
+						if outcome.err != nil {
+							return true, outcome.err
+						}
+						name := "blocked"
+						if outcome.refused {
+							name = "refused"
+						}
+						if err := l.nodeOutcome(ctx, d, name); err != nil {
+							return true, err
+						}
+						if outcome.stop != "" {
+							return true, retainedAfter(d.LaneID, outcome.stop)
+						}
+						return true, l.markExamined(ctx, d)
+					}
+				}
+				if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+					return true, err
+				}
+				if err := l.reportedBlock(ctx, d, formatObstacleReport(obs)); err != nil {
+					return true, err
+				}
+				if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, base, "reported stated objection"); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
 		}
 		if rec.State == run.StateExited && !readableFooter(footer) && !noChangeAllowed && !(d.WorkflowSource == "implicit" && effectiveAccess == "write" && !l.nonLanding && strings.TrimSpace(dirty) != "") {
 			repeats, err := l.unreadReportRepeats(ctx, d, rec)
@@ -1290,7 +1334,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			if footer == "blocked" || footer == "trunk-broken" {
 				if obs := parseObstacle(log); obs.Kind == ObstacleDelivery && obs.Problem == "" && effectiveAccess == "write" {
 					c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: l.settleBase(d.LaneID, base), HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID)}
-					_, retained, err := l.settleDeliveryObstacle(ctx, c, d, obs, result, true)
+					_, retained, _, err := l.settleDeliveryObstacle(ctx, c, d, obs, result, true)
 					if retained != "" && err == nil {
 						return true, retainedAfter(d.LaneID, retained)
 					}
