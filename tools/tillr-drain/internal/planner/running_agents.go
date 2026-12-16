@@ -3,6 +3,7 @@ package planner
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -252,6 +253,11 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			}
 		}
 		if itemID != "" && (expressByID[itemID] || settledItems[itemID]) {
+			continue
+		}
+		if stale, err := staleDrainingHold(r, faults, itemID); err != nil {
+			return nil, nil, err
+		} else if stale {
 			continue
 		}
 		if held, err := EndedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
@@ -634,6 +640,33 @@ func RunItemID(r *store.Reader, runID string) (string, error) {
 		return "", nil
 	}
 	return itemID.String, err
+}
+
+// staleDrainingHold reports whether a draining lane's item has no live worker to
+// wait on: a stale-base hold, or an item blocked waiting on the owner. Such a lane
+// keeps no ordinary berth.
+func staleDrainingHold(r *store.Reader, faults map[string]runhistory.ItemFault, itemID string) (bool, error) {
+	if itemID == "" {
+		return false, nil
+	}
+	if f, held := faults[itemID]; held && f.Reason == drainmodel.ReasonStaleBase {
+		return true, nil
+	}
+	var state string
+	if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if state != drainmodel.StateBlocked {
+		return false, nil
+	}
+	wait, _, err := item.ReadWaitingOn(r, itemID)
+	if err != nil {
+		return false, err
+	}
+	return wait != nil && wait.Waiter == "owner", nil
 }
 
 func EndedRunHeldOnFault(r *store.Reader, faults map[string]runhistory.ItemFault, itemID, runID string, work *PendingWork) (bool, error) {

@@ -88,6 +88,48 @@ func TestCollectOccupancySnapshotCountsBlockedConflictLeasesOnRestart(t *testing
 	}
 }
 
+func TestCollectOccupancySnapshotIgnoresOwnerWaitingDrainingLaneOnRestart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	leaseUntil := now.Add(5 * time.Minute).UnixMilli()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES('item-owner-wait', 'Owner wait', 'in-queue', 'build', 0, ?)`, nowMS); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":"needs a decision"}' WHERE item_id='item-owner-wait'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('item-owner-wait', ?, 'run-owner-wait-1', ?)`, drainmodel.LaneStateLeased, leaseUntil); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at) VALUES('run-owner-wait-1', 'item-owner-wait', 'agy-build', 'build', 'item-owner-wait', 'running', ?, 0)`, nowMS)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var snap OccupancySnapshot
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, nil, true, nil)
+		return rErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if owner, ok := snap.Ordinary["run-owner-wait-1"]; ok {
+		t.Fatalf("owner-waiting draining lane holds an ordinary berth: %s", owner)
+	}
+}
+
 func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	t.Parallel()
 

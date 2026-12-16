@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/docquestions"
@@ -338,6 +341,17 @@ func recordSetAside(tx *store.Tx, c Candidate, ref, why string, at time.Time) er
 	return appendEffect(tx, itemFaultKind, c.ItemID, f, at)
 }
 
+// legacyPoolLaneWorktree reports whether a candidate recorded before item worktrees
+// lives in a pool lane's worktree under an alternate or retired lane root. Set-aside
+// then works in that recorded checkout instead of the current lane target.
+func legacyPoolLaneWorktree(c Candidate) bool {
+	if !drainmodel.IsPoolLaneName(c.LaneID) || filepath.Base(c.Worktree) != WorktreeDir || filepath.Base(filepath.Dir(c.Worktree)) != c.LaneID {
+		return false
+	}
+	info, err := os.Stat(c.Worktree)
+	return err == nil && info.IsDir()
+}
+
 // SetAside preserves a committed candidate at the run's named retention ref and
 // releases the lane together with an append-only rework hold. Git cannot enlist
 // in SQLite: the retention ref is written first, and a failed database commit
@@ -382,7 +396,7 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		}
 		laneReleased = w.LaneReleased
 		ref = "refs/tillr/runs/" + c.RunID
-		if !laneReleased && c.Worktree != l.laneTarget(c.LaneID) {
+		if !laneReleased && c.Worktree != l.laneTarget(c.LaneID) && !legacyPoolLaneWorktree(c) {
 			return Usagef("candidate %q is not in its assigned lane", c.RunID)
 		}
 		if !laneReleased && (laneState != run.LaneStateIdle || leasedRun != nil) {

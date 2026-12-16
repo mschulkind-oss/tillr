@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -167,6 +168,23 @@ func TestSetAsideAllowsLaneLeasedToDeadRunOnStoppedLoop(t *testing.T) {
 	}
 	if holder := laneHolder(t, p.f, "lane-1"); holder != "" {
 		t.Fatalf("lane-1 still leased after set-aside: %q", holder)
+	}
+}
+
+func TestSetAsideAcceptsLegacyPoolLaneCandidateFromRetiredLaneRoot(t *testing.T) {
+	p := newPendingTerminalFixture(t, true, "")
+	l := p.replacement(t, &terminalSteps{})
+	legacy := l.lanePath("lane-1")
+	l.cfg.LaneRoot = filepath.Join(t.TempDir(), "retired-lanes")
+	ref, err := l.SetAside(context.Background(), "item-a", "needs rework")
+	if err != nil {
+		t.Fatalf("SetAside refused a legacy candidate in a retired lane root: %v", err)
+	}
+	if got := runGit(t, p.f.root, "rev-parse", ref); got != p.head {
+		t.Fatalf("retained %s, want %s", got, p.head)
+	}
+	if got := runGit(t, legacy, "rev-parse", "HEAD"); got != p.base {
+		t.Fatalf("legacy checkout not reset: %s", got)
 	}
 }
 
