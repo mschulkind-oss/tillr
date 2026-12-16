@@ -3675,6 +3675,22 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 	return statepartition.EvaluateAndRecord(ctx, s, "drain-pass", at)
 }
 
+// laneSaturated reports whether ready work holds on a busy berth (no-lane, or the
+// ordinary pool cap) and the pass offers nothing that could take one: no plan dispatches,
+// retries, or hands work to a coordinator.
+func laneSaturated(plans []plannedApplication) bool {
+	waitingOnBerth := false
+	for _, p := range plans {
+		if p.decision.Action != ActionHold {
+			return false
+		}
+		if p.decision.Reason == ReasonNoLane || p.decision.Reason == ReasonAgentLimit {
+			waitingOnBerth = true
+		}
+	}
+	return waitingOnBerth
+}
+
 func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, err error) {
 	if l.cfg.Store != "" && len(l.sessionOptions) == 0 {
 		if ws, werr := store.Open(ctx, l.cfg.Store, false); werr == nil {
@@ -4229,7 +4245,10 @@ plans:
 		l.runWorktreeCollection(ctx)
 		endCollect()
 	}
-	if timing.Applied > 0 || timing.TickID != "" {
+	// A saturated pass (every ready item waits on a busy berth, nothing can take one)
+	// re-plans to the same answer, so it waits for a trigger instead of re-planning at once.
+	saturated := laneSaturated(plans)
+	if timing.Applied > 0 || (timing.TickID != "" && !saturated) {
 		l.idleWait.detail = ""
 		l.idleWait.nextExpiry = time.Time{}
 		return "", nil
