@@ -762,6 +762,21 @@ func retryFace(args []string) int {
 	return record.ExitOK
 }
 
+// resolveResumeRunBin applies the same sibling and partial-bundle rules as loop startup
+// before a resume continues with the run face.
+func resolveResumeRunBin(runBin string) (string, error) {
+	self, _ := selfExecutable()
+	found, err := siblings.Resolve(runBin, self, "tillr-run", lookPath)
+	var partial *siblings.Error
+	if errors.As(err, &partial) {
+		return "", drain.Usagef("--run-bin: %s", partial.Msg)
+	}
+	if err != nil {
+		return runBin, nil
+	}
+	return found, nil
+}
+
 // resumeFace continues one run that died without a verdict, from its own harness session.
 //
 // It is a face of its own rather than a plan decision because a resume is not a dispatch: the
@@ -803,10 +818,11 @@ func resumeFace(args []string) int {
 	// A resume judges nothing, so the step set is the run face alone: an item-state or gate
 	// binary here would be a step this face never calls.
 	if *runBin == "tillr-run" {
-		self, _ := selfExecutable()
-		if found, err := siblings.Resolve(*runBin, self, "tillr-run", lookPath); err == nil {
-			*runBin = found
+		resolved, err := resolveResumeRunBin(*runBin)
+		if err != nil {
+			return fail(err)
 		}
+		*runBin = resolved
 	}
 	propagateRunBinEnv(*runBin)
 	steps := &drain.ProcessSteps{

@@ -71,3 +71,23 @@ func TestProgramOptionLoneBinaryResolvesViaPATH(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestResolveResumeRunBinUsesSiblingAndRefusesPartialBundle(t *testing.T) {
+	dir := t.TempDir()
+	self := touchExe(t, filepath.Join(dir, "tillr-drain"))
+	want := touchExe(t, filepath.Join(dir, "tillr-run"))
+	stubProgramResolution(t, self, "/usr/bin/tillr-run")
+	got, err := resolveResumeRunBin("tillr-run")
+	if err != nil || got != want {
+		t.Fatalf("sibling: got %q, %v; want %q", got, err, want)
+	}
+
+	partial := t.TempDir()
+	self = touchExe(t, filepath.Join(partial, "tillr-drain"))
+	touchExe(t, filepath.Join(partial, "tillr-item"))
+	stubProgramResolution(t, self, "/usr/bin/tillr-run")
+	got, err = resolveResumeRunBin("tillr-run")
+	if err == nil || got != "" || !strings.Contains(err.Error(), filepath.Join(partial, "tillr-run")) {
+		t.Fatalf("partial bundle: got %q, %v", got, err)
+	}
+}

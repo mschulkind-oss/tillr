@@ -3,6 +3,7 @@ package siblings
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,6 +128,47 @@ func TestLazyPackSiblingBeforePATH(t *testing.T) {
 	got, err = Resolve("", self, "tillr-drain", pathHas("/p/tillr-drain"))
 	if err != nil || got != "/p/tillr-drain" {
 		t.Fatalf("got %q, %v; want PATH", got, err)
+	}
+}
+
+func TestRealExecutableCopiesResolveBesideSelfNotPATH(t *testing.T) {
+	current, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := t.TempDir()
+	self := filepath.Join(bundle, "tillr")
+	want := filepath.Join(bundle, "tillr-drain")
+	for _, path := range []string{self, want} {
+		if err := os.WriteFile(path, body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pathDir := t.TempDir()
+	pathCopy := filepath.Join(pathDir, "tillr-drain")
+	if err := os.WriteFile(pathCopy, body, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", pathDir)
+	got, err := Resolve("", self, "tillr-drain", exec.LookPath)
+	if err != nil || got != want {
+		t.Fatalf("real sibling: got %q, %v; want %q", got, err, want)
+	}
+
+	partial := t.TempDir()
+	partialSelf := filepath.Join(partial, "tillr")
+	other := filepath.Join(partial, "tillr-run")
+	for _, path := range []string{partialSelf, other} {
+		if err := os.WriteFile(path, body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Resolve("", partialSelf, "tillr-drain", exec.LookPath); err == nil {
+		t.Fatal("real partial bundle unexpectedly fell through to PATH")
 	}
 }
 
