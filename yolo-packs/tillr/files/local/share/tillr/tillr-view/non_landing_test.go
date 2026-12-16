@@ -281,7 +281,7 @@ func TestLandingCompletesAndFinishedByState(t *testing.T) {
 }
 
 func TestStatusCharterGitLeanAndDefault(t *testing.T) {
-	// 1. Default-charter store emits "charter": "git-landing" in JSON and omits charter from human header.
+	// 1. Default-charter store emits its default charter name in JSON and omits charter from human header.
 	hDefault := newServeHarness(t)
 	var asText bool
 	envDefault, code := statusFaceFormat([]string{"--store", hDefault.store, "--root", t.TempDir(), "--json"}, &asText)
@@ -363,7 +363,7 @@ func TestStatusCharterGitLeanAndDefault(t *testing.T) {
 }
 
 func TestSnapshotCharterGitLeanAndDefault(t *testing.T) {
-	// 1. Default-charter store returns HTTP 200 with "charter": "git-landing".
+	// 1. Default-charter store returns HTTP 200 with the default charter name.
 	hDefault := newServeHarness(t)
 	status, _, rawDefault := hDefault.get("/api/v1/snapshot")
 	if status != http.StatusOK {

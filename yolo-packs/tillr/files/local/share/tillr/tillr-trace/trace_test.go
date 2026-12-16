@@ -235,6 +235,12 @@ func makeStore(t *testing.T, path string, rows []storeRunSeed) {
 	}
 	defer db.Close()
 	execProviderSeeds(t, db)
+	insertRunSeeds(t, db, rows)
+}
+
+// insertRunSeeds writes the run and lane rows for each seed into a store that already has the run schema.
+func insertRunSeeds(t *testing.T, db *sql.DB, rows []storeRunSeed) {
+	t.Helper()
 	for _, row := range rows {
 		startedAt := row.startedAt
 		if startedAt == 0 {

@@ -1074,13 +1074,13 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
 		}
-		want := "WARN charter-store: store .tillr/state.db uses charter git-lean, but .tillr.toml uses the built-in git-landing charter — re-initialize or migrate the store"
+		want := "WARN charter-store: store .tillr/state.db uses charter git-lean, but .tillr.toml uses the built-in " + definition.GitLandingName + " charter — re-initialize or migrate the store"
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
 		}
 	})
 
-	t.Run("git-landing store with built-in config stays silent", func(t *testing.T) {
+	t.Run("default store with built-in config stays silent", func(t *testing.T) {
 		root := buildDoctorFixture(t)
 
 		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
@@ -1144,7 +1144,7 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
 		}
-		want := "WARN charter-store: store .tillr/state.db uses charter git-landing, but .tillr.toml configures git-lean — re-initialize or migrate the store"
+		want := "WARN charter-store: store .tillr/state.db uses charter " + definition.GitLandingName + ", but .tillr.toml configures git-lean — re-initialize or migrate the store"
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
 		}

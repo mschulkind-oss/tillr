@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbin"
 	_ "modernc.org/sqlite"
@@ -321,8 +322,8 @@ func TestCheckReportsEveryContractField(t *testing.T) {
 	if p.Action != "check" {
 		t.Fatalf("action is %q, want %q", p.Action, "check")
 	}
-	if p.Charter != "git-landing" {
-		t.Fatalf("charter is %q, want git-landing", p.Charter)
+	if p.Charter != definition.GitLandingName {
+		t.Fatalf("charter is %q, want %s", p.Charter, definition.GitLandingName)
 	}
 	if p.SchemaVersion != store.SchemaVersion {
 		t.Fatalf("schema_version is %d, want %d", p.SchemaVersion, store.SchemaVersion)

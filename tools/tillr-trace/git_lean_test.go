@@ -2,37 +2,63 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// gitLeanStore creates a tillr store with the git-lean charter recorded, then seeds
-// the run rows the drain would have written, through the same helper the other tests use.
+// gitLeanStore creates a tillr store with the git-lean charter recorded in its meta table,
+// then seeds the run rows the drain would have written. This module does not import
+// tillr/definition, so the charter record is written here in the shape that package decodes.
 func gitLeanStore(t *testing.T, path string, rows []storeRunSeed) {
 	t.Helper()
-	ctx := context.Background()
-	content, err := os.ReadFile(filepath.Join(testRepoRoot, "config", "tillr", "charters", "git-lean", "definition.json"))
+	def := filepath.Join(testRepoRoot, "config", "tillr", "charters", "git-lean", "definition.json")
+	content, err := os.ReadFile(def)
 	if err != nil {
-		t.Fatalf("read git-lean definition: %v", err)
+		t.Fatalf("read git-lean charter: %v", err)
 	}
-	s, err := store.Open(ctx, path, true)
+	var head struct {
+		Name    string `json:"definition"`
+		Version int    `json:"version"`
+	}
+	if err := json.Unmarshal(content, &head); err != nil {
+		t.Fatalf("decode git-lean charter: %v", err)
+	}
+	raw, err := json.Marshal(struct {
+		Name    string `json:"definition"`
+		Version int    `json:"version"`
+		Content string `json:"content"`
+		SHA256  string `json:"sha256"`
+		Default bool   `json:"default"`
+	}{head.Name, head.Version, string(content), fmt.Sprintf("%x", sha256.Sum256(content)), false})
 	if err != nil {
-		t.Fatalf("create store %s: %v", path, err)
+		t.Fatal(err)
 	}
-	if _, err := definition.Set(ctx, s, content); err != nil {
-		_ = s.Close()
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatalf("create git-lean store: %v", err)
+	}
+	if err := s.WriteMeta("store.definition", string(raw)); err != nil {
+		s.Close()
 		t.Fatalf("record git-lean charter: %v", err)
 	}
 	if err := s.Close(); err != nil {
-		t.Fatalf("close store: %v", err)
+		t.Fatalf("close git-lean store: %v", err)
 	}
-	makeStore(t, path, rows)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open sqlite %s: %v", path, err)
+	}
+	defer db.Close()
+	execProviderSeeds(t, db)
+	insertRunSeeds(t, db, rows)
 }
 
 func TestGitLeanCharterStoreInspectsCleanly(t *testing.T) {

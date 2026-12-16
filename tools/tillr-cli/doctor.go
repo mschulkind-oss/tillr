@@ -682,7 +682,7 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 		return doctorCheckResult{
 			name:   "charter",
 			ok:     true,
-			detail: "no custom charter configured (using the built-in git-landing charter)",
+			detail: "no custom charter configured (using the built-in default charter)",
 		}
 	}
 

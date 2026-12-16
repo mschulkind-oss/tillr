@@ -3,34 +3,52 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
-	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// initGitLeanStore creates the store and records the git-lean charter in its meta table,
+// the row tillr/definition reads. This module does not import tillr/definition, so the
+// record is written here in the shape that package decodes.
 func initGitLeanStore(t *testing.T, storePath string) {
 	t.Helper()
-	ctx := context.Background()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json"))
+	def := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean", "definition.json")
+	content, err := os.ReadFile(def)
 	if err != nil {
-		t.Fatalf("read git-lean definition.json: %v", err)
+		t.Fatalf("read git-lean charter: %v", err)
 	}
-	st, err := store.Open(ctx, storePath, true)
+	var head struct {
+		Name    string `json:"definition"`
+		Version int    `json:"version"`
+	}
+	if err := json.Unmarshal(content, &head); err != nil {
+		t.Fatalf("decode git-lean charter: %v", err)
+	}
+	raw, err := json.Marshal(struct {
+		Name    string `json:"definition"`
+		Version int    `json:"version"`
+		Content string `json:"content"`
+		SHA256  string `json:"sha256"`
+		Default bool   `json:"default"`
+	}{head.Name, head.Version, string(content), fmt.Sprintf("%x", sha256.Sum256(content)), false})
 	if err != nil {
-		t.Fatalf("open store %s: %v", storePath, err)
+		t.Fatal(err)
 	}
-	if _, err := definition.Set(ctx, st, raw); err != nil {
-		_ = st.Close()
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	defer s.Close()
+	if err := s.WriteMeta("store.definition", string(raw)); err != nil {
 		t.Fatalf("record git-lean charter: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("close store %s: %v", storePath, err)
 	}
 }
 

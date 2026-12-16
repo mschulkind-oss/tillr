@@ -101,7 +101,7 @@ type statusPayload struct {
 	// null rather than a second arithmetic.
 	Counts *boardCounts `json:"counts"`
 	// Charter, Completes and FinishedByState reflect the store's declared charter when read
-	// from a store: Charter is the definition name (e.g. "git-landing" or "git-lean"),
+	// from a store: Charter is the definition name (e.g. the built-in default or "git-lean"),
 	// Completes is "landing" or "hook", and FinishedByState seeds 0 for every
 	// charter-declared finished state so zero-count outcomes remain countable.
 	Charter         string         `json:"charter,omitempty"`
