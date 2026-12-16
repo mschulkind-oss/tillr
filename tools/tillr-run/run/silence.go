@@ -107,6 +107,7 @@ type silenceWatchdog struct {
 	ch           <-chan time.Time
 	lastRevision int64
 	timedOut     bool
+	paused       bool
 }
 
 func newSilenceWatchdog(threshold time.Duration, after func(time.Duration) <-chan time.Time, initialRevision int64) *silenceWatchdog {
@@ -131,7 +132,11 @@ func newSilenceWatchdog(threshold time.Duration, after func(time.Duration) <-cha
 }
 
 func (w *silenceWatchdog) stop() {
-	if w == nil || w.timer == nil {
+	if w == nil {
+		return
+	}
+	w.ch = nil
+	if w.timer == nil {
 		return
 	}
 	if !w.timer.Stop() {
@@ -157,6 +162,23 @@ func (w *silenceWatchdog) reset() {
 		}
 	}
 	w.timer.Reset(w.threshold)
+	w.ch = w.timer.C
+}
+
+func (w *silenceWatchdog) pause() {
+	if w == nil || w.paused {
+		return
+	}
+	w.paused = true
+	w.stop()
+}
+
+func (w *silenceWatchdog) resume() {
+	if w == nil || !w.paused {
+		return
+	}
+	w.paused = false
+	w.reset()
 }
 
 func (w *silenceWatchdog) noteProgress(revision int64) bool {
@@ -165,7 +187,9 @@ func (w *silenceWatchdog) noteProgress(revision int64) bool {
 	}
 	if revision > w.lastRevision {
 		w.lastRevision = revision
-		w.reset()
+		if !w.paused {
+			w.reset()
+		}
 		return true
 	}
 	return false

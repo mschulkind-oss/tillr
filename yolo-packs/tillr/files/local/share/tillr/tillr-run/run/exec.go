@@ -359,12 +359,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// With no backend directory this package can execute a raw fixture command.
 	// The CLI always supplies a directory and requires an adapter declaration.
 	pauseKind := ""
+	endingCapability := ""
 	if opts.BackendsDir != "" && req.Backend != "command" {
 		var err error
 		pauseKind, err = ReadPauseKind(opts.BackendsDir, req.Command[0])
 		if err != nil {
 			return record.Envelope{}, err
 		}
+		endingCapability, _ = ReadEndingCapability(opts.BackendsDir, req.Command[0])
 	}
 	now := opts.Now
 	laneID := req.LaneID
@@ -833,14 +835,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// (`leased_until = NULL`, design D-RW1). The context is still cancellable, because a
 	// stop has to reach the process group whether or not a clock would have.
 	runCtx, cancel := ctx, context.CancelFunc(func() {})
+	var wall *pauseableWall
 	if req.TimeoutMS > 0 {
-		withTimeout := opts.WallContext
-		if withTimeout == nil {
-			withTimeout = context.WithTimeout
-		}
-		runCtx, cancel = withTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
+		runCtx, cancel, wall = newExecWallContext(ctx, time.Duration(req.TimeoutMS)*time.Millisecond, endingCapability, opts.WallContext)
 	}
 	defer cancel()
+	if wall != nil {
+		defer wall.stop()
+	}
 	cmd := exec.CommandContext(runCtx, adapterPath, cmdArgs[1:]...)
 	cmd.Dir = workDir
 	cmd.Stdout = logFile
@@ -885,6 +887,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		initialHead = readWorktreeHead(workDir)
 	}
 	mark.preExisting = snapshotSelfChildren()
+	// Stop the pauseable timer before every startup return; waitForPause also stops it
+	// during normal execution, but a failed start never reaches that path.
 	releaseReaper, startErr := startSubreaperCmd(cmd, mark.preExisting)
 	if startErr == nil && nsStatus != nil {
 		if err := nsStatus.waitStart(); err != nil {
@@ -954,6 +958,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		adapter:             req.Command[0],
 		backend:             req.Backend,
 		durable:             durableDir,
+		endingCapability:    endingCapability,
+		wall:                wall,
 		workDir:             workDir,
 		pid:                 cmd.Process.Pid,
 		bufferedEnvelope:    bufferedEnvelope,
@@ -1022,6 +1028,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		}
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		// A timed-out run is a completed run: the utility ran and observed the bound.
+		payload.State = StateTimedOut
+		payload.EndCause = EndTimeLimit
+	case monitor.wallTimedOut:
 		payload.State = StateTimedOut
 		payload.EndCause = EndTimeLimit
 	case monitor.silenceTimedOut:

@@ -121,6 +121,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	defer monitor.silence.stop()
+	if monitor.wall != nil {
+		defer monitor.wall.stop()
+	}
 	var sample <-chan time.Time
 	var repeatingTimer *time.Timer
 	var repeatingKill <-chan time.Time
@@ -130,6 +133,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 		}
 	}()
 	for {
+		monitor.updateBlockingPause()
 		// Prefer a natural exit to a pending observation.
 		select {
 		case err := <-done:
@@ -137,6 +141,10 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 		default:
 		}
 		var silenceCh <-chan time.Time
+		var wallCh <-chan time.Time
+		if monitor.wall != nil {
+			wallCh = monitor.wall.ch
+		}
 		if monitor.silence != nil {
 			silenceCh = monitor.silence.ch
 		}
@@ -144,6 +152,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 		case err := <-done:
 			return err, false, false, nil
 		case <-silenceCh:
+			if monitor.updateBlockingPause() {
+				continue
+			}
 			select {
 			case err := <-done:
 				return err, false, false, nil
@@ -177,6 +188,10 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return waitErr, false, false, nil
 			}
 		case at := <-sample:
+			if monitor.updateBlockingPause() {
+				sample = monitor.after(SettledSampleInterval)
+				continue
+			}
 			if monitor.sample(ctx, cmd.Process.Pid) {
 				select {
 				case err := <-done:
@@ -207,6 +222,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			sample = monitor.after(SettledSampleInterval)
 		case <-ticker.C:
+			blockingPaused := monitor.updateBlockingPause()
 			if monitor.records != nil {
 				if err := monitor.records(); err != nil && !store.IsBusy(err) {
 					_ = endRunProcessesNoReap(cmd.Process.Pid, mark)
@@ -227,7 +243,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			if obsErr == nil {
 				monitor.silence.noteProgress(monitor.silenceRevision())
 			}
-			if obsErr == nil && monitor.repeating != nil && ctx.Err() == nil {
+			if obsErr == nil && monitor.repeating != nil && ctx.Err() == nil && !blockingPaused {
 				select {
 				case err := <-done:
 					return err, false, false, nil
@@ -290,21 +306,55 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			if bound > 0 {
 				elapsed = after(bound)
 			}
+			for {
+				select {
+				case err := <-done:
+					// A harness may exit while its shell is still running. Pausing must not
+					// leave that shell writing concurrently with the next session.
+					if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+						return err, true, kind != PauseAtGap, cleanupErr
+					}
+					return err, true, kind != PauseAtGap, nil
+				case <-elapsed:
+					cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
+					return <-done, true, true, cleanupErr
+				case <-wallCh:
+					select {
+					case err := <-done:
+						cleanupErr := endRunProcesses(cmd.Process.Pid, mark)
+						return err, true, kind != PauseAtGap, cleanupErr
+					default:
+					}
+					if monitor.updateBlockingPause() {
+						wallCh = monitor.wall.ch
+						continue
+					}
+					if ctx.Err() == nil {
+						monitor.wallTimedOut = true
+						monitor.wall.cancel()
+					}
+					cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
+					return <-done, false, false, cleanupErr
+				case <-ctx.Done():
+					cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
+					return <-done, false, false, cleanupErr
+				}
+			}
+		case <-wallCh:
 			select {
 			case err := <-done:
-				// A harness may exit while its shell is still running. Pausing must not
-				// leave that shell writing concurrently with the next session.
-				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
-					return err, true, kind != PauseAtGap, cleanupErr
-				}
-				return err, true, kind != PauseAtGap, nil
-			case <-elapsed:
-				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
-				return <-done, true, true, cleanupErr
-			case <-ctx.Done():
-				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
-				return <-done, false, false, cleanupErr
+				return err, false, false, nil
+			default:
 			}
+			if monitor.updateBlockingPause() {
+				continue
+			}
+			if ctx.Err() == nil {
+				monitor.wallTimedOut = true
+				monitor.wall.cancel()
+			}
+			cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
+			return <-done, false, false, cleanupErr
 		case <-ctx.Done():
 			cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
 			return <-done, false, false, cleanupErr
