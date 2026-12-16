@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
+	"github.com/mschulkind-oss/tillr/packmirror"
 )
 
 // CategoryMissingTest is the landing-review finding category D-RJ3 limits.
@@ -151,7 +152,11 @@ func ValidateLanding(raw []byte, in LandingInput) (v LandingVerdict, dropped []L
 	}
 	allRead := true
 	for _, p := range in.ChangedPaths {
-		r, ok := read[path.Clean(p)]
+		clean := path.Clean(p)
+		if isGeneratedWebDistPath(clean) {
+			continue
+		}
+		r, ok := read[clean]
 		if !ok {
 			return v, nil, fmt.Errorf("changed path %s is not marked read or not read", p)
 		}
@@ -181,6 +186,15 @@ func ValidateLanding(raw []byte, in LandingInput) (v LandingVerdict, dropped []L
 		return v, dropped, fmt.Errorf("outcome pass needs every criterion met, no finding and every path read")
 	}
 	return v, dropped, nil
+}
+
+// isGeneratedWebDistPath reports whether a changed path is a built web/dist asset or
+// source-digest stamp, which need not appear in the landing review's paths list.
+func isGeneratedWebDistPath(clean string) bool {
+	return packmirror.IsGeneratedWebDistPath(clean) ||
+		strings.Contains(clean, "/web/dist/") ||
+		strings.HasSuffix(clean, "/web/dist") ||
+		strings.HasSuffix(clean, "/web/dist-source-digest")
 }
 
 // UnmetCriteria returns the ids of criteria not marked met.

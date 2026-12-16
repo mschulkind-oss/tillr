@@ -548,3 +548,41 @@ func TestExpansionBriefsIncludeFactCheckRulingsAndQueryGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLandingExcludesBuiltWebDistPaths(t *testing.T) {
+	t.Parallel()
+	criterion := diffreview.Criterion{ID: "c1", Text: "Updates the UI."}
+	in := LandingInput{
+		ProgramChanged: true,
+		BriefInput:     diffreview.BriefInput{Criteria: []diffreview.Criterion{criterion}},
+		ChangedPaths: []string{
+			"tools/tillr-view/web/src/App.tsx",
+			"tools/tillr-drain/internal/example.go",
+			"tools/tillr-view/web/dist/index.html",
+			"tools/tillr-view/web/dist/assets/index-abc123.js",
+			"tools/tillr-view/web/dist-source-digest",
+			"yolo-packs/tillr/tillr-view/web/dist/assets/index-abc123.js",
+			"web/dist/bundle.js",
+		},
+	}
+
+	passWithSourceRead := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"}],"findings":[],"paths":[{"path":"tools/tillr-view/web/src/App.tsx","read":true},{"path":"tools/tillr-drain/internal/example.go","read":true}]}`
+	if verdict, _, err := ValidateLanding([]byte(passWithSourceRead), in); err != nil || verdict.Outcome != OutcomePass {
+		t.Fatalf("ValidateLanding with omitted built paths = %+v, %v; want pass", verdict, err)
+	}
+
+	passWithUnreadBuiltPath := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"}],"findings":[],"paths":[{"path":"tools/tillr-view/web/src/App.tsx","read":true},{"path":"tools/tillr-drain/internal/example.go","read":true},{"path":"tools/tillr-view/web/dist/assets/index-abc123.js","read":false}]}`
+	if _, _, err := ValidateLanding([]byte(passWithUnreadBuiltPath), in); err != nil {
+		t.Fatalf("ValidateLanding with unread built path failed: %v", err)
+	}
+
+	missingSource := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"}],"findings":[],"paths":[{"path":"tools/tillr-view/web/src/App.tsx","read":true},{"path":"tools/tillr-view/web/dist/index.html","read":true}]}`
+	if _, _, err := ValidateLanding([]byte(missingSource), in); err == nil {
+		t.Fatal("ValidateLanding accepted omitted tools source path")
+	}
+
+	unreadSource := `{"outcome":"pass","criteria":[{"id":"c1","status":"met"}],"findings":[],"paths":[{"path":"tools/tillr-view/web/src/App.tsx","read":true},{"path":"tools/tillr-drain/internal/example.go","read":false}]}`
+	if _, _, err := ValidateLanding([]byte(unreadSource), in); err == nil {
+		t.Fatal("ValidateLanding accepted unread tools source path")
+	}
+}
