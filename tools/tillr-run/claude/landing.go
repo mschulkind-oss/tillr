@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -2492,7 +2493,22 @@ func callTool(params map[string]any, durable string) map[string]any {
 	}
 }
 
+// mcpServerOptions configures serveMCPWith. Blocking selects call-blocks: the four ending
+// tools write landing-offer.json and hold the tools/call until the drain answers or settles
+// that call_id. The zero value is the non-blocking server.
+type mcpServerOptions struct {
+	durable       string
+	base          string
+	allowNoChange bool
+	blocking      bool
+}
+
 func serveMCP(durable string, allowNoChange bool, stdin io.Reader, stdout io.Writer) error {
+	return serveMCPWith(context.Background(), mcpServerOptions{durable: durable, allowNoChange: allowNoChange}, stdin, stdout)
+}
+
+func serveMCPWith(ctx context.Context, opts mcpServerOptions, stdin io.Reader, stdout io.Writer) error {
+	durable, allowNoChange := opts.durable, opts.allowNoChange
 	r := bufio.NewReader(stdin)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -2536,6 +2552,14 @@ func serveMCP(durable string, allowNoChange bool, stdin io.Reader, stdout io.Wri
 					if params == nil {
 						params = map[string]any{}
 					}
+					if opts.blocking && blockingEndingToolName(strField(params, "name")) != "" {
+						result, err := callBlockingEndingTool(ctx, params, opts)
+						if err != nil {
+							return err
+						}
+						reply = map[string]any{"jsonrpc": "2.0", "id": ident, "result": result}
+						break
+					}
 					reply = map[string]any{
 						"jsonrpc": "2.0",
 						"id":      ident,
@@ -2576,6 +2600,7 @@ type landingOptions struct {
 	settingsJSON      string
 	extraSettingsFile string
 	allowNoChange     bool
+	blocking          bool
 }
 
 func parseLandingArgs(argv []string) (landingOptions, error) {
@@ -2589,6 +2614,8 @@ func parseLandingArgs(argv []string) (landingOptions, error) {
 		switch {
 		case arg == "--allow-no-change":
 			opts.allowNoChange = true
+		case arg == "--blocking":
+			opts.blocking = true
 		case arg == "--durable":
 			if i+1 >= len(argv) {
 				return opts, errors.New("--durable needs a value")
@@ -2691,7 +2718,8 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch opts.command {
 	case "mcp":
-		if err := serveMCP(opts.durable, opts.allowNoChange, stdin, stdout); err != nil {
+		mcpOpts := mcpServerOptions{durable: opts.durable, base: opts.base, allowNoChange: opts.allowNoChange, blocking: opts.blocking}
+		if err := serveMCPWith(context.Background(), mcpOpts, stdin, stdout); err != nil {
 			fmt.Fprintf(stderr, "landing: %v\n", err)
 			return 1
 		}

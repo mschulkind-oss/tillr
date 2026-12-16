@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +19,11 @@ const (
 )
 
 var errBlockingRecordJSON = errors.New("invalid blocking JSON record")
+
+// blockingPollInterval is how often a blocked ending call re-reads the drain's terminal records.
+const blockingPollInterval = 100 * time.Millisecond
+
+var blockingCallSeq atomic.Uint64
 
 // LandingResponseOutcome identifies the durable record that completed a blocked call.
 type LandingResponseOutcome string
@@ -151,4 +157,76 @@ func readBlockingRecord(path string) (map[string]any, error) {
 		return nil, fmt.Errorf("%w: expected a JSON object", errBlockingRecordJSON)
 	}
 	return record, nil
+}
+
+// blockingEndingToolName maps an MCP tools/call name to its ending tool, or "" when the
+// name is not one of the four call-blocks ending tools.
+func blockingEndingToolName(name string) string {
+	switch name {
+	case "land", landTool:
+		return "land"
+	case "obstacle", obstacleTool:
+		return "obstacle"
+	case "no_change", noChangeTool:
+		return "no_change"
+	case "surface_work", surfaceWorkTool:
+		return "surface_work"
+	}
+	return ""
+}
+
+// callBlockingEndingTool validates the ending call, publishes landing-offer.json for it, and
+// blocks until the drain writes the matching answer or settlement. A local refusal returns
+// isError true before any offer exists. Only a cancelled ctx returns an error, which ends the server.
+func callBlockingEndingTool(ctx context.Context, params map[string]any, opts mcpServerOptions) (map[string]any, error) {
+	tool := blockingEndingToolName(strField(params, "name"))
+	arguments, _ := params["arguments"].(map[string]any)
+	meta, _ := params["_meta"].(map[string]any)
+	callID := strings.TrimSpace(strField(meta, "claudecode/toolUseId"))
+	if callID == "" {
+		callID = fmt.Sprintf("mcp-blocking-%d-%d", time.Now().UnixNano(), blockingCallSeq.Add(1))
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return blockingToolError(err.Error()), nil
+	}
+	offer, err := BuildEndingOffer(EndingOfferRequest{
+		Tool:            tool,
+		LandLabel:       landTool,
+		RebaseToolLabel: rebaseTrunkTool,
+		CallID:          callID,
+		CWD:             cwd,
+		DurableDir:      opts.durable,
+		BaseSHA:         opts.base,
+		AllowNoChange:   opts.allowNoChange,
+		Input:           arguments,
+	})
+	if err != nil {
+		return blockingToolError(err.Error()), nil
+	}
+	if offer != nil {
+		if err := WriteLandingOffer(filepath.Join(opts.durable, LandingOfferFile), offer); err != nil {
+			return blockingToolError(err.Error()), nil
+		}
+	}
+
+	response, err := AwaitLandingResponse(ctx, opts.durable, callID, blockingPollInterval)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return blockingToolError(err.Error()), nil
+	}
+	return map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": response.Text}},
+		"isError": response.IsError,
+	}, nil
+}
+
+func blockingToolError(text string) map[string]any {
+	return map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": text}},
+		"isError": true,
+	}
 }
