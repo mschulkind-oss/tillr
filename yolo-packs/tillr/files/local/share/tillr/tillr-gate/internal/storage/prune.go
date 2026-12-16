@@ -32,7 +32,8 @@ type PruneOptions struct {
 var pruneAreas = []string{"results", "evidence", "test-verdicts"}
 
 // protectedPath reports whether rel (slash-separated, relative to the cache root) must
-// never be pruned: locks, heavy-gate state, green markers, and tombstones.
+// never be pruned: locks, heavy-gate state, green markers, tombstones, and pending
+// contradiction outbox records that tillr-drain has not yet read and removed.
 func protectedPath(rel string) bool {
 	for _, part := range strings.Split(rel, "/") {
 		if part == "locks" {
@@ -45,7 +46,8 @@ func protectedPath(rel string) bool {
 		base == pruneStampName,
 		strings.HasSuffix(base, ".lock"),
 		strings.HasPrefix(base, "green-") && strings.HasSuffix(base, ".json"),
-		strings.Contains(base, ".forget."):
+		strings.Contains(base, ".forget."),
+		strings.HasSuffix(base, ".contradiction.json"):
 		return true
 	}
 	return false

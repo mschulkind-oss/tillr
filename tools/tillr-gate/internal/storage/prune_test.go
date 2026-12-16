@@ -102,3 +102,20 @@ func TestMaybePruneGateCacheIsRateLimited(t *testing.T) {
 		t.Fatalf("missing root: n=%d err=%v", n, err)
 	}
 }
+
+func TestPruneGateCacheKeepsPendingContradictions(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	old := 30 * 24 * time.Hour
+	pending := writeAged(t, root, "test-verdicts/abc.contradiction.json", old, now)
+	staleVerdict := writeAged(t, root, "test-verdicts/abc.pass.json", old, now)
+	if _, err := PruneGateCache(root, PruneOptions{Now: now, MaxEntries: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(pending) {
+		t.Error("pending contradiction record pruned before tillr-drain read it")
+	}
+	if exists(staleVerdict) {
+		t.Error("stale verdict beside a contradiction survived")
+	}
+}
