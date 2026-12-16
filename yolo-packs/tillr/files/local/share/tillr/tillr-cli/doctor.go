@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -109,10 +110,100 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if warning := doctorGatePolicyWarning(root, storePath); warning != "" {
 		fmt.Fprintf(stdout, "WARN gate-policy: %s\n", warning)
 	}
+	if rolledCheck := doctorRolledBinaryCheck(root); rolledCheck != "" {
+		fmt.Fprintln(stdout, rolledCheck)
+	}
 	if !allOK {
 		return record.ExitNegative
 	}
 	return record.ExitOK
+}
+
+func doctorRolledBinaryCheck(root string) string {
+	if info, err := os.Stat(filepath.Join(root, "tools", "tillr-drain")); err != nil || !info.IsDir() {
+		return ""
+	}
+
+	rolledDir := strings.TrimSpace(os.Getenv("TILLR_ROLLED_BIN_DIR"))
+	if rolledDir == "" {
+		rolledDir = filepath.Join(root, ".yolo", "durable", "bin")
+	}
+	if _, err := os.Stat(filepath.Join(rolledDir, "tillr-drain")); err != nil {
+		return ""
+	}
+
+	headOut, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	head := strings.ToLower(strings.TrimSpace(string(headOut)))
+	if !doctorCommitSHA(head) {
+		return ""
+	}
+
+	rolled := doctorRolledBinaryRevision(rolledDir)
+	if !doctorCommitSHA(rolled) {
+		return ""
+	}
+
+	if head == rolled || strings.HasPrefix(head, rolled) || strings.HasPrefix(rolled, head) {
+		return fmt.Sprintf("ok   rolled-binary: tillr-drain revision %s matches HEAD %s", rolled, head)
+	}
+	return fmt.Sprintf("WARN rolled-binary: rolled tillr-drain revision %s lags HEAD %s — fix: just tillr-roll --no-request && just tillr-restart", rolled, head)
+}
+
+func doctorRolledBinaryRevision(rolledDir string) string {
+	out, err := exec.Command(filepath.Join(rolledDir, "tillr-drain"), "--version").Output()
+	if err == nil {
+		fields := strings.Fields(strings.TrimSpace(string(out)))
+		if len(fields) > 0 {
+			if revision := doctorRolledBinaryVersionField(fields[0]); revision != "" {
+				return revision
+			}
+		}
+	}
+
+	for _, stamp := range []string{
+		filepath.Join(filepath.Dir(rolledDir), "tillr-roll.commit"),
+		filepath.Join(rolledDir, "tillr-roll.commit"),
+		filepath.Join(rolledDir, ".rolled-rev"),
+		filepath.Join(filepath.Dir(rolledDir), ".rolled-rev"),
+	} {
+		if b, err := os.ReadFile(stamp); err == nil {
+			candidate := strings.ToLower(strings.TrimSpace(string(b)))
+			if doctorCommitSHA(candidate) {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+func doctorRolledBinaryVersionField(field string) string {
+	field = strings.ToLower(strings.Trim(field, "(),"))
+	if strings.HasSuffix(field, "+dirty") {
+		prefix := strings.TrimSuffix(field, "+dirty")
+		if doctorCommitSHA(prefix) {
+			return prefix
+		}
+		return ""
+	}
+	if doctorCommitSHA(field) {
+		return field
+	}
+	return ""
+}
+
+func doctorCommitSHA(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func doctorGatePolicyWarning(root, storePath string) string {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -192,6 +193,180 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 		if !strings.Contains(warning, want) {
 			t.Errorf("warning %q does not contain %q", warning, want)
 		}
+	}
+}
+
+func initDoctorGitRoot(t *testing.T, root string) string {
+	t.Helper()
+	for _, args := range [][]string{
+		{"-C", root, "init", "-q"},
+		{"-C", root, "config", "user.email", "doctor@example.test"},
+		{"-C", root, "config", "user.name", "Doctor Test"},
+		{"-C", root, "commit", "--allow-empty", "-q", "-m", "doctor fixture"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func setupRolledBinaryFixture(t *testing.T, root, rolledRevision string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(root, "rolled-bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "tillr-drain"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tillr-roll.commit"), []byte(rolledRevision+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_ROLLED_BIN_DIR", binDir)
+}
+
+func TestDoctorRolledBinaryLagWarning(t *testing.T) {
+	root := buildDoctorFixture(t)
+	head := initDoctorGitRoot(t, root)
+	lagged := strings.Repeat("a", 40)
+	if lagged == head {
+		t.Fatal("fixture lagged revision unexpectedly equals HEAD")
+	}
+	setupRolledBinaryFixture(t, root, lagged)
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	for _, want := range []string{"WARN rolled-binary:", lagged, head, "lags HEAD", "just tillr-roll --no-request && just tillr-restart"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout %q does not contain %q", stdout, want)
+		}
+	}
+}
+
+func TestDoctorRolledBinaryVersionOverridesStaleRollCommit(t *testing.T) {
+	root := buildDoctorFixture(t)
+	head := initDoctorGitRoot(t, root)
+	stale := strings.Repeat("a", 40)
+	setupRolledBinaryFixture(t, root, stale)
+	binDir := filepath.Join(root, "rolled-bin")
+	if err := os.WriteFile(filepath.Join(binDir, "tillr-drain"), []byte("#!/bin/sh\necho '"+head+" digest f75f81a3f1d1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "WARN rolled-binary:") {
+		t.Fatalf("tillr-drain --version revision was ignored: %s", stdout)
+	}
+	if !strings.Contains(stdout, head) {
+		t.Fatalf("stdout %q does not report --version revision %q", stdout, head)
+	}
+}
+
+func TestDoctorRolledBinaryVersionNoRevisionFallsBackToStamp(t *testing.T) {
+	root := buildDoctorFixture(t)
+	initDoctorGitRoot(t, root)
+	stamp := strings.Repeat("b", 40)
+	setupRolledBinaryFixture(t, root, stamp)
+	binDir := filepath.Join(root, "rolled-bin")
+	if err := os.WriteFile(filepath.Join(binDir, "tillr-drain"), []byte("#!/bin/sh\necho 'no-revision green abc123 digest f75f81a3f1d1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, stamp) {
+		t.Fatalf("stdout %q does not fall back to roll commit %q", stdout, stamp)
+	}
+	if strings.Contains(stdout, "f75f81a3f1d1") {
+		t.Fatalf("stdout %q scanned a later digest field", stdout)
+	}
+}
+
+func TestDoctorRolledBinaryVersionDirtyRevision(t *testing.T) {
+	root := buildDoctorFixture(t)
+	head := initDoctorGitRoot(t, root)
+	stale := strings.Repeat("c", 40)
+	setupRolledBinaryFixture(t, root, stale)
+	binDir := filepath.Join(root, "rolled-bin")
+	if err := os.WriteFile(filepath.Join(binDir, "tillr-drain"), []byte("#!/bin/sh\necho '"+head+"+dirty green abc123 digest f75f81a3f1d1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "WARN rolled-binary:") {
+		t.Fatalf("dirty --version revision was not normalized to HEAD: %s", stdout)
+	}
+	if strings.Contains(stdout, "f75f81a3f1d1") {
+		t.Fatalf("stdout %q scanned a later digest field", stdout)
+	}
+}
+
+func TestDoctorRolledBinaryRollCommitBesideBinDir(t *testing.T) {
+	root := buildDoctorFixture(t)
+	initDoctorGitRoot(t, root)
+	lagged := strings.Repeat("d", 40)
+	setupRolledBinaryFixture(t, root, lagged)
+
+	binDir := filepath.Join(root, "rolled-bin")
+	stamp := filepath.Join(filepath.Dir(binDir), "tillr-roll.commit")
+	if _, err := os.Stat(stamp); err != nil {
+		t.Fatalf("roll commit beside binDir not found: %v", err)
+	}
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, lagged) {
+		t.Fatalf("stdout %q does not contain parent roll commit %q", stdout, lagged)
+	}
+}
+
+func TestDoctorRolledBinaryUpToDate(t *testing.T) {
+	root := buildDoctorFixture(t)
+	head := initDoctorGitRoot(t, root)
+	setupRolledBinaryFixture(t, root, head)
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "ok   rolled-binary:") || !strings.Contains(stdout, head) {
+		t.Fatalf("up-to-date rolled binary did not report ok: %s", stdout)
+	}
+	if strings.Contains(stdout, "WARN rolled-binary:") {
+		t.Fatalf("up-to-date rolled binary emitted a warning: %s", stdout)
+	}
+}
+
+func TestDoctorConsumerRepoSilentAboutRolledBinary(t *testing.T) {
+	root := buildDoctorFixture(t)
+	initDoctorGitRoot(t, root)
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "rolled-binary") || strings.Contains(stdout, "tillr-roll") {
+		t.Fatalf("consumer repo emitted rolled-binary output: %s", stdout)
 	}
 }
 
