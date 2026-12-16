@@ -410,7 +410,9 @@ this check. Hook completion always supplies it.
 A state flag that cannot be stored on the requested move is refused as `flag-not-stored`,
 naming the flag, even if its value is explicitly empty. `--reason` and `--by` are
 supported for entering or leaving a finished state, entering the blocked role, or
-releasing a blocked item to the ready role; `--resolves-via` only for entering a finished
+releasing a blocked item to the ready role, or on a charter's `decision_moves` entry
+(an unfinished-state move the charter marks as a decision; it stores both on the item row
+and its `item.update` event, and a later unmarked move clears them); `--resolves-via` only for entering a finished
 state; `--waiter` only for the blocked role. Blocking an item with `--by` records the
 actor and reason on the `item.update` event with `lifecycle_action: block`, and releasing
 a blocked item to the ready role with `--by` or `--reason` records them on the

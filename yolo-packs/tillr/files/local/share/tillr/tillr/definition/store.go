@@ -81,6 +81,7 @@ func ForReader(r *store.Reader) (Record, error) {
 	rec.Parsed.States = slices.Clone(rec.Parsed.States)
 	rec.Parsed.Finished = slices.Clone(rec.Parsed.Finished)
 	rec.Parsed.Transitions = slices.Clone(rec.Parsed.Transitions)
+	rec.Parsed.DecisionMoves = slices.Clone(rec.Parsed.DecisionMoves)
 	rec.Parsed.Prerequisites = slices.Clone(rec.Parsed.Prerequisites)
 	rec.Parsed.DefaultCriteria = slices.Clone(rec.Parsed.DefaultCriteria)
 	rec.Parsed.DocumentPaths = slices.Clone(rec.Parsed.DocumentPaths)
@@ -90,6 +91,7 @@ func ForReader(r *store.Reader) (Record, error) {
 			lc.States = slices.Clone(lc.States)
 			lc.Finished = slices.Clone(lc.Finished)
 			lc.Transitions = slices.Clone(lc.Transitions)
+			lc.DecisionMoves = slices.Clone(lc.DecisionMoves)
 			lc.CandidateCheck = slices.Clone(lc.CandidateCheck)
 			lc.DefaultCriteria = slices.Clone(lc.DefaultCriteria)
 			kinds[k] = lc

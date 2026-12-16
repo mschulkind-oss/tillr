@@ -85,12 +85,14 @@ func ValidIntakeSource(source string) bool {
 // Lifecycle declares one state vocabulary, its role states, finished states,
 // and allowed transitions, plus optional per-kind dispatch and candidate-check settings.
 type Lifecycle struct {
-	States                  []string           `json:"states"`
-	Ready                   string             `json:"ready"`
-	Blocked                 string             `json:"blocked"`
-	Closed                  string             `json:"closed"`
-	Finished                []string           `json:"finished"`
-	Transitions             []Transition       `json:"transitions"`
+	States      []string     `json:"states"`
+	Ready       string       `json:"ready"`
+	Blocked     string       `json:"blocked"`
+	Closed      string       `json:"closed"`
+	Finished    []string     `json:"finished"`
+	Transitions []Transition `json:"transitions"`
+	// DecisionMoves lists unfinished-state transitions whose --reason and --by are stored.
+	DecisionMoves           []Transition       `json:"decision_moves,omitempty"`
 	DefaultSeat             string             `json:"default_seat,omitempty"`
 	DefaultWorkflow         string             `json:"default_workflow,omitempty"`
 	Express                 bool               `json:"express,omitempty"`
@@ -110,8 +112,13 @@ func (lc Lifecycle) Allows(from, to string) bool {
 	return slices.Contains(lc.Transitions, Transition{From: from, To: to})
 }
 
+// IsDecisionMove reports whether the lifecycle stores a move's --reason and --by.
+func (lc Lifecycle) IsDecisionMove(from, to string) bool {
+	return slices.Contains(lc.DecisionMoves, Transition{From: from, To: to})
+}
+
 func (lc Lifecycle) isEmpty() bool {
-	return len(lc.States) == 0 && lc.Ready == "" && lc.Blocked == "" && lc.Closed == "" && len(lc.Finished) == 0 && len(lc.Transitions) == 0
+	return len(lc.States) == 0 && lc.Ready == "" && lc.Blocked == "" && lc.Closed == "" && len(lc.Finished) == 0 && len(lc.Transitions) == 0 && len(lc.DecisionMoves) == 0
 }
 
 func (lc Lifecycle) validate(prefix string) error {
@@ -146,6 +153,14 @@ func (lc Lifecycle) validate(prefix string) error {
 			return fmt.Errorf("%stransitions[%d].to: undeclared state %q", prefix, i, move.To)
 		}
 	}
+	for i, move := range lc.DecisionMoves {
+		if !lc.Allows(move.From, move.To) {
+			return fmt.Errorf("%sdecision_moves[%d]: %q to %q is not a listed transition", prefix, i, move.From, move.To)
+		}
+		if lc.IsFinished(move.From) || lc.IsFinished(move.To) {
+			return fmt.Errorf("%sdecision_moves[%d]: %q to %q touches a finished state; finished moves already store their receipt", prefix, i, move.From, move.To)
+		}
+	}
 	return nil
 }
 
@@ -160,6 +175,7 @@ type Definition struct {
 	Closed          string               `json:"closed"`
 	Finished        []string             `json:"finished"`
 	Transitions     []Transition         `json:"transitions"`
+	DecisionMoves   []Transition         `json:"decision_moves,omitempty"`
 	Kinds           map[string]Lifecycle `json:"kinds,omitempty"`
 	DefaultKind     string               `json:"default_kind,omitempty"`
 	Prerequisites   []string             `json:"prerequisites"`
@@ -221,12 +237,13 @@ type DefaultCriterion struct {
 
 func (d Definition) topLifecycle() Lifecycle {
 	return Lifecycle{
-		States:      d.States,
-		Ready:       d.Ready,
-		Blocked:     d.Blocked,
-		Closed:      d.Closed,
-		Finished:    d.Finished,
-		Transitions: d.Transitions,
+		States:        d.States,
+		Ready:         d.Ready,
+		Blocked:       d.Blocked,
+		Closed:        d.Closed,
+		Finished:      d.Finished,
+		Transitions:   d.Transitions,
+		DecisionMoves: d.DecisionMoves,
 	}
 }
 

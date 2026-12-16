@@ -171,7 +171,9 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if payload.State != state {
 		if lc.IsFinished(state) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = receipt.Reason, receipt.By, receipt.ResolvesVia
-		} else if lc.IsFinished(payload.State) {
+		} else if lc.IsDecisionMove(payload.State, state) {
+			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = receipt.Reason, receipt.By, ""
+		} else {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
 		}
 		if payload.State == lc.Closed {

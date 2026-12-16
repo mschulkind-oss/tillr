@@ -17,13 +17,14 @@ func checkStateReceipt(r *store.Reader, lc definition.Lifecycle, id, from, to st
 	entering := lc.IsFinished(to)
 	leaving := from != to && lc.IsFinished(from)
 	releasing := from == lc.Blocked && to == lc.Ready
+	decision := lc.IsDecisionMove(from, to)
 	supplied := func(flag, value string) bool { return value != "" || slices.Contains(receipt.Flags, flag) }
 	for _, f := range []struct {
 		name, value string
 		stored      bool
 	}{
-		{"reason", receipt.Reason, entering || leaving || to == lc.Blocked || releasing},
-		{"by", receipt.By, entering || leaving || to == lc.Blocked || releasing},
+		{"reason", receipt.Reason, entering || leaving || to == lc.Blocked || releasing || decision},
+		{"by", receipt.By, entering || leaving || to == lc.Blocked || releasing || decision},
 		{"resolves-via", receipt.ResolvesVia, entering},
 		// Internal callers may carry waiting metadata through an unblock. Only
 		// an explicitly supplied CLI --waiter is an unused flag on that move.
