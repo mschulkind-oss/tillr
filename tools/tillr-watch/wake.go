@@ -295,6 +295,16 @@ func (s *notifyWakeSource) signalWake() {
 	}
 }
 
+// relayProgress reports relay progress to the test hook before queuing the
+// wake, so a waiter that wakes on the queued token cannot exit before the hook
+// has run. The bool marks a reconnect.
+func (s *notifyWakeSource) relayProgress(reconnected bool, frame notify.Frame) {
+	if s.onRelayProgress != nil {
+		s.onRelayProgress(reconnected, frame)
+	}
+	s.signalWake()
+}
+
 func (s *notifyWakeSource) readLoop(ctx context.Context, sub *notify.Subscription) {
 	defer close(s.readDone)
 	defer func() {
@@ -330,10 +340,7 @@ func (s *notifyWakeSource) readLoop(ctx context.Context, sub *notify.Subscriptio
 			backoff = initialReconnectBackoff
 			// Immediately evaluate on reconnect so transitions committed while
 			// disconnected do not wait for the 15-second fallback timer.
-			s.signalWake()
-			if s.onRelayProgress != nil {
-				s.onRelayProgress(true, notify.Frame{})
-			}
+			s.relayProgress(true, notify.Frame{})
 		}
 
 		frame, err := sub.Next(ctx)
@@ -345,10 +352,7 @@ func (s *notifyWakeSource) readLoop(ctx context.Context, sub *notify.Subscriptio
 			}
 			continue
 		}
-		s.signalWake()
-		if s.onRelayProgress != nil {
-			s.onRelayProgress(false, frame)
-		}
+		s.relayProgress(false, frame)
 	}
 }
 

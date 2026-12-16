@@ -46,7 +46,7 @@ type waitTestHooks struct {
 	onCoalesce    func() func()
 	exec          func(string, []string, []string) error
 	disableReexec bool
-	// onRelayProgress runs after a wake is queued; its bool marks a reconnect.
+	// onRelayProgress runs before a relay wake is queued; its bool marks a reconnect.
 	onRelayProgress func(bool, notify.Frame)
 }
 

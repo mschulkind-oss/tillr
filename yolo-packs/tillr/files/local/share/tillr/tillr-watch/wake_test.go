@@ -197,13 +197,14 @@ func TestWatchWaitWakesOnRelayedFrameAndFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// The relay acknowledges enqueue, not receipt. Only expire the
-			// injected deadline after the reader processed this particular frame.
+			// The relay acknowledges enqueue, not receipt. Wait for the reader to
+			// process this particular frame; wait then exits on its own once it
+			// has printed the notice. Closing the injected deadline here could
+			// beat the queued wake token and time wait out with nothing pending.
 			// A transport that never progresses is bounded by the test runner's
 			// hang guard, not a per-wake scheduling budget.
 			select {
 			case <-frameRead:
-				close(deadline)
 			case <-done:
 				select {
 				case <-frameRead:
@@ -383,7 +384,6 @@ func TestWatchWaitReconnectsAndEvaluatesImmediatelyAfterRelayKill(t *testing.T) 
 
 	select {
 	case <-reconnected:
-		close(deadline)
 	case <-done:
 		select {
 		case <-reconnected:
@@ -2349,5 +2349,25 @@ func TestWatchWaitCoalescesRapidBurstWakesWithoutLosingAlert(t *testing.T) {
 	}
 	if evalsDuring > 4 {
 		t.Fatalf("evalCount during %d-commit burst = %d, want <= 4 (burst wakes must coalesce)", burstCommits, evalsDuring)
+	}
+}
+
+// Both relay paths must queue the wake only after the progress hook returns,
+// so a waiter woken by the token cannot exit before the hook has run.
+func TestNotifyWakeRelayProgressPrecedesWake(t *testing.T) {
+	for _, reconnected := range []bool{true, false} {
+		s := &notifyWakeSource{wakes: make(chan struct{}, 1)}
+		var sawQueued int
+		s.onRelayProgress = func(bool, notify.Frame) {
+			sawQueued = len(s.wakes)
+		}
+		s.relayProgress(reconnected, notify.Frame{ItemID: "order-test"})
+		if sawQueued != 0 {
+			t.Fatalf("reconnected=%v: wake queued before onRelayProgress ran (len=%d)", reconnected, sawQueued)
+		}
+		if len(s.wakes) != 1 {
+			t.Fatalf("reconnected=%v: wake not queued after onRelayProgress (len=%d)", reconnected, len(s.wakes))
+		}
+		<-s.wakes
 	}
 }
