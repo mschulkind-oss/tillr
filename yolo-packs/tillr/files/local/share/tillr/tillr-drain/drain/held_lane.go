@@ -625,9 +625,22 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	here, err := currentLoopOwner()
+	if err != nil {
+		return err
+	}
 	for id, w := range works {
-		if w.Done || w.LaneReleased || w.NeedsStage || w.Candidate == nil || w.Decision.RunRequest == nil || l.isActive(w.Decision.RunRequest.RunID) || busy[w.Decision.LaneID] {
+		if w.Done || w.LaneReleased || w.NeedsStage || w.Candidate == nil || w.Decision.RunRequest == nil || l.isActive(w.Decision.RunRequest.RunID) {
 			continue
+		}
+		if busy[w.Decision.LaneID] {
+			stranded, err := l.reclaimStrandedHeldLease(ctx, w, here)
+			if err != nil {
+				return err
+			}
+			if !stranded {
+				continue
+			}
 		}
 		reason := faults[id].Reason
 		if reason == "" && w.GateStall == nil && w.DirtyHold == nil && w.RepairHold == nil && w.RedCapHold == nil && w.ReleasePending == "" && !(w.Gated && trunkLost) && !trunkWaits[id] {
@@ -646,6 +659,55 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// reclaimStrandedHeldLease releases a held candidate's lane lease that has no expiry
+// when nothing live holds it: no examiner other than this loop or a live owner, and
+// no live face or worker of the run. It reports whether the lane was released.
+func (l *Loop) reclaimStrandedHeldLease(ctx context.Context, w *pendingWork, here *LoopOwner) (bool, error) {
+	runID, laneID := w.Decision.RunRequest.RunID, w.Decision.LaneID
+	examiner := w.Examiner
+	if examiner == nil && w.Examining {
+		examiner = w.Owner
+	}
+	if examiner != nil && *examiner != *here {
+		dead, err := ownerDead(examiner, here)
+		if err != nil {
+			return false, err
+		}
+		if !dead {
+			return false, nil
+		}
+	}
+	faces, err := liveRunFaces(l.cfg.Store, runID, here)
+	if err != nil {
+		return false, err
+	}
+	workers, err := liveRunWorkers(l.cfg.Store, runID, here)
+	if err != nil {
+		return false, err
+	}
+	if len(faces) > 0 || len(workers) > 0 {
+		return false, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	released := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM lanes WHERE lane_id=? AND state=? AND run_id=? AND leased_until IS NULL`, laneID, run.LaneStateLeased, runID).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			return nil
+		}
+		released, err = run.ReleaseLaneByRun(tx, laneID, runID, true, l.cfg.Now().UTC())
+		return err
+	})
+	return released, err
 }
 
 // finishReleaseIntent finishes only this recovery target's interrupted reset.
