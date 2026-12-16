@@ -191,6 +191,60 @@ func TestTraceModelThinkFromPreviousEvent(t *testing.T) {
 	}
 }
 
+func TestTraceModelThinkFromPiMessageStartTimestamp(t *testing.T) {
+	// Real Pi JSONL logs stamp assistant message.timestamp at message_start (~4ms after
+	// requestStartedAt) while recording the actual LLM thinking time in durationMs.
+	// ModelThinkMS must use requestStartedAt + durationMs rather than timestamp - requestStartedAt.
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "run-pi-real.log")
+	lines := []string{
+		`{"type":"session","cwd":` + traceJSONString(tmp) + `}`,
+		`{"type":"message_end","message":{"role":"user","timestamp":10000,"content":[{"type":"text","text":"verify"}]}}`,
+		`{"type":"request_start","timestamp":10085}`,
+		`{"type":"message_start","message":{"role":"assistant","model":"github-copilot/gemini-4-neon","timestamp":10089,"requestStartedAt":10085,"content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","model":"github-copilot/gemini-4-neon","timestamp":10089,"requestStartedAt":10085,"durationMs":8075,"usage":{"input":1000,"output":200,"cacheRead":5000,"cacheWrite":0,"totalTokens":6200},"content":[{"type":"toolCall","id":"tc-1","name":"read","arguments":{"path":"a.go"}}]}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"tc-1","toolName":"read","timestamp":18191,"durationMs":4,"content":[{"type":"text","text":"package a"}]}}`,
+		`{"type":"turn_end","message":{"role":"assistant","model":"github-copilot/gemini-4-neon","timestamp":10089,"requestStartedAt":10085,"durationMs":8075,"usage":{"input":1000,"output":200,"cacheRead":5000,"cacheWrite":0,"totalTokens":6200},"content":[{"type":"toolCall","id":"tc-1","name":"read","arguments":{"path":"a.go"}}]},"toolResults":[{"role":"toolResult","toolCallId":"tc-1","toolName":"read","timestamp":18191,"durationMs":4,"content":[{"type":"text","text":"package a"}]}]}`,
+		`{"type":"turn_end","message":{"role":"assistant","model":"github-copilot/gemini-4-neon","timestamp":18200,"requestStartedAt":18199,"durationMs":4384,"usage":{"input":1200,"output":150,"cacheRead":5200,"cacheWrite":0,"totalTokens":6550},"content":[{"type":"toolCall","id":"tc-2","name":"bash","arguments":{"command":"go test"}}]},"toolResults":[{"role":"toolResult","toolCallId":"tc-2","toolName":"bash","timestamp":23072,"durationMs":479,"content":[{"type":"text","text":"PASS"}]}]}`,
+	}
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	run := storeRun{
+		RunID:        "run-pi-real",
+		ItemID:       "item-1",
+		Backend:      "pi-high",
+		Seat:         "verify",
+		Node:         "verify",
+		State:        "exited",
+		StartedAtMS:  10000,
+		FinishedAtMS: 23500,
+	}
+	resp := parseTraceRunLog(run, runUsage{}, logPath, tmp, 23500)
+
+	const wantModelMS = 8075 + 4384 // 12459ms, NOT 4 + 1 = 5ms
+	if got := resp.TimeBreakdown.ModelThinkMS; got != wantModelMS {
+		t.Fatalf("ModelThinkMS = %d, want %d", got, wantModelMS)
+	}
+	const wantToolMS = 4 + 479 // 483ms
+	if got := resp.TimeBreakdown.ToolWaitMS; got != wantToolMS {
+		t.Fatalf("ToolWaitMS = %d, want %d", got, wantToolMS)
+	}
+	if got := resp.TimeBreakdown.OverheadMS; got != 13500-wantModelMS-wantToolMS {
+		t.Fatalf("OverheadMS = %d, want %d", got, 13500-wantModelMS-wantToolMS)
+	}
+	if len(resp.Turns) != 2 {
+		t.Fatalf("len(Turns) = %d, want 2", len(resp.Turns))
+	}
+	if resp.Turns[0].FinishedAtMS != 10085+8075 {
+		t.Fatalf("Turn[0].FinishedAtMS = %d, want %d", resp.Turns[0].FinishedAtMS, 10085+8075)
+	}
+	if resp.Turns[0].DurationMS != 8075 {
+		t.Fatalf("Turn[0].DurationMS = %d, want 8075", resp.Turns[0].DurationMS)
+	}
+}
+
 func TestTraceHTTPEndpoints(t *testing.T) {
 	h := newServeHarness(t)
 	perfExec(t, h, `DELETE FROM runs`)

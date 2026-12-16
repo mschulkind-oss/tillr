@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../models/route";
 import {
   useTraceItemQuery,
@@ -32,6 +32,7 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const [selectedTurnIndex, setSelectedTurnIndex] = useState<number | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const [selectedToolCallId, setSelectedToolCallId] = useState<string | null>(null);
+  const drilldownRef = useRef<HTMLDivElement | null>(null);
 
   const itemsQuery = useTraceItemsQuery(sort, query, live, paused, true);
   const items = itemsQuery.data?.data.items ?? [];
@@ -89,6 +90,10 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
     setSelectedToolCallId(null);
   };
 
+  const handleJumpToDrilldown = () => {
+    drilldownRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <main className="trace-page">
       <TraceItemPicker
@@ -143,10 +148,13 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
               dag={detail.dag}
               selectedRunId={effectiveRunId}
               onSelectRun={handleSelectRun}
+              runDetail={runDetail}
+              runLoading={runQuery.isPending}
+              onJumpToDrilldown={handleJumpToDrilldown}
             />
 
             {effectiveRunId ? (
-              <div className="trace-drilldown">
+              <div className="trace-drilldown" ref={drilldownRef}>
                 <div className="trace-drilldown__bar">
                   <div className="trace-drilldown__run-id">
                     <strong>Run drill-down:</strong>{" "}

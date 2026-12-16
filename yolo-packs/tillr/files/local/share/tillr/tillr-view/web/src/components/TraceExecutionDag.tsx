@@ -1,12 +1,16 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import dagre from "@dagrejs/dagre";
 import {
   Background,
   Controls,
   Handle,
   MarkerType,
+  MiniMap,
   Position,
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
   type Edge,
   type Node,
   type NodeProps,
@@ -14,29 +18,38 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import {
+  formatBytesCompact,
   formatEstUSD,
+  formatTokensCompact,
   formatTraceDuration,
   type TraceDag,
   type TraceDagNode,
+  type TraceRunDetailData,
 } from "../models/traceTypes";
 
 export interface TraceExecutionDagProps {
   dag: TraceDag;
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
+  runDetail?: TraceRunDetailData | null;
+  runLoading?: boolean;
+  onJumpToDrilldown?: () => void;
 }
 
 type DagFlowData = {
   dagNode: TraceDagNode;
   selected: boolean;
+  dimmed: boolean;
   onSelect: (runId: string) => void;
 };
 
 const NODE_WIDTH = 248;
 const NODE_HEIGHT = 108;
+const FOCUS_ZOOM = 0.95;
+const LARGE_DAG_NODE_THRESHOLD = 6;
 
 function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
-  const { dagNode, selected, onSelect } = data;
+  const { dagNode, selected, dimmed, onSelect } = data;
   const clickable = Boolean(dagNode.run_id);
 
   return (
@@ -44,6 +57,7 @@ function TraceStageNode({ data }: NodeProps<Node<DagFlowData>>) {
       className="trace-dag-node"
       data-selected={selected ? "true" : undefined}
       data-expensive={dagNode.expensive ? "true" : "false"}
+      data-dimmed={dimmed ? "true" : undefined}
       data-status={dagNode.status}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
@@ -92,13 +106,16 @@ const NODE_TYPES = { traceStage: TraceStageNode };
 function layoutDag(
   dag: TraceDag,
   selectedRunId: string | null,
+  expensiveOnly: boolean,
   onSelectRun: (runId: string) => void,
 ): { nodes: Node<DagFlowData>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 56, marginx: 16, marginy: 16 });
+  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 56, marginx: 20, marginy: 20 });
 
+  const nodeById = new Map<string, TraceDagNode>();
   for (const n of dag.nodes) {
+    nodeById.set(n.id, n);
     g.setNode(n.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
   }
   for (const e of dag.edges) {
@@ -108,47 +125,520 @@ function layoutDag(
 
   const nodes: Node<DagFlowData>[] = dag.nodes.map((n) => {
     const pos = g.node(n.id) ?? { x: 0, y: 0 };
+    const selected = Boolean(n.run_id && n.run_id === selectedRunId);
+    const dimmed = expensiveOnly && !n.expensive;
     return {
       id: n.id,
       type: "traceStage",
       position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - NODE_HEIGHT / 2 },
       data: {
         dagNode: n,
-        selected: Boolean(n.run_id && n.run_id === selectedRunId),
+        selected,
+        dimmed,
         onSelect: onSelectRun,
       },
       draggable: false,
     };
   });
 
-  const edges: Edge[] = dag.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    animated: e.kind === "retry",
-    style: {
-      stroke: e.kind === "retry" ? "var(--state-moving)" : "var(--ink-3)",
-      strokeWidth: 1.5,
-      strokeDasharray: e.kind === "retry" ? "4 3" : undefined,
-    },
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      color: e.kind === "retry" ? "var(--state-moving)" : "var(--ink-3)",
-    },
-  }));
+  const edges: Edge[] = dag.edges.map((e) => {
+    const src = nodeById.get(e.source);
+    const dst = nodeById.get(e.target);
+    const edgeDimmed = expensiveOnly && !(src?.expensive || dst?.expensive);
+    const stroke = e.kind === "retry" ? "var(--state-moving)" : "var(--ink-3)";
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      animated: e.kind === "retry" && !edgeDimmed,
+      style: {
+        stroke,
+        strokeWidth: 1.5,
+        strokeDasharray: e.kind === "retry" ? "4 3" : undefined,
+        opacity: edgeDimmed ? 0.2 : 1,
+      },
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: stroke,
+      },
+    };
+  });
 
   return { nodes, edges };
+}
+
+function pct(part: number, total: number): number {
+  if (total <= 0 || part <= 0) return 0;
+  return Math.min(100, Math.round((part / total) * 100));
+}
+
+interface DagInspectorDrawerProps {
+  selectedNode: TraceDagNode | null;
+  runDetail?: TraceRunDetailData | null;
+  runLoading?: boolean;
+  onJumpToDrilldown: () => void;
+  onCollapse: () => void;
+}
+
+function DagInspectorDrawer({
+  selectedNode,
+  runDetail,
+  runLoading,
+  onJumpToDrilldown,
+  onCollapse,
+}: DagInspectorDrawerProps) {
+  const matchingRun =
+    selectedNode && runDetail && runDetail.run_id === selectedNode.run_id ? runDetail : null;
+  const tb = matchingRun?.time_breakdown;
+  const wallTotal = tb?.total_wall_ms || selectedNode?.wall_ms || 0;
+  const modelPct = tb ? pct(tb.model_think_ms, wallTotal) : 0;
+  const toolPct = tb ? pct(tb.tool_wait_ms, wallTotal) : 0;
+  const overheadPct = tb ? Math.max(0, 100 - modelPct - toolPct) : 0;
+  const topReads = matchingRun ? matchingRun.context_reads.slice(0, 5) : [];
+
+  return (
+    <aside className="trace-dag-inspector" aria-label="Node inspector">
+      <div className="trace-dag-inspector__head">
+        <h3>Node inspector</h3>
+        <button
+          type="button"
+          className="trace-dag-btn"
+          onClick={onCollapse}
+          aria-label="Collapse node inspector"
+        >
+          Hide
+        </button>
+      </div>
+
+      {!selectedNode ? (
+        <p className="trace-empty">
+          Click any node in the DAG to inspect its timing, cost, and top context reads.
+        </p>
+      ) : (
+        <div className="trace-dag-inspector__body">
+          <div className="trace-dag-inspector__identity">
+            <div className="trace-dag-inspector__stage-row">
+              <strong>{selectedNode.stage}</strong>
+              <span className="trace-badge trace-mono" data-tone="neutral">
+                a{selectedNode.attempt}
+              </span>
+              {selectedNode.seat ? (
+                <span className="trace-badge" data-tone="neutral">
+                  {selectedNode.seat}
+                </span>
+              ) : null}
+              <span className="trace-badge" data-tone="neutral">
+                {selectedNode.status}
+              </span>
+            </div>
+            <div className="trace-dag-inspector__model-row">
+              <span
+                className="trace-badge"
+                data-tone={
+                  selectedNode.model
+                    ? selectedNode.expensive
+                      ? "expensive"
+                      : "cheap"
+                    : "neutral"
+                }
+              >
+                {selectedNode.model || selectedNode.backend || "unrecorded"}
+              </span>
+              {selectedNode.backend && selectedNode.model ? (
+                <span className="trace-muted trace-mono">{selectedNode.backend}</span>
+              ) : null}
+            </div>
+          </div>
+
+          <dl className="trace-dag-inspector__metrics">
+            <div>
+              <dt>Wall time</dt>
+              <dd className="trace-mono">{formatTraceDuration(selectedNode.wall_ms)}</dd>
+            </div>
+            <div>
+              <dt>Turns</dt>
+              <dd className="trace-mono">{selectedNode.turns}</dd>
+            </div>
+            <div>
+              <dt>
+                Est. cost <span className="trace-est-tag">est.</span>
+              </dt>
+              <dd
+                className="trace-mono"
+                data-tone={selectedNode.expensive ? "expensive" : "cheap"}
+              >
+                {formatEstUSD(selectedNode.est_cost_usd)}
+                <span className="trace-dag-inspector__sub">
+                  {selectedNode.cost_share.toFixed(1)}% of item
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>Tokens</dt>
+              <dd className="trace-mono">
+                {formatTokensCompact(selectedNode.total_tokens)}
+                <span className="trace-dag-inspector__sub">
+                  in {formatTokensCompact(selectedNode.input_tokens)} · out{" "}
+                  {formatTokensCompact(selectedNode.output_tokens)}
+                </span>
+              </dd>
+            </div>
+          </dl>
+
+          <section className="trace-dag-inspector__section">
+            <h4>Time breakdown</h4>
+            {tb ? (
+              <>
+                <div className="trace-time-bar" aria-hidden="true">
+                  {modelPct > 0 ? (
+                    <span
+                      className="trace-time-bar__seg"
+                      data-kind="model"
+                      style={{ width: `${modelPct}%` }}
+                    />
+                  ) : null}
+                  {toolPct > 0 ? (
+                    <span
+                      className="trace-time-bar__seg"
+                      data-kind="tool"
+                      style={{ width: `${toolPct}%` }}
+                    />
+                  ) : null}
+                  {overheadPct > 0 ? (
+                    <span
+                      className="trace-time-bar__seg"
+                      data-kind="overhead"
+                      style={{ width: `${overheadPct}%` }}
+                    />
+                  ) : null}
+                </div>
+                <ul className="trace-dag-inspector__time-list trace-mono">
+                  <li className="trace-time-chip" data-kind="model">
+                    <span>Model think</span>
+                    <span>
+                      {formatTraceDuration(tb.model_think_ms)} ({modelPct}%)
+                    </span>
+                  </li>
+                  <li className="trace-time-chip" data-kind="tool">
+                    <span>Tool wait</span>
+                    <span>
+                      {formatTraceDuration(tb.tool_wait_ms)} ({toolPct}%)
+                    </span>
+                  </li>
+                  <li className="trace-time-chip" data-kind="overhead">
+                    <span>Overhead</span>
+                    <span>
+                      {formatTraceDuration(tb.overhead_ms)} ({overheadPct}%)
+                    </span>
+                  </li>
+                </ul>
+              </>
+            ) : runLoading ? (
+              <p className="trace-dag-inspector__hint">Loading run timing…</p>
+            ) : (
+              <p className="trace-dag-inspector__hint">
+                Timing breakdown unavailable for this node.
+              </p>
+            )}
+          </section>
+
+          <section className="trace-dag-inspector__section">
+            <h4>Top context reads</h4>
+            {matchingRun ? (
+              topReads.length > 0 ? (
+                <ul className="trace-dag-inspector__reads">
+                  {topReads.map((read) => (
+                    <li key={read.path}>
+                      <span className="trace-dag-inspector__read-path trace-mono" title={read.path}>
+                        {read.path}
+                      </span>
+                      <span className="trace-dag-inspector__read-meta trace-mono">
+                        ×{read.read_count} · {formatBytesCompact(read.bytes_read)}
+                        {read.pct_of_file !== null ? ` (${read.pct_of_file.toFixed(0)}%)` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="trace-dag-inspector__hint">No file reads recorded in this run.</p>
+              )
+            ) : runLoading ? (
+              <p className="trace-dag-inspector__hint">Loading context reads…</p>
+            ) : (
+              <p className="trace-dag-inspector__hint">Context read manifest unavailable.</p>
+            )}
+          </section>
+
+          <div className="trace-dag-inspector__footer">
+            <button
+              type="button"
+              className="trace-dag-btn trace-dag-btn--primary"
+              onClick={onJumpToDrilldown}
+            >
+              Jump to full drill-down ↓
+            </button>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+interface DagFlowSurfaceProps {
+  nodes: Node<DagFlowData>[];
+  edges: Edge[];
+  selectedRunId: string | null;
+  expensiveOnly: boolean;
+  expensiveCount: number;
+  totalNodes: number;
+  isModal: boolean;
+  inspectorOpen?: boolean;
+  onToggleExpensiveOnly: () => void;
+  onOpenModal?: () => void;
+  onCloseModal?: () => void;
+  onToggleInspector?: () => void;
+  expandButtonRef?: React.RefObject<HTMLButtonElement | null>;
+  closeButtonRef?: React.RefObject<HTMLButtonElement | null>;
+  inspectorSlot?: React.ReactNode;
+}
+
+function DagFlowSurface({
+  nodes,
+  edges,
+  selectedRunId,
+  expensiveOnly,
+  expensiveCount,
+  totalNodes,
+  isModal,
+  inspectorOpen,
+  onToggleExpensiveOnly,
+  onOpenModal,
+  onCloseModal,
+  onToggleInspector,
+  expandButtonRef,
+  closeButtonRef,
+  inspectorSlot,
+}: DagFlowSurfaceProps) {
+  const reactFlow = useReactFlow();
+  const initializedKeyRef = useRef<string | null>(null);
+
+  const dagKey = useMemo(() => nodes.map((n) => n.id).join("|"), [nodes]);
+
+  const selectedFlowNode = useMemo(() => {
+    if (!selectedRunId) return null;
+    return nodes.find((n) => n.data.dagNode.run_id === selectedRunId) ?? null;
+  }, [nodes, selectedRunId]);
+
+  const focusNode = useCallback(
+    (target: Node<DagFlowData> | null, duration: number) => {
+      if (!target) return;
+      reactFlow.setCenter(
+        target.position.x + NODE_WIDTH / 2,
+        target.position.y + NODE_HEIGHT / 2,
+        { zoom: FOCUS_ZOOM, duration },
+      );
+    },
+    [reactFlow],
+  );
+
+  const handleFocusSelected = useCallback(() => {
+    focusNode(selectedFlowNode ?? nodes[0] ?? null, 220);
+  }, [focusNode, selectedFlowNode, nodes]);
+
+  const handleFitAll = useCallback(() => {
+    reactFlow.fitView({ padding: 0.16, maxZoom: 1.1, duration: 220 });
+  }, [reactFlow]);
+
+  const applyInitialViewport = useCallback(() => {
+    if (nodes.length > LARGE_DAG_NODE_THRESHOLD && (selectedFlowNode ?? nodes[0])) {
+      focusNode(selectedFlowNode ?? nodes[0], 0);
+    } else {
+      reactFlow.fitView({ padding: 0.2, maxZoom: 1.0, duration: 0 });
+    }
+  }, [nodes, selectedFlowNode, focusNode, reactFlow]);
+
+  useEffect(() => {
+    if (initializedKeyRef.current === dagKey) return;
+    initializedKeyRef.current = dagKey;
+    const frame = window.requestAnimationFrame(() => {
+      applyInitialViewport();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [dagKey, applyInitialViewport]);
+
+  const miniMapNodeColor = useCallback((node: Node<DagFlowData>) => {
+    if (node.data.selected) return "var(--accent)";
+    if (node.data.dimmed) return "var(--line)";
+    return node.data.dagNode.expensive ? "var(--state-cause)" : "var(--state-pass)";
+  }, []);
+
+  return (
+    <>
+      <div className={isModal ? "trace-dag-modal__head" : "trace-panel__head"}>
+        <div className="trace-dag-head__title">
+          {isModal ? (
+            <h2 id="trace-dag-modal-title">Execution DAG</h2>
+          ) : (
+            <h2>Execution DAG</h2>
+          )}
+          <span className="trace-panel__meta trace-mono">
+            {totalNodes} {totalNodes === 1 ? "node" : "nodes"}
+            {expensiveCount > 0 ? ` · ${expensiveCount} expensive` : ""}
+          </span>
+        </div>
+
+        <div className="trace-dag-toolbar" role="toolbar" aria-label="Execution DAG controls">
+          <button
+            type="button"
+            className="trace-dag-btn"
+            onClick={handleFocusSelected}
+            disabled={!selectedFlowNode && nodes.length === 0}
+          >
+            Focus selected
+          </button>
+          <button type="button" className="trace-dag-btn" onClick={handleFitAll}>
+            Fit all
+          </button>
+          <button
+            type="button"
+            className="trace-dag-btn"
+            data-active={expensiveOnly ? "true" : undefined}
+            aria-pressed={expensiveOnly}
+            onClick={onToggleExpensiveOnly}
+          >
+            Expensive only
+          </button>
+          {isModal ? (
+            <>
+              <button
+                type="button"
+                className="trace-dag-btn"
+                data-active={inspectorOpen ? "true" : undefined}
+                aria-pressed={inspectorOpen}
+                onClick={onToggleInspector}
+              >
+                Inspector
+              </button>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="trace-dag-btn"
+                onClick={onCloseModal}
+              >
+                Close (Esc)
+              </button>
+            </>
+          ) : (
+            <button
+              ref={expandButtonRef}
+              type="button"
+              className="trace-dag-btn"
+              onClick={onOpenModal}
+            >
+              ⤢ Expand
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className={isModal ? "trace-dag-modal__body" : undefined}>
+        <div
+          className={
+            isModal ? "trace-dag-canvas trace-dag-canvas--modal" : "trace-dag-canvas"
+          }
+        >
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            onInit={applyInitialViewport}
+            minZoom={0.25}
+            maxZoom={1.8}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable={false}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background gap={20} size={1} color="var(--line)" />
+            <Controls showInteractive={false} showFitView={false} />
+            {isModal ? (
+              <MiniMap
+                pannable
+                zoomable
+                nodeColor={miniMapNodeColor}
+                bgColor="var(--surface-1)"
+                maskColor="color-mix(in srgb, var(--bg) 72%, transparent)"
+              />
+            ) : null}
+          </ReactFlow>
+        </div>
+        {inspectorSlot}
+      </div>
+    </>
+  );
 }
 
 export function TraceExecutionDag({
   dag,
   selectedRunId,
   onSelectRun,
+  runDetail,
+  runLoading,
+  onJumpToDrilldown,
 }: TraceExecutionDagProps) {
+  const [expensiveOnly, setExpensiveOnly] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const expandButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
   const { nodes, edges } = useMemo(
-    () => layoutDag(dag, selectedRunId, onSelectRun),
-    [dag, selectedRunId, onSelectRun],
+    () => layoutDag(dag, selectedRunId, expensiveOnly, onSelectRun),
+    [dag, selectedRunId, expensiveOnly, onSelectRun],
   );
+
+  const expensiveCount = useMemo(
+    () => dag.nodes.filter((n) => n.expensive).length,
+    [dag.nodes],
+  );
+
+  const selectedNode = useMemo(() => {
+    if (!selectedRunId) return null;
+    return dag.nodes.find((n) => n.run_id === selectedRunId) ?? null;
+  }, [dag.nodes, selectedRunId]);
+
+  const handleCloseModal = useCallback(() => {
+    setModalOpen(false);
+    window.requestAnimationFrame(() => {
+      expandButtonRef.current?.focus();
+    });
+  }, []);
+
+  const handleJumpFromModal = useCallback(() => {
+    setModalOpen(false);
+    window.requestAnimationFrame(() => {
+      onJumpToDrilldown?.();
+    });
+  }, [onJumpToDrilldown]);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        handleCloseModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modalOpen, handleCloseModal]);
 
   if (dag.nodes.length === 0) {
     return (
@@ -163,30 +653,67 @@ export function TraceExecutionDag({
 
   return (
     <section className="trace-panel" aria-label="Execution DAG">
-      <div className="trace-panel__head">
-        <h2>Execution DAG</h2>
-        <span className="trace-panel__meta">
-          {dag.nodes.length} {dag.nodes.length === 1 ? "node" : "nodes"} · click any node to inspect waterfall, context reads, and cost curve
-        </span>
-      </div>
-      <div className="trace-dag-canvas">
-        <ReactFlow
+      <ReactFlowProvider>
+        <DagFlowSurface
           nodes={nodes}
           edges={edges}
-          nodeTypes={NODE_TYPES}
-          fitView
-          fitViewOptions={{ padding: 0.2 }}
-          minZoom={0.4}
-          maxZoom={1.5}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable={false}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background gap={20} size={1} color="var(--line)" />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      </div>
+          selectedRunId={selectedRunId}
+          expensiveOnly={expensiveOnly}
+          expensiveCount={expensiveCount}
+          totalNodes={dag.nodes.length}
+          isModal={false}
+          onToggleExpensiveOnly={() => setExpensiveOnly((v) => !v)}
+          onOpenModal={() => setModalOpen(true)}
+          expandButtonRef={expandButtonRef}
+        />
+      </ReactFlowProvider>
+
+      {modalOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="trace-dag-modal-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) handleCloseModal();
+              }}
+            >
+              <div
+                className="trace-dag-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="trace-dag-modal-title"
+              >
+                <ReactFlowProvider>
+                  <DagFlowSurface
+                    nodes={nodes}
+                    edges={edges}
+                    selectedRunId={selectedRunId}
+                    expensiveOnly={expensiveOnly}
+                    expensiveCount={expensiveCount}
+                    totalNodes={dag.nodes.length}
+                    isModal
+                    inspectorOpen={inspectorOpen}
+                    onToggleExpensiveOnly={() => setExpensiveOnly((v) => !v)}
+                    onCloseModal={handleCloseModal}
+                    onToggleInspector={() => setInspectorOpen((v) => !v)}
+                    closeButtonRef={closeButtonRef}
+                    inspectorSlot={
+                      inspectorOpen ? (
+                        <DagInspectorDrawer
+                          selectedNode={selectedNode}
+                          runDetail={runDetail}
+                          runLoading={runLoading}
+                          onJumpToDrilldown={handleJumpFromModal}
+                          onCollapse={() => setInspectorOpen(false)}
+                        />
+                      ) : null
+                    }
+                  />
+                </ReactFlowProvider>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </section>
   );
 }

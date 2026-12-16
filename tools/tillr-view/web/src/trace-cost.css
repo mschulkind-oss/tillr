@@ -466,12 +466,108 @@
 }
 
 /* Execution DAG */
-.trace-dag-canvas {
-  height: 290px;
+.trace-dag-head__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.trace-dag-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.trace-dag-btn {
+  font: 500 12px / 1.2 var(--font-sans);
+  padding: 5px 10px;
+  border-radius: var(--r2);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-1);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.trace-dag-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.trace-dag-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.trace-dag-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.trace-dag-btn[data-active="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  color: var(--ink-1);
+}
+
+.trace-dag-btn--primary {
   width: 100%;
+  padding: 8px 12px;
+  font-weight: 600;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  color: var(--accent);
+}
+
+.trace-dag-btn--primary:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-1));
+}
+
+.trace-dag-canvas {
+  height: 520px;
+  min-height: 420px;
+  max-height: 85vh;
+  width: 100%;
+  resize: vertical;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface-2);
+}
+
+.trace-dag-canvas--modal {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  resize: none;
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+}
+
+.trace-dag-canvas .react-flow__controls {
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.trace-dag-canvas .react-flow__controls-button {
+  background: var(--surface-1);
+  color: var(--ink-1);
+  border-bottom: 1px solid var(--line);
+  fill: var(--ink-1);
+}
+
+.trace-dag-canvas .react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+
+.trace-dag-canvas .react-flow__minimap {
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: var(--surface-1);
 }
 
 .trace-dag-node {
@@ -486,6 +582,7 @@
   gap: 6px;
   cursor: pointer;
   box-sizing: border-box;
+  transition: opacity var(--ease);
 }
 
 .trace-dag-node[data-expensive="true"] {
@@ -495,6 +592,238 @@
 .trace-dag-node[data-selected="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.trace-dag-node[data-dimmed="true"] {
+  opacity: 0.28;
+}
+
+/* Fullscreen Execution DAG Modal & Inspector Drawer */
+.trace-dag-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s3);
+  box-sizing: border-box;
+}
+
+.trace-dag-modal {
+  width: 95vw;
+  height: 90vh;
+  max-width: 1800px;
+  background: var(--surface-1);
+  color: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.trace-dag-modal__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+  flex-shrink: 0;
+}
+
+.trace-dag-modal__head h2 {
+  font: var(--t-title);
+  margin: 0;
+}
+
+.trace-dag-modal__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.trace-dag-inspector {
+  width: 340px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.trace-dag-inspector__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s3);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.trace-dag-inspector__head h3 {
+  font: 600 13px / 1.2 var(--font-sans);
+  margin: 0;
+}
+
+.trace-dag-inspector__body {
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.trace-dag-inspector__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trace-dag-inspector__stage-row,
+.trace-dag-inspector__model-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.trace-dag-inspector__metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.trace-dag-inspector__metrics dt {
+  font: var(--t-label);
+  color: var(--ink-2);
+  margin-bottom: 2px;
+}
+
+.trace-dag-inspector__metrics dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.trace-dag-inspector__metrics dd[data-tone="expensive"] {
+  color: var(--state-cause);
+}
+
+.trace-dag-inspector__metrics dd[data-tone="cheap"] {
+  color: var(--state-pass);
+}
+
+.trace-dag-inspector__sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.trace-dag-inspector__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trace-dag-inspector__section h4 {
+  font: 600 11px / 1.2 var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  margin: 0;
+}
+
+.trace-dag-inspector__time-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.trace-dag-inspector__time-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.trace-dag-inspector__reads {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trace-dag-inspector__reads li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.trace-dag-inspector__reads li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.trace-dag-inspector__read-path {
+  font-size: 11px;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-dag-inspector__read-meta {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.trace-dag-inspector__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.trace-dag-inspector__footer {
+  margin-top: auto;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 900px) {
+  .trace-dag-modal__body {
+    flex-direction: column;
+  }
+
+  .trace-dag-inspector {
+    width: 100%;
+    max-height: 40vh;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 
 .trace-dag-node__top {

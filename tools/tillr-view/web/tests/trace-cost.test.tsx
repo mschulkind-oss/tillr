@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TraceCostPage } from "../src/components/TraceCostPage";
+import { TraceExecutionDag } from "../src/components/TraceExecutionDag";
 import { TraceSplitBanner } from "../src/components/TraceSplitBanner";
 import type {
   TraceItemDetailData,
@@ -382,4 +383,53 @@ test("TraceSplitBanner shows the amber Split Item callout with the v1 note for s
 test("TraceSplitBanner renders nothing for items with no split or dependency links", () => {
   const { container } = render(<TraceSplitBanner splitInfo={emptySplitInfo} onSelectItem={vi.fn()} />);
   expect(container.innerHTML).toBe("");
+});
+
+test("TraceExecutionDag provides toolbar controls, expensive-only toggle, fullscreen modal with inspector, and Escape close", () => {
+  const onSelectRun = vi.fn();
+  const onJumpToDrilldown = vi.fn();
+
+  render(
+    <TraceExecutionDag
+      dag={sampleDetail.dag}
+      selectedRunId="run-judge-1"
+      onSelectRun={onSelectRun}
+      runDetail={sampleRun}
+      onJumpToDrilldown={onJumpToDrilldown}
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: "Focus selected" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Fit all" })).toBeTruthy();
+  const expensiveBtn = screen.getByRole("button", { name: "Expensive only" });
+  expect(expensiveBtn.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.click(expensiveBtn);
+  expect(expensiveBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Open fullscreen modal
+  fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
+  const dialog = screen.getByRole("dialog", { name: "Execution DAG" });
+  expect(dialog).toBeTruthy();
+
+  // Inspector drawer shows selected node timing, cost, top context reads, and jump button
+  expect(screen.getByText("Node inspector")).toBeTruthy();
+  expect(screen.getByText("Model think")).toBeTruthy();
+  expect(screen.getByText("25.0s (71%)")).toBeTruthy();
+  expect(screen.getByText("tools/tillr-view/serve.go")).toBeTruthy();
+
+  // Collapse and reopen inspector drawer
+  fireEvent.click(screen.getByRole("button", { name: "Collapse node inspector" }));
+  expect(screen.queryByText("Node inspector")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Inspector" }));
+  expect(screen.getByText("Node inspector")).toBeTruthy();
+
+  // Press Escape to close modal
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  // Reopen and jump to drill-down
+  fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Jump to full drill-down/ }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

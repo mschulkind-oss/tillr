@@ -1384,9 +1384,11 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		// prevEventMS is the end of the last event that handed control to the model: the run
 		// start, a user message, or a tool result. Pi stamps each assistant message only once,
 		// at its end, so an LLM turn with no request start runs from here to its timestamp.
-		prevEventMS  = resp.StartedAtMS
-		sawTurnEnd   bool
-		readAggs     = make(map[string]*contextReadAgg)
+		prevEventMS         = resp.StartedAtMS
+		sawTurnEnd          bool
+		pendingAssistantMsg *piStreamMsg
+		pendingToolResults  []piStreamMsg
+		readAggs            = make(map[string]*contextReadAgg)
 		toolByID     = make(map[string]*traceToolCallDetail)
 		toolSpanByID = make(map[string]int) // index in resp.Spans
 		toolTurnByID = make(map[string]int)
@@ -1495,13 +1497,18 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		endMS := msg.Timestamp
 		startMS := msg.RequestStartedAt
 		durMS := msg.DurationMS
-		if startMS == 0 && endMS > 0 && durMS > 0 {
-			startMS = endMS - durMS
-		}
-		if endMS == 0 && startMS > 0 && durMS > 0 {
+		if startMS > 0 && durMS > 0 {
+			// Pi stamps message.timestamp at message_start (~a few ms after requestStartedAt),
+			// while durationMs records the full LLM request duration from requestStartedAt.
 			endMS = startMS + durMS
-		}
-		if startMS == 0 && durMS == 0 && prevEventMS > 0 && endMS >= prevEventMS {
+		} else if startMS == 0 && endMS > 0 && durMS > 0 {
+			if prevEventMS > 0 && endMS-durMS < prevEventMS {
+				startMS = endMS
+				endMS = startMS + durMS
+			} else {
+				startMS = endMS - durMS
+			}
+		} else if startMS == 0 && durMS == 0 && prevEventMS > 0 && endMS >= prevEventMS {
 			startMS = prevEventMS
 		}
 		if durMS == 0 && startMS > 0 && endMS > startMS {
@@ -1509,6 +1516,9 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		}
 		if startMS == 0 && endMS > 0 {
 			startMS = endMS
+		}
+		if endMS == 0 && startMS > 0 && durMS > 0 {
+			endMS = startMS + durMS
 		}
 		recordClock(startMS)
 		recordClock(endMS)
@@ -1632,6 +1642,14 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 		}
 	}
 
+	flushPendingAssistant := func() {
+		if pendingAssistantMsg != nil {
+			processAssistantTurn(pendingAssistantMsg, pendingToolResults)
+			pendingAssistantMsg = nil
+			pendingToolResults = nil
+		}
+	}
+
 	for {
 		line, err := readBoundedLine(reader, liveSpendMaxLine)
 		if len(line) > 0 {
@@ -1644,11 +1662,14 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 					}
 				case "turn_end":
 					sawTurnEnd = true
+					pendingAssistantMsg = nil
+					pendingToolResults = nil
 					if ev.Message != nil {
 						processAssistantTurn(ev.Message, ev.ToolResults)
 					}
 				case "assistant":
 					// Claude stream-json assistant turn
+					flushPendingAssistant()
 					if ev.Message != nil {
 						processAssistantTurn(ev.Message, nil)
 					}
@@ -1670,15 +1691,22 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 						}
 					}
 				case "message_end", "message":
-					// Pi session JSONL without turn_end: only use if we haven't seen turn_end,
-					// and always capture standalone toolResult messages if their call hasn't been populated.
+					// Pi session JSONL without turn_end, or a streaming turn interrupted before turn_end:
+					// buffer the assistant message until either turn_end supersedes it or the next
+					// assistant message / EOF flushes it, preventing duplicate Turn 1 entries.
 					if ev.Message != nil {
 						if ev.Message.Role == "toolResult" && ev.Message.ToolCallID != "" {
-							if tc, ok := toolByID[ev.Message.ToolCallID]; ok && tc.ResultBytes == 0 && tc.Result == "" {
+							if pendingAssistantMsg != nil {
+								pendingToolResults = append(pendingToolResults, *ev.Message)
+							} else if tc, ok := toolByID[ev.Message.ToolCallID]; ok && tc.ResultBytes == 0 && tc.Result == "" {
 								processToolResult(toolTurnByID[ev.Message.ToolCallID], *ev.Message)
 							}
-						} else if ev.Message.Role == "assistant" && !sawTurnEnd {
-							processAssistantTurn(ev.Message, nil)
+						} else if ev.Message.Role == "assistant" {
+							if !sawTurnEnd || ev.Type == "message_end" {
+								flushPendingAssistant()
+								msgCopy := *ev.Message
+								pendingAssistantMsg = &msgCopy
+							}
 						} else if ev.Message.Role == "user" && ev.Message.Timestamp > prevEventMS {
 							prevEventMS = ev.Message.Timestamp
 						}
@@ -1690,6 +1718,7 @@ func parseTraceStream(r io.Reader, resp *traceRunDetailResponse, repoRoot string
 			break
 		}
 	}
+	flushPendingAssistant()
 
 	// Capture any read/rg/bash calls whose tool result was never received (e.g. interrupted run).
 	for _, t := range resp.Turns {
