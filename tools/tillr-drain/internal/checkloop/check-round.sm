@@ -1,0 +1,53 @@
+machine check_round
+  package checkloop
+  rationale: The drain alone records each orchestrator check round and its terminal routing.
+
+state round_closed initial
+  rationale: The wrapped workflow stage has closed and a check round has not started.
+
+state round_checking
+  rationale: Checker hooks are running outside agent sessions.
+
+state round_passed terminal
+  rationale: The verifier satisfied the checked stage.
+
+state round_returned terminal
+  rationale: Novel findings are routed back to repair actors.
+
+state round_held terminal held
+  rationale: Checker infrastructure, configuration, unreadable output, repeats, or hard failure require a hold or escalation.
+
+event begin_round
+  input { Round int }
+  output { Round int }
+
+event settle_round
+  input { Outcome string }
+  output { Outcome string }
+
+subsystem drain_check_round
+  rationale: Only the drain transition writer persists check round changes and loop.check events.
+
+  from round_closed on begin_round -> round_checking
+    guard  IsCheckRound
+    effect BeginCheckRound
+    actor  drain
+    code   "TransitionWriter in tools/tillr-drain/internal/checkloop/writer.go"
+
+  from round_checking on settle_round -> round_passed
+    guard  IsCheckPass
+    effect SettleCheckRound
+    actor  drain
+    code   "TransitionWriter in tools/tillr-drain/internal/checkloop/writer.go"
+
+  from round_checking on settle_round -> round_returned
+    guard  IsCheckFindings
+    effect SettleCheckRound
+    actor  drain
+    code   "TransitionWriter in tools/tillr-drain/internal/checkloop/writer.go"
+
+  from round_checking on settle_round -> round_held
+    guard  IsCheckHold
+    effect SettleCheckRound
+    actor  drain
+    code   "TransitionWriter in tools/tillr-drain/internal/checkloop/writer.go"

@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/completionq"
 	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
@@ -237,6 +238,8 @@ type LoopConfig struct {
 	// ordinary_lanes target in drain_runtime_config rather than being overridden by it.
 	ExplicitLanes *int
 	PostLanding   settings.Settings
+	// CheckLoopHooks replaces checker process, reader, sandbox, and backoff seams in tests.
+	CheckLoopHooks checkloop.Hooks
 	// ToolName is the --tool profile the settings were resolved with; a trunk reload
 	// resolves the same profile again so the drain keeps its tool's roadmaps and owns.
 	ToolName string
@@ -833,6 +836,9 @@ type heldItem struct {
 func NewLoop(cfg LoopConfig) (*Loop, error) {
 	if cfg.Root == "" {
 		return nil, Usagef("the loop needs --root <repository>: the checkout it stages lanes from and lands onto")
+	}
+	if err := checkloop.CompileRoot(cfg.Root); err != nil {
+		return nil, Usagef("declared workflow: %v", err)
 	}
 	if cfg.Store == "" {
 		return nil, Usagef("the loop needs --store <path>: the store it reaps and plans from")

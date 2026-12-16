@@ -245,6 +245,13 @@ func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
 	if s.Checkpoint != nil {
 		checkpoint = *s.Checkpoint
 	}
+	var check *CheckSpec
+	if s.Check != nil {
+		check, err = buildCheckSpec(s.Check, s.ID, source)
+		if err != nil {
+			return Stage{}, err
+		}
+	}
 
 	return Stage{
 		ID:               s.ID,
@@ -275,12 +282,73 @@ func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
 		Outputs:          s.Outputs,
 		MayReplace:       s.MayReplace,
 		JudgeClasses:     s.JudgeClasses,
+		Check:            check,
 		Children:         s.Children,
 		RepairActorOrder: s.RepairActorOrder,
 		SandboxProbe:     s.SandboxProbe,
 		OnFindings:       s.OnFindings,
 		OnStall:          s.OnStall,
 	}, nil
+}
+
+func buildCheckSpec(raw *tomlCheck, stageID, source string) (*CheckSpec, error) {
+	spec := &CheckSpec{
+		Mode:              raw.Mode,
+		Argv:              append([]string(nil), raw.Argv...),
+		Seat:              raw.Seat,
+		Access:            raw.Access,
+		Prompt:            raw.Prompt,
+		DescriptionFile:   raw.DescriptionFile,
+		SandboxProbe:      raw.SandboxProbe,
+		Timeout:           raw.Timeout,
+		InfraRetryMax:     DefaultInfraRetryMax,
+		InfraBackoff:      append([]string(nil), DefaultInfraBackoff...),
+		MalformedRetryMax: DefaultMalformedRetryMax,
+		OnFindings:        raw.OnFindings,
+		OnStall:           raw.OnStall,
+	}
+	if spec.Mode == "" {
+		if len(spec.Argv) > 0 {
+			spec.Mode = "exec"
+		} else {
+			spec.Mode = "agent"
+		}
+	}
+	if spec.Timeout == "" {
+		spec.Timeout = DefaultCheckTimeoutString
+	}
+	spec.TimeoutDuration, _ = time.ParseDuration(spec.Timeout)
+	if spec.TimeoutDuration <= 0 {
+		return nil, fmt.Errorf("workflow-check-timeout: %s: step %q timeout must be > 0s", source, stageID)
+	}
+	if raw.InfraRetryMax != nil {
+		v, err := parseTOMLInt(raw.InfraRetryMax, "infra_retry_max")
+		if err != nil {
+			return nil, fmt.Errorf("workflow-check-retries: %s: step %q: %w", source, stageID, err)
+		}
+		spec.InfraRetryMax = v
+	}
+	if raw.MalformedRetryMax != nil {
+		v, err := parseTOMLInt(raw.MalformedRetryMax, "malformed_retry_max")
+		if err != nil {
+			return nil, fmt.Errorf("workflow-check-retries: %s: step %q: %w", source, stageID, err)
+		}
+		spec.MalformedRetryMax = v
+	}
+	if spec.InfraRetryMax < 0 || spec.MalformedRetryMax < 0 {
+		return nil, fmt.Errorf("workflow-check-retries: %s: step %q retry maxima must be nonnegative", source, stageID)
+	}
+	if len(raw.InfraBackoff) > 0 {
+		spec.InfraBackoff = append([]string(nil), raw.InfraBackoff...)
+	}
+	for _, value := range spec.InfraBackoff {
+		d, err := time.ParseDuration(value)
+		if err != nil || d < 0 {
+			return nil, fmt.Errorf("workflow-check-backoff: %s: step %q invalid duration %q", source, stageID, value)
+		}
+		spec.InfraBackoffDurations = append(spec.InfraBackoffDurations, d)
+	}
+	return spec, nil
 }
 
 func validWorkflowRef(ref string) bool {

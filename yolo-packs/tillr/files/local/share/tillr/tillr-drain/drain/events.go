@@ -427,15 +427,20 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 				signalA.CandidateRef = pinRef(candidate.RunID)
 			}
 		} else if !candidate.VerifyReplan {
-			// The next run is the build step, on the candidate the verifier read:
-			// keep that head reachable and name the step that will repair it.
+			// The next run is the writer step on the checked candidate. A declarative
+			// check may name an arbitrary workflow writer; otherwise retain the
+			// evaluator's existing build-return selection.
 			if err := l.pinCandidateHead(ctx, candidate); err != nil {
 				return err
 			}
-			var err error
-			payload.WorkerSession, err = l.verifyBuildSession(ctx, candidate)
-			if err != nil {
-				return err
+			if candidate.WorkerSession != nil {
+				payload.WorkerSession = candidate.WorkerSession
+			} else {
+				var err error
+				payload.WorkerSession, err = l.verifyBuildSession(ctx, candidate)
+				if err != nil {
+					return err
+				}
 			}
 		}
 	} else if step == RefusalGate && !repeated && candidate.BlockConflict == nil && !candidate.RestartOnTip && candidate.HeadSHA != "" {

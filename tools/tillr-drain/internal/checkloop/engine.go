@@ -35,14 +35,18 @@ const (
 	OutcomeHardFail        = "hard_fail"
 )
 
-// Event is one loop.check.* event produced by an engine run.
-type Event struct {
-	Kind       string `json:"kind"`
-	StageID    string `json:"stage_id,omitempty"`
-	Round      int    `json:"round,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
-	Message    string `json:"message,omitempty"`
-	FindingKey string `json:"finding_key,omitempty"`
+// LoopEvent is one loop.check.* event produced by an engine run.
+type LoopEvent struct {
+	Kind        string    `json:"kind"`
+	ItemID      string    `json:"item_id,omitempty"`
+	RunID       string    `json:"run_id,omitempty"`
+	StageID     string    `json:"stage_id,omitempty"`
+	Round       int       `json:"round,omitempty"`
+	Outcome     string    `json:"outcome,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	FindingKey  string    `json:"finding_key,omitempty"`
+	InputDigest string    `json:"input_digest,omitempty"`
+	Findings    []Finding `json:"findings,omitempty"`
 }
 
 // Finding is a checker objection. Key is wording-independent and Actor is the
@@ -98,7 +102,7 @@ type Result struct {
 	Outcome  string
 	Findings []Finding
 	Batches  []Batch
-	Events   []Event
+	Events   []LoopEvent
 	Err      error
 }
 
@@ -184,7 +188,7 @@ func (e Engine) Run(ctx context.Context, req Request) Result {
 type readerResult struct {
 	outcome  string
 	findings []Finding
-	events   []Event
+	events   []LoopEvent
 	err      error
 }
 
@@ -195,7 +199,7 @@ func (e Engine) runReader(parent context.Context, stage string, reader Reader) r
 		return readerResult{outcome: OutcomeHardFail, err: errors.New("checkloop: negative retry maximum")}
 	}
 	infraAttempt, malformedAttempt := 0, 0
-	var events []Event
+	var events []LoopEvent
 	for {
 		if err := parent.Err(); err != nil {
 			return readerResult{outcome: OutcomeInfraStalled, events: events, err: err}
@@ -269,7 +273,7 @@ func (e Engine) runReader(parent context.Context, stage string, reader Reader) r
 			return readerResult{outcome: OutcomeInfraStalled, events: events, err: err}
 		}
 		if code == 78 {
-			events = append(events, Event{Kind: EventUnlaunchableKind, StageID: stage, Message: errText(err)})
+			events = append(events, LoopEvent{Kind: EventUnlaunchableKind, StageID: stage, Message: errText(err)})
 			return readerResult{outcome: OutcomeConfigHold, events: events, err: err}
 		}
 		if code == 75 {
@@ -440,7 +444,7 @@ func route(findings []Finding, writer string, order []string) []Batch {
 }
 func finish(r Result, stage, outcome string) Result {
 	r.Outcome = outcome
-	r.Events = append(r.Events, Event{Kind: "loop.check." + outcome, StageID: stage, Outcome: outcome})
+	r.Events = append(r.Events, LoopEvent{Kind: "loop.check." + outcome, StageID: stage, Outcome: outcome, Findings: append([]Finding(nil), r.Findings...)})
 	return r
 }
 func errText(err error) string {

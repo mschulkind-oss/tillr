@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/setupcheck"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 const (
@@ -127,29 +128,35 @@ type WorkflowGroup struct {
 type WorkflowStage struct {
 	// CopiesOf is expansion-owned provenance, persisted in graph snapshots but
 	// refused in tracked files. Only copies of one stage may share an input.
-	CopiesOf       string                `json:"copies_of,omitempty"`
-	MayReplace     map[string][]string   `json:"may_replace,omitempty"`
-	ID             string                `json:"id"`
-	Parent         string                `json:"parent,omitempty"`
-	Args           map[string]any        `json:"args,omitempty"`
-	Repeat         string                `json:"repeat,omitempty"`
-	Prompt         string                `json:"prompt,omitempty"`
-	PromptSHA256   string                `json:"prompt_sha256,omitempty"`
-	WriteScope     WorkflowScope         `json:"write_scope,omitempty"`
-	Workflow       string                `json:"workflow,omitempty"`
-	Kind           string                `json:"kind"`
-	Seat           string                `json:"seat"`
-	Access         string                `json:"access"`
-	CommandRef     string                `json:"command_ref,omitempty"`
-	Flags          map[string]any        `json:"flags,omitempty"`
-	Command        []string              `json:"resolved_argv,omitempty"`
-	TimeoutMS      int                   `json:"timeout_ms,omitempty"`
-	Skippable      bool                  `json:"skippable,omitempty"`
-	Precondition   *WorkflowPrecondition `json:"precondition,omitempty"`
-	Inputs         map[string]string     `json:"inputs,omitempty"`
-	OptionalInputs map[string]bool       `json:"-"`
-	Outputs        map[string]string     `json:"outputs,omitempty"`
-	JudgeClasses   []string              `json:"judge_classes,omitempty"`
+	CopiesOf         string                `json:"copies_of,omitempty"`
+	MayReplace       map[string][]string   `json:"may_replace,omitempty"`
+	ID               string                `json:"id"`
+	Parent           string                `json:"parent,omitempty"`
+	Args             map[string]any        `json:"args,omitempty"`
+	Repeat           string                `json:"repeat,omitempty"`
+	Prompt           string                `json:"prompt,omitempty"`
+	PromptSHA256     string                `json:"prompt_sha256,omitempty"`
+	WriteScope       WorkflowScope         `json:"write_scope,omitempty"`
+	Workflow         string                `json:"workflow,omitempty"`
+	Kind             string                `json:"kind"`
+	Seat             string                `json:"seat"`
+	Access           string                `json:"access"`
+	CommandRef       string                `json:"command_ref,omitempty"`
+	Flags            map[string]any        `json:"flags,omitempty"`
+	Command          []string              `json:"resolved_argv,omitempty"`
+	TimeoutMS        int                   `json:"timeout_ms,omitempty"`
+	Skippable        bool                  `json:"skippable,omitempty"`
+	Precondition     *WorkflowPrecondition `json:"precondition,omitempty"`
+	Inputs           map[string]string     `json:"inputs,omitempty"`
+	OptionalInputs   map[string]bool       `json:"-"`
+	Outputs          map[string]string     `json:"outputs,omitempty"`
+	JudgeClasses     []string              `json:"judge_classes,omitempty"`
+	Check            *workflowir.CheckSpec `json:"check,omitempty"`
+	Children         []string              `json:"children,omitempty"`
+	RepairActorOrder []string              `json:"repair_actor_order,omitempty"`
+	SandboxProbe     string                `json:"sandbox_probe,omitempty"`
+	OnFindings       string                `json:"on_findings,omitempty"`
+	OnStall          string                `json:"on_stall,omitempty"`
 }
 
 type workflowStageInputSpec struct {
@@ -161,28 +168,34 @@ type workflowStageInputSpec struct {
 // and object-form ({"type": "json", "optional": true}) entries in inputs.
 func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 	type workflowStageAlias struct {
-		CopiesOf     string                     `json:"copies_of,omitempty"`
-		MayReplace   map[string][]string        `json:"may_replace,omitempty"`
-		ID           string                     `json:"id"`
-		Parent       string                     `json:"parent,omitempty"`
-		Args         map[string]any             `json:"args,omitempty"`
-		Repeat       string                     `json:"repeat,omitempty"`
-		Prompt       string                     `json:"prompt,omitempty"`
-		PromptSHA256 string                     `json:"prompt_sha256,omitempty"`
-		WriteScope   WorkflowScope              `json:"write_scope,omitempty"`
-		Workflow     string                     `json:"workflow,omitempty"`
-		Kind         string                     `json:"kind"`
-		Seat         string                     `json:"seat"`
-		Access       string                     `json:"access"`
-		CommandRef   string                     `json:"command_ref,omitempty"`
-		Flags        map[string]any             `json:"flags,omitempty"`
-		Command      []string                   `json:"resolved_argv,omitempty"`
-		TimeoutMS    int                        `json:"timeout_ms,omitempty"`
-		Skippable    bool                       `json:"skippable,omitempty"`
-		Precondition *WorkflowPrecondition      `json:"precondition,omitempty"`
-		Inputs       map[string]json.RawMessage `json:"inputs,omitempty"`
-		Outputs      map[string]string          `json:"outputs,omitempty"`
-		JudgeClasses []string                   `json:"judge_classes,omitempty"`
+		CopiesOf         string                     `json:"copies_of,omitempty"`
+		MayReplace       map[string][]string        `json:"may_replace,omitempty"`
+		ID               string                     `json:"id"`
+		Parent           string                     `json:"parent,omitempty"`
+		Args             map[string]any             `json:"args,omitempty"`
+		Repeat           string                     `json:"repeat,omitempty"`
+		Prompt           string                     `json:"prompt,omitempty"`
+		PromptSHA256     string                     `json:"prompt_sha256,omitempty"`
+		WriteScope       WorkflowScope              `json:"write_scope,omitempty"`
+		Workflow         string                     `json:"workflow,omitempty"`
+		Kind             string                     `json:"kind"`
+		Seat             string                     `json:"seat"`
+		Access           string                     `json:"access"`
+		CommandRef       string                     `json:"command_ref,omitempty"`
+		Flags            map[string]any             `json:"flags,omitempty"`
+		Command          []string                   `json:"resolved_argv,omitempty"`
+		TimeoutMS        int                        `json:"timeout_ms,omitempty"`
+		Skippable        bool                       `json:"skippable,omitempty"`
+		Precondition     *WorkflowPrecondition      `json:"precondition,omitempty"`
+		Inputs           map[string]json.RawMessage `json:"inputs,omitempty"`
+		Outputs          map[string]string          `json:"outputs,omitempty"`
+		JudgeClasses     []string                   `json:"judge_classes,omitempty"`
+		Check            *workflowir.CheckSpec      `json:"check,omitempty"`
+		Children         []string                   `json:"children,omitempty"`
+		RepairActorOrder []string                   `json:"repair_actor_order,omitempty"`
+		SandboxProbe     string                     `json:"sandbox_probe,omitempty"`
+		OnFindings       string                     `json:"on_findings,omitempty"`
+		OnStall          string                     `json:"on_stall,omitempty"`
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -192,27 +205,33 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = WorkflowStage{
-		CopiesOf:     raw.CopiesOf,
-		MayReplace:   raw.MayReplace,
-		ID:           raw.ID,
-		Parent:       raw.Parent,
-		Args:         raw.Args,
-		Repeat:       raw.Repeat,
-		Prompt:       raw.Prompt,
-		PromptSHA256: raw.PromptSHA256,
-		WriteScope:   raw.WriteScope,
-		Workflow:     raw.Workflow,
-		Kind:         raw.Kind,
-		Seat:         raw.Seat,
-		Access:       raw.Access,
-		CommandRef:   raw.CommandRef,
-		Flags:        raw.Flags,
-		Command:      raw.Command,
-		TimeoutMS:    raw.TimeoutMS,
-		Skippable:    raw.Skippable,
-		Precondition: raw.Precondition,
-		Outputs:      raw.Outputs,
-		JudgeClasses: raw.JudgeClasses,
+		CopiesOf:         raw.CopiesOf,
+		MayReplace:       raw.MayReplace,
+		ID:               raw.ID,
+		Parent:           raw.Parent,
+		Args:             raw.Args,
+		Repeat:           raw.Repeat,
+		Prompt:           raw.Prompt,
+		PromptSHA256:     raw.PromptSHA256,
+		WriteScope:       raw.WriteScope,
+		Workflow:         raw.Workflow,
+		Kind:             raw.Kind,
+		Seat:             raw.Seat,
+		Access:           raw.Access,
+		CommandRef:       raw.CommandRef,
+		Flags:            raw.Flags,
+		Command:          raw.Command,
+		TimeoutMS:        raw.TimeoutMS,
+		Skippable:        raw.Skippable,
+		Precondition:     raw.Precondition,
+		Outputs:          raw.Outputs,
+		JudgeClasses:     raw.JudgeClasses,
+		Check:            raw.Check,
+		Children:         raw.Children,
+		RepairActorOrder: raw.RepairActorOrder,
+		SandboxProbe:     raw.SandboxProbe,
+		OnFindings:       raw.OnFindings,
+		OnStall:          raw.OnStall,
 	}
 	if raw.Inputs != nil {
 		s.Inputs = make(map[string]string, len(raw.Inputs))
@@ -251,28 +270,34 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 // MarshalJSON encodes a WorkflowStage, preserving object-form optional inputs.
 func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 	type workflowStageMarshal struct {
-		CopiesOf     string                `json:"copies_of,omitempty"`
-		MayReplace   map[string][]string   `json:"may_replace,omitempty"`
-		ID           string                `json:"id"`
-		Parent       string                `json:"parent,omitempty"`
-		Args         map[string]any        `json:"args,omitempty"`
-		Repeat       string                `json:"repeat,omitempty"`
-		Prompt       string                `json:"prompt,omitempty"`
-		PromptSHA256 string                `json:"prompt_sha256,omitempty"`
-		WriteScope   *WorkflowScope        `json:"write_scope,omitempty"`
-		Workflow     string                `json:"workflow,omitempty"`
-		Kind         string                `json:"kind"`
-		Seat         string                `json:"seat"`
-		Access       string                `json:"access"`
-		CommandRef   string                `json:"command_ref,omitempty"`
-		Flags        map[string]any        `json:"flags,omitempty"`
-		Command      []string              `json:"resolved_argv,omitempty"`
-		TimeoutMS    int                   `json:"timeout_ms,omitempty"`
-		Skippable    bool                  `json:"skippable,omitempty"`
-		Precondition *WorkflowPrecondition `json:"precondition,omitempty"`
-		Inputs       map[string]any        `json:"inputs,omitempty"`
-		Outputs      map[string]string     `json:"outputs,omitempty"`
-		JudgeClasses []string              `json:"judge_classes,omitempty"`
+		CopiesOf         string                `json:"copies_of,omitempty"`
+		MayReplace       map[string][]string   `json:"may_replace,omitempty"`
+		ID               string                `json:"id"`
+		Parent           string                `json:"parent,omitempty"`
+		Args             map[string]any        `json:"args,omitempty"`
+		Repeat           string                `json:"repeat,omitempty"`
+		Prompt           string                `json:"prompt,omitempty"`
+		PromptSHA256     string                `json:"prompt_sha256,omitempty"`
+		WriteScope       *WorkflowScope        `json:"write_scope,omitempty"`
+		Workflow         string                `json:"workflow,omitempty"`
+		Kind             string                `json:"kind"`
+		Seat             string                `json:"seat"`
+		Access           string                `json:"access"`
+		CommandRef       string                `json:"command_ref,omitempty"`
+		Flags            map[string]any        `json:"flags,omitempty"`
+		Command          []string              `json:"resolved_argv,omitempty"`
+		TimeoutMS        int                   `json:"timeout_ms,omitempty"`
+		Skippable        bool                  `json:"skippable,omitempty"`
+		Precondition     *WorkflowPrecondition `json:"precondition,omitempty"`
+		Inputs           map[string]any        `json:"inputs,omitempty"`
+		Outputs          map[string]string     `json:"outputs,omitempty"`
+		JudgeClasses     []string              `json:"judge_classes,omitempty"`
+		Check            *workflowir.CheckSpec `json:"check,omitempty"`
+		Children         []string              `json:"children,omitempty"`
+		RepairActorOrder []string              `json:"repair_actor_order,omitempty"`
+		SandboxProbe     string                `json:"sandbox_probe,omitempty"`
+		OnFindings       string                `json:"on_findings,omitempty"`
+		OnStall          string                `json:"on_stall,omitempty"`
 	}
 	var inputs map[string]any
 	if len(s.Inputs) > 0 {
@@ -291,28 +316,34 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		writeScope = &ws
 	}
 	return json.Marshal(workflowStageMarshal{
-		CopiesOf:     s.CopiesOf,
-		MayReplace:   s.MayReplace,
-		ID:           s.ID,
-		Parent:       s.Parent,
-		Args:         s.Args,
-		Repeat:       s.Repeat,
-		Prompt:       s.Prompt,
-		PromptSHA256: s.PromptSHA256,
-		WriteScope:   writeScope,
-		Workflow:     s.Workflow,
-		Kind:         s.Kind,
-		Seat:         s.Seat,
-		Access:       s.Access,
-		CommandRef:   s.CommandRef,
-		Flags:        s.Flags,
-		Command:      s.Command,
-		TimeoutMS:    s.TimeoutMS,
-		Skippable:    s.Skippable,
-		Precondition: s.Precondition,
-		Inputs:       inputs,
-		Outputs:      s.Outputs,
-		JudgeClasses: s.JudgeClasses,
+		CopiesOf:         s.CopiesOf,
+		MayReplace:       s.MayReplace,
+		ID:               s.ID,
+		Parent:           s.Parent,
+		Args:             s.Args,
+		Repeat:           s.Repeat,
+		Prompt:           s.Prompt,
+		PromptSHA256:     s.PromptSHA256,
+		WriteScope:       writeScope,
+		Workflow:         s.Workflow,
+		Kind:             s.Kind,
+		Seat:             s.Seat,
+		Access:           s.Access,
+		CommandRef:       s.CommandRef,
+		Flags:            s.Flags,
+		Command:          s.Command,
+		TimeoutMS:        s.TimeoutMS,
+		Skippable:        s.Skippable,
+		Precondition:     s.Precondition,
+		Inputs:           inputs,
+		Outputs:          s.Outputs,
+		JudgeClasses:     s.JudgeClasses,
+		Check:            s.Check,
+		Children:         s.Children,
+		RepairActorOrder: s.RepairActorOrder,
+		SandboxProbe:     s.SandboxProbe,
+		OnFindings:       s.OnFindings,
+		OnStall:          s.OnStall,
 	})
 }
 

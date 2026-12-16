@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/workflow"
 )
 
@@ -346,5 +348,60 @@ func TestContextCancellationStalls(t *testing.T) {
 	got := e.Run(ctx, Request{StageID: "check", Spec: workflow.CheckSpec{Mode: "exec", Argv: []string{"x"}}})
 	if got.Outcome != OutcomeInfraStalled {
 		t.Fatalf("outcome=%s", got.Outcome)
+	}
+}
+
+func TestRecordedHistoryIgnoresNonFindingHoldRetries(t *testing.T) {
+	for _, kind := range []string{EventPassKind, EventFindingsKind, EventInfraStalledKind, EventConfigHoldKind, EventJudgeUnreadableKind, EventRepeatedFindingKind, EventHardFailKind, EventUnlaunchableKind} {
+		if err := event.Register(kind, "tillr-drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		code int
+	}{
+		{name: "infra-stalled", code: 75},
+		{name: "config-hold", code: 78},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storePath := filepath.Join(t.TempDir(), "state.db")
+			s, err := store.Open(context.Background(), storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			hooks := Hooks{Exec: func(context.Context, []string, string) (ExecResult, error) {
+				calls++
+				if calls == 1 {
+					return ExecResult{ExitCode: tc.code}, nil
+				}
+				return ExecResult{ExitCode: 1, Stderr: "novel finding"}, nil
+			}}
+			writer := TransitionWriter{Store: storePath}
+			req := RecordedRequest{ItemID: "item-a", RunID: "run-1", Request: Request{
+				StageID: "review", InputDigest: "same-candidate", Spec: workflow.CheckSpec{Mode: "exec", Argv: []string{"validator"}, InfraRetryMax: 0},
+			}}
+			first, err := RunRecorded(context.Background(), writer, hooks, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.RunID = "run-2"
+			second, err := RunRecorded(context.Background(), writer, hooks, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if second.Outcome != OutcomeFindings {
+				t.Fatalf("retry outcome = %q, want %q after %q", second.Outcome, OutcomeFindings, first.Outcome)
+			}
+			for _, event := range append(first.Events, second.Events...) {
+				if event.Round != 1 {
+					t.Fatalf("non-finding retry poisoned round: %+v", event)
+				}
+			}
+		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/reviewrules"
@@ -199,6 +200,16 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	if l.cfg.Root == "" || tip == "" {
 		return
 	}
+	workflowsChanged, err := landingChangedComplianceDir(ctx, l.cfg.Root, tip, "config/tillr/workflows")
+	if err != nil {
+		return
+	}
+	if workflowsChanged {
+		if err := checkloop.CompileRoot(l.cfg.Root); err != nil {
+			l.recordUnreadableSettings(ctx, tip, fmt.Errorf("declared workflow: %w", err))
+			return
+		}
+	}
 	changed, err := landingChangedSettingsFile(ctx, l.cfg.Root, tip)
 	if err != nil {
 		return
@@ -217,6 +228,10 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	next, err = next.ResolveTool(l.cfg.ToolName)
 	if err != nil {
 		l.recordUnreadableSettings(ctx, tip, err)
+		return
+	}
+	if err := checkloop.CompileRoot(l.cfg.Root); err != nil {
+		l.recordUnreadableSettings(ctx, tip, fmt.Errorf("declared workflow: %w", err))
 		return
 	}
 	// A new owns must not overlap a live drain's lease. A refused owns keeps the running

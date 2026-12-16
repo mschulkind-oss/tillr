@@ -33,6 +33,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/forkgate"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
@@ -1404,6 +1405,10 @@ func loopFace(args []string) int {
 	explicitSteps := map[string]bool{}
 	fs.Visit(func(set *flag.Flag) { explicitSteps[set.Name] = true })
 
+	// Compile all declared workflows before opening store state or launching a worker.
+	if err := checkloop.CompileRoot(*root); err != nil {
+		return failStartup(drain.Usagef("declared workflow: %v", err))
+	}
 	// Compile and validate EffectivePolicy before opening any SQLite transaction
 	// or reading store state.
 	compiledDomainPolicy, err := drainpolicy.Compile(*root)

@@ -49,6 +49,28 @@ func TestLoopSettingsRefusedBeforeStartingOrChecking(t *testing.T) {
 	}
 }
 
+func TestCheckLoopStartupCompilesDeclaredSpecs(t *testing.T) {
+	root := scratch(t, "checkloop-startup")
+	loopDir := filepath.Join(root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(loopDir, "invalid.toml"), `workflow = "invalid"
+version = 1
+unknown = true
+`)
+	storePath := filepath.Join(root, "store.db")
+	policy := filepath.Join(root, "policy.json")
+	writeFile(t, policy, `{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`)
+	code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath, "--policy", policy, "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
+	if code != 2 || !strings.Contains(string(out), "invalid.toml") {
+		t.Fatalf("loop --check = %d, %s; want invalid declared workflow refusal", code, out)
+	}
+	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		t.Fatalf("invalid workflow opened or created store: %v", err)
+	}
+}
+
 func TestLoopCheckRefusesIncompatibleStoreWithoutChangingIt(t *testing.T) {
 	for _, ddl := range []string{
 		`CREATE TABLE schema_migrations(wrong INTEGER)`,

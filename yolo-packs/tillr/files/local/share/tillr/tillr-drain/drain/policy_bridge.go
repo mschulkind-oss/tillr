@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -115,6 +116,9 @@ func CheckQuotaGroups(policies ...*Policy) error {
 }
 
 func (l *Loop) refreshPolicy() error {
+	if err := checkloop.CompileRoot(l.cfg.Root); err != nil {
+		return err
+	}
 	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies, ConfigDir: l.cfg.ConfigDir}
 	err := policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
 	l.actors.SignalClosedProbe()

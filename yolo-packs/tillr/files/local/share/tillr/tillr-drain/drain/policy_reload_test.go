@@ -141,6 +141,20 @@ func TestPolicyStartupPinsCheckedContentBeforeFirstPass(t *testing.T) {
 	}
 }
 
+func TestPolicyReloadRejectsInvalidDeclaredWorkflow(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	path := filepath.Join(f.root, "config/tillr/workflows", "invalid.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("workflow = \"invalid\"\nversion = 1\nunknown = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.refreshPolicy(); err == nil || !strings.Contains(err.Error(), "invalid.toml") {
+		t.Fatalf("refreshPolicy invalid workflow error = %v", err)
+	}
+}
+
 func TestPolicyStateSummaryPopulatedAcrossStartupAndReload(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	ref := filepath.Join(f.root, "policy.json")

@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
@@ -1647,6 +1649,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, l.markExamined(ctx, d)
 		}
 	}
+	if handled, err := l.settleStageCheckLoop(ctx, d, rec, stage, base, target, head, log, result); handled || err != nil {
+		return true, err
+	}
 	if err := l.acceptNodeSettlementWithExtras(ctx, &d, artifacts, delivery, plannerFlaw); err != nil {
 		var flawErr plannerFlawCallError
 		if errors.As(err, &flawErr) {
@@ -1828,6 +1833,122 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	return true, l.advanceNode(ctx, d, base, path)
+}
+
+func (l *Loop) settleStageCheckLoop(ctx context.Context, d Decision, rec run.Record, stage WorkflowStage, base, target, head, log string, result *LoopResult) (bool, error) {
+	digest := head
+	if digest == "" {
+		sum := sha256.Sum256([]byte(log))
+		digest = fmt.Sprintf("%x", sum)
+	}
+	writer := stage.Seat
+	if writer == "" {
+		writer = d.Seat
+	}
+	request, active, err := checkloop.RequestFor(stage, d.Workflow.Stages, writer, digest)
+	if err != nil || !active {
+		return active, err
+	}
+	hooks := l.cfg.CheckLoopHooks
+	if hooks.Root == "" {
+		hooks.Root = l.cfg.Root
+	}
+	got, err := checkloop.RunRecorded(ctx, checkloop.TransitionWriter{Store: l.cfg.Store, Now: l.cfg.Now}, hooks, checkloop.RecordedRequest{
+		ItemID:  d.ItemID,
+		RunID:   rec.RunID,
+		Request: request,
+	})
+	if err != nil {
+		return true, err
+	}
+	candidate := Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID, BaseSHA: base, HeadSHA: head, WorkerHeadSHA: head, Worktree: target, Request: d.RunRequest, Seat: writer, Workflow: d.WorkflowRef()}
+	switch got.Outcome {
+	case checkloop.OutcomePass:
+		return false, nil
+	case checkloop.OutcomeFindings:
+		if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+			return true, err
+		}
+		candidate.WorkerSession = l.checkLoopWriterSession(d, rec, candidate, got.Batches)
+		candidate.RefusalDetail = checkLoopFindingDetail(got)
+		if err := l.refuse(ctx, candidate, result, RefusalVerifyNotDone); err != nil {
+			return true, err
+		}
+		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, candidate.RefusalDetail); stop != "" {
+			return true, retainedAfter(d.LaneID, stop)
+		}
+		return true, l.markExamined(ctx, d)
+	default:
+		reason, ok := checkloop.HoldReason(got.Outcome)
+		if !ok {
+			return true, fmt.Errorf("checkloop: unsupported outcome %q", got.Outcome)
+		}
+		detail := fmt.Sprintf("checkloop %s: %s", stage.ID, got.Outcome)
+		if got.Err != nil {
+			detail += ": " + got.Err.Error()
+		}
+		if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+			return true, err
+		}
+		if err := l.holdItemFault(ctx, candidate, reason, detail); err != nil {
+			return true, err
+		}
+		l.mu.Lock()
+		if result.RefusedSteps != nil {
+			result.RefusedSteps[reason]++
+		}
+		l.mu.Unlock()
+		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+			return true, retainedAfter(d.LaneID, stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
+}
+
+func (l *Loop) checkLoopWriterSession(d Decision, rec run.Record, c Candidate, batches []checkloop.Batch) *WorkerSession {
+	index := d.NodeIndex
+	actor := d.Workflow.Stages[index].Seat
+	if len(batches) > 0 && batches[0].Actor != "" {
+		actor = batches[0].Actor
+	}
+	for i := len(d.Workflow.Stages) - 1; i >= 0; i-- {
+		stage := d.Workflow.Stages[i]
+		if stage.Access == "write" && (stage.Seat == actor || actor == "") {
+			index = i
+			break
+		}
+	}
+	session := &WorkerSession{LaneDir: l.laneDirPath(d.LaneID), LaneID: d.LaneID, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Workflow: d.Workflow, NodeIndex: index, NodeBaseSHA: c.BaseSHA, Attempt: d.Attempt}
+	if index == d.NodeIndex {
+		session.RunID = rec.RunID
+		session.SessionID, _ = ReadSessionID(RunDir(l.cfg.Root, rec.RunID))
+		if session.SessionID == "" {
+			session.SessionID, _ = ReadSessionID(l.laneDirPath(d.LaneID))
+		}
+		if d.RunRequest != nil {
+			session.Backend, session.Route = d.RunRequest.Backend, d.RunRequest.Route()
+		}
+	}
+	return session
+}
+
+func checkLoopFindingDetail(result checkloop.Result) string {
+	var out strings.Builder
+	for _, batch := range result.Batches {
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		fmt.Fprintf(&out, "Repair actor: %s\n", batch.Actor)
+		for _, finding := range batch.Findings {
+			fmt.Fprintf(&out, "- [%s] %s\n", finding.Key, finding.Text)
+		}
+	}
+	if out.Len() == 0 {
+		for _, finding := range result.Findings {
+			fmt.Fprintf(&out, "- [%s] %s\n", finding.Key, finding.Text)
+		}
+	}
+	return strings.TrimSpace(out.String())
 }
 
 func (l *Loop) settleSkippedNode(ctx context.Context, d Decision, rec run.Record, base, head string, result *LoopResult) (bool, error) {
