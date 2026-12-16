@@ -413,8 +413,13 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		runID         string
 		runEvidence   string
 		allowExpiring bool
-		works         []PendingWorkView[W]
-		roMembers     []string
+		// terminalItem is set when the run's item is closed, landed or resolved elsewhere:
+		// no later step can finish the claim, so its pending work does not protect the lease.
+		terminalItem bool
+		runnerPID    int
+		runnerStart  string
+		works        []PendingWorkView[W]
+		roMembers    []string
 	}
 	var staleCandidates []staleLeaseCandidate
 	var blockedRunningCandidates []DeadBlockedRun
@@ -601,12 +606,19 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				if !ok {
 					continue
 				}
+				terminal, pid, start, err := terminalItemRunRow(r, runID)
+				if err != nil {
+					return err
+				}
 				staleCandidates = append(staleCandidates, staleLeaseCandidate{
-					laneID:      laneID,
-					runID:       runID,
-					runEvidence: runEv,
-					works:       worksByRun[runID],
-					roMembers:   roMembersByLease[laneID+"\x00"+runID],
+					laneID:       laneID,
+					runID:        runID,
+					runEvidence:  runEv,
+					terminalItem: terminal,
+					runnerPID:    pid,
+					runnerStart:  start,
+					works:        worksByRun[runID],
+					roMembers:    roMembersByLease[laneID+"\x00"+runID],
 				})
 			}
 			for _, p := range expiringLeases {
@@ -620,11 +632,18 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				if !ok {
 					continue
 				}
+				terminal, pid, start, err := terminalItemRunRow(r, p.runID)
+				if err != nil {
+					return err
+				}
 				staleCandidates = append(staleCandidates, staleLeaseCandidate{
 					laneID:        p.laneID,
 					runID:         p.runID,
 					runEvidence:   runEv,
 					allowExpiring: true,
+					terminalItem:  terminal,
+					runnerPID:     pid,
+					runnerStart:   start,
 					works:         worksByRun[p.runID],
 					roMembers:     roMembersByLease[p.laneID+"\x00"+p.runID],
 				})
@@ -917,8 +936,16 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 			if ev.Live[cand.runID] || ev.Faces[cand.runID] || ev.DetachedGates[cand.runID] {
 				continue
 			}
+			if cand.terminalItem {
+				if alive, err := run.RunnerProcessLive(cand.runnerPID, cand.runnerStart); err != nil || alive {
+					continue
+				}
+			}
 			protected := false
 			for _, w := range cand.works {
+				if cand.terminalItem {
+					break
+				}
 				if w.AwaitsPreservation || ev.DetachedGates[w.RunID] {
 					protected = true
 					break
@@ -1109,6 +1136,27 @@ func staleRunRowEvidence(r interface {
 		return "terminal run row (" + machineState + ")", true, nil
 	}
 	return "", false, nil
+}
+
+// terminalItemRunRow reads whether runID belongs to an item that is closed, landed or
+// resolved elsewhere, with the runner PID and start recorded on its runs row. A missing
+// row is not terminal.
+func terminalItemRunRow(r interface {
+	QueryRow(string, ...any) *sql.Row
+}, runID string) (bool, int, string, error) {
+	var terminal bool
+	var pid sql.NullInt64
+	var start sql.NullString
+	err := r.QueryRow(`SELECT i.state IN ('closed', 'landed', 'resolved-elsewhere'), r.runner_pid, r.runner_start
+		FROM runs r JOIN items i ON i.item_id = r.item_id
+		WHERE r.run_id = ?`, runID).Scan(&terminal, &pid, &start)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, 0, "", nil
+	}
+	if err != nil {
+		return false, 0, "", err
+	}
+	return terminal, int(pid.Int64), start.String, nil
 }
 
 func streamsOpenForWriting(locate func(string) []string, runID string) (bool, error) {
