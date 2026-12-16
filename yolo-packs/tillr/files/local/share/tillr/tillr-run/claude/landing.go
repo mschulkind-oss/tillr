@@ -1621,6 +1621,11 @@ func writeOffer(path string, offer map[string]any) error {
 	return os.Rename(temp, path)
 }
 
+// isEndingToolName reports whether a tool name is one of the four ending tools.
+func isEndingToolName(name string) bool {
+	return name == landTool || name == obstacleTool || name == noChangeTool || name == surfaceWorkTool
+}
+
 func preToolUse(event map[string]any, durable, base string, allowNoChange bool) (string, string, error) {
 	name := strField(event, "tool_name")
 	callID := strField(event, "tool_use_id")
@@ -1633,7 +1638,7 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		}
 	}
 	transcript := strField(event, "transcript_path")
-	ending := name == landTool || name == obstacleTool || name == noChangeTool || name == surfaceWorkTool
+	ending := isEndingToolName(name)
 	if ending {
 		// The server never sees the transcript; this record is how it learns where the call
 		// sits if the harness runs the call without a deferral. A failed write is not a
@@ -2002,7 +2007,7 @@ func mergeSettings(target, incoming map[string]any) {
 	}
 }
 
-func prepare(durable, base, baseSettings, extraSettingsFile string) (map[string]string, error) {
+func prepare(durable, base, baseSettings, extraSettingsFile string, blocking bool) (map[string]string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -2023,8 +2028,15 @@ func prepare(durable, base, baseSettings, extraSettingsFile string) (map[string]
 	if allowsNoChange() {
 		extra = append(extra, "--allow-no-change")
 	}
+	if blocking {
+		extra = append(extra, "--blocking")
+	}
 	args := append([]string{"--durable", durable, "--base", base}, extra...)
 	mcpArgs := append([]string{"claude-landing", "mcp", "--durable", durable}, extra...)
+	if blocking && base != "" {
+		// The blocking server settles the landing against the goal base itself, so it needs it too.
+		mcpArgs = append(mcpArgs, "--base", base)
+	}
 	mcp := map[string]any{
 		"mcpServers": map[string]any{
 			serverName: map[string]any{
@@ -2725,7 +2737,7 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "prepare":
-		paths, err := prepare(opts.durable, opts.base, opts.settingsJSON, opts.extraSettingsFile)
+		paths, err := prepare(opts.durable, opts.base, opts.settingsJSON, opts.extraSettingsFile, opts.blocking)
 		if err != nil {
 			fmt.Fprintf(stderr, "landing: invalid settings: %v\n", err)
 			return 2
@@ -2742,6 +2754,27 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err := json.NewDecoder(stdin).Decode(&event); err != nil {
 			fmt.Fprintf(stderr, "landing: %v\n", err)
 			return 1
+		}
+		if opts.blocking {
+			// call-blocks: the MCP server publishes the offer and holds the ending call itself, so
+			// the hook passes ending calls through without a second offer or a deferral. Other
+			// tools are denied only while a blocking offer is open; the hook never answers it.
+			name := strField(event, "tool_name")
+			if isEndingToolName(name) || !IsBlockingCallPending(opts.durable) {
+				return 0
+			}
+			out := map[string]any{
+				"hookEventName":            "PreToolUse",
+				"permissionDecision":       "deny",
+				"permissionDecisionReason": "a landing call is waiting for its answer; this tool runs after it settles",
+			}
+			encoded, err := json.Marshal(map[string]any{"hookSpecificOutput": out})
+			if err != nil {
+				fmt.Fprintf(stderr, "landing: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, string(encoded))
+			return 0
 		}
 		decision, reason, err := preToolUse(event, opts.durable, opts.base, opts.allowNoChange)
 		if err != nil {

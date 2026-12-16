@@ -1208,7 +1208,7 @@ func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
 	target1 := "2222222222222222222222222222222222222222"
 
 	// 1. prepare includes PostToolUse hook.
-	paths, err := prepare(durable, baseSha, "", "")
+	paths, err := prepare(durable, baseSha, "", "", false)
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}

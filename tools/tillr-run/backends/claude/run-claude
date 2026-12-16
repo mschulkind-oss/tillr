@@ -159,7 +159,9 @@ fi
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
 if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
-    if [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+    # A call-blocks run never resumes by answer, so a leftover landing-answer.json must not
+    # send brief.md again.
+    if [ "${TILLR_CALL_BLOCKS:-}" = 1 ] || [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
         refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
     fi
 fi
@@ -256,7 +258,19 @@ if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &
     goal_base=$(tr -d ' \n' <"$(lane_path "$brief" base_sha)")
 fi
 capability=$(lane_path "$brief" ending-capability)
-if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = call-suspends ]; then
+staged_capability=
+if [ -r "$capability" ]; then
+    staged_capability=$(cat "$capability")
+fi
+# TILLR_CALL_BLOCKS=1 opts a call-suspends or call-blocks delivery run into call-blocks
+# (docs/design/blocking-mcp-landing-tool.md section 3): the landing MCP server holds each
+# ending call itself, so the run never suspends. A footer run is never a call-blocks run, and
+# any other value keeps the call-suspends wiring below unchanged.
+call_blocks=
+if [ "${TILLR_CALL_BLOCKS:-}" = 1 ] && { [ "$staged_capability" = call-suspends ] || [ "$staged_capability" = call-blocks ]; }; then
+    call_blocks=1
+fi
+if [ -n "$goal_base" ] && { [ -n "$call_blocks" ] || [ "$staged_capability" = call-suspends ]; }; then
     require_harness "${TILLR_RUN_BIN:-tillr-run}"
     [ -n "${YOLO_DURABLE_DIR:-}" ] || refuse "a call-suspends run needs YOLO_DURABLE_DIR, its scratch directory"
     landing_dir=$YOLO_DURABLE_DIR
@@ -288,14 +302,18 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
     done
     prepared=$("${TILLR_RUN_BIN:-tillr-run}" claude-landing prepare --durable "$landing_dir" --base "$goal_base" \
         ${subscription_settings:+--settings-json} ${subscription_settings:+"$subscription_settings"} \
-        --extra-settings-file "$extra_settings_file" 2>>"$err") ||
+        --extra-settings-file "$extra_settings_file" ${call_blocks:+--blocking} 2>>"$err") ||
         refuse "cannot write the delivery call's MCP and settings files"
     rm -f -- "$extra_settings_file"
+    if [ -n "$call_blocks" ]; then
+        printf '%s\n' call-blocks > "$landing_dir/ending-capability"
+    fi
     # The generated settings carry the subscription override and any harness_args --settings,
     # so one --settings is passed.
     subscription_settings=
     landing_args="--mcp-config $landing_dir/claude-mcp.json --settings $landing_dir/claude-settings.json"
-    if [ -e "$landing_dir/landing-answer.json" ]; then
+    # A call-blocks run receives each answer inside its blocked tool call, never by resume.
+    if [ -z "$call_blocks" ] && [ -e "$landing_dir/landing-answer.json" ]; then
         [ -n "$session" ] && [ "${TILLR_SESSION_MODE:-new}" = resume ] || refuse "landing answer requires an existing Claude session"
         "${TILLR_RUN_BIN:-tillr-run}" claude-landing answer "$landing_dir/landing-answer.json" "$landing_dir/landing-call-id" "$landing_dir/landing-prompt" 2>>"$err" ||
             refuse "landing answer requires a call id and text"
