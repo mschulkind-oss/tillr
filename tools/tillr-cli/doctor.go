@@ -110,6 +110,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if warning := doctorGatePolicyWarning(root, storePath); warning != "" {
 		fmt.Fprintf(stdout, "WARN gate-policy: %s\n", warning)
 	}
+	if warning := doctorCharterStoreWarning(root, storePath, cfg, settingsRes.ok); warning != "" {
+		fmt.Fprintf(stdout, "WARN charter-store: %s\n", warning)
+	}
 	if rolledCheck := doctorRolledBinaryCheck(root); rolledCheck != "" {
 		fmt.Fprintln(stdout, rolledCheck)
 	}
@@ -586,6 +589,71 @@ func checkDoctorBriefTemplate(briefPath string) doctorCheckResult {
 	}
 }
 
+func resolveDoctorCharterPaths(root string, cfg settings.Settings) (charterDir, definitionPath string, configured bool) {
+	name := strings.TrimSpace(cfg.CharterName)
+	charterPath := strings.TrimSpace(cfg.CharterPath)
+	if name == "" && charterPath == "" {
+		return "", "", false
+	}
+	if charterPath != "" {
+		resolved := charterPath
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(root, filepath.FromSlash(resolved))
+		}
+		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
+			charterDir = resolved
+			definitionPath = filepath.Join(charterDir, "definition.json")
+		} else if err == nil {
+			definitionPath = resolved
+			charterDir = filepath.Dir(resolved)
+		} else if filepath.Ext(resolved) == "" {
+			charterDir = resolved
+			definitionPath = filepath.Join(charterDir, "definition.json")
+		} else {
+			definitionPath = resolved
+			charterDir = filepath.Dir(resolved)
+		}
+		return charterDir, definitionPath, true
+	}
+	charterDir = filepath.Join(root, "config", "tillr", "charters", filepath.FromSlash(name))
+	definitionPath = filepath.Join(charterDir, "definition.json")
+	return charterDir, definitionPath, true
+}
+
+func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, settingsOK bool) string {
+	if !settingsOK {
+		return ""
+	}
+	_, definitionPath, configured := resolveDoctorCharterPaths(root, cfg)
+	if !configured {
+		return ""
+	}
+	info, err := os.Stat(storePath)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	definitionFile, err := os.Open(definitionPath)
+	if err != nil {
+		return ""
+	}
+	cfgDef, readErr := definition.Read(definitionFile)
+	closeErr := definitionFile.Close()
+	if readErr != nil || closeErr != nil {
+		return ""
+	}
+
+	var storeRec definition.Record
+	err = store.ReadWithoutCreating(context.Background(), storePath, func(s *store.Store) error {
+		var err error
+		storeRec, err = definition.ForStore(context.Background(), s)
+		return err
+	})
+	if err != nil || storeRec.Name == "" || cfgDef.Name == "" || storeRec.Name == cfgDef.Name {
+		return ""
+	}
+	return fmt.Sprintf("store .tillr/state.db uses charter %s, but .tillr.toml configures %s — re-initialize or migrate the store", storeRec.Name, cfgDef.Name)
+}
+
 func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doctorCheckResult {
 	if !settingsOK {
 		return doctorCheckResult{
@@ -605,39 +673,13 @@ func checkDoctorCharter(root string, cfg settings.Settings, settingsOK bool) doc
 			fix:    filepath.Join(root, ".tillr.toml"),
 		}
 	}
-	if name == "" && charterPath == "" {
+	charterDir, definitionPath, configured := resolveDoctorCharterPaths(root, cfg)
+	if !configured {
 		return doctorCheckResult{
 			name:   "charter",
 			ok:     true,
 			detail: "no custom charter configured (using the built-in git-landing charter)",
 		}
-	}
-
-	var charterDir string
-	var definitionPath string
-	if charterPath != "" {
-		resolved := charterPath
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(root, filepath.FromSlash(resolved))
-		}
-		if info, err := os.Stat(resolved); err == nil && info.IsDir() {
-			charterDir = resolved
-			definitionPath = filepath.Join(charterDir, "definition.json")
-		} else if err == nil {
-			definitionPath = resolved
-			charterDir = filepath.Dir(resolved)
-		} else {
-			if filepath.Ext(resolved) == "" {
-				charterDir = resolved
-				definitionPath = filepath.Join(charterDir, "definition.json")
-			} else {
-				definitionPath = resolved
-				charterDir = filepath.Dir(resolved)
-			}
-		}
-	} else {
-		charterDir = filepath.Join(root, "config", "tillr", "charters", filepath.FromSlash(name))
-		definitionPath = filepath.Join(charterDir, "definition.json")
 	}
 
 	info, err := os.Stat(charterDir)

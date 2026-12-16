@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	_ "modernc.org/sqlite"
 )
@@ -973,4 +974,89 @@ func TestDoctorMissingGateChecksFixHint(t *testing.T) {
 			t.Errorf("fix hint %q missing %q", fixPart, want)
 		}
 	}
+}
+
+func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("matching git-lean store stays silent", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+
+		defBytes, err := os.ReadFile(filepath.Join(charterDst, "definition.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePath := filepath.Join(root, ".tillr", "state.db")
+		s, err := store.Open(context.Background(), storePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := definition.Set(context.Background(), s, defBytes); err != nil {
+			_ = s.Close()
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		tomlBody := "[charter]\ndefinition = \"config/tillr/charters/git-lean/definition.json\"\n"
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if strings.Contains(stdout, "WARN charter-store:") {
+			t.Fatalf("unexpected charter-store warning for matching store:\n%s", stdout)
+		}
+	})
+
+	t.Run("default store vs git-lean config warns without failing", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+
+		tomlBody := "[charter]\ndefinition = \"config/tillr/charters/git-lean/definition.json\"\n"
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		want := "WARN charter-store: store .tillr/state.db uses charter git-landing, but .tillr.toml configures git-lean — re-initialize or migrate the store"
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
+		}
+	})
+
+	t.Run("absent store stays silent on charter-store", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
+		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+		copyDoctorDir(t, charterSrc, charterDst)
+
+		tomlBody := "[charter]\ndefinition = \"config/tillr/charters/git-lean/definition.json\"\n"
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(root, ".tillr", "state.db")); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if strings.Contains(stdout, "WARN charter-store:") {
+			t.Fatalf("unexpected charter-store warning when store is absent:\n%s", stdout)
+		}
+	})
 }
