@@ -1758,9 +1758,26 @@ func loopFace(args []string) int {
 			return fail(err)
 		}
 	}
-	hooks, nonLanding, err := storeHooks(context.Background(), *path)
+	hooks, nonLanding, defName, err := storeHooks(context.Background(), *path)
 	if err != nil {
 		return failStartup(err)
+	}
+	if hooks == nil && defName == definition.GitLeanName {
+		if *gate == "" {
+			*gate = "tillr-loop gate"
+			gateSrc = sourceBuiltinDefault
+			gateDetail = "git-lean default"
+		}
+		if *land == "" {
+			*land = "tillr-loop land"
+			landSrc = sourceBuiltinDefault
+			landDetail = "git-lean default"
+		}
+		if *verdict == "" {
+			*verdict = "tillr-loop verdict"
+			verdictSrc = sourceBuiltinDefault
+			verdictDetail = "git-lean default"
+		}
 	}
 	if hooks == nil && (*gate == "" || *land == "" || *verdict == "") {
 		return failStartup(drain.Usagef("loop needs --gate, --land and --verdict: the three programs that judge a candidate, and the loop judges nothing itself"))
@@ -2158,22 +2175,22 @@ func loopCheckVersion(ctx context.Context, path string) (int, error) {
 
 // storeHooks reads the declaration without migrating or creating a store. The
 // reader and its transaction are closed before any hook process is started.
-func storeHooks(ctx context.Context, path string) (*definition.Hooks, bool, error) {
+func storeHooks(ctx context.Context, path string) (*definition.Hooks, bool, string, error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil, false, nil // An absent store uses the embedded, hook-free definition.
+		return nil, false, "", nil // An absent store uses the embedded, hook-free definition.
 	} else if err != nil {
-		return nil, false, openFailure(err)
+		return nil, false, "", openFailure(err)
 	}
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
-		return nil, false, openFailure(err)
+		return nil, false, "", openFailure(err)
 	}
 	defer s.Close()
 	declaration, err := definition.ForStore(ctx, s)
 	if err != nil {
-		return nil, false, drain.Usagef("store definition: %v", err)
+		return nil, false, "", drain.Usagef("store definition: %v", err)
 	}
-	return declaration.Parsed.Hooks, declaration.Parsed.Completes != "landing", nil
+	return declaration.Parsed.Hooks, declaration.Parsed.Completes != "landing", declaration.Name, nil
 }
 
 // resolveStoreBuiltinBriefTemplate returns the materialized built-in brief template
