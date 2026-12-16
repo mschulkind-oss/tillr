@@ -812,10 +812,40 @@ func writeJSONAtomic(path string, v any) error {
 }
 
 func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate Candidate) (detachedGateHandle, error) {
-	if err := CheckTrunkWorktree(ctx, s.Root); err != nil {
+	root := s.Root
+	if root != "" {
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving root %s: %v", root, err)
+		}
+		root = absRoot
+	}
+	storePath := s.Store
+	if storePath != "" {
+		absStore, err := filepath.Abs(storePath)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving store %s: %v", storePath, err)
+		}
+		storePath = absStore
+	}
+	worktree := candidate.Worktree
+	if worktree != "" {
+		absWorktree, err := filepath.Abs(worktree)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving worktree %s: %v", worktree, err)
+		}
+		worktree = absWorktree
+	}
+	gateDir := detachedGateDir(root, storePath, worktree, candidate.RunID)
+	absGateDir, err := filepath.Abs(gateDir)
+	if err != nil {
+		return detachedGateHandle{}, Externalf("resolving gate directory %s: %v", gateDir, err)
+	}
+	gateDir = absGateDir
+
+	if err := CheckTrunkWorktree(ctx, root); err != nil {
 		return detachedGateHandle{}, err
 	}
-	gateDir := s.gateRunDir(candidate)
 	consumeDone := func() (detachedGateHandle, bool) {
 		d, ok := readDetachedGateDone(gateDir)
 		if !ok || d.Interrupted || d.RunID != candidate.RunID || d.BaseSHA != candidate.BaseSHA || d.HeadSHA != candidate.HeadSHA {
@@ -846,37 +876,11 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 	}
 
-	root := s.Root
+	env := []string{}
 	if root != "" {
-		absRoot, err := filepath.Abs(root)
-		if err != nil {
-			return detachedGateHandle{}, Externalf("resolving root %s: %v", root, err)
-		}
-		root = absRoot
+		env = append(env, "PI_FORKS_ROOT="+root)
 	}
-	storePath := s.Store
-	if storePath != "" {
-		absStore, err := filepath.Abs(storePath)
-		if err != nil {
-			return detachedGateHandle{}, Externalf("resolving store %s: %v", storePath, err)
-		}
-		storePath = absStore
-	}
-	worktree := candidate.Worktree
-	if worktree != "" {
-		absWorktree, err := filepath.Abs(worktree)
-		if err != nil {
-			return detachedGateHandle{}, Externalf("resolving worktree %s: %v", worktree, err)
-		}
-		worktree = absWorktree
-	}
-	absGateDir, err := filepath.Abs(gateDir)
-	if err != nil {
-		return detachedGateHandle{}, Externalf("resolving gate directory %s: %v", gateDir, err)
-	}
-	gateDir = absGateDir
-
-	env := append(s.forkRootEnv(), "PYTHONDONTWRITEBYTECODE=1")
+	env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	if root != "" {
 		for _, name := range []string{GateSpansFile, GateFastVerdictFile, GateChecksFile, filepath.Join("change-logs", GateChecksFile)} {
 			if err := os.Remove(filepath.Join(RunDir(root, candidate.RunID), name)); err != nil && !os.IsNotExist(err) {
@@ -915,10 +919,20 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 	}
 
-	argv := s.programArgv(program, candidate)
+	normalizedCandidate := candidate
+	normalizedCandidate.Worktree = worktree
+	argv := s.commandArgv(program)
+	argv = append(argv, candidateArgs(normalizedCandidate, root)...)
 	var childArgv []string
 	var childEnv []string
 	var stdinFile string
+	if stdinFile != "" {
+		absStdin, err := filepath.Abs(stdinFile)
+		if err != nil {
+			return detachedGateHandle{}, Externalf("resolving stdin file %s: %v", stdinFile, err)
+		}
+		stdinFile = absStdin
+	}
 	dropEnv := []string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}
 	if s.isHookCommand(program) {
 		childArgv = append([]string(nil), argv...)
