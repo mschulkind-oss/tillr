@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 const (
@@ -53,21 +55,32 @@ var housekeepingEventKinds = []string{
 
 // compactReport describes the outcome of a tillr-store compact run.
 type compactReport struct {
-	Action         string    `json:"action"`
-	DryRun         bool      `json:"dry_run"`
-	RetainDays     int       `json:"retain_days"`
-	CutoffAt       time.Time `json:"cutoff_at"`
-	EventHeadSeq   int64     `json:"event_head_seq"`
-	EligibleCount  int64     `json:"eligible_count"`
-	ArchivedCount  int64     `json:"archived_count"`
-	DeletedCount   int64     `json:"deleted_count"`
-	ArchivePath    string    `json:"archive_path,omitempty"`
-	BeforeBytes    int64     `json:"before_bytes"`
-	AfterBytes     int64     `json:"after_bytes"`
-	BeforeWALBytes int64     `json:"before_wal_bytes"`
-	AfterWALBytes  int64     `json:"after_wal_bytes"`
-	VacuumMode     string    `json:"vacuum_mode,omitempty"`
-	CheckpointBusy bool      `json:"checkpoint_busy,omitempty"`
+	Action         string                  `json:"action"`
+	DryRun         bool                    `json:"dry_run"`
+	TelemetryOnly  bool                    `json:"telemetry_only,omitempty"`
+	RetainDays     int                     `json:"retain_days"`
+	CutoffAt       *time.Time              `json:"cutoff_at,omitempty"`
+	EventHeadSeq   int64                   `json:"event_head_seq"`
+	EligibleCount  int64                   `json:"eligible_count"`
+	ArchivedCount  int64                   `json:"archived_count"`
+	DeletedCount   int64                   `json:"deleted_count"`
+	ArchivePath    string                  `json:"archive_path,omitempty"`
+	BeforeBytes    int64                   `json:"before_bytes"`
+	AfterBytes     int64                   `json:"after_bytes"`
+	BeforeWALBytes int64                   `json:"before_wal_bytes"`
+	AfterWALBytes  int64                   `json:"after_wal_bytes"`
+	VacuumMode     string                  `json:"vacuum_mode,omitempty"`
+	CheckpointBusy bool                    `json:"checkpoint_busy,omitempty"`
+	Telemetry      *telemetryCompactReport `json:"telemetry,omitempty"`
+}
+
+type telemetryCompactReport struct {
+	Path      string `json:"path"`
+	Present   bool   `json:"present"`
+	RolledUp  int64  `json:"rolled_up"`
+	PrunedRaw int64  `json:"pruned_raw"`
+	Pruned5m  int64  `json:"pruned_5m"`
+	Pruned1h  int64  `json:"pruned_1h"`
 }
 
 // archivedEvent is one line in a compacted JSONL archive file, preserving every
@@ -105,6 +118,11 @@ func compactFace(args []string) (record.Envelope, int) {
 	archiveDir := fs.String("archive-dir", "", "directory for archived JSONL files (default <store-dir>/archive)")
 	dryRun := fs.Bool("dry-run", false, "report eligible events without modifying the store or writing archives")
 	vacuum := fs.Bool("vacuum", false, "run full VACUUM (and enable incremental auto_vacuum) instead of PRAGMA incremental_vacuum")
+	withTelemetry := fs.Bool("telemetry", false, "also roll up and prune sibling telemetry.db")
+	telemetryOnly := fs.Bool("telemetry-only", false, "only roll up and prune sibling telemetry.db without compacting state.db")
+	telemetryRawHours := fs.Int("telemetry-raw-hours", int(settings.DefaultStorageRawRetentionHours), "retain raw telemetry samples newer than this many hours")
+	telemetry5mDays := fs.Int("telemetry-5m-days", int(settings.DefaultStorageRollup5mDays), "retain 5m telemetry rollups newer than this many days")
+	telemetry1hDays := fs.Int("telemetry-1h-days", int(settings.DefaultStorageRollup1hDays), "retain 1h telemetry rollups newer than this many days")
 	asJSON := fs.Bool("json", false, "emit one store.compact record instead of a text summary")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
@@ -112,33 +130,73 @@ func compactFace(args []string) (record.Envelope, int) {
 	if *path == "" {
 		return record.Envelope{}, usagef("compact needs --store <path>")
 	}
-	if *retainDays < 0 {
+	if *withTelemetry && *telemetryOnly {
+		return record.Envelope{}, usagef("compact: --telemetry and --telemetry-only cannot be combined")
+	}
+	if !*telemetryOnly && *retainDays < 0 {
 		return record.Envelope{}, usagef("compact: --retain-days must be >= 0, got %d", *retainDays)
 	}
-	if _, err := os.Stat(*path); err != nil {
-		return record.Envelope{}, openFailure(err)
+	if *withTelemetry || *telemetryOnly {
+		if *telemetryRawHours <= 0 {
+			return record.Envelope{}, usagef("compact: --telemetry-raw-hours must be > 0, got %d", *telemetryRawHours)
+		}
+		if *telemetry5mDays <= 0 {
+			return record.Envelope{}, usagef("compact: --telemetry-5m-days must be > 0, got %d", *telemetry5mDays)
+		}
+		if *telemetry1hDays <= 0 {
+			return record.Envelope{}, usagef("compact: --telemetry-1h-days must be > 0, got %d", *telemetry1hDays)
+		}
 	}
 
 	ctx := context.Background()
-	if env, code := schemaGate(ctx, *path, "compact"); code != record.ExitOK {
-		return env, code
+	now := time.Now().UTC()
+	var rep compactReport
+	if !*telemetryOnly {
+		if _, err := os.Stat(*path); err != nil {
+			return record.Envelope{}, openFailure(err)
+		}
+		if env, code := schemaGate(ctx, *path, "compact"); code != record.ExitOK {
+			return env, code
+		}
+
+		resolvedArchiveDir := *archiveDir
+		if resolvedArchiveDir == "" {
+			resolvedArchiveDir = filepath.Join(filepath.Dir(*path), "archive")
+		}
+
+		var err error
+		rep, err = compactStore(ctx, compactOptions{
+			StorePath:  *path,
+			RetainDays: *retainDays,
+			ArchiveDir: resolvedArchiveDir,
+			DryRun:     *dryRun,
+			Vacuum:     *vacuum,
+			Now:        now,
+		})
+		if err != nil {
+			return record.Envelope{}, storeFailure(err)
+		}
+	} else {
+		rep = compactReport{
+			Action:        "compact",
+			DryRun:        *dryRun,
+			TelemetryOnly: true,
+		}
 	}
 
-	resolvedArchiveDir := *archiveDir
-	if resolvedArchiveDir == "" {
-		resolvedArchiveDir = filepath.Join(filepath.Dir(*path), "archive")
-	}
-
-	rep, err := compactStore(ctx, compactOptions{
-		StorePath:  *path,
-		RetainDays: *retainDays,
-		ArchiveDir: resolvedArchiveDir,
-		DryRun:     *dryRun,
-		Vacuum:     *vacuum,
-		Now:        time.Now().UTC(),
-	})
-	if err != nil {
-		return record.Envelope{}, storeFailure(err)
+	if *withTelemetry || *telemetryOnly {
+		telemetryPath := filepath.Join(filepath.Dir(*path), "telemetry.db")
+		tRep, err := compactTelemetryDB(ctx, telemetryPath, telemetryCompactOptions{
+			RawHours:     *telemetryRawHours,
+			Rollup5mDays: *telemetry5mDays,
+			Rollup1hDays: *telemetry1hDays,
+			DryRun:       *dryRun,
+			Now:          now,
+		})
+		if err != nil {
+			return record.Envelope{}, storeFailure(err)
+		}
+		rep.Telemetry = &tRep
 	}
 
 	if !*asJSON {
@@ -172,7 +230,7 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 		Action:         "compact",
 		DryRun:         opt.DryRun,
 		RetainDays:     opt.RetainDays,
-		CutoffAt:       cutoff,
+		CutoffAt:       &cutoff,
 		BeforeBytes:    beforeBytes,
 		AfterBytes:     beforeBytes,
 		BeforeWALBytes: beforeWALBytes,
@@ -566,21 +624,90 @@ func rawPayload(payload string) json.RawMessage {
 	return json.RawMessage(encoded)
 }
 
+type telemetryCompactOptions struct {
+	RawHours     int
+	Rollup5mDays int
+	Rollup1hDays int
+	DryRun       bool
+	Now          time.Time
+}
+
+func compactTelemetryDB(ctx context.Context, telemetryPath string, opt telemetryCompactOptions) (telemetryCompactReport, error) {
+	rep := telemetryCompactReport{
+		Path: telemetryPath,
+	}
+	if _, err := os.Stat(telemetryPath); err != nil {
+		if os.IsNotExist(err) {
+			return rep, nil
+		}
+		return rep, fmt.Errorf("compact: stat telemetry %s: %w", telemetryPath, err)
+	}
+	rep.Present = true
+	if opt.DryRun {
+		return rep, nil
+	}
+
+	db, err := telemetry.Open(ctx, telemetryPath)
+	if err != nil {
+		return rep, fmt.Errorf("compact: opening telemetry %s: %w", telemetryPath, err)
+	}
+	defer db.Close()
+
+	now := opt.Now.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	retention := telemetry.RetentionWindows{
+		Raw:      time.Duration(opt.RawHours) * time.Hour,
+		Rollup5m: time.Duration(opt.Rollup5mDays) * 24 * time.Hour,
+		Rollup1h: time.Duration(opt.Rollup1hDays) * 24 * time.Hour,
+	}
+	res, err := telemetry.Compact(ctx, db, now, retention)
+	if err != nil {
+		return rep, fmt.Errorf("compact: compacting telemetry %s: %w", telemetryPath, err)
+	}
+	if _, err := runWALCheckpointTruncate(ctx, db); err != nil {
+		return rep, err
+	}
+	if err := db.Close(); err != nil {
+		return rep, fmt.Errorf("compact: closing telemetry %s: %w", telemetryPath, err)
+	}
+
+	rep.RolledUp = res.RolledUp
+	rep.PrunedRaw = res.PrunedRaw
+	rep.Pruned5m = res.Pruned5m
+	rep.Pruned1h = res.Pruned1h
+	return rep, nil
+}
+
 func printCompactReport(rep compactReport) {
 	mode := "applied"
 	if rep.DryRun {
 		mode = "dry-run"
 	}
-	fmt.Printf("compact (%s): retain_days=%d cutoff=%s event_head_seq=%d\n",
-		mode, rep.RetainDays, rep.CutoffAt.Format(time.RFC3339), rep.EventHeadSeq)
-	fmt.Printf("  eligible=%d archived=%d deleted=%d\n",
-		rep.EligibleCount, rep.ArchivedCount, rep.DeletedCount)
-	if rep.ArchivePath != "" {
-		fmt.Printf("  archive=%s\n", rep.ArchivePath)
+	if rep.TelemetryOnly {
+		fmt.Printf("compact (%s): telemetry-only\n", mode)
+	} else {
+		cutoffStr := ""
+		if rep.CutoffAt != nil {
+			cutoffStr = rep.CutoffAt.Format(time.RFC3339)
+		}
+		fmt.Printf("compact (%s): retain_days=%d cutoff=%s event_head_seq=%d\n",
+			mode, rep.RetainDays, cutoffStr, rep.EventHeadSeq)
+		fmt.Printf("  eligible=%d archived=%d deleted=%d\n",
+			rep.EligibleCount, rep.ArchivedCount, rep.DeletedCount)
+		if rep.ArchivePath != "" {
+			fmt.Printf("  archive=%s\n", rep.ArchivePath)
+		}
+		fmt.Printf("  db_bytes: before=%d after=%d (wal: before=%d after=%d)\n",
+			rep.BeforeBytes, rep.AfterBytes, rep.BeforeWALBytes, rep.AfterWALBytes)
+		if rep.VacuumMode != "" {
+			fmt.Printf("  maintenance: vacuum=%s checkpoint_busy=%t\n", rep.VacuumMode, rep.CheckpointBusy)
+		}
 	}
-	fmt.Printf("  db_bytes: before=%d after=%d (wal: before=%d after=%d)\n",
-		rep.BeforeBytes, rep.AfterBytes, rep.BeforeWALBytes, rep.AfterWALBytes)
-	if rep.VacuumMode != "" {
-		fmt.Printf("  maintenance: vacuum=%s checkpoint_busy=%t\n", rep.VacuumMode, rep.CheckpointBusy)
+	if rep.Telemetry != nil {
+		t := rep.Telemetry
+		fmt.Printf("  telemetry: path=%s present=%t rolled_up=%d pruned_raw=%d pruned_5m=%d pruned_1h=%d\n",
+			t.Path, t.Present, t.RolledUp, t.PrunedRaw, t.Pruned5m, t.Pruned1h)
 	}
 }

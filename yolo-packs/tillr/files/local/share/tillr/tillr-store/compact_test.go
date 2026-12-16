@@ -3,6 +3,7 @@ package main_test
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 type compactEnvelope struct {
@@ -19,20 +22,32 @@ type compactEnvelope struct {
 }
 
 type compactPayload struct {
-	Action         string `json:"action"`
-	DryRun         bool   `json:"dry_run"`
-	RetainDays     int    `json:"retain_days"`
-	EventHeadSeq   int64  `json:"event_head_seq"`
-	EligibleCount  int64  `json:"eligible_count"`
-	ArchivedCount  int64  `json:"archived_count"`
-	DeletedCount   int64  `json:"deleted_count"`
-	ArchivePath    string `json:"archive_path"`
-	BeforeBytes    int64  `json:"before_bytes"`
-	AfterBytes     int64  `json:"after_bytes"`
-	BeforeWALBytes int64  `json:"before_wal_bytes"`
-	AfterWALBytes  int64  `json:"after_wal_bytes"`
-	VacuumMode     string `json:"vacuum_mode"`
-	CheckpointBusy bool   `json:"checkpoint_busy"`
+	Action         string                   `json:"action"`
+	DryRun         bool                     `json:"dry_run"`
+	TelemetryOnly  bool                     `json:"telemetry_only"`
+	RetainDays     int                      `json:"retain_days"`
+	CutoffAt       *time.Time               `json:"cutoff_at"`
+	EventHeadSeq   int64                    `json:"event_head_seq"`
+	EligibleCount  int64                    `json:"eligible_count"`
+	ArchivedCount  int64                    `json:"archived_count"`
+	DeletedCount   int64                    `json:"deleted_count"`
+	ArchivePath    string                   `json:"archive_path"`
+	BeforeBytes    int64                    `json:"before_bytes"`
+	AfterBytes     int64                    `json:"after_bytes"`
+	BeforeWALBytes int64                    `json:"before_wal_bytes"`
+	AfterWALBytes  int64                    `json:"after_wal_bytes"`
+	VacuumMode     string                   `json:"vacuum_mode"`
+	CheckpointBusy bool                     `json:"checkpoint_busy"`
+	Telemetry      *telemetryCompactPayload `json:"telemetry"`
+}
+
+type telemetryCompactPayload struct {
+	Path      string `json:"path"`
+	Present   bool   `json:"present"`
+	RolledUp  int64  `json:"rolled_up"`
+	PrunedRaw int64  `json:"pruned_raw"`
+	Pruned5m  int64  `json:"pruned_5m"`
+	Pruned1h  int64  `json:"pruned_1h"`
 }
 
 type archivedLine struct {
@@ -453,5 +468,290 @@ func TestCompactRelativeStorePath(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "compact (dry-run):") {
 		t.Fatalf("unexpected text summary:\n%s", out)
+	}
+}
+
+func TestCompactTelemetryOnlyRollsUpAndPrunesIdempotently(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	stateDB := openRawSQLite(t, dbPath)
+	now := time.Now().UTC()
+	oldStateMs := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	recentStateMs := now.Add(-1 * time.Hour).UnixMilli()
+	insertTestEvent(t, stateDB, oldStateMs, "drain.heartbeat", nil, nil, `{"eligible":true}`)
+	insertTestEvent(t, stateDB, recentStateMs, "drain.heartbeat", nil, nil, `{"anchor":true}`)
+	beforeSeqs := remainingSeqs(t, stateDB)
+	if err := stateDB.Close(); err != nil {
+		t.Fatalf("closing state.db: %v", err)
+	}
+
+	telemetryPath := filepath.Join(filepath.Dir(dbPath), "telemetry.db")
+	ctx := context.Background()
+	tdb, err := telemetry.Open(ctx, telemetryPath)
+	if err != nil {
+		t.Fatalf("opening telemetry.db: %v", err)
+	}
+
+	agedBase := now.Add(-48 * time.Hour).Truncate(time.Hour)
+	recentTS := now.Add(-10 * time.Minute)
+	err = telemetry.Append(ctx, tdb, []telemetry.Sample{
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: agedBase.Add(1 * time.Minute).UnixMilli(), Value: 100},
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: agedBase.Add(2 * time.Minute).UnixMilli(), Value: 200},
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: recentTS.UnixMilli(), Value: 50},
+	})
+	if err != nil {
+		_ = tdb.Close()
+		t.Fatalf("appending telemetry samples: %v", err)
+	}
+	if err := tdb.Close(); err != nil {
+		t.Fatalf("closing telemetry.db: %v", err)
+	}
+
+	code, out := run(t, "compact", "--store", dbPath, "--telemetry-only", "--json")
+	if code != 0 {
+		t.Fatalf("compact --telemetry-only exited %d: %s", code, out)
+	}
+	if strings.Contains(string(out), `"cutoff_at"`) {
+		t.Fatalf("expected cutoff_at to be omitted in --telemetry-only --json output:\n%s", out)
+	}
+	var env compactEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decoding compact --telemetry-only JSON: %v\n%s", err, out)
+	}
+	if !env.Payload.TelemetryOnly || env.Payload.CutoffAt != nil {
+		t.Fatalf("expected telemetry_only=true and cutoff_at=nil, got %+v", env.Payload)
+	}
+	if env.Payload.Telemetry == nil {
+		t.Fatalf("expected telemetry payload in %+v", env.Payload)
+	}
+	tp := env.Payload.Telemetry
+	if !tp.Present || tp.Path != telemetryPath {
+		t.Fatalf("unexpected telemetry header: %+v", tp)
+	}
+	if tp.RolledUp == 0 || tp.PrunedRaw != 2 {
+		t.Fatalf("unexpected telemetry compact counts: %+v (want rolled_up>0, pruned_raw=2)", tp)
+	}
+
+	// Verify state.db was not modified and no archive/ directory was created.
+	stateDBAfter := openRawSQLite(t, dbPath)
+	afterSeqs := remainingSeqs(t, stateDBAfter)
+	if len(afterSeqs) != len(beforeSeqs) {
+		t.Fatalf("state.db seqs changed after --telemetry-only: got %v, want %v", afterSeqs, beforeSeqs)
+	}
+	for i := range beforeSeqs {
+		if afterSeqs[i] != beforeSeqs[i] {
+			t.Fatalf("state.db seqs changed after --telemetry-only: got %v, want %v", afterSeqs, beforeSeqs)
+		}
+	}
+	archiveDir := filepath.Join(filepath.Dir(dbPath), "archive")
+	if _, err := os.Stat(archiveDir); !os.IsNotExist(err) {
+		t.Fatalf("expected no archive/ directory after --telemetry-only, stat err=%v", err)
+	}
+
+	// Verify aged samples were pruned, recent sample remains, and 1h rollup has count=2, sum=300.
+	rawDB := openRawSQLite(t, telemetryPath)
+	var rawCount int
+	if err := rawDB.QueryRow(`SELECT COUNT(*) FROM telemetry_samples`).Scan(&rawCount); err != nil {
+		t.Fatalf("counting remaining raw samples: %v", err)
+	}
+	if rawCount != 1 {
+		t.Fatalf("remaining raw samples = %d, want 1", rawCount)
+	}
+	var rollupCount int64
+	var rollupSum float64
+	if err := rawDB.QueryRow(
+		`SELECT count, sum_value FROM telemetry_rollups WHERE bucket = '1h' AND kind = 'drain.loop-pass' AND subject_key = 'step-a' AND bucket_start_ms = ?`,
+		agedBase.UnixMilli(),
+	).Scan(&rollupCount, &rollupSum); err != nil {
+		t.Fatalf("reading 1h rollup: %v", err)
+	}
+	if rollupCount != 2 || rollupSum != 300 {
+		t.Fatalf("1h rollup = (count=%d, sum=%v), want (2, 300)", rollupCount, rollupSum)
+	}
+
+	// Re-run must be idempotent with zero double-counting on the agedBase rollup row.
+	code, out = run(t, "compact", "--store", dbPath, "--telemetry-only", "--json")
+	if code != 0 {
+		t.Fatalf("second compact --telemetry-only exited %d: %s", code, out)
+	}
+	var env2 compactEnvelope
+	if err := json.Unmarshal(out, &env2); err != nil {
+		t.Fatalf("decoding second compact --telemetry-only JSON: %v\n%s", err, out)
+	}
+	if env2.Payload.Telemetry == nil || env2.Payload.Telemetry.PrunedRaw != 0 {
+		t.Fatalf("expected pruned_raw=0 on second run, got %+v", env2.Payload.Telemetry)
+	}
+	if err := rawDB.QueryRow(
+		`SELECT count, sum_value FROM telemetry_rollups WHERE bucket = '1h' AND kind = 'drain.loop-pass' AND subject_key = 'step-a' AND bucket_start_ms = ?`,
+		agedBase.UnixMilli(),
+	).Scan(&rollupCount, &rollupSum); err != nil {
+		t.Fatalf("re-reading 1h rollup: %v", err)
+	}
+	if rollupCount != 2 || rollupSum != 300 {
+		t.Fatalf("1h rollup after re-run = (count=%d, sum=%v), want (2, 300)", rollupCount, rollupSum)
+	}
+}
+
+func TestCompactWithTelemetryFlagAndMissingTelemetryDB(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	telemetryPath := filepath.Join(filepath.Dir(dbPath), "telemetry.db")
+
+	code, out := run(t, "compact", "--store", dbPath, "--telemetry", "--json")
+	if code != 0 {
+		t.Fatalf("compact --telemetry on missing telemetry.db exited %d: %s", code, out)
+	}
+	var env compactEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decoding compact --telemetry JSON: %v\n%s", err, out)
+	}
+	if env.Payload.Telemetry == nil || env.Payload.Telemetry.Present {
+		t.Fatalf("expected telemetry present=false, got %+v", env.Payload.Telemetry)
+	}
+	if _, err := os.Stat(telemetryPath); !os.IsNotExist(err) {
+		t.Fatalf("expected missing telemetry.db not to be created, stat err=%v", err)
+	}
+
+	// Create telemetry.db with an aged sample and verify --dry-run does not mutate it.
+	ctx := context.Background()
+	tdb, err := telemetry.Open(ctx, telemetryPath)
+	if err != nil {
+		t.Fatalf("opening telemetry.db: %v", err)
+	}
+	err = telemetry.Append(ctx, tdb, []telemetry.Sample{
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: time.Now().UTC().Add(-48 * time.Hour).UnixMilli(), Value: 42},
+	})
+	_ = tdb.Close()
+	if err != nil {
+		t.Fatalf("appending sample: %v", err)
+	}
+
+	code, out = run(t, "compact", "--store", dbPath, "--telemetry-only", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("compact --telemetry-only --dry-run exited %d: %s", code, out)
+	}
+	var dryEnv compactEnvelope
+	if err := json.Unmarshal(out, &dryEnv); err != nil {
+		t.Fatalf("decoding dry-run JSON: %v\n%s", err, out)
+	}
+	if !dryEnv.Payload.DryRun || dryEnv.Payload.Telemetry == nil || !dryEnv.Payload.Telemetry.Present || dryEnv.Payload.Telemetry.RolledUp != 0 || dryEnv.Payload.Telemetry.PrunedRaw != 0 {
+		t.Fatalf("unexpected dry-run telemetry report: %+v", dryEnv.Payload)
+	}
+	rawDB := openRawSQLite(t, telemetryPath)
+	var rawCount int
+	if err := rawDB.QueryRow(`SELECT COUNT(*) FROM telemetry_samples`).Scan(&rawCount); err != nil {
+		t.Fatalf("counting raw samples after dry-run: %v", err)
+	}
+	if rawCount != 1 {
+		t.Fatalf("dry-run mutated telemetry_samples count to %d, want 1", rawCount)
+	}
+}
+
+func TestCompactTelemetryInvalidFlagsAndTextOutput(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	for _, args := range [][]string{
+		{"compact", "--store", dbPath, "--telemetry", "--telemetry-only"},
+		{"compact", "--store", dbPath, "--telemetry", "--telemetry-raw-hours", "0"},
+		{"compact", "--store", dbPath, "--telemetry-only", "--telemetry-raw-hours", "-1"},
+		{"compact", "--store", dbPath, "--telemetry-only", "--telemetry-5m-days", "0"},
+		{"compact", "--store", dbPath, "--telemetry-only", "--telemetry-1h-days", "0"},
+	} {
+		if code, out := run(t, args...); code != 2 {
+			t.Fatalf("%v exited %d, want 2: %s", args, code, out)
+		}
+	}
+
+	code, out := run(t, "compact", "--store", dbPath, "--telemetry-only")
+	if code != 0 {
+		t.Fatalf("compact --telemetry-only text exited %d: %s", code, out)
+	}
+	if !strings.Contains(string(out), "compact (applied): telemetry-only") || !strings.Contains(string(out), "telemetry: path=") {
+		t.Fatalf("unexpected telemetry-only text output:\n%s", out)
+	}
+}
+
+func TestCompactTelemetryEmptyDB(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	telemetryPath := filepath.Join(filepath.Dir(dbPath), "telemetry.db")
+	ctx := context.Background()
+	tdb, err := telemetry.Open(ctx, telemetryPath)
+	if err != nil {
+		t.Fatalf("opening empty telemetry.db: %v", err)
+	}
+	if err := tdb.Close(); err != nil {
+		t.Fatalf("closing empty telemetry.db: %v", err)
+	}
+
+	code, out := run(t, "compact", "--store", dbPath, "--telemetry-only", "--json")
+	if code != 0 {
+		t.Fatalf("compact --telemetry-only on empty telemetry.db exited %d: %s", code, out)
+	}
+	var env compactEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decoding compact --telemetry-only JSON: %v\n%s", err, out)
+	}
+	tp := env.Payload.Telemetry
+	if tp == nil || !tp.Present || tp.RolledUp != 0 || tp.PrunedRaw != 0 || tp.Pruned5m != 0 || tp.Pruned1h != 0 {
+		t.Fatalf("unexpected empty telemetry report: %+v", tp)
+	}
+}
+
+func TestCompactWithTelemetryCompactsBothStores(t *testing.T) {
+	dbPath := setupCompactFixture(t)
+	stateDB := openRawSQLite(t, dbPath)
+	now := time.Now().UTC()
+	oldStateMs := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	recentStateMs := now.Add(-1 * time.Hour).UnixMilli()
+	seqOld := insertTestEvent(t, stateDB, oldStateMs, "drain.heartbeat", nil, nil, `{"eligible":true}`)
+	seqAnchor := insertTestEvent(t, stateDB, recentStateMs, "drain.heartbeat", nil, nil, `{"anchor":true}`)
+	if err := stateDB.Close(); err != nil {
+		t.Fatalf("closing state.db: %v", err)
+	}
+
+	telemetryPath := filepath.Join(filepath.Dir(dbPath), "telemetry.db")
+	ctx := context.Background()
+	tdb, err := telemetry.Open(ctx, telemetryPath)
+	if err != nil {
+		t.Fatalf("opening telemetry.db: %v", err)
+	}
+	agedBase := now.Add(-48 * time.Hour).Truncate(time.Hour)
+	err = telemetry.Append(ctx, tdb, []telemetry.Sample{
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: agedBase.Add(1 * time.Minute).UnixMilli(), Value: 100},
+		{Kind: "drain.loop-pass", SubjectKey: "step-a", TSMillis: agedBase.Add(2 * time.Minute).UnixMilli(), Value: 200},
+	})
+	if err != nil {
+		_ = tdb.Close()
+		t.Fatalf("appending telemetry samples: %v", err)
+	}
+	if err := tdb.Close(); err != nil {
+		t.Fatalf("closing telemetry.db: %v", err)
+	}
+
+	code, out := run(t, "compact", "--store", dbPath, "--telemetry", "--json")
+	if code != 0 {
+		t.Fatalf("compact --telemetry exited %d: %s", code, out)
+	}
+	var env compactEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decoding compact --telemetry JSON: %v\n%s", err, out)
+	}
+	p := env.Payload
+	if p.TelemetryOnly || p.CutoffAt == nil {
+		t.Fatalf("expected telemetry_only=false and non-nil cutoff_at, got %+v", p)
+	}
+	if p.EligibleCount != 1 || p.ArchivedCount != 1 || p.DeletedCount != 1 {
+		t.Fatalf("state.db counts = eligible:%d archived:%d deleted:%d, want 1/1/1", p.EligibleCount, p.ArchivedCount, p.DeletedCount)
+	}
+	if p.Telemetry == nil || !p.Telemetry.Present || p.Telemetry.RolledUp == 0 || p.Telemetry.PrunedRaw != 2 {
+		t.Fatalf("unexpected telemetry report: %+v", p.Telemetry)
+	}
+
+	stateDBAfter := openRawSQLite(t, dbPath)
+	seqs := remainingSeqs(t, stateDBAfter)
+	for _, s := range seqs {
+		if s == seqOld {
+			t.Fatalf("expected old seq %d to be deleted, remaining=%v", seqOld, seqs)
+		}
+	}
+	if len(seqs) == 0 || seqs[len(seqs)-1] != seqAnchor {
+		t.Fatalf("expected anchor seq %d to remain, got %v", seqAnchor, seqs)
 	}
 }
