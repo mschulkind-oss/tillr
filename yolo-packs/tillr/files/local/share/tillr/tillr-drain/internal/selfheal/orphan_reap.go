@@ -17,6 +17,11 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// noPIDSpawnGrace is how long a no-runner_pid run owned by this live loop may stay
+// unrecorded before it counts as lost. A spawn that has not yet recorded its
+// runner_pid or boundary is still starting, so it is never reaped inside this window.
+const noPIDSpawnGrace = 2 * time.Minute
+
 type laneReleasedPayload struct {
 	LaneID string `json:"lane_id"`
 	Cause  string `json:"cause"`
@@ -58,7 +63,7 @@ func isTerminalOrphanMachineState(state string) bool {
 // GatherDeadOrphanedRuns scans runs still marked state='running' outside any write
 // transaction and returns those whose worker PID/session is dead and that have no
 // live OS process or in-memory loop worker.
-func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, ev procguard.ReapEvidence[T], host OrphanReapHost[T]) ([]DeadOrphanedRun, error) {
+func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, at time.Time, ev procguard.ReapEvidence[T], host OrphanReapHost[T]) ([]DeadOrphanedRun, error) {
 	if host.StorePath == "" {
 		return nil, nil
 	}
@@ -219,11 +224,12 @@ func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, ev procg
 					continue
 				}
 				ownerDead := false
+				ownedByLoop := w.Owner != nil && *w.Owner == *here && w.LoopID == host.SessionID && !w.Done && !w.Orphaned && !orphanedNoResume[c.runID]
+				if ownedByLoop && (c.startedAtMS <= 0 || at.Sub(time.UnixMilli(c.startedAtMS)) < noPIDSpawnGrace) {
+					// Owned by this live loop session and still inside its spawn grace.
+					continue
+				}
 				if w.Owner != nil {
-					if *w.Owner == *here && w.LoopID == host.SessionID && !w.Done && !w.Orphaned && !orphanedNoResume[c.runID] {
-						// Owned by this live loop session; do not evict.
-						continue
-					}
 					if ev.OwnerDead(w.Owner) {
 						ownerDead = true
 					} else if !procguard.FromOtherDomain(w.Owner, here) {
@@ -236,6 +242,8 @@ func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, ev procg
 				switch {
 				case orphanedNoResume[c.runID] || w.Orphaned:
 					evidence = "orphaned running row (drain.orphaned recorded, no live worker)"
+				case ownedByLoop:
+					evidence = "orphaned running row (owned by this loop, no live worker or process past spawn grace)"
 				case ownerDead:
 					evidence = "orphaned running row (owning loop process is dead)"
 				case sessionEnded:

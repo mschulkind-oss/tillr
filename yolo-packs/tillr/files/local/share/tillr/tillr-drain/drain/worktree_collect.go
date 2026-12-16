@@ -1966,7 +1966,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		if err != nil {
 			return err
 		}
-		deadOrphans, err := l.gatherDeadOrphanedRuns(ctx, s, ev)
+		deadOrphans, err := l.gatherDeadOrphanedRuns(ctx, s, at, ev)
 		if err != nil {
 			return err
 		}
@@ -2135,9 +2135,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	return reapedAny, nil
 }
 
-func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, ev reapEvidence) ([]selfheal.DeadOrphanedRun, error) {
+func (l *Loop) gatherDeadOrphanedRuns(ctx context.Context, s *store.Store, at time.Time, ev reapEvidence) ([]selfheal.DeadOrphanedRun, error) {
 	locator, _ := l.cfg.Steps.(runStreamLocator)
-	return selfheal.GatherDeadOrphanedRuns(ctx, s, ev, selfheal.OrphanReapHost[*pendingWork]{
+	return selfheal.GatherDeadOrphanedRuns(ctx, s, at, ev, selfheal.OrphanReapHost[*pendingWork]{
 		StorePath:         l.cfg.Store,
 		SessionID:         l.currentSessionID(),
 		ReadPendingViews:  readPendingViews,
