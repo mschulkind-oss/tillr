@@ -695,3 +695,141 @@ func TestPreDispatchTipVerification_NonGoUntouchedReadsAndUnpinnableSuiteAndTipM
 		}
 	})
 }
+
+// A trunk fixer that names a heavy check the tip no longer declares (retired, such as
+// scenario-suite) must not stall pre-dispatch verification as trunk-replay-unknown.
+func TestPreDispatchTipVerification_UndeclaredRetiredHeavyCheckIsNotMachineryError(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("only retired check names resolves the fixer without replay or alarm", func(t *testing.T) {
+		f, l, _, _ := fixerRoutingFixture(t)
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "tillr-docs.json"), `{"id":"tillr-docs","scope":"tree","tier":"heavy","reads":["docs/"]}`+"\n")
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-m", "declare tillr-docs only")
+		redTip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		writeForkFile(t, filepath.Join(f.root, "base.txt"), "advance trunk\n")
+		runGit(t, f.root, "commit", "-qam", "chore: advance")
+
+		fixerID := "fixer-main-" + shortSHA(redTip)
+		seedPredispatchFixer(t, f, fixerID, redTip, "the full gate is green at "+shortSHA(redTip)+" (red: scenario-suite)")
+
+		var calls []string
+		l.cfg.Steps = &predispatchTestSteps{
+			Steps: l.cfg.Steps,
+			fn: func(ctx context.Context, dir, checkID, selector string) (HeavyCheck, error) {
+				calls = append(calls, checkID)
+				return HeavyCheck{CheckID: checkID, Result: "fail"}, nil
+			},
+		}
+		d := Decision{Action: ActionDispatch, ItemID: fixerID, LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-retired-1", ItemID: fixerID, LaneID: "lane-1", Backend: "fixture"}}
+		staged, err := l.stageDispatches(ctx, []Decision{d}, redTip, &LoopResult{})
+		if err != nil || len(staged) != 0 {
+			t.Fatalf("stageDispatches = (%d, %v), want 0 staged and nil error", len(staged), err)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("retired check must not be judged, got calls=%v", calls)
+		}
+		if got := fixerState(t, f, fixerID); got != StateResolvedElsewhere {
+			t.Fatalf("fixer state = %q, want %q", got, StateResolvedElsewhere)
+		}
+		if _, ok := activeAlarmKinds(t, f.storePath)[alarms.TrunkReplayUnknown]; ok {
+			t.Fatalf("undeclared retired check raised %s", alarms.TrunkReplayUnknown)
+		}
+	})
+
+	t.Run("retired name beside a declared failing check is skipped and dispatches on the declared one", func(t *testing.T) {
+		f, l, _, _ := fixerRoutingFixture(t)
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "tillr-docs.json"), `{"id":"tillr-docs","scope":"tree","tier":"heavy","reads":["docs/"]}`+"\n")
+		writeForkFile(t, filepath.Join(f.root, "docs", "guide.md"), "guide\n")
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-m", "declare tillr-docs")
+		redTip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		writeForkFile(t, filepath.Join(f.root, "docs", "guide.md"), "guide changed\n")
+		runGit(t, f.root, "commit", "-qam", "docs: change guide")
+
+		fixerID := "fixer-main-" + shortSHA(redTip)
+		seedPredispatchFixer(t, f, fixerID, redTip, "the full gate is green at "+shortSHA(redTip)+" (red: scenario-suite, tillr-docs)")
+
+		var calls []string
+		l.cfg.Steps = &predispatchTestSteps{
+			Steps: l.cfg.Steps,
+			fn: func(ctx context.Context, dir, checkID, selector string) (HeavyCheck, error) {
+				calls = append(calls, checkID)
+				return HeavyCheck{CheckID: checkID, Result: "fail", Detail: "guide: broken\n"}, nil
+			},
+		}
+		d := Decision{Action: ActionDispatch, ItemID: fixerID, LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-retired-2", ItemID: fixerID, LaneID: "lane-1", Backend: "fixture"}}
+		staged, err := l.stageDispatches(ctx, []Decision{d}, redTip, &LoopResult{})
+		if err != nil || len(staged) != 1 {
+			t.Fatalf("stageDispatches = (%d, %v), want 1 staged and nil error", len(staged), err)
+		}
+		if !slices.Equal(calls, []string{"tillr-docs"}) {
+			t.Fatalf("judged checks = %v, want only the declared tillr-docs", calls)
+		}
+		var criteria string
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return tx.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&criteria)
+		})
+		if want := "(red: tillr-docs)"; !strings.Contains(criteria, want) {
+			t.Fatalf("trunk-green = %q, want retired scenario-suite narrowed out to %q", criteria, want)
+		}
+		if _, ok := activeAlarmKinds(t, f.storePath)[alarms.TrunkReplayUnknown]; ok {
+			t.Fatalf("undeclared retired check raised %s", alarms.TrunkReplayUnknown)
+		}
+	})
+
+	t.Run("declared fast check is not treated as retired and is judged", func(t *testing.T) {
+		f, l, _, _ := fixerRoutingFixture(t)
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "pack-sync.json"), `{"id":"pack-sync","scope":"tree","tier":"fast","reads":["docs/"]}`+"\n")
+		writeForkFile(t, filepath.Join(f.root, "docs", "guide.md"), "guide\n")
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-m", "declare pack-sync")
+		redTip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		writeForkFile(t, filepath.Join(f.root, "docs", "guide.md"), "guide changed\n")
+		runGit(t, f.root, "commit", "-qam", "docs: change guide")
+
+		fixerID := "fixer-main-" + shortSHA(redTip)
+		seedPredispatchFixer(t, f, fixerID, redTip, "the full gate is green at "+shortSHA(redTip)+" (red: pack-sync)")
+
+		var calls []string
+		l.cfg.Steps = &predispatchTestSteps{
+			Steps: l.cfg.Steps,
+			fn: func(ctx context.Context, dir, checkID, selector string) (HeavyCheck, error) {
+				calls = append(calls, checkID)
+				return HeavyCheck{CheckID: checkID, Result: "fail", Detail: "guide: broken\n"}, nil
+			},
+		}
+		d := Decision{Action: ActionDispatch, ItemID: fixerID, LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-fast-1", ItemID: fixerID, LaneID: "lane-1", Backend: "fixture"}}
+		staged, err := l.stageDispatches(ctx, []Decision{d}, redTip, &LoopResult{})
+		if err != nil || len(staged) != 1 {
+			t.Fatalf("stageDispatches = (%d, %v), want 1 staged and nil error", len(staged), err)
+		}
+		if !slices.Equal(calls, []string{"pack-sync"}) {
+			t.Fatalf("judged checks = %v, want the declared fast pack-sync judged", calls)
+		}
+		if got := fixerState(t, f, fixerID); got == StateResolvedElsewhere {
+			t.Fatalf("declared fast check must not resolve the fixer as retired")
+		}
+		if _, ok := activeAlarmKinds(t, f.storePath)[alarms.TrunkReplayUnknown]; ok {
+			t.Fatalf("declared fast check raised %s", alarms.TrunkReplayUnknown)
+		}
+	})
+}

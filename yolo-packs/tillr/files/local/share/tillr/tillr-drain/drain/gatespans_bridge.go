@@ -214,6 +214,9 @@ func (s *ProcessSteps) heavyJudgeConfig() gatespans.HeavyJudgeConfig {
 func heavyCheckDeclarations(dir string) (map[string]heavyDeclaration, error) {
 	return gatespans.HeavyCheckDeclarations(dir)
 }
+func checkDeclarationIDs(dir string) (map[string]bool, error) {
+	return gatespans.CheckDeclarationIDs(dir)
+}
 func (s *ProcessSteps) JudgeHeavy(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 	return gatespans.JudgeHeavy(s.classifyCtx(ctx), s.heavyJudgeConfig(), dir, only)
 }

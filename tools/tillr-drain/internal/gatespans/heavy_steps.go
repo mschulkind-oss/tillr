@@ -129,33 +129,12 @@ type HeavyDeclaration struct {
 }
 
 func HeavyCheckDeclarations(dir string) (map[string]HeavyDeclaration, error) {
-	configured, err := settings.ReadChecksDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	checksDir := filepath.Join(dir, filepath.FromSlash(configured))
-	entries, err := os.ReadDir(checksDir)
+	all, err := readCheckDeclarations(dir)
 	if err != nil {
 		return nil, err
 	}
 	declared := map[string]HeavyDeclaration{}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(checksDir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		var check struct {
-			ID, Label, Scope, Tier string
-			Command                []string
-			Reads, Needs, Tools    []string
-			Remember               *bool
-		}
-		if err := json.Unmarshal(raw, &check); err != nil {
-			return nil, err
-		}
+	for _, check := range all {
 		if check.Scope == "tree" && check.Tier == "heavy" {
 			declared[check.ID] = HeavyDeclaration{
 				Label:    check.Label,
@@ -168,6 +147,58 @@ func HeavyCheckDeclarations(dir string) (map[string]HeavyDeclaration, error) {
 		}
 	}
 	return declared, nil
+}
+
+// CheckDeclarationIDs returns the ID of every check declared in the directory's gate
+// checks directory, whatever its scope or tier. A check absent from this set is retired
+// or undeclared at that tree.
+func CheckDeclarationIDs(dir string) (map[string]bool, error) {
+	all, err := readCheckDeclarations(dir)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(all))
+	for _, check := range all {
+		ids[check.ID] = true
+	}
+	return ids, nil
+}
+
+// checkDeclaration is the subset of a gate check declaration the drain reads.
+type checkDeclaration struct {
+	ID, Label, Scope, Tier string
+	Command                []string
+	Reads, Needs, Tools    []string
+	Remember               *bool
+}
+
+// readCheckDeclarations decodes every .json check declaration under the checks directory.
+func readCheckDeclarations(dir string) ([]checkDeclaration, error) {
+	configured, err := settings.ReadChecksDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	checksDir := filepath.Join(dir, filepath.FromSlash(configured))
+	entries, err := os.ReadDir(checksDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []checkDeclaration
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(checksDir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var check checkDeclaration
+		if err := json.Unmarshal(raw, &check); err != nil {
+			return nil, err
+		}
+		out = append(out, check)
+	}
+	return out, nil
 }
 
 type fixerExtraEnvKey struct{}

@@ -1315,11 +1315,18 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		return false, checkedTip, nil
 	}
 
+	// A check the tip no longer declares in any tier or scope (retired, or never declared)
+	// cannot be judged there: the gate answers "not declared". It is not a machinery error;
+	// it is dropped from the replay and never counted as failing. Declared fast checks
+	// stay in the replay.
+	declaredAtTip, declErr := checkDeclarationIDs(work)
+
 	toRun := append(append([]string(nil), goSelectors...), activeNonGo...)
 	var (
 		passed          []string
 		absent          []string
 		failed          []string
+		retired         []string
 		disabledPassed  []string
 		disabledAbsent  []string
 		compileErrors   []string
@@ -1332,6 +1339,11 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 
 	repairCtx := context.WithValue(ctx, heavyRepairKey{}, true)
 	for _, id := range toRun {
+		if declErr == nil && !fixer.IsNamedGoTestSelector(id) && !declaredAtTip[id] {
+			retired = append(retired, id)
+			l.reportf("loop: %s skips check %s: not declared at tip %s (retired)\n", d.ItemID, id, shortSHA(checkedTip))
+			continue
+		}
 		var (
 			check HeavyCheck
 			jErr  error
@@ -1419,6 +1431,22 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 
 	l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
 
+	// Retired IDs are dropped from the fixer's trunk-green criterion on every dispatch path.
+	var retiredNarrow []string
+	if len(retired) > 0 {
+		retiredNarrow = fixer.SliceDiff(allChecks, retired)
+	}
+
+	// Every check the fixer names is retired and nothing was judged red or green: no
+	// declared failing check remains on the tip, so the fixer resolves.
+	if len(retired) > 0 && len(failed) == 0 && len(passed) == 0 && len(absent) == 0 && len(disabledPassed) == 0 && len(disabledAbsent) == 0 && len(compileErrors) == 0 {
+		reason := fmt.Sprintf("every check the fixer names (%s) is retired or undeclared at the trunk tip %s: no declared failing check remains", strings.Join(retired, ", "), checkedTip)
+		if err := l.resolveFixerPassingOnTip(ctx, d.ItemID, checkedTip, allChecks, reason); err != nil {
+			return false, "", err
+		}
+		return false, checkedTip, nil
+	}
+
 	// Outcome 5b: compile error -> attach compiler output to brief and dispatch.
 	if len(compileErrors) > 0 {
 		snapLogs := l.snapshotCheckLogs(filepath.Join(".fixers", d.ItemID), rawLogs)
@@ -1427,7 +1455,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 			LastConfirmedRedTip: lastConfirmedRedTip,
 			CompileError:        strings.Join(compileErrors, "\n\n"),
 		}
-		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, snapLogs, payload, nil); err != nil {
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, snapLogs, payload, retiredNarrow); err != nil {
 			return false, "", err
 		}
 		return true, checkedTip, nil
@@ -1448,7 +1476,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 			Absent:              absent,
 			DisabledAbsent:      disabledAbsent,
 		}
-		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, nil); err != nil {
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, retiredNarrow); err != nil {
 			return false, "", err
 		}
 		return true, checkedTip, nil
@@ -1476,7 +1504,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 			DisabledAbsent:      disabledAbsent,
 			TouchingCommits:     touching,
 		}
-		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, nil); err != nil {
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, retiredNarrow); err != nil {
 			return false, "", err
 		}
 		return true, checkedTip, nil
@@ -1499,8 +1527,8 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		TouchingCommits:     touching,
 	}
 	var narrowed []string
-	if len(passed) > 0 || len(absent) > 0 {
-		// Keep still-failing tests and any still-disabled tests in scope.
+	if len(passed) > 0 || len(absent) > 0 || len(retired) > 0 {
+		// Keep still-failing tests and any still-disabled tests in scope; retired IDs drop out.
 		narrowed = append(narrowed, failed...)
 		narrowed = append(narrowed, disabledPassed...)
 		narrowed = append(narrowed, disabledAbsent...)
