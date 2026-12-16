@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -679,6 +680,53 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 	if err == nil {
 		for _, f := range cleared {
 			l.reportf("loop: cleared %s hold on %s: the unsettled run now settles\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
+}
+
+// releaseUndeclaredSucceededSettleFaults clears settle-failed holds that a second finish of
+// an already-succeeded run wrote (exec refused the undeclared succeeded -> failed transition).
+// Exec now answers that finish with the stored succeeded record and writes nothing, so the
+// hold is stale: the run's own record is the settled outcome. A hold whose run did not settle
+// succeeded is left in place.
+func (l *Loop) releaseUndeclaredSucceededSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if !runhistory.UndeclaredSucceededTransition(f) {
+				continue
+			}
+			rec, err := terminalRecord(tx.Reader(), f.RunID)
+			if err != nil {
+				return err
+			}
+			if rec == nil || run.RunMachineStateForRecord(rec.State, rec.ExitCode) != run.RunMachineSucceeded {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: the run already settled succeeded\n", f.Reason, f.ItemID)
 		}
 	}
 	return err

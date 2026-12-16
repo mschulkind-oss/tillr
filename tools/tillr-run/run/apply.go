@@ -292,6 +292,17 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 	// The lane row is written before the run row: the run's foreign key names it, and
 	// the store opens with foreign keys enforced.
 	//
+	// A run that already settled succeeded keeps that terminal record. A later finish
+	// that says otherwise (a second exec of the same run, whose adapter lookup or start
+	// now fails) would need succeeded -> failed, an edge the run machine does not declare.
+	// Answer with the stored record and write nothing.
+	if stored, ok, err := succeededRunRecord(tx.Reader(), payload.RunID, payload.State, payload.ExitCode); err != nil {
+		return record.Envelope{}, err
+	} else if ok {
+		env.Payload = stored
+		return env, nil
+	}
+
 	// The terminal record is the release (design §5.6): the lane goes free and its lease
 	// is cleared in this same transaction, so no reader ever sees a finished run holding
 	// a lane. The update is guarded by the lane's run id, so a run that finishes after
@@ -592,3 +603,31 @@ var signalNames = map[syscall.Signal]string{
 
 // SignalName is the conventional name of sig, or "" for one this package does not name.
 func SignalName(sig syscall.Signal) string { return signalNames[sig] }
+
+// succeededRunRecord answers a finish that would move a run already settled succeeded
+// to another state. The run machine declares no succeeded -> failed edge, and a second
+// exec of a finished run must not fault the item. When the run's row is succeeded and the
+// incoming finish does not also say succeeded, it returns the stored finish record and
+// true, so Apply writes nothing.
+func succeededRunRecord(r *store.Reader, runID, state string, exitCode *int) ([]byte, bool, error) {
+	var machineState string
+	err := r.QueryRow(`SELECT machine_state FROM runs WHERE run_id = ?`, runID).Scan(&machineState)
+	if err == sql.ErrNoRows {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, readFailure(err)
+	}
+	if machineState != RunMachineSucceeded || RunMachineStateForRecord(state, exitCode) == RunMachineSucceeded {
+		return nil, false, nil
+	}
+	var stored []byte
+	err = r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`, FinishKind, runID).Scan(&stored)
+	if err == sql.ErrNoRows {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, readFailure(err)
+	}
+	return stored, true, nil
+}

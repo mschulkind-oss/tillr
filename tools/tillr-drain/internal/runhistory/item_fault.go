@@ -63,6 +63,17 @@ func ExecSetupRefused(f ItemFault) bool {
 	return ok
 }
 
+// UndeclaredSucceededTransition recognizes the settle-failed hold a second finish of an
+// already-succeeded run wrote: exec refused the undeclared succeeded -> failed transition
+// with exit status 5. Only this run's exact refusal matches, so other holds are untouched.
+func UndeclaredSucceededTransition(f ItemFault) bool {
+	if f.Reason != ReasonSettleFailed || f.RunID == "" || !strings.HasPrefix(f.Detail, "run: ") {
+		return false
+	}
+	_, _, ok := strings.Cut(f.Detail, " exec could not run "+f.RunID+": exit status 5: tillr-run: undeclared run transition \"succeeded\" -> \"failed\"")
+	return ok
+}
+
 // ClearItemFaultTx records a clearing the drain made itself.
 func ClearItemFaultTx(tx *store.Tx, f ItemFault, at time.Time) error {
 	return ClearItemFaultByTx(tx, f, at, "drain")
