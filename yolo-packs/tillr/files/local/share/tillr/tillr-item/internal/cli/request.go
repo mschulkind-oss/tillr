@@ -42,6 +42,18 @@ func blockedByWithEnvDefault(blockedBy []string, independent bool) []string {
 	return append(blockedBy, envItemID)
 }
 
+// requestWorkflowForSeat is the workflow a request runs when no workflow is named: the
+// repository's [workflows.default] entry for the seat, else the built-in default for the seat.
+func requestWorkflowForSeat(defaults map[string]string, seat string) string {
+	if wf := defaults[seat]; wf != "" {
+		return wf
+	}
+	if wf := item.RequestDefaultWorkflow[seat]; wf != "" {
+		return wf
+	}
+	return item.SingleWorkerWorkflow
+}
+
 func requestFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("request")
 	fs.Usage = func() {
@@ -60,7 +72,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
-	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run single-worker@v1")
+	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run the [workflows.default] entry for the seat or single-worker@v1")
 	var paths, sharedPaths, checklists, criteria, blockedBy, alerts, topics []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
@@ -191,14 +203,13 @@ func requestFace(args []string) (record.Envelope, int) {
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}
-	filing.Workflow = item.RequestDefaultWorkflow[filing.Seat]
-	if filing.Workflow == "" {
-		filing.Workflow = item.SingleWorkerWorkflow
+	config, err := settings.Read(*root)
+	if err != nil {
+		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
-	if filing.Workflow != "" {
-		if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
-			return rejectionOrFailure(err, at)
-		}
+	filing.Workflow = requestWorkflowForSeat(config.WorkflowDefaults, filing.Seat)
+	if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
+		return rejectionOrFailure(err, at)
 	}
 	abs, err := filepath.Abs(*path)
 	if err != nil {
@@ -206,10 +217,6 @@ func requestFace(args []string) (record.Envelope, int) {
 	}
 	if _, err := os.Stat(abs); err != nil {
 		return record.Envelope{}, fail(openFailure(err))
-	}
-	config, err := settings.Read(*root)
-	if err != nil {
-		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
 	promoteAtFiling := false
 	if config.Intake.Dir != "" && len(config.Intake.Paths) > 0 && !filing.SeatExplicit && !filing.TrunkRepair {

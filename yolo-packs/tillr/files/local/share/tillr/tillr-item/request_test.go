@@ -404,3 +404,37 @@ func TestRequestHelpAndPrincipleZeroFilingPromotion(t *testing.T) {
 		t.Fatalf("expected fix request to stay seat=build, got: %s", fixOut)
 	}
 }
+
+// A request with no --workflow runs the repository's [workflows.default] entry for its seat,
+// and falls back to single-worker@v1 for a seat the table does not name.
+func TestRequestFaceHonorsWorkflowDefaultsFromConfig(t *testing.T) {
+	path, s := placeFixture(t, "a")
+	root := scratch(t, "workflow-defaults-repo")
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "config/tillr/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config/tillr/workflows/planned-build@v1.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[workflows.default]\nbuild = \"planned-build@v1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := requestRun(t, "Build from configured default.\n", "--store", path, "--root", root, "--title", "Configured build default", "--now", "2026-11-18T22:16:00-05:00")
+	if code != 0 || !strings.Contains(out, `"workflow":"planned-build@v1"`) {
+		t.Fatalf("build request with [workflows.default] build: %d %s", code, out)
+	}
+	code, out = requestRun(t, "Design falls back to the built-in.\n", "--store", path, "--root", root, "--title", "Unconfigured design default", "--seat", "design", "--now", "2026-11-18T22:16:30-05:00")
+	if code != 0 || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
+		t.Fatalf("design request without a [workflows.default] design entry: %d %s", code, out)
+	}
+	var storedWorkflow string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT workflow FROM items WHERE title='Configured build default'`).Scan(&storedWorkflow)
+	}); err != nil || storedWorkflow != "planned-build@v1" {
+		t.Fatalf("stored workflow=%q err=%v", storedWorkflow, err)
+	}
+}

@@ -2034,13 +2034,14 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		return nil, ItemContentf(recorded.ItemID, "criteria", "item %s carries no criteria, and design §3 makes an item without one undispatachable: a brief's criteria are what a verdict judges. Add a criterion and dispatch it again", recorded.ItemID)
 	}
 	// The template numbers its first criterion ("1. {{CRITERION_1}}"), so the value is the
-	// first criterion's text followed by the rest already numbered: an item with four
-	// criteria renders four numbered lines and one with one renders one.
+	// first criterion's "[criterion_id] text" followed by the rest already numbered: an item
+	// with four criteria renders four numbered lines and one with one renders one. The ID is
+	// the exact slug `left_undone` and $TILLR_PROGRESS_FILE accept.
 	criteria := "None stored: the request needs criteria before it can be built."
 	if len(recorded.Criteria) > 0 {
-		criteria = recorded.Criteria[0].Text
+		criteria = fmt.Sprintf("[%s] %s", recorded.Criteria[0].CriterionID, recorded.Criteria[0].Text)
 		for i, c := range recorded.Criteria[1:] {
-			criteria += fmt.Sprintf("\n%d. %s", i+2, c.Text)
+			criteria += fmt.Sprintf("\n%d. [%s] %s", i+2, c.CriterionID, c.Text)
 		}
 	}
 	requestCriteria := criteria
