@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -57,9 +56,8 @@ func validateCollectionCase(c dst.Case) error {
 		return fmt.Errorf("unknown collection fixture %q", c.Inputs)
 	}
 	want := collectionCase(c.Inputs[0])
-	want.ID = c.ID
-	if !reflect.DeepEqual(c, want) {
-		return fmt.Errorf("unsupported collection case %s", c.ID)
+	if err := validateCaseVocabulary(c, want); err != nil {
+		return fmt.Errorf("collection case %s: %w", c.ID, err)
 	}
 	return nil
 }

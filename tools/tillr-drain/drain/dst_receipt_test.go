@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,9 +97,8 @@ func validateReceiptCase(c dst.Case) error {
 		return fmt.Errorf("unknown receipt fixture %q", c.Inputs)
 	}
 	want := receiptCase(c.Inputs[0])
-	want.ID = c.ID // Content identity is checked separately from the fixture contract.
-	if !reflect.DeepEqual(c, want) {
-		return fmt.Errorf("unsupported receipt case %s", c.ID)
+	if err := validateCaseVocabulary(c, want); err != nil {
+		return fmt.Errorf("receipt case %s: %w", c.ID, err)
 	}
 	return nil
 }

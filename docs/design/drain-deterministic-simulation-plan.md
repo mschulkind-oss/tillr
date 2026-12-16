@@ -3,7 +3,7 @@ title: "Build plan: replay drain recovery at controlled boundaries"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-14
-next: "Build task 1: run the ordinary and resumed Git receipt cases twice through one fixed replay driver."
+next: "Run bounded fresh schedule exploration under a separately declared manifest."
 depends-on:
   - ./drain-deterministic-simulation.md
 tags: [tillr, correctness]
@@ -655,7 +655,15 @@ raw and reduced failures, actual execution count, boundary counts, unmet assumpt
 Do not count baseline coverage executions as distinct histories. If setup consumes the budget, report
 that limitation. Never report a clean bounded run as proof for all schedules.
 
-**Commit:** `test(drain): fuzz enabled recovery turns and replay saved counterexamples`
+**Commit:** `test(drain): fuzz enabled recovery turn selections`
+
+**Build state (2026-12-15 UTC):** Task 7 is integrated. The fixed schedule target selects among
+six real adapter families, retains resolved actions for direct saved-case replay, and exposes
+opt-in reduction. No confirmed defect was found in the retained seed run, so no promotion file or
+empty corpus placeholder was added. The fixed command
+`go -C tools/tillr-drain test ./drain -run 'TestDST' -count=1 -parallel=1` passed, as did the
+`internal/dst` suite, `TestArchitecture`, `just pack-sync`, and `go run -C tools/tillr ./cmd/pack-sync-check`.
+Fresh bounded exploration remains separate from the fixed gate and from these fixed-seed results.
 
 ## Mutation evidence
 

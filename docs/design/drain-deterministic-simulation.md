@@ -2,7 +2,7 @@
 title: "Replay drain failures with deterministic simulation"
 status: accepted
 stage: DECIDED
-next: "Complete the build plan against the merged tree, then implement fixed replay before schedule fuzzing."
+next: "Run separately declared bounded schedule exploration and promote only confirmed counterexamples."
 tags: [tillr, correctness]
 ---
 
@@ -10,7 +10,7 @@ tags: [tillr, correctness]
 
 **Decision:** 2026-12-14. The owner approved controlled replay boundaries for
 [reliability campaign B5 and B6](../tasks/reliability-campaign.md) and authorized the build.
-The shared driver does not exist yet.
+The shared driver, fixed adapters and bounded schedule selector now exist in the test tree.
 
 A child process lands a change and exits before the drain settles the item. The next loop
 must finish the item without publishing it again. Can we replay that interruption, change
@@ -123,13 +123,12 @@ or allowed wait remains absent when the recovery bound expires under the stated 
 Check safety violations immediately. The bound measures this schedule only. It sets no
 production retry or lease policy.
 
-**Next schedules:** Exercise both orders of dispatch and destructive collection. Protect
-active and pending checkouts, allow unrelated cleanup and require collection after protection
-ends. Race an [owner hold](../../tools/tillr-drain/drain/amendment_test.go) with auxiliary
-review at planning and claim time, including completion handoff and a candidate without a
-workflow. Replan while held: preserve the candidate, prohibit unauthorized dispatch or
-judgment and allow legitimate settlement. Supply the owner answer and require eligible
-work to advance.
+**Built schedules:** Both dispatch and destructive-collection orders protect active and
+pending checkouts, allow unrelated cleanup and require collection after protection ends.
+Owner-hold cases cover planning, snapshots, claims, completion handoff and a candidate without
+a workflow. Held cases preserve evidence while blocking unauthorized work; answered cases
+require eligible work to advance. Fresh schedule exploration remains a separately declared,
+bounded job rather than a normal gate.
 
 ## Fuzz external inputs separately from legal schedules
 

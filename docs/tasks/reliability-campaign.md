@@ -169,12 +169,14 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Fixed Git replay integrated; shared harness incomplete.** The owner approved the
+**Shared replay and fixed schedules integrated; fresh exploration remains bounded work.** The owner approved the
 [controlled boundaries](../design/drain-deterministic-simulation.md#decision-ledger) on
 2026-12-14. At `30145d6f2`, [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
 is in the tree. The [Task 2](../design/drain-deterministic-simulation-plan.md#task-2-preserve-failures-and-check-bounded-recovery)
 archive and bounded recovery checks landed in `58a637f77`. They retain the first difference
-between runs even when a repaired implementation continues past it.
+between runs even when a repaired implementation continues past it. Tasks 3 through 6 added
+fixed hook, delivery, collection and owner schedules. Task 7 adds stable schedule selection,
+resolved-case replay, saved-case checks and opt-in reduction over those real adapters.
 
 On 2026-12-15 UTC, focused tests at `d6f6aca03` passed. To select the two receipt tests:
 
@@ -191,20 +193,26 @@ replacement call and a duplicate row. These controls did not disable production 
 The separate [default workflow test](../../tools/tillr-drain/drain/default_receipt_recovery_test.go)
 kept the implicit single-worker workflow. The focused log left revision and Git version
 fields blank; the source comes from the enclosing verification run, not a replay archive.
+
+On 2026-12-15 UTC, `go -C tools/tillr-drain test ./internal/dst -count=1`,
+`go -C tools/tillr-drain test ./drain -run 'TestDST' -count=1 -parallel=1`, the architecture
+check and the pack mirror check all passed. The retained nine schedule seeds reached both receipt
+modes, collection orders, owner hold paths, both scan/wake orders and the different-run
+successor-claim form without a confirmed failure. This is fixed-seed coverage, not a fresh bounded search.
 `just done --fast --since eaa5a06d09d6` could not judge that revision (exit 4), with
 failed checks and build and vet errors. These are not results for `30145d6f2` or hosted CI.
 
-1. Verify the non-Git replay candidate twice and retain both traces. Test wake, scan and
-   fallback orderings, duplicate delivery and successor leases before generating schedules.
-2. Record the source revision, choices, ordered trace and failed assertion for interruptions
-   between receipt publication and settlement. Extend the driver to the non-Git
-   `TestHookCompletionRestartAfterMove` in the [hook tests](../../tools/tillr-drain/drain/hook_completion_test.go).
-3. Add the cleanup-versus-dispatch and owner-hold-versus-auxiliary-review schedules from
-   B1/B2. Replay each historical failure and its repaired version.
-4. Check safety after each action and recovery after faults stop and eligible participants
-   get turns. An owner hold is a valid wait; a pending drain action that never advances is not.
-5. Keep the replay cases and fixtures in the repository. Prove that the harness catches an
-   independently broken defense. Report which real process/Git effects remain outside it.
+1. Keep the fixed receipt, hook, delivery, collection and owner traces reproducible through
+the shared driver. Safety is checked at every turn and recovery after withheld faults stop.
+2. Keep schedule bytes separate from resolved actions. Saved cases replay their exact actions;
+generator changes can affect only fresh selection, never a reviewed counterexample.
+3. Preserve original failing inputs and cases before optional ddmin-style reduction. Each
+retained reduction must reproduce the same failing boundary twice from clean fixtures.
+4. Keep fresh exploration outside normal gates. Declare and archive its revision, corpus,
+limits, environment, execution count, boundaries and exclusions before reporting it.
+5. The represented schedules retain real SQLite, Git, process and filesystem behavior. They
+still do not virtualize unobserved relay timing, arbitrary process scheduling or every
+production startup history.
 
 **Done when:** the named cases replay reproducibly, use production logic, distinguish valid
 waits from stranded work, and fail with the relevant defense removed. Git-specific adapters
@@ -212,7 +220,7 @@ must not become a hidden dependency of Core-only tests.
 
 ### B6: Input and schedule fuzzing
 
-**Two input targets integrated; schedule fuzzing still depends on B5.**
+**Two input targets and schedule selection integrated; fresh schedule exploration is bounded work.**
 [`FuzzValidateLanding`](../../tools/tillr-drain/internal/reviewcheck/landing_fuzz_test.go)
 (`a5070c03d`) checks landing verdicts and missing-test exemptions using raw inputs up to
 16 KiB and structured decisions. [`FuzzUsageDetails`](../../tools/tillr-run/extract/usage_fuzz_test.go)
@@ -230,18 +238,17 @@ fixture repair. A refusal control still rejects an undeclared action. A fresh 60
 reported 53,851 executions without a new failure. Neither sequential target controls competing
 process completions, crashes or notification delivery.
 
-1. Add or reuse input targets for relevant event/report decoding, validation and identity
-   boundaries. Assert semantic outcomes, such as rejection without state changes, rather
-   than only absence of a panic.
-2. Feed generated legal action sequences and fault choices into B5. Exercise duplicate,
-   delayed and stale evidence, restarts, competing ownership and cleanup. Test malformed
-   external inputs separately from legal internal schedules.
-3. Seed exploration from the historical cases. Bound actors, steps and injected faults;
-   declare assumptions and exploration budgets before running, not after seeing results.
-4. Save failures, reduce reproducing sequences and turn confirmed defects into permanent
-   regressions. Preserve the failing verdict until the defect is explained and repaired.
-5. Keep deterministic saved-case replay in normal local/CI checks. Specify a separate bounded
-   exploration job and its corpus retention before making fresh fuzz exploration a CI gate.
+1. Keep external input targets separate from legal internal schedule selection. Malformed
+bytes are not converted into fabricated store histories.
+2. Feed bounded choices into B5's real adapters for duplicate, delayed and stale evidence,
+restarts, competing ownership, cleanup and owner review. The retained seeds enter normal Go
+checks; fresh exploration remains opt-in.
+3. Save the original Go input and resolved case before reduction. Recompute round membership,
+reject changed failure identities and replay retained reductions twice.
+4. Promote only confirmed defects to `drain/testdata/dst` and retain their reviewed Go inputs.
+No placeholder corpus files are required while the bounded searches remain clean.
+5. Record fresh exploration's exact limits and outcomes separately. A clean bounded run proves
+only that search, not recovery for every possible interleaving.
 
 **Done when:** input and schedule targets run, report their explored scope, retain replayable
 failures and detect the selected broken defenses. Schedule exploration depends on B5; input

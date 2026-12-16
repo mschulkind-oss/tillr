@@ -370,17 +370,9 @@ func validateOwnerCase(c dst.Case) error {
 	if len(c.Inputs) != 1 || !slices.Contains(ownerNames, c.Inputs[0]) {
 		return fmt.Errorf("unknown owner fixture %q", c.Inputs)
 	}
-	if c.ID == "owner-"+c.Inputs[0] {
-		return fmt.Errorf("case was not resolved")
-	}
 	want := ownerCase(c.Inputs[0])
-	for _, field := range []struct{ name, got, want string }{{"scenario", c.Scenario, want.Scenario}, {"scope", c.Scope, want.Scope}} {
-		if field.got != field.want {
-			return fmt.Errorf("%s %q, want %q", field.name, field.got, field.want)
-		}
-	}
-	if !slices.Equal(c.Actors, want.Actors) || !slices.Equal(c.Checks, want.Checks) || !slices.Equal(c.Faults, want.Faults) || !slices.Equal(c.Actions, want.Actions) || c.FixtureVersion != want.FixtureVersion || c.Schema != want.Schema || c.MaxSteps != want.MaxSteps || c.RecoveryRounds != want.RecoveryRounds || !slices.Equal(c.Goals, want.Goals) {
-		return fmt.Errorf("owner case does not match closed vocabulary for %q", c.Inputs[0])
+	if err := validateCaseVocabulary(c, want); err != nil {
+		return fmt.Errorf("owner case %s: %w", c.ID, err)
 	}
 	return nil
 }

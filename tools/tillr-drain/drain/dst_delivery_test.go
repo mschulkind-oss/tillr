@@ -1,7 +1,6 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -67,9 +65,8 @@ func validateDeliveryCase(c dst.Case) error {
 		return fmt.Errorf("unknown delivery fixture %q", c.Inputs)
 	}
 	want := deliveryCase(c.Inputs[0])
-	want.ID = c.ID
-	if !reflect.DeepEqual(c, want) {
-		return fmt.Errorf("unsupported delivery case %s", c.ID)
+	if err := validateCaseVocabulary(c, want); err != nil {
+		return fmt.Errorf("delivery case %s: %w", c.ID, err)
 	}
 	return nil
 }
@@ -87,11 +84,7 @@ func deliveryEnabled(o dst.Observation) []dst.Action {
 	case "same-run-successor", "other-run-successor":
 		op, actor = "claim", "examiner"
 	case "committed":
-		if o.Facts != nil && bytes.Contains(o.Facts, []byte(`scan-before-wake`)) {
-			op = "scan"
-		} else {
-			op = "wake"
-		}
+		return []dst.Action{{Actor: "loop", Op: "scan", Round: 1}, {Actor: "loop", Op: "wake", Round: 1}}
 	case "scanned":
 		op = "wake"
 	case "woken":
@@ -724,7 +717,7 @@ func eventObject(e event.Event) string {
 	return *e.ObjectID
 }
 
-var deliveryFixturePath = regexp.MustCompile(`[^" ]*/TestDST(Replay)?Delivery[^/]*/[0-9]+/`)
+var deliveryFixturePath = regexp.MustCompile(`[^" ]*/Test[^/]*/[0-9]+/`)
 
 func projectDelivery(a dst.Aliases, raw json.RawMessage) (json.RawMessage, error) {
 	var f deliveryFacts
@@ -759,16 +752,26 @@ func checkDelivery(c dst.Case, turns []dst.Turn) []dst.Finding {
 		}
 	}
 	if f.Mode == "hint" {
+		scanned, woken := -1, -1
+		for i, turn := range turns {
+			switch turn.Action.Op {
+			case "scan":
+				scanned = i
+			case "wake":
+				woken = i
+			}
+		}
+		scanBeforeWake := scanned >= 0 && woken >= 0 && scanned < woken
 		if last.Action.Op == "commit" && (f.CommittedSeq < 1 || f.CommitToken == "") {
 			fail("delivery.commit", "missing committed token at observed sequence")
 		}
 		if (last.Action.Op == "scan" || last.Action.Op == "wake" && f.ScanSawCommit) && !f.ScanSawCommit {
 			fail("delivery.hint", "independent scan did not observe committed high-water")
 		}
-		if last.Action.Op == "wake" && (!f.WakeReturned || f.ScanSawCommit != (f.Name == "scan-before-wake")) {
+		if last.Action.Op == "wake" && (!f.WakeReturned || f.ScanSawCommit != scanBeforeWake) {
 			fail("delivery.hint", "hint delivery did not preserve scan order")
 		}
-		if last.Action.Op == "scan" && f.WakeReturned != (f.Name == "wake-before-scan") {
+		if last.Action.Op == "scan" && f.WakeReturned != (woken >= 0 && woken < scanned) {
 			fail("delivery.hint", "scan and wake order changed")
 		}
 	}

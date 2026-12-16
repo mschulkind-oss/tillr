@@ -1636,6 +1636,24 @@ That runs the module's Go suites in six balanced processes with Go's own test ti
 The suites build the binary and drive each face against a scratch store and scratch lane
 roots.
 
+The deterministic simulation suite replays receipt, hook, delivery, collection and owner
+schedules through the shared driver. Run the fixed cases and retained schedule seeds without
+starting fresh exploration:
+
+```sh
+go -C tools/tillr-drain test ./internal/dst -count=1
+go -C tools/tillr-drain test ./drain -count=1 -parallel=1 \
+  -run '^(TestResumeRestartAfterLandingReceipt|TestHookCompletionRestartAfterMove|TestDST.*|FuzzDSTSchedule)$'
+```
+
+Set `TILLR_DST_CASE` to replay a reviewed resolved `case.json` without regenerating its actions.
+Set `TILLR_DST_OUT` to keep manifests, resolved cases, observations and verdicts outside the Go
+test cache. A bounded exploration is a separate job: declare revision, corpus, limits and
+recovery rounds, use a fresh cache and output directory, and run `FuzzDSTSchedule` with the
+repository's stated fuzz budget. Fresh fuzzing is evidence about only that bounded search; it
+is not a normal gate. On a confirmed product failure, preserve the original Go input and
+resolved case, then replay and minimize with `TestDSTReduce` in a fresh fixture.
+
 The test binary declares the sibling sources as inputs that Go's test-result cache can see:
 the tests open the sibling Go sources through an ignored, module-local symlink to the
 parent directory. The one sibling list is
