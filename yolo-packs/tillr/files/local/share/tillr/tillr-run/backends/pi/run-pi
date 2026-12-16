@@ -268,9 +268,13 @@ const tmp = file + ".cwd-tmp";
 fs.writeFileSync(tmp, JSON.stringify(header) + (nl < 0 ? "" : text.slice(nl)), "utf8");
 fs.renameSync(tmp, file);
 ' "$relocated" "$PWD_PHYSICAL" || refuse "cannot rewrite the cwd of Pi session '$relocated'"
-    if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -r "$YOLO_DURABLE_DIR/landing-transcript" ] &&
-        [ "$(cat "$YOLO_DURABLE_DIR/landing-transcript")" = "$moved" ]; then
-        printf '%s\n' "$relocated" > "$YOLO_DURABLE_DIR/landing-transcript"
+    if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -r "$YOLO_DURABLE_DIR/landing-transcript" ]; then
+        moved_rel=${moved#"$PI_CODING_AGENT_DIR/sessions/"}
+        case "$(cat "$YOLO_DURABLE_DIR/landing-transcript")" in
+            "$moved"|*/sessions/"$moved_rel"|"$moved_rel")
+                printf '%s\n' "$relocated" > "$YOLO_DURABLE_DIR/landing-transcript"
+                ;;
+        esac
     fi
 }
 

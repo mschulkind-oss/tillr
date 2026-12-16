@@ -29,8 +29,8 @@ func piSessionDirName(cwd string) string {
 // relocationFixture stages a resumed Pi lane whose worktree is a fresh slot and whose
 // session transcript was written under an older slot's sessions directory.
 type relocationFixture struct {
-	dir, agentDir, worktree, argv, input, session string
-	adapter                                       string
+	dir, agentDir, durableDir, worktree, argv, input, session string
+	adapter                                                   string
 }
 
 func newRelocationFixture(t *testing.T, name string) relocationFixture {
@@ -40,6 +40,10 @@ func newRelocationFixture(t *testing.T, name string) relocationFixture {
 		t.Fatal(err)
 	}
 	dir := scratch(t, name)
+	durableDir := filepath.Join(dir, "durable")
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(dir, "bin")
 	writeExecutable(t, filepath.Join(bin, "pi"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGV\"\ncat > \"$STUB_INPUT\"\n")
 	worktree := filepath.Join(dir, "slot-new")
@@ -70,7 +74,7 @@ func newRelocationFixture(t *testing.T, name string) relocationFixture {
 	if err := os.WriteFile(prompt, []byte("The gate refused documents. Repair the anchor and commit.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return relocationFixture{dir: dir, agentDir: agentDir, worktree: worktree, argv: filepath.Join(dir, "argv"),
+	return relocationFixture{dir: dir, agentDir: agentDir, durableDir: durableDir, worktree: worktree, argv: filepath.Join(dir, "argv"),
 		input: filepath.Join(dir, "input"), session: session, adapter: adapter}
 }
 
@@ -82,6 +86,7 @@ func (f relocationFixture) run(t *testing.T) ([]byte, error) {
 		"PATH="+filepath.Join(f.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PI_CODING_AGENT_DIR="+f.agentDir, "TILLR_DEPLOYED_PI_AGENT_DIR="+f.agentDir,
 		"STUB_ARGV="+f.argv, "STUB_INPUT="+f.input,
+		"YOLO_DURABLE_DIR="+f.durableDir,
 		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE="+filepath.Join(f.dir, "resume-prompt"))
 	return cmd.CombinedOutput()
 }
@@ -142,6 +147,68 @@ func TestPiResumeRelocatesSessionFromPriorSlot(t *testing.T) {
 	}
 	if bytes.Contains(args, []byte("--fork")) {
 		t.Fatalf("argv forks the session: %s", args)
+	}
+}
+
+func TestPiResumeRelocationUpdatesLandingTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		transcript func(f relocationFixture, oldFile string) string
+		wantUpdate bool
+	}{
+		{
+			name: "exact-path",
+			transcript: func(_ relocationFixture, oldFile string) string {
+				return oldFile
+			},
+			wantUpdate: true,
+		},
+		{
+			name: "older-session-root-prefix",
+			transcript: func(f relocationFixture, oldFile string) string {
+				movedRel := strings.TrimPrefix(oldFile, f.agentDir+"/sessions/")
+				return "/older-agent/sessions/" + movedRel
+			},
+			wantUpdate: true,
+		},
+		{
+			name: "unrelated-transcript",
+			transcript: func(_ relocationFixture, _ string) string {
+				return "/unrelated/landing/transcript.jsonl"
+			},
+			wantUpdate: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRelocationFixture(t, "pi-relocate-transcript-"+tc.name)
+			oldSlot := filepath.Join(f.dir, "slot-old")
+			name := "2026-12-01T09-00-00-000Z_" + f.session + ".jsonl"
+			oldFile := filepath.Join(f.agentDir, "sessions", piSessionDirName(oldSlot), name)
+			writeSessionTranscript(t, oldFile, oldSlot, f.session)
+
+			landingTranscript := filepath.Join(f.durableDir, "landing-transcript")
+			before := tc.transcript(f, oldFile)
+			if err := os.WriteFile(landingTranscript, []byte(before+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := f.run(t); err != nil {
+				t.Fatalf("adapter: %v %s", err, out)
+			}
+
+			got, err := os.ReadFile(landingTranscript)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = bytes.TrimSpace(got)
+			newFile := filepath.Join(f.agentDir, "sessions", piSessionDirName(f.worktree), name)
+			if tc.wantUpdate {
+				if string(got) != newFile {
+					t.Fatalf("landing transcript = %q, want relocated path %q", got, newFile)
+				}
+			} else if string(got) != before {
+				t.Fatalf("unrelated landing transcript changed: got %q, want %q", got, before)
+			}
+		})
 	}
 }
 
