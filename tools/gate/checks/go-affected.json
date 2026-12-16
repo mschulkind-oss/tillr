@@ -15,6 +15,7 @@
     ".justfile",
     ".tillr.toml",
     ".vantage.toml",
+    "AGENTS.md",
     "LICENSE",
     "bin/",
     "bin/hooks-install",

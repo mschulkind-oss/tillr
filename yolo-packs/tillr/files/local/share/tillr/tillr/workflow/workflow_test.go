@@ -39,8 +39,8 @@ func TestCompileExistingJSONWorkflows(t *testing.T) {
 			t.Fatalf("%s: unexpected defaults: %+v", entry.Name(), wf.Defaults)
 		}
 	}
-	if count != 8 {
-		t.Fatalf("expected 8 tracked JSON workflows, found %d", count)
+	if count != 9 {
+		t.Fatalf("expected 9 tracked JSON workflows, found %d", count)
 	}
 }
 

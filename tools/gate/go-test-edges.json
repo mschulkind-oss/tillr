@@ -227,55 +227,6 @@
       "yolo-packs/tillr/programs/"
     ]
   },
-  "github.com/mschulkind-oss/tillr-drain/forkgate": {
-    "build_tests": {
-      "github.com/mschulkind-oss/tillr-drain": [
-        "TestAGenuineFailingDeclaredPackageTestIsAFailure",
-        "TestDiffTouchingNoPackageSkipsPackageTests",
-        "TestFailingBuildSkipsQualityExecution",
-        "TestIncrementalCandidateTestsOnlyPackagesTouchedByCandidate",
-        "TestMiseInvalidCargoShimInDirectRunQualityIsAnError",
-        "TestMiseInvalidCargoShimInNestedNpmScriptIsAnError",
-        "TestMissingPackageTestDeclarationIsAnError",
-        "TestOfflineNpmExecCannotResolveDeclaredRunner",
-        "TestPassingBuildAndFailingQualityFailsWithoutCacheSource",
-        "TestPassingBuildAndPassingQualityWritesCacheSource",
-        "TestPiSessionSearchOfflineEndToEnd",
-        "TestPiSubagentsOfflineEndToEnd",
-        "TestQualityBoundsVitestAndGoWorkerParallelism",
-        "TestQualityChecksDoNotSeeCallerHomeOrCredentials",
-        "TestRebasedCandidateTestsOnlyPatchPackagesNotUpstreamChanges",
-        "TestTouchedPackagesRunTheirDeclaredTestsNotUntouchedPackages",
-        "TestUnavailablePackageRunnerIsAnErrorNotATestFailure",
-        "TestUnlistedForkKeepsBuildOnlyVerdictAndReportsIt"
-      ],
-      "github.com/mschulkind-oss/tillr-gate": [
-        "TestAGenuineFailingDeclaredPackageTestIsAFailure",
-        "TestDiffTouchingNoPackageSkipsPackageTests",
-        "TestFailingBuildSkipsQualityExecution",
-        "TestIncrementalCandidateTestsOnlyPackagesTouchedByCandidate",
-        "TestMiseInvalidCargoShimInDirectRunQualityIsAnError",
-        "TestMiseInvalidCargoShimInNestedNpmScriptIsAnError",
-        "TestMissingPackageTestDeclarationIsAnError",
-        "TestOfflineNpmExecCannotResolveDeclaredRunner",
-        "TestPassingBuildAndFailingQualityFailsWithoutCacheSource",
-        "TestPassingBuildAndPassingQualityWritesCacheSource",
-        "TestPiSessionSearchOfflineEndToEnd",
-        "TestPiSubagentsOfflineEndToEnd",
-        "TestQualityBoundsVitestAndGoWorkerParallelism",
-        "TestQualityChecksDoNotSeeCallerHomeOrCredentials",
-        "TestRebasedCandidateTestsOnlyPatchPackagesNotUpstreamChanges",
-        "TestTouchedPackagesRunTheirDeclaredTestsNotUntouchedPackages",
-        "TestUnavailablePackageRunnerIsAnErrorNotATestFailure",
-        "TestUnlistedForkKeepsBuildOnlyVerdictAndReportsIt"
-      ]
-    },
-    "builds": [
-      "github.com/mschulkind-oss/tillr-drain",
-      "github.com/mschulkind-oss/tillr-gate"
-    ],
-    "reads": []
-  },
   "github.com/mschulkind-oss/tillr-drain/heavyrun": {
     "reads": [
       "mise.toml"
@@ -1307,11 +1258,8 @@
         "TestNonLandingBriefTemplatePassesPiPreflight",
         "TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand",
         "TestPiAdapterCacheRetentionPerBackend",
-        "TestPiAdapterOutsideMattRepoUsesDeployed",
         "TestPiAdapterRefusesMissingPackagesSettingsAndNode",
-        "TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness",
         "TestPiAdapterScopesChildDiscoveryAndBriefNamesProgress",
-        "TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet",
         "TestPiAdapterSubagentPolicyAndDesignSkills",
         "TestPiAutoRetryGiveUpIsAProviderError",
         "TestPiCompactByIDReportsMeasurements",
@@ -1941,6 +1889,17 @@
     },
     "builds": [
       "github.com/mschulkind-oss/tillr-store"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/cmd/pack-sync-check": {
+    "builds": [],
+    "read_tests": {
+      "AGENTS.md": [
+        "TestAgentGuideBudget"
+      ]
+    },
+    "reads": [
+      "AGENTS.md"
     ]
   },
   "github.com/mschulkind-oss/tillr/cmd/tillr-audit": {
@@ -2845,11 +2804,22 @@
       ".justfile": [
         "TestCheckRollingEnabled"
       ],
+      ".tillr.toml": [
+        "TestAgentsGuideLinksResolve"
+      ],
+      "AGENTS.md": [
+        "TestAgentsGuideLinksResolve",
+        "TestAgentsGuideStaysWithinBriefingBudget"
+      ],
+      "config/tillr/backend-policy.json": [
+        "TestAgentsGuideLinksResolve"
+      ],
       "config/tillr/brief-template.md": [
         "TestCacheSafeWorkingLoopDocumented",
         "TestCheckRollingEnabled"
       ],
       "docs/": [
+        "TestAgentsGuideLinksResolve",
         "TestCheckRollingEnabled"
       ],
       "docs/reference/tillr-consumer-contract.md": [
@@ -2860,6 +2830,9 @@
       ],
       "docs/reference/tillr-judge-and-lifecycle.md": [
         "TestWorkerRefusalSessionDocumented"
+      ],
+      "tools/gate/allowed-commit-identities.json": [
+        "TestAgentsGuideLinksResolve"
       ],
       "tools/tillr-cli/": [
         "TestCallout",
@@ -2940,6 +2913,7 @@
         "TestSeedRetirementDocumented"
       ],
       "tools/tillr-watch/": [
+        "TestAgentsGuideLinksResolve",
         "TestCheckRollingEnabled",
         "TestConsumerContractStaticPositiveAndNegative"
       ],
@@ -2979,11 +2953,15 @@
     },
     "reads": [
       ".justfile",
+      ".tillr.toml",
+      "AGENTS.md",
+      "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
       "docs/",
       "docs/reference/tillr-consumer-contract.md",
       "docs/reference/tillr-item-graphs.md",
       "docs/reference/tillr-judge-and-lifecycle.md",
+      "tools/gate/allowed-commit-identities.json",
       "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",

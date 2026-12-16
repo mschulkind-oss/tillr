@@ -3,10 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
+
+var _ = os.Getenv("TILLR_GATE_EDGE_INPUTS")
 
 const (
 	maxAgentGuideBytes = 6000
@@ -18,11 +19,10 @@ func withinAgentGuideBudget(text string, maxBytes, maxLines int) bool {
 }
 
 func TestAgentGuideBudget(t *testing.T) {
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate test source")
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
 	content, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)
