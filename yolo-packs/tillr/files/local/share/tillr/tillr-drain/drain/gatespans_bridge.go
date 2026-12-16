@@ -304,3 +304,9 @@ func adapterEndingCases(runDir, checkID, reportRef string, failing []AdapterTest
 func adapterSingleFailingTests(root, runID string, checks []string) ([]string, bool) {
 	return gatespans.AdapterSingleFailingTests(root, runID, checks)
 }
+func gateCheckDeclarationError(stderr, triage string) bool {
+	return gatespans.GateCheckDeclarationError(stderr, triage)
+}
+func gateCheckDeclarationDetail(headSHA, stderr, triage string) string {
+	return gatespans.GateCheckDeclarationDetail(headSHA, stderr, triage)
+}

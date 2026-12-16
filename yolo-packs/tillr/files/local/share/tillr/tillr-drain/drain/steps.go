@@ -1297,6 +1297,9 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		} else if gateNonAncestorError(span.StderrTail, triage) {
 			outcome.ErrorDetail = gateNonAncestorDetail(candidate.BaseSHA, candidate.HeadSHA, span.StderrTail, triage)
 			outcome.PreconditionError = true
+		} else if gateCheckDeclarationError(span.StderrTail, triage) {
+			outcome.ErrorDetail = gateCheckDeclarationDetail(candidate.HeadSHA, span.StderrTail, triage)
+			outcome.PreconditionError = true
 		} else if gateUsageError(span.StderrTail) {
 			outcome.ErrorDetail = gateErrorDetail(span.StderrTail, candidateChangedPaths(ctx, candidate))
 		}
