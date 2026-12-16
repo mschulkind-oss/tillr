@@ -121,9 +121,14 @@ func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUnd
 	filerCriteria := make(map[string]bool, len(stored))
 	standardCriteria := make(map[string]bool, len(requestCriteria))
 	for _, c := range stored {
-		var num int
-		fmt.Sscanf(c.CriterionID, "c%d", &num)
-		if num >= 1 && num <= len(requestCriteria) {
+		standard := false
+		for i, text := range requestCriteria {
+			if c.CriterionID == fmt.Sprintf("c%d", i+1) && c.Text == text {
+				standard = true
+				break
+			}
+		}
+		if standard {
 			standardCriteria[c.CriterionID] = true
 		} else {
 			filerCriteria[c.CriterionID] = true

@@ -169,3 +169,35 @@ func TestLeftUndoneValidationAndRecording(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLeftUndoneAcceptsFilerCriteriaWithStandardLikeIDs(t *testing.T) {
+	s, id := openAmendStore(t)
+	// A filer criterion stored under the standard id c1 with text that is not the standard text,
+	// and one whose id only carries a c1 prefix.
+	exec(t, s, `UPDATE item_criteria SET text = 'Filer criterion that reuses the c1 id.' WHERE item_id = ? AND criterion_id = 'c1'`, id)
+	exec(t, s, `INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class, live_check) VALUES (?, 'c1-extra', 'Filer criterion with a c1 prefix.', '', 'verification-only', '')`, id)
+
+	reason := item.LeftUndoneReasonTreeDoesNotEstablish
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		for _, cid := range []string{"c1", "c1-extra", "c5"} {
+			if err := item.ValidateLeftUndoneEntries(r, id, []item.LeftUndoneEntryInput{{CriterionID: cid, Reason: reason, Evidence: "checked"}}); err != nil {
+				t.Errorf("left_undone citing filer criterion %s rejected: %v", cid, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A genuine standard criterion, whose id and text both match the request's fixed criteria, is still rejected.
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		err := item.ValidateLeftUndoneEntries(r, id, []item.LeftUndoneEntryInput{{CriterionID: "c2", Reason: reason, Evidence: "checked"}})
+		var rej *item.ExitError
+		if !errors.As(err, &rej) || rej.Rule != "criterion-standard" {
+			t.Fatalf("standard c2 got err %v, want rule criterion-standard", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
