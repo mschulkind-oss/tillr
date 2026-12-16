@@ -54,6 +54,17 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 		return Rejectionf("blocked-use-retry", itemID,
 			"item %q is blocked with unanswered design run %q; use %s", itemID, c.DesignRunID, cmd)
 	}
+	if c, ok := conflicts[itemID]; ok && c.Status == "raised" && c.WaitingOn == "design" && c.TriageVersion == "" {
+		// A raised design conflict already answers the unanswered run, so an operator's
+		// owner hold over it is released directly: the design seat's dispatch is what the hold stops.
+		waiting, _, err := ReadWaitingOn(r, itemID)
+		if err != nil {
+			return Internalf("reading blocked metadata for %q: %v", itemID, err)
+		}
+		if waiting != nil && waiting.Waiter == "owner" && waiting.Source == "state" {
+			return nil
+		}
+	}
 
 	hasRuns, err := hasReaderTable(r, "runs")
 	if err != nil {

@@ -249,3 +249,41 @@ func TestRecordConflictWhaleBlocksAndOwnsItsWait(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An operator's owner hold over a raised design conflict is released by a direct move to
+// in-queue: the raised conflict already answers the unanswered design run, and the design
+// seat's dispatch is what the hold stops.
+func TestOwnerHoldReleasesOverRaisedDesignConflict(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(scratch(t), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.UnixMilli(1000)
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec("INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Work','in-queue',1)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT NOT NULL, backend TEXT NOT NULL, state TEXT NOT NULL, exit_code INTEGER, end_cause TEXT, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL, event_seq INTEGER NOT NULL DEFAULT 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at) VALUES('run-item-a-a14-n1','item-a','lane-1','pi','exited',0,1000,2000)`); err != nil {
+			return err
+		}
+		c := item.Conflict{ConflictID: "conflict-run-item-a-a10-n1", ItemID: "item-a", RunID: "run-item-a-a10-n1", Text: "design objection", WaitingOn: "design", Status: "raised"}
+		if err := item.RecordConflict(tx, c, at); err != nil {
+			return err
+		}
+		if _, err := item.SetState(ctx, tx, "item-a", "blocked", at, item.WaitingOn{Waiter: "owner", Reason: "operator hold"}); err != nil {
+			return err
+		}
+		if _, err := item.SetStateWithReceipt(ctx, tx, "item-a", "in-queue", at, item.MoveReceipt{Reason: "release operator hold", By: "operator"}); err != nil {
+			t.Fatalf("releasing the owner hold over the raised design conflict was refused: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
