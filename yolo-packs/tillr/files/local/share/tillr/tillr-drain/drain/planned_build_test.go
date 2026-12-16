@@ -1070,12 +1070,11 @@ func TestPlannedBuildVerifyBriefWithPlanPieceBraces(t *testing.T) {
 	pieces := []map[string]any{rulePiece, mirrorPiece}
 
 	var (
-		verifyChecked   bool
-		verifyBrief     string
-		verifyLaneCount string
-		verifyRunCount  string
-		verifyPreflight error
-		unfilledErr     error
+		verifyChecked    bool
+		verifyBrief      string
+		verifyBraceCount string
+		verifyPreflight  error
+		unfilledErr      error
 	)
 	steps := &verifyPreflightSteps{
 		noSplitReportSteps: &noSplitReportSteps{
@@ -1100,17 +1099,18 @@ func TestPlannedBuildVerifyBriefWithPlanPieceBraces(t *testing.T) {
 				return err
 			}
 			verifyBrief = string(raw)
-			if b, err := os.ReadFile(filepath.Join(lane, braceLiteralsFile)); err == nil {
-				verifyLaneCount = strings.TrimSpace(string(b))
+			// The verify brief is staged in its node directory, and the adapter's preflight
+			// reads brace-literals beside the brief it is given.
+			raw, err = os.ReadFile(filepath.Join(filepath.Dir(briefPath), braceLiteralsFile))
+			if err != nil {
+				return err
 			}
-			if b, err := os.ReadFile(filepath.Join(run.DurableDir(lane, req.RunID), braceLiteralsFile)); err == nil {
-				verifyRunCount = strings.TrimSpace(string(b))
-			}
+			verifyBraceCount = strings.TrimSpace(string(raw))
 			verifyPreflight = probePreflight(t, briefPath)
 
 			// An unfilled template placeholder beyond the staged count must still be refused.
 			tmpDir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(tmpDir, braceLiteralsFile), []byte(verifyLaneCount+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(tmpDir, braceLiteralsFile), []byte(verifyBraceCount+"\n"), 0o644); err != nil {
 				return err
 			}
 			if err := os.WriteFile(filepath.Join(tmpDir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
@@ -1142,8 +1142,8 @@ func TestPlannedBuildVerifyBriefWithPlanPieceBraces(t *testing.T) {
 		t.Fatalf("preflight_brief refused verify brief with plan piece double braces: %v", verifyPreflight)
 	}
 	wantCount := fmt.Sprintf("%d", braceLiteralCount(verifyBrief))
-	if verifyLaneCount != wantCount || verifyRunCount != wantCount {
-		t.Fatalf("verify brace-literals lane=%q durable=%q, want %q", verifyLaneCount, verifyRunCount, wantCount)
+	if verifyBraceCount != wantCount {
+		t.Fatalf("verify brace-literals=%q, want %q", verifyBraceCount, wantCount)
 	}
 	if unfilledErr == nil || !strings.Contains(unfilledErr.Error(), "unfilled template placeholder") {
 		t.Fatalf("preflight_brief on brief with unfilled placeholder = %v, want unfilled template placeholder refusal", unfilledErr)
