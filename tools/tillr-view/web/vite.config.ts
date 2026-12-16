@@ -21,6 +21,9 @@ const apiTarget = env.TILLR_VIEW_API ?? "http://127.0.0.1:4318";
 
 export default defineConfig({
   plugins: [react()],
+  // Only the app's entry is scanned for dependencies. Without it Vite also scans the test
+  // fixtures under `tests/*.html`, and esbuild fails on their inline markup.
+  optimizeDeps: { entries: ["index.html"] },
   define: { __TILLR_PAGE_BUILD__: JSON.stringify(env.TILLR_VIEW_PAGE_BUILD ?? new Date().toISOString()) },
   build: {
     outDir: "dist", emptyOutDir: true,

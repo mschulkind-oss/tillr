@@ -130,6 +130,13 @@ type server struct {
 	// web is the built front end, or nil when this binary carries none. It is served at
 	// `/` and never at `/api/v1/`, so the API's route set stays closed.
 	web fs.FS
+	// devReloadDir is the `--web-dist` directory when the front end is served from disk. It
+	// turns on the live-reload stream and the script injected into index.html (devreload.go);
+	// empty for the embedded and headless builds, which get neither.
+	devReloadDir string
+	// bootToken names this process in the live-reload fingerprint: a browser reconnecting to
+	// a restarted server sees a new token and reloads.
+	bootToken string
 	// build is this program's stamp, reported on every response (build.go).
 	build buildStamp
 	// checkout compares that build with the served checkout's HEAD (build.go).
@@ -277,6 +284,9 @@ func serveFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, record.ExitOK
 	}
 	srv.web = web
+	if *webDist != "" {
+		srv.devReloadDir = *webDist
+	}
 	srv.build = buildInfo(frontEndLabel(web, webNote))
 	srv.perf = openPerfLog(*perfDir, srv.build.Revision, time.Now)
 	defer srv.perf.close()
@@ -361,7 +371,7 @@ func newServer(ctx context.Context, storePath, loopDir, laneRoot, traceBin, root
 		fallbackPoll: wsFallbackPollInterval, disconnectedPoll: wsDisconnectedPollInterval,
 		reconnectInitial: wsReconnectInitial, reconnectMax: wsReconnectMax, notifyIdleExit: notify.DefaultIdleExit,
 		checkout: &checkoutWatch{root: root, git: runGit, now: time.Now}, vantage: newVantageCache(root, questionsCmd),
-		now: time.Now}
+		now: time.Now, bootToken: strconv.FormatInt(time.Now().UnixNano(), 36)}
 	srv.openStore(ctx)
 	if srv.problem != nil {
 		fmt.Fprintf(os.Stderr, "tillr-view serve: %s; every API route answers %d %s\n",
@@ -506,6 +516,9 @@ func (s *server) routes() http.Handler {
 	// It reads through the same read-only handle as the routes above, so watching costs
 	// the store nothing a refresh does not.
 	mux.HandleFunc("GET /api/v1/ws", s.wsHandler())
+	if s.devReloadDir != "" {
+		mux.HandleFunc("GET "+devReloadPath, s.devReloadHandler)
+	}
 	// The browser's account of the page loads it timed (perfhttp.go). It is the one route
 	// that is not a GET, and it writes only to the performance log, never to the store.
 	mux.HandleFunc("POST "+clientTimingPath, s.clientTimingHandler)
@@ -598,6 +611,10 @@ func (s *server) webHandler() http.Handler {
 		// on every load, or a rebuilt board would load the previous build's scripts.
 		w.Header().Set("Cache-Control", "no-cache")
 		if req.URL.Path == "/" {
+			if s.devReloadDir != "" {
+				s.writeIndex(w)
+				return
+			}
 			files.ServeHTTP(w, req)
 			return
 		}
@@ -612,14 +629,23 @@ func (s *server) webHandler() http.Handler {
 			http.NotFound(w, req)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		index, err := fs.ReadFile(s.web, "index.html")
-		if err != nil {
-			http.Error(w, s.noFrontEndNoteFor(), http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write(index)
+		s.writeIndex(w)
 	})
+}
+
+// writeIndex answers the built index document. With --web-dist it carries the live-reload
+// script (devreload.go); otherwise it is the file as built.
+func (s *server) writeIndex(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	index, err := fs.ReadFile(s.web, "index.html")
+	if err != nil {
+		http.Error(w, s.noFrontEndNoteFor(), http.StatusNotFound)
+		return
+	}
+	if s.devReloadDir != "" {
+		index = injectDevReload(index)
+	}
+	_, _ = w.Write(index)
 }
 
 // statusClientClosed is the status the perf log records for a read its client abandoned
