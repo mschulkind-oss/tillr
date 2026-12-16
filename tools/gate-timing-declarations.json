@@ -377,6 +377,12 @@
       "kind": "backlog",
       "reason": "pre-existing 20ms poll for a marker file the launcher child writes, bounded by a 5 minute deadline",
       "repair": "wait on a pipe the fake binary writes to instead of polling for the marker"
-    }
+    },
+    {"file": "tools/tillr-drain/drain/killed_worktree_add_test.go", "snippet": "for deadline := time.Now().Add(hangGuard); ; time.Sleep(10 * time.Millisecond) {", "kind": "backlog", "reason": "pre-existing 10ms poll loop in TestAKilledWorktreeAddDoesNotStopTheItemStaging touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"},
+    {"file": "tools/tillr-drain/drain/loop_test.go", "snippet": "time.Sleep(10 * time.Millisecond)", "kind": "backlog", "reason": "pre-existing 10ms poll loop in TestASigtermStopsOnlyTheLoop touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"},
+    {"file": "tools/tillr-drain/drain/restart_live_test.go", "snippet": "time.Sleep(10 * time.Millisecond)", "kind": "backlog", "reason": "pre-existing 10ms poll loops in forceEndStoreRuns and stopStoreNotifyRelays touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"},
+    {"file": "tools/tillr-run/run/children_test.go", "snippet": "time.Sleep(10 * time.Millisecond)", "kind": "backlog", "reason": "pre-existing 10ms poll loop waiting for the run.Exec child to start in TestExecLeavesConcurrentForeignRunChildAlive touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"},
+    {"file": "tools/tillr-run/run/settled_monitor_test.go", "snippet": "time.Sleep(time.Millisecond)", "kind": "backlog", "reason": "pre-existing 1ms poll loop waiting for a child in TestGroupCPUReadsHelperTicks touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"},
+    {"file": "tools/tillr-watch/git_process_cli_test.go", "snippet": "time.Sleep(300 * time.Millisecond)", "kind": "backlog", "reason": "pre-existing 300ms settle sleep in TestProcessExitWakesWaitWithinPollInterval touched only by the procgroup kill migration", "repair": "replace time.Sleep with a deterministic condition wait or channel signal"}
   ]
 }

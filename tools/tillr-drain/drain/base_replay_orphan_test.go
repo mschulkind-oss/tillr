@@ -19,6 +19,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -132,8 +134,8 @@ func killPIDCleanup(t *testing.T, pid int) {
 	t.Helper()
 	t.Cleanup(func() {
 		if pid > 0 {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = procgroup.Kill(pid)
+			_ = proctest.SignalOwned(pid, syscall.SIGKILL)
 		}
 	})
 }

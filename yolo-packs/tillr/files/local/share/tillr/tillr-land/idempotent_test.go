@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -95,12 +96,12 @@ func killAfterMove(t *testing.T, f fixture, args []string) string {
 	waited := false
 	defer func() {
 		if !waited {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = procgroup.Kill(cmd.Process.Pid)
 			_ = cmd.Wait()
 		}
 	}()
 	awaitGit(t, entered)
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := procgroup.Kill(cmd.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()

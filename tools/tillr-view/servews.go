@@ -22,6 +22,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -497,7 +498,7 @@ startupFailed:
 	// leave a detached compiler/relay behind when startup fails or times out.
 	// The child is a session leader (Setsid), so its pid is its process group;
 	// killing the group also reaps descendants such as background subshells.
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = procgroup.Kill(cmd.Process.Pid)
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	return nil, err

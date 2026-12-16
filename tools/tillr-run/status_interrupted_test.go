@@ -14,6 +14,8 @@ import (
 	"time"
 
 	runpkg "github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -70,7 +72,7 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 		t.Fatalf("start tillr-run exec: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 		_ = cmd.Wait()
 	})
 
@@ -121,12 +123,12 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 
 	// Kill both runner and any confined child processes for this test's (store, runID) with SIGKILL
 	// so no run.finish is written. (The child runs inside a PID namespace, so its host PID differs from $$.)
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := procgroup.Kill(cmd.Process.Pid); err != nil {
 		t.Fatalf("SIGKILL runner process group: %v", err)
 	}
 	_ = cmd.Wait()
 	for _, pid := range findRunPIDs(t, wantStore, runID) {
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		if err := proctest.SignalOwned(pid, syscall.SIGKILL); err != nil {
 			t.Fatalf("SIGKILL child %d: %v", pid, err)
 		}
 	}

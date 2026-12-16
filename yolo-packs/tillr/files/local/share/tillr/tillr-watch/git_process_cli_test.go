@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -187,7 +189,7 @@ func TestProcessExitWakesWaitWithinPollInterval(t *testing.T) {
 	mustCLI(t, "eval", "--once", "--state", state, "--rules", rules)
 	_, result := runWaitAsync(t, "wait", "--state", state, "--rules", rules, "--no-shipped-rules")
 	time.Sleep(300 * time.Millisecond)
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	_ = proctest.SignalOwned(pid, syscall.SIGKILL)
 	waitReaped()
 	code, out, errOut := result()
 	if code != 0 || !strings.HasPrefix(out, "WATCH_NOTICE 1 pending") || !strings.Contains(out, "watched process exited") {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -77,58 +76,22 @@ func TestKillOwnGroupSignalsOwnGroupWhenLeader(t *testing.T) {
 	}
 }
 
-// A direct kill with a zero or negative pid belongs only in this package.
-var directGroupKill = regexp.MustCompile(`syscall\.Kill\(\s*(-|0\s*,)`)
-
+// TestNoDirectGroupKillOutsideHelper fails on any raw syscall.Kill or unix.Kill under tools/ that
+// the call rules forbid (see ScanRawKills), in production and test files alike.
 func TestNoDirectGroupKillOutsideHelper(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var offenders []string
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if n := d.Name(); n == ".git" || n == "node_modules" || n == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		if strings.Contains(filepath.ToSlash(path), "/tillr/procgroup/") {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for i, line := range strings.Split(string(data), "\n") {
-			if directGroupKill.MatchString(line) {
-				rel, _ := filepath.Rel(root, path)
-				offenders = append(offenders, rel+":"+strings.TrimSpace(line)+" (line "+itoa(i+1)+")")
-			}
-		}
-		return nil
-	})
+	findings, err := ScanRawKills(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(offenders) > 0 {
-		t.Fatalf("direct group kill outside tools/tillr/procgroup; use procgroup.Signal/Kill:\n%s", strings.Join(offenders, "\n"))
+	if len(findings) > 0 {
+		var lines []string
+		for _, f := range findings {
+			lines = append(lines, f.String())
+		}
+		t.Fatalf("raw kill outside tools/tillr/procgroup and tools/tillr/proctest:\n%s", strings.Join(lines, "\n"))
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	s := ""
-	for ; n > 0; n /= 10 {
-		s = string(rune('0'+n%10)) + s
-	}
-	return s
 }

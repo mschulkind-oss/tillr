@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -726,7 +727,7 @@ func TestNestedLaneShimsReachTheRealProgram(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(hangGuard):
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 		<-done
 		t.Fatal("git through two lane shim directories did not return")
 	}
@@ -812,7 +813,7 @@ func TestNestedLaneShimsOrdersAndZeroChildren(t *testing.T) {
 					t.Fatalf("%s %q: err=%v out=%q stderr=%q", mode.name, c.sh, err, out.String(), errOut.String())
 				}
 			case <-time.After(hangGuard):
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				_ = procgroup.Kill(pgid)
 				<-done
 				t.Fatalf("%s %q: timed out waiting for shimmed command", mode.name, c.sh)
 			}
@@ -827,8 +828,8 @@ func TestNestedLaneShimsOrdersAndZeroChildren(t *testing.T) {
 			if len(lines) != 1 {
 				t.Errorf("%s %q: real binary invoked %d times (%q), want 1", mode.name, c.sh, len(lines), string(data))
 			}
-			if err := syscall.Kill(-pgid, 0); err != syscall.ESRCH {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			if err := procgroup.Signal(pgid, 0); err != syscall.ESRCH {
+				_ = procgroup.Kill(pgid)
 				t.Errorf("%s %q: child process group %d still alive (kill 0 = %v)", mode.name, c.sh, pgid, err)
 			}
 		}

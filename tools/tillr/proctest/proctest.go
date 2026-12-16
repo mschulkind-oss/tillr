@@ -127,6 +127,11 @@ func nsLast(status string) string {
 // signaled.
 func Signal(t testing.TB, reported int, sig syscall.Signal) error {
 	t.Helper()
+	return SignalOwned(reported, sig)
+}
+
+// SignalOwned is Signal for a caller that has no testing.TB.
+func SignalOwned(reported int, sig syscall.Signal) error {
 	pid := Resolve(reported)
 	if pid == 0 {
 		return nil

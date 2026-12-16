@@ -28,6 +28,33 @@ func TestSignalIgnoresPidsThatAreNotTheTests(t *testing.T) {
 	}
 }
 
+func TestSignalOwnedIgnoresPidsThatAreNotTheTests(t *testing.T) {
+	// SIGTERM to any of these would end the test process or an unrelated process, so the
+	// refusal is observable only by the test surviving the call.
+	for _, pid := range []int{1, 0, -1, os.Getppid(), os.Getpid()} {
+		if err := SignalOwned(pid, syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSignalOwnedKillsDescendant(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	if err := SignalOwned(c.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("child not killed")
+	}
+}
+
 func TestSignalKillsDescendantAndOwnedOrphan(t *testing.T) {
 	c := exec.Command("sleep", "60")
 	if err := c.Start(); err != nil {

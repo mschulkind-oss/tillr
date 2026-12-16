@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -260,6 +261,9 @@ func TestSurvivingRunProcessesRealSubprocessOutsideLane(t *testing.T) {
 		"TILLR_ROOT_RUN_ID=run-real-ppid1",
 		"TILLR_ROOT_LOOP_STORE=" + resolvedStore,
 	}
+	// The launcher leads its own group; the orphan inherits it and the launcher's env is rebuilt,
+	// so proctest cannot prove it is the test's. The group is what the test owns.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	pidOut, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +272,7 @@ func TestSurvivingRunProcessesRealSubprocessOutsideLane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse child pid %q: %v", string(pidOut), err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = procgroup.Kill(cmd.Process.Pid) })
 
 	procs, err := SurvivingRunProcesses(storePath, "run-real-ppid1")
 	if err != nil {

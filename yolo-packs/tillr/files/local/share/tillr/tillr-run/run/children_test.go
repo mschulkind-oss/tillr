@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -773,7 +774,7 @@ func TestExecLeavesConcurrentForeignRunChildAlive(t *testing.T) {
 		execDone <- err
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for {
 		if _, err := os.Stat(startedFile); err == nil {
 			break
@@ -798,7 +799,7 @@ func TestExecLeavesConcurrentForeignRunChildAlive(t *testing.T) {
 	foreignReaped := make(chan struct{})
 	go func() { _ = foreign.Wait(); close(foreignReaped) }()
 	t.Cleanup(func() {
-		_ = syscall.Kill(-foreign.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(foreign.Process.Pid)
 		<-foreignReaped
 	})
 

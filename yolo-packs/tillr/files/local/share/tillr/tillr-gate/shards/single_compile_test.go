@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 func TestShardsSingleCompileDurationTargetedCancelResumeAndZeroLeakage(t *testing.T) {
@@ -144,7 +145,7 @@ func TestSlowD(t *testing.T) {
 		}
 		<-ticker.C
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = procgroup.Kill(cmd.Process.Pid)
 	_ = cmd.Wait()
 	if passCount == 0 {
 		t.Fatalf("expected at least 1 immediate shard .pass.json checkpoint before cancellation")

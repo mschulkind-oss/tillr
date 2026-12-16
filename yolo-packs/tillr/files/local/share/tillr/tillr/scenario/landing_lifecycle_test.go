@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/fakes"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/scenario"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -89,7 +90,7 @@ func startLiveDrainWithBinDir(t *testing.T, ctx context.Context, bundle, target,
 		if cmd.Process == nil {
 			return nil
 		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := procgroup.Kill(cmd.Process.Pid); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
 		return nil

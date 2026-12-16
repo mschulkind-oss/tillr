@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func TestStopAtGapParkedExit(t *testing.T) {
@@ -96,7 +98,7 @@ func TestStopAtGapParkedExit(t *testing.T) {
 		t.Cleanup(func() {
 			if raw, err := os.ReadFile(bgPIDFile); err == nil {
 				if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+					_ = proctest.SignalOwned(pid, syscall.SIGKILL)
 				}
 			}
 		})

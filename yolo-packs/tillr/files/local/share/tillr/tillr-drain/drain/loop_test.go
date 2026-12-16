@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -2275,7 +2276,7 @@ printf 'RESULT: done\n'
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	waitForFileOrExit(t, marker, hangGuard, cmd, out.String)
 	// Like a terminal signal, this targets the supervisor's whole process group.
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
+	if err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		cmd.Process.Kill()
 		t.Fatalf("signalling the loop failed: %v", err)
 	}

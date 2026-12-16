@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 const hangGuard = 5 * time.Minute
@@ -90,10 +92,10 @@ fi
 	case err := <-exited:
 		t.Fatalf("launcher exited before tree_fingerprint: %v; stderr=%s", err, stderr.String())
 	case <-time.After(hangGuard):
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = procgroup.Kill(cmd.Process.Pid)
 		t.Fatalf("launcher never reached tree_fingerprint; stderr=%s", stderr.String())
 	}
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
+	if err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-exited; err == nil {

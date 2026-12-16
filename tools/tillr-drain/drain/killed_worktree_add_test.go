@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 // A loop that dies while `git worktree add` is checking an item's worktree out leaves the
@@ -69,7 +71,7 @@ func TestAKilledWorktreeAddDoesNotStopTheItemStaging(t *testing.T) {
 	kill := func() {
 		if !killed {
 			killed = true
-			_ = syscall.Kill(-add.Process.Pid, syscall.SIGKILL)
+			_ = procgroup.Kill(add.Process.Pid)
 			_ = add.Wait()
 		}
 	}

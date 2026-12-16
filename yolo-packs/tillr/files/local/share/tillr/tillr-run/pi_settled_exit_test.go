@@ -13,6 +13,7 @@ import (
 	"time"
 
 	runner "github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -215,7 +216,7 @@ func TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand(t *testing.T) 
 	t.Cleanup(func() {
 		if raw, err := os.ReadFile(bgPIDFile); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				_ = proctest.SignalOwned(pid, syscall.SIGKILL)
 			}
 		}
 	})

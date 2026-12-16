@@ -21,6 +21,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/testbin"
 )
@@ -829,7 +830,7 @@ func TestNotifyRelayStartupFailureReapsChild(t *testing.T) {
 	var childPID int
 	t.Cleanup(func() {
 		if t.Failed() && childPID > 0 {
-			_ = syscall.Kill(childPID, syscall.SIGKILL)
+			_ = proctest.SignalOwned(childPID, syscall.SIGKILL)
 		}
 	})
 	waitForCondition(t, "startup child to record its descendant pid", func() bool {

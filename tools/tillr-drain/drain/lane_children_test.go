@@ -8,6 +8,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 	"os"
 	"os/exec"
@@ -406,6 +407,9 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 	pScrubbedCmd := exec.Command(shBin, "-c", `"`+shBin+`" -c 'trap "kill \$c 2>/dev/null; exit 0" TERM; "`+sleepBin+`" 60 & c=$!; wait $c' _ "$1" </dev/null >/dev/null 2>&1 & echo $!`, "_", runTmp)
 	pScrubbedCmd.Dir = "/tmp"
 	pScrubbedCmd.Env = []string{}
+	// The backgrounded child is reparented to init with a rebuilt env, so proctest cannot prove it
+	// is the test's; it shares the launcher's group, which the test signals instead.
+	pScrubbedCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	pScrubbedOut, err := pScrubbedCmd.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -418,7 +422,7 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pScrubbedPID, syscall.SIGTERM) })
+	t.Cleanup(func() { _ = procgroup.Signal(pScrubbedCmd.Process.Pid, syscall.SIGTERM) })
 	waitForProcCmdlineContains(t, pScrubbedPID, runTmp)
 
 	pLive := exec.Command("sleep", "60")
@@ -462,7 +466,7 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 
 	_ = pRoot.Process.Kill()
 	_ = pRoot.Wait()
-	_ = syscall.Kill(pScrubbedPID, syscall.SIGTERM)
+	_ = procgroup.Signal(pScrubbedCmd.Process.Pid, syscall.SIGTERM)
 	if err := waitProcessExit(context.Background(), pScrubbedPID, pScrubbedStart); err != nil {
 		t.Fatal(err)
 	}

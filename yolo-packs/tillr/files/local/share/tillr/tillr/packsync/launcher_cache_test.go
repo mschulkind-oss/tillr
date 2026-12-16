@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 func launcherTestEnv(home, cacheDir, fakeBin string) []string {
@@ -164,14 +166,14 @@ exec %q "$@"
 			break
 		}
 		if time.Now().After(deadline) {
-			_ = syscall.Kill(-interrupted.Process.Pid, syscall.SIGKILL)
+			_ = procgroup.Kill(interrupted.Process.Pid)
 			_ = interrupted.Wait()
 			t.Fatalf("timed out waiting for launcher to enter tree_fingerprint; stderr=%s", intrStderr.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if err := syscall.Kill(-interrupted.Process.Pid, syscall.SIGTERM); err != nil {
+	if err := procgroup.Signal(interrupted.Process.Pid, syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM process group: %v", err)
 	}
 	if err := interrupted.Wait(); err == nil {

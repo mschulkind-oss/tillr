@@ -211,7 +211,7 @@ func forceEndStoreRuns(storePath string, here *presence.Owner, seen []presence.O
 		for _, o := range seen {
 			if dead, err := presence.OwnerDead(&o, here); err == nil && !dead {
 				if owned := proctest.Resolve(o.PID); owned != 0 {
-					_ = syscall.Kill(owned, sig)
+					_ = proctest.SignalOwned(owned, sig)
 				}
 			}
 		}
@@ -389,7 +389,7 @@ func stopStoreNotifyRelays(ctx context.Context, storePath string, here *presence
 		}
 		relays = append(relays, presence.Owner{PID: pid, Start: start, Domain: here.Domain, UID: here.UID})
 		if owned := proctest.Resolve(pid); owned != 0 {
-			_ = syscall.Kill(owned, syscall.SIGTERM)
+			_ = proctest.SignalOwned(owned, syscall.SIGTERM)
 		}
 	}
 	for _, o := range relays {
@@ -770,7 +770,7 @@ func cleanupLeakedMarkedProcesses(here *presence.Owner, owners []presence.Owner)
 	for _, o := range owners {
 		if dead, err := presence.OwnerDead(&o, here); err == nil && !dead {
 			if owned := proctest.Resolve(o.PID); owned != 0 {
-				_ = syscall.Kill(owned, syscall.SIGKILL)
+				_ = proctest.SignalOwned(owned, syscall.SIGKILL)
 			}
 		}
 	}
@@ -831,7 +831,7 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 		}
 		if !dead {
 			if owned := proctest.Resolve(o.PID); owned != 0 {
-				_ = syscall.Kill(owned, syscall.SIGKILL)
+				_ = proctest.SignalOwned(owned, syscall.SIGKILL)
 			}
 			t.Fatalf("recorded process %d (%s) still alive after test returned", o.PID, procCmdline(o.PID))
 		}
