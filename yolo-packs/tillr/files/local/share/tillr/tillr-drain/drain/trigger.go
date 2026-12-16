@@ -342,7 +342,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 	for _, lease := range leases {
 		if !l.pollOnly && lease.LeasedUntil != nil {
 			until := lease.LeasedUntil.Sub(at)
-			if until < wait {
+			if until > 0 && until < wait {
 				wait = until
 			}
 		}
