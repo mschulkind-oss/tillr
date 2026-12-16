@@ -200,6 +200,15 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 			return record.Envelope{}, err
 		}
 	}
+	commitSHA := ""
+	if from != state {
+		commitSHA = resolvedElsewhereCommit(state, receipt.ResolvesVia)
+	}
+	if commitSHA != "" {
+		if err := enqueueResolvedOnCommit(tx, itemID, commitSHA, at); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	if from != state && (lc.IsFinished(from) || lc.IsFinished(state)) {
 		action := "state"
 		if receipt.FinishExistingLanding {
@@ -213,7 +222,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		if err != nil {
 			return record.Envelope{}, err
 		}
-		if strings.HasPrefix(itemID, "fixer-main-") && state != "landed" && (lc.IsFinished(state) || state == "done") {
+		if (strings.HasPrefix(itemID, "fixer-main-") && state != "landed" && (lc.IsFinished(state) || state == "done")) || commitSHA != "" {
 			if err := releaseWaitersForBlocker(ctx, tx, d, itemID, receipt.By, fmt.Sprintf("blocker %s %s", itemID, state), at); err != nil {
 				return record.Envelope{}, err
 			}

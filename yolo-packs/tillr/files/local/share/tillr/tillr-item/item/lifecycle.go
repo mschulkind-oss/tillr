@@ -607,6 +607,22 @@ func enqueueResolvedOnLanded(tx *store.Tx, itemID string, at time.Time) error {
 	if trunkAfter != "" {
 		comment = fmt.Sprintf("Landed on trunk in commit `%s`.", trunkAfter)
 	}
+	return enqueueResolvedRows(tx, itemID, links, trunkAfter, idemSuffix, comment, at)
+}
+
+// enqueueResolvedOnCommit enqueues the `resolved` outbox rows for an item that a
+// `resolved-elsewhere` transition settled on external origin commit sha. The idempotency key
+// is per (item, sha), so repeating the transition writes no second row.
+func enqueueResolvedOnCommit(tx *store.Tx, itemID, sha string, at time.Time) error {
+	links, err := activeTicketInboundLinks(tx.Reader(), itemID)
+	if err != nil || len(links) == 0 {
+		return err
+	}
+	comment := fmt.Sprintf("Landed on trunk in commit `%s` (external origin commit).", sha)
+	return enqueueResolvedRows(tx, itemID, links, sha, sha, comment, at)
+}
+
+func enqueueResolvedRows(tx *store.Tx, itemID string, links []ticketInboundLink, sha, idemSuffix, comment string, at time.Time) error {
 	for _, l := range links {
 		idemKey := fmt.Sprintf("tillr:resolved:%s:%s", itemID, idemSuffix)
 		payloadMap := map[string]any{
@@ -616,8 +632,8 @@ func enqueueResolvedOnLanded(tx *store.Tx, itemID string, at time.Time) error {
 			"tillr_item_id":   itemID,
 			"idempotency_key": idemKey,
 		}
-		if trunkAfter != "" {
-			payloadMap["commit_sha"] = trunkAfter
+		if sha != "" {
+			payloadMap["commit_sha"] = sha
 		}
 		if l.replyToID != "" {
 			payloadMap["reply_to_comment_id"] = l.replyToID

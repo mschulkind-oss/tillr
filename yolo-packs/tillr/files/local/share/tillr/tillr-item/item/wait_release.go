@@ -20,8 +20,9 @@ func init() {
 	}
 }
 
-// LandedBlocker returns the item that fulfilled a named wait, if any. Closed and
-// resolved-elsewhere are not landings; an absent blocker supplies no evidence.
+// LandedBlocker returns the item that fulfilled a named wait, if any: a landed item, or one
+// resolved-elsewhere with a commit:<sha> resolution. Closed and doc:<path> resolutions are not
+// fulfilments; an absent blocker supplies no evidence.
 func LandedBlocker(r *store.Reader, wait *WaitingOn) (string, error) {
 	if wait == nil {
 		return "", nil
@@ -30,12 +31,18 @@ func LandedBlocker(r *store.Reader, wait *WaitingOn) (string, error) {
 	if !ok || id == "" {
 		return "", nil
 	}
-	var state string
-	err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != "landed") {
+	var state, resolvesVia string
+	err := r.QueryRow(`SELECT state, resolves_via FROM items WHERE item_id=?`, id).Scan(&state, &resolvesVia)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	if state == "landed" || resolvedElsewhereCommit(state, resolvesVia) != "" {
+		return id, nil
+	}
+	return "", nil
 }
 
 func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) error {
@@ -66,4 +73,18 @@ func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) e
 	}
 	_, err = tx.Append(event.Event{Kind: WaitReleasedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at})
 	return err
+}
+
+// resolvedElsewhereCommit returns the sha a `resolved-elsewhere` transition names with
+// `commit:<sha>`, or "" when the state is not resolved-elsewhere or the resolution is not a commit
+// (such as `doc:<path>`, which settles no external ticket and releases no waiter).
+func resolvedElsewhereCommit(state, resolvesVia string) string {
+	if state != "resolved-elsewhere" {
+		return ""
+	}
+	sha, ok := strings.CutPrefix(strings.TrimSpace(resolvesVia), "commit:")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(sha)
 }
