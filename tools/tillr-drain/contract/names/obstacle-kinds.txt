@@ -1,6 +1,5 @@
 access
 definition
-delivery
 owner
 seat
 tooling

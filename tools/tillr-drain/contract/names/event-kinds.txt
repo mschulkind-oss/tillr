@@ -59,10 +59,6 @@ drain.fixer-logs
 drain.fixer-proved
 drain.flake-claim-rejected
 drain.flake-quarantined
-drain.fork-commits-held
-drain.fork-drift-inherited
-drain.fork-leftover
-drain.fork-rebase-request
 drain.gate-plan
 drain.gate-recovery
 drain.gate-stall
