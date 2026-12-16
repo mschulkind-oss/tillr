@@ -150,7 +150,7 @@ Report shape
 Stop conditions}
 Finishing"
             if ! printf '%s\n' "$template_text" | grep -qx '## Finishing'; then
-                refuse "the brief '$1' has no '## Finishing' section for its staged call-suspends ending"
+                refuse "the brief '$1' has no '## Finishing' section for its staged $cap_val ending"
             fi
             ;;
         footer)

@@ -98,7 +98,7 @@ if [ "$probe" -eq 0 ]; then
     if [ "${TILLR_CALL_BLOCKS:-}" = 1 ]; then
         TILLR_ENDING_CAPABILITY=call-blocks
         export TILLR_ENDING_CAPABILITY
-    elif [ "${TILLR_ENDING_CAPABILITY+set}" != set ]; then
+    elif [ -z "${TILLR_ENDING_CAPABILITY:-}" ]; then
         staged_capability=$(lane_path "$brief" ending-capability)
         if [ -r "$staged_capability" ]; then
             TILLR_ENDING_CAPABILITY=$(cat "$staged_capability")
@@ -145,7 +145,7 @@ fi
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
 if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
-    if [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
+    if [ "${TILLR_ENDING_CAPABILITY:-}" = call-blocks ] || [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; then
         refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
     fi
 fi

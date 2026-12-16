@@ -73,6 +73,46 @@ test("call-suspends settles complete obstacles and nudges plain or incomplete st
 	assert.match((await end("RESULT: done")).entries[0].content, /Call `land`/);
 });
 
+test("call-blocks settles after landing and nudges a plain stop before settlement", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "keep-going-call-blocks-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const oldEnv = { ...process.env };
+	t.after(() => {
+		for (const key of Object.keys(process.env)) if (!(key in oldEnv)) delete process.env[key];
+		Object.assign(process.env, oldEnv);
+	});
+	process.env.TILLR_GOAL_BASE = "base";
+	process.env.TILLR_ENDING_CAPABILITY = "call-blocks";
+	delete process.env.TILLR_CALL_SUSPENDS;
+	delete process.env.BOARD_DRAIN_BRIEF;
+	process.env.TILLR_OWED_WAKES_WAIT_MS = "0";
+	process.env.TILLR_RUN_BIN = builtRunBin;
+
+	async function endIn(durable) {
+		process.env.YOLO_DURABLE_DIR = durable;
+		const handlers = {};
+		keepGoing({
+			on(name, fn) { handlers[name] = fn; },
+			async exec() { return { code: 0, stdout: "" }; },
+		});
+		handlers.agent_end({ messages: [{ role: "assistant", content: "Still working", stopReason: "stop" }] });
+		return handlers.agent_before_settle({ entries: [], outcome: "completed" });
+	}
+
+	const landed = join(dir, "landed");
+	mkdirSync(landed);
+	writeFileSync(join(landed, "landing-settled.json"), "{}\n");
+	const settled = await endIn(landed);
+	assert.equal(settled.entries.at(-1).data.action, "settle");
+	assert.equal(settled.entries.at(-1).data.reason, "the landing call settled");
+
+	const unsettled = join(dir, "unsettled");
+	mkdirSync(unsettled);
+	const nudged = await endIn(unsettled);
+	assert.equal(nudged.continue, true);
+	assert.match(nudged.entries.at(-1).content, /You ended without calling `land` or `obstacle`/);
+});
+
 test("a planned write piece can report verified completion at a clean, unchanged HEAD", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "keep-going-piece-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
