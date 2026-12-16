@@ -51,9 +51,12 @@ where wider campaign coverage is still open.
   `304e168f` hardens the auto-close and `5edd858c` handles parent test disables and retry resets.
 - Exit-0 `agy` judge `verdict.json` files are accepted at `225637b6` even when `RESULT: done`
   is omitted, provided the envelope and status are healthy.
-- The blocking MCP landing-tool design is recorded at `43ef532a`. The call-blocks
-  protocol helpers landed at `251365af`; MCP ending tools at `ab605b0b`; cooperative-pause
-  enforcement at `e3fdebb9`; Pi adapter support at `56256cf5`; and ending polish at `5abd4804`.
+- The blocking MCP landing tool (`call-blocks`) landed all 6/6 implementation slices. Slice 1
+  added the protocol helpers (`251365af`), Slice 2 added the MCP ending tools (`ab605b0b`),
+  Slice 3 kept blocking calls inside the cooperative pause (`e3fdebb9`), Slice 4 settled
+  landing calls (`ba95a38e`), Slice 5 added and polished Pi adapter support (`56256cf5`,
+  `5abd4804`), and Slice 6 added Claude launcher support and the promptless-resume refusal
+  (`3fe7bef3`, `28189d21`). The design update records the completed landing (`7572bbe9`).
 - Pi session reuse across slots and `unread_report_restart` recovery landed in `61bf200d` and
   `1b7d6671`; `176e3c18` holds `report-missing` and gate refusals by their recorded step.
 - Junk shell and Git plumbing obstacles no longer create defects at `4e943da9`.
@@ -65,7 +68,15 @@ where wider campaign coverage is still open.
 - Stated objections skip the gate at `5c4477ef`; `tillr-watch` excludes the two expected
   waiting states from repair-refused alerts at `d93b819c`.
 - Doctor validates configured charter definitions at `8b24f90c` and their JSON workflows at
-  `722e9dbb`. The drain rejects broken copied `git-lean` charters at `1fcd25b1`.
+  `722e9dbb`. It warns when rolled binaries are stale (`1953d225`) or the store charter drifts
+  from the configured charter (`2620e17c`). The drain rejects broken copied `git-lean`
+  charters at `1fcd25b1`.
+- The live `git-lean` tooling now reports the active charter in the `tillr-view statusline`
+  badge (`77536fff`), `tillr-view status` and its waiting/why-pass follow-ups (`b8ffbdca`),
+  the Observatory `GET /api/v1/snapshot` response (`700dda68`), and `tillr-store` reports
+  (`2e99b0e7`, `139d31c0`). The 82-rule `tillr-watch` regression suite exercises the charter
+  (`41e77ee4`), the item lifecycle test covers its state transitions (`453a5d60`), and the
+  trace inspection test confirms that a `git-lean` store inspects cleanly (`121c2caf`).
 - Dead-keeper PID liveness and non-fast-forward push classification landed at `242fe28d`;
   synthesized non-fast-forward push detail is preserved at `5d70ef36`.
 - `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`; their flags

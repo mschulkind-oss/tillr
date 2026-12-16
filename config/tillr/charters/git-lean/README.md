@@ -77,6 +77,24 @@ unless your repository's own `.tillr.toml` sets it.
 
 For background on what a charter declares, read the [charters guide](../../../../docs/guide/charters.md).
 
+## Live adoption and tooling
+
+`git-lean` is visible through the operator surfaces, not just through the drain configuration:
+
+- `tillr-view statusline` includes the `charter: git-lean` badge in text and JSON output
+  (`77536fff`). `tillr-view status` reports the charter, with follow-up fixes for waiting and
+  why-pass reporting (`b8ffbdca`). Observatory exposes the same field from
+  `GET /api/v1/snapshot` (`700dda68`).
+- `tillr-store` reports the active charter (`2e99b0e7`, `139d31c0`).
+- `tillr doctor` validates the configured definition and its JSON workflow files (`722e9dbb`),
+  warns when rolled binaries are stale (`1953d225`), and warns when the store charter differs
+  from `.tillr.toml` (`2620e17c`).
+- The 82-rule `tillr-watch` regression suite loads, lints, and evaluates every shipped rule
+  against `git-lean` (`41e77ee4`). The item utility covers the charter's lifecycle
+  (`453a5d60`), and the trace utility inspects a `git-lean` store cleanly (`121c2caf`).
+
+These citations were verified as ancestors of `HEAD` with `git merge-base --is-ancestor <sha> HEAD`.
+
 ## Verify the charter
 
 From a repository configured with this charter, validate the `[charter]` definition and its
