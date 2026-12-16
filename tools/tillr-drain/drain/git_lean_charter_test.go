@@ -141,6 +141,184 @@ func TestGitLeanCharterLoadsAndValidates(t *testing.T) {
 	}
 }
 
+// TestGitLeanShippedWorkflowsLoadAndSelect verifies that the git-lean charter's shipped
+// workflows work through the store-backed workflow selection path, not only as standalone JSON.
+func TestGitLeanShippedWorkflowsLoadAndSelect(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	charterDir := filepath.Join(root, "config", "tillr", "charters", "git-lean")
+	workflowDir := filepath.Join(charterDir, "workflows")
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "git-lean.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open(%s): %v", storePath, err)
+	}
+	defer st.Close()
+	defBytes, err := os.ReadFile(filepath.Join(charterDir, "definition.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, st, defBytes); err != nil {
+		t.Fatalf("definition.Set(git-lean): %v", err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		recorded, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		if recorded.Name != "git-lean" {
+			return fmt.Errorf("stored definition name = %q, want git-lean", recorded.Name)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("load stored git-lean definition: %v", err)
+	}
+
+	repoRoot := t.TempDir()
+	repoWorkflowDir := filepath.Join(repoRoot, "config", "tillr", "workflows")
+	if err := os.MkdirAll(repoWorkflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(workflowDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(workflowDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoWorkflowDir, entry.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	policy := &Policy{Seats: map[string]string{"build": "fixture", "review": "fixture"}}
+	tests := []struct {
+		ref       string
+		seat      string
+		wantNodes int
+		wantSeat  []string
+	}{
+		{ref: "single-worker@v1", seat: "build", wantNodes: 1, wantSeat: []string{"build"}},
+		{ref: "work-then-judge@v1", seat: "build", wantNodes: 2, wantSeat: []string{"build", "review"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.ref, func(t *testing.T) {
+			itemID := "item-git-lean-" + strings.ReplaceAll(tc.ref, "@", "-")
+			if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat,workflow) VALUES(?,?,?,?,?,?)`, itemID, itemID, "in-queue", 1, tc.seat, tc.ref); err != nil {
+					return err
+				}
+
+				rows, err := readItems(tx.Reader())
+				if err != nil {
+					return err
+				}
+				var row itemRow
+				for _, candidate := range rows {
+					if candidate.ItemID == itemID {
+						row = candidate
+						break
+					}
+				}
+				if row.ItemID == "" {
+					return fmt.Errorf("readItems did not return %s", itemID)
+				}
+
+				wf, selected, source, err := selectWorkflow(tx.Reader(), repoRoot, row, nil, policy)
+				if err != nil {
+					return fmt.Errorf("selectWorkflow(%s): %w", tc.ref, err)
+				}
+				if wf == nil {
+					return fmt.Errorf("selectWorkflow(%s) returned nil workflow", tc.ref)
+				}
+				if selected != tc.ref || source != "block" {
+					return fmt.Errorf("selection = %q from %q, want %q from block", selected, source, tc.ref)
+				}
+				if err := recordWorkflowSelection(tx, Decision{ItemID: itemID, SelectedWorkflow: selected, Workflow: wf, WorkflowSource: source}); err != nil {
+					return err
+				}
+
+				roundTrip, roundTripSelected, roundTripSource, err := selectWorkflow(tx.Reader(), repoRoot, row, nil, policy)
+				if err != nil {
+					return fmt.Errorf("round-trip selectWorkflow(%s): %w", tc.ref, err)
+				}
+				if roundTrip == nil {
+					return fmt.Errorf("round-trip selectWorkflow(%s) returned nil workflow", tc.ref)
+				}
+				if roundTripSelected != tc.ref || roundTripSource != "block" {
+					return fmt.Errorf("round-trip selection = %q from %q, want %q from block", roundTripSelected, roundTripSource, tc.ref)
+				}
+				wf = roundTrip
+				if len(wf.Stages) != tc.wantNodes {
+					return fmt.Errorf("selected %s node count = %d, want %d", tc.ref, len(wf.Stages), tc.wantNodes)
+				}
+				for i, want := range tc.wantSeat {
+					if wf.Stages[i].Seat != want {
+						return fmt.Errorf("selected %s stage[%d].seat = %q, want %q", tc.ref, i, wf.Stages[i].Seat, want)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestGitLeanMalformedWorkflowDirectoryCopy verifies that a temporary copy of the shipped
+// git-lean workflow directory is rejected when one of its workflow documents is malformed.
+func TestGitLeanMalformedWorkflowDirectoryCopy(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceDir := filepath.Join(root, "config", "tillr", "charters", "git-lean", "workflows")
+	tmpRoot := t.TempDir()
+	copiedDir := filepath.Join(tmpRoot, "git-lean", "workflows")
+	if err := os.MkdirAll(copiedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(sourceDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(copiedDir, entry.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	malformed := filepath.Join(copiedDir, "single-worker@v1.json")
+	if err := os.WriteFile(malformed, []byte(`{"name":"single-worker","version":`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if CheckWorkflows(tmpRoot, copiedDir, &out) {
+		t.Fatalf("CheckWorkflows passed malformed git-lean workflow directory:\n%s", out.String())
+	}
+	if out.Len() == 0 || !strings.Contains(out.String(), "single-worker@v1.json") {
+		t.Fatalf("malformed workflow rejection lacked actionable output: %q", out.String())
+	}
+}
+
 // gitLeanSteps validates each item state move against the stored definition, the way the
 // store's own item transitions do, instead of writing the state column unconditionally.
 type gitLeanSteps struct {
