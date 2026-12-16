@@ -14,7 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error) {
+func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error, command ...string) {
 	if s == nil {
 		return
 	}
@@ -78,7 +78,7 @@ func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, back
 	}
 
 	if len(reportBody) > 0 {
-		unparseable, unknownFields := inspectReportSideDuties(string(reportBody), backend)
+		unparseable, unknownFields := inspectReportSideDuties(string(reportBody), backend, command...)
 		if unparseable > 0 {
 			failed["stream-parse"] = fmt.Sprintf("stream had %d unparseable line(s)", unparseable)
 		} else {
@@ -104,8 +104,24 @@ func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, back
 	})
 }
 
-func inspectReportSideDuties(report, backend string) (unparseable int, unknownFields []string) {
+func isAgyBackend(backend string, command ...string) bool {
+	candidates := append([]string{backend}, command...)
+	for _, candidate := range candidates {
+		name := strings.ToLower(strings.TrimSpace(candidate))
+		if name == "agy" || strings.HasPrefix(name, "agy-") {
+			return true
+		}
+		base := strings.ToLower(filepath.Base(strings.TrimSpace(candidate)))
+		if base == "run-agy" {
+			return true
+		}
+	}
+	return false
+}
+
+func inspectReportSideDuties(report, backend string, command ...string) (unparseable int, unknownFields []string) {
 	header, _, _ := strings.Cut(report, "\n---")
+	reportBackend := ""
 	for _, line := range strings.Split(header, "\n") {
 		key, val, ok := strings.Cut(line, ":")
 		if !ok {
@@ -114,6 +130,10 @@ func inspectReportSideDuties(report, backend string) (unparseable int, unknownFi
 		key = strings.TrimSpace(strings.ToLower(key))
 		val = strings.TrimSpace(val)
 		switch key {
+		case "backend":
+			if reportBackend == "" {
+				reportBackend = val
+			}
 		case "unparseable lines":
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				unparseable = n
@@ -123,6 +143,20 @@ func inspectReportSideDuties(report, backend string) (unparseable int, unknownFi
 				unknownFields = append(unknownFields, key)
 			}
 		}
+	}
+
+	agy := isAgyBackend(backend, command...)
+	if reportBackend != "" {
+		agy = agy || isAgyBackend(reportBackend)
+	}
+	if agy {
+		filtered := unknownFields[:0]
+		for _, field := range unknownFields {
+			if field != "cost usd" {
+				filtered = append(filtered, field)
+			}
+		}
+		unknownFields = filtered
 	}
 	return unparseable, unknownFields
 }

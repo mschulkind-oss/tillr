@@ -1235,7 +1235,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		return stored, terminalErr
 	}
 	if s != nil {
-		recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr)
+		if len(req.Command) > 0 {
+			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, req.Command[0])
+		} else {
+			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr)
+		}
 	}
 	return stored, pauseErr
 }
