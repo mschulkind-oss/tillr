@@ -186,8 +186,8 @@ func heavyFaultAlarm(r *store.Reader) (*Alarm, error) {
 	var faultSeq, at int64
 	var tip, detail string
 	err := r.QueryRow(`SELECT seq, ts,
- coalesce(json_extract(payload,'$.tip'), ''),
- coalesce(json_extract(payload,'$.error'), '')
+ coalesce(json_extract(payload,'$.tip_sha'), json_extract(payload,'$.tip'), ''),
+ coalesce(json_extract(payload,'$.detail'), json_extract(payload,'$.error'), '')
 FROM events
 WHERE kind = 'drain.heavy-fault'
 ORDER BY seq DESC LIMIT 1`).Scan(&faultSeq, &at, &tip, &detail)
@@ -203,7 +203,7 @@ ORDER BY seq DESC LIMIT 1`).Scan(&faultSeq, &at, &tip, &detail)
 ) OR EXISTS (
   SELECT 1 FROM events
   WHERE kind = 'drain.heavy-progress' AND seq > ?
-    AND json_extract(payload,'$.phase') = 'run'
+    AND json_extract(payload,'$.phase') = 'ended'
     AND json_extract(payload,'$.outcome') IN ('green', 'red')
 )`, HeavyFaultClearedKind, faultSeq, faultSeq).Scan(&cleared); err != nil {
 		return nil, err

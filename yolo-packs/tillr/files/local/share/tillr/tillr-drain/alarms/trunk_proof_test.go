@@ -45,7 +45,7 @@ func TestTrunkProofAlarmsLifecycle(t *testing.T) {
 	// Raise all event-based and table-based trunk proof alarms.
 	appendEv(RevertMachineryFailedKind, "landing", "deadbeef", t0, map[string]any{"detail": "git commit failed"})
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-fault', 'trunk', 'tip1', '{"tip":"tip1","error":"supervisor exited 1"}')`, t0.Add(time.Second).UnixMilli())
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-fault', 'trunk', 'tip1', '{"tip_sha":"tip1","detail":"supervisor exited 1"}')`, t0.Add(time.Second).UnixMilli())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -102,10 +102,28 @@ func TestTrunkProofAlarmsLifecycle(t *testing.T) {
 		}
 	}
 
+	// A progress transition is not the end of the heavy attempt, so the fault stays raised.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-progress', 'trunk', 'tip1', '{"tip_sha":"tip1","phase":"progress","outcome":"green"}')`, t0.Add(9*time.Second).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		active, err = Read(r, t0.Add(9*time.Second+time.Millisecond), nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := kindsOf(active); !got[HeavyFault] {
+		t.Fatalf("heavy fault cleared by phase=progress; active = %+v", active)
+	}
+
 	// Clear each alarm and verify none remain.
 	appendEv(RevertMachineryClearedKind, "landing", "deadbeef", t0.Add(10*time.Second), map[string]any{})
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-progress', 'trunk', 'tip1', '{"phase":"run","outcome":"green"}')`, t0.Add(11*time.Second).UnixMilli())
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-progress', 'trunk', 'tip1', '{"tip_sha":"tip1","phase":"ended","outcome":"green"}')`, t0.Add(11*time.Second).UnixMilli())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -134,4 +152,12 @@ func TestTrunkProofAlarmsLifecycle(t *testing.T) {
 	if len(active) != 0 {
 		t.Fatalf("alarms after clear = %+v, want none", active)
 	}
+}
+
+func kindsOf(alarms []Alarm) map[string]bool {
+	kinds := map[string]bool{}
+	for _, a := range alarms {
+		kinds[a.Kind] = true
+	}
+	return kinds
 }
