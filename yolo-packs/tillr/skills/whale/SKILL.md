@@ -51,6 +51,85 @@ Use `tillr-drain dispatch-scope` to narrow or resume dispatch; do not close or m
 
 Use plain, direct language: outcome first, no jargon walls, no promises in place of investigation, and correct mistakes in the next message. Use compact emoji headings and lines, not ASCII boxes or wide two-column tables. Pair sea-state imagery with concrete facts. For delivered work report its readable title, what changed, who or what it unblocks, and the actual delivery status (for example pushed, rolled, or consumer-confirmed); include the ticket/item key and short SHA in parentheses, never as the whole description. See the check-in playbook for the complete report shape and evidence rules.
 
+## Adopting and Operating git-lean
+
+`git-lean` is the minimal Git-landing charter for `tillr`. It keeps the SQLite queue, isolated worktree staging, gate, and squash landing, and drops the `classify`, `design`, `plan`, `scout`, and compliance stages. A whale session in another jail can switch a repository to `git-lean` cold with these steps.
+
+### 1. Configure `.tillr.toml`
+
+Add a `[charter]` block, route default workflows to `work-then-judge@v1`, and set the `[brief]` template.
+
+For built-in zero-copy adoption, reference the charter by name:
+
+```toml
+[charter]
+name = "git-lean"
+
+[workflows.default]
+build = "work-then-judge@v1"
+docs = "work-then-judge@v1"
+tricky = "work-then-judge@v1"
+plan = "work-then-judge@v1"
+design = "work-then-judge@v1"
+```
+
+When the repository keeps explicit repo-local charter files, point `[charter]` and `[brief]` at those paths:
+
+```toml
+[charter]
+path = "config/tillr/charters/git-lean"
+workflows = "config/tillr/charters/git-lean/workflows"
+
+[workflows.default]
+build = "work-then-judge@v1"
+docs = "work-then-judge@v1"
+tricky = "work-then-judge@v1"
+plan = "work-then-judge@v1"
+design = "work-then-judge@v1"
+
+[brief]
+template = "config/tillr/charters/git-lean/brief-template.md"
+```
+
+### 2. Initialize or migrate the store and verify
+
+For a new store, initialize it with the `git-lean` definition:
+
+```sh
+tillr store init --store .tillr/state.db --definition config/tillr/charters/git-lean/definition.json
+```
+
+When migrating an existing store, close or move any items in states that `git-lean` omits (such as `stopped`), then replace the stored definition:
+
+```sh
+tillr store definition --store .tillr/state.db --set config/tillr/charters/git-lean/definition.json
+```
+
+Verify the charter, workflow files, and store alignment before starting the drain:
+
+```sh
+tillr doctor --root .
+```
+
+Confirm that the `charter` check passes and no `charter-store` mismatch warning appears.
+
+### 3. Start the drain
+
+Start the loop with `--classify-unanchored=false` (because `git-lean` omits the `classify` stage) and the `copilot-floor` backend policy:
+
+```sh
+tillr-drain loop --root "$PWD" --store "$PWD/.tillr/state.db" \
+  --classify-unanchored=false \
+  --policy /ctx/packs/yolo-packs_2ftillr-policies-work/files/backend-policy.copilot-floor.json
+```
+
+### 4. Track judge rejection and retry rates during check-ins
+
+Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main review barrier before the gate and landing. On every scheduled check-in, track both the judge rejection rate and the item retry rate alongside the standard pulse metrics:
+
+- Inspect `tillr-view status --store .tillr/state.db`, `tillr-view waiting --store .tillr/state.db`, and `tillr-drain why --json` to count judge refusals (`judge-blocked`, `judge-defective`, `judge-unreadable`, `eval-failed`) and multi-attempt retries.
+- When judge rejections or retries repeat on the same refusal reason, read the worker and judge run reports under `.tillr/lanes/<item>/` (or via `tillr-trace`) and fix the root cause in the item criteria, brief template, or gate instead of retrying blindly.
+
 ## Further reading
 
 - [`checkin-playbook.md`](./checkin-playbook.md): mandatory check-in, idle reasons, queue runway, linked-ticket reporting, and report limits.
