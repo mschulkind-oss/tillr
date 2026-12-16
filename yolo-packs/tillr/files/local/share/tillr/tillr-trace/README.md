@@ -121,6 +121,28 @@ Common inputs: `--trace-root`, the recorder directory whose `runs/<run-id>/` is 
 `.tillr/state.db`); and `--loop-dir` (default: the store's sibling `loop`). The trace root
 is only read: a root that does not exist is a root with no runs in it.
 
+## Evaluation harness (`eval-mine`, `eval-run`, `eval-diff`)
+
+These three commands are operator-invoked only. They are never wired into a CI or gate
+check, and they exist to compare a before and after configuration on the same corpus.
+
+- **`eval-mine [--seat SEAT]... [--limit N] [--out FILE]`** selects replayable completed
+  runs from the store. It opens `.tillr/state.db` read-only, and when the store has the
+  `item_criteria` and `landings` tables it attaches each task's criteria and its landed
+  outcome (`result`, `trunk_before`, `trunk_after`, `landed_tree`). A `runs`-only store
+  still works. Output goes to stdout or to the `--out` file the operator names.
+- **`eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD`** replays each task in
+  a detached git worktree at its `base_sha` and writes `DIR/manifest.json` with the
+  provenance: binary, model, policy, briefing and brief-template hashes, `compaction_mode`,
+  the corpus digest, and the environment (including `cpu_limit` and `memory_limit` from
+  cgroup v2, or `unknown`). Its only writes are under `--out`, which should be the
+  operator's local Tier-2 scratch path. The command environment carries `EVAL_COMPACTION_MODE`.
+- **`eval-diff MANIFEST_A MANIFEST_B [--key FILE]`** prints provenance differences
+  (including `compaction_mode`), and per-task and aggregate deltas. With `--key`, it scores
+  the answers against a separate local answer key and returns nonzero on an incomparable
+  pair or a wrong result.
+
+
 ## The log shapes the parser reads
 
 The parser reads `pi --mode json` output and Claude stream-JSONL logs; any log whose

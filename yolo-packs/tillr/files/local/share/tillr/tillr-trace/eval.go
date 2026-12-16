@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -71,15 +72,31 @@ type EvalAttempt struct {
 	ToolLog  []EvalToolCall `json:"tool_log"`
 }
 
+// EvalCriterion is one pinned acceptance criterion of the mined item.
+type EvalCriterion struct {
+	CriterionID string `json:"criterion_id"`
+	Text        string `json:"text"`
+}
+
+// EvalLanded is the landed outcome of the mined run, read from landings.
+type EvalLanded struct {
+	Result      string `json:"result"`
+	TrunkBefore string `json:"trunk_before"`
+	TrunkAfter  string `json:"trunk_after"`
+	LandedTree  string `json:"landed_tree"`
+}
+
 // EvalTask is one replayable unit of past work.
 type EvalTask struct {
-	TaskID   string      `json:"task_id"`
-	RunID    string      `json:"run_id"`
-	ItemID   string      `json:"item_id"`
-	Seat     string      `json:"seat"`
-	BaseSHA  string      `json:"base_sha"`
-	Prompt   string      `json:"prompt"`
-	Baseline EvalMetrics `json:"baseline"`
+	TaskID   string          `json:"task_id"`
+	RunID    string          `json:"run_id"`
+	ItemID   string          `json:"item_id"`
+	Seat     string          `json:"seat"`
+	BaseSHA  string          `json:"base_sha"`
+	Prompt   string          `json:"prompt"`
+	Baseline EvalMetrics     `json:"baseline"`
+	Criteria []EvalCriterion `json:"criteria,omitempty"`
+	Landed   *EvalLanded     `json:"landed,omitempty"`
 }
 
 // EvalCorpus is the eval-mine output. CorpusSHA hashes the tasks so two
@@ -183,6 +200,11 @@ func mineEval(storePath, loopDir string, seats []string, limit int) (*EvalCorpus
 	if limit > 0 && len(corpus.Tasks) > limit {
 		corpus.Tasks = corpus.Tasks[:limit]
 	}
+	for i := range corpus.Tasks {
+		if err := attachEvalAnchors(st, &corpus.Tasks[i]); err != nil {
+			return nil, fmt.Errorf("read item anchors in %s: %w", storePath, err)
+		}
+	}
 	selected := map[string]bool{}
 	for _, task := range corpus.Tasks {
 		selected[task.Seat] = true
@@ -195,6 +217,49 @@ func mineEval(storePath, loopDir string, seats []string, limit int) (*EvalCorpus
 	b, _ := json.Marshal(corpus.Tasks)
 	corpus.CorpusSHA = sha256Hex(b)
 	return corpus, nil
+}
+
+// attachEvalAnchors adds the item's criteria and landed outcome when the store
+// has those tables. It only reads; stores without them keep the run-only task.
+func attachEvalAnchors(st *Store, t *EvalTask) error {
+	if st.Tables["item_criteria"] {
+		rows, err := st.DB.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id = ? ORDER BY criterion_id ASC`, t.ItemID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var c EvalCriterion
+			if err := rows.Scan(&c.CriterionID, &c.Text); err != nil {
+				rows.Close()
+				return err
+			}
+			t.Criteria = append(t.Criteria, c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	if !st.Tables["landings"] {
+		return nil
+	}
+	const cols = `SELECT result, trunk_before, trunk_after, landed_tree FROM landings `
+	var l EvalLanded
+	err := st.DB.QueryRow(cols+`WHERE item_id = ? AND run_id = ? ORDER BY event_seq DESC, landing_id DESC LIMIT 1`, t.ItemID, t.RunID).
+		Scan(&l.Result, &l.TrunkBefore, &l.TrunkAfter, &l.LandedTree)
+	if err == sql.ErrNoRows {
+		err = st.DB.QueryRow(cols+`WHERE item_id = ? AND result = 'landed' ORDER BY event_seq DESC, landing_id DESC LIMIT 1`, t.ItemID).
+			Scan(&l.Result, &l.TrunkBefore, &l.TrunkAfter, &l.LandedTree)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	t.Landed = &l
+	return nil
 }
 
 // wallUnit converts the store's timestamp unit to milliseconds: epoch values
@@ -217,6 +282,7 @@ type EvalProvenance struct {
 	BriefingHashes map[string]string `json:"briefing_sha256"`
 	SkillHashes    map[string]string `json:"skill_sha256"`
 	ContextDAGSHA  string            `json:"context_dag_snapshot_sha"`
+	CompactionMode string            `json:"compaction_mode,omitempty"`
 	CorpusSHA      string            `json:"corpus_sha"`
 	KeySHA256      string            `json:"answer_key_sha256,omitempty"`
 	Environment    map[string]string `json:"environment"`
@@ -247,7 +313,7 @@ type EvalManifest struct {
 type evalRunOpts struct {
 	Repo, Config, OutDir, AgentCmd, Binary, PolicyFile string
 	Provider, Model, Effort, ContextDAG, CacheState    string
-	KeyDigest                                          string
+	KeyDigest, CompactionMode, BriefTemplate           string
 	Briefings, SkillDirs                               []string
 	Timeout                                            time.Duration
 }
@@ -305,6 +371,39 @@ func gitOutWithConfig(repo string, configs []string, args ...string) (string, er
 	return strings.TrimSpace(string(out)), err
 }
 
+// resolveCompactionMode returns the explicit compaction mode, or the default:
+// "disabled" when the Context DAG is off, "unspecified" otherwise.
+func resolveCompactionMode(explicit, contextDAG string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if contextDAG == "" || contextDAG == "disabled" {
+		return "disabled"
+	}
+	return "unspecified"
+}
+
+// cgroupLimit reads a cgroup v2 limit file (cpu.max or memory.max). A first
+// field of "max" means unlimited; otherwise the trimmed content is kept. An
+// unreadable, empty or non-Linux input degrades to "unknown".
+func cgroupLimit(path string) string {
+	if runtime.GOOS != "linux" {
+		return "unknown"
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "unknown"
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return "unknown"
+	}
+	if strings.Fields(v)[0] == "max" {
+		return "unlimited"
+	}
+	return v
+}
+
 func collectProvenance(o evalRunOpts, corpus *EvalCorpus) (EvalProvenance, error) {
 	head, err := gitOut(o.Repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -322,11 +421,14 @@ func collectProvenance(o evalRunOpts, corpus *EvalCorpus) (EvalProvenance, error
 		CommitSHA: head, BinarySHA256: hashFile(bin),
 		ModelProvider: o.Provider, ModelID: o.Model, Effort: o.Effort,
 		PolicySHA256: "none", ContextDAGSHA: dag, CorpusSHA: corpus.CorpusSHA, KeySHA256: o.KeyDigest,
+		CompactionMode: resolveCompactionMode(o.CompactionMode, o.ContextDAG),
 		BriefingHashes: map[string]string{}, SkillHashes: map[string]string{},
 		Environment: map[string]string{
 			"go_version": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH,
 			"cpus": fmt.Sprint(runtime.NumCPU()), "cache_state": o.CacheState,
-			"image": os.Getenv("YOLO_IMAGE"),
+			"image":        os.Getenv("YOLO_IMAGE"),
+			"cpu_limit":    cgroupLimit("/sys/fs/cgroup/cpu.max"),
+			"memory_limit": cgroupLimit("/sys/fs/cgroup/memory.max"),
 		},
 	}
 	if o.PolicyFile != "" {
@@ -334,6 +436,11 @@ func collectProvenance(o evalRunOpts, corpus *EvalCorpus) (EvalProvenance, error
 	}
 	for _, f := range append([]string{filepath.Join(o.Repo, "AGENTS.md")}, o.Briefings...) {
 		p.BriefingHashes[f] = hashFile(f)
+	}
+	if o.BriefTemplate != "" {
+		p.BriefingHashes[o.BriefTemplate] = hashFile(o.BriefTemplate)
+	} else if tmpl := filepath.Join(o.Repo, "config", "tillr", "brief-template.md"); fileExists(tmpl) {
+		p.BriefingHashes[tmpl] = hashFile(tmpl)
 	}
 	for _, d := range o.SkillDirs {
 		_ = filepath.Walk(d, func(path string, info os.FileInfo, err error) error {
@@ -394,7 +501,7 @@ func replayTask(o evalRunOpts, t EvalTask) EvalTaskResult {
 		"EVAL_TASK_ID="+t.TaskID, "EVAL_SEAT="+t.Seat, "EVAL_CONFIG="+o.Config,
 		"EVAL_PROMPT_FILE="+promptFile, "EVAL_WORKTREE="+work, "EVAL_METRICS_FILE="+metricsFile,
 		"EVAL_MODEL="+o.Model, "EVAL_PROVIDER="+o.Provider, "EVAL_EFFORT="+o.Effort,
-		"EVAL_CONTEXT_DAG="+o.ContextDAG)
+		"EVAL_CONTEXT_DAG="+o.ContextDAG, "EVAL_COMPACTION_MODE="+resolveCompactionMode(o.CompactionMode, o.ContextDAG))
 	start := time.Now()
 	err = cmd.Run()
 	wall := time.Since(start).Milliseconds()
@@ -543,7 +650,7 @@ func provenanceFields(p EvalProvenance) map[string]string {
 		"commit_sha": p.CommitSHA, "binary_sha256": p.BinarySHA256,
 		"model_provider": p.ModelProvider, "model_id": p.ModelID, "effort": p.Effort,
 		"backend_policy_sha256": p.PolicySHA256, "context_dag_snapshot_sha": p.ContextDAGSHA,
-		"corpus_sha": p.CorpusSHA,
+		"corpus_sha": p.CorpusSHA, "compaction_mode": p.CompactionMode,
 	}
 	for k, v := range p.BriefingHashes {
 		out["briefing:"+k] = v
@@ -1052,6 +1159,8 @@ func runEvalCommand(cmd string, args []string, storePath, loopDir string) int {
 		fs.StringVar(&o.ContextDAG, "context-dag", "", "Context DAG snapshot SHA (default: disabled)")
 		keyDigest := fs.String("key-digest", "", "SHA-256 digest of the separate answer key (never the key itself)")
 		fs.StringVar(keyDigest, "answer-key-digest", "", "SHA-256 digest of the separate answer key")
+		fs.StringVar(&o.CompactionMode, "compaction-mode", "", "context compaction mode label (default: disabled when Context DAG is off, else unspecified)")
+		fs.StringVar(&o.BriefTemplate, "brief-template", "", "brief template file to hash (default: config/tillr/brief-template.md under --repo when present)")
 		fs.StringVar(&o.CacheState, "cache-state", "unknown", "cache state label recorded in the environment snapshot")
 		fs.DurationVar(&o.Timeout, "timeout", 0, "per-task timeout (0 = none)")
 		fs.Var(&briefs, "briefing", "extra briefing file to hash (repeatable; AGENTS.md is always hashed)")

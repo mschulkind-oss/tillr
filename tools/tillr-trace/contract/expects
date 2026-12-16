@@ -9,5 +9,7 @@ example tillr-gate gate.verdict.stalled
 example tillr-gate gate.verdict.pass-inherited
 table tillr-run runs
 table tillr-drain dispatches
+table tillr-item item_criteria
+table tillr-land landings
 seed tillr-run runs
 seed tillr-drain dispatches

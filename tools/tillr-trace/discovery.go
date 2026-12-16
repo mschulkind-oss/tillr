@@ -80,7 +80,7 @@ func tillrTraceSchema() discovery.Schema {
 				Name:    "eval-run",
 				Group:   "Evaluate",
 				Short:   "Replay a corpus in isolated worktrees and write a provenance manifest",
-				Usage:   "tillr-trace eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD",
+				Usage:   "tillr-trace eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD [--compaction-mode MODE] [--brief-template FILE]",
 				Example: "tillr-trace eval-run --corpus corpus.json --config baseline --out evals/base --agent-cmd ./replay.sh",
 			},
 			{
