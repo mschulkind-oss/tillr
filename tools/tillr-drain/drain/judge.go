@@ -1947,6 +1947,11 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 		if err := bindSavedJudge(ctx, tx.Reader(), repo, c, receipt, &options); err != nil {
 			return err
 		}
+		// An item another path finished (closed, resolved) is settled as terminal;
+		// moving it to landed needs a reopen the drain does not own.
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, StateLanded); err != nil {
+			return err
+		}
 		if _, err := item.RecordJudge(ctx, tx, receipt.Raw, options); err != nil {
 			return err
 		}

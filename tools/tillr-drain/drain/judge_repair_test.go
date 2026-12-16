@@ -410,3 +410,37 @@ func TestJudgeUnreadableWithInterruptedVerifyIsHeldNotReplanned(t *testing.T) {
 		}
 	}
 }
+
+// A judged landing of an item another path already closed settles as a terminal
+// item. It must not reach the item move, which refuses to leave the closed state
+// without a reason, and it must leave the closed item unchanged.
+func TestRecordLandedJudgeSettlesClosedItemAsTerminal(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c := prepareJudgeCandidate(t, "pass")
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("judgeCandidate = (%v, %v), refused=%v detail=%q", accepted, err, res.RefusedSteps, res.Detail)
+	}
+	checked, err := l.checkJudgeForLanding(ctx, judged)
+	if err != nil {
+		t.Fatalf("checkJudgeForLanding: %v", err)
+	}
+	checked.Options.Landed = runGit(t, f.root, "rev-parse", TrunkRef)
+	judged.Judge = checked
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, judged.ItemID, "closed by an earlier run", "operator", l.cfg.Now())
+		return err
+	})
+	err = l.recordLandedJudge(ctx, judged)
+	if terminal := asItemTerminal(err); terminal == nil {
+		t.Fatalf("recordLandedJudge on closed item err = %v, want itemTerminalError", err)
+	}
+	var state string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, judged.ItemID).Scan(&state)
+	})
+	if state != "closed" {
+		t.Fatalf("item state = %q, want closed", state)
+	}
+}
