@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/workflow"
 )
 
@@ -336,8 +337,11 @@ func (e Engine) invoke(ctx context.Context, stage string, r Reader) (*Verdict, i
 		return nil, 78, "", false, errors.New("agent reviewer is not configured")
 	}
 	v, err := e.Hooks.Review(ctx, r.ID, r.Spec)
-	if err == nil && v.Valid && v.Status == "stalled" {
-		return &v, 75, "", false, nil
+	if err == nil && v.Valid {
+		classified := checkresult.Classify(checkresult.Observation{Source: checkresult.ResultWord, Word: v.Status})
+		if classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled {
+			return &v, 75, "", false, nil
+		}
 	}
 	if err != nil {
 		return &v, 75, "", false, err
