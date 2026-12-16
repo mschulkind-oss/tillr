@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,99 @@ func TestACandidateWhoseBaseIsNotInItsCheckoutHoldsTheItem(t *testing.T) {
 	fault, ok := faultOf(t, f, c.ItemID)
 	if !ok || fault.Reason != ReasonCandidateMismatch || !strings.Contains(fault.Detail, c.BaseSHA) || !strings.Contains(fault.Detail, c.Worktree) {
 		t.Fatalf("fault = %+v (%v), want a candidate mismatch naming the base and the checkout", fault, ok)
+	}
+}
+
+func TestMissingPreservedRefWithLiveCandidateStillFaults(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	ref := preservedPrefix + c.RunID
+	if err := appendJudgment(context.Background(), f.storePath, workPreservedKind, "run", c.RunID, PreservedWork{
+		RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Ref: ref, Repository: f.root,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record missing-ref retention: %v", err)
+	}
+
+	err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, c.BaseSHA, "retry stale preservation")
+	if err == nil || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("preserveWorkFromBase = %v, want missing-ref failure naming %s", err, ref)
+	}
+	if stop := l.retainUnpreserved(context.Background(), c.LaneID, c.RunID, c.HeadSHA, err); stop != stopLaneRetained {
+		t.Fatalf("retainUnpreserved = %q, want %q", stop, stopLaneRetained)
+	}
+	fault, ok := faultOf(t, f, c.ItemID)
+	if !ok || fault.Reason != ReasonPreserveFailed {
+		t.Fatalf("fault = %+v/%v, want preserve-failed for live candidate", fault, ok)
+	}
+}
+
+func TestMissingPreservedRefWithLiveRetirementCandidateStillFaults(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	ref := preservedPrefix + c.RunID
+	if err := appendJudgment(context.Background(), f.storePath, workPreservedKind, "run", c.RunID, PreservedWork{
+		RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Ref: ref, Repository: f.root,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record missing-ref retention: %v", err)
+	}
+	if err := appendJudgment(context.Background(), f.storePath, candidateRetirementKind, "run", c.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record candidate retirement: %v", err)
+	}
+	// Make the candidate commit part of trunk, so only candidate lifecycle determines liveness.
+	runGit(t, f.root, "merge", "--ff-only", c.HeadSHA)
+
+	err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, c.BaseSHA, "retry stale preservation")
+	if err == nil || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("preserveWorkFromBase = %v, want missing-ref failure naming %s", err, ref)
+	}
+	if stop := l.retainUnpreserved(context.Background(), c.LaneID, c.RunID, c.HeadSHA, err); stop != stopLaneRetained {
+		t.Fatalf("retainUnpreserved = %q, want %q", stop, stopLaneRetained)
+	}
+	fault, ok := faultOf(t, f, c.ItemID)
+	if !ok || fault.Reason != ReasonPreserveFailed {
+		t.Fatalf("fault = %+v/%v, want preserve-failed for live retirement candidate", fault, ok)
+	}
+}
+
+func TestMissingPreservedRefStillFaultsForNonCandidateDirtyWorktree(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	recordMissingPreservedRefForTest(t, f, l, c)
+	if err := appendJudgment(context.Background(), f.storePath, examinationDoneKind, "run", c.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record examination: %v", err)
+	}
+	writeForkFile(t, filepath.Join(l.laneTarget(c.LaneID), "dirty.txt"), "uncommitted\n")
+	assertMissingPreservedRefFaultsForTest(t, f, l, c, preservedPrefix+c.RunID)
+}
+
+func TestMissingPreservedRefStillFaultsForNonCandidateUnlandedCommit(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	recordMissingPreservedRefForTest(t, f, l, c)
+	if err := appendJudgment(context.Background(), f.storePath, examinationDoneKind, "run", c.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record examination: %v", err)
+	}
+	assertMissingPreservedRefFaultsForTest(t, f, l, c, preservedPrefix+c.RunID)
+}
+
+func recordMissingPreservedRefForTest(t *testing.T, f refusalLoopFixture, l *Loop, c Candidate) {
+	t.Helper()
+	ref := preservedPrefix + c.RunID
+	if err := appendJudgment(context.Background(), f.storePath, workPreservedKind, "run", c.RunID, PreservedWork{
+		RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Ref: ref, Repository: f.root,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record missing-ref retention: %v", err)
+	}
+}
+
+func assertMissingPreservedRefFaultsForTest(t *testing.T, f refusalLoopFixture, l *Loop, c Candidate, ref string) {
+	t.Helper()
+	err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, c.BaseSHA, "retry stale preservation")
+	if err == nil || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("preserveWorkFromBase = %v, want missing-ref failure naming %s", err, ref)
+	}
+	if stop := l.retainUnpreserved(context.Background(), c.LaneID, c.RunID, c.HeadSHA, err); stop != stopLaneRetained {
+		t.Fatalf("retainUnpreserved = %q, want %q", stop, stopLaneRetained)
+	}
+	fault, ok := faultOf(t, f, c.ItemID)
+	if !ok || fault.Reason != ReasonPreserveFailed {
+		t.Fatalf("fault = %+v/%v, want preserve-failed for non-candidate work", fault, ok)
 	}
 }
 

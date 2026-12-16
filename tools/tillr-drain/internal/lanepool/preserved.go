@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -296,6 +297,83 @@ func (h RepoHost) WorkStartBase(ctx context.Context, lane, runID, target, base s
 	return head
 }
 
+func (h RepoHost) missingPreservedWorkIsLive(ctx context.Context, lane, runID, target, base string, old preserved.PreservedWork) (bool, error) {
+	if old.IndexRef != "" && !strings.ContainsAny(old.IndexRef, "^~") {
+		refs, err := h.git(ctx, target, "for-each-ref", "--format=%(refname)", old.IndexRef)
+		if err != nil {
+			return false, err
+		}
+		for _, ref := range strings.Split(refs, "\n") {
+			if ref == old.IndexRef {
+				return true, nil
+			}
+		}
+	}
+	s, err := store.OpenRead(ctx, h.Store)
+	if err != nil {
+		return false, err
+	}
+	var candidate bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`
+			SELECT
+				COALESCE((
+					SELECT MAX(seq) FROM events
+					WHERE kind IN (?, ?, ?, ?, ?) AND object_type = 'run' AND object_id = ?
+				), 0) > COALESCE((
+					SELECT MAX(seq) FROM events
+					WHERE kind IN (?, ?, ?, ?) AND object_type = 'run' AND object_id = ?
+				), 0)`,
+			runhistory.CandidateReadyKind, runhistory.CandidateRetirementKind, runhistory.CandidatePreparedKind, runhistory.CandidateCarriedKind, storelog.CandidateRegateKind, runID,
+			runhistory.ExaminationDoneKind, runhistory.CandidateRewriteConflictKind, "drain.candidate-discarded", "drain.candidate-superseded", runID).Scan(&candidate)
+	})
+	s.Close()
+	if err != nil || candidate {
+		return candidate, err
+	}
+	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(status) != "" {
+		return true, nil
+	}
+	head, err := h.revParse(ctx, target, "HEAD")
+	if err != nil {
+		return false, err
+	}
+	// Only the host's own trunk is a trusted baseline. A fork worktree's local
+	// branch can hold the unlanded work itself, so it falls back to the recorded base.
+	if same, ok := h.sharesRepository(ctx, target); ok && same {
+		if trunk, err := h.revParse(ctx, h.Root, h.trunkRef()); err == nil {
+			contained, err := ContainsCommit(ctx, target, head, trunk)
+			if err != nil {
+				return false, err
+			}
+			return !contained, nil
+		}
+	}
+	if base == "" {
+		return true, nil
+	}
+	contained, err := ContainsCommit(ctx, target, head, base)
+	if err != nil {
+		return false, err
+	}
+	return !contained, nil
+}
+
+func (h RepoHost) pruneMissingPreservedWork(ctx context.Context, p preserved.PreservedWork) error {
+	s, err := store.Open(ctx, h.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return runhistory.AppendEffect(tx, WorkPrunedKind, p.RunID, p, h.now())
+	})
+}
+
 func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, reason string) error {
 	if runID == "" {
 		return nil
@@ -349,7 +427,17 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 			return drainmodel.Externalf("preserved ref %s names a different run", ref)
 		}
 	} else if old != nil {
-		return drainmodel.Externalf("preserved ref %s is missing without a retention record; retain lane %s", ref, lane)
+		live, err := h.missingPreservedWorkIsLive(ctx, lane, runID, target, base, *old)
+		if err != nil {
+			return err
+		}
+		if live {
+			return drainmodel.Externalf("preserved ref %s is missing while lane %s still has work to preserve", ref, lane)
+		}
+		if err := h.pruneMissingPreservedWork(ctx, *old); err != nil {
+			return err
+		}
+		return nil
 	}
 	// A lock a killed git left would refuse the lane's reset after this (index_lock.go).
 	if err := h.clearStaleIndexLock(ctx, lane, runID); err != nil {

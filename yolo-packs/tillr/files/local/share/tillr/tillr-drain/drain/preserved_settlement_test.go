@@ -42,6 +42,73 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 	return f, l, d, rec
 }
 
+func TestClearFaultReconcilesMissingPreservedRefWithoutLiveWork(t *testing.T) {
+	ctx := context.Background()
+	f, l, d, rec := savedFixture(t)
+	if stop := l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), "saved before stale ref"); stop != "" {
+		t.Fatalf("initial abandon: %s", stop)
+	}
+	if err := appendJudgment(ctx, f.storePath, examinationDoneKind, "run", rec.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("record candidate examination: %v", err)
+	}
+	ref := preservedPrefix + rec.RunID
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var examined bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`, examinationDoneKind, rec.RunID).Scan(&examined); err != nil {
+			return err
+		}
+		if !examined {
+			t.Fatalf("run %s was not examined before missing-ref reconciliation", rec.RunID)
+		}
+		var candidateSeq, doneSeq int
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind IN (?, ?, ?, ?) AND object_type = 'run' AND object_id = ?`, candidateReadyKind, candidateRetirementKind, candidatePreparedKind, candidateCarriedKind, rec.RunID).Scan(&candidateSeq); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?`, examinationDoneKind, rec.RunID).Scan(&doneSeq); err != nil {
+			return err
+		}
+		if doneSeq <= candidateSeq {
+			t.Fatalf("examined seq %d does not follow candidate seq %d", doneSeq, candidateSeq)
+		}
+		return nil
+	})
+	runGit(t, f.root, "update-ref", "-d", ref)
+	if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, ReasonPreserveFailed, "missing preserved ref "+ref); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	fault, ok := faultOf(t, f, d.ItemID)
+	if !ok {
+		t.Fatal("preserve-failed fault was not recorded")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return ClearItemFault(tx, d.ItemID, fault.Seq, l.cfg.Now())
+	})
+	if err := l.preserveWorkFromBase(ctx, d.LaneID, rec.RunID, runGit(t, f.root, "rev-parse", TrunkRef), "reconcile examined missing ref"); err != nil {
+		t.Fatalf("reconcile examined missing ref: %v", err)
+	}
+
+	if _, ok := gitRefExists(t, f.root, ref); ok {
+		t.Fatalf("stale preserved ref %s unexpectedly reappeared", ref)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, held := faults[d.ItemID]; held {
+			t.Fatalf("re-faulted after clear-fault: %+v", fault)
+		}
+		saved, err := ReadPreservedWork(r)
+		if err != nil {
+			return err
+		}
+		if len(saved) != 1 || !saved[0].Pruned {
+			t.Fatalf("stale retention record = %+v, want pruned", saved)
+		}
+		return nil
+	})
+}
+
 type objectionCountingSteps struct {
 	*recordingSteps
 	gates int
