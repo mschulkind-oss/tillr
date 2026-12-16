@@ -18,4 +18,6 @@ const (
 	ExitExternal = 4
 	// ExitInternal: a bug, not an outcome; any write transaction is rolled back.
 	ExitInternal = 5
+	// ExitStalled: the run stopped making observable progress (a watchdog verdict).
+	ExitStalled = 6
 )

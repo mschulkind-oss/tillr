@@ -1,0 +1,21 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.select-request",
+  "id": "adapter-select-request",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "check_id": "go-test-tillr-gate",
+    "worktree": "/work/tree",
+    "workdir": ".",
+    "base_sha": "1111111",
+    "head_sha": "2222222",
+    "changed_paths": [
+      "tools/tillr-gate/gate/adapter.go"
+    ]
+  }
+}

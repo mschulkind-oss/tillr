@@ -1,0 +1,32 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.run-request",
+  "id": "adapter-run-request",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "check_id": "observatory-web",
+    "worktree": "/work/tree",
+    "workdir": "tools/tillr-view/web",
+    "scratch_dir": "/scratch/check",
+    "mode": "include",
+    "tests": [
+      {
+        "adapter": "vitest",
+        "suite": "tools/tillr-view/web:tests/app.test.ts",
+        "case": [
+          "app",
+          "renders header"
+        ]
+      }
+    ],
+    "require_present": true,
+    "cache": false,
+    "race": false,
+    "repeat": 1
+  }
+}

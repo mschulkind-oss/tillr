@@ -1,0 +1,37 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.run-result",
+  "id": "adapter-run-result",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "check_id": "observatory-web",
+    "adapter": "vitest",
+    "status": "fail",
+    "duration_ms": 612,
+    "tests": [
+      {
+        "id": {
+          "adapter": "vitest",
+          "suite": "tools/tillr-view/web:tests/app.test.ts",
+          "case": [
+            "app",
+            "renders header"
+          ]
+        },
+        "outcome": "fail",
+        "failure_kind": "assertion",
+        "duration_ms": 39,
+        "cached": false,
+        "where": "tools/tillr-view/web/tests/app.test.ts",
+        "assertion": "expected header",
+        "output": "FAIL app \u003e renders header\n"
+      }
+    ],
+    "unattributed_errors": []
+  }
+}

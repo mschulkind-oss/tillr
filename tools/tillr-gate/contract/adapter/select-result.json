@@ -1,0 +1,29 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.select-result",
+  "id": "adapter-select-result",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "check_id": "go-test-tillr-gate",
+    "adapter": "go-test",
+    "selection_ms": 12,
+    "none": false,
+    "selected_suites": [
+      "tools/tillr-gate:github.com/mschulkind-oss/tillr-gate/gate"
+    ],
+    "selected_tests": [
+      {
+        "adapter": "go-test",
+        "suite": "tools/tillr-gate:github.com/mschulkind-oss/tillr-gate/gate",
+        "case": [
+          "TestTestIDKeyRoundTrip"
+        ]
+      }
+    ]
+  }
+}

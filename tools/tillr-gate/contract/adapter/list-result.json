@@ -1,0 +1,27 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.list-result",
+  "id": "adapter-list-result",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "check_id": "go-test-tillr-gate",
+    "adapter": "go-test",
+    "tests": [
+      {
+        "id": {
+          "adapter": "go-test",
+          "suite": "tools/tillr-gate:github.com/mschulkind-oss/tillr-gate/gate",
+          "case": [
+            "TestTestIDKeyRoundTrip"
+          ]
+        },
+        "file": "tools/tillr-gate/gate/adapter_test.go"
+      }
+    ]
+  }
+}

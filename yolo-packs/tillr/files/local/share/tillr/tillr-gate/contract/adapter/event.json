@@ -1,0 +1,25 @@
+{
+  "record_version": 1,
+  "kind": "gate.adapter.event",
+  "id": "adapter-event",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "adapter": "vitest",
+    "seq": 1,
+    "event": "test-finished",
+    "id": {
+      "adapter": "vitest",
+      "suite": "tools/tillr-view/web:tests/app.test.ts",
+      "case": [
+        "app",
+        "renders header"
+      ]
+    },
+    "outcome": "pass"
+  }
+}
