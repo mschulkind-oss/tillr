@@ -844,6 +844,13 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	if err != nil {
 		return false, err
 	}
+	if c.Judge != nil {
+		landedTree, err := l.revParse(ctx, c.Worktree, c.HeadSHA+"^{tree}")
+		if err != nil {
+			return false, err
+		}
+		readers = skipJudgedLandingReader(readers, c.Judge, landedTree)
+	}
 	for _, r := range readers {
 		route.Readers = append(route.Readers, r.Name)
 	}
@@ -974,6 +981,22 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	default:
 		return false, l.returnPostGateObjections(ctx, c, decided, result)
 	}
+}
+
+// skipJudgedLandingReader drops the landing reader when a completed judge pass already
+// covers the exact landed tree: the judge answered the same whole-candidate question on that
+// tree. Any other receipt, including none, leaves the readers unchanged.
+func skipJudgedLandingReader(readers []postgatereview.Reader, receipt *JudgeReceipt, landedTree string) []postgatereview.Reader {
+	if receipt == nil || len(receipt.Raw) == 0 || receipt.Options.Tree != landedTree {
+		return readers
+	}
+	kept := make([]postgatereview.Reader, 0, len(readers))
+	for _, r := range readers {
+		if r.Name != "landing" {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 func reusablePostGateReaders(readers []postgatereview.Reader, priorPasses map[string]string) ([]postgatereview.Reader, []string) {
