@@ -48,7 +48,7 @@ func run(runPattern string) error {
 	defer cleanup()
 
 	repo := filepath.Join(temp, "repo")
-	cloneCmd := exec.Command("git", "clone", "--quiet", "--local", source, repo)
+	cloneCmd := exec.Command("git", "clone", "--quiet", "--local", "--no-hardlinks", source, repo)
 	if out, err := cloneCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone failed: %w\n%s", err, out)
 	}
