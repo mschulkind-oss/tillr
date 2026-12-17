@@ -252,3 +252,58 @@ func TestADesignRetryOfARaisedOrAwaitingConflictWithTransientFaultClearsItAndDis
 		})
 	}
 }
+
+func retryDesignRunAck(t *testing.T, f refusalLoopFixture, l *Loop, runID, ack string) (Retry, error) {
+	t.Helper()
+	s, err := store.Open(context.Background(), f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var retry Retry
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		var err error
+		retry, err = AuthorizeRetry(context.Background(), tx, RetryRequest{
+			ItemID: "item-a", RunID: runID, By: "the owner", Why: "the stream stalled", Acknowledge: ack,
+			At: l.cfg.Now().Add(time.Minute),
+		})
+		return err
+	})
+	return retry, err
+}
+
+// A design run a stream-silence stall timed out is left unjudged: the node it ran records
+// `unjudged`, and the item holds as run-unjudged over a raised conflict. The why face says
+// to retry it with `--acknowledge unjudged`, so that retry clears the hold and raises the
+// conflict again; without the acknowledgment the retry is refused as before.
+func TestADesignRetryAcknowledgedUnjudgedClearsARunUnjudgedHoldOnARaisedConflict(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, "stream-silence")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'design',?,'unjudged')`, design)
+		return err
+	})
+	settleDesign(t, l)
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" {
+		t.Fatalf("fixture: conflict = %+v, want raised/design", c)
+	}
+	if held := decisionFor(t, l, "item-a"); held.decision.Action != ActionHold || held.decision.Reason != ReasonRunUnjudged {
+		t.Fatalf("pre-retry decision = %+v, want ActionHold/%s", held.decision, ReasonRunUnjudged)
+	}
+	if _, err := retryDesignRun(t, f, l, design); err == nil || !strings.Contains(err.Error(), "the loop moves") {
+		t.Fatalf("a retry without the unjudged acknowledgment was not refused: %v", err)
+	}
+	retry, err := retryDesignRunAck(t, f, l, design, RetryAckUnjudged)
+	if err != nil {
+		t.Fatalf("design retry acknowledging unjudged was refused: %v", err)
+	}
+	if retry.SupersedesRunID != design {
+		t.Fatalf("retry.SupersedesRunID = %q, want %q", retry.SupersedesRunID, design)
+	}
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+		t.Fatalf("conflict after retry = %+v, want raised/design", c)
+	}
+	if p := decisionFor(t, l, "item-a"); p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
+		t.Fatalf("the design seat is not dispatched after the unjudged retry: %+v", p.decision)
+	}
+}

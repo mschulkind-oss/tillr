@@ -92,7 +92,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	c := conflicts[req.ItemID]
 	nodeFailed := false
 	if (c.Status == "raised" || c.Status == "awaiting") && !clearableFault {
-		nodeFailed, err = isDesignNodeFailedHold(r, req.ItemID, req.RunID, nodeHold, workflowReleasedKind)
+		nodeFailed, err = isDesignNodeFailedHold(r, req.ItemID, req.RunID, req.Acknowledge, nodeHold, workflowReleasedKind)
 		if err != nil {
 			return nil, err
 		}
@@ -112,8 +112,8 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
 	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):
 		// An active resume-failed, settle-failed, judge-unreadable or node-answer-unread fault, or a
-		// node-failed hold on
-		// the named design run, prevents the loop from dispatching the design seat:
+		// node-failed hold (or, acknowledged as unjudged, a run-unjudged hold) on the named design
+		// run, prevents the loop from dispatching the design seat:
 		// clear the hold and raise the conflict again.
 	case c.Status == "awaiting" || c.Status == "raised":
 		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
@@ -185,7 +185,11 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	return &retry, nil
 }
 
-func isDesignNodeFailedHold(r *store.Reader, itemID, runID string, nodeHold func(*store.Reader, string) (string, error), workflowReleasedKind string) (bool, error) {
+// isDesignNodeFailedHold answers whether the item's hold is a node hold on runID: a node-failed
+// hold, or a run-unjudged hold the operator acknowledges as unjudged (a design run a wall cut
+// short, or a stream-silence stall, left unjudged). An unacknowledged run-unjudged hold is not
+// this retry's to clear.
+func isDesignNodeFailedHold(r *store.Reader, itemID, runID, ack string, nodeHold func(*store.Reader, string) (string, error), workflowReleasedKind string) (bool, error) {
 	if nodeHold == nil || workflowReleasedKind == "" {
 		return false, nil
 	}
@@ -210,16 +214,22 @@ func isDesignNodeFailedHold(r *store.Reader, itemID, runID string, nodeHold func
 	if err != nil {
 		return false, storelog.ReadFailure(err)
 	}
-	if !strings.HasPrefix(hold, "node-failed: ") {
+	var outcome string
+	switch {
+	case strings.HasPrefix(hold, "node-failed: "):
+		outcome = "failed"
+	case hold == drainmodel.ReasonRunUnjudged && ack == runhistory.RetryAckUnjudged:
+		outcome = "unjudged"
+	default:
 		return false, nil
 	}
 	var failedRunID string
 	err = r.QueryRow(
 		`SELECT n.run_id FROM node_runs n JOIN runs r ON r.run_id = n.run_id
 		 WHERE n.item_id = ? AND n.attempt = (SELECT MAX(attempt) FROM node_runs WHERE item_id = ?)
-		   AND n.outcome = 'failed'
+		   AND n.outcome = ?
 		 ORDER BY n.rowid DESC LIMIT 1`,
-		itemID, itemID,
+		itemID, itemID, outcome,
 	).Scan(&failedRunID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

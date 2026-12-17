@@ -63,6 +63,8 @@ func endDesignRunWith(t *testing.T, f refusalLoopFixture, l *Loop, step, report,
 	state, cause, exit := run.StateExited, run.EndNormalExit, countPtr(0)
 	if step == "orphaned" || step == "reclaimed" {
 		state, cause, exit = run.StateTimedOut, run.EndLeaseReclaimed, nil
+	} else if step == "stream-silence" {
+		state, cause, exit = run.StateTimedOut, run.EndStreamSilence, nil
 	} else if step == "infrastructure" {
 		exit = countPtr(4)
 	} else if step == "killed" {
@@ -88,7 +90,7 @@ func endDesignRunWith(t *testing.T, f refusalLoopFixture, l *Loop, step, report,
 		if step == "infrastructure" || step == "killed" || step == "exit-143" {
 			return nil
 		}
-		if step == "reclaimed" {
+		if step == "reclaimed" || step == "stream-silence" {
 			// A lease reclaimed after its loop died (a jail relaunch): no refusal and no
 			// orphan record, only the terminal record the reclaim wrote.
 			return nil
