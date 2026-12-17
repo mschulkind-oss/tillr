@@ -104,7 +104,8 @@ func putTrunkObstacleChecks(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(checks, "gate-budget-test.json"), `{"id":"gate-budget-test","scope":"tree","tier":"heavy"}`)
-	writeForkFile(t, filepath.Join(root, "tools", "fork-check.py"), `print('{"declarations": [{"id":"go-tool/unit","tier":"rolling"},{"id":"tillr-docs","tier":"landing"}]}')`)
+	writeForkFile(t, filepath.Join(checks, "go-tool-unit.json"), `{"id":"go-tool/unit","scope":"tree","tier":"heavy"}`)
+	writeForkFile(t, filepath.Join(checks, "tillr-docs.json"), `{"id":"tillr-docs","scope":"tree","tier":"landing"}`)
 }
 
 // TestRequestObstacleHoldsRecordKindAndFields covers every obstacle kind on a filed
