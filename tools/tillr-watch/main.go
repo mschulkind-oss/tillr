@@ -47,7 +47,7 @@ All command forms:
   tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled [--include-resolved]] [--recent DUR] [--json]
   tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch subscribe (--store PATH | --state PATH) --consumer ID [--once] [--timeout DUR] [--fallback-poll DUR] [--no-notify]
-  tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-notify] [--seen-through SEQ]
+  tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-reminders] [--no-notify] [--seen-through SEQ]
   tillr watch seen (--store PATH | --state PATH) --through SEQ [--owner ID]
   tillr watch ack ID (--store PATH | --state PATH) --by ACTOR [--note TEXT]
   tillr watch investigate ID (--store PATH | --state PATH) --by ACTOR --cause TEXT --evidence TEXT
@@ -174,7 +174,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	var dir, owner, root, recentStr string
 	var timeout, fallbackPoll, unsettledRemindAfter, fixStallAfter, recent time.Duration
 	var cursor int64
-	var once, follow, noNotify, asJSON, onlyUnsettled, includeResolved, noShipped bool
+	var once, follow, noNotify, noReminders, asJSON, onlyUnsettled, includeResolved, noShipped bool
 	switch face {
 	case "eval", "wait", "status", "daemon":
 		f.StringVar(&dir, "rules", "", "directory of TOML rules")
@@ -199,6 +199,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.DurationVar(&fallbackPoll, "fallback-poll", defaultFallbackPoll, "fallback poll interval")
 		f.DurationVar(&unsettledRemindAfter, "unsettled-remind-after", watch.DefaultUnsettledRemindAfter, "re-emit unsettled alerts after this interval")
 		f.DurationVar(&fixStallAfter, "fix-stall-after", watch.DefaultFixStallAfter, "wake quiet item-linked alerts after this idle duration")
+		f.BoolVar(&noReminders, "no-reminders", false, "suppress UNSETTLED reminder wakes; wake only on new notices")
 		f.BoolVar(&noNotify, "no-notify", false, "disable notification socket subscription")
 		f.Int64Var(&cursor, "seen-through", -1, "confirm a previously shown cursor before evaluation")
 	case "seen":
@@ -288,7 +289,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		return runStateFace(ctx, stateFace{
 			face: face, path: dbPath, rules: rules, rulesDir: dir, root: root, noShipped: noShipped,
 			owner: owner, timeout: timeout, fallbackPoll: fallbackPoll, unsettledRemindAfter: unsettledRemindAfter,
-			follow: follow, noNotify: noNotify, cursor: cursor, seenThrough: set["seen-through"] || set["through"],
+			follow: follow, noNotify: noNotify, noReminders: noReminders, cursor: cursor, seenThrough: set["seen-through"] || set["through"],
 			asJSON: asJSON, onlyUnsettled: onlyUnsettled, includeResolved: includeResolved, recent: recent,
 		}, out, stderr, ticks, hooks)
 	}
@@ -321,6 +322,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			fixStallAfter:        fixStallAfter,
 			follow:               follow,
 			noNotify:             noNotify,
+			noReminders:          noReminders,
 			ticks:                ticks,
 			hooks:                hooks,
 		}

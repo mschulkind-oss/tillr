@@ -577,13 +577,14 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		}
 		defer rows.Close()
 		type pendingReminder struct {
-			reminder       UnsettledReminder
-			trackingItemID string
-			quietWakeCause string
-			escalatedTo    string
-			triageRunID    string
-			escalationRung int
-			unsettledAt    int64
+			reminder         UnsettledReminder
+			trackingItemID   string
+			quietWakeCause   string
+			escalatedTo      string
+			triageRunID      string
+			escalationRung   int
+			unsettledAt      int64
+			remindedRecently bool
 		}
 		var candidates []pendingReminder
 		for rows.Next() {
@@ -617,6 +618,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				QuietActive:       false,
 				ElapsedMS:         now.Sub(time.UnixMilli(unsettledAt)).Milliseconds(),
 				RemindAfterMS:     remindAfter.Milliseconds(),
+				RemindedRecently:  remindedRecently(lastReminded, now, remindAfter),
 			}, episodeHandlers{}); stepErr != nil {
 				continue
 			}
@@ -627,13 +629,14 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			}
 			r.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(unsettledAt)))
 			candidates = append(candidates, pendingReminder{
-				reminder:       r,
-				trackingItemID: trackingItemID,
-				quietWakeCause: quietWakeCause,
-				escalatedTo:    escalatedTo,
-				triageRunID:    triageRunID,
-				escalationRung: escalationRung,
-				unsettledAt:    unsettledAt,
+				reminder:         r,
+				remindedRecently: remindedRecently(lastReminded, now, remindAfter),
+				trackingItemID:   trackingItemID,
+				quietWakeCause:   quietWakeCause,
+				escalatedTo:      escalatedTo,
+				triageRunID:      triageRunID,
+				escalationRung:   escalationRung,
+				unsettledAt:      unsettledAt,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -673,6 +676,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				QuietActive:       quietActive,
 				ElapsedMS:         now.Sub(time.UnixMilli(c.unsettledAt)).Milliseconds(),
 				RemindAfterMS:     remindAfter.Milliseconds(),
+				RemindedRecently:  c.remindedRecently,
 			}, episodeHandlers{}); stepErr != nil {
 				continue
 			}
@@ -681,6 +685,13 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		return nil
 	})
 	return reminders, err
+}
+
+// remindedRecently reports whether an episode was reminded less than
+// remindAfter ago, so it is not due again even if the owner-level batch
+// cooldown has been lost.
+func remindedRecently(lastReminded sql.NullInt64, now time.Time, remindAfter time.Duration) bool {
+	return lastReminded.Valid && now.Sub(time.UnixMilli(lastReminded.Int64)) < remindAfter
 }
 
 // MarkReminded stamps last_reminded_at on the given episodes and the owner's

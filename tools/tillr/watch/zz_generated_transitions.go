@@ -207,6 +207,7 @@ type RemindInput struct {
 	QuietActive       bool
 	ElapsedMS         int64
 	RemindAfterMS     int64
+	RemindedRecently  bool
 }
 
 type RemindOutput struct {

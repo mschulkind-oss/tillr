@@ -340,7 +340,7 @@ type stateFace struct {
 	owner                                  string
 	timeout, fallbackPoll                  time.Duration
 	unsettledRemindAfter                   time.Duration
-	follow, noNotify                       bool
+	follow, noNotify, noReminders          bool
 	cursor                                 int64
 	seenThrough                            bool
 	asJSON, onlyUnsettled, includeResolved bool
@@ -429,7 +429,7 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 	opts := waitOptions{
 		owner: p.owner, storePath: p.path, rulesPath: p.rulesDir, root: p.root, noShippedRules: p.noShipped,
 		stateMode: true, timeout: p.timeout, fallbackPoll: p.fallbackPoll, unsettledRemindAfter: p.unsettledRemindAfter,
-		follow: p.follow, noNotify: p.noNotify, ticks: ticks, hooks: hooks,
+		follow: p.follow, noNotify: p.noNotify, noReminders: p.noReminders, ticks: ticks, hooks: hooks,
 	}
 	if p.seenThrough {
 		opts.seenThrough = p.cursor

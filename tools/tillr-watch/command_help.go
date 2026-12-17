@@ -25,6 +25,7 @@ var commandHelpOptions = map[string]string{
   --seen-through SEQ
   --fallback-poll DUR
   --unsettled-remind-after DUR
+  --no-reminders
   --fix-stall-after DUR
   --no-notify
   --rules DIR

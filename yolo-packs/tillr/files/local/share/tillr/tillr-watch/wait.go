@@ -64,6 +64,7 @@ type waitOptions struct {
 	fixStallAfter        time.Duration
 	follow               bool
 	noNotify             bool
+	noReminders          bool
 	seenThrough          int64
 	rearmThrough         int64
 	ticks                <-chan time.Time
@@ -260,7 +261,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			lastNotices = notices
 		}
 		var reminders []watch.UnsettledReminder
-		if changed || !checkedDelivery || (tick && opts.unsettledRemindAfter > 0) {
+		if !opts.noReminders && (changed || !checkedDelivery || (tick && opts.unsettledRemindAfter > 0)) {
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 				var err error
 				reminders, err = e.UnsettledReminders(ctx, opts.owner, opts.unsettledRemindAfter)
@@ -975,6 +976,9 @@ func (o waitOptions) rearm(through int64) string {
 	}
 	if o.noNotify {
 		cmd += " --no-notify"
+	}
+	if o.noReminders {
+		cmd += " --no-reminders"
 	}
 	if through < 0 {
 		through = 0

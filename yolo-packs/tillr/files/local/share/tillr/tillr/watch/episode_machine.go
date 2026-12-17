@@ -126,7 +126,7 @@ func (episodeHandlers) IsReminderDue(_ context.Context, in RemindInput) (bool, e
 	if in.EscalatedTo == "owner" || (in.EscalationRung == 1 && in.EscalatedTo == "") || in.ActiveTriageRunID != "" {
 		return false, nil
 	}
-	if in.QuietActive {
+	if in.QuietActive || in.RemindedRecently {
 		return false, nil
 	}
 	return in.RemindAfterMS > 0 && in.ElapsedMS >= in.RemindAfterMS, nil
