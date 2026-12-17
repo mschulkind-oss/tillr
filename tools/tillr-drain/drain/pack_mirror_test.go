@@ -578,7 +578,7 @@ func TestConcurrentSupportFileLandingsKeepSupportRevisionFresh(t *testing.T) {
 	)
 	writePackFixture(t, f.root, "yolo-packs/tillr/pack.json", "{}\n")
 	writePackFixture(t, f.root, "tools/tillr/buildstamp/build.go", "package buildstamp\n")
-	writePackFixture(t, f.root, supportFile1, `{"id":"first"}`+"\n")
+	writePackFixture(t, f.root, supportFile1, `{"name":"first","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"}],"edges":[]}`+"\n")
 	writePackFixture(t, f.root, "tools/tillr-run/backends/pi/init.sh", "#!/bin/sh\n")
 	var syncOut bytes.Buffer
 	if rc := packmirror.Sync(f.root, []string{"tillr", packmirror.WorkflowsMount, "tillr-run"}, &syncOut, &syncOut); rc != 0 {
@@ -594,7 +594,7 @@ func TestConcurrentSupportFileLandingsKeepSupportRevisionFresh(t *testing.T) {
 	t.Cleanup(func() {
 		_ = exec.Command("git", "-C", f.root, "worktree", "remove", "--force", change1Dir).Run()
 	})
-	writePackFixture(t, change1Dir, supportFile1, `{"id":"first","v":2}`+"\n")
+	writePackFixture(t, change1Dir, supportFile1, `{"name":"first","version":2,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"}],"edges":[]}`+"\n")
 	syncOut.Reset()
 	if rc := packmirror.Sync(change1Dir, []string{"tillr", packmirror.WorkflowsMount}, &syncOut, &syncOut); rc != 0 {
 		t.Fatalf("change1 packmirror.Sync failed (%d): %s", rc, syncOut.String())
@@ -694,7 +694,7 @@ func TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision(t *te
 	)
 	writePackFixture(t, f.root, "yolo-packs/tillr/pack.json", "{}\n")
 	writePackFixture(t, f.root, "tools/tillr/buildstamp/build.go", "package buildstamp\n")
-	writePackFixture(t, f.root, supportFile1, `{"id":"first"}`+"\n")
+	writePackFixture(t, f.root, supportFile1, `{"name":"first","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"}],"edges":[]}`+"\n")
 	writePackFixture(t, f.root, "tools/tillr-run/backends/pi/init.sh", "#!/bin/sh\n")
 	var syncOut bytes.Buffer
 	if rc := packmirror.Sync(f.root, []string{"tillr", packmirror.WorkflowsMount, "tillr-run"}, &syncOut, &syncOut); rc != 0 {
