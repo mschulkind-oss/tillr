@@ -251,7 +251,7 @@ func (l *Loop) clearLandedItemFaults(ctx context.Context) error {
 	}
 	var due bool
 	if err := l.readStore(ctx, func(r *store.Reader) (err error) {
-		due, err = itemfaultclear.AnyDue(r)
+		due, err = itemfaultclear.AnyDue(r, l.commitContains)
 		return err
 	}); err != nil || !due {
 		return err
@@ -262,9 +262,18 @@ func (l *Loop) clearLandedItemFaults(ctx context.Context) error {
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC())
+		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC(), l.commitContains)
 		return err
 	})
+}
+
+// commitContains reports whether descendant is ancestor or a commit after it in this
+// checkout's history. A commit git cannot resolve is not contained.
+func (l *Loop) commitContains(descendant, ancestor string) bool {
+	if len(descendant) < 7 || len(ancestor) < 7 {
+		return false
+	}
+	return exec.Command("git", "-C", l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant).Run() == nil
 }
 
 // observeRunningWithoutRun records the drain.running-without-run events behind the shipped

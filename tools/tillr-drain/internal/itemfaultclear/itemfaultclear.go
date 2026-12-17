@@ -12,9 +12,16 @@ import (
 )
 
 const (
-	edgeBlockedBy = "blocked_by"
-	by            = "drain"
+	edgeBlockedBy    = "blocked_by"
+	by               = "drain"
+	rollPendingKind  = "drain.roll-pending"
+	buildStartedKind = "drain.build-started"
+	roleDrain        = "drain"
 )
+
+// Containment reports whether the commit descendant is ancestor or a commit after it on
+// trunk history. An unknown commit is not contained.
+type Containment func(descendant, ancestor string) bool
 
 // Resolutions that end a fault held on an item. A closed item is not among them.
 var resolutions = map[string]bool{"landed": true, "resolved-elsewhere": true}
@@ -45,7 +52,7 @@ type queryer interface {
 
 // due answers each active item-fact fault whose blocker has landed or resolved elsewhere,
 // with that resolution.
-func due(r *store.Reader, q queryer) (map[string]string, []faults.Hold, error) {
+func due(r *store.Reader, q queryer, contains Containment) (map[string]string, []faults.Hold, error) {
 	held, err := faults.Read(r)
 	if err != nil {
 		return nil, nil, err
@@ -63,25 +70,72 @@ func due(r *store.Reader, q queryer) (map[string]string, []faults.Hold, error) {
 		case err != nil:
 			return nil, nil, err
 		}
-		if resolutions[state] {
-			out = append(out, f)
-			states[f.ItemID] = state
+		if !resolutions[state] {
+			continue
 		}
+		if state == "landed" {
+			held, err := rollHeld(q, contains, f.ClearItem)
+			if err != nil {
+				return nil, nil, err
+			}
+			if held {
+				continue
+			}
+		}
+		out = append(out, f)
+		states[f.ItemID] = state
 	}
 	return states, out, nil
 }
 
+// rollHeld reports whether a landed blocker's fix still waits for a binary roll. The fault
+// stays held while the live drain build does not contain the blocker's landed commit and
+// either a drain.roll-pending was recorded after the landing (the landing needs a roll), or
+// the newest drain.roll-pending is still active: its tip is not contained in the live build.
+func rollHeld(q queryer, contains Containment, blocker string) (bool, error) {
+	var landed string
+	var landedSeq int64
+	switch err := q.QueryRow(`SELECT COALESCE(trunk_after, ''), COALESCE(event_seq, 0) FROM landings WHERE item_id = ? AND result = 'landed' ORDER BY event_seq DESC, rowid DESC LIMIT 1`, blocker).Scan(&landed, &landedSeq); {
+	case err == sql.ErrNoRows || landed == "":
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	var tip string
+	var tipSeq int64
+	switch err := q.QueryRow(`SELECT COALESCE(object_id, ''), seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, rollPendingKind).Scan(&tip, &tipSeq); {
+	case err == sql.ErrNoRows:
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	var rev string
+	switch err := q.QueryRow(`SELECT COALESCE(json_extract(payload, '$.revision'), '') FROM events WHERE kind = ? AND json_extract(payload, '$.role') = ? ORDER BY seq DESC LIMIT 1`, buildStartedKind, roleDrain).Scan(&rev); {
+	case err == sql.ErrNoRows:
+		rev = ""
+	case err != nil:
+		return false, err
+	}
+	if rev != "" && contains(rev, landed) {
+		return false, nil
+	}
+	if tipSeq > landedSeq {
+		return true, nil
+	}
+	return rev == "" || !contains(rev, tip), nil
+}
+
 // AnyDue reports whether Sweep has a fault to clear, without writing.
-func AnyDue(r *store.Reader) (bool, error) {
-	_, out, err := due(r, r)
+func AnyDue(r *store.Reader, contains Containment) (bool, error) {
+	_, out, err := due(r, r, contains)
 	return len(out) > 0, err
 }
 
 // Sweep clears every active item-fact fault whose blocker has landed or resolved
 // elsewhere, appending drain.item-fault-cleared by "drain" with the blocker and its
 // resolution. It answers how many it cleared and writes nothing when none is due.
-func Sweep(tx *store.Tx, at time.Time) (int, error) {
-	states, out, err := due(tx.Reader(), tx)
+func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
+	states, out, err := due(tx.Reader(), tx, contains)
 	if err != nil {
 		return 0, err
 	}
