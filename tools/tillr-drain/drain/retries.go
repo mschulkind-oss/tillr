@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -659,7 +662,20 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		return Regate{}, Usagef("run %q has no lane worktree path", req.RunID)
 	}
 	var head string
-	if out, ferr, handled := boundaryPkg.RevParseFast(worktree, "rev-parse", "HEAD"); handled {
+	if _, statErr := os.Stat(worktree); errors.Is(statErr, os.ErrNotExist) {
+		// A pooled-slot run has no per-item worktree; its candidate is kept at refs/tillr/runs/<run-id>.
+		pinned, err := exec.CommandContext(ctx, "git", "-C", req.Root, "rev-parse", "--verify", "--quiet", drainmodel.PinRef(req.RunID)+"^{commit}").Output()
+		if err != nil {
+			return Regate{}, Usagef("lane %q worktree %s is absent and run %q has no preserved candidate at %s: %v", laneID, worktree, req.RunID, drainmodel.PinRef(req.RunID), err)
+		}
+		head = strings.TrimSpace(string(pinned))
+		if head != w.Candidate.HeadSHA {
+			return Regate{}, Usagef("lane %q no longer holds candidate head %s (pin %s names %s)", laneID, w.Candidate.HeadSHA, req.RunID, head)
+		}
+		if err := materializePinnedWorktree(ctx, req.Root, LaneBranch(req.LaneRoot, laneID), worktree, head); err != nil {
+			return Regate{}, Usagef("lane %q worktree %s cannot be materialized from %s: %v", laneID, worktree, drainmodel.PinRef(req.RunID), err)
+		}
+	} else if out, ferr, handled := boundaryPkg.RevParseFast(worktree, "rev-parse", "HEAD"); handled {
 		if ferr != nil {
 			return Regate{}, Usagef("lane %q worktree %s cannot be read: %v", laneID, worktree, ferr)
 		}
@@ -712,6 +728,18 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		}
 	}
 	return regate, nil
+}
+
+// materializePinnedWorktree recreates an absent lane worktree on the lane branch at the
+// pinned candidate commit. It refuses a worktree path that already exists.
+func materializePinnedWorktree(ctx context.Context, root, branch, worktree, sha string) error {
+	if out, err := exec.CommandContext(ctx, "git", "-C", root, "worktree", "prune").CombinedOutput(); err != nil {
+		return fmt.Errorf("pruning stale worktrees: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", root, "worktree", "add", "-B", branch, worktree, sha).CombinedOutput(); err != nil {
+		return fmt.Errorf("adding worktree: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func itemHasLiveOSWorker(r *store.Reader, storePath, itemID string, loadLive func() (map[string]bool, error)) (bool, error) {

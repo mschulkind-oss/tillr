@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -231,5 +232,52 @@ func TestRetryRegateRefusesWhenLaneNoLongerHoldsHead(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no longer holds candidate head") {
 		t.Fatalf("AuthorizeRegate err = %v, want refusal naming head mismatch", err)
+	}
+}
+
+func TestRetryRegateMaterializesPinnedWorktreeWhenItemWorktreeAbsent(t *testing.T) {
+	ctx := context.Background()
+	f, l, steps, reqID, firstCand := regateRefusedFixture(t)
+
+	// A pooled-slot run keeps its candidate at refs/tillr/runs/<run-id>; its per-item worktree is gone.
+	runGit(t, f.root, "update-ref", drainmodel.PinRef(firstCand.RunID), firstCand.HeadSHA)
+	target := filepath.Join(f.laneRoot, firstCand.LaneID, WorktreeDir)
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+
+	var regate Regate
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		var err error
+		regate, err = AuthorizeRegate(ctx, tx, RegateRequest{
+			StorePath: f.storePath,
+			Root:      f.root,
+			LaneRoot:  f.laneRoot,
+			ItemID:    reqID,
+			RunID:     firstCand.RunID,
+			By:        "owner",
+			Why:       "pooled slot worktree removed",
+			At:        l.cfg.Now(),
+		})
+		return err
+	})
+	if regate.HeadSHA != firstCand.HeadSHA {
+		t.Fatalf("regate head = %s, want pinned head %s", regate.HeadSHA, firstCand.HeadSHA)
+	}
+	if head := runGit(t, target, "rev-parse", "HEAD"); head != firstCand.HeadSHA {
+		t.Fatalf("materialized worktree HEAD = %s, want pinned head %s", head, firstCand.HeadSHA)
+	}
+
+	// The loop pass now re-gates the preserved commit from the restored worktree.
+	result := &LoopResult{}
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	if len(steps.runIDs) != 1 {
+		t.Fatalf("worker runs = %v, want 1 (no new worker run)", steps.runIDs)
+	}
+	if len(steps.gateCalls) != 2 {
+		t.Fatalf("gate calls = %d, want 2 (the preserved commit is gated again)", len(steps.gateCalls))
 	}
 }
