@@ -34,7 +34,7 @@ vantage:
 
 # Drain Pass and Successor Reference
 
-> **Delivered copy.** This is `docs/reference/tillr-drain-successor.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-drain-successor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-drain-successor.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-drain-successor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 by reading the code named in `covers`.
 UNMEASURED: the Go suites test replay-invariant identities, zero-write empty

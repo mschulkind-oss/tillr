@@ -24,18 +24,18 @@ vantage:
 
 # Shared-path serialization and path-aware candidate preparation
 
-> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `f4459250caf921c8e2955786fcc020d98ee36533`. Designer's decisions [`D-SPS1`](#D-SPS1)–[`D-SPS9`](#D-SPS9) are recorded in [Why it's this way](#why-its-this-way); the owner may overturn any of them.
 
-The drain tracks exact repository-relative file paths (plus one-to-one generated pack-mirror companions) for unfinished items, refreshes workflow bases to the trunk tip when moving from a read-only prefix into a first writing stage, prevents `read_only` stages from committing via `do-it-now`, mechanically rebases ungated repository candidates before gating only when trunk modified one of their files, and reclaims stranded same-owner examination claims and stale item-lane leases on the next pass. Pre-dispatch `shared-path-held` (`ReasonPathHeld`) hold checks in [`plan.go`](../../tillr-drain/drain/plan.go) and [`blocked.go`](../../tillr-drain/drain/blocked.go) were removed in `f2217ef5`; the path-claim model, base refresh, `do-it-now` retirement, pre-gate overlap rebase, lease reclamation, and `ReasonPathHeld` hold-rule/view surfacing remain active in the tree.
+The drain tracks exact repository-relative file paths (plus one-to-one generated pack-mirror companions) for unfinished items, refreshes workflow bases to the trunk tip when moving from a read-only prefix into a first writing stage, prevents `read_only` stages from committing via `do-it-now`, mechanically rebases ungated repository candidates before gating only when trunk modified one of their files, and reclaims stranded same-owner examination claims and stale item-lane leases on the next pass. Pre-dispatch `shared-path-held` (`ReasonPathHeld`) hold checks in [`plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) and [`blocked.go`](../../tillr-drain/drain/blocked.go) were removed in `f2217ef5`; the path-claim model, base refresh, `do-it-now` retirement, pre-gate overlap rebase, lease reclamation, and `ReasonPathHeld` hold-rule/view surfacing remain active in the tree.
 
 | Component | Lives in |
 | :--- | :--- |
 | Exact path normalization and 1-to-1 mirror expansion | [`tools/tillr-drain/internal/boundary/write_paths.go`](../../tillr-drain/internal/boundary/write_paths.go) (`NormalizeWritePaths`, `ClaimCompanionPaths`) |
 | Delivery `write_paths` classification and validation | [`tools/tillr-drain/internal/boundary/delivery.go`](../../tillr-drain/internal/boundary/delivery.go) (`DeliveryDecision`, `DeliveryPrompt`, `ClassifyDelivery`, `PlanDelivery`) |
-| Path-claim sources, overlap checks, and holder precedence | [`tools/tillr-drain/internal/pathclaims/`](../../tillr-drain/internal/pathclaims/) (`CandidatePaths`, `TrunkOverlaps`, `DiffPaths`, `ConflictDocPaths`, `StaticDocPaths`, `SplitPartPaths`, `DeclaredPaths`, `Live`, `Holder`) |
-| Planner `livePaths` seeding and unanchored classification | [`tools/tillr-drain/drain/plan.go`](../../tillr-drain/drain/plan.go) (`seedLivePaths`, `movingWork`, `staticClaims`, `declaredClaims`, `unanchored`) |
+| Path-claim sources, overlap checks, and holder precedence | [`tools/tillr-drain/internal/pathclaims/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/internal/pathclaims/) (`CandidatePaths`, `TrunkOverlaps`, `DiffPaths`, `ConflictDocPaths`, `StaticDocPaths`, `SplitPartPaths`, `DeclaredPaths`, `Live`, `Holder`) |
+| Planner `livePaths` seeding and unanchored classification | [`tools/tillr-drain/drain/plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) (`seedLivePaths`, `movingWork`, `staticClaims`, `declaredClaims`, `unanchored`) |
 | Read-only prefix lane release, first-write base refresh, and `do-it-now` retirement | [`tools/tillr-drain/drain/workflow.go`](../../tillr-drain/drain/workflow.go) (`advanceNode`, `planAllowsQuickWay`), [`tools/tillr-drain/drain/loop.go`](../../tillr-drain/drain/loop.go), [`tools/tillr-drain/drain/stage.go`](../../tillr-drain/drain/stage.go), [`tools/tillr-run/native/fence.go`](../../tillr-run/native/fence.go) |
 | Path-filtered mechanical pre-gate rebase | [`tools/tillr-drain/drain/trunk_repair.go`](../../tillr-drain/drain/trunk_repair.go) (`preRebaseRepairedTrunk`, `abortCandidateRebase`) |
 | Stranded same-owner examination and item-lane lease reclamation | [`tools/tillr-drain/drain/restart_examination.go`](../../tillr-drain/drain/restart_examination.go) (`reclaimDetachedGateExaminationsWith`) |
@@ -62,7 +62,7 @@ Shared cross-module build artifacts (`tools/tillr/buildstamp/support-revision`, 
 
 ## 2. Four write-path claim sources and `livePaths` seeding
 
-The planner resolves an item's write-path set from four ordered sources in [`tools/tillr-drain/internal/pathclaims/`](../../tillr-drain/internal/pathclaims/):
+The planner resolves an item's write-path set from four ordered sources in [`tools/tillr-drain/internal/pathclaims/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/internal/pathclaims/):
 
 | Source | Function | What it extracts |
 | :--- | :--- | :--- |
@@ -73,13 +73,13 @@ The planner resolves an item's write-path set from four ordered sources in [`too
 
 ### Delivery classification and undeclared edits
 
-`DeliveryDecision` in [`tools/tillr-drain/internal/boundary/delivery.go`](../../tillr-drain/internal/boundary/delivery.go) carries `write_paths` (`[]string`). `ClassifyDelivery` validates `write_paths` through `NormalizeWritePaths` and returns a `DeliveryParseError` on empty `write_paths` for `"repo"` or `"both"` deliveries (except when classifying a blockless conflict that makes no `docs/` edit), directories, globs, or out-of-repo paths. When `--classify-unanchored` is enabled (`unanchored` in [`plan.go`](../../tillr-drain/drain/plan.go)), `PlanDelivery` wraps unanchored repository requests in `classify -> work` even when `bin/pi-forks.list` is absent (`known == nil`).
+`DeliveryDecision` in [`tools/tillr-drain/internal/boundary/delivery.go`](../../tillr-drain/internal/boundary/delivery.go) carries `write_paths` (`[]string`). `ClassifyDelivery` validates `write_paths` through `NormalizeWritePaths` and returns a `DeliveryParseError` on empty `write_paths` for `"repo"` or `"both"` deliveries (except when classifying a blockless conflict that makes no `docs/` edit), directories, globs, or out-of-repo paths. When `--classify-unanchored` is enabled (`unanchored` in [`plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go)), `PlanDelivery` wraps unanchored repository requests in `classify -> work` even when `bin/pi-forks.list` is absent (`known == nil`).
 
 Undeclared incidental edits are never a candidate refusal ([Landing principles §1](../design/landing-principles.md#1-a-refusal-must-be-a-verdict)): once a worker commits, Source 1 (`CandidatePaths`) replaces declared paths with the committed diff.
 
 ### `livePaths` seeding and holder precedence
 
-At the start of each planning pass, `seedLivePaths` in [`tools/tillr-drain/drain/plan.go`](../../tillr-drain/drain/plan.go) builds `p.livePaths` (`pathclaims.Live`) and `p.ownPaths`:
+At the start of each planning pass, `seedLivePaths` in [`tools/tillr-drain/drain/plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) builds `p.livePaths` (`pathclaims.Live`) and `p.ownPaths`:
 
 - `movingWork` sets `Live: true` only when an unfinished item is actively moving: an unfinished candidate with `work.Examining || work.Examiner != nil` (never `work.Gated` alone), or pre-candidate work with `!work.Ready && !work.Orphaned` that is not waiting on an item dependency or paused on a backend window.
 - Waiting candidates and `work.Ready` committed continuations enter with `Live: false` at queue index `Order: idx`.
@@ -90,7 +90,7 @@ At the start of each planning pass, `seedLivePaths` in [`tools/tillr-drain/drain
 
 ## 3. Pre-dispatch hold removal and retained `ReasonPathHeld` surfacing
 
-Pre-dispatch `ReasonPathHeld` (`"shared-path-held"`) serialization was built across `s1`–`s7` and subsequently removed in `f2217ef5` (`drain: remove pre-dispatch shared-path-held serialization`), which deleted `pathHolder`, `candidatePathHolder`, and `heldAfterCommit` from [`tools/tillr-drain/drain/plan.go`](../../tillr-drain/drain/plan.go) and `conflictPathHolder` from [`tools/tillr-drain/drain/blocked.go`](../../tillr-drain/drain/blocked.go). Verified on `f4459250caf921c8e2955786fcc020d98ee36533` via `rg -n 'conflictPathHolder|candidatePathHolder|heldAfterCommit' tools/tillr-drain/` returning no matches, the planner does not emit new `ReasonPathHeld` holds at dispatch or judge time.
+Pre-dispatch `ReasonPathHeld` (`"shared-path-held"`) serialization was built across `s1`–`s7` and subsequently removed in `f2217ef5` (`drain: remove pre-dispatch shared-path-held serialization`), which deleted `pathHolder`, `candidatePathHolder`, and `heldAfterCommit` from [`tools/tillr-drain/drain/plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) and `conflictPathHolder` from [`tools/tillr-drain/drain/blocked.go`](../../tillr-drain/drain/blocked.go). Verified on `f4459250caf921c8e2955786fcc020d98ee36533` via `rg -n 'conflictPathHolder|candidatePathHolder|heldAfterCommit' tools/tillr-drain/` returning no matches, the planner does not emit new `ReasonPathHeld` holds at dispatch or judge time.
 
 The hold-reason constant and read-face handling remain registered for stored history and hold-rule completeness:
 
@@ -149,8 +149,8 @@ Verified at `f4459250caf921c8e2955786fcc020d98ee36533`.
 | `ReasonPathHeld` | `"shared-path-held"` (`Class: "waits on work"`, `Where: "queue"`) | [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tillr-drain/internal/drainmodel/constants.go), [`tools/tillr-drain/holdrules/holdrules.go`](../../tillr-drain/holdrules/holdrules.go) |
 | `workflowsSourceRoot` | `"config/tillr/workflows/"` | [`tools/tillr-drain/internal/boundary/write_paths.go`](../../tillr-drain/internal/boundary/write_paths.go) |
 | Excluded shared build outputs | `support-revision`, `web/dist/`, `web/dist-source-digest` | `sharedOutput` in [`tools/tillr-drain/internal/pathclaims/pathclaims.go`](../../tillr-drain/internal/pathclaims/pathclaims.go) |
-| `--classify-unanchored` | `true` by default on `tillr-drain loop` | [`tools/tillr-drain/drain/plan.go`](../../tillr-drain/drain/plan.go) (`unanchored`) |
-| Pre-dispatch `ReasonPathHeld` holds | Removed (`f2217ef5`) | [`tools/tillr-drain/drain/plan.go`](../../tillr-drain/drain/plan.go), [`tools/tillr-drain/drain/blocked.go`](../../tillr-drain/drain/blocked.go) |
+| `--classify-unanchored` | `true` by default on `tillr-drain loop` | [`tools/tillr-drain/drain/plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) (`unanchored`) |
+| Pre-dispatch `ReasonPathHeld` holds | Removed (`f2217ef5`) | [`tools/tillr-drain/drain/plan.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go), [`tools/tillr-drain/drain/blocked.go`](../../tillr-drain/drain/blocked.go) |
 
 ---
 

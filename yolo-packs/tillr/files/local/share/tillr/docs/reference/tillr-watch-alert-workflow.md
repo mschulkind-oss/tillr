@@ -19,7 +19,7 @@ vantage:
 
 # Every alert gets an investigation and one recorded outcome, and silences bind a rule, variable, item, and bound
 
-> **Delivered copy.** This is `docs/reference/tillr-watch-alert-workflow.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-watch-alert-workflow.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-watch-alert-workflow.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-watch-alert-workflow.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `f4459250caf921c8e2955786fcc020d98ee36533`. Owner rulings [`R-AW1`](#R-AW1)–[`R-AW6`](#R-AW6) and [`OQ-AW1`](#OQ-AW1)–[`OQ-AW3`](#OQ-AW3) govern the policy; designer decisions [`D-AW1`](#D-AW1)–[`D-AW18`](#D-AW18) govern the mechanism and may be overturned by the owner.
 
@@ -34,7 +34,7 @@ An alert episode tracks two independent facts: whether its condition is firing (
 | Bidirectional `alert_item_links`, backfill, and transition history readers | [`tools/tillr/watch/links.go`](../../tillr/watch/links.go) |
 | Unsettled reminders (`Pending`, `UnsettledReminders`) and status summaries | [`tools/tillr/watch/delivery.go`](../../tillr/watch/delivery.go), [`tools/tillr/watch/status.go`](../../tillr/watch/status.go) |
 | Watch CLI (`investigate`, `settle`, `silence`, `ack`, `status`, `wait`, `lint`) | [`tools/tillr-watch/lifecycle.go`](../../tillr-watch/lifecycle.go), [`tools/tillr-watch/silence.go`](../../tillr-watch/silence.go), [`tools/tillr-watch/status.go`](../../tillr-watch/status.go), [`tools/tillr-watch/wait.go`](../../tillr-watch/wait.go) |
-| Filing items linked to alerts (`tillr item request --alert`) | [`tools/tillr-item/request.go`](../../tillr-item/request.go) |
+| Filing items linked to alerts (`tillr item request --alert`) | [`tools/tillr-item/request.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-item/request.go) |
 | Standing `unsettled-watch-alerts` drain alarm | [`tools/tillr-drain/alarms/unsettled_watch_alerts.go`](../../tillr-drain/alarms/unsettled_watch_alerts.go) |
 | Read-only `tillr-view alerts`, HTTP routes, and Observatory alert pages | [`tools/tillr-view/alerts.go`](../../tillr-view/alerts.go), [`tools/tillr-view/serve.go`](../../tillr-view/serve.go), [`tools/tillr-view/web/src/components/AlertsPage.tsx`](../../tillr-view/web/src/components/AlertsPage.tsx) |
 

@@ -24,8 +24,6 @@ covers:
   - tools/tillr-drain/drain/parallel_restart.go
   - tools/tillr-drain/drain/quota_continue.go
   - tools/tillr-drain/drain/post_landing.go
-  - tools/tillr-drain/drain/pi_roll.go
-  - tools/tillr-drain/drain/extension_roll.go
   - tools/tillr-drain/drain/push_refused.go
   - tools/tillr-run/run/pause.go
   - tools/tillr-run/pihelper/stop_at_gap.go
@@ -47,7 +45,7 @@ summary: "How tillr replaces `tillr-drain loop` and `tillr-view serve` in place 
 
 # Restarting tillr in place, pausing sessions, and post-landing roll and push
 
-> **Delivered copy.** This is `docs/reference/tillr-restart.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-restart.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-restart.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-restart.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-02 against `2127d3a570d1f25943697907ca7d3230364b2ff6`
 by reading the code named in `covers`. UNMEASURED: this reference records no
@@ -362,7 +360,7 @@ value refuses loop startup and `tillr-drain loop --check`.
 | `[gate] checks_dir` | `"tools/gate/checks"` | Clean repository-relative subdirectory (outside `.git`) holding the repository's `*.json` check declarations and optional `format.json` ([`D-RT11`](#why-its-this-way); [`D-UC23`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml)). |
 | `[roll] command`, `paths`, `pause_timeout_seconds` | no command, no paths, `120` | `paths` may be empty when `command` is set: an empty list disables the trunk binary roll while still allowing fork (`--pi` / `--pi-extensions`) rolls. When `paths` is nonempty, the command also runs after a trunk landing that touches a matching path. The timeout bounds a pause the loop files. |
 | `[push] what`, `remote`, `ref` | `what = "none"` | `none`, `tip` or `green`. `after_landing = true` is an alternate spelling of `tip`, refused when `what` is also set. An empty `remote` or `ref` resolves from the trunk's configured upstream. |
-| `[lanes] express` | `0` | Count of lanes reserved for owner-facing work. |
+| `[lanes] protected_paths`, `[lanes.env]` | absent | Repository-shared lane protections and environment declarations. Lane counts are machine-local; use `tillr-drain scale` and `.tillr/state.db` instead. |
 | `[candidate_size] file_limit`, `added_line_limit` | `27`, `1200` | Advisory size limits for a candidate. |
 | `[preservation] max_untracked_files`, `max_untracked_file_bytes`, `max_untracked_total_bytes` | `256`, `2097152`, `16777216` | Bounds on the untracked files a lane save stages; past any bound only tracked edits are saved and the checkout is held. |
 | `[sync] roadmaps` | none | Tracked roadmap paths the loop's document sync is scoped to. |
@@ -484,7 +482,7 @@ landings under `tools/tillr*/` and `config/tillr/`.
 
 ### `tools/tillr-roll/` (`just tillr-roll` and `just tillr-build`)
 
-[`tools/tillr-roll/`](../../tillr-roll/) turns one commit into
+[`tools/tillr-roll/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-roll/) turns one commit into
 installed binaries in the environment's durable `bin` directory:
 
 - **One roll at a time.** Rolls serialize on a file lock. A roll that waited
@@ -499,7 +497,7 @@ installed binaries in the environment's durable `bin` directory:
 - **Tests skipped when already proved.** Tests are skipped when
   `refs/tillr/green` contains the tip, or when the tip's landing records the
   gated tree equal to the landed tree. Otherwise it runs
-  [`tools/tillr-gate/shards`](../../tillr-gate/shards) (`tillr-gate shards`).
+  [`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards) (`tillr-gate shards`).
 - **Smoke check, then swap.** Every program is built into a staging directory
   and run with `--help`; the staged `tillr-drain loop --check` runs against the
   store. Only then is each binary renamed into place. A failed step leaves the

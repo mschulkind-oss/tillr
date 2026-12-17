@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/modules"
+	"github.com/mschulkind-oss/tillr/packmirror"
 )
 
 const (
@@ -226,7 +227,7 @@ func RewriteTarget(target, source string, delivered map[string]bool) string {
 	if hasHash {
 		suffix = "#" + anchor
 	}
-	if delivered[resolved] || Mirrored(resolved) {
+	if delivered[resolved] {
 		baseDir := pathpkg.Dir(Destination(source))
 		if baseDir == "" {
 			baseDir = "."
@@ -319,6 +320,23 @@ func SnapshotEntries(snapshot SnapshotData) []SnapshotEntry {
 		})
 	}
 	return entries
+}
+
+// ModuleFiles returns every tracked file of a module the pack mirrors at commit, which a delivered document may link to.
+func ModuleFiles(repoRoot, commit string) (map[string]bool, error) {
+	files := make(map[string]bool)
+	for _, module := range append(append([]string(nil), MirroredModules...), packmirror.LoopModule) {
+		out, err := runGit(repoRoot, "ls-tree", "-r", "--name-only", commit, "--", "tools/"+module)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range splitLines(out) {
+			if p != "" {
+				files[p] = true
+			}
+		}
+	}
+	return files, nil
 }
 
 // DeliveredSet returns the set of source paths in snapshot.
@@ -441,6 +459,14 @@ func Sync(repoRoot, commit string, stdout, stderr io.Writer) int {
 	delivered := make(map[string]bool, len(sources))
 	for _, s := range sources {
 		delivered[s] = true
+	}
+	moduleFiles, err := ModuleFiles(repoRoot, sha)
+	if err != nil {
+		fmt.Fprintf(stderr, "pack-docs: %v\n", err)
+		return 1
+	}
+	for p := range moduleFiles {
+		delivered[p] = true
 	}
 
 	entries := make([]SnapshotDoc, 0, len(sources))

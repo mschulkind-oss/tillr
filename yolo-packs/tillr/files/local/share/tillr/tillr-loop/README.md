@@ -1,6 +1,6 @@
 # tillr-loop
 
-> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 `tillr-loop` is the Git-landing definition's **hook program**: one executable that
 answers judgments the core cannot make, following the
@@ -250,7 +250,7 @@ checks run, and that the self-check names the composed argv — including the de
 verdict path, the registry and the candidate head — while invoking no stub at all. No test
 runs a real gate, a real store or a model.
 
-[drain-argv.json](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/drain-argv.json) is every argument list `tillr drain loop` sends these faces, one per
+[drain-argv.json](drain-argv.json) is every argument list `tillr drain loop` sends these faces, one per
 optional branch: the ordinary gate, the fixer's named check, the land step with each of its
 optional flags, and the verdict. The drain's own suite writes and checks it from its
 `ProcessSteps` code paths, with the real adapter as the program

@@ -34,11 +34,11 @@ vantage:
 
 # Backend adapters, brief staging, and the Muse backend
 
-> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-11-24 against the tree.
 
-Tillr runs an agent harness (a command-line coding agent such as `pi` or `claude`) across a process-and-record boundary, not through an in-process Go interface. `tillr-drain` picks a backend from its policy file, stages an untracked `brief.md` and `fence.txt` in the lane directory, and emits a `run.request` whose `backend` field names the backend and whose `command[0]` is that backend's adapter program under [`tools/tillr-run/backends/`](../../tillr-run/backends/). `tillr-run exec` claims the lane, runs the adapter, captures its output, runs the adapter's `extract-report` helper to turn the harness's own stream into one nineteen-key `report.md`, and writes a terminal `run.record` that is materialized into the `runs` table.
+Tillr runs an agent harness (a command-line coding agent such as `pi` or `claude`) across a process-and-record boundary, not through an in-process Go interface. `tillr-drain` picks a backend from its policy file, stages an untracked `brief.md` and `fence.txt` in the lane directory, and emits a `run.request` whose `backend` field names the backend and whose `command[0]` is that backend's adapter program under [`tools/tillr-run/backends/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/). `tillr-run exec` claims the lane, runs the adapter, captures its output, runs the adapter's `extract-report` helper to turn the harness's own stream into one nineteen-key `report.md`, and writes a terminal `run.record` that is materialized into the `runs` table.
 
 Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `command`, runs a workflow command node directly with no adapter. **The `muse` backend is declared and not dispatched to:** [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) lists it under `backends`, and neither `default_backend` nor any seat names it. It is in the roadmap's [icebox](../tillr/roadmap.md#icebox). The same is true of `agy` in that policy file.
 
@@ -50,11 +50,11 @@ Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `co
 | `pause-kind` and `ending-capability` readers, continuation prompt | [`tools/tillr-run/run/pause.go`](../../tillr-run/run/pause.go), [`ending_capability.go`](../../tillr-run/run/ending_capability.go) |
 | Shared preflight, the one `report.md` writer, the usage sidecar helper | [`preflight.sh`](../../tillr-run/backends/preflight.sh), [`report.go`](../../tillr-run/extract/report.go), [`usage.go`](../../tillr-run/extract/usage.go) |
 | Ten-section brief template | [`tools/tillr-run/backends/brief-template.md`](../../tillr-run/backends/brief-template.md) |
-| Harness adapters | [`muse/`](../../tillr-run/backends/muse/), [`pi/`](../../tillr-run/backends/pi/), [`agy/`](../../tillr-run/backends/agy/), [`claude/`](../../tillr-run/backends/claude/) |
-| Policy shape, `firstBackend`, seat lists and shares, seat escalation | [`tools/tillr-drain/drain/policy.go`](../../tillr-drain/drain/policy.go), [`seat_escalation.go`](../../tillr-drain/drain/seat_escalation.go) |
+| Harness adapters | [`muse/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/muse/), [`pi/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/pi/), [`agy/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/agy/), [`claude/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/claude/) |
+| Policy shape, `firstBackend`, seat lists and shares, seat escalation | [`tools/tillr-drain/drain/policy.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/policy.go), [`seat_escalation.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/seat_escalation.go) |
 | Lane staging and brief rendering; derived fence (`FencePaths`) | [`tools/tillr-drain/drain/stage.go`](../../tillr-drain/drain/stage.go), [`tools/tillr-drain/workflow/workflow.go`](../../tillr-drain/workflow/workflow.go) |
-| Attempt classification (`ClassifyAttempt`), backend closure and probes | [`tools/tillr-drain/drain/failover.go`](../../tillr-drain/drain/failover.go), [`backend_availability.go`](../../tillr-drain/drain/backend_availability.go) |
-| Boundary snapshots (`TakeBoundary`, `CompareRunObserved`) | [`tools/tillr-drain/drain/boundary.go`](../../tillr-drain/drain/boundary.go) |
+| Attempt classification (`ClassifyAttempt`), backend closure and probes | [`tools/tillr-drain/drain/failover.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/failover.go), [`backend_availability.go`](../../tillr-drain/drain/backend_availability.go) |
+| Boundary snapshots (`TakeBoundary`, `CompareRunObserved`) | [`tools/tillr-drain/drain/boundary.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/boundary.go) |
 | Tracked policies and the offline four-adapter contract suite | [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), [`tests/tillr_muse_backend_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tests/tillr_muse_backend_test.go) |
 
 ---
@@ -194,7 +194,7 @@ A failing test, an empty diff, an out-of-fence write, and a red gate are all **a
 
 ## Backend policy, selection, and failover
 
-[`policy.go`](../../tillr-drain/drain/policy.go) loads the JSON document `policy_ref` names. The tracked default is [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), with `backend-policy.*.json` variants beside it. Its keys:
+[`policy.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/policy.go) loads the JSON document `policy_ref` names. The tracked default is [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), with `backend-policy.*.json` variants beside it. Its keys:
 
 - `default_backend` — required; the backend for an item that asks for no seat.
 - `backends` — backend name to `run.Backend`. `Policy.Check` refuses an entry `Backend.Missing` rejects. No model id from a tracked policy may appear anywhere under `tools/tillr*` (`D-MM5`; the muse backend test scans for them).
@@ -254,14 +254,14 @@ Source-verified 2026-11-24.
 | :--- | :--- | :--- |
 | Default backend | `default_backend: "pi"`; every seat maps to `pi` except `design`, which maps to `pi-designer` | [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) |
 | Backends declared and not dispatched to | `muse`, `agy` | [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) |
-| Preflight refusal exit code | `2`, with `run-<name>: refused: ...` on stderr | `refuse` in [`preflight.sh`](../../tillr-run/backends/preflight.sh); `adapterRefusedExit` in [`failover.go`](../../tillr-drain/drain/failover.go) |
-| Adapter wall exit code | `124` | `adapterWallExit` in [`failover.go`](../../tillr-drain/drain/failover.go) |
+| Preflight refusal exit code | `2`, with `run-<name>: refused: ...` on stderr | `refuse` in [`preflight.sh`](../../tillr-run/backends/preflight.sh); `adapterRefusedExit` in [`failover.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/failover.go) |
+| Adapter wall exit code | `124` | `adapterWallExit` in [`failover.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/failover.go) |
 | Required brief headings | `Header`, `Task`, `Scope and boundaries`, `Seats`, `Settled decisions`, `Facts carried`, `Method`, `Verification commands`, `Report shape`, `Stop conditions` | `REQUIRED_HEADINGS` in [`preflight.sh`](../../tillr-run/backends/preflight.sh) |
 | `report.md` header keys (nineteen, in order) | `backend`, `model`, `route`, `effort`, `session`, `exit code`, `started`, `finished`, `stream lines`, `events`, `unparseable lines`, `tokens`, `cost usd`, `rate limit kind`, `fraction`, `status`, `reset`, `complete`, `result` | `headerKeys` in [`report.go`](../../tillr-run/extract/report.go) |
 | Extractor exit codes | `0` done, `1` failed, `2` usage, `3` blocked, `4` incomplete, `5` trunk-broken, `6` harness-ended | `Exit*` constants in [`report.go`](../../tillr-run/extract/report.go) |
 | `pause-kind` values | `stops-at-a-gap` (`pi`), `stops-where-it-stands` (`claude`), `cannot-resume` (`muse`, `agy`) | `PauseAtGap`, `PauseWhereItStands`, `PauseCannotResume` in [`pause.go`](../../tillr-run/run/pause.go) |
 | `ending-capability` values | `footer` (`pi`, `muse`, `agy`), `call-suspends` (`claude`), `call-then-message` (no shipped adapter) | `EndingFooter`, `EndingCallSuspends`, `EndingCallThenMessage` in [`ending_capability.go`](../../tillr-run/run/ending_capability.go) |
-| Seat `pick` values | `in-order`, `round-robin`, `random` | `Policy.Check` in [`policy.go`](../../tillr-drain/drain/policy.go) |
+| Seat `pick` values | `in-order`, `round-robin`, `random` | `Policy.Check` in [`policy.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/policy.go) |
 | Boundary conviction reason | `host-boundary-violation` | `StopHostBoundaryViolation` in [`tools/tillr-drain/drain/loop.go`](../../tillr-drain/drain/loop.go) |
 
 ---

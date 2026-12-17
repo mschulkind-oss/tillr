@@ -1,13 +1,13 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "193e2efd125284b8d47ef0cd0457ec0e28eadecd",
-  "date": "2026-12-08",
+  "commit": "53f04c69005cc89e178ac7ac2fbef3c1427981a6",
+  "date": "2026-12-17",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
   "documents": [
     {
       "source": "docs/tillr/design-status.md",
-      "blob": "a1f8fd2516a2ad4484bb715029d958e2d2717d04",
+      "blob": "aa16b3b6e932638d8e18bface2625ca1f1d8cb54",
       "delivered": "docs/tillr/design-status.md"
     },
     {
@@ -17,7 +17,7 @@
     },
     {
       "source": "docs/reference/tillr-consumer-contract.md",
-      "blob": "29320a963e11e2733eaa4b7fb122ea597ad7fe25",
+      "blob": "dd0036b8fcc6daa970a445571af22ecb938731b0",
       "delivered": "docs/reference/tillr-consumer-contract.md"
     },
     {
@@ -27,7 +27,7 @@
     },
     {
       "source": "docs/reference/tillr-item-graphs.md",
-      "blob": "2082adb59fe958de52e5b688ac7d27277b2abb8b",
+      "blob": "d38e0299c366dffd253ab845a3c057048db9324e",
       "delivered": "docs/reference/tillr-item-graphs.md"
     },
     {
@@ -62,7 +62,7 @@
     },
     {
       "source": "docs/reference/tillr-restart.md",
-      "blob": "15214e9303afa5ba056504762ba845d4f29c8b05",
+      "blob": "cd902b17a520b132b93874c28bca0c6964776801",
       "delivered": "docs/reference/tillr-restart.md"
     },
     {
@@ -87,7 +87,7 @@
     },
     {
       "source": "docs/reference/board-utilities.md",
-      "blob": "616887f319184c3c3825bba7c5762b10af1ec3f4",
+      "blob": "83e1190a29b11d6400bc41ea1e92108db1f41914",
       "delivered": "docs/reference/board-utilities.md"
     },
     {
@@ -97,7 +97,7 @@
     },
     {
       "source": "docs/reference/tillr-landing-call.md",
-      "blob": "70185d140ff36e123faa467b9960e96666cd1ff5",
+      "blob": "d341b890d1bedab3845d1deeb63ab6ea4338361a",
       "delivered": "docs/reference/tillr-landing-call.md"
     },
     {
@@ -136,23 +136,28 @@
       "delivered": "docs/reference/tillr-alert-triage-seat.md"
     },
     {
+      "source": "docs/reference/whale-operating-model-and-alert-escalation.md",
+      "blob": "5c5f69bbb6a7f72511a74b7e3edb105e489edb11",
+      "delivered": "docs/reference/whale-operating-model-and-alert-escalation.md"
+    },
+    {
       "source": "docs/design/tillr-core-and-git-landing.md",
       "blob": "c25f69d7ce24cf9fd54213208a973df3ded552a9",
       "delivered": "docs/design/tillr-core-and-git-landing.md"
     },
     {
       "source": "docs/design/tillr-separable-parts.md",
-      "blob": "0d079e756df387743f07c2c8246079d41ebc0c6d",
+      "blob": "6681d4d148f02aed341c3587ffee956c8fb6197b",
       "delivered": "docs/design/tillr-separable-parts.md"
     },
     {
       "source": "docs/design/landing-principles.md",
-      "blob": "75a02bc7b6c69f5620954ef12a34f1685bf17313",
+      "blob": "5eea34c15f9168cd3b826e587ef688f60e1ce178",
       "delivered": "docs/design/landing-principles.md"
     },
     {
       "source": "docs/design/tillr-convergence.md",
-      "blob": "a4b49342db36f57fca5a5b494e5aa993030905af",
+      "blob": "0104ae8d4cfb9be11719f3ac4886c2d176de0684",
       "delivered": "docs/design/tillr-convergence.md"
     },
     {
@@ -166,18 +171,13 @@
       "delivered": "docs/design/tillr-idea-pipeline.md"
     },
     {
-      "source": "docs/design/whale-operating-model-and-alert-escalation.md",
-      "blob": "0a456221bf0ebb0d78aef37b433a439f083f9d6e",
-      "delivered": "docs/design/whale-operating-model-and-alert-escalation.md"
-    },
-    {
       "source": "docs/design/tillr-planning-node-model-tiering.md",
       "blob": "8976b93fb9ae5db4e3d81d2af4c09347dc72e198",
       "delivered": "docs/design/tillr-planning-node-model-tiering.md"
     },
     {
       "source": "docs/design/tillr-selfhosted-build.md",
-      "blob": "fbbee56fa9e4d79821d1e150f41e207a0910247d",
+      "blob": "280375a912077ff4e3d8bd3129c9ecea927d5821",
       "delivered": "docs/design/tillr-selfhosted-build.md"
     },
     {
@@ -197,7 +197,7 @@
     },
     {
       "source": "docs/tillr/roadmap.md",
-      "blob": "b63e2fc99da8e0cf8b2f6cac665c1bd211fe7b98",
+      "blob": "2f769780e3508d67010c0bf4e3b077ea7f78c870",
       "delivered": "docs/tillr/roadmap.md"
     }
   ],

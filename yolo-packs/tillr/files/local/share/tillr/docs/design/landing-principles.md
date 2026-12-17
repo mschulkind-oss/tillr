@@ -8,7 +8,7 @@ summary: "Eighteen landing principles, each with the measurement it rests on, wh
 
 # Landing principles
 
-> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 This is the library, not another ruling. Each entry is one durable principle, the measurement it
 rests on, **what enforces it**, what is not enforced, and a scope line naming the program it binds.
@@ -19,7 +19,7 @@ Read this to check a proposed change against what is settled.
 
 ## Scope: which lander a principle binds
 
-The tree has one lander: [`tools/tillr-land`](../../tillr-land/). It is the only program that
+The tree has one lander: [`tools/tillr-land`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-land/). It is the only program that
 moves the trunk ref for a candidate. A scope line takes one of three shapes:
 
 - **`the landing transaction`** — the single publish path, `tools/tillr-land`.
@@ -39,7 +39,7 @@ park it, or hold it out of the queue.
 opinion", and none was a gate verdict: each was a patch-id mismatch, a git error or a regeneration
 failure.
 
-*Enforced by:* [`tools/tillr-land`](../../tillr-land/). No refusal reason means "unverified":
+*Enforced by:* [`tools/tillr-land`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-land/). No refusal reason means "unverified":
 `Reasons()` in [`landing.go`](../../tillr-land/land/landing.go) is a closed set
 (`verdict-mismatch`, `verdict-failed`, `verdict-error`, `trunk-worktree-uncommitted`,
 `patch-rewind`, `patch-at-head`, `item-not-landable`, `trunk-rewritten`, `already-on-trunk`,
@@ -87,7 +87,7 @@ require candidates to be up to date before they merge, paired with the 2026-11-1
 [`D-GR2`](../reference/gate.md#D-GR2) that landings must outpace independent lanes at ten lanes
 and again at twenty.
 
-*Enforced by:* [`tools/tillr-land`](../../tillr-land/) and [`tillr-drain`](../../tillr-drain/).
+*Enforced by:* [`tools/tillr-land`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-land/) and [`tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/).
 The gate runs outside `land.lock`, and sibling gates enter without waiting on an in-flight gate.
 Under the lock, `Land` ([`landing.go`](../../tillr-land/land/landing.go)) calls `Trunk.Squash`
 to merge `base..head` onto `trunkBefore` through plumbing with no working tree, commits with the
@@ -106,7 +106,7 @@ the verdict bound, `landed_tree` is the tree the trunk published.
   finds it in the trunk's history records it. This is not a general once-only guarantee; the
   [lander README](../../tillr-land/README.md#state-invariants) states the cases.
 - **Fork delivery branches** are not the trunk: the lander publishes the exact built fork head
-  ([fork delivery](../../tillr-land/README.md#fork-delivery)).
+  ([fork delivery](../../tillr-land/README.md)).
 
 Pinned by `TestAMovedTrunkSquashesTheChangeOntoTheNewTip` and
 `TestASquashConflictIsRecordedAndPinsTheHead` in
@@ -146,7 +146,7 @@ are rejected (owner ruling `D-JL10`, 2026-11-17, in
 *Basis:* ten candidates sat with spent attempt budgets and none had a judged repair tree; four had
 spent the whole budget on provider failures.
 
-*Enforced by:* [`tillr-drain`](../../tillr-drain/). A refused run, a run with no commit, a
+*Enforced by:* [`tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/). A refused run, a run with no commit, a
 fence escape, a refused landing and a squash conflict
 [return to the worker](../../tillr-drain/README.md#a-refused-run-goes-back-to-its-worker) with
 their evidence, uncounted (`TestAFailedCandidateGoesBackToItsWorkerUntilItRepeats` in
@@ -164,7 +164,7 @@ worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL
 2026-11-17, in the
 [judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)).
 
-*Enforced by:* [`tillr-drain`](../../tillr-drain/). A refused worker run returns to its worker
+*Enforced by:* [`tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/). A refused worker run returns to its worker
 until an ending repeats an earlier ending of the same producer, cause and normalized evidence
 (`repeatedEnding` in [`returned.go`](../../tillr-drain/drain/returned.go)), or until the worker
 reports a named obstacle. Either routes to the `design` seat. The owner is reached only by a design
@@ -187,12 +187,12 @@ pass is visible as held, with the reason, on the surface used to judge the queue
 *Basis:* a queue surface drew parked candidates under a "rejected" heading; twelve of fifteen
 entries read as refused work when nothing had judged most of them.
 
-*Enforced by:* [`tools/tillr-view`](../../tillr-view/) and
+*Enforced by:* [`tools/tillr-view`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-view/) and
 [`holdrules.go`](../../tillr-drain/holdrules/holdrules.go). `tillr-view waiting`
 [reports why each unlanded item is not moving](../../tillr-view/README.md#why-each-unlanded-item-is-not-moving),
 with its next actor and required action. Every exported drain hold reason must have a display rule
 (`TestEveryReasonConstantHasAHoldRule` in
-[`hold_rules_test.go`](../../tillr-drain/drain/hold_rules_test.go)), and every rule renders
+[`hold_rules_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/hold_rules_test.go)), and every rule renders
 with a class, reason and mover (`TestWaitingEveryDrainReasonHasARule` in
 [`waiting_internal_test.go`](../../tillr-view/waiting_internal_test.go)).
 
@@ -211,7 +211,7 @@ that is measured and reported. A check still making progress is not stopped beca
 *Basis:* a single stale assertion in the gate's own test suite was reported as "not verified"
 rather than as a verdict, so a whole batch was refused instead of the offender being isolated.
 
-*Enforced by:* [`tools/tillr-gate`](../../tillr-gate/). A check that could not run and a check
+*Enforced by:* [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/). A check that could not run and a check
 that failed are separate outcomes with separate exit codes. The progress observer in
 [`watchdog.go`](../../tillr-gate/watchdog.go) produces `stalled` when a check shows neither
 output nor CPU progress ([budgets and the stall watchdog](../reference/gate.md#budgets-and-the-stall-watchdog)).
@@ -474,7 +474,7 @@ of `go-test-tillr-drain` on `50e065bc`, disabled nothing, and stalled `refs/till
   the trunk tip (`disable-main-`); and `tillr-gate enable` removes an entry from a worktree's list.
 - **Mechanic job, sync, one-pass repair gate, and status views.** Each proof run with disabled
   tests or an unpinnable failure files one repair job (`fixer-main-<tip12>` via
-  [`tools/tillr-drain/internal/mechanicjob`](../../tillr-drain/internal/mechanicjob/));
+  [`tools/tillr-drain/internal/mechanicjob`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/internal/mechanicjob/));
   `tillr item sync` queues one `repair-disabled-*` job per uncovered entry at `HEAD`;
   `settleRepairGate` in [`fixer_gate.go`](../../tillr-drain/drain/fixer_gate.go) refuses
   absent or skipped tests and accepts a removal on one pass (`-count=1`); and `tillr-drain`
@@ -545,7 +545,7 @@ of 2026-11-30 ([`D-VJR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs
   rebases. Carry-over never compares `git patch-id` ("the candidate's own diff is unchanged"), which
   breaks on nearby context edits ([Section 2](#2-re-application-preserves-the-change-not-the-patch));
   instead, `joinmerge.RebasePreservesTree` in
-  [`tools/tillr-drain/internal/joinmerge/`](../../tillr-drain/internal/joinmerge/) checks
+  [`tools/tillr-drain/internal/joinmerge/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/internal/joinmerge/) checks
   against the object store in `l.cfg.Root` that `B_0` is an ancestor of `H_0` and `c.BaseSHA`
   (`B_k`), `B_k` is an ancestor of `workerHead` (`c.WorkerHeadSHA` if non-empty, else `c.HeadSHA`),
   and conflict-free three-way `git merge-tree --write-tree` re-application of `B_0..H_0` onto `B_k`

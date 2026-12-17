@@ -104,7 +104,7 @@ the verdict bound, `landed_tree` is the tree the trunk published.
   finds it in the trunk's history records it. This is not a general once-only guarantee; the
   [lander README](../../tools/tillr-land/README.md#state-invariants) states the cases.
 - **Fork delivery branches** are not the trunk: the lander publishes the exact built fork head
-  ([fork delivery](../../tools/tillr-land/README.md#fork-delivery)).
+  ([fork delivery](../../tools/tillr-land/README.md)).
 
 Pinned by `TestAMovedTrunkSquashesTheChangeOntoTheNewTip` and
 `TestASquashConflictIsRecordedAndPinsTheHead` in

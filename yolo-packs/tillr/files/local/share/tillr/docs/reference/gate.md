@@ -30,7 +30,7 @@ vantage:
 
 # The gate
 
-> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-12-03 against commit `3e35c17dc7d5`. On 2026-11-25 the owner ruled
 [`OQ-GR4`](#OQ-GR4) (Option B), [`OQ-GR5`](#OQ-GR5) (Option A), [`OQ-GR6`](#OQ-GR6)
@@ -51,16 +51,16 @@ the merge, and the drain proving the trunk after it.
 | Component | Lives in |
 | :--- | :--- |
 | Check declarations, each beside its program and tests | [`tools/gate/checks/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/) |
-| Loading and validating declarations | [`tools/tillr-gate`](../../tillr-gate/) (`loadCheckDirectory`, `checkFile.validate`) |
-| Planning and running checks, the verdict record | [`tools/tillr-gate`](../../tillr-gate/) (`Plan`, `RunWith`, `VerdictPayload`) |
-| Remembered results | [`tools/tillr-gate`](../../tillr-gate/) (`treeFingerprint`, `resultStore`, `treeMemory`) |
-| The stall watchdog | [`tools/tillr-gate`](../../tillr-gate/) (`watchCommand`, `ExitStalled`) |
-| Classifying a check result | [`tools/tillr/checkresult`](../../tillr/checkresult/) (`Classify`, `Aggregate`), reached through `tillr-gate classify` and [`tools/gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/) |
+| Loading and validating declarations | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/) (`loadCheckDirectory`, `checkFile.validate`) |
+| Planning and running checks, the verdict record | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/) (`Plan`, `RunWith`, `VerdictPayload`) |
+| Remembered results | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/) (`treeFingerprint`, `resultStore`, `treeMemory`) |
+| The stall watchdog | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/) (`watchCommand`, `ExitStalled`) |
+| Classifying a check result | [`tools/tillr/checkresult`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/checkresult/) (`Classify`, `Aggregate`), reached through `tillr-gate classify` and [`tools/gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/) |
 | The local gate | [`tools/gate/done.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/done.go) (`tools/gate/repo-gate done`), started by the `done` recipe |
 | The landing gate's judge | [`tools/gate/change_gate.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/change_gate.go) (`tools/gate/repo-gate change-gate`), composed by [`tools/tillr-loop/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/) |
-| Affected Go test packages, and whole Go suites | [`tools/tillr-gate/goaffected`](../../tillr-gate/goaffected/) (`tillr-gate go-affected`), [`tools/tillr-gate/shards`](../../tillr-gate/shards) (`tillr-gate shards`) |
-| The after-merge proof | [`tools/tillr-drain`](../../tillr-drain/) ([After-merge heavy runs](../../tillr-drain/README.md#after-merge-heavy-runs)) |
-| Gate settings | [`config/tillr/gate-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/gate-policy.json), read by `ReadGatePolicy` in [`tools/tillr-drain/redcap`](../../tillr-drain/redcap/) |
+| Affected Go test packages, and whole Go suites | [`tools/tillr-gate/goaffected`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/goaffected/) (`tillr-gate go-affected`), [`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards) (`tillr-gate shards`) |
+| The after-merge proof | [`tools/tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/) ([After-merge heavy runs](../../tillr-drain/README.md#after-merge-heavy-runs)) |
+| Gate settings | [`config/tillr/gate-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/gate-policy.json), read by `ReadGatePolicy` in [`tools/tillr-drain/redcap`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/redcap/) |
 
 **Reads with:** [gate check rules](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate-check-rules.md) (what a check may assert, and what
 a red means), [landing principles](../design/landing-principles.md) (the rulings a change
@@ -124,7 +124,7 @@ A change check has no verdict on a single revision, so the faces that judge one 
 refuse it.
 
 The `commit-identity` change check ([`tools/gate/checks/commit-identity.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/commit-identity.json))
-and the standalone [`tools/tillr/cmd/git-identity`](../../tillr/cmd/git-identity) (`tools/tillr/gitidentity`) enforce
+and the standalone [`tools/tillr/cmd/git-identity`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/cmd/git-identity) (`tools/tillr/gitidentity`) enforce
 this repository's own two-identity policy ([`D-GR18`](#D-GR18) and [`D-GR19`](#D-GR19)), not
 a rule of the tillr programs ([refused pushes](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-refused-push.md#OQ-RP4)): both check
 author and committer against one tracked list of exact name and address pairs
@@ -239,7 +239,7 @@ and holds the item as `gate-stalled` on a second stall.
 
 ## Result classification
 
-`Classify` in [`tools/tillr/checkresult`](../../tillr/checkresult/) turns one raw
+`Classify` in [`tools/tillr/checkresult`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/checkresult/) turns one raw
 observation (an exit code, a result word, a cached record, a span) into one of five outcomes:
 `pass`, `fail`, `unknown`, `unavailable` and `disabled`, each with a detail word
 ([`D-GR23`](#D-GR23)). Its rules run in order:
@@ -259,7 +259,7 @@ compares nothing locally. A cached result is classified when used, and a replaye
 supplies the check's declaration and command, never its classification.
 
 Go callers call the package. Python callers hand yes-or-no facts about a check's output to
-`tillr-gate classify` through [`tools/tillr/checkresult`](../../tillr/checkresult/) and
+`tillr-gate classify` through [`tools/tillr/checkresult`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/checkresult/) and
 decide nothing from them locally. Plain `tillr-gate classify` is pure and touches no disk;
 `--aggregate <order>` folds a run's observations into one aggregate object and answers a
 usage error with no output on an unknown order ([`D-GR33`](#D-GR33)); with `--repo` or
@@ -442,7 +442,7 @@ may still revise) are:
   in `tools/tillr-drain` summing `126` tests across root `tools/tillr-drain` and leaf
   subpackages, plus `24` packages across `tools/tillr`, `tools/tillr-gate` and sibling modules)
   sit outside `github.com/mschulkind-oss/tillr-drain/drain`. Inside
-  [`tools/tillr-drain/drain`](../../tillr-drain/drain/) (`574` `*_test.go` files, `2,090`
+  [`tools/tillr-drain/drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/) (`574` `*_test.go` files, `2,090`
   `Test*` functions), `535` files (`2,041` tests, `3,674.67 s` — `97.7%` of its tests and
   `99.95%` of its recorded duration) are subprocess, Git, SQLite or server integration tests
   and only `32` files (`49` tests, `1.83 s`) are pure in-memory unit tests; `436` of those
@@ -511,7 +511,7 @@ may still revise) are:
   [`tools/gate/checks/go-test-tillr-drain.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/go-test-tillr-drain.json)).**
   Keep `github.com/mschulkind-oss/tillr-drain/drain` in
   [`tools/gate/go-test-edges.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/go-test-edges.json) so `--cache` in
-  [`tools/tillr-gate/shards`](../../tillr-gate/shards) (`tillr-gate shards`) continues passing
+  [`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards) (`tillr-gate shards`) continues passing
   `TILLR_GATE_EDGE_INPUTS` digests for `drain`'s built sibling binaries and read files during
   the after-merge `go-test-tillr-drain` run. Expand `reads` in
   [`tools/gate/checks/go-test-tillr-drain.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/go-test-tillr-drain.json)
@@ -1036,7 +1036,7 @@ on the candidate's base with the same answer, on a candidate that does not touch
 a question about what an upstream repository published, not a verdict about a commit, so it
 refuses nobody whose change does not touch the fork. The rule applies to every candidate, not
 only a fixer (`ForkDriftCheck` in
-[`tools/tillr-drain/remotesync/fork_drift.go`](../../tillr-drain/remotesync/fork_drift.go)).
+[`tools/tillr-drain/remotesync/fork_drift.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/remotesync/fork_drift.go)).
 
 | The check on the base | The candidate's diff and the fork's own paths | Outcome |
 | :--- | :--- | :--- |
@@ -1090,15 +1090,15 @@ addressed to the owner.
 ## Go test execution
 
 Whole Go suites and affected packages both run through
-[`tools/tillr-gate/shards`](../../tillr-gate/shards) (`tillr-gate shards`) and
-[`tools/tillr-gate/goaffected`](../../tillr-gate/goaffected/) (`tillr-gate go-affected`).
+[`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards) (`tillr-gate shards`) and
+[`tools/tillr-gate/goaffected`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/goaffected/) (`tillr-gate go-affected`).
 
 - **A test run does not outlive the command that started it ([`D-GR17`](#D-GR17)).** Every
   test process group is tied to the invoking command's lifetime, and the compiled binary
   directory stays valid until every shard exits.
 - **No cross-run slot pool ([`D-GR20`](#D-GR20), [`D-GR48`](#D-GR48), deleted under [`OQ-GTC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate-test-capacity.md#OQ-GTC1)).**
   The cross-run file-lock slot pool and `ENFORCE_SLOT_LIMITS` in the shard runner
-  (now [`tools/tillr-gate/shards`](../../tillr-gate/shards)) were deleted under
+  (now [`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards)) were deleted under
   [`OQ-GTC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate-test-capacity.md#OQ-GTC1): each test invocation bounds only
   its own fan-out, and processor share among `repair`, `proof`, `gate`, and `worker`
   processes is weighted by the kernel via cgroup v2 `cpu.weight` subgroups or `nice`
@@ -1158,16 +1158,16 @@ The prose above explains what each is for.
 
 | Value | Setting | Defined in |
 | :--- | :--- | :--- |
-| Fast-tier admission cap | 9,000 ms | `FastTierCapMS` in [`tools/tillr-gate`](../../tillr-gate/); `LimitMS` in [`tools/gate/gate_budget.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/gate_budget.go) |
+| Fast-tier admission cap | 9,000 ms | `FastTierCapMS` in [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/); `LimitMS` in [`tools/gate/gate_budget.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/gate_budget.go) |
 | Watchdog sample interval, and silent samples to a stall | 1,000 ms, 60 | `WatchdogSampleInterval`, `WatchdogSilentSamples` |
-| Exit codes of `tillr-gate` | 0 pass, 1 fail, 2 usage, 3 unreadable input, 4 could not judge, 5 internal fault, 6 stalled | [`tools/tillr/record`](../../tillr/record/) (`ExitOK` to `ExitInternal`), `ExitStalled` |
+| Exit codes of `tillr-gate` | 0 pass, 1 fail, 2 usage, 3 unreadable input, 4 could not judge, 5 internal fault, 6 stalled | [`tools/tillr/record`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/record/) (`ExitOK` to `ExitInternal`), `ExitStalled` |
 | Exit codes of `just done` | 0 passed, 1 a check failed, 4 could not judge | [`tools/gate/done.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/done.go) |
 | Exit codes of `tree-check` | 0, 1, 4 and 6, as `tillr-gate` | [`tools/gate/tree_check.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/tree_check.go) |
-| Result words in a verdict | `pass`, `fail`, `error`, `stalled`, `unavailable`, `disabled`, `skipped: no changed path is read`, `inherited`, `pass-inherited`, `over-budget` | [`tools/tillr-gate`](../../tillr-gate/) (`ResultPass` and its siblings) |
+| Result words in a verdict | `pass`, `fail`, `error`, `stalled`, `unavailable`, `disabled`, `skipped: no changed path is read`, `inherited`, `pass-inherited`, `over-budget` | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/) (`ResultPass` and its siblings) |
 | Result store | `<git-common-dir>/tillr-gate/results/` | `openResultStore` |
 | `just done` logs | `<git-common-dir>/tillr-gate/done-logs/<head>/` | [`tools/gate/done.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/done.go) |
 | Gate policy (and absent-file defaults) | `landing_strategy: after-merge` (default `before-merge`), `auto_revert: true` (default `false`), `lane_base: tip` (default `green`), `budget_ms: 10000` (default `10000`) | [`config/tillr/gate-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/gate-policy.json), `ReadGatePolicy` in [`tools/tillr/redcap/policy.go`](../../tillr/redcap/policy.go) |
-| Go shard parameters | `SHARD_THRESHOLD = 100`; `MAX_SHARDS = 2 * runtime.NumCPU()` (`tillr-gate shards` and `tillr-gate go-affected`) | [`tools/tillr-gate/shards`](../../tillr-gate/shards), [`tools/tillr-gate/goaffected`](../../tillr-gate/goaffected/) |
+| Go shard parameters | `SHARD_THRESHOLD = 100`; `MAX_SHARDS = 2 * runtime.NumCPU()` (`tillr-gate shards` and `tillr-gate go-affected`) | [`tools/tillr-gate/shards`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/shards), [`tools/tillr-gate/goaffected`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate/goaffected/) |
 | Slow-gate alert thresholds | one run over 60 s; median of 20 over 90 s | [`config/tillr/watch/fast-gate-slow.toml`](../../tillr-watch/rules/fast-gate-slow.toml) |
 
 ## Why it's this way

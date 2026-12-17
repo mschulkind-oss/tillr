@@ -67,6 +67,7 @@ func TestTransformAndLiveDirectives(t *testing.T) {
 		"docs/design/a.md":            true,
 		"docs/design/b.md":            true,
 		"docs/tillr/design-status.md": true,
+		"tools/tillr-loop/README.md":  true,
 	}
 	text := strings.Join([]string{
 		"---",
@@ -103,11 +104,11 @@ func TestTransformAndLiveDirectives(t *testing.T) {
 		"[b](b.md#2-the-part)",
 		"[index](../tillr/design-status.md)",
 		"[gone](" + Repository + "docs/design/c.md#x)",
-		"[stage](../../tillr-drain/drain/stage.go)",
-		"[loop](" + Repository + "tools/tillr-loop/README.md)",
+		"[stage](" + Repository + "tools/tillr-drain/drain/stage.go)",
+		"[loop](../../tillr-loop/README.md)",
 		"[here](#local)",
 		"[web](https://example.com/x.md)",
-		"[dir](../../tillr-gate/)",
+		"[dir](" + Repository + "tools/tillr-gate/)",
 		"[ref]: " + Repository + "docs/roadmap.md",
 		`<!-- inert copy of a tillr directive: item id="item-x"`,
 		`<!-- tillr: item id="item-specimen"`,

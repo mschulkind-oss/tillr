@@ -1286,11 +1286,11 @@ func CaseDocsTransform(stdout io.Writer) error {
 		"[b](b.md#2-the-part)",
 		"[index](../tillr/design-status.md)",
 		"[gone](" + repo + "docs/design/c.md#x)",
-		"[stage](../../tillr-drain/drain/stage.go)",
+		"[stage](" + repo + "tools/tillr-drain/drain/stage.go)",
 		"[loop](" + repo + "tools/tillr-loop/README.md)",
 		"[here](#local)",
 		"[web](https://example.com/x.md)",
-		"[dir](../../tillr-gate/)",
+		"[dir](" + repo + "tools/tillr-gate/)",
 		"[ref]: " + repo + "docs/roadmap.md",
 		`<!-- inert copy of a tillr directive: item id="item-x"`,
 		`<!-- tillr: item id="item-specimen"`,
@@ -1535,6 +1535,13 @@ func CaseDocsDelivered(root string, candidate bool, stdout io.Writer) error {
 	}
 	entries := packdocs.SnapshotEntries(snap)
 	delivered := packdocs.DeliveredSet(snap)
+	moduleFiles, err := packdocs.ModuleFiles(root, snap.Commit)
+	if err != nil {
+		return err
+	}
+	for p := range moduleFiles {
+		delivered[p] = true
+	}
 	blobIDs := make([]string, len(entries))
 	for i, e := range entries {
 		blobIDs[i] = e.Blob

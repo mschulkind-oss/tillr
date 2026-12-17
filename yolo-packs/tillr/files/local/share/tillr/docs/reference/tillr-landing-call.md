@@ -57,7 +57,7 @@ vantage:
 
 # A landing is a suspended tool call
 
-> **Delivered copy.** This is `docs/reference/tillr-landing-call.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-landing-call.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-04 against `ac9560678d9cfe79581a5b15ca76fc521e0d5aa1` (completed across `6079c019`, `c9455679`, `10302089`, and `2bd05bd3`). Owner rulings [`D-LC12`](#D-LC12) (2026-11-20) and [`OQ-LC1`](#OQ-LC1) (2026-11-30) and designer decisions [`D-LC1`](#D-LC1)–[`D-LC11`](#D-LC11) and [`D-LC13`](#D-LC13) (open to owner overturn) are preserved in [Why it's this way](#9-why-its-this-way).
 
@@ -156,7 +156,7 @@ Rules for every answer (`answerLandingRefusal` and `stageLandingAnswer` in [`too
 
 ### 2.5. The `obstacle` tool
 
-A worker stopped by an external fact calls `obstacle` with `kind` (`access`, `definition`, `trunk`, `tooling`, `seat`, `owner`, or `delivery`, declared in `OBSTACLE_REQUIRED` in [`keep-going.ts`](../../tillr-run/backends/pi/keep-going.ts) and shared across [`obstacle.ts`](../../tillr-run/backends/pi/obstacle.ts), [`claude/landing.go`](../../tillr-run/claude/landing.go), and [`native/ending.go`](../../tillr-run/native/ending.go)) and that kind's lowercase required fields. The harness validates required fields, repository-relative `paths` on `tooling`, fork names on `delivery`, a real attempt on `seat`, and the green-trunk guard on `trunk` ([green-trunk worker rebase](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-green-trunk-worker-rebase.md)) before parking. Replies (a design answer, an owner answer, or a base-replay contradiction) return as that call's `tool_result` in the same session. Under `footer`, an obstacle is a `RESULT: blocked` footer.
+A worker stopped by an external fact calls `obstacle` with `kind` (`access`, `definition`, `trunk`, `tooling`, `seat`, or `owner`, declared in `OBSTACLE_REQUIRED` in [`keep-going.ts`](../../tillr-run/backends/pi/keep-going.ts) and shared across [`obstacle.ts`](../../tillr-run/backends/pi/obstacle.ts), [`claude/landing.go`](../../tillr-run/claude/landing.go), and [`native/ending.go`](../../tillr-run/native/ending.go)) and that kind's lowercase required fields. The harness validates required fields, repository-relative `paths` on `tooling`, a real attempt on `seat`, and the green-trunk guard on `trunk` ([green-trunk worker rebase](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-green-trunk-worker-rebase.md)) before parking. Replies (a design answer, an owner answer, or a base-replay contradiction) return as that call's `tool_result` in the same session. Under `footer`, an obstacle is a `RESULT: blocked` footer.
 
 ### 2.6. The `no_change` tool on `planned-build@v1`
 

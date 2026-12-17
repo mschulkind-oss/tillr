@@ -56,7 +56,7 @@ vantage:
 
 # The Item Judge and Lifecycle in Tillr
 
-> **Delivered copy.** This is `docs/reference/tillr-judge-and-lifecycle.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-judge-and-lifecycle.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `5ba4dd1f1b385c8d7959fbd3e4c49ad29d9e0b9d`. A row in the [Decision Ledger](#decision-ledger) dated "owner" is an owner ruling; every other row is the designer's decision (or an open-question gate settlement), which the owner may overturn.
 
@@ -261,7 +261,7 @@ The report names the obstacle with `OBSTACLE: <kind>`, the kind's fields each on
 - **A request that says when nothing is to change.** When the request's words name that condition and the worker's report shows it with commands and results, the item is closed with that evidence and no commit. On `planned-build@v1` the condition need not be pre-stated ([Section 4.21](#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34)).
 - **In a multi-node workflow**, a writing node's `delivery` obstacle restages the item onto the named fork ([Section 4.8](#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)); every other blocked report on a workflow node takes the design route, while the `trunk`, `tooling`, and `seat` routes apply to single-worker runs.
 
-The code lives in `obstacle.go` and `obstacle_route.go` in [`tools/tillr-drain/internal/triage/`](../../tillr-drain/internal/triage/obstacle.go), [`tools/tillr-drain/drain/obstacle_route.go`](../../tillr-drain/drain/obstacle_route.go), [`tools/tillr-drain/internal/boundary/delivery_obstacle.go`](../../tillr-drain/internal/boundary/delivery_obstacle.go), [`tools/tillr-run/backends/pi/obstacle.ts`](../../tillr-run/backends/pi/obstacle.ts), [`tools/tillr-run/claude/landing.go`](../../tillr-run/claude/landing.go), the **Report shape** of [`tools/tillr-run/backends/brief-template.md`](../../tillr-run/backends/brief-template.md), and [`tools/tillr-run/backends/pi/keep-going.ts`](../../tillr-run/backends/pi/keep-going.ts); the parsers are tested against [`tools/tillr-run/backends/pi/testdata/obstacle-cases.json`](../../tillr-run/backends/pi/testdata/obstacle-cases.json).
+The code lives in `obstacle.go` and `obstacle_route.go` in [`tools/tillr-drain/internal/triage/`](../../tillr-drain/internal/triage/obstacle.go), [`tools/tillr-drain/drain/obstacle_route.go`](../../tillr-drain/drain/obstacle_route.go), [`tools/tillr-drain/internal/boundary/delivery_obstacle.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/internal/boundary/delivery_obstacle.go), [`tools/tillr-run/backends/pi/obstacle.ts`](../../tillr-run/backends/pi/obstacle.ts), [`tools/tillr-run/claude/landing.go`](../../tillr-run/claude/landing.go), the **Report shape** of [`tools/tillr-run/backends/brief-template.md`](../../tillr-run/backends/brief-template.md), and [`tools/tillr-run/backends/pi/keep-going.ts`](../../tillr-run/backends/pi/keep-going.ts); the parsers are tested against [`tools/tillr-run/backends/pi/testdata/obstacle-cases.json`](../../tillr-run/backends/pi/testdata/obstacle-cases.json).
 
 ### 4.6 A Held Item Never Occupies a Lane (`D-JL13`)
 
@@ -517,7 +517,7 @@ The rulebook is the selected workflow definition in `config/tillr/workflows/` an
 
 ### Stores that hold grant rows
 
-A store holding an `item_grants` table is migrated once, atomically: the rows are archived as inert data in one event, the table is dropped, and stored `item.grant` and `item.verdict` events stay readable byte for byte ([`tools/tillr/store/judge_migration.go`](../../tillr/store/judge_migration.go)). No criterion is reclassified or rejudged.
+A store holding an `item_grants` table is migrated once, atomically: the rows are archived as inert data in one event, the table is dropped, and stored `item.grant` and `item.verdict` events stay readable byte for byte ([`tools/tillr/store/judge_migration.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/store/judge_migration.go)). No criterion is reclassified or rejudged.
 
 ---
 
@@ -531,7 +531,7 @@ An item whose only unmet criterion is the owner's gains nothing from a worker. T
 
 ### Prevent a failed landing from freezing the item's criteria
 
-A landing that did not take is recorded against the run like a failed gate, and the item's criteria are left alone (`composeVerdict` in [`tools/tillr-loop/loop/loop.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/loop/loop.go) refuses any `--verdict` other than `pass` or `pass-inherited`).
+A landing that did not take is recorded against the run like a failed gate, and the item's criteria are left alone (`composeVerdict` in [`tools/tillr-loop/loop/loop.go`](../../tillr-loop/loop/loop.go) refuses any `--verdict` other than `pass` or `pass-inherited`).
 
 ### Prevent landed and resolved states without their evidence
 

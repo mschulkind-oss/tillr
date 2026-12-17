@@ -405,11 +405,11 @@ are not listed.
 | 8 | **OQ-AMR3: On quota reopen, should a warm returned worker session finish its revision turn before switching back.** | A: switch back at once, per [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2). B: finish the warm revision turn first. | [Adaptive model routing](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Cache-warmth stickiness on quota reopen |
 | 9 | **OQ-TWEFR1: Handling a new matching instance on an alert settled `external-fix`.** | A: keep settlement single-instance. B: add a bounded `--until` window. C: keep watch reopening intact and suppress only autonomous LLM triage re-dispatch. | [External-fix reopen](../design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | [§8 watching and alerts](#8-watching-and-alerts) external-fix behavior |
 | 10 | **OQ-PT7: Is a planned build's plan committed as a document, or kept with its run.** | A: the item's page only; the runtime piece proposal records one attempt. B: commit the plan as a document. | [Planning node and model tiering](../design/tillr-planning-node-model-tiering.md#OQ-PT7) | Stage `BUILT` and task `t2` of its companion plan; waits on a planned item with pieces landing and [`OQ-TS1`](../design/tillr-storage.md#OQ-TS1) |
-| 11 | **OQ-DSP1 and OQ-DSP2: Held subscription profile models and reserve behavior.** | See the questions in the source. | [Seat profiles](../design/tillr-seat-profiles.md#OQ-DSP1) | Held subscription profile |
-| 12 | **OQ-GW1 to OQ-GW3: Watcher command name, whether a rule may run a probe, and where episodes live.** | See the questions in the source. | [General agent watch](../design/general-agent-watch.md#OQ-GW1) | Later slices of the general agent watch |
-| 13 | **OQ-HI1 to OQ-HI3: Public release and Homebrew publication, `tillr-pi` prebuilt packages, and macOS bottles.** | See the questions in the source. | [Installing tillr outside yolo](../design/installing-tillr-outside-yolo.md#OQ-HI1) | Slices 2 to 5 of the install work |
+| 11 | **[`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2): Held subscription profile models and reserve behavior.** | See the questions in the source. | [Seat profiles](../design/tillr-seat-profiles.md#OQ-DSP1) | Held subscription profile |
+| 12 | **[`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3): Watcher command name, whether a rule may run a probe, and where episodes live.** | See the questions in the source. | [General agent watch](../design/general-agent-watch.md#OQ-GW1) | Later slices of the general agent watch |
+| 13 | **[`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3): Public release and Homebrew publication, `tillr-pi` prebuilt packages, and macOS bottles.** | See the questions in the source. | [Installing tillr outside yolo](../design/installing-tillr-outside-yolo.md#OQ-HI1) | Slices 2 to 5 of the install work |
 | 14 | **Which recorded designer decisions the owner keeps, overturns or reopens.** | Keep, overturn or reopen, per decision. | [Decision provenance review](./decision-provenance-review.md) | Nothing held; an overturned decision reopens the design that rests on it |
-| 15 | **OQ-HRS1 to OQ-HRS2: Deterministic or LLM formatting in `roadmap-sync`, and rebase-retry or wait on push conflicts.** | See the questions in the source. | [Headless roadmap sync](../design/headless-roadmap-sync.md#OQ-HRS1) | [Headless event-driven roadmap-sync mode](../design/headless-roadmap-sync.md) |
+| 15 | **[`OQ-HRS1`](../design/headless-roadmap-sync.md#OQ-HRS1) to [`OQ-HRS2`](../design/headless-roadmap-sync.md#OQ-HRS2): Deterministic or LLM formatting in `roadmap-sync`, and rebase-retry or wait on push conflicts.** | See the questions in the source. | [Headless roadmap sync](../design/headless-roadmap-sync.md#OQ-HRS1) | [Headless event-driven roadmap-sync mode](../design/headless-roadmap-sync.md) |
 | 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](../design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
 
 [`OQ-QB5`](../design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07) and is
@@ -771,8 +771,8 @@ longer exists. Both are removed, and the first needs a seam to move behind.
      - The lander: `fork_rebase.go`, `fork_pin.go` and `fork_cache.go` in
        [`tools/tillr-land/land/`](../../tools/tillr-land/land/), and the check name `fork-build`
        that `landing.go` and `fork_rebase.go` treat specially.
-     - The drain: [`forkgate/`](../../tools/tillr-drain/forkgate/) (the `tillr-drain fork-gate` face),
-       [`held_fork.go`](../../tools/tillr-drain/remotesync/held_fork.go), and the `.forks/lanes/`
+     - The drain: `forkgate/` (the `tillr-drain fork-gate` face),
+       `held_fork.go`, and the `.forks/lanes/`
        paths that [`workflow_arguments.go`](../../tools/tillr-drain/workflow/workflow_arguments.go)
        rewrites.
      - The roll tool: the `--pi` option of [tools/tillr-roll](../../tools/tillr-roll/).
@@ -786,7 +786,7 @@ longer exists. Both are removed, and the first needs a seam to move behind.
    - **Outcome:** declared checks are the only protocol, and replay scoping recognizes the
      declared `go-affected` id.
    - **Where:** [`fork_check_triage.go`](../../tools/tillr-drain/remotesync/fork_check_triage.go),
-     [`legacy_watches.go`](../../tools/tillr-drain/internal/gatespans/legacy_watches.go),
+     `legacy_watches.go`,
      `heavy_legacy_progress.go` in
      [`tools/tillr-drain/heavyrun/`](../../tools/tillr-drain/heavyrun/), `runHeavyLegacy` in
      [`heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go), and the `go-tool/`,
@@ -825,7 +825,7 @@ longer exists. Both are removed, and the first needs a seam to move behind.
        reads the journal named by `PI_BACKGROUND_TASK_JOURNAL`.
    - **Unverified:** whether upstream pi's `turn_end` event carries the usage fields
      [`extract-report`](../../tools/tillr-run/backends/pi/extract-report) reads.
-   - **Also:** [`pi-build-agent-dir`](../../tools/tillr-run/pihelper/build_agent_dir.go), which
+   - **Also:** `pi-build-agent-dir`, which
      builds the directory pi loads its extensions from, reads three things this repository does
      not have: `yolo-packs/matt/pack.json`, the extensions under `yolo-packs/matt/files/extensions`,
      and `bin/pi-forks.list`. It raises `missing yolo-packs/matt/pack.json on trunk` without the

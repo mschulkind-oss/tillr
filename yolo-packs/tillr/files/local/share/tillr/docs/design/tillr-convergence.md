@@ -9,8 +9,8 @@ tags:
   - queue
   - observability
   - design
-summary: "Names three structural causes of a queue that stops — derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown — and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces and hold classes are built; post-run cause statements, the two-unrelated-items stop, removed-block retirement, derived-copy regeneration and profile-owned model ids are unbuilt."
-next: "Build the two D-TC3 units in Section 4: the cause statement, then the stop on two unrelated items. Settle the removed-block retirement rule in D-TC2 against the triage of unshared open items; D-TC5 waits on OQ-SH2, and OQ-TC2 waits on harness profiles and OQ-PT7/OQ-PT8."
+summary: "Names three structural causes of a queue that stops — derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown — and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, and named per-user seat profiles (D-DSP9 revising OQ-TC2) are built; post-run cause statements, the two-unrelated-items stop, removed-block retirement, and derived-copy regeneration are unbuilt."
+next: "Build the two D-TC3 units in Section 4: the cause statement, then the stop on two unrelated items. Settle the removed-block retirement rule in D-TC2 against the triage of unshared open items; D-TC5 waits on OQ-SH2."
 depends-on:
   - ../reference/tillr-queue-persistence.md
   - landing-principles.md
@@ -22,15 +22,14 @@ vantage:
 
 # Tillr convergence: three structural causes, one target
 
-> **Delivered copy.** This is `docs/design/tillr-convergence.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-convergence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-convergence.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-convergence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Partly built. Built: the item-block reader (`D-TC1`), sync as the document intake
 (`D-TC2`, apart from removed-block retirement), the "why is it not moving" face (`D-TC4`), and hold
 classes and movers (`D-TC3`, in part). Not built: the post-run hold cause statement and the
 two-unrelated-items stop, both drafted in [Section 4](#4-what-is-left-to-build); removed-block
 retirement (`D-TC2`), which waits on a design decision this document owes; regenerating derived
-copies (`D-TC5`) and moving model ids out of the policy files ([`OQ-TC2`](#OQ-TC2)), which wait on
-other documents' open questions. The [Decision Ledger](#decision-ledger) names what each one waits
+copies (`D-TC5`), which waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2). [`OQ-TC2`](#OQ-TC2) is superseded by [`D-DSP9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-seat-profiles.md#D-DSP9) (built). The [Decision Ledger](#decision-ledger) names what each one waits
 on. `D-TC1` to `D-TC5`, [`OQ-TC1`](#OQ-TC1) and [`OQ-TC2`](#OQ-TC2) are designer's decisions that the
 owner may overturn.
 
@@ -200,11 +199,12 @@ backend adapter that runs a seat's work — pi, or the `claude -p` backend of
 - **Tillr's tracked policy names seats and, for each, the harness that fills it.** Which harness
   fills a seat stays a tillr choice, because the owner chooses which seats run on the Claude
   subscription.
-- **The model comes from the harness's own profile on the machine.** Tillr's tree names no model
-  id; a machine changes models by changing its profile.
-- **The per-machine-group policy files are the stopgap.** The `config/tillr/backend-policy*.json`
-  files stay until a harness profile can answer for the design seat, then the model ids leave them.
-  ([OQ-TC2](#OQ-TC2).)
+- **Revised by [`D-DSP9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-seat-profiles.md#D-DSP9) ([`OQ-TC2`](#OQ-TC2)).** Rather than a
+  model-free tracked map, per-user seat profiles (`backend-policy.<name>.json` in
+  `~/.config/tillr/`, selected via `seat_profile` in `drain_runtime_config` and
+  `tillr drain profile`) keep model ids out of the repository while `config/tillr/seats.json`
+  declares the canonical seat catalog and `config/tillr/backend-policy.json` remains an
+  `"example": true` specimen.
 
 ## 4. What is left to build
 
@@ -340,5 +340,5 @@ It waits on the cause statement unit above, whose normalized error it compares.
 | `D-TC4` | One read face answers why each unlanded item is not moving, text first; a new hold or stop ships its row in the same commit. **Rejected:** fixing the board one field at a time. | 2026-11-15 | [Section 3.3](#33-every-decision-is-shown-where-the-owner-looks) | ✅ (`tools/tillr-view/waiting.go` and `tools/tillr-view/why.go`) |
 | `D-TC5` | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | — Not filed. It waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2) in [the self-hosted build design](tillr-selfhosted-build.md), which [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) leaves there. That question decides what becomes of the pack mirror and its check. Until then the module list keeps multiple homes (`Modules` in `tools/tillr/packsync/packsync.go`, `MirroredModules` in `tools/tillr/packdocs/packdocs.go`, and `Modules` in `tools/tillr/tillrdocs/tillrdocs.go` and `tests/tillr-build.test.py`) |
 | OQ-TC1 | Sync is the only intake: there is no seed file and no working `seed` face of `tillr-item`. Designer's decision on recorded principle: the owner's standing goal that state lives in documents, and [queue persistence](../reference/tillr-queue-persistence.md)'s ruling that documents are the only intake. The owner may overturn it. **Rejected:** a second intake file kept beside the documents. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item seed` refuses in `tools/tillr-item/main.go`) |
-| OQ-TC2 | Tillr's tracked policy names seats and, for each seat, the harness that fills it; the model id comes from that harness's own profile on the machine, so tillr's tree names no model. The per-machine-group policy files stay as the stopgap until a harness profile can answer for the design seat. Which harness fills a seat stays a tillr choice, because the owner chooses which seats run on the Claude subscription. Designer's decision on recorded principle: the backend policy's rule that no model id is copied into `tools/tillr*`. The owner may overturn it. **Rejected:** per-group policy files as the target; an untracked per-machine file. | 2026-11-15 | [Section 3.5](#35-a-seat-names-its-harness-and-the-harness-names-the-model) | Partial (the stopgap: the `config/tillr/backend-policy*.json` files, each naming model ids). Not filed: the model ids stay until a harness profile can answer for the design seat, and [the planning-node model tiering design](tillr-planning-node-model-tiering.md), where only [`OQ-PT7`](tillr-planning-node-model-tiering.md#OQ-PT7) and [`OQ-PT8`](tillr-planning-node-model-tiering.md#OQ-PT8) remain open, maps seats to backend rows that still carry model ids |
+| OQ-TC2 | **Revised and superseded by [`D-DSP9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-seat-profiles.md#D-DSP9).** Named per-user seat profiles (`backend-policy.<name>.json` in `~/.config/tillr/`, selected via `seat_profile` in `drain_runtime_config` and `tillr drain profile`) are a lasting control rather than a stopgap, keeping model ids out of the repository while `config/tillr/seats.json` declares the canonical seat catalog and `config/tillr/backend-policy.json` serves as an `"example": true` specimen. | 2026-11-15, revised by `D-DSP9` | [Section 3.5](#35-a-seat-names-its-harness-and-the-harness-names-the-model) | ✅ (`D-DSP9` built: `config/tillr/seats.json`, `tillr drain profile`, `tillr drain config`, `seat_profile`, and the seven-rung lookup) |
 | OQ-TC3 | **Withdrawn.** The proposal was that a held item is dispatched again by itself when an input it failed on has changed. Settled in `D-JL10` ([the judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#decision-ledger)): nothing re-runs because an input's hash changed, and no ending is counted. | 2026-11-17 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | ✅ as ruled: `tools/tillr-drain/drain/readmit.go` only records a run's inputs (`TestAChangedInputReDispatchesNothing` in `tools/tillr-drain/drain/readmit_test.go`) |

@@ -14,7 +14,7 @@ related:
 
 # Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
 
-> **Delivered copy.** This is `docs/design/session-recording.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/session-recording.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Decided and planned in [`session-recording-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording-plan.md) (`sr1`
 through `sr4`, reconciled on 2026-12-03 against `7fbd6b84`). Every decision is made; no question is
@@ -53,7 +53,7 @@ for the mechanisms and
 - **`claim_check`** *(coined here)* — a derived comparison of an assertion in a lane's report (such
   as "all five suites exit 0") with the `proc.exec` observations of the same run, including whether
   a suite ran after the last edit to the code it tests. It is not a gate verdict.
-- **Run record** — `run.record.json`, the file [`tillr-run`](../../tillr-run/) writes in a
+- **Run record** — `run.record.json`, the file [`tillr-run`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/) writes in a
   run's record directory when the run ends. It names the run's backend, state and exit code, and
   carries the tokens and dollars the backend reported, in one shape for every backend.
 
@@ -240,11 +240,11 @@ specified three things, and two remain:
    from: tillr imposes no machine-wide limit on concurrent test processes, and the cross-run slot
    pool was deleted with its recording. Nothing writes the file now
    (`rg 'slot-waits' tools -g '*.go' -g '!*_test.go'` finds only readers in
-   [`tools/tillr-view`](../../tillr-view/) and a documentation check in `tools/tillr`,
+   [`tools/tillr-view`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-view/) and a documentation check in `tools/tillr`,
    2026-11-27), and a run cannot wait on a slot that does not exist. The `slot.wait` row kind and
    the file leave this design. What still reads them is owed for removal
    ([Section 10.2](#102-what-is-not-built)).
-2. **A per-run wall-time split.** [`tillr-view`](../../tillr-view/) serves, on the run page
+2. **A per-run wall-time split.** [`tillr-view`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-view/) serves, on the run page
    and `GET /api/v1/runs/{id}`, total wall time, model time and tool time. A quantity nothing
    recorded reads `not recorded`, never `0`. Until the removal above lands, the split also carries
    a test-slot wait that reads `not recorded` on every run started after 2026-11-25.
@@ -456,9 +456,9 @@ three parts:
 
 | Part | Where |
 | :--- | :--- |
-| Per-run record directory holding the staged brief, fence and base sha | [`tools/tillr-drain`](../../tillr-drain/) |
+| Per-run record directory holding the staged brief, fence and base sha | [`tools/tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/) |
 | Fail-open shell command shim with JSON-safe escaping (`313e3e84`), set by three of the five run adapters | [`bash-shim.sh`](../../tillr-trace/bash-shim.sh), [`run-pi`](../../tillr-run/backends/pi/run-pi), [`run-claude`](../../tillr-run/backends/claude/run-claude), [`run-native`](../../tillr-run/backends/native/run-native) |
-| Reader and query commands `tick`, `audit`, `run`, `cost`, `discrepancies` (`pi` + Claude logs and `run.record.json` usage in `59aed743`) | [`tools/tillr-trace`](../../tillr-trace/) |
+| Reader and query commands `tick`, `audit`, `run`, `cost`, `discrepancies` (`pi` + Claude logs and `run.record.json` usage in `59aed743`) | [`tools/tillr-trace`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-trace/) |
 
 ### 10.2 What is not built
 

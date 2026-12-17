@@ -19,7 +19,7 @@ vantage:
 
 # The Claude Code backend: headless runs on a subscription, and waiting when its window is spent
 
-> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree. MEASURED: the adapter's defaults
 ([What a headless run loads](#what-a-headless-run-loads)), a dispatch and landing in a scratch
@@ -38,7 +38,7 @@ waits for it.
 
 | Component | Lives in |
 | :--- | :--- |
-| Run adapter, report extractor, fixtures | [`tools/tillr-run/backends/claude/`](../../tillr-run/backends/claude/) (`run-claude`, `extract-report`) |
+| Run adapter, report extractor, fixtures | [`tools/tillr-run/backends/claude/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/claude/) (`run-claude`, `extract-report`) |
 | Delivery call server and hooks | `tools/tillr-run/claude/landing.go` (`tillr-run claude-landing`) |
 | Subscription quota command | `tools/tillr-run/claude/quota.go` (`tillr-run claude-quota`) |
 | Harness arguments on a run request | `tools/tillr-run/run` (`harness_args`) |
@@ -116,7 +116,7 @@ infrastructure ending.
 
 ## The adapter
 
-The [Claude adapter directory](../../tillr-run/backends/claude/) holds the run adapter,
+The [Claude adapter directory](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/claude/) holds the run adapter,
 extractor, fixtures, and a separate subscription quota command. Its directory is named
 for the harness, as the other adapters are; policy rows own model choices.
 

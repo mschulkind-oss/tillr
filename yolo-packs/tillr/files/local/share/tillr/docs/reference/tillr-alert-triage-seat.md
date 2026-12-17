@@ -32,7 +32,7 @@ vantage:
 
 # Alert triage seat — in-tillr investigation, boundaries, and escalation
 
-> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`.
 
@@ -48,7 +48,7 @@ Standing `tillr-watch` episodes with `receiver = "triage"` route to a dedicated,
 | CLI triage verbs and status rendering | [`tools/tillr-watch/triage.go`](../../tillr-watch/triage.go) (`claim-triage`, `record-triage`), [`tools/tillr-watch/status.go`](../../tillr-watch/status.go) (`next_taker`, triage roll-up) |
 | Seat declaration, triage provenance, and `dedup_key` idempotence | [`tools/tillr-item/item/seat.go`](../../tillr-item/item/seat.go) (`SeatTriage`), [`tools/tillr-item/item/request.go`](../../tillr-item/item/request.go) (`FileRequest`, `findOpenByDedupKey`), [`tools/tillr-item/item/show.go`](../../tillr-item/item/show.go) and [`tools/tillr-drain/drain/why.go`](../../tillr-drain/drain/why.go) (`linked_alerts`) |
 | Mechanical read-only command shim and Linux mount confinement | [`tools/tillr-run/run/triage_guard.go`](../../tillr-run/run/triage_guard.go) (`InstallTriageGuard`), [`tools/tillr-run/run/triage_guard_linux.go`](../../tillr-run/run/triage_guard_linux.go), [`tools/tillr-run/backends/brief-template-triage.md`](../../tillr-run/backends/brief-template-triage.md) |
-| Shipped watch rules and example backend policy | [`tools/tillr-watch/rules/`](../../tillr-watch/rules/), [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) |
+| Shipped watch rules and example backend policy | [`tools/tillr-watch/rules/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-watch/rules/), [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) |
 | Observatory alert panels and item links | [`tools/tillr-view/alerts.go`](../../tillr-view/alerts.go), [`tools/tillr-view/web/src/components/AlertsPage.tsx`](../../tillr-view/web/src/components/AlertsPage.tsx) |
 
 **Reads with:** [landing principles](../design/landing-principles.md) (one runtime source of truth, trunk-activity-independent cost, acting on evidence, and naming failures honestly), [authority, not approval](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/authority-not-approval.md) (what stays reserved for the owner), [the alert investigation and outcome workflow](tillr-watch-alert-workflow.md) (shared investigation records, closed outcomes, and item-linked silences), [the tillr-watch design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md) (episode state machine and `TimelineBundle`), and [the general agent watch design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/general-agent-watch.md) (domain-neutral engine and per-owner delivery cursors).
@@ -59,7 +59,7 @@ Standing `tillr-watch` episodes with `receiver = "triage"` route to a dedicated,
 
 ## 1. Architecture and engine boundary
 
-Alert triage sits strictly above the domain-neutral watch engine in [`tools/tillr/watch`](../../tillr/watch/) (`D-GW9`, [`D-AT1`](#D-AT1)). `tools/tillr/watch` and `tools/tillr-watch` carry zero imports from `tillr-drain`, `tillr-item`, `tillr-run`, or policy packages (enforced by `TestBoundaries` in [`tools/tillr-watch/boundaries_test.go`](../../tillr-watch/boundaries_test.go)).
+Alert triage sits strictly above the domain-neutral watch engine in [`tools/tillr/watch`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/watch/) (`D-GW9`, [`D-AT1`](#D-AT1)). `tools/tillr/watch` and `tools/tillr-watch` carry zero imports from `tillr-drain`, `tillr-item`, `tillr-run`, or policy packages (enforced by `TestBoundaries` in [`tools/tillr-watch/boundaries_test.go`](../../tillr-watch/boundaries_test.go)).
 
 ```mermaid
 flowchart TB
@@ -85,7 +85,7 @@ flowchart TB
 
 ## 2. Rule receivers and liveness routing
 
-Shipped watch rules in [`tools/tillr-watch/rules/`](../../tillr-watch/rules/) hold 62 rules across 56 TOML files (counted via `rg -c '^id *=' tools/tillr-watch/rules/`), each declaring a binary `delivery.remediation` (`auto-item` or `escalate`) whose effective receiver is resolved via `Delivery.EffectiveReceiver()`:
+Shipped watch rules in [`tools/tillr-watch/rules/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-watch/rules/) hold 62 rules across 56 TOML files (counted via `rg -c '^id *=' tools/tillr-watch/rules/`), each declaring a binary `delivery.remediation` (`auto-item` or `escalate`) whose effective receiver is resolved via `Delivery.EffectiveReceiver()`:
 
 - **`receiver = "triage"` (`remediation = "auto-item"`, 26 rules):** Anomalies and faults whose root cause can be investigated inside `tillr` (for example `fast-gate-run-slow`, `fast-gate-median-slow`, `gate-fail-then-pass`, `land-squash-conflict`, `land-repeated-squash-conflicts`, `drain-item-fault`, `drain-heavy-fault`, `drain-ended-work-saved`, `drain-ended-work-large`, `drain-obstacle-hold`, `drain-operator-hold`, `operator-hand-action-fault`, and `operator-hand-action-item`).
 - **`receiver = "operator-session"` (`remediation = "escalate"`, 36 rules):** Rules delivered out-of-band directly to the operating session, including loop-liveness rules (`drain-loop-no-pass` and `drain-loop-fault`) that fire when `tillr-drain` is stopped or faulted, so an in-drain seat cannot run to triage them ([`OQ-AT3`](#OQ-AT3), [`D-AT5`](#D-AT5)), as well as backend-closure, store-availability, and trunk-proof stall rules.
@@ -186,7 +186,7 @@ Verified at `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`.
 | Repeat-flood escalation threshold | `reopen_count_for_item >= 3` (open item, no active silence) | [`tools/tillr-drain/drain/alert_triage.go`](../../tillr-drain/drain/alert_triage.go) (`finishAlertTriage`) | Escalates repeat linked alerts with a `tillr watch silence` command |
 | `CodeWatchLintLivenessReceiver` | `"watch-lint-liveness-receiver"` | [`tools/tillr/watch/lint.go`](../../tillr/watch/lint.go) | Lint check forbidding loop-liveness rules from routing to `triage` |
 | Triage guard exit code | `2` (`record.ExitUsage`) | [`tools/tillr-run/run/triage_guard.go`](../../tillr-run/run/triage_guard.go) | Exit status for any command or path refused by the triage boundary |
-| Shipped watch rules | `62` rules in `56` files (`26` `triage` / `auto-item`, `36` `operator-session` / `escalate`) | [`tools/tillr-watch/rules/`](../../tillr-watch/rules/) | Verified via `rg -c '^id *=' tools/tillr-watch/rules/` and `rg -o --no-filename 'receiver *= *"[^"]+"' tools/tillr-watch/rules/` |
+| Shipped watch rules | `62` rules in `56` files (`26` `triage` / `auto-item`, `36` `operator-session` / `escalate`) | [`tools/tillr-watch/rules/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-watch/rules/) | Verified via `rg -c '^id *=' tools/tillr-watch/rules/` and `rg -o --no-filename 'receiver *= *"[^"]+"' tools/tillr-watch/rules/` |
 
 ---
 

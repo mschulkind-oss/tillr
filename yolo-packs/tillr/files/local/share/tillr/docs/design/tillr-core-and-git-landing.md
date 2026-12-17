@@ -19,7 +19,7 @@ depends-on:
 
 # tillr is a core of queues and graphs, and landing in Git is one charter on top of it
 
-> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-11-27. Every question in this direction document is settled. The direction is the owner's
 ([Section 1](#1-the-direction-in-the-owners-words)). The charter file, the store that records it,
@@ -137,7 +137,7 @@ One line per step, with the program that owns it.
    ([sync_design.go](../../tillr-item/item/sync_design.go)) and writes them to the store.
    The drain syncs at each new trunk commit.
 2. **Plan.** The drain's planner picks ready items in rank order and names a hold for the rest
-   ([plan.go](../../tillr-drain/drain/plan.go)).
+   ([plan.go](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go)).
 3. **Lane.** Under `git-landing`, staging prepares an isolated Git worktree (`<root>/.tillr/items/<item-id>/worktree`
    on fresh checkouts), writes the brief and records the base commit
    ([stage.go](../../tillr-drain/drain/stage.go)), while shared path protections come from
@@ -244,7 +244,7 @@ The places a second use plugs in something other than Git landing.
 | What completes a node | the run ends and passes | Built, with declared outputs |
 | What completes an item | a landing | Built for `completes: "hook"` (`complete-item` with `--artifact-dir` and structured decline vs. `complete-item-fault` in [hook_completion.go](../../tillr-drain/drain/hook_completion.go)); moving `git-landing`'s post-worker steps into item-graph nodes belongs to [tillr-graph-is-the-path.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) |
 | Lifecycle | six states; finished `landed`, `resolved-elsewhere` and `closed`; reopen from `closed`, and one move out of `landed` (to `in-queue`), which a revert uses | Built as data in the definition file; per-kind lifecycles and recorded decision moves belong to [tillr-charter-kinds-moves-and-owner-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md) |
-| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tillr/definition/landing.json), [plan.go](../../tillr-drain/drain/plan.go)) |
+| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tillr/definition/landing.json), [plan.go](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go)) |
 | Graph change and size policy | single-target `may_replace`, declared on a stage ([workflow.go](../../tillr-drain/workflow/workflow.go)) and applied in [graph_proposal.go](../../tillr-drain/drain/graph_proposal.go); uncapped expansion ([workflow_check.go](../../tillr-drain/workflow/workflow_check.go)) | Core rules built; charter `graph_policy` (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) is Unit 3 in [Section 8.5](#85-the-unbuilt-units) |
 | Uncertain outward effect | none needed for an isolated worktree | Built in [tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) (`release-run` hook and `run-release-failed` hold, [OQ-NLW2](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | Spend per step | wall time, model tokens, and `spend_status: "not-applicable"` on commands | Built ([spend.go](../../tillr-run/run/spend.go), [spend.go](../../tillr-drain/internal/drainmodel/spend.go), [usage.go](../../tillr-view/usage.go)) |
@@ -480,7 +480,7 @@ planning under [`OQ-PR21`](https://github.com/mschulkind-oss/tillr/blob/main/doc
    when the charter declares at least one transition from a `finished` state back to `ready`),
    allowing stages to be appended on reopen while keeping prior `node_runs` and `node_artifacts`
    immutable; and `max_expanded_nodes` (int, `0` = unlimited), which causes the planner in
-   [plan.go](../../tillr-drain/drain/plan.go) to hold an item exceeding the charter's budget
+   [plan.go](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/plan.go) to hold an item exceeding the charter's budget
    as `workflow-size-budget` naming `owner` as mover — never a silent refusal. The four core
    protections (single-writer store transaction with `graph_revisions` and `drain.graph-changed`,
    no started node altered, no self-replacement, and downstream input/output shape check) stay

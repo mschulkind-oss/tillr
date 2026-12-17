@@ -20,7 +20,7 @@ summary: "Seven utilities over one shared SQLite substrate — store, item, land
 
 # tillr utilities: seven utilities over one shared substrate
 
-> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `193e2efd12` (2026-12-08), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-01 against `fe64192683ca8fcdad4d39e94b571dc41c96d9f2`. UNMEASURED: the per-module fast-suite time budgets remain an acceptance bar and are not measured here.
 
@@ -28,15 +28,15 @@ summary: "Seven utilities over one shared SQLite substrate — store, item, land
 
 | Component | Lives in |
 | :--- | :--- |
-| Shared substrate (records, exit codes, SQLite store, event registry, conformance) | [`tools/tillr/record`](../../tillr/record), [`tools/tillr/store`](../../tillr/store), [`tools/tillr/event`](../../tillr/event), [`tools/tillr/conformance`](../../tillr/conformance) |
-| Dispatcher (`tillr <noun> ...`, plus `notify` and `doctor` built-ins) | [`tools/tillr-cli`](../../tillr-cli) |
-| Store schema, migrations, event log, and fixture seeding | [`tools/tillr-store`](../../tillr-store) |
-| Work items, frozen criteria, verdicts, decisions, mail, and Markdown sync | [`tools/tillr-item`](../../tillr-item) (`item.Apply`, `item.RecordVerdict`) |
-| Landing pass and trunk ref updates | [`tools/tillr-land`](../../tillr-land) (`land.Pass`, `land.One`) |
-| Dispatch planning and supervision loop | [`tools/tillr-drain`](../../tillr-drain) (`drain.Plan`, `drain.Loop`) |
-| Lane leases and isolated run execution | [`tools/tillr-run`](../../tillr-run) (`run.Exec`, `run.LeaseGraceMS`) |
-| Store-free check planning and verdict execution | [`tools/tillr-gate`](../../tillr-gate) (`goaffected`, `shards`) |
-| Read-only status, event streams, and observatory server | [`tools/tillr-view`](../../tillr-view) |
+| Shared substrate (records, exit codes, SQLite store, event registry, conformance) | [`tools/tillr/record`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/record), [`tools/tillr/store`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/store), [`tools/tillr/event`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/event), [`tools/tillr/conformance`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/conformance) |
+| Dispatcher (`tillr <noun> ...`, plus `notify` and `doctor` built-ins) | [`tools/tillr-cli`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-cli) |
+| Store schema, migrations, event log, and fixture seeding | [`tools/tillr-store`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-store) |
+| Work items, frozen criteria, verdicts, decisions, mail, and Markdown sync | [`tools/tillr-item`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-item) (`item.Apply`, `item.RecordVerdict`) |
+| Landing pass and trunk ref updates | [`tools/tillr-land`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-land) (`land.Pass`, `land.One`) |
+| Dispatch planning and supervision loop | [`tools/tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain) (`drain.Plan`, `drain.Loop`) |
+| Lane leases and isolated run execution | [`tools/tillr-run`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run) (`run.Exec`, `run.LeaseGraceMS`) |
+| Store-free check planning and verdict execution | [`tools/tillr-gate`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-gate) (`goaffected`, `shards`) |
+| Read-only status, event streams, and observatory server | [`tools/tillr-view`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-view) |
 
 **Reads with:** [consumer contract](tillr-consumer-contract.md) (the stable CLI and record surface), [distribution](tillr-distribution.md) (the eleven `PATH` programs and pack mirror), [queue persistence](tillr-queue-persistence.md) (`tillr item sync` and Vantage question reads), [landing principles](../design/landing-principles.md) (the landing rulings `land` implements), and [the judge and lifecycle design](tillr-judge-and-lifecycle.md) (verdict authority). Additional binaries outside the seven (`tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`) are covered in [distribution](tillr-distribution.md) and [utility contracts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md).
 
@@ -141,6 +141,8 @@ Creates and mutates work items, criteria, edges, decisions, and mail (`apply`, `
 Lands one judged head onto the trunk (`pass`, `one`; there is no dry-run face and no candidate queue). `pass` verifies that the `gate.verdict` record binds the candidate's `base_sha` and `head_sha^{tree}`, refusing any mismatch (`verdict-mismatch`). If the trunk moved since `base_sha`, `pass` three-way merges `base_sha..head_sha` onto the current tip under the land lock and lands a clean result as one commit without re-gating (`gated_tree` differing from `landed_tree` is normal). A conflicting merge lands nothing and records `squash-conflict` in `land.landing`.
 
 ### `drain` (`tools/tillr-drain`)
+
+`tillr drain loop` and its startup check require Linux. On other systems they exit 4 before writing startup state because the loop cannot verify process ownership for recovery. On macOS, use a Linux VM for the loop. Store commands such as `tillr store init`, `check` and `definition` run natively. [Native Darwin supervision is planned](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/installing-tillr-outside-yolo.md#OQ-HI3).
 
 Computes dispatch decisions (`plan`, `once`) and runs the supervision loop (`loop`, `why`, `workers`, `policy`, `profile`, `keep`, `restart`, `stop`, `scale`, `resume`, `split`, `retry`, `clear-fault`, `push`, etc.). `plan` is read-only and deterministic: it consumes a `drain.tick` payload with an injected `now` clock, reads `items`, `lanes`, `runs`, and `design_doc` open questions, and emits `drain.decision` records (`dispatch`, `hold`, `retry`) with `run.request` payloads. `once` writes `dispatches` and invokes the caller-named runner (a record sink in fixture mode). `once` reaps expired leases before planning; a lane persists across runs, and a correction retry keeps the item's lane and worktree under a new run and lease.
 
