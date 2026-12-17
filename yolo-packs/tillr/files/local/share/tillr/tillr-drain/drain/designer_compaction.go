@@ -107,7 +107,10 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		return nil, nil
 	}
 	if previous == nil || previous.SessionID != d.DesignerSessionID {
-		return nil, fmt.Errorf("designer checkpoint changed before compaction")
+		// Another run advanced the designer checkpoint before compaction started:
+		// defer this compaction gracefully instead of faulting the item.
+		l.reportf("loop: compact %s deferred: designer checkpoint changed before compaction\n", d.DesignerSessionID)
+		return nil, nil
 	}
 	if err = checkRunID(previous.RunID); err != nil {
 		return nil, err
