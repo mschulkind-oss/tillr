@@ -82,17 +82,40 @@ shim__mise_inactive() {
     return 0
 }
 
-# A shim that handed off to a program which handed straight back (same process id: exec carries
-# no new one) is a loop. shim_forward exports TILLR_SHIM_HANDOFF="<pid>|<shim>|<program>"; a shim
-# that starts with that pid and a handoff already recorded names both programs and stops. A child
-# process (a hook, an alias) has another pid, so legitimate nested calls are untouched.
+# A shim that handed off to a program which handed back to the same shim (same process id: exec
+# carries no new one) is a loop. shim_forward appends "<pid>|<shim>|<program>" to
+# TILLR_SHIM_HANDOFF (newline-delimited for the same pid); a shim entered again in that chain
+# names both programs and stops. Handing off to a different shim in the same pid (e.g. tillr
+# exec-dispatching tillr-drain via PATH) is allowed so the target shim's own policy still runs,
+# while any cycle back to an earlier shim is caught. A child process has another pid, so
+# legitimate nested calls are untouched.
+__h_self=$TILLR_SHIM_BIN/${0##*/}
+__h_nl='
+'
 case ${TILLR_SHIM_HANDOFF:-} in
     "$$|"*)
-        __h_rest=${TILLR_SHIM_HANDOFF#*|}
-        printf 'tillr-shim (%s): entered twice in one call chain: shim %s handed off to %s, which ran the shim again\n' \
-            "${0##*/}" "${__h_rest%%|*}" "${__h_rest#*|}" >&2
-        printf '  Remedy: a program placed ahead of the shim on PATH must run the next tool behind the shim, not the shim itself.\n' >&2
-        exit 1
+        __h_rem=$TILLR_SHIM_HANDOFF
+        while [ -n "$__h_rem" ]; do
+            case $__h_rem in
+                *"$__h_nl"*)
+                    __h_entry=${__h_rem%%"$__h_nl"*}
+                    __h_rem=${__h_rem#*"$__h_nl"}
+                    ;;
+                *)
+                    __h_entry=$__h_rem
+                    __h_rem=
+                    ;;
+            esac
+            __h_rest=${__h_entry#*|}
+            __h_shim=${__h_rest%%|*}
+            __h_prog=${__h_rest#*|}
+            if [ "$__h_shim" = "$__h_self" ]; then
+                printf 'tillr-shim (%s): entered twice in one call chain: shim %s handed off to %s, which ran the shim again\n' \
+                    "${0##*/}" "$__h_shim" "$__h_prog" >&2
+                printf '  Remedy: a program placed ahead of the shim on PATH must run the next tool behind the shim, not the shim itself.\n' >&2
+                exit 1
+            fi
+        done
         ;;
 esac
 
@@ -143,7 +166,11 @@ shim_forward() {
         printf '  Remedy: install %s or put it on PATH.\n' "$__f_tool" >&2
         exit 1
     }
-    TILLR_SHIM_HANDOFF="$$|$0|$__f_real"
+    __f_hop="$$|$__h_self|$__f_real"
+    case ${TILLR_SHIM_HANDOFF:-} in
+        "$$|"*) TILLR_SHIM_HANDOFF="${TILLR_SHIM_HANDOFF}${__h_nl}${__f_hop}" ;;
+        *) TILLR_SHIM_HANDOFF=$__f_hop ;;
+    esac
     export TILLR_SHIM_HANDOFF
     exec "$__f_real" "$@"
 }

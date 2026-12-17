@@ -427,6 +427,41 @@ func TestShimEnteredTwiceInOneChainFailsNamingBoth(t *testing.T) {
 	}
 }
 
+func TestShimSamePIDHandoffToDifferentShimSucceedsAndCatchesMutualLoop(t *testing.T) {
+	back := t.TempDir()
+	tempStore := t.TempDir()
+	shimDir, _, env := stagedShims(t)
+	shimBin := filepath.Join(shimDir, "bin")
+
+	// 1. Legitimate multiplexer exec (tillr -> tillr-drain in the same PID).
+	if err := os.WriteFile(filepath.Join(back, "tillr"), []byte("#!/bin/sh\nexec tillr-drain \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(back, "tillr-drain"), []byte("#!/bin/sh\necho real-tillr-drain\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+shimBin+":"+back+":/usr/bin:/bin")
+	out, errs, code := runIn(t, env, nil, "/bin/sh", "-c", `tillr "$@"`, "sh", "--store", tempStore, "workflow", "check")
+	if code != 0 || strings.TrimSpace(out) != "real-tillr-drain" {
+		t.Fatalf("same-PID handoff to different shim failed: exit=%d out=%q err=%q", code, out, errs)
+	}
+
+	// 2. Mutual loop (tillr -> tillr-drain -> tillr in the same PID) is still caught.
+	if err := os.WriteFile(filepath.Join(back, "tillr-drain"), []byte("#!/bin/sh\nexec \""+shimBin+"/tillr\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, errs, code = runIn(t, env, nil, "/bin/sh", "-c", `tillr "$@"`, "sh", "--store", tempStore, "workflow", "check")
+	if code != 1 {
+		t.Fatalf("mutual loop exit=%d; want 1 (stderr=%q)", code, errs)
+	}
+	for _, want := range []string{"entered twice", filepath.Join(shimBin, "tillr"), filepath.Join(back, "tillr")} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr %q lacks %q", errs, want)
+		}
+	}
+}
+
 func TestWireLaneShimEnvAndBashEnvDeduplicatePriorShimBins(t *testing.T) {
 	root := t.TempDir()
 	outer := canonicalPath(filepath.Join(root, "outer"))
