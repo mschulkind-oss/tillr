@@ -1,15 +1,15 @@
 ---
 title: "Composable audit and meta-loops — pluggable configs, prose + mechanical checkpoints, and built-in loops"
 status: in-review
-stage: BUILT
+stage: CURRENT
 updated: 2026-12-05
 depends-on:
-  - ../reference/tillr-principles.md
-  - ../reference/authority-not-approval.md
-  - ../reference/operating-rulings.md
-  - ../reference/drain-transitions.md
+  - tillr-principles.md
+  - authority-not-approval.md
+  - operating-rulings.md
+  - drain-transitions.md
   - statemap.md
-  - tillr-core-and-git-landing.md
+  - ../design/tillr-core-and-git-landing.md
 tags:
   - tillr
   - design
@@ -22,8 +22,8 @@ summary: "Specifies a pluggable config/tillr/loops/*.json format that attaches c
 
 # Composable audit and meta-loops
 
-**Companion plan:** [`composable-audit-loops-plan.md`](./composable-audit-loops-plan.md)
-**Reads with:** [tillr principles](../reference/tillr-principles.md) (five loop primitives, Two-Loop Rule, and Prose + Mechanical Enforcement Principle), [Authority, not approval](../reference/authority-not-approval.md) (owner questions with real options), [Operating rulings](../reference/operating-rulings.md) (whale optionality and alert/check-in rulings), [`statemap`](./statemap.md) (declarative transition-graph verification), [Core and `git-landing`](./tillr-core-and-git-landing.md) (pluggable charters), and [Whale playbooks](../../yolo-packs/tillr/skills/whale/SKILL.md).
+**Companion plan:** [`composable-audit-loops-plan.md`](../design/composable-audit-loops-plan.md)
+**Reads with:** [tillr principles](tillr-principles.md) (five loop primitives, Two-Loop Rule, and Prose + Mechanical Enforcement Principle), [Authority, not approval](authority-not-approval.md) (owner questions with real options), [Operating rulings](operating-rulings.md) (whale optionality and alert/check-in rulings), [`statemap`](statemap.md) (declarative transition-graph verification), [Core and `git-landing`](../design/tillr-core-and-git-landing.md) (pluggable charters), and [Whale playbooks](../../yolo-packs/tillr/skills/whale/SKILL.md).
 **Status:** Built across `cal1`–`cal5` (loop config schema and `tillr-audit` verifier, `bug-class-audit` clusterer and Owner Brainstorm Brief emitter, `periodic-checkin` and `watch-alert-response` configs with Pi/Claude Code hook adapters, `deep-dive-audit` runner, and `tillr-view audits` / Observatory Audit Loops panel + `tillr-watch` rules `loop-cycle-unverified` and `loop-brief-ready`). Decisions [`D-CAL1`](#D-CAL1) through [`D-CAL6`](#D-CAL6) remain designer decisions open to owner overturn.
 
 ---
@@ -36,7 +36,7 @@ Today, `tillr`'s supervisory meta-loops live inside prose skills for one operato
 2. **No cross-incident bug-class clustering.** Instance loops patch one defect at a time. When four routing self-loops or three `pi-*` subprocess environment leaks happen in the same week, nothing automatically clusters them by failure shape or brings a structural-impossibility Brainstorm Brief to the owner.
 3. **Not composable across charters or repos.** Supervisory loops are hardcoded in whale prose rather than declared as data configs that attach to `git-landing` or any non-software charter.
 
-This design operationalizes Primitive 5 (**Composable Meta-Loops**), the **Two-Loop Rule**, and the **Prose + Mechanical Enforcement Principle** from [tillr principles](../reference/tillr-principles.md).
+This design operationalizes Primitive 5 (**Composable Meta-Loops**), the **Two-Loop Rule**, and the **Prose + Mechanical Enforcement Principle** from [tillr principles](tillr-principles.md).
 
 ---
 
@@ -131,7 +131,7 @@ All harnesses delegate to one canonical CLI surface so predicate logic is never 
 | **Pi** | Pi extension (`pi-tillr-audit`) hooking `agent_end` / cycle-close tool calls | Checks for any open `TILLR_AUDIT_CYCLE` bound to the session; runs `tillr-audit verify --json` and blocks turn completion with missing checkpoint diagnostics until `tillr-audit close` succeeds. |
 | **Claude Code** | `Stop` and `PostToolUse` hook script configured in `.claude/settings.json` | Invokes `tillr-audit verify --cycle "$TILLR_AUDIT_CYCLE" --json`; exits with a structured block response if any required checkpoint is unsatisfied. |
 | **CLI / Cron / CI** | Direct wrapper invoking `tillr-audit start` ... `tillr-audit close` | Non-zero exit from `tillr-audit close` fails the job and emits a `loop.cycle-unverified` event to `tillr-watch`. |
-| **`statemap`** | Cycle lifecycle modeled in `.sm` (`open`, `verified`, `closed`, `escalated`) | Statically guarantees no dead-end cycles, no unowned waits without timeout, and terminal immutability once `closed` or `escalated` ([`statemap.md`](./statemap.md#31-statemap-check-spec---json)). |
+| **`statemap`** | Cycle lifecycle modeled in `.sm` (`open`, `verified`, `closed`, `escalated`) | Statically guarantees no dead-end cycles, no unowned waits without timeout, and terminal immutability once `closed` or `escalated` ([`statemap.md`](statemap.md#31-statemap-check-spec---json)). |
 
 ---
 
@@ -141,7 +141,7 @@ Four built-in configs ship under `config/tillr/loops/`, pulling concrete operati
 
 ### 4.1 `bug-class-audit` → Owner Brainstorm Brief
 
-**Purpose:** Implements the Two-Loop Rule ([tillr principles §3](../reference/tillr-principles.md#3-the-two-loop-rule)). Instead of letting instance loops patch the same structural flaw repeatedly, `bug-class-audit` clusters recent defects, alerts, direct fixes, and handoffs by **structural failure shape** and escalates recurring classes to the owner as a **1-page Brainstorm Brief**.
+**Purpose:** Implements the Two-Loop Rule ([tillr principles §3](tillr-principles.md#3-the-two-loop-rule)). Instead of letting instance loops patch the same structural flaw repeatedly, `bug-class-audit` clusters recent defects, alerts, direct fixes, and handoffs by **structural failure shape** and escalates recurring classes to the owner as a **1-page Brainstorm Brief**.
 
 - **Trigger:** scheduled (default every `24h` or `50` landings) or manual.
 - **Charters:** `["*"]`.
@@ -149,7 +149,7 @@ Four built-in configs ship under `config/tillr/loops/`, pulling concrete operati
   1. **`>= 3` distinct incidents** (items, alerts, or direct trunk fix commits) share the same structural failure shape, **or**
   2. the cluster accounts for **`>= 15%` of total drain spend or worker attempts**.
 - **Prose layer:** inspect the clustered incidents and write a **1-page Owner Brainstorm Brief**
-  conforming to [Authority, not approval](../reference/authority-not-approval.md#what-the-owner-is-asked):
+  conforming to [Authority, not approval](authority-not-approval.md#what-the-owner-is-asked):
   - the failure shape and exact incident pointers (commit SHAs, item IDs, alert IDs),
   - **2–3 structural-impossibility options**, each with blast radius, implementation cost, and reversibility,
   - one clear recommendation and what would change it, and
@@ -165,7 +165,7 @@ Running `bug-class-audit` against today's repository immediately surfaces two re
 
 | Seed cluster | Incidents (count) | Structural failure shape | Example Brainstorm Brief options |
 | :--- | :--- | :--- | :--- |
-| **Cluster 1: Routing self-loops & terminal hijacks** | **4 incidents** (2026-12-05): `sync-design` `prepareOwnerQuestion` loop; `reopenedAfterRun` vs retired `StateInProgress`; reopened design item replaying frozen `design` seat on stale base; `triage-failed` alert settlement hijack ([`drain-transitions.md` Section 8.3](../reference/drain-transitions.md#83-unguarded--unbounded-self-loops-state-actor-input_digest-unchanged)). | Scattered `if`/`switch` state transitions with no static self-loop witness or terminal immutability check. | **Option A:** Declarative `.sm` transition specs + compile-time Go `Handlers`/`Step()` router ([`statemap`](./statemap.md)). **Option B:** Runtime progress-witness wrapper on every `decide()`/`finish*()` call. **Option C:** SQLite trigger guards only. |
+| **Cluster 1: Routing self-loops & terminal hijacks** | **4 incidents** (2026-12-05): `sync-design` `prepareOwnerQuestion` loop; `reopenedAfterRun` vs retired `StateInProgress`; reopened design item replaying frozen `design` seat on stale base; `triage-failed` alert settlement hijack ([`drain-transitions.md` Section 8.3](drain-transitions.md#83-unguarded--unbounded-self-loops-state-actor-input_digest-unchanged)). | Scattered `if`/`switch` state transitions with no static self-loop witness or terminal immutability check. | **Option A:** Declarative `.sm` transition specs + compile-time Go `Handlers`/`Step()` router ([`statemap`](statemap.md)). **Option B:** Runtime progress-witness wrapper on every `decide()`/`finish*()` call. **Option C:** SQLite trigger guards only. |
 | **Cluster 2: `pi-*` subprocess env/PATH leaks** | **3 incidents**: `pi-compact` missing `TILLR_PI_BUILDS_DIR` and harness env (`bdb35617`); triage runs missing `--no-session` and `TILLR_TRACE_DIR` (`73bb1c64`); lane shim `PATH` / sibling-binary resolution leaks (`ca3577fd`, `bdfdf5a6`). | Ad-hoc `cmd.Env` / `PATH` assembly across separate `pi-*` and lane launchers instead of one canonical env constructor. | **Option A:** Single typed `SubprocessEnvSpec` builder mandatory for every `pi-*`/lane `exec.Cmd`, enforced by `TestArchitecture`. **Option B:** Hermetic launcher wrapper binary injecting harness env at exec time. **Option C:** Per-command CI smoke tests only. |
 
 ### 4.2 `watch-alert-response`
@@ -196,7 +196,7 @@ Running `bug-class-audit` against today's repository immediately surfaces two re
 
 ### 4.4 `deep-dive-audit`
 
-**Purpose:** Proactive code-vs-reference and `statemap` transition audit that surfaces latent structural defects before they fire in production (generalizing the manual 2026-12-05 audit that produced [`docs/reference/drain-transitions.md` Section 8](../reference/drain-transitions.md#8-four-structural-defects-audit)).
+**Purpose:** Proactive code-vs-reference and `statemap` transition audit that surfaces latent structural defects before they fire in production (generalizing the manual 2026-12-05 audit that produced [`docs/reference/drain-transitions.md` Section 8](drain-transitions.md#8-four-structural-defects-audit)).
 
 - **Trigger:** `schedule` (default weekly or every `100` landings) or manual pre-release audit.
 - **Charters:** `["git-landing"]` (or any charter declaring `.sm` specs and reference docs).
@@ -219,7 +219,7 @@ To make meta-loops observable without reading raw logs:
 
 ## 6. Decision ledger
 
-All entries below are **designer's decisions**, which the owner may overturn. Under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), zero open questions block planning or build.
+All entries below are **designer's decisions**, which the owner may overturn. Under [Operating rulings Section 2.2a](operating-rulings.md#22a-open-question-gate-for-design-documents), zero open questions block planning or build.
 
 | ID | Decision | Rationale & rejected alternatives | Date |
 | :--- | :--- | :--- | :--- |
@@ -234,7 +234,7 @@ All entries below are **designer's decisions**, which the owner may overturn. Un
 
 ## 7. Build order
 
-The [companion implementation plan](./composable-audit-loops-plan.md) stages five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
+The [companion implementation plan](../design/composable-audit-loops-plan.md) stages five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
 
 1. **`cal1`:** Loop config schema (`config/tillr/loops/*.json`), store tables, and `tillr-audit` mechanical checkpoint verifier (`start`, `record`, `verify`, `close`).
 2. **`cal2`:** `bug-class-audit` failure-shape clusterer and 1-page Owner Brainstorm Brief emitter (seeded with fixtures for the 4 routing self-loops and 3 `pi-*` env/PATH leaks).

@@ -1,6 +1,6 @@
 // Package loops implements composable audit and meta-loop configurations,
 // mechanical checkpoint verification, failure-shape clustering, and Owner
-// Brainstorm Brief emission (docs/design/composable-audit-loops.md).
+// Brainstorm Brief emission (docs/reference/composable-audit-loops.md).
 package loops
 
 import (

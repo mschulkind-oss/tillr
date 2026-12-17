@@ -9,7 +9,7 @@ depends-on:
   - declarative-escalation-ladders.md
   - declarative-domain-policy.md
   - declarative-review-loops.md
-  - statemap.md
+  - ../reference/statemap.md
   - escalation-ladder.md
 tags: [tillr, design, plan, escalation, holdrules, retry, statemap, declarative-policy, chart]
 summary: "Surveyed at commit 1124b867c124 (2026-12-08): tools/statemap, tools/tillr/domainpolicy, tools/tillr/workflow, and tools/tillr-drain/internal/domainpolicy are present on HEAD, while tools/tillr/escalation and tillr escalation check do not exist yet and tools/tillr-drain/holdrules/holdrules.go still hardcodes Git-specific holds. Five sequential tasks (del-1 through del-5) deliver the strict-TOML escalation compiler and .sm/7-kind anti-prose-mover validator, generic ladder router and [retry] evaluator with statemap CAS transitions, Git-landing hold extraction into builtin/default/escalation/default.toml, tillr escalation check and drain pass-boundary wiring, and non-Git chart fixture verification."

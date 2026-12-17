@@ -16,7 +16,7 @@ vantage:
 
 > **In short.** Gas City (`gastownhall/gascity`) has solved four declarative authoring problems that `tillr` currently hardcodes in Go: composable workflow inheritance (`extends` + `[vars]`), orchestrator-driven `[check]` vs. `[retry]` loops with explicit infrastructure-vs.-verdict exit codes, lockfile-pinned no-fork domain packs (`pack.toml`, `packs.lock`, `[[patches]]`), and secret-by-pointer credentials. `tillr` should borrow and adapt those clean ideas into `tillr`-native declarative policy **after** the `statemap` core migrations, while explicitly **skipping** bi-directional Gas City runtime/compiler coupling, Dolt/beads storage, and tmux session management.
 
-**Reads with:** [`declarative-domain-policy.md`](../design/declarative-domain-policy.md) (umbrella design establishing the core-vs.-domain boundary and format split), [`declarative-review-loops.md`](../design/declarative-review-loops.md) (P1 sub-design), [`declarative-escalation-ladders.md`](../design/declarative-escalation-ladders.md) (P2 sub-design), [`portable-domain-packs.md`](../design/portable-domain-packs.md) (P3 sub-design), and [`statemap.md`](../design/statemap.md) (the prerequisite transition-graph substrate).
+**Reads with:** [`declarative-domain-policy.md`](../design/declarative-domain-policy.md) (umbrella design establishing the core-vs.-domain boundary and format split), [`declarative-review-loops.md`](../design/declarative-review-loops.md) (P1 sub-design), [`declarative-escalation-ladders.md`](../design/declarative-escalation-ladders.md) (P2 sub-design), [`portable-domain-packs.md`](../design/portable-domain-packs.md) (P3 sub-design), and [`statemap.md`](../reference/statemap.md) (the prerequisite transition-graph substrate).
 
 ---
 
@@ -136,7 +136,7 @@ Do **not** force one format onto three different jobs. Adopt a crisp three-layer
 
 ## 5. Priority Ranking (Sequenced After `statemap` Core Migrations)
 
-All Gas City borrowing work is explicitly sequenced **after** the `statemap` core migrations ([`statemap.md`](../design/statemap.md) and [`tillr-state-machines.md`](../design/tillr-state-machines.md)), because `statemap` establishes the statically verified transition-graph skeleton that declarative loops, ladders, and domain packs bind into. Building declarative policy before `statemap` core migrations finish would either bind to ad-hoc Go `if`/`switch` chains or force rewriting every binding twice.
+All Gas City borrowing work is explicitly sequenced **after** the `statemap` core migrations ([`statemap.md`](../reference/statemap.md) and [`tillr-state-machines.md`](../design/tillr-state-machines.md)), because `statemap` establishes the statically verified transition-graph skeleton that declarative loops, ladders, and domain packs bind into. Building declarative policy before `statemap` core migrations finish would either bind to ad-hoc Go `if`/`switch` chains or force rewriting every binding twice.
 
 Once the `statemap` core migrations land, execute in this order (highest leverage and lowest dependency fan-in first):
 
@@ -161,7 +161,7 @@ Once the `statemap` core migrations land, execute in this order (highest leverag
 - [`gastownhall/gascity` `07-orders.md`](https://github.com/gastownhall/gascity/blob/main/docs/tutorials/07-orders.md) — Order trigger types (`cooldown`, `cron`, `condition`, `event`, `manual`) and tick dispatch.
 - [`gastownhall/gascity` `trust-boundaries.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/trust-boundaries.md) — Command execution trust boundaries and ambient secret-env stripping.
 - [`gastownhall/gascity` `cmd_import_credential.go`](https://github.com/gastownhall/gascity/blob/main/cmd/gc/cmd_import_credential.go) — Secret-by-pointer credential registration and literal-token refusal (`ghp_`/`github_pat_`).
-- [`docs/design/statemap.md`](../design/statemap.md) — `tillr`'s standalone `.sm` transition-graph verifier, doc exporter, and Go router generator (prerequisite substrate).
+- [`docs/reference/statemap.md`](../reference/statemap.md) — `tillr`'s standalone `.sm` transition-graph verifier, doc exporter, and Go router generator (prerequisite substrate).
 - [`docs/design/tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md) — Founding core-vs.-charter boundary that this work extends to loops, ladders, and domain packs.
 - [`docs/design/escalation-ladder.md`](../design/escalation-ladder.md) — Unified `worker -> designer -> whale -> owner` escalation ladder and anti-prose-mover CI invariant.
 - [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md) — Current strict JSON charter (`definition.json`) and hook program contract.

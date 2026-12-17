@@ -6,7 +6,7 @@ updated: 2026-12-16
 planning-actions: none
 depends-on:
   - statemap-liveness.md
-  - statemap.md
+  - ../reference/statemap.md
 summary: "Reconciled at commit da0075b28e9f (2026-12-16): sml-1 through sml-5, initial candland/heavy liveness updates, and --liveness gate enforcement in tools/gate/checks/statemap.json have landed on main; two remaining sequential single-commit tasks (sml-7 and sml-8) complete runtime lock, held, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs with zero open questions."
 ---
 
@@ -37,7 +37,7 @@ The original six plan slices (`sml-1`–`sml-5` plus partial `sml-6`) are alread
 
 ## Map and traps
 
-- **Zero external dependencies ([D-SM2](./statemap.md#D-SM2)):** `tools/statemap/go.mod` must remain strictly Go stdlib only.
+- **Zero external dependencies ([D-SM2](../reference/statemap.md#D-SM2)):** `tools/statemap/go.mod` must remain strictly Go stdlib only.
 - **`SM007` lock-holding rule (`tools/statemap/check/liveness.go`):** Every `locks=<resource>` state must be a `wait` state with a positive `timeout` and an `escalate` target holding zero locks. Do not attach `locks=` to ordinary non-wait states or invent fake wait states in `candidate-landing.sm` (per `dba1f548`, each landing attempt ends at conflict handoff).
 - **`SM009` error wire values (`tools/statemap/codegen/codegen.go`):** `errorWireValue` converts underscores in `.sm` error names to hyphens in Go `ErrorClass` string constants (for example, `error exec_setup_refused` generates `ErrorExecSetupRefused ErrorClass = "exec-setup-refused"`).
 - **`SM010` structured witness matching (`tools/statemap/check/liveness.go`):** `structuredWitness` matches `^([\pL_][\pL\p{Nd}_]*)\s*(?:>|!=)\s*prev$` against fields declared on the transition's `event` `input` block (not `output`). Adding `locks=lane_lock` / `wait` to `leased` in `lane-lease.sm` activates `SM010` on its entire SCC, so all 9 cyclic events must carry `LeaseEpoch int64` on `input`.

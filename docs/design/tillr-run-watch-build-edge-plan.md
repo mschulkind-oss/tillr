@@ -14,7 +14,7 @@ summary: "Surveyed at commit 55537542cb5f: single-commit build slice (rwbe1) add
 **Design:** [`tillr-run-watch-build-edge.md`](./tillr-run-watch-build-edge.md)
 **Tree surveyed at:** `55537542cb5f` (2026-12-10)
 
-All decisions ([`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1)–[`D-RWBE3`](./tillr-run-watch-build-edge.md#D-RWBE3)) are designer's decisions (synthesized from the filed request and settled edge-declaration rules in [`gate-test-caching.md`](./gate-test-caching.md)), which the owner may overturn. Task `rwbe1` waits on zero open questions.
+All decisions ([`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1)–[`D-RWBE3`](./tillr-run-watch-build-edge.md#D-RWBE3)) are designer's decisions (synthesized from the filed request and settled edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), which the owner may overturn. Task `rwbe1` waits on zero open questions.
 
 ## Ground truth on HEAD (`55537542cb5f`)
 

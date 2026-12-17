@@ -1,8 +1,7 @@
 ---
 title: "Exempt sync-design parents resolved by their own child slices from drain-resolved-elsewhere-after-run (TILLR-10)"
 status: accepted
-stage: BUILT
-stage-since: 2026-12-10
+stage: CURRENT
 updated: 2026-12-10
 tags:
   - tillr
@@ -12,20 +11,20 @@ tags:
   - design
 summary: "Exposes item.intake_source through the source-neutral items projection in tools/tillr/watch and updates drain-resolved-elsewhere-after-run to exempt normal tillr-item/sync doc-stage completions of sync-design parent items while preserving genuine wasted-run alerts. Built on main in 9bf4e592."
 depends-on:
-  - tillr-watch.md
-  - tillr-queue-mirrors-designs.md
-  - tillr-intake-paths.md
+  - ../design/tillr-watch.md
+  - ../design/tillr-queue-mirrors-designs.md
+  - ../design/tillr-intake-paths.md
 vantage:
   status-chip: true
 ---
 
 # Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` (TILLR-10)
 
-**Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` in [`watch-exempt-sync-design-resolved-elsewhere-plan.md`](./watch-exempt-sync-design-resolved-elsewhere-plan.md) landed in `9bf4e592`.
+**Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` in [`watch-exempt-sync-design-resolved-elsewhere-plan.md``watch-exempt-sync-design-resolved-elsewhere-plan.md` landed in `9bf4e592`.
 
 > **In short.** Expose the existing `items.intake_source` column as `item.intake_source` in the `items` watch projection (`tools/tillr/watch` + `tools/tillr-item/schema`) and exempt `sync-design` parent items whose `resolved-elsewhere` transition is performed by `tillr-item/sync` with a `doc:` pointer from `drain-resolved-elsewhere-after-run`, while continuing to alert on genuine wasted-run `resolved-elsewhere` transitions.
 
-**Why it matters.** Under [roadmap-mirrored designs](./tillr-queue-mirrors-designs.md), a `sync-design` parent item (`item-design-<slug>`) runs `design` and `plan` turns (`run.allocate`) to advance its design document to `DECIDED` and write its companion plan, then waits while child `sync-plan` slices build the work. When the final child slice stamps the design document `stage: BUILT` (or `DONE`), `tillr-item sync` normally finishes the parent item as `resolved-elsewhere` (`--resolves-via doc:<path>`, `--by tillr-item/sync`). Because `drain-resolved-elsewhere-after-run` currently matches any `run.allocate` followed within 24 hours by `item.update` (`state == "resolved-elsewhere"`), every fast design-to-build completion triggers a false-positive warning and auto-filed triage item even though zero work was wasted.
+**Why it matters.** Under [roadmap-mirrored designs](../design/tillr-queue-mirrors-designs.md), a `sync-design` parent item (`item-design-<slug>`) runs `design` and `plan` turns (`run.allocate`) to advance its design document to `DECIDED` and write its companion plan, then waits while child `sync-plan` slices build the work. When the final child slice stamps the design document `stage: BUILT` (or `DONE`), `tillr-item sync` normally finishes the parent item as `resolved-elsewhere` (`--resolves-via doc:<path>`, `--by tillr-item/sync`). Because `drain-resolved-elsewhere-after-run` currently matches any `run.allocate` followed within 24 hours by `item.update` (`state == "resolved-elsewhere"`), every fast design-to-build completion triggers a false-positive warning and auto-filed triage item even though zero work was wasted.
 
 **The shape.** Add `IntakeSource sql.NullString` to `watch.ItemRow` ([`tools/tillr/watch/table_readers.go`](../../tools/tillr/watch/table_readers.go)), populate it with a `hasItemCol(rd, "intake_source")` guard in [`tools/tillr-item/schema/watch_reader.go`](../../tools/tillr-item/schema/watch_reader.go), project `item.intake_source` in [`tools/tillr/watch/tillr_source.go`](../../tools/tillr/watch/tillr_source.go), allow `item.intake_source` in [`tools/tillr/watch/rule_schema.go`](../../tools/tillr/watch/rule_schema.go) and [`tools/tillr/watch/lint_rules.go`](../../tools/tillr/watch/lint_rules.go), and narrow the `match` predicate in [`tools/tillr-watch/rules/drain-resolved-elsewhere-after-run.toml`](../../tools/tillr-watch/rules/drain-resolved-elsewhere-after-run.toml) to exclude `item.intake_source == "sync-design" and event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:"`.
 
@@ -33,9 +32,9 @@ vantage:
 
 **Start at [Section 2](#2-projection-and-rule-contract)** — the exact projection seam, rule predicate, and edge cases.
 
-**Needs your ruling:** None. The filed request (`TILLR-10`) defines the false-positive defect and expected exemption, and the projection and predicate choices follow existing `tillr/watch` and `tillr-item` conventions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RESD1`](#D-RESD1)–[`D-RESD3`](#D-RESD3) remain open to owner review and overturn.
+**Needs your ruling:** None. The filed request (`TILLR-10`) defines the false-positive defect and expected exemption, and the projection and predicate choices follow existing `tillr/watch` and `tillr-item` conventions under the [open-question gate](operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RESD1`](#D-RESD1)–[`D-RESD3`](#D-RESD3) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./watch-exempt-sync-design-resolved-elsewhere-plan.md) (`resd1` implementation slice), [the tillr-watch design](./tillr-watch.md), [roadmap-mirrored designs](./tillr-queue-mirrors-designs.md), and [intake paths](./tillr-intake-paths.md) (`intake_source` door column).
+**Reads with:** [Companion build plan`watch-exempt-sync-design-resolved-elsewhere-plan.md` (`resd1` implementation slice), [the tillr-watch design](../design/tillr-watch.md), [roadmap-mirrored designs](../design/tillr-queue-mirrors-designs.md), and [intake paths](../design/tillr-intake-paths.md) (`intake_source` door column).
 
 ---
 
@@ -76,7 +75,7 @@ match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and
   - **Exempted (quiet):** A `sync-design` item (`item.intake_source == "sync-design"`) resolved as `resolved-elsewhere` by `tillr-item/sync` with `resolves_via` starting with `doc:` (for example when its final child `sync-plan` slice stamps the parent's `design_doc` `BUILT` or `DONE`).
   - **Still alerts:** Any non-`sync-design` item (`request`, `sync-plan`, `generated`, `split`, or `NULL`/`""` on minimal stores) resolved as `resolved-elsewhere` after a `run.allocate`, even if `resolves_via` starts with `doc:`.
   - **Still alerts:** A `sync-design` item resolved as `resolved-elsewhere` by another actor (such as `tillr-drain` or `operator`) or via a non-doc pointer (such as `commit:<sha>`).
-- **Rejected alternative:** Adding cross-item SQL joins to `ItemTableReader` to inspect child `sync-plan` rows, or trying to resolve `doc:<path>` pointers via Git commit timestamps. A `doc:<path>` pointer carries no commit SHA, and a child-row SQL join would fail after a cold `.tillr/state.db` rebuild when historical child rows no longer exist. (For `commit:<sha>` pointers on `charter:git-landing`, pre-transaction Git commit-timestamp comparison is governed separately by [`D-TW-RECT1`](./tillr-watch/resolved-elsewhere-commit-timestamp.md#D-TW-RECT1) and composes orthogonally with this exemption.)
+- **Rejected alternative:** Adding cross-item SQL joins to `ItemTableReader` to inspect child `sync-plan` rows, or trying to resolve `doc:<path>` pointers via Git commit timestamps. A `doc:<path>` pointer carries no commit SHA, and a child-row SQL join would fail after a cold `.tillr/state.db` rebuild when historical child rows no longer exist. (For `commit:<sha>` pointers on `charter:git-landing`, pre-transaction Git commit-timestamp comparison is governed separately by [`D-TW-RECT1`](../design/tillr-watch/resolved-elsewhere-commit-timestamp.md#D-TW-RECT1) and composes orthogonally with this exemption.)
 
 ### 2.3 Verification coverage (`D-RESD3`)
 
@@ -93,7 +92,7 @@ match = 'event.kind == "item.update" and event.state == "resolved-elsewhere" and
 
 - **Source neutrality:** `tools/tillr/watch` reads `IntakeSource` exclusively through `watch.ItemTableReader` registered by `tools/tillr-item/schema`, keeping `TestSourceNeutralCoreFilesHaveZeroTillrImports` green.
 - **Backward compatibility:** Older stores lacking `items.intake_source` return an invalid `sql.NullString`, so `item.intake_source == "sync-design"` evaluates to `false` and existing alert behavior is preserved without a store migration.
-- **Pack mirror and formatting:** Because the implementation touches `tools/tillr/`, `tools/tillr-item/`, and `tools/tillr-watch/`, the build commit runs `just format` (after `git add`) and `just pack-sync`, committing the synced [`yolo-packs/tillr`](../../yolo-packs/tillr/) mirror in the same commit.
+- **Pack mirror and formatting:** Because the implementation touches `tools/tillr/`, `tools/tillr-item/`, and `tools/tillr-watch/`, the build commit runs `just format` (after `git add`) and `just pack-sync`, committing the synced [`yolo-packs/tillr`](../../yolo-packs/tillr) mirror in the same commit.
 
 ---
 
@@ -104,5 +103,5 @@ All entries below are **designer's decisions** (2026-12-09, synthesized from the
 | ID | Decision | Provenance | Basis | Rejected |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="D-RESD1"></a>`D-RESD1` | **Expose `item.intake_source` on the `items` watch projection via `watch.ItemRow` and `ItemTableReader` (guarded by `hasItemCol(rd, "intake_source")`), and allow it in `rule_schema.go` and `lint_rules.go`.** | Designer (from filed request / `TILLR-10`), 2026-12-09 | Gives watch rules durable, source-neutral access to the canonical `items.intake_source` door column with zero schema migration and backward-compatible `NULL` handling on older stores. | Matching `event.intake_source` alone (omitted on legacy/minimal events) or prefix-matching `item.id matches "^item-design-"` (brittle and misses `item-graduate-*`). |
-| <a id="D-RESD2"></a>`D-RESD2` | **Exempt `item.intake_source == "sync-design" and event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:"` from `drain-resolved-elsewhere-after-run.toml`.** | Designer (from filed request / `TILLR-10`), 2026-12-09 | Matches the exact transition `sync_design.go` writes when a design doc reaches `BUILT`/`DONE` via its child slices while preserving alerts on all non-`sync-design` items and non-sync/commit resolutions. | Cross-item SQL joins for child `sync-plan` rows or resolving `doc:` pointers via Git commits (`doc:` pointers carry no SHA, and child-row joins fail after cold store rebuilds; `commit:<sha>` timestamp comparison is settled separately in [`D-TW-RECT1`](./tillr-watch/resolved-elsewhere-commit-timestamp.md#D-TW-RECT1)). |
+| <a id="D-RESD2"></a>`D-RESD2` | **Exempt `item.intake_source == "sync-design" and event.lifecycle_by == "tillr-item/sync" and event.resolves_via matches "^doc:"` from `drain-resolved-elsewhere-after-run.toml`.** | Designer (from filed request / `TILLR-10`), 2026-12-09 | Matches the exact transition `sync_design.go` writes when a design doc reaches `BUILT`/`DONE` via its child slices while preserving alerts on all non-`sync-design` items and non-sync/commit resolutions. | Cross-item SQL joins for child `sync-plan` rows or resolving `doc:` pointers via Git commits (`doc:` pointers carry no SHA, and child-row joins fail after cold store rebuilds; `commit:<sha>` timestamp comparison is settled separately in [`D-TW-RECT1`](../design/tillr-watch/resolved-elsewhere-commit-timestamp.md#D-TW-RECT1)). |
 | <a id="D-RESD3"></a>`D-RESD3` | **Verify with targeted tests in `tools/tillr-watch`, `tools/tillr/watch`, and `tools/tillr-item/schema` covering exempted `sync-design` completion, genuine wasted-run alerts, `sync-design` non-sync/commit alerts, and `item.intake_source` projection.** | Designer (from filed request / `TILLR-10`), 2026-12-09 | Locks down both sides of the exemption boundary and confirms `tillr watch lint` and source-neutrality checks pass together. | Testing only the quiet `sync-design` case without testing genuine wasted-run and boundary cases. |

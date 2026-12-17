@@ -7,7 +7,7 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - declarative-domain-policy.md
-  - statemap.md
+  - ../reference/statemap.md
   - tillr-state-machines.md
   - tillr-core-and-git-landing.md
   - escalation-ladder.md
@@ -26,7 +26,7 @@ All five designer decisions ([`D-DDP1`](./declarative-domain-policy.md#D-DDP1)â€
 
 ## Ground truth on HEAD
 
-- **Prerequisite state machines are built:** Both [`statemap.md`](./statemap.md) (`tools/statemap`) and [`tillr-state-machines.md`](./tillr-state-machines.md) (built at `299e6bdd0617`, including `D10` aligning `landing.json` with SQLite `RAISE(ABORT)` triggers without Go-only bypasses) are `stage: BUILT` on `d5a7f2185731`. Eleven `.sm` specs are checked in under `tools/`, including `tools/tillr-drain/internal/alertrouting/alert-triage.sm`, `tools/tillr-drain/internal/candland/candidate-landing.sm`, `tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm`, `tools/tillr-drain/internal/lanelease/lane-lease.sm`, `tools/tillr-drain/schema/backend-closure-store.sm`, and `tools/tillr-drain/schema/trunk-proof-store.sm`.
+- **Prerequisite state machines are built:** Both [`statemap.md`](../reference/statemap.md) (`tools/statemap`) and [`tillr-state-machines.md`](./tillr-state-machines.md) (built at `299e6bdd0617`, including `D10` aligning `landing.json` with SQLite `RAISE(ABORT)` triggers without Go-only bypasses) are `stage: BUILT` on `d5a7f2185731`. Eleven `.sm` specs are checked in under `tools/`, including `tools/tillr-drain/internal/alertrouting/alert-triage.sm`, `tools/tillr-drain/internal/candland/candidate-landing.sm`, `tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm`, `tools/tillr-drain/internal/lanelease/lane-lease.sm`, `tools/tillr-drain/schema/backend-closure-store.sm`, and `tools/tillr-drain/schema/trunk-proof-store.sm`.
 - **Strict TOML dependency already present:** `tools/tillr/go.mod` already requires `github.com/pelletier/go-toml/v2 v2.2.3`, and existing strict-TOML readers (`tools/tillr/reviewrules/rulebook.go`, `tools/tillr/loops/config.go`) already use `DisallowUnknownFields()`.
 - **No declarative domain-policy package or CLI noun exists yet:** `ls tools/tillr/domainpolicy` fails on `d5a7f2185731`, `tools/tillr-cli/main.go` (`nouns`) has no `policy` noun, and `tools/tillr-drain/main.go` (`--check`) does not yet compile an `EffectivePolicy`.
 - **Existing packages to keep distinct:** `tools/tillr/loops` owns `composable-audit-loops` (`tillr-audit`), while `tools/tillr/packsync` and `tools/tillr/packmirror` own repository pack mirroring. Hardcoded Git-landing review and hold tables currently remain in `tools/tillr-drain/internal/postgatereview/` and `tools/tillr-drain/holdrules/holdrules.go` (extracted by P1 and P2 respectively).

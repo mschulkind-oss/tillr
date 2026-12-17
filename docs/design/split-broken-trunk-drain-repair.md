@@ -19,7 +19,7 @@ depends-on:
   - tillr-queue-mirrors-designs.md
   - ../tillr/decision-provenance-review.md
 related:
-  - fast-gate-same-tool-proof-misses.md
+  - ../reference/fast-gate-same-tool-proof-misses.md
 vantage:
   status-chip: true
 ---

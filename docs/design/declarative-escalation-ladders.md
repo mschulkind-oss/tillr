@@ -8,7 +8,7 @@ next: "Wait for statemap core migrations and P1 (declarative-review-loops.md), t
 depends-on:
   - declarative-domain-policy.md
   - declarative-review-loops.md
-  - statemap.md
+  - ../reference/statemap.md
   - escalation-ladder.md
 tags: [tillr, design, escalation, holdrules, retry, statemap, declarative-policy, chart]
 summary: "P2 sub-design (after statemap and P1): extracts holdrules.Rules, escalation rung chains, and transient retry/exhaustion policy from Go into strict TOML config statically checked against statemap .sm specs and live HandlerKind/HandlerID registries, moving Git-specific holds out of core so chart declares its own ladder."
@@ -20,7 +20,7 @@ vantage:
 
 **Status:** 2026-12-06. Nothing built; grounded against `HEAD` (`b06d6939503b`), [`escalation-ladder.md`](./escalation-ladder.md), and [`gascity-borrowing.md`](../research/gascity-borrowing.md). Priority **P2** after `statemap` core migrations and P1. Zero open questions remain here (`stage: DECIDED`; strict TOML format settled by [`D-DDP5`](./declarative-domain-policy.md#D-DDP5)). Every `D-DEL` decision below is a designer's decision that the owner may overturn.
 
-> **In short.** Hardcoding one global `holdrules.Rules` Go map and one fixed `worker -> designer -> whale -> owner` escalation path — where **whale** is the coined project term ([defined in `authority-not-approval.md`](../reference/authority-not-approval.md#terms)) for the optional coordinating AI session that operates `tillr` on the owner's behalf — mixes domain policy into `tillr` core. Moving escalation ladders, domain hold rules, and transient retry `on_exhausted` policies into strict TOML config — statically verified against [`statemap`](./statemap.md) `.sm` states and live `HandlerKind`/`HandlerID` registries — keeps the [anti-prose-mover invariant](./escalation-ladder.md#14-machine-checked-contract-and-ci-invariant-against-prose-only-movers) (that every hold must bind a live executable handler rather than prose-only mover text) airtight while letting `git-landing` and `chart` (a non-Git consumer) define completely different rungs and holds.
+> **In short.** Hardcoding one global `holdrules.Rules` Go map and one fixed `worker -> designer -> whale -> owner` escalation path — where **whale** is the coined project term ([defined in `authority-not-approval.md`](../reference/authority-not-approval.md#terms)) for the optional coordinating AI session that operates `tillr` on the owner's behalf — mixes domain policy into `tillr` core. Moving escalation ladders, domain hold rules, and transient retry `on_exhausted` policies into strict TOML config — statically verified against [`statemap`](../reference/statemap.md) `.sm` states and live `HandlerKind`/`HandlerID` registries — keeps the [anti-prose-mover invariant](./escalation-ladder.md#14-machine-checked-contract-and-ci-invariant-against-prose-only-movers) (that every hold must bind a live executable handler rather than prose-only mover text) airtight while letting `git-landing` and `chart` (a non-Git consumer) define completely different rungs and holds.
 
 **Why it matters.** Today `tools/tillr-drain/holdrules/holdrules.go` and `tools/tillr-drain/internal/escalation/` hardcode Git-centric holds (`trunk-broken`, `trunk-unproved`, `gate-stalled`, `fork-held`, `conflict-fix`) alongside generic core holds (`backend-window`, `backend-closed`, `obstacle-access`, `obstacle-owner`, `not-due`, `capacity`), and assume every consumer has a `designer` and `whale` rung (`escalation.RouteEscalation`). A non-Git consumer like `chart` has no trunk proof and may route `worker -> reviewer -> owner` instead.
 
@@ -32,7 +32,7 @@ vantage:
 
 **Needs your ruling:** None here (umbrella strict-TOML format is settled by [`D-DDP5`](./declarative-domain-policy.md#D-DDP5); ladder invariants follow existing [`Operating rulings §1.1`](../reference/operating-rulings.md#11-the-whale-is-optional--abolish-operator_next) and [`§3.6`](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)).
 
-**Reads with:** [`declarative-domain-policy.md`](./declarative-domain-policy.md) (umbrella), [`escalation-ladder.md`](./escalation-ladder.md) (current `HandlerKind` / `HandlerID` contract), [`statemap.md`](./statemap.md) (`.sm` wait states and timeout edges), and [`declarative-review-loops.md`](./declarative-review-loops.md) (P1 `[check]` loops).
+**Reads with:** [`declarative-domain-policy.md`](./declarative-domain-policy.md) (umbrella), [`escalation-ladder.md`](./escalation-ladder.md) (current `HandlerKind` / `HandlerID` contract), [`statemap.md`](../reference/statemap.md) (`.sm` wait states and timeout edges), and [`declarative-review-loops.md`](./declarative-review-loops.md) (P1 `[check]` loops).
 
 ---
 

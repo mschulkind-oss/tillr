@@ -32,7 +32,7 @@ vantage:
 
 ## 1. Terms, invariants, and scope
 
-Three existing terms keep their meanings from [the tillr roadmap](../tillr/roadmap.md) and [the read-face timing design](./tillr-read-face-timing.md#1-terms-rulings-and-non-goals): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), and **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`). Six terms are defined here:
+Three existing terms keep their meanings from [the tillr roadmap](../tillr/roadmap.md) and [the read-face timing design](../reference/tillr-read-face-timing.md#1-terms-rulings-and-non-goals): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), and **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`). Six terms are defined here:
 
 - **Write-ahead log (WAL)** *(standard database term; see [SQLite WAL mode](https://sqlite.org/wal.html))*: SQLite's append-only page journal (`-wal`) that lets readers run concurrently with one writer, until a checkpoint copies frames back into the main database file.
 - **Hot working set** *(coined here)*: the active entities needed to plan, run, gate, land, watch, and monitor live work right now (non-terminal items, live run leases, active holds, open alert episodes, materialized current-state projections, and a bounded recent event tail).

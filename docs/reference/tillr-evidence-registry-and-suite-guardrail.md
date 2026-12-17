@@ -38,7 +38,7 @@ related:
   - ./tillr-judge-and-lifecycle.md
   - ./tillr-per-step-question-holds.md
   - ./trunk-proof-per-test-flaky-judgment.md
-  - ../design/tillr-lane-shims.md
+  - tillr-lane-shims.md
   - ../design/landing-principles.md
   - ../design/session-recording.md
   - ../design/tillr-plan-step-and-seat-selection.md
@@ -97,7 +97,7 @@ flowchart TD
 
 ### Boundary with lane shims
 
-[The lane-shim design](../design/tillr-lane-shims.md) owns the shared plumbing: the read-only shim directory first on a lane's `PATH`, exit `1` on policy refusal with a two-part remedy message, and refusal records appended to `$TILLR_TRACE_DIR/shim-refusals.jsonl`, as well as process signaling, shared Git refs, protected paths, and root recipes. This reference covers the whole-suite rule (`go` shim test rules and the matching self-guard inside `tools/tillr-gate/shards`) and the evidence registry.
+[The lane-shim design](tillr-lane-shims.md) owns the shared plumbing: the read-only shim directory first on a lane's `PATH`, exit `1` on policy refusal with a two-part remedy message, and refusal records appended to `$TILLR_TRACE_DIR/shim-refusals.jsonl`, as well as process signaling, shared Git refs, protected paths, and root recipes. This reference covers the whole-suite rule (`go` shim test rules and the matching self-guard inside `tools/tillr-gate/shards`) and the evidence registry.
 
 ### Boundaries
 
@@ -213,7 +213,7 @@ The guardrail is active whenever `TILLR_RUN_ID` is set (every worker, verify, an
    - `--slot-class proof` is refused.
    - Whole-module shard runs on a repository or `.forks` module exit `1` unless a loop-staged single-use grant authorizes `(run_id, module)` on the ordinary slot class ([Section 6.3](#63-single-use-grants-oq-er2)).
    - `--cache` is refused on a repository module (`D-ER9`, `CheckCachedWorkerRefusal` in [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go)), read before the child environment is scrubbed.
-2. **Seam B — `go` shim on lane `PATH`** ([`tools/tillr-run/shims/bin/go`](../../tools/tillr-run/shims/bin/go), [`tools/tillr-run/shims/lib/go.sh`](../../tools/tillr-run/shims/lib/go.sh)): shares the `tools/tillr-run/shims/` directory and `config.env` with [the lane-shim design](../design/tillr-lane-shims.md) and refuses ungranted `go run ... tillr-gate shards`, unnarrowed `go test ./...`, and unnarrowed `> 25`-test package runs on repository modules.
+2. **Seam B — `go` shim on lane `PATH`** ([`tools/tillr-run/shims/bin/go`](../../tools/tillr-run/shims/bin/go), [`tools/tillr-run/shims/lib/go.sh`](../../tools/tillr-run/shims/lib/go.sh)): shares the `tools/tillr-run/shims/` directory and `config.env` with [the lane-shim design](tillr-lane-shims.md) and refuses ungranted `go run ... tillr-gate shards`, unnarrowed `go test ./...`, and unnarrowed `> 25`-test package runs on repository modules.
 
 | Invocation inside a lane (`TILLR_RUN_ID` set) | Verdict | Reason |
 | :--- | :--- | :--- |

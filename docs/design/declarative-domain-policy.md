@@ -6,7 +6,7 @@ status: accepted
 stage: DECIDED
 next: "Wait for statemap core migrations to complete, then advance P1 (declarative-review-loops.md), P2 (declarative-escalation-ladders.md), and P3 (portable-domain-packs.md)."
 depends-on:
-  - statemap.md
+  - ../reference/statemap.md
   - tillr-state-machines.md
   - tillr-core-and-git-landing.md
   - escalation-ladder.md
@@ -32,7 +32,7 @@ vantage:
 
 **Needs your ruling:** None — [`OQ-DDP1`](#OQ-DDP1) is withdrawn and superseded by designer decision [`D-DDP5`](#D-DDP5) (all five designer's decisions [`D-DDP1`](#D-DDP1)–[`D-DDP5`](#D-DDP5) may be overturned by the owner). Downstream sub-design open questions live in P1 ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)) and P3 ([`OQ-PDP1`](./portable-domain-packs.md#OQ-PDP1)).
 
-**Reads with:** [`gascity-borrowing.md`](../research/gascity-borrowing.md) (source-verified Gas City inventory and format comparison), [`declarative-review-loops.md`](./declarative-review-loops.md) (P1), [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (P2), [`portable-domain-packs.md`](./portable-domain-packs.md) (P3), [`statemap.md`](./statemap.md) (prerequisite `.sm` verifier/codegen), and [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding charter split).
+**Reads with:** [`gascity-borrowing.md`](../research/gascity-borrowing.md) (source-verified Gas City inventory and format comparison), [`declarative-review-loops.md`](./declarative-review-loops.md) (P1), [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (P2), [`portable-domain-packs.md`](./portable-domain-packs.md) (P3), [`statemap.md`](../reference/statemap.md) (prerequisite `.sm` verifier/codegen), and [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding charter split).
 
 ---
 
@@ -101,7 +101,7 @@ flowchart TB
 
 ### 3.1 Why `statemap` core migrations come first
 
-`statemap` ([`statemap.md`](./statemap.md)) is the structural floor beneath declarative domain policy:
+`statemap` ([`statemap.md`](../reference/statemap.md)) is the structural floor beneath declarative domain policy:
 
 - `statemap` proves statically that every core transition graph has zero dead-ends, zero unowned waits, zero unguarded self-loops, and zero terminal escapes, and generates compile-time Go `Handlers` interfaces.
 - P1 review loops emit structured outcomes (`pass`, `not-yet`, `infra-retry`, `config-hold`, `hard-fail`) that feed directly into `statemap` events.

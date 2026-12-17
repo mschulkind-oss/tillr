@@ -20,7 +20,7 @@ tags: [skills, compliance, landing, review, tillr]
 
 **Decisions:** [Seat skill requirements and enforcement](#decision-ledger).
 
-**Reads with:** [`seat-skills-and-landing-flow-plan.md`](./seat-skills-and-landing-flow-plan.md) (companion plan seed, still incomplete), [`tillr-design-document-check.md`](./tillr-design-document-check.md) (existing compliance officer design), [`composable-audit-loops.md`](./composable-audit-loops.md) (built-in periodic audit loop format), [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) (inline precomputed context bundles).
+**Reads with:** [`seat-skills-and-landing-flow-plan.md`](./seat-skills-and-landing-flow-plan.md) (companion plan seed, still incomplete), [`tillr-design-document-check.md`](./tillr-design-document-check.md) (existing compliance officer design), [`composable-audit-loops.md`](../reference/composable-audit-loops.md) (built-in periodic audit loop format), [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md) (inline precomputed context bundles).
 
 ---
 
@@ -117,7 +117,7 @@ A configuration feature that fails silently wastes whole overnight runs. Four ch
 
 ## Auditing the blindings (opt-in unblinded calibration loop)
 
-Blinding keeps judges focused and cheap, but a blind spot can hide a real bug or cause needless rework. Workspaces in development mode can opt into a composable audit loop (`judge-calibration-audit`) built on the existing [`composable-audit-loops`](./composable-audit-loops.md) runner (`tillr-audit`):
+Blinding keeps judges focused and cheap, but a blind spot can hide a real bug or cause needless rework. Workspaces in development mode can opt into a composable audit loop (`judge-calibration-audit`) built on the existing [`composable-audit-loops`](../reference/composable-audit-loops.md) runner (`tillr-audit`):
 
 ```mermaid
 flowchart LR

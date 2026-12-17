@@ -7,7 +7,7 @@ tags: [design, audit, tillr-audit, tillr-watch, scheduled-tasks, efficiency, tel
 summary: "Accepted, unbuilt specification for a periodic Run-Efficiency and Bug-Cluster Audit on composable-audit-loops (tillr-audit), triggered mechanically by tillr-watch (never operator memory) and executable autonomously via scheduled-tasks (st4), using a cheap read-only scout to route self-repo findings to tillr-item and cross-project findings through a pluggable external sink with zero Flapboard coupling in tillr core."
 next: "Plan and build the run-efficiency-audit loop config, audit_run_lag projection and run-efficiency-audit-due watch rule, single-active-cycle StartCycle guard, and optional [audit.external_sink] hook. The owner may overturn any of the four designer's decisions (D-PEA1 through D-PEA4) in the Decision Ledger."
 depends-on:
-  - ./composable-audit-loops.md
+  - ../reference/composable-audit-loops.md
   - ./scheduled-tasks.md
 vantage:
   status-chip: true
@@ -29,7 +29,7 @@ vantage:
 
 **Needs your ruling:** None: no question is open in this document. It holds 4 designer's decisions ([`D-PEA1`](#D-PEA1) through [`D-PEA4`](#D-PEA4) in [the Decision Ledger](#decision-ledger)), none of which is an owner ruling, and the owner may overturn any of them.
 
-**Reads with:** [Composable audit and meta-loops](./composable-audit-loops.md) (`tillr-audit` verifier, `audit_cycles` receipts, and `bug-class-audit`), [Scheduled tasks](./scheduled-tasks.md) and [Scheduled tasks plan](./scheduled-tasks-plan.md) (`st4` in-place `--every` recurrence and `no_change` re-arm), [Operating rulings](../reference/operating-rulings.md) (whale optionality and Principle Zero), [Adaptive model routing and cache preservation](./adaptive-model-routing-and-cache-preservation.md) (`tillr-trace` efficiency rollups), and [the roadmap](../tillr/roadmap.md) (priority placement).
+**Reads with:** [Composable audit and meta-loops](../reference/composable-audit-loops.md) (`tillr-audit` verifier, `audit_cycles` receipts, and `bug-class-audit`), [Scheduled tasks](./scheduled-tasks.md) and [Scheduled tasks plan](./scheduled-tasks-plan.md) (`st4` in-place `--every` recurrence and `no_change` re-arm), [Operating rulings](../reference/operating-rulings.md) (whale optionality and Principle Zero), [Adaptive model routing and cache preservation](./adaptive-model-routing-and-cache-preservation.md) (`tillr-trace` efficiency rollups), and [the roadmap](../tillr/roadmap.md) (priority placement).
 
 ---
 
@@ -113,7 +113,7 @@ receiver = "operator-session"
 The `run-efficiency-audit-due` episode clears **only** when `tillr-audit close` succeeds for `loop_id = "run-efficiency-audit"`, writing a `closed` row in `audit_cycles` and emitting `loop.cycle.closed` with an explicit outcome (`"findings-routed"` or `"no-change"`).
 
 - Running `tillr-watch settle` without a closing `loop.cycle.closed` receipt is rejected for this rule (or immediately re-opens on the next projection evaluation because `lag.runs_since_close` has not reset).
-- Abandoning an opened cycle without satisfying postconditions fires the existing `loop-cycle-unverified` rule from [Composable audit and meta-loops](./composable-audit-loops.md#5-observatory-and-tillr-watch-integration).
+- Abandoning an opened cycle without satisfying postconditions fires the existing `loop-cycle-unverified` rule from [Composable audit and meta-loops](../reference/composable-audit-loops.md#5-observatory-and-tillr-watch-integration).
 - When the scout finds zero new actionable issues, it still records its `window_metrics` evidence and an explicit `no_change_reason` before calling `tillr-audit close`, producing a valid `no-change` receipt that resets both the run counter and the elapsed clock.
 
 ### 2.3 Autonomous execution when no whale is attached (`scheduled-tasks` `st4`)
@@ -139,7 +139,7 @@ When the due time arrives in an unattended drain:
 
 ## 3. Cheap read-only scout audit
 
-The audit loop is declared at `config/tillr/loops/run-efficiency-audit.json`, following the schema in [Composable audit and meta-loops](./composable-audit-loops.md#2-pluggable-loop-configuration-configtillrloopsjson) with `"charters": ["*"]`.
+The audit loop is declared at `config/tillr/loops/run-efficiency-audit.json`, following the schema in [Composable audit and meta-loops](../reference/composable-audit-loops.md#2-pluggable-loop-configuration-configtillrloopsjson) with `"charters": ["*"]`.
 
 **Relationship to `bug-class-audit` ([`D-PEA4`](#D-PEA4)).** `run-efficiency-audit` remains a separate loop config rather than merging into `bug-class-audit`. In the current tree, `bug-class-audit` (`config/tillr/loops/bug-class-audit.json`) is a fast, deterministic, zero-token Go clusterer (`loops.RunBugClassAudit`, scheduled in-process by `tools/tillr-drain/internal/auditsched/schedule.go` on `24h` or `50` landings) that emits 1-page Owner Brainstorm Briefs without invoking an LLM or scanning `tillr-trace`. Keeping the two loops separate preserves `bug-class-audit`'s zero-token cadence while allowing `run-efficiency-audit`'s bounded scout to read `bug-class-audit` clusters and open briefs as one of its structured inputs without duplicating work.
 

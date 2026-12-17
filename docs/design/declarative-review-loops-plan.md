@@ -9,7 +9,7 @@ planning-actions: none
 depends-on:
   - declarative-review-loops.md
   - declarative-domain-policy.md
-  - statemap.md
+  - ../reference/statemap.md
   - tillr-graph-is-the-path.md
 tags: [tillr, design, plan, workflows, review-loops, declarative-policy]
 summary: "Surveyed at commit d5a7f2185731 (2026-12-07): tools/tillr/workflow and tools/tillr-drain/internal/checkloop do not exist yet, zero open questions block build, and six sequential single-commit tasks (drl-1 through drl-6) deliver the TOML/JSON workflow compiler, drain/watch/CLI IR integration, domain-agnostic [check] loop engine, drain pass and statemap wiring, git-landing post-gate review migration, and non-Git chart fixture verification."

@@ -13,11 +13,11 @@ tags:
   - design
 summary: "Defines the shared typed SubprocessEnvSpec builder and Go AST scanner in tools/tillr/subprocenv, classifies sensitive environment keys and production subprocess call sites across tools/tillr-drain, tools/tillr, and the ten remaining tools/tillr* modules, and specifies TestArchitecture enforcement."
 depends-on:
-  - composable-audit-loops.md
+  - ../reference/composable-audit-loops.md
   - drain-subpackages-and-parallel-tests.md
   - external-ticket-bridge.md
   - forbid-raw-kill-outside-procgroup.md
-  - tillr-lane-shims.md
+  - ../reference/tillr-lane-shims.md
   - ../reference/tillr-lane-env.md
   - ../reference/operating-rulings.md
 vantage:
@@ -38,14 +38,14 @@ and standing repository contracts; the owner may overturn any entry.
 > executable launches across `tools/tillr-drain`, `tools/tillr`, and the remaining `tools/tillr*`
 > modules leak ambient environment variables (from the parent process `os.Environ()`), Git
 > repository overrides,
-> [lane-shim](./tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)
+> [lane-shim](../reference/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)
 > `PATH` and `BASH_ENV` hooks, and worker-run identity variables across process boundaries. Routing
 > production subprocess environments through one fail-closed builder in `tools/tillr/subprocenv`
 > and enforcing that boundary with an abstract syntax tree (AST) scanner in `TestArchitecture`
 > prevents the failure class by construction.
 
 **Why it matters.**
-[Cluster 2 of Composable audit and meta-loops](./composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05)
+[Cluster 2 of Composable audit and meta-loops](../reference/composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05)
 documents three production incidents (`pi-compact` dropping harness environment variables, triage
 runs missing trace flags, and lane-shim `PATH` or sibling-binary leaks), motivating the owner's
 Option A selection on `brief-a6f8c6215c`.
@@ -88,9 +88,9 @@ follow-up modules (all of which already read `TILLR_GATE_EDGE_INPUTS` in a root 
 [Section 2.2a of Operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents),
 the owner's Option A selection and standing repository contracts settle every behavioral boundary.
 
-**Reads with:** [Composable audit and meta-loops](./composable-audit-loops.md#41-bug-class-audit--owner-brainstorm-brief)
+**Reads with:** [Composable audit and meta-loops](../reference/composable-audit-loops.md#41-bug-class-audit--owner-brainstorm-brief)
 (Cluster 2 failure shape and `SubprocessEnvSpec` concept),
-[Preventative shell shims and run boundaries](./tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)
+[Preventative shell shims and run boundaries](../reference/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)
 (lane-shim `PATH` and `BASH_ENV` hooks),
 [Repository-declared lane environment variables](../reference/tillr-lane-env.md#3-key-denylist-and-violation-handling)
 (`ValidateLaneEnvKey` for `[lanes.env]`),
@@ -258,10 +258,10 @@ Introduce package `subprocenv` at `tools/tillr/subprocenv`
 which applies Go's `-trimpath` build flag (removing local filesystem paths from compiled binaries).
 
 **Terms:** `SubprocessEnvSpec` is the typed environment specification selected in
-[Cluster 2 of Composable audit and meta-loops](./composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05).
+[Cluster 2 of Composable audit and meta-loops](../reference/composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05).
 *Ambient environment* means the parent process environment returned by `os.Environ()`. *Lane shim*
 means a confined executable wrapper injected via `PATH` and `BASH_ENV` under
-[Preventative shell shims and run boundaries](./tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them).
+[Preventative shell shims and run boundaries](../reference/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them).
 *Fail-closed hermetic base* (coined here) means a zero-value specification starts from an empty
 environment and never calls `os.Environ()` implicitly.
 
@@ -802,7 +802,7 @@ contracts. They are not owner rulings; the owner may overturn any entry.
 | ID | Decision | Rejected alternative | Provenance | Basis |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="D-SE1"></a>`D-SE1` | **Create Go standard-library-only `tools/tillr/subprocenv` with fail-closed `SubprocessEnvSpec` (zero value is `BaseHermetic`), pure deduplicated `Build()`, single-writer `Apply(cmd)`, immutable `With*` helpers, and six profile constructors (`Hermetic`, `FromHost`, `FromBase`, `Git`, `Tool`, `WorkerIsolated`).** | Adding environment builders to `tools/tillr/procgroup` or `tools/tillr/settings`, defaulting zero-value `SubprocessEnvSpec{}` to `os.Environ()`, or exposing an untyped `ApplyRaw(cmd, []string)`. | Designer (from filed request), 2026-12-16 | Keeps `procgroup` and `settings` focused, avoids external deps, prevents silent ambient environment inheritance, and matches every existing `tools/tillr-drain/` wrapper. |
-| <a id="D-SE2"></a>`D-SE2` | **Define three sensitive-key classes (`SensitiveGitKeys`, `SensitiveShimKeys`, `SensitiveWorkerKeys`) distinct from `[lanes.env]`'s `ValidateLaneEnvKey`, inheriting toolchain, home, temp, and credential variables in `BaseHost` profiles and excluding them in `Hermetic`.** | Applying `[lanes.env]`'s `ValidateLaneEnvKey` denylist (which forbids `PATH`, `HOME`, `TMPDIR`, and credentials) to `tillr-drain`'s own subprocesses. | Designer (from filed request), 2026-12-16 | Host `git`, `go`, `pi-compact`, `tillr-run`, and external probes require `PATH`, `HOME`, and credentials; [Cluster 2](./composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05) leaks come from Git repository overrides, lane shims, and worker identity or trace handles. |
+| <a id="D-SE2"></a>`D-SE2` | **Define three sensitive-key classes (`SensitiveGitKeys`, `SensitiveShimKeys`, `SensitiveWorkerKeys`) distinct from `[lanes.env]`'s `ValidateLaneEnvKey`, inheriting toolchain, home, temp, and credential variables in `BaseHost` profiles and excluding them in `Hermetic`.** | Applying `[lanes.env]`'s `ValidateLaneEnvKey` denylist (which forbids `PATH`, `HOME`, `TMPDIR`, and credentials) to `tillr-drain`'s own subprocesses. | Designer (from filed request), 2026-12-16 | Host `git`, `go`, `pi-compact`, `tillr-run`, and external probes require `PATH`, `HOME`, and credentials; [Cluster 2](../reference/composable-audit-loops.md#seeded-real-world-clusters-grounded-on-head-bdb35617-2026-12-05) leaks come from Git repository overrides, lane shims, and worker identity or trace handles. |
 | <a id="D-SE3"></a>`D-SE3` | **Scope the `tools/tillr-drain/` migration to (1) all 32 `os.Environ()` files and 48 `exec.Cmd.Env` files (including `tools/tillr-drain/internal/lanepool/preserved.go` and `mt.Env` in `tools/tillr-drain/drain/push_refused.go`), plus (2) the 13 named implicit ambient-environment external-executable, probe, hook, and sibling-binary files; preserve legitimate overrides and leave `*_test.go`, non-`exec.Cmd` struct assignments (`tools/tillr-drain/drain/settings_reload.go`, `tools/tillr-drain/drain/remote_sync_landing.go`, and `trunk.Env` in `tools/tillr-drain/drain/push_refused.go`), the 54 fixed read-only `git`/`go`/`lsof` files, and non-drain `tools/tillr*` modules untouched.** | Rewriting all 54 fixed read-only `git`/`lsof` files in one commit, or expanding this deferred follow-up across every `tools/tillr*` module. | Designer (from filed request), 2026-12-16 | Bounds the follow-up cleanly to `tools/tillr-drain/` and closes every ad-hoc environment builder and sensitive external launch without unbounded churn. |
 | <a id="D-SE4"></a>`D-SE4` | **Enforce in `tools/tillr-drain/architecture_test.go` (`TestArchitecture`) via a reusable `go/parser` + `go/ast` scanner `subprocenv.ScanModule` forbidding production `os.Environ()`, `exec.Cmd{Env: ...}`, and package-scoped `exec.Cmd.Env = ...` outside `tools/tillr/subprocenv/` while exempting `*_test.go` and non-`exec.Cmd` `.Env` fields.** | Regex scanning, scanning only files that directly import `"os/exec"` (which misses `tools/tillr-drain/internal/lanepool/preserved.go`), or blindly banning every `.Env =` selector. | Designer (from filed request), 2026-12-16 | Mirrors `tools/tillr/procgroup/scan.go`, catches helper-returned `*exec.Cmd` assignments without false positives on `settings.Lanes.Env` or `land.Trunk.Env`, and stays reusable across `tools/tillr*`. |
 | <a id="D-SE5"></a>`D-SE5` | **Reuse the landed `tools/tillr/subprocenv` package (`89eb0982`) directly across module migrations, add zero new non-test files under `tools/tillr-drain/drain/` (`drainAllowlist`), keep leak-prevention and scanner unit tests green, and verify with `just format`, `just pack-sync`, and `just pack-sync-test`.** | Adding unrequested builder helpers or duplicating `tools/tillr/subprocenv` per module, or adding helper files inside `tools/tillr-drain/drain/`. | Designer (from filed request), 2026-12-16 | Keeps API convergence across `tools/tillr*` on the landed `89eb0982` contract while preserving `drainAllowlist` and pack-mirror parity. |

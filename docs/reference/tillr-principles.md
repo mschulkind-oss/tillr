@@ -13,8 +13,8 @@ summary: "Establishes tillr's north star as a composable agentic-loop toolkit wh
 [Landing principles](../design/landing-principles.md),
 [Authority, not approval](./authority-not-approval.md),
 [Operating rulings](./operating-rulings.md),
-[`statemap`](../design/statemap.md), and
-[Composable audit and meta-loops](../design/composable-audit-loops.md).
+[`statemap`](statemap.md), and
+[Composable audit and meta-loops](composable-audit-loops.md).
 
 ---
 
@@ -61,9 +61,9 @@ contract so teams can swap charters, transition specs, gates, or meta-loops inde
 | :--- | :--- | :--- | :--- |
 | 1 | **Queue & Work Items** | Durable store of ranked items, dependency edges, leases, runs, and append-only event history. | `tools/tillr-item`, `tools/tillr/store` |
 | 2 | **Charter / Definition** | Pluggable domain contract (`git-landing`, triage, research, etc.) declaring state vocabularies, role states (`ready`, `blocked`, `closed`, `finished`), prerequisites, default criteria, and completion hooks. | `tools/tillr/definition`, [Core & `git-landing`](../design/tillr-core-and-git-landing.md) |
-| 3 | **Declared Transition Graph** | Declarative `.sm` state-machine specification that statically rejects dead-ends, unowned waits without timeouts, unguarded self-loops, and terminal escapes, while generating docs and compile-time routers. | [`statemap`](../design/statemap.md) |
+| 3 | **Declared Transition Graph** | Declarative `.sm` state-machine specification that statically rejects dead-ends, unowned waits without timeouts, unguarded self-loops, and terminal escapes, while generating docs and compile-time routers. | [`statemap`](statemap.md) |
 | 4 | **Evidence & Verification Gate** | Independent, evidence-backed verdicts and load-invariant checks. No agent judges its own work ([Authority, not approval](./authority-not-approval.md#a-judge-never-judges-its-own-work)); "could not run" and "ran and said no" never share a class ([Landing principle 8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which)). | `tools/tillr-gate`, [Authority, not approval](./authority-not-approval.md) |
-| 5 | **Composable Meta-Loops** | Pluggable supervisory loops — Audit, Watch-Response, Check-In, and Deep-Dive — that attach to any active charter to monitor health, settle alerts, surface recurring bug classes, and tighten invariants. | [Composable audit loops](../design/composable-audit-loops.md) |
+| 5 | **Composable Meta-Loops** | Pluggable supervisory loops — Audit, Watch-Response, Check-In, and Deep-Dive — that attach to any active charter to monitor health, settle alerts, surface recurring bug classes, and tighten invariants. | [Composable audit loops](composable-audit-loops.md) |
 
 ---
 
@@ -129,5 +129,5 @@ nothing enforces a rule yet, say so explicitly ([Landing principles](../design/l
 | `git-landing` transaction and drain throughput invariants | [Landing principles](../design/landing-principles.md) |
 | Who decides, who judges, and what reaches the owner | [Authority, not approval](./authority-not-approval.md) |
 | Standing owner policy for operating the drain in this repo | [Operating rulings](./operating-rulings.md) |
-| Static 4-defect transition-graph verification and router generation | [`statemap`](../design/statemap.md) |
-| Pluggable meta-loop configs, checkpoints, and built-in loops | [Composable audit loops](../design/composable-audit-loops.md) |
+| Static 4-defect transition-graph verification and router generation | [`statemap`](statemap.md) |
+| Pluggable meta-loop configs, checkpoints, and built-in loops | [Composable audit loops](composable-audit-loops.md) |

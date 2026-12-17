@@ -5,18 +5,18 @@ stage: BUILT
 updated: 2026-12-05
 planning-actions: none
 depends-on:
-  - composable-audit-loops.md
+  - ../reference/composable-audit-loops.md
   - ../reference/tillr-principles.md
-  - statemap.md
+  - ../reference/statemap.md
 summary: "Surveyed at commit bdb35617 (2026-12-05): config/tillr/loops/ and tillr-audit do not exist yet, zero open questions block build, and five sequential single-commit tasks (cal1 through cal5) deliver the loop config schema and mechanical checkpoint verifier, bug-class-audit clusterer and Owner Brainstorm Brief emitter, periodic-checkin and watch-alert-response configs with Pi/Claude hook adapters, deep-dive-audit runner, and Observatory/watch integration."
 ---
 
 # Composable audit and meta-loops — implementation plan
 
-**Design:** [`composable-audit-loops.md`](./composable-audit-loops.md)
+**Design:** [`composable-audit-loops.md`](../reference/composable-audit-loops.md)
 **Tree surveyed at:** `bdb35617` (2026-12-05)
 
-All decisions in [`composable-audit-loops.md`](./composable-audit-loops.md#6-decision-ledger) (`D-CAL1`–`D-CAL6`) are designer decisions open to owner overturn. Tasks `cal1` through `cal5` wait on zero open questions and build sequentially.
+All decisions in [`composable-audit-loops.md`](../reference/composable-audit-loops.md#6-decision-ledger) (`D-CAL1`–`D-CAL6`) are designer decisions open to owner overturn. Tasks `cal1` through `cal5` wait on zero open questions and build sequentially.
 
 ## Ground truth on HEAD
 
@@ -37,7 +37,7 @@ All decisions in [`composable-audit-loops.md`](./composable-audit-loops.md#6-dec
 
 ### Task cal1: Build loop config schema, store tables, and mechanical checkpoint verifier
 
-Create `tools/tillr/loops` (strict `version: 1` JSON loader for `config/tillr/loops/*.json`, charter matching, precondition/postcondition evaluator) backed by additive `audit_cycles` and `audit_evidence` tables in `tools/tillr/store`, and expose `tillr-audit start|record|verify|close|list` ([Section 2](./composable-audit-loops.md#2-pluggable-loop-configuration-configtillrloopsjson), [Section 3](./composable-audit-loops.md#3-the-two-layer-loop-contract-and-harness-enforcement), [`D-CAL1`](./composable-audit-loops.md#D-CAL1), [`D-CAL2`](./composable-audit-loops.md#D-CAL2), [`D-CAL4`](./composable-audit-loops.md#D-CAL4)). Update `go-module-inventory` if a new Go module is added and run `just format`.
+Create `tools/tillr/loops` (strict `version: 1` JSON loader for `config/tillr/loops/*.json`, charter matching, precondition/postcondition evaluator) backed by additive `audit_cycles` and `audit_evidence` tables in `tools/tillr/store`, and expose `tillr-audit start|record|verify|close|list` ([Section 2](../reference/composable-audit-loops.md#2-pluggable-loop-configuration-configtillrloopsjson), [Section 3](../reference/composable-audit-loops.md#3-the-two-layer-loop-contract-and-harness-enforcement), [`D-CAL1`](../reference/composable-audit-loops.md#D-CAL1), [`D-CAL2`](../reference/composable-audit-loops.md#D-CAL2), [`D-CAL4`](../reference/composable-audit-loops.md#D-CAL4)). Update `go-module-inventory` if a new Go module is added and run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -51,7 +51,7 @@ Create `tools/tillr/loops` (strict `version: 1` JSON loader for `config/tillr/lo
 
 ### Task cal2: Build bug-class-audit clusterer and Owner Brainstorm Brief emitter
 
-Implement the `bug-class-audit` loop config (`config/tillr/loops/bug-class-audit.json`), failure-shape clusterer over store `items`, `alert_episodes`, and `runs` spend, and the 1-page Owner Brainstorm Brief emitter persisted in `brainstorm_briefs` ([Section 4.1](./composable-audit-loops.md#41-bug-class-audit--owner-brainstorm-brief), [`D-CAL3`](./composable-audit-loops.md#D-CAL3)). Run `just format`.
+Implement the `bug-class-audit` loop config (`config/tillr/loops/bug-class-audit.json`), failure-shape clusterer over store `items`, `alert_episodes`, and `runs` spend, and the 1-page Owner Brainstorm Brief emitter persisted in `brainstorm_briefs` ([Section 4.1](../reference/composable-audit-loops.md#41-bug-class-audit--owner-brainstorm-brief), [`D-CAL3`](../reference/composable-audit-loops.md#D-CAL3)). Run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -65,7 +65,7 @@ Implement the `bug-class-audit` loop config (`config/tillr/loops/bug-class-audit
 
 ### Task cal3: Ship periodic-checkin and watch-alert-response configs plus Pi and Claude Code hook adapters
 
-Add `config/tillr/loops/periodic-checkin.json` and `config/tillr/loops/watch-alert-response.json` wrapping the existing whale playbooks ([Section 4.2](./composable-audit-loops.md#42-watch-alert-response), [Section 4.3](./composable-audit-loops.md#43-periodic-checkin), [`D-CAL5`](./composable-audit-loops.md#D-CAL5)), implement store-backed predicates for alert disposition, watch-cursor advancement, fresh-subagent identity, stratified CPU readings, priority-cork audits, and timer re-arming, and add thin Pi extension and Claude Code `Stop`/`PostToolUse` hook adapters calling `tillr-audit verify --json`. Run `just format` and `just pack-sync` if pack files change.
+Add `config/tillr/loops/periodic-checkin.json` and `config/tillr/loops/watch-alert-response.json` wrapping the existing whale playbooks ([Section 4.2](../reference/composable-audit-loops.md#42-watch-alert-response), [Section 4.3](../reference/composable-audit-loops.md#43-periodic-checkin), [`D-CAL5`](../reference/composable-audit-loops.md#D-CAL5)), implement store-backed predicates for alert disposition, watch-cursor advancement, fresh-subagent identity, stratified CPU readings, priority-cork audits, and timer re-arming, and add thin Pi extension and Claude Code `Stop`/`PostToolUse` hook adapters calling `tillr-audit verify --json`. Run `just format` and `just pack-sync` if pack files change.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -79,7 +79,7 @@ Add `config/tillr/loops/periodic-checkin.json` and `config/tillr/loops/watch-ale
 
 ### Task cal4: Build deep-dive-audit loop definition and runner
 
-Add `config/tillr/loops/deep-dive-audit.json` and the `deep-dive-audit` runner that executes declared code-vs-reference and `statemap` (`check`, `export --md --check`, `gen --go --check`) audits against target packages, records structured findings, and mechanically enforces that every surfaced latent defect maps to an existing open item or a newly filed deduplicated item before cycle close ([Section 4.4](./composable-audit-loops.md#44-deep-dive-audit), [`D-CAL6`](./composable-audit-loops.md#D-CAL6)). Run `just format`.
+Add `config/tillr/loops/deep-dive-audit.json` and the `deep-dive-audit` runner that executes declared code-vs-reference and `statemap` (`check`, `export --md --check`, `gen --go --check`) audits against target packages, records structured findings, and mechanically enforces that every surfaced latent defect maps to an existing open item or a newly filed deduplicated item before cycle close ([Section 4.4](../reference/composable-audit-loops.md#44-deep-dive-audit), [`D-CAL6`](../reference/composable-audit-loops.md#D-CAL6)). Run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -93,7 +93,7 @@ Add `config/tillr/loops/deep-dive-audit.json` and the `deep-dive-audit` runner t
 
 ### Task cal5: Integrate audit cycles and Brainstorm Briefs into Observatory and tillr-watch
 
-Expose `tillr-view audits [--json]` and an Observatory **Audit Loops** panel showing active/closed cycles, checkpoint pass/fail history, and pending Owner Brainstorm Briefs, and register `loop.cycle-unverified` and `loop.brief-ready` events plus watch rules in `tools/tillr-watch` ([Section 5](./composable-audit-loops.md#5-observatory-and-tillr-watch-integration)). Run `just format`.
+Expose `tillr-view audits [--json]` and an Observatory **Audit Loops** panel showing active/closed cycles, checkpoint pass/fail history, and pending Owner Brainstorm Briefs, and register `loop.cycle-unverified` and `loop.brief-ready` events plus watch rules in `tools/tillr-watch` ([Section 5](../reference/composable-audit-loops.md#5-observatory-and-tillr-watch-integration)). Run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -103,4 +103,4 @@ Expose `tillr-view audits [--json]` and an Observatory **Audit Loops** panel sho
 - **Criteria:**
   - **c1:** `tillr-view audits --json` and the Observatory Audit Loops panel render recent cycles per loop ID, missing/passed checkpoints, and pending Owner Brainstorm Briefs with their option summaries.
   - **c2:** `tillr-watch` emits `loop.cycle-unverified` when an audit cycle is abandoned or violates postconditions and `loop.brief-ready` when a new Brainstorm Brief is created, with deduplicated watch rules verified by unit tests.
-  - **c3:** `docs/design/composable-audit-loops.md` and `docs/design/composable-audit-loops-plan.md` are updated to `stage: BUILT` once `cal5` lands, and `uvx vantage-check` passes with exit `0`.
+  - **c3:** `docs/reference/composable-audit-loops.md` and `docs/design/composable-audit-loops-plan.md` are updated to `stage: BUILT` once `cal5` lands, and `uvx vantage-check` passes with exit `0`.

@@ -257,7 +257,7 @@ These are the rulings `rg -n -i 'fallback|fall back|failover' docs/design docs/t
 | A worker's refused ending goes to its own session, "fall back to the fresh run with the evidence when it cannot" | Recorded under an owner ruling, not as his quoted words | Asked as [OQ-FB1](#OQ-FB1) for the cases where nothing failed; overturned by `S7` for a session that is lost. |
 | [Stall detection by process accounting where the kernel counter is refused](../reference/gate.md#budgets-and-the-stall-watchdog) | Designer's | Asked as [OQ-FB5](#OQ-FB5); its "runs without detection" branch is removed by `G8`. |
 | [A second stall on the same tip fails](../tillr/decision-provenance-review.md#OQ-PR19) | Open with the owner | Linked from `D7`. |
-| Shims with isolation where supported, shims alone elsewhere ([`OQ-LS3`](./tillr-lane-shims.md#OQ-LS3)) | Owner's selection | Not in the table: it is not built. The build item should show him this ruling before building the weaker branch. |
+| Shims with isolation where supported, shims alone elsewhere ([`OQ-LS3`](../reference/tillr-lane-shims.md#OQ-LS3)) | Owner's selection | Not in the table: it is not built. The build item should show him this ruling before building the weaker branch. |
 
 ## 6. What this does not cover
 

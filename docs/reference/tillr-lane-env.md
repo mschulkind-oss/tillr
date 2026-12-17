@@ -26,7 +26,7 @@ related:
   - ./tillr-restart.md
   - ./authority-not-approval.md
   - ../design/tillr-shared-install-paths.md
-  - ../design/tillr-lane-shims.md
+  - tillr-lane-shims.md
   - ../design/tillr-native-agent-backend.md
   - ../design/tillr-vocabulary.md
 vantage:
@@ -58,7 +58,7 @@ sorted summary block to `## Facts carried` in `brief.md` whenever `[lanes.env]` 
 **Reads with:** [`tillr-restart.md`](./tillr-restart.md) (`tillr-drain loop --check` and live
 `.tillr.toml` reload), [`authority-not-approval.md`](./authority-not-approval.md) (terms),
 [`tillr-shared-install-paths.md`](../design/tillr-shared-install-paths.md) (`[lanes] protected_paths`
-precedent in `.tillr.toml` and `Exec`), [`tillr-lane-shims.md`](../design/tillr-lane-shims.md)
+precedent in `.tillr.toml` and `Exec`), [`tillr-lane-shims.md`](tillr-lane-shims.md)
 (preventative run boundaries), and
 [`tillr-native-agent-backend.md`](../design/tillr-native-agent-backend.md)
 ([`D-NAB4`](../design/tillr-native-agent-backend.md#D-NAB4) credential scrubbing).
@@ -158,10 +158,10 @@ the caller's durable directory under a second repository-chosen variable name in
 
 | Denied target class | Why `[lanes.env]` forbids it |
 | :--- | :--- |
-| **Tillr runtime and shim contract** (`TILLR_*`, `__TILLR_*`) | Carries run/item/lane/node identity, `TILLR_ACCESS`, `TILLR_EVIDENCE_FILE`, `TILLR_PROGRESS_FILE`, `TILLR_SEAT_BASH_ENV`, and read-only shim pins ([`tillr-lane-shims.md`](../design/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)); overriding any of them corrupts run accounting or confinement |
+| **Tillr runtime and shim contract** (`TILLR_*`, `__TILLR_*`) | Carries run/item/lane/node identity, `TILLR_ACCESS`, `TILLR_EVIDENCE_FILE`, `TILLR_PROGRESS_FILE`, `TILLR_SEAT_BASH_ENV`, and read-only shim pins ([`tillr-lane-shims.md`](tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)); overriding any of them corrupts run accounting or confinement |
 | **The harness durable-scratch variable** (exact name in fenced specification below) | Adapters (`run-pi`, `land.ts`, `obstacle.ts`, `no_change.ts`, `run-claude`), sub-agent session trees, and test runners write per-run state there (`ScratchDir` in [`exec.go`](../../tools/tillr-run/run/exec.go)); overriding it repository-wide collapses per-run scratch isolation across concurrent lanes (`Request.ScratchEnv = false` remains the single-run escape hatch) |
 | **Legacy drain brief and session markers** (`BOARD_DRAIN_*`) | `BOARD_DRAIN_BRIEF`, `BOARD_DRAIN_RUN`, and `BOARD_DRAIN_SESSION` are adapter handoff markers |
-| **Shell startup, lookup path, dynamic loader, home, temp, and agent-dir controls** (`PATH`, `BASH_ENV`, `ENV`, `CDPATH`, `IFS`, `SHELLOPTS`, `BASHOPTS`, `LD_*`, `DYLD_*`, `HOME`, `TMPDIR`, `GOTMPDIR`, `PI_CODING_AGENT_DIR`) | Overriding `PATH`, `BASH_ENV`, `LD_PRELOAD`, or `DYLD_*` bypasses `$TILLR_SHIM_BIN` and `bash-shim.sh` ([`tillr-lane-shims.md`](../design/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)); overriding `HOME`, `TMPDIR`, `GOTMPDIR`, or `PI_CODING_AGENT_DIR` redirects harness authentication and compiler caches across lanes |
+| **Shell startup, lookup path, dynamic loader, home, temp, and agent-dir controls** (`PATH`, `BASH_ENV`, `ENV`, `CDPATH`, `IFS`, `SHELLOPTS`, `BASHOPTS`, `LD_*`, `DYLD_*`, `HOME`, `TMPDIR`, `GOTMPDIR`, `PI_CODING_AGENT_DIR`) | Overriding `PATH`, `BASH_ENV`, `LD_PRELOAD`, or `DYLD_*` bypasses `$TILLR_SHIM_BIN` and `bash-shim.sh` ([`tillr-lane-shims.md`](tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)); overriding `HOME`, `TMPDIR`, `GOTMPDIR`, or `PI_CODING_AGENT_DIR` redirects harness authentication and compiler caches across lanes |
 | **Git repository, ceiling, config, and hook controls** (`GIT_*`) | `installGitGuard` and `installTriageGuard` in [`tools/tillr-run/run/`](../../tools/tillr-run/run/) control `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, and `GIT_CEILING_DIRECTORIES`; `GIT_CONFIG_*`, `GIT_OBJECT_DIRECTORY`, `GIT_SSH_COMMAND`, `GIT_EXEC_PATH`, and `GIT_TEMPLATE_DIR` can redirect commits, hooks, or identity checks |
 | **Credentials and secrets** (`AWS_ACCESS_KEY_ID*`, `AWS_SECRET_ACCESS_KEY*`, `AWS_SESSION_TOKEN*`, `AWS_BEARER_TOKEN_BEDROCK*`, `GITHUB_TOKEN`, `GH_TOKEN`, `COPILOT_*`, `*_API_KEY*`, `*_SECRET*`, `*_TOKEN*`, `*_PASSWORD*`, `*_PASSWD*`) | Tracked `.tillr.toml` must never carry or alias secrets ([`D-NAB4`](../design/tillr-native-agent-backend.md#D-NAB4), `native.IsSecretEnvKey` in [`tools/tillr-run/native/bash.go`](../../tools/tillr-run/native/bash.go)), and every `[lanes.env]` value is rendered into `brief.md` ([Section 5](#5-staged-brief-summary)) |
 

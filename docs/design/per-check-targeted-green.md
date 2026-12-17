@@ -17,7 +17,7 @@ depends-on:
   - ./landing-principles.md
   - ./trunk-repair-on-moving-trunk.md
   - ./trunk-repair-on-moving-trunk.md#OQ-TRM1
-  - ./trunk-fixer-scoping-pre-dispatch-and-briefing.md
+  - ../reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md
   - ./tillr-graph-is-the-path.md
   - ./tillr-graph-is-the-path.md#decision-ledger
   - ../reference/gate.md
@@ -48,7 +48,7 @@ vantage:
 
 **Needs your ruling:** None — [`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are settled.
 
-**Reads with:** [`per-check-targeted-green-plan.md`](./per-check-targeted-green-plan.md) (the companion build plan covering `tg1`–`tg6`), [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (`D-TRM1`–`D-TRM4` and owner ruling [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) Option B), [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md) (single-cause fixer scoping, pre-dispatch tip checks, and cross-fixer briefing), and [`docs/reference/gate.md`](../reference/gate.md) (`refs/tillr/green`, `D-GR2`, `D-GR5`, and the trunk fixer's gate).
+**Reads with:** [`per-check-targeted-green-plan.md`](./per-check-targeted-green-plan.md) (the companion build plan covering `tg1`–`tg6`), [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (`D-TRM1`–`D-TRM4` and owner ruling [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) Option B), [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](../reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md) (single-cause fixer scoping, pre-dispatch tip checks, and cross-fixer briefing), and [`docs/reference/gate.md`](../reference/gate.md) (`refs/tillr/green`, `D-GR2`, `D-GR5`, and the trunk fixer's gate).
 
 **Terms.** **Check watermark** *(coined here)*: the newest trunk commit SHA at which one named check is proved green (directly executed or carried forward across disjoint landings). **Effective scope** *(coined here)*: the set of repository path prefixes covering a check — its declared `reads` from the check's JSON file, narrowed by any observed affected-path mapping emitted by the gate or check runner, without language-specific parsing in tillr core. **Predicted scope** *(coined here)*: an item's declared `allowed_paths` plus derived companions (`fencePaths` in [`stager_bridge.go`](../../tools/tillr-drain/drain/stager_bridge.go), forwarding to `stager.FencePaths` in [`internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go)), known before execution. **Actual scope** *(coined here)*: the exact changed file paths in `base..head`, known once a candidate commits.
 
@@ -236,7 +236,7 @@ By the designer's decision (`D-TG6`, which the owner may overturn), `tillr-gate`
   - In this repository, [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards/) (the Go sharded test runner invoked by `go-test-*.json`) opts in by reading `TILLR_GATE_PRIORITY_UNITS` to place previously failing packages/tests at the front of shard 0 and reading `TILLR_GATE_FAIL_FAST=1` to cancel sibling shards on the first failing shard.
   - Any non-Go repository adopting tillr (Python/pytest, Rust/cargo, JS/vitest, etc.) opts in by reading the same two environment variables inside its check wrapper script.
 - **Graceful fallback:** A check command that does not read either variable runs normally and returns its usual exit code; Phase 1's cross-check fail-fast and targeted-first ordering still apply.
-- **Integration with [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md):** `D-TFS1`–`D-TFS4` scope each fixer to one failure cause, verify named failures at the tip before dispatch, and project earlier fixer outcomes into the brief; `D-TG5`–`D-TG6` verify the fixer's resulting candidate fail-fast without running the full heavy tree.
+- **Integration with [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](../reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md):** `D-TFS1`–`D-TFS4` scope each fixer to one failure cause, verify named failures at the tip before dispatch, and project earlier fixer outcomes into the brief; `D-TG5`–`D-TG6` verify the fixer's resulting candidate fail-fast without running the full heavy tree.
 
 ---
 

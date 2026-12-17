@@ -12,7 +12,7 @@ tags:
   - design
 summary: "Adds github.com/mschulkind-oss/tillr-watch to builds and build_tests (scoped to TestTriageExecRecordTriageWritesToRelativeStore) under github.com/mschulkind-oss/tillr-run/run in tools/gate/go-test-edges.json so go-edges parity passes and narrowed Landlock runs grant read access to tools/tillr-watch."
 depends-on:
-  - gate-test-caching.md
+  - ../reference/gate-test-caching.md
   - ../reference/operating-rulings.md
   - ../reference/gate.md
 vantage:
@@ -21,7 +21,7 @@ vantage:
 
 # Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json`
 
-**Status:** 2026-12-10. Decided; implementation has not started. [`D-RWBE1`](#D-RWBE1) through [`D-RWBE3`](#D-RWBE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing edge-declaration rules in [`gate-test-caching.md`](./gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The single implementation task `rwbe1` lives in [`tillr-run-watch-build-edge-plan.md`](./tillr-run-watch-build-edge-plan.md).
+**Status:** 2026-12-10. Decided; implementation has not started. [`D-RWBE1`](#D-RWBE1) through [`D-RWBE3`](#D-RWBE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The single implementation task `rwbe1` lives in [`tillr-run-watch-build-edge-plan.md`](./tillr-run-watch-build-edge-plan.md).
 
 > **In short.** `TestTriageExecRecordTriageWritesToRelativeStore` in [`tools/tillr-run/run/triage_guard_test.go`](../../tools/tillr-run/run/triage_guard_test.go) runs `go build -C ../../tillr-watch`, but `github.com/mschulkind-oss/tillr-run/run` in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) declares only `github.com/mschulkind-oss/tillr-run` under `builds` and `build_tests`. Adding `github.com/mschulkind-oss/tillr-watch` to `builds` and scoping `build_tests["github.com/mschulkind-oss/tillr-watch"]` to `TestTriageExecRecordTriageWritesToRelativeStore` restores `go-edges` parity on trunk and grants narrowed Landlock runs least-privilege read access to `tools/tillr-watch`.
 
@@ -33,9 +33,9 @@ vantage:
 
 **Start at [Section 2](#2-edge-declaration-and-regression-coverage)** — the exact `builds`/`build_tests` additions and policy regression test.
 
-**Needs your ruling:** None. Explicit `builds` and `build_tests` declarations in `tools/gate/go-test-edges.json` are settled under [`gate-test-caching.md`](./gate-test-caching.md) ([`OQ-GC1`](./gate-test-caching.md#OQ-GC1) Option A, `gc4`), [`D-GR44`](../reference/gate.md#D-GR44), [`D-GR51`](../reference/gate.md#D-GR51), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RWBE1`](#D-RWBE1)–[`D-RWBE3`](#D-RWBE3) remain open to owner review and overturn.
+**Needs your ruling:** None. Explicit `builds` and `build_tests` declarations in `tools/gate/go-test-edges.json` are settled under [`gate-test-caching.md`](../reference/gate-test-caching.md) ([`OQ-GC1`](../reference/gate-test-caching.md#OQ-GC1) Option A, `gc4`), [`D-GR44`](../reference/gate.md#D-GR44), [`D-GR51`](../reference/gate.md#D-GR51), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RWBE1`](#D-RWBE1)–[`D-RWBE3`](#D-RWBE3) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./tillr-run-watch-build-edge-plan.md) (`rwbe1` implementation slice), [Skipping test work whose result is proved unchanged](./gate-test-caching.md) (Landlock read sandboxing and `go-test-edges.json` contract), and [the gate reference](../reference/gate.md) (`D-GR44`, `D-GR51`).
+**Reads with:** [Companion build plan](./tillr-run-watch-build-edge-plan.md) (`rwbe1` implementation slice), [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md) (Landlock read sandboxing and `go-test-edges.json` contract), and [the gate reference](../reference/gate.md) (`D-GR44`, `D-GR51`).
 
 ---
 
@@ -80,10 +80,10 @@ Extend `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` in [`tools/tillr-ga
 
 ## 4. Decision Ledger
 
-All entries below are **designer's decisions** (synthesized from the filed request and [`gate-test-caching.md`](./gate-test-caching.md) on 2026-12-10), not owner rulings. The owner may overturn any entry.
+All entries below are **designer's decisions** (synthesized from the filed request and [`gate-test-caching.md`](../reference/gate-test-caching.md) on 2026-12-10), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Provenance | Basis |
 | :--- | :--- | :--- | :--- |
 | <a id="D-RWBE1"></a>`D-RWBE1` | **Declare `github.com/mschulkind-oss/tillr-watch` in `builds` for `github.com/mschulkind-oss/tillr-run/run`.** Add `"github.com/mschulkind-oss/tillr-watch"` alphabetically to `builds` in `tools/gate/go-test-edges.json`. | Designer (from filed request), 2026-12-10 | Directly matches `exec.Command("go", "build", "-C", filepath.Join("..", "..", "tillr-watch"), ...)` in `TestTriageExecRecordTriageWritesToRelativeStore` and restores `go-edges` parity on trunk. |
-| <a id="D-RWBE2"></a>`D-RWBE2` | **Scope `build_tests["github.com/mschulkind-oss/tillr-watch"]` to `TestTriageExecRecordTriageWritesToRelativeStore`.** Declare the single building test in `build_tests` rather than widening the build edge to every test in `tillr-run/run`. | Designer (from filed request), 2026-12-10 | Preserves Landlock least-privilege sandboxing and narrowed `go-affected` selection accuracy settled in [`gate-test-caching.md`](./gate-test-caching.md) ([`OQ-GC1`](./gate-test-caching.md#OQ-GC1) Option A) and [`D-GR51`](../reference/gate.md#D-GR51). |
+| <a id="D-RWBE2"></a>`D-RWBE2` | **Scope `build_tests["github.com/mschulkind-oss/tillr-watch"]` to `TestTriageExecRecordTriageWritesToRelativeStore`.** Declare the single building test in `build_tests` rather than widening the build edge to every test in `tillr-run/run`. | Designer (from filed request), 2026-12-10 | Preserves Landlock least-privilege sandboxing and narrowed `go-affected` selection accuracy settled in [`gate-test-caching.md`](../reference/gate-test-caching.md) ([`OQ-GC1`](../reference/gate-test-caching.md#OQ-GC1) Option A) and [`D-GR51`](../reference/gate.md#D-GR51). |
 | <a id="D-RWBE3"></a>`D-RWBE3` | **Lock the narrowed Landlock policy with a policy-resolution regression test.** Add a subtest in `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` (`tools/tillr-gate/shards/landlock_edges_test.go`) asserting `tools/tillr-watch` is in `pol.ReadOnly` when `tillr-run/run` is narrowed to `TestTriageExecRecordTriageWritesToRelativeStore`. | Designer (from filed request), 2026-12-10 | Repository rule: every new or changed behavior carries a regression test in the same commit so future edits to `go-test-edges.json` cannot drop the edge silently. |

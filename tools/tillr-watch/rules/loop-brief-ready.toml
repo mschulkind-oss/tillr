@@ -1,4 +1,4 @@
-# Composable audit loops (docs/design/composable-audit-loops.md §5) emit
+# Composable audit loops (docs/reference/composable-audit-loops.md §5) emit
 # loop.brief-ready when bug-class-audit persists a new 1-page Owner Brainstorm
 # Brief for a failure-shape cluster crossing >= 3 incidents or >= 15% spend.
 # Grouping by fingerprint deduplicates repeat bells for the same cluster.

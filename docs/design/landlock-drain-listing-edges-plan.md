@@ -14,7 +14,7 @@ summary: "Surveyed at commit fb29a880a1e8: single-commit build slice (ldle1) add
 **Design:** [`landlock-drain-listing-edges.md`](./landlock-drain-listing-edges.md)
 **Tree surveyed at:** `fb29a880a1e8` (2026-12-08)
 
-All decisions ([`D-LDLE1`](./landlock-drain-listing-edges.md#D-LDLE1)–[`D-LDLE3`](./landlock-drain-listing-edges.md#D-LDLE3)) are designer's decisions (synthesized from the filed request and settled Landlock edge rules in [`gate-test-caching.md`](./gate-test-caching.md)), which the owner may overturn. Task `ldle1` waits on zero open questions.
+All decisions ([`D-LDLE1`](./landlock-drain-listing-edges.md#D-LDLE1)–[`D-LDLE3`](./landlock-drain-listing-edges.md#D-LDLE3)) are designer's decisions (synthesized from the filed request and settled Landlock edge rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), which the owner may overturn. Task `ldle1` waits on zero open questions.
 
 ## Ground truth on HEAD (`fb29a880a1e8`)
 

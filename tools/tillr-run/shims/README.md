@@ -2,7 +2,7 @@
 
 Shell programs that `tillr-run` stages in front of a lane worker's `PATH` (a **shim** is a small
 wrapper that checks one command's arguments, then runs the next program of that name). The design is
-[`docs/design/tillr-lane-shims.md`](../../../docs/design/tillr-lane-shims.md); the framework
+[`docs/reference/tillr-lane-shims.md`](../../../docs/reference/tillr-lane-shims.md); the framework
 (staging, `config.env`, refusal log, bypass) is [`lib/shim-lib.sh`](./lib/shim-lib.sh).
 
 | Shim in `bin/` | Rule file | Refuses |

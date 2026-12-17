@@ -11,8 +11,8 @@ depends-on:
   - declarative-domain-policy.md
   - portable-domain-packs.md
   - tillr-charter-kinds-moves-and-owner-handoff.md
-  - statemap.md
-  - composable-audit-loops.md
+  - ../reference/statemap.md
+  - ../reference/composable-audit-loops.md
 tags:
   - tillr
   - design
@@ -42,7 +42,7 @@ vantage:
 
 **Needs your ruling:** None — all eight engineering decisions ([`D-CB1`](#D-CB1)–[`D-CB8`](#D-CB8)) are designer's decisions that the owner may overturn.
 
-**Reads with:** [`composable-charters-and-bug-lifecycle-plan.md`](./composable-charters-and-bug-lifecycle-plan.md) (companion build plan staging tasks `cb1`–`cb6`), [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding core-vs.-charter split), [`declarative-domain-policy.md`](./declarative-domain-policy.md) (core-vs.-domain boundary and three-format contract), [`portable-domain-packs.md`](./portable-domain-packs.md) (`pack.toml` and `builtin://` pack resolution), [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md) (per-kind lifecycles and decision moves), [`statemap.md`](./statemap.md) (`.sm` DSL, `SM001`–`SM005`, and `statemap verify`), and [`composable-audit-loops.md`](./composable-audit-loops.md) (`bug-class-audit` and Owner Brainstorm Briefs).
+**Reads with:** [`composable-charters-and-bug-lifecycle-plan.md`](./composable-charters-and-bug-lifecycle-plan.md) (companion build plan staging tasks `cb1`–`cb6`), [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding core-vs.-charter split), [`declarative-domain-policy.md`](./declarative-domain-policy.md) (core-vs.-domain boundary and three-format contract), [`portable-domain-packs.md`](./portable-domain-packs.md) (`pack.toml` and `builtin://` pack resolution), [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md) (per-kind lifecycles and decision moves), [`statemap.md`](../reference/statemap.md) (`.sm` DSL, `SM001`–`SM005`, and `statemap verify`), and [`composable-audit-loops.md`](../reference/composable-audit-loops.md) (`bug-class-audit` and Owner Brainstorm Briefs).
 
 ---
 
@@ -461,8 +461,8 @@ For typed `bug` items, `ClusterIncidents` uses `cluster_fingerprint = "<bug_type
 
 A cluster crosses the threshold (`ClusterThresholdCrossed`) when **any** of three conditions holds in the rolling window (default `168h`):
 
-1. **Incident count:** `>= 3` distinct bugs/incidents share `cluster_fingerprint` (matching [`D-CAL3`](./composable-audit-loops.md#D-CAL3)), **or**
-2. **Spend / attempt share:** the cluster accounts for `>= 15%` of total rolling-window drain spend or worker attempts (matching [`D-CAL3`](./composable-audit-loops.md#D-CAL3)), **or**
+1. **Incident count:** `>= 3` distinct bugs/incidents share `cluster_fingerprint` (matching [`D-CAL3`](../reference/composable-audit-loops.md#D-CAL3)), **or**
+2. **Spend / attempt share:** the cluster accounts for `>= 15%` of total rolling-window drain spend or worker attempts (matching [`D-CAL3`](../reference/composable-audit-loops.md#D-CAL3)), **or**
 3. **Post-prevention recurrence:** `>= 2` bugs in the same `cluster_fingerprint` carry a `recurs_from` pointer (or landed *after* a previously linked prevention item for that cluster landed), signaling that an earlier fix or rule failed to close the structural hole.
 
 ### 5.3 Mechanical feedback into structural fixes, `statemap` upgrades, and gate/watch rules (`D-CB8`)

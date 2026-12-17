@@ -83,7 +83,7 @@ Accepted milestone above the release cutoff. Holds the currently admitted Stage 
 2. **Drop the unused Neon `open` step from `scouted-design`:** Remove the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) as a tactical stopgap ahead of the unified Context DAG and Designer Context pass.
 3. **Stage 2: lean charter as sole Git implementation and cheap split decisions:** Complete consolidation on `git-lean` as the sole Git landing charter (with zero work on legacy `git-landing` paths), move `split-call` to the cheap `plan` seat, and add worker-initiated early `split` endings on `work` nodes.
 4. **Stage 3: shared blind pooling and USD cost matrix:** Encode shared blind-pooling union-of-findings adjudication, ground-truth scoring, and a real USD cost matrix in `tillr-trace backtest`, then reuse them for opt-in parallel multi-model judging and the live precision/recall ledger in `tillr-drain`.
-5. **Stage 4: composable audit loops and Pi fork removal:** Build `cal1` (audit-loop engine) and `cal3` (uniform Pi, Claude Code, and AGY check-in hooks) from [composable audit loops](../design/composable-audit-loops.md), and complete Pi fork removal once the open owner rulings on Pi fork flags and retirement preconditions clear.
+5. **Stage 4: composable audit loops and Pi fork removal:** Build `cal1` (audit-loop engine) and `cal3` (uniform Pi, Claude Code, and AGY check-in hooks) from [composable audit loops](../reference/composable-audit-loops.md), and complete Pi fork removal once the open owner rulings on Pi fork flags and retirement preconditions clear.
 
 ## Milestone 4: Remaining Consumer Bugs and Ergonomics (Below Cutoff)
 
@@ -244,7 +244,7 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 | **Stop junk auto-defects from shell plumbing** — **shipped** | High (`triaged`) | `tools/tillr-drain/drain/` (auto-defect filing) | Junk shell and git plumbing obstacles no longer create defects. The implementation is at `4e943da9`; retain a regression for bulk dismissal and tooling-defect release. | `H7` |
 | **Generated defect dedupe on normalized tool path, and whole-suite-blocked defects** | High (`triaged`) | `tools/tillr-drain/drain/defect.go` + `tools/tillr-drain/internal/triage/` + `tools/tillr-run/shims/lib/go.sh` | Key generated `defect-*` identity on the tool path, not the raw command with SHAs or notes, so a repeated report attaches to the open defect; give a defect blocked by the `go/whole-suite` shim a scoped grant or a non-looping hold instead of a `conflict-whale` dead end in repos without `tools/tillr-gate`. | `H9` |
 | **Post-relaunch dead-keeper liveness & NFF push classification** — **shipped** | High (`triaged`) | `tools/tillr-view` + `tools/tillr-drain/drain/` + `tools/tillr-run` | Dead-keeper PID liveness and non-fast-forward push classification are shipped at `242fe28d`. Remaining scope is keeper-log deduplication and `pi-scout` cost/pricing. | `H8` |
-| **Short-circuit gate and `judge-fresh` on `stated_ending=objection`** | High (`triaged`) | [Skip gate on objection ending](../design/skip-gate-on-objection-ending.md) ([plan](../design/skip-gate-on-objection-ending-plan.md), `so1`) | Implement slice `so1` to skip verification gates and `judge-fresh` when a writer node exits with `stated_ending.cause == "objection"`, routing directly via `Loop.routeObstacle` or `Loop.reportedBlock`. | `H3` |
+| **Short-circuit gate and `judge-fresh` on `stated_ending=objection`** | High (`triaged`) | [Skip gate on objection ending](../reference/skip-gate-on-objection-ending.md) ([plan`skip-gate-on-objection-ending-plan.md`, `so1`) | Implement slice `so1` to skip verification gates and `judge-fresh` when a writer node exits with `stated_ending.cause == "objection"`, routing directly via `Loop.routeObstacle` or `Loop.reportedBlock`. | `H3` |
 | **Accept exit-0 `agy` judge `verdict.json` when `RESULT: done` is omitted** — **shipped** | High (`triaged`) | `tools/tillr-run/extract/` + `tools/tillr-drain/internal/postgatereview/` | Valid exit-0 `agy` judge and post-gate `verdict.json` envelopes with `status: SUCCESS` are accepted at `225637b6` even when `RESULT: done` is omitted. | `H3` |
 | **Cross-slot Pi relocation and unread/report-missing recovery** — **shipped** | High (`triaged`) | `tools/tillr-run/backends/pi/` + `tools/tillr-drain/drain/` | Cross-slot Pi session relocation and fresh-start `unread_report_restart` recovery are shipped at `61bf200d` and `1b7d6671`; `176e3c18` holds `report-missing` and gate refusals by their recorded step and auto-returns them. | `H4` |
 | **Plan-judge empty `task` on `coverage` & landing `"criterion-not-met"` category** | **High / P1** (rejects valid judge objections) | `tools/tillr-drain/internal/reviewcheck/` | Allow empty `task` on `CheckCoverage` findings in `ValidatePlan` when `section` and `why` are provided, and accept `"criterion-not-met"` (plus `"criterion"`) in `landingCategories` and list it explicitly in the landing-review judge brief so valid unmet-criterion objections do not hold as `judge-unreadable`. | `H3` |
@@ -431,7 +431,7 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 ## Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)
 
 Promoted to high priority (2026-12-09) on top of the built
-[composable audit and meta-loops](../design/composable-audit-loops.md)
+[composable audit and meta-loops](../reference/composable-audit-loops.md)
 ([build plan](../design/composable-audit-loops-plan.md)) engine because trailing 100 to 200 run
 scout audits repeatedly surface the largest cost and latency wins across a live drain: wire
 recurring efficiency, bug-cluster, doc-drift, `.sm`-drift, and slow-check audits onto
@@ -514,19 +514,19 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    shrinks `go-test-tillr-drain` below the two-minute pre-gate budget; all open questions
    ([`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
    [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) and parent
-   [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled and slices
+   [`OQ-DPD1`](../reference/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled and slices
    `dpt-s8b` through `dpt-s8d` are unblocked.
 
-2. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md)
-   ([companion plan](../design/gate-test-caching-plan.md)): content-keyed input digests and read
+2. [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md)
+   ([companion plan`gate-test-caching-plan.md`): content-keyed input digests and read
    sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
    on zero open questions.
 
-3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../design/tillr-trunk-conflict-cost.md)
-   ([build plan](../design/tillr-trunk-conflict-cost-plan.md)): settled under designer's decisions
-   [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
-   [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) and
-   [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
+3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../reference/tillr-trunk-conflict-cost.md)
+   ([build plan`tillr-trunk-conflict-cost-plan.md`): settled under designer's decisions
+   [`D-TCC1`](../reference/tillr-trunk-conflict-cost.md#D-TCC1) through
+   [`D-TCC4`](../reference/tillr-trunk-conflict-cost.md#D-TCC4) and
+   [`OQ-TCC1`](../reference/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
    operator request (which the owner may overturn). Task `tcc1` is built on `main` (`95bd48b0`,
    alongside sibling `s4` in `339795ff` and `JudgeReceipt` carry-over in `d24bb8f0`); remaining
    tasks `tcc2` and `tcc3` are unblocked with zero open questions.
@@ -553,7 +553,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    across five `t.Parallel()` tests in `tools/tillr-drain/drain/` without removing parallelism,
    masking with sleeps, or relaxing `TestArchitecture` (`dpl1`, zero open-question waits).
 
-7. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+7. [Breaking the drain package into single-job internal packages](../reference/tillr-drain-package-decomposition.md):
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
@@ -608,7 +608,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
 Ordered immediately after `sm7` in [tillr state machines](../design/tillr-state-machines.md)
 ([build plan](../design/tillr-state-machines-plan.md)): once SQLite state-machine triggers and
 adjudication are active, migrate the core drain transition routers onto
-[`statemap`](../design/statemap.md) ([build plan](../design/statemap-plan.md)) so behavioral
+[`statemap`](../reference/statemap.md) ([build plan](../design/statemap-plan.md)) so behavioral
 routing is statically verified and compile-time checked instead of living in hand-rolled Go
 switches.
 
@@ -673,13 +673,13 @@ and judgment:
    [`OQ-CAR3`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A) is unblocked
    in the [companion plan](../design/tillr-conflict-avoidance-and-repair-plan.md).
 
-7. [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
+7. [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
    single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
    focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
    cases, bounded cross-fixer brief handoff with narrow reproduction commands, and non-starving
    moving-trunk filing / held-fixer handling. All five tasks (`tfs-s1` through `tfs-s5`,
    `D-TFS1`–`D-TFS5`) in the
-   [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) are built on
+   [companion plan`trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md` are built on
    `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
    and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
 
@@ -874,7 +874,7 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     trunk proof unrepaired while newer landings keep advancing the trunk. The build waits on the
     owner's choice of repair rule.
 
-12. [Catching same-tool documentation and contract regressions in the pre-merge gate](../design/fast-gate-same-tool-proof-misses.md):
+12. [Catching same-tool documentation and contract regressions in the pre-merge gate](../reference/fast-gate-same-tool-proof-misses.md):
     ahead of the larger test-caching and flaky-judgment builds because wiring static documentation
     checks and fast drain contract tests into pre-merge selection is a small change that stops
     landings from turning the trunk proof red in the tool they edited. The build waits on the
@@ -988,7 +988,7 @@ person who did not need to be asked.
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
     Its next step is its implementation plan.
 
-22. [Preventative command shims and run boundaries for workers](../design/tillr-lane-shims.md):
+22. [Preventative command shims and run boundaries for workers](../reference/tillr-lane-shims.md):
     a worker is stopped before it kills another lane's process, moves a shared ref or runs a
     whole module suite, not after.
 
@@ -1404,8 +1404,8 @@ Eighth: these report what sections 3 and 4 repair.
   `drain-repeated-item-conflicts` and do not combine with a single worker obstacle to trigger a
   false alert (`wpg1`, zero open-question waits).
 
-- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../design/watch-exempt-sync-design-resolved-elsewhere.md)
-  ([build plan](../design/watch-exempt-sync-design-resolved-elsewhere-plan.md)): built on `main`
+- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../reference/watch-exempt-sync-design-resolved-elsewhere.md)
+  ([build plan`watch-exempt-sync-design-resolved-elsewhere-plan.md`): built on `main`
   (`9bf4e592`, stamped `stage: BUILT`); exposes `item.intake_source` through the source-neutral
   `items` watch projection and narrows `drain-resolved-elsewhere-after-run.toml` so normal
   `tillr-item/sync` `doc:` stage completions of `sync-design` parent items do not fire
@@ -1442,11 +1442,11 @@ Eighth: these report what sections 3 and 4 repair.
 - *Observatory Control Room* — promoted to [Tier 0.5](#tier-05-observatory-control-room-orthogonal-1-berth)
   above.
 
-66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
+66. [Read-face timing](../reference/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
     `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
     `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); both the design and
-    its [companion plan](../design/tillr-read-face-timing-plan.md) are `stage: BUILT`.
+    its [companion plan`tillr-read-face-timing-plan.md` are `stage: BUILT`.
 
 67. [Session recording](../design/session-recording.md): slices `sr1` (`59aed743`, Claude logs and
     `run.record.json` usage) and `sr2` (`313e3e84`, JSON-safe `bash-shim.sh`) are built on `main`;
@@ -1537,7 +1537,7 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   (`lanes.protected_paths`) resolves per run into read-only `config.env` (`TILLR_PROTECTED_PATHS`)
   so the `install`, `cp`, `mv`, `ln`, `rm`, and `truncate` lane shims refuse writes to declared
   shared directories naming the setting, while per-run Linux mount confinement
-  ([`tillr-lane-shims-plan.md` Task `t4`](../design/tillr-lane-shims-plan.md#task-t4-add-per-run-linux-pid-and-mount-namespace-confinement-and-authority-side-ref-directory-setup))
+  ([`tillr-lane-shims-plan.md` Task `t4``tillr-lane-shims-plan.md`)
   can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
 
 - **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.

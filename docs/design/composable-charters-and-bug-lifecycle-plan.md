@@ -11,8 +11,8 @@ depends-on:
   - tillr-core-and-git-landing.md
   - declarative-domain-policy.md
   - portable-domain-packs.md
-  - statemap.md
-  - composable-audit-loops.md
+  - ../reference/statemap.md
+  - ../reference/composable-audit-loops.md
 tags:
   - tillr
   - plan

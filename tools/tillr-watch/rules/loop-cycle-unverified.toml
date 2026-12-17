@@ -1,4 +1,4 @@
-# Composable audit loops (docs/design/composable-audit-loops.md §5) emit
+# Composable audit loops (docs/reference/composable-audit-loops.md §5) emit
 # loop.cycle-unverified whenever tillr-audit close refuses a cycle with
 # unsatisfied checkpoints or an open cycle is abandoned/exceeds its timeout.
 # Closing or escalating the cycle clears the alert automatically.

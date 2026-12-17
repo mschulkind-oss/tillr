@@ -31,7 +31,7 @@ func TestSnapshotCachePutGet(t *testing.T) {
 		ParamsHash:   "p1",
 		BaseSHA:      "abc1234",
 		BaseEventSeq: 73,
-		WatchPaths:   []string{"tools/statemap/", "docs/design/statemap.md"},
+		WatchPaths:   []string{"tools/statemap/", "docs/reference/statemap.md"},
 		DepHashes:    map[string]string{"repo:map": "deadbeef"},
 		Body:         "# Statemap Overview\n\nDeterministic state machines.\n",
 	}
@@ -174,13 +174,13 @@ func TestSnapshotStalenessWatchPaths(t *testing.T) {
 
 	writeRepoFile(t, repoRoot, "README.md", "init\n")
 	writeRepoFile(t, repoRoot, "tools/statemap/spec.go", "package statemap\n")
-	writeRepoFile(t, repoRoot, "docs/design/statemap.md", "# Statemap\n")
+	writeRepoFile(t, repoRoot, "docs/reference/statemap.md", "# Statemap\n")
 	c1 := commitRepo(t, repoRoot, "initial")
 
 	snap, err := store.Put(Snapshot{
 		NodeID:     "topic:statemap",
 		BaseSHA:    c1,
-		WatchPaths: []string{"tools/statemap", "docs/design/statemap.md"},
+		WatchPaths: []string{"tools/statemap", "docs/reference/statemap.md"},
 		Body:       "statemap digest",
 	})
 	if err != nil {
@@ -225,21 +225,21 @@ func TestSnapshotStalenessWatchPaths(t *testing.T) {
 	snap2, err := store.Put(Snapshot{
 		NodeID:     "topic:statemap",
 		BaseSHA:    c3,
-		WatchPaths: []string{"tools/statemap", "docs/design/statemap.md"},
+		WatchPaths: []string{"tools/statemap", "docs/reference/statemap.md"},
 		Body:       "statemap digest v2",
 	})
 	if err != nil {
 		t.Fatalf("Put v2 failed: %v", err)
 	}
 
-	writeRepoFile(t, repoRoot, "docs/design/statemap.md", "# Statemap v2\n")
+	writeRepoFile(t, repoRoot, "docs/reference/statemap.md", "# Statemap v2\n")
 	c4 := commitRepo(t, repoRoot, "update statemap doc")
 
 	res, err = store.CheckStaleness(ctx, snap2, c4)
 	if err != nil {
 		t.Fatalf("CheckStaleness(c4) failed: %v", err)
 	}
-	if !res.Stale || len(res.ChangedFiles) != 1 || res.ChangedFiles[0] != "docs/design/statemap.md" {
+	if !res.Stale || len(res.ChangedFiles) != 1 || res.ChangedFiles[0] != "docs/reference/statemap.md" {
 		t.Fatalf("expected stale on exact watched path, got %+v", res)
 	}
 }

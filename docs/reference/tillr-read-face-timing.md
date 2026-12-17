@@ -1,25 +1,23 @@
 ---
 title: "A single-flight sampler in tillr-drain loop times read faces into drain.read-face-timing so read faces stay read-only"
 status: accepted
-stage: BUILT
-stage-since: 2026-12-08
+stage: CURRENT
 updated: 2026-12-08
 tags: [tillr, watch, drain, alerting, performance, contracts, design]
 summary: "A read face opens the store read-only and emits no events, so nothing alerts when one grows slow. A bounded, non-overlapping sampler in tillr-drain loop runs each configured read face as a subprocess and appends one drain.read-face-timing event per sample, which tillr-watch rules read with no engine change. Alert thresholds are computed from a recorded baseline of live samples, never guessed. Built across rft1 (c857afb9) and rft2 (5f868cfa) and verified against 5f868cfaaafe on 2026-12-08."
 depends-on:
-  - tillr-watch.md
-  - tillr-utility-contracts.md
-  - tillr-utility-contracts/tillr-watch.md
-  - general-agent-watch.md
+  - ../design/tillr-watch.md
+  - ../design/tillr-utility-contracts.md
+  - ../design/tillr-utility-contracts/tillr-watch.md
+  - ../design/general-agent-watch.md
 vantage:
   status-chip: true
 related:
-  - ./tillr-read-face-timing-plan.md
 ---
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-**Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both slices in [`tillr-read-face-timing-plan.md`](./tillr-read-face-timing-plan.md) are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tools/tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
+**Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both slices in [`tillr-read-face-timing-plan.md``tillr-read-face-timing-plan.md` are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tools/tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
 
 > **In short.** A read face such as `tillr drain why` must stay read-only and silent, yet it regresses precisely when nobody is calling it. `tillr-drain loop` therefore samples each configured read face on a timer and records the duration as an event, so `tillr-watch` can alert on a slow or broken read face without touching the read face or the watch engine.
 
@@ -31,17 +29,17 @@ related:
 
 **Start at** [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory).
 
-**Needs your ruling:** None. The design neither depends on nor guesses [OQ-GW2](./general-agent-watch.md#OQ-GW2) or [OQ-GW3](./general-agent-watch.md#OQ-GW3).
+**Needs your ruling:** None. The design neither depends on nor guesses [OQ-GW2](../design/general-agent-watch.md#OQ-GW2) or [OQ-GW3](../design/general-agent-watch.md#OQ-GW3).
 
-**Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](../reference/tillr-design-to-planning-transition.md#11-one-mechanical-test-for-owner-holds-d-dt1-d-dt2)).
+**Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](tillr-design-to-planning-transition.md#11-one-mechanical-test-for-owner-holds-d-dt1-d-dt2)).
 
-**Reads with:** [implementation plan](./tillr-read-face-timing-plan.md) (concrete build tasks `rft1` and `rft2`), [the tillr-watch design](./tillr-watch.md) ([Section 5.5](./tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](./tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](./tillr-utility-contracts.md), [the `tillr-watch` contract](./tillr-utility-contracts/tillr-watch.md), [the general agent watch design](./general-agent-watch.md), and [scheduling and notifications](./tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
+**Reads with:** [implementation plan`tillr-read-face-timing-plan.md` (concrete build tasks `rft1` and `rft2`), [the tillr-watch design](../design/tillr-watch.md) ([Section 5.5](../design/tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](../design/tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](../design/tillr-utility-contracts.md), [the `tillr-watch` contract](../design/tillr-utility-contracts/tillr-watch.md), [the general agent watch design](../design/general-agent-watch.md), and [scheduling and notifications](../design/tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
 
 ---
 
 ## 1. Terms, rulings and non-goals
 
-**Alert episode**, **subject key** and **clearing event** keep their meanings from [the tillr-watch design](./tillr-watch.md#12-terms-used-in-this-document). Two terms are coined here:
+**Alert episode**, **subject key** and **clearing event** keep their meanings from [the tillr-watch design](../design/tillr-watch.md#12-terms-used-in-this-document). Two terms are coined here:
 
 - **Read face** *(coined here)*: a subcommand of a `tillr` utility (`tillr drain why`, `tillr drain plan`, `tillr view waiting`, `tillr watch status`) that opens `.tillr/state.db` only for reading and promises no store change, no schema migration and no file written beside the store. It is not a mutating command and not the long-lived Observatory server.
 - **Read-face sample** *(coined here)*: one bounded subprocess run of a configured read face against the live store, timed from spawn to exit and recorded as one event. It is a measurement, never a gate: it cancels, caps and alters nothing.
@@ -71,9 +69,9 @@ Two facts in the tree constrain the choice:
 
 The sampler lives in the loop rather than in a separate process or in `tillr-watch` because:
 
-- the loop is already kept alive and already watched for silence by `drain-loop-no-pass` ([D-TW45](./tillr-watch.md#D-TW45)), where a separate sampler process could die unnoticed;
+- the loop is already kept alive and already watched for silence by `drain-loop-no-pass` ([D-TW45](../design/tillr-watch.md#D-TW45)), where a separate sampler process could die unnoticed;
 - the loop already runs periodic external probes outside store transactions (`RefreshQuotas` in [`quota_probe.go`](../../tools/tillr-drain/internal/policy/quota_probe.go)) and already records a duration with a rolling median for a watch rule (`AppendFastGateTiming` in [`gate_timing.go`](../../tools/tillr-drain/internal/gatespans/gate_timing.go));
-- whether a watch rule may itself run a command is an open question ([OQ-GW2](./general-agent-watch.md#OQ-GW2)), and this design works under either answer.
+- whether a watch rule may itself run a command is an open question ([OQ-GW2](../design/general-agent-watch.md#OQ-GW2)), and this design works under either answer.
 
 ---
 
@@ -98,7 +96,7 @@ sequenceDiagram
 
 The loop starts one sampler goroutine, bound by six rules:
 
-1. **Outside the scheduling pass.** The sampler never runs inside a pass, never holds the loop lock or the restart lock, and never keeps a store transaction open while a subprocess runs ([`D-SN1`](./tillr-scheduling-and-notifications.md#3-the-scheduling-pass-what-holds-the-lock-and-what-writes)).
+1. **Outside the scheduling pass.** The sampler never runs inside a pass, never holds the loop lock or the restart lock, and never keeps a store transaction open while a subprocess runs ([`D-SN1`](../design/tillr-scheduling-and-notifications.md#3-the-scheduling-pass-what-holds-the-lock-and-what-writes)).
 2. **Sibling binary, never `PATH`.** The executable for a face is resolved from the directory of the loop's own executable: itself for `drain.why`, the sibling `tillr-view` for a `view.*` face. There is no fallback to `PATH`; an unresolvable binary is a failed sample.
 3. **The same invocation a caller makes.** The default face list holds one entry, `drain.why`, run as:
 
@@ -113,7 +111,7 @@ The loop starts one sampler goroutine, bound by six rules:
    - *Loop shutdown during a sample:* the child is ended and no event is written, so a restart never produces a failed-sample alert.
    - *Empty face list:* the goroutine returns without arming a timer.
    - *A sample fails to start or exits non-zero:* it is recorded, with its error text, and excluded from the rolling median.
-   - *The event write fails:* the loop prints `drain: could not publish read-face timing for <face>: <err>` on standard error and continues; the refused write itself is covered by [the store-busy rule](./tillr-watch.md#56-a-rule-brought-forward-a-store-write-refused-as-busy-d-tw46).
+   - *The event write fails:* the loop prints `drain: could not publish read-face timing for <face>: <err>` on standard error and continues; the refused write itself is covered by [the store-busy rule](../design/tillr-watch.md#56-a-rule-brought-forward-a-store-write-refused-as-busy-d-tw46).
 
 ### 3.2 The event: `drain.read-face-timing` (`D-RFT3`)
 
@@ -148,7 +146,7 @@ A low guess fires on every index rebuild; a high guess misses real growth until 
 
 ### 4.2 Measure, then set the threshold (`D-RFT4`, `D-RFT5`)
 
-The producer and the rules ship separately, with a measurement window between them, as for `drain.fast-gate-timing` ([D-TW43](./tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43)):
+The producer and the rules ship separately, with a measurement window between them, as for `drain.fast-gate-timing` ([D-TW43](../design/tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43)):
 
 1. **Ship the sampler and the event** with no thresholds.
 2. **Collect a baseline** of at least 24 consecutive successful live samples (two hours), read through `tillr view events`, never raw SQL. The window must include at least twelve computed medians and span at least one landing on the trunk.
@@ -190,9 +188,9 @@ Guidance renders the subject and the event's `wall_ms`, `median12_wall_ms`, `wal
 | :--- | :--- |
 | The read face writes its own timing to the store or to a file | Rejected ([§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory)). |
 | Read the Observatory's route timings | Rejected ([§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory)). |
-| Wait for a command probe source in `tillr-watch` ([OQ-GW2](./general-agent-watch.md#OQ-GW2)) | Rejected: that question is open, and the loop sampler is valid under either answer. |
+| Wait for a command probe source in `tillr-watch` ([OQ-GW2](../design/general-agent-watch.md#OQ-GW2)) | Rejected: that question is open, and the loop sampler is valid under either answer. |
 | A separate sampler process | Rejected: one more process to supervise, able to die silently or run a stale binary. |
-| A fixed round threshold shipped with the sampler | Rejected: it either fires on index rebuilds or misses real regressions ([D-TW52](./tillr-watch.md#D-TW52)). |
+| A fixed round threshold shipped with the sampler | Rejected: it either fires on index rebuilds or misses real regressions ([D-TW52](../design/tillr-watch.md#D-TW52)). |
 
 | Risk | Mitigation |
 | :--- | :--- |
@@ -210,11 +208,11 @@ Guidance renders the subject and the event's `wall_ms`, `median12_wall_ms`, `wal
 | ID | Ruling | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-RFT1"></a>`R-RFT1` | Every fault worth knowing about gets an alert: when one is seen, an item is filed to add the alert. | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | — |
-| <a id="R-RFT2"></a>`R-RFT2` | Watch rules apply no automatic remedies ([OQ-TW2](./tillr-watch.md#OQ-TW2)). | 2026-11-21 | [§4.3](#43-the-rules-d-rft4) | — |
-| <a id="R-RFT3"></a>`R-RFT3` | Every alert gets an investigation and an action; rules are parameterized by variables so a silence is scoped; a noisy alert is fixed or disabled, not ignored ([D-TW64](./tillr-watch.md#D-TW64)). | 2026-11-22 | [§4.1](#41-why-a-guessed-threshold-fails-in-both-directions), [§4.3](#43-the-rules-d-rft4) | — |
-| <a id="R-RFT4"></a>`R-RFT4` | Budgets are targets with performance monitoring; high load never fails or caps work that would otherwise finish ([the gate reference](../reference/gate.md#why-its-this-way), [the momentum principle](./momentum-principle.md)). | 2026-11-17, 2026-11-21 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
-| <a id="R-RFT5"></a>`R-RFT5` | No fallback that hides a failure ([the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)). | 2026-11-20 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory), [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
-| <a id="R-RFT6"></a>`R-RFT6` | Separate utilities interact through explicit contracts ([the utility contracts](./tillr-utility-contracts.md#1-the-ruling)). | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | — |
+| <a id="R-RFT2"></a>`R-RFT2` | Watch rules apply no automatic remedies ([OQ-TW2](../design/tillr-watch.md#OQ-TW2)). | 2026-11-21 | [§4.3](#43-the-rules-d-rft4) | — |
+| <a id="R-RFT3"></a>`R-RFT3` | Every alert gets an investigation and an action; rules are parameterized by variables so a silence is scoped; a noisy alert is fixed or disabled, not ignored ([D-TW64](../design/tillr-watch.md#D-TW64)). | 2026-11-22 | [§4.1](#41-why-a-guessed-threshold-fails-in-both-directions), [§4.3](#43-the-rules-d-rft4) | — |
+| <a id="R-RFT4"></a>`R-RFT4` | Budgets are targets with performance monitoring; high load never fails or caps work that would otherwise finish ([the gate reference](gate.md#why-its-this-way), [the momentum principle](../design/momentum-principle.md)). | 2026-11-17, 2026-11-21 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
+| <a id="R-RFT5"></a>`R-RFT5` | No fallback that hides a failure ([the judge and lifecycle design](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)). | 2026-11-20 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory), [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
+| <a id="R-RFT6"></a>`R-RFT6` | Separate utilities interact through explicit contracts ([the utility contracts](../design/tillr-utility-contracts.md#1-the-ruling)). | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | — |
 
 ### The designer's decisions
 
@@ -222,7 +220,7 @@ None of these is an owner ruling; the owner may overturn any of them.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-RFT1"></a>`D-RFT1` | Measure read-face duration with a bounded, single-flight sampler inside `tillr-drain loop`, recorded as a `drain.read-face-timing` event. Rejected: the face recording itself, the Observatory's route timings, a separate process, waiting on [OQ-GW2](./general-agent-watch.md#OQ-GW2). | 2026-11-24 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | Yes (`c857afb9`, `rft1`) |
+| <a id="D-RFT1"></a>`D-RFT1` | Measure read-face duration with a bounded, single-flight sampler inside `tillr-drain loop`, recorded as a `drain.read-face-timing` event. Rejected: the face recording itself, the Observatory's route timings, a separate process, waiting on [OQ-GW2](../design/general-agent-watch.md#OQ-GW2). | 2026-11-24 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | Yes (`c857afb9`, `rft1`) |
 | <a id="D-RFT2"></a>`D-RFT2` | Run the sampler outside the scheduling pass and every store transaction; resolve sibling binaries; start `30s` after the loop, wait `5m` after each cycle; count standard output, cap standard error at 4 KiB; a `10m` deadlock ceiling only; write nothing when interrupted by shutdown. | 2026-11-24 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | Yes (`c857afb9`, `rft1`) |
 | <a id="D-RFT3"></a>`D-RFT3` | Register `drain.read-face-timing` with the fields of [§3.2](#32-the-event-drainread-face-timing-d-rft3), the median computed over the twelve newest successful samples for the face. | 2026-11-24 | [§3.2](#32-the-event-drainread-face-timing-d-rft3) | Yes (`c857afb9`, `rft1`) |
 | <a id="D-RFT4"></a>`D-RFT4` | Ship three rules grouped by face: median drift, single-sample outlier, and failure, with no remedies. | 2026-11-24 | [§4.3](#43-the-rules-d-rft4) | Yes (`5f868cfa`, `rft2`) |

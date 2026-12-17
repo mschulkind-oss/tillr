@@ -50,7 +50,7 @@ read-through `tillr-gate gocache-overlay` `GOCACHEPROG` helper.
 | Regression coverage (policy, `mergeChildEnv`, overlay protocol, and end-to-end non-poisoning) | [`tools/tillr-gate/internal/landlock/policy_test.go`](../../tools/tillr-gate/internal/landlock/policy_test.go) (`TestPolicyIsolatesGoCacheReadOnlyAndChildEnv`), [`tools/tillr-gate/internal/landlock/landlock_test.go`](../../tools/tillr-gate/internal/landlock/landlock_test.go) (`TestLandlockABIVersionAndPolicyRoundTrip`, `TestMergeChildEnvReplacesInPlaceWithoutDuplicates`), [`tools/tillr-gate/internal/landlock/gocache_overlay_test.go`](../../tools/tillr-gate/internal/landlock/gocache_overlay_test.go), [`tools/tillr-gate/goaffected/sandbox_test.go`](../../tools/tillr-gate/goaffected/sandbox_test.go) (`TestGoAffectedLandlockSandboxDoesNotPoisonSharedGoCache`) |
 
 **Reads with:** [Gate](./gate.md) (`go-affected`, `shards`, and check budgets),
-[Skipping test work whose result is proved unchanged](../design/gate-test-caching.md) (Landlock
+[Skipping test work whose result is proved unchanged](gate-test-caching.md) (Landlock
 read sandboxing and caching architecture), and [Operating rulings](./operating-rulings.md).
 
 **Terms:**
@@ -234,7 +234,7 @@ Two simpler alternatives were rejected:
 ### Designer's decisions (owner may overturn)
 
 All entries below are **designer's decisions** (synthesized from the filed request, Go `1.27.3`
-`modindex`/`cache` behavior, and [`gate-test-caching.md`](../design/gate-test-caching.md) on
+`modindex`/`cache` behavior, and [`gate-test-caching.md`](gate-test-caching.md) on
 2026-12-09), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Provenance | Basis |

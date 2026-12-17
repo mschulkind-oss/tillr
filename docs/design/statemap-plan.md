@@ -5,17 +5,17 @@ stage: BUILT
 updated: 2026-12-05
 planning-actions: none
 depends-on:
-  - statemap.md
+  - ../reference/statemap.md
   - ../reference/drain-transitions.md
 summary: "Surveyed at commit dbccfb24df37 (2026-12-05): tools/statemap does not exist yet, zero open questions block build, and five sequential single-commit tasks (sm-dsl-1 through sm-dsl-5) deliver the zero-dependency .sm parser and static 4-defect checker, text/template Markdown + Mermaid exporter with --check, Go Handlers + Step() code generator, pilot migration of one tillr-drain routing table, and CI gate wiring."
 ---
 
 # `statemap` — implementation plan
 
-**Design:** [`statemap.md`](./statemap.md)
+**Design:** [`statemap.md`](../reference/statemap.md)
 **Tree surveyed at:** `dbccfb24df37` (2026-12-05)
 
-All decisions in [`statemap.md`](./statemap.md#5-decision-ledger) (`D-SM1`–`D-SM7`) are designer decisions open to owner overturn. Tasks `sm-dsl-1` through `sm-dsl-5` wait on zero open questions and build sequentially.
+All decisions in [`statemap.md`](../reference/statemap.md#5-decision-ledger) (`D-SM1`–`D-SM7`) are designer decisions open to owner overturn. Tasks `sm-dsl-1` through `sm-dsl-5` wait on zero open questions and build sequentially.
 
 ## Ground truth on HEAD
 
@@ -35,7 +35,7 @@ All decisions in [`statemap.md`](./statemap.md#5-decision-ledger) (`D-SM1`–`D-
 
 ### Task sm-dsl-1: Build tools/statemap module, .sm parser, and static 4-defect checker
 
-Create the standalone zero-dependency `tools/statemap` Go module (`go.mod`, `model.go`, `parser.go`, `check.go`, `main.go`) implementing the `.sm` DSL parser and `statemap check <spec> [--json]` covering rules `SM001`–`SM005` ([Section 2](./statemap.md#2-declarative-source-format-sm-dsl), [Section 3.1](./statemap.md#31-statemap-check-spec---json), [`D-SM1`](./statemap.md#D-SM1)–[`D-SM4`](./statemap.md#D-SM4)). Update `go-module-inventory` if required and run `just format`.
+Create the standalone zero-dependency `tools/statemap` Go module (`go.mod`, `model.go`, `parser.go`, `check.go`, `main.go`) implementing the `.sm` DSL parser and `statemap check <spec> [--json]` covering rules `SM001`–`SM005` ([Section 2](../reference/statemap.md#2-declarative-source-format-sm-dsl), [Section 3.1](../reference/statemap.md#31-statemap-check-spec---json), [`D-SM1`](../reference/statemap.md#D-SM1)–[`D-SM4`](../reference/statemap.md#D-SM4)). Update `go-module-inventory` if required and run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -49,7 +49,7 @@ Create the standalone zero-dependency `tools/statemap` Go module (`go.mod`, `mod
 
 ### Task sm-dsl-2: Add statemap export --md with text/template, Mermaid diagrams, and --check mode
 
-Implement `export_md.go` and the `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]` subcommand using Go stdlib `text/template` ([Section 3.2](./statemap.md#32-statemap-export---md-spec---template-tmpl---out-file---check), [`D-SM6`](./statemap.md#D-SM6)). Run `just format`.
+Implement `export_md.go` and the `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]` subcommand using Go stdlib `text/template` ([Section 3.2](../reference/statemap.md#32-statemap-export---md-spec---template-tmpl---out-file---check), [`D-SM6`](../reference/statemap.md#D-SM6)). Run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -63,7 +63,7 @@ Implement `export_md.go` and the `statemap export --md <spec> [--template <tmpl>
 
 ### Task sm-dsl-3: Add statemap gen --go producing Handlers interface and exhaustive Step() router
 
-Implement `gen_go.go` and the `statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]` subcommand producing `go/format`-formatted `zz_generated_transitions.go` ([Section 3.3](./statemap.md#33-statemap-gen---go-spec---pkg-pkg---out-file---check), [`D-SM5`](./statemap.md#D-SM5)). Run `just format`.
+Implement `gen_go.go` and the `statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]` subcommand producing `go/format`-formatted `zz_generated_transitions.go` ([Section 3.3](../reference/statemap.md#33-statemap-gen---go-spec---pkg-pkg---out-file---check), [`D-SM5`](../reference/statemap.md#D-SM5)). Run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -77,7 +77,7 @@ Implement `gen_go.go` and the `statemap gen --go <spec> --pkg <pkg> [--out <file
 
 ### Task sm-dsl-4: Pilot migration of one tillr-drain routing table to statemap
 
-Migrate one cohesive `tillr-drain` routing table (alert-triage routing from [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go)) to a `.sm` spec, generate its `zz_generated_transitions.go` inside a new `tools/tillr-drain/internal/alertrouting/` package, wire `alert_triage.go` through the generated `Handlers` + `Step()` router (eliminating 2026-12-05 Bug 4 at compile time), and export its generated Markdown section ([`D-SM7`](./statemap.md#D-SM7)). Obey `TestArchitecture` and run `just format`.
+Migrate one cohesive `tillr-drain` routing table (alert-triage routing from [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go)) to a `.sm` spec, generate its `zz_generated_transitions.go` inside a new `tools/tillr-drain/internal/alertrouting/` package, wire `alert_triage.go` through the generated `Handlers` + `Step()` router (eliminating 2026-12-05 Bug 4 at compile time), and export its generated Markdown section ([`D-SM7`](../reference/statemap.md#D-SM7)). Obey `TestArchitecture` and run `just format`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -101,4 +101,4 @@ Add a tracked gate check [`tools/gate/checks/statemap.json`](../../tools/gate/ch
 - **Criteria:**
   - **c1:** `tools/gate/checks/statemap.json` is registered as a fast tree/change check covering `tools/statemap/**`, `**/*.sm`, generated `zz_generated_transitions.go`, and exported transition Markdown docs.
   - **c2:** Running the gate check passes on clean `HEAD` and fails loudly when a `.sm` spec violates `SM001`–`SM005` or when checked-in Markdown or `zz_generated_transitions.go` drifts from its `.sm` source.
-  - **c3:** `docs/design/statemap.md` and `docs/design/statemap-plan.md` are updated to `stage: BUILT` once `sm-dsl-5` lands, and `uvx vantage-check` passes with exit `0`.
+  - **c3:** `docs/reference/statemap.md` and `docs/design/statemap-plan.md` are updated to `stage: BUILT` once `sm-dsl-5` lands, and `uvx vantage-check` passes with exit `0`.

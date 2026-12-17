@@ -1,4 +1,4 @@
-# D-RFT4, D-RFT5, docs/design/tillr-read-face-timing.md Section 4.2 & 4.3:
+# D-RFT4, D-RFT5, docs/reference/tillr-read-face-timing.md Section 4.2 & 4.3:
 # Baseline measured 2026-12-06 (2026-12-06T16:49:09.485Z to 2026-12-06T19:03:47.231Z)
 # via `tillr-view events --store .tillr/state.db --since 630000`:
 #   face = drain.why (24 consecutive successful samples, exit_code == 0; 24 computed
@@ -38,7 +38,7 @@ do = ["Profile {{subject}} on a copy of the store to establish what grew and fil
 remediation = "auto-item"
 receiver = "triage"
 
-# D-RFT4, D-RFT5, docs/design/tillr-read-face-timing.md Section 4.2 & 4.3:
+# D-RFT4, D-RFT5, docs/reference/tillr-read-face-timing.md Section 4.2 & 4.3:
 # Baseline measured 2026-12-06 via `tillr-view events --store .tillr/state.db --since 630000`:
 #   face = drain.why (24 consecutive successful samples, exit_code == 0)
 #   event_head_seq range = 634015..639061, wal_bytes range = 290645432..290645432
@@ -73,7 +73,7 @@ do = ["Profile {{subject}} on a copy of the store if slow samples persist and fi
 remediation = "auto-item"
 receiver = "triage"
 
-# D-RFT4, docs/design/tillr-read-face-timing.md Section 4.3:
+# D-RFT4, docs/reference/tillr-read-face-timing.md Section 4.3:
 # Fires on any non-zero exit_code (including 124 timeout ceiling and -1 spawn failure)
 # and clears when a later sample for the same face exits 0; needs no threshold calibration.
 [[rule]]

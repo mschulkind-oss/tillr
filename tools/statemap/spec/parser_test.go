@@ -6,7 +6,7 @@ import (
 )
 
 const sampleAlertTriage = `
-# Sample alert triage machine from docs/design/statemap.md
+# Sample alert triage machine from docs/reference/statemap.md
 machine alert_triage
   package alertrouting
   rationale:

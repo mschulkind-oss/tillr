@@ -26,7 +26,7 @@ summary: "Evergreen transition-graph reference for tools/tillr-drain/drain/ grou
 # Drain transition-graph reference
 
 **Status:** Verified 2026-12-05 against `HEAD` (`dbccfb24df37`) by reading the Go source files listed in `covers`.
-**Reads with:** [`tillr-state-machines.md`](../design/tillr-state-machines.md) (entity-table machines and SQLite enforcement), [`escalation-ladder.md`](../design/escalation-ladder.md) (authority model and unified ladder), [`tillr-item-states.md`](./tillr-item-states.md) (stored vs. displayed item states and frozen criteria), and [`statemap.md`](../design/statemap.md) (Phase 2 static verifier and code generator).
+**Reads with:** [`tillr-state-machines.md`](../design/tillr-state-machines.md) (entity-table machines and SQLite enforcement), [`escalation-ladder.md`](../design/escalation-ladder.md) (authority model and unified ladder), [`tillr-item-states.md`](./tillr-item-states.md) (stored vs. displayed item states and frozen criteria), and [`statemap.md`](statemap.md) (Phase 2 static verifier and code generator).
 
 This reference documents the **behavioral routing transitions** executed by `tools/tillr-drain/drain/` — how the planner, loop settlement, obstacle router, conflict/escalation handlers, recovery commands, and alert-triage dispatcher move work between states and actors. It does not duplicate the SQLite entity-table specifications in [`tillr-state-machines.md`](../design/tillr-state-machines.md) or the stored-state projection rules in [`tillr-item-states.md`](./tillr-item-states.md).
 

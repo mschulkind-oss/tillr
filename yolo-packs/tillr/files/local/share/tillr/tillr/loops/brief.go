@@ -59,7 +59,7 @@ type AuditRunResult struct {
 }
 
 // ValidateBrief checks that a BrainstormBrief meets the mechanical contract from
-// docs/design/composable-audit-loops.md §4.1 and Authority, not approval.
+// docs/reference/composable-audit-loops.md §4.1 and Authority, not approval.
 func ValidateBrief(b BrainstormBrief) error {
 	if strings.TrimSpace(b.BriefID) == "" {
 		return errors.New("brief_id is required")

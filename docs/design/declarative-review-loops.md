@@ -8,7 +8,7 @@ stage: DECIDED
 next: "Build drl-1 through drl-6 per declarative-review-loops-plan.md."
 depends-on:
   - declarative-domain-policy.md
-  - statemap.md
+  - ../reference/statemap.md
   - tillr-graph-is-the-path.md
 tags: [tillr, design, workflows, review-loops, declarative-policy, gascity-borrowing, chart]
 summary: "P1 sub-design (first after statemap core migrations): introduces composable workflow inheritance (extends, [vars], condition, description_file shadowing) and orchestrator-driven [check] review-fix subtrees with 0/75/78 infrastructure-vs.-verdict separation, extracting hardcoded post-gate review loops out of tools/tillr-drain/ into domain packs. All local decisions are settled under Operating rulings Section 2.2a."
