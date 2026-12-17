@@ -14,7 +14,7 @@
       "kind": "agent",
       "seat": "review",
       "access": "read_only",
-      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. State an explicit verdict (`Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`) and list all concrete findings and blockers if rejecting. End with `RESULT: done` ONLY when approving (`Verdict: APPROVE`); if requesting changes (`Verdict: CHANGES REQUESTED`) or finding any blocker, end with `RESULT: failed` (never `RESULT: done`), or `RESULT: blocked` with an `OBSTACLE:` when blocked by an external obstacle.",
+      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. State the verdict on its own line as `Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`, and list all concrete findings and blockers if rejecting. Finish with exactly one `RESULT:` line, matching the verdict: `RESULT: done` only for `Verdict: APPROVE` with no blockers; `RESULT: failed` for `Verdict: CHANGES REQUESTED` or any blocker (never `RESULT: done` with a `CHANGES REQUESTED` verdict); `RESULT: blocked` with an `OBSTACLE:` line only when an external obstacle stops the review.",
       "timeout_ms": 2700000
     }
   ],

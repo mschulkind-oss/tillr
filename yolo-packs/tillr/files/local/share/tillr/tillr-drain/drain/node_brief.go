@@ -329,6 +329,12 @@ func hasBundleOutput(node *WorkflowStage) bool {
 	return false
 }
 
+// judgeWorkflowNode reports the read-only judge node of a workflow, the one that reviews a
+// writer's candidate.
+func judgeWorkflowNode(spec StageSpec) bool {
+	return spec.Node != nil && spec.Node.ID == "judge" && spec.Node.Seat == "review"
+}
+
 func isCompetitionJudgeNode(spec StageSpec) bool {
 	if spec.Node == nil || spec.Node.Outputs["ratings"] != "json" {
 		return false

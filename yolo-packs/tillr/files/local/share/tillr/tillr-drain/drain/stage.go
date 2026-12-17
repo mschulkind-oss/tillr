@@ -614,7 +614,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		}
 		spec.ObstacleAmendmentFacts = obstacleBriefFacts(*spec.BlockConflict, criteria, earlier, item.RequestFlaws())
 	}
-	values, err := briefValuesFor(recorded, spec, target, targetKind, baseSHA, durableDir, now().UTC())
+	briefBaseSHA := baseSHA
+	if judgeWorkflowNode(spec) {
+		// The judge reviews the writer's committed work from the item base, so its brief names
+		// that base rather than the writer's head that a continuation stages from.
+		briefBaseSHA = itemBaseSHA
+	}
+	values, err := briefValuesFor(recorded, spec, target, targetKind, briefBaseSHA, durableDir, now().UTC())
 	if err != nil {
 		return err
 	}
