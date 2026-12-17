@@ -1,6 +1,6 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "3ce4e2e05c96eb6a4d51ba225e6c62d5de0838c0",
+  "commit": "61085a8a9f9481675998d1e2079431c1243eb29b",
   "date": "2026-12-17",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
@@ -197,7 +197,7 @@
     },
     {
       "source": "docs/tillr/roadmap.md",
-      "blob": "205dcb0c25b0dc7e7ca7c009ebb2563df4c6c00c",
+      "blob": "38ac455346d20d7153841f91e0500ea5e0b847b1",
       "delivered": "docs/tillr/roadmap.md"
     }
   ],

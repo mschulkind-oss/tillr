@@ -32,7 +32,7 @@ vantage:
 
 # Whale operating model, binary alert remediation, and unified operator briefing
 
-> **Delivered copy.** This is `docs/reference/whale-operating-model-and-alert-escalation.md` from this repository at commit `3ce4e2e05c` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-model-and-alert-escalation.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/whale-operating-model-and-alert-escalation.md` from this repository at commit `61085a8a9f` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-model-and-alert-escalation.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-11 against `62b78f638716872899c7ced2f876f712c66125f1`. Built across `1f329dfe` (`tillr operator contract`), `f8a45056` and `4ab491a9` (binary `delivery.remediation` and liveness lint), `7bf81cd8` (`auto-item` deduplicated filing), `8b63764c` (three-rung escalation ladder), `4f08cc4c` / `c033b009` / `585d4c62` (`tillr operator brief`), and `0ad00dc6` (native repeated-tool-call stall detection). Owner rulings [`OQ-WO1`](#OQ-WO1)–[`OQ-WO3`](#OQ-WO3) and designer's decisions [`D-WO1`](#D-WO1)–[`D-WO6`](#D-WO6) (open to owner overturn) are preserved in [Why it's this way](#9-why-its-this-way).
 
