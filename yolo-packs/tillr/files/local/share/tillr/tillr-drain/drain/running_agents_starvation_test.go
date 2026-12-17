@@ -218,3 +218,85 @@ func TestHeldOrLostExpressWorksAndFaultLeasesDoNotConsumeExpressSlots(t *testing
 		return nil
 	})
 }
+
+func TestSyntheticWorkflowRestartRunsDoNotStarveDispatch(t *testing.T) {
+	f, l := passFixture(t, "item-restart-ready", "item-restart-ended", "item-queued")
+	at := l.cfg.Now().UTC()
+
+	w := &Workflow{
+		Name:    "planned-build",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "plan", Kind: "agent", Seat: "plan", Access: "read_only"},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+		},
+		Edges: []WorkflowEdge{{From: "plan", To: "work"}},
+	}
+
+	reqReady := &run.Request{RunID: "run-item-restart-ready-a1-n1-restart", ItemID: "item-restart-ready", LaneID: "item-restart-ready", Backend: "fixture", Seat: "plan", NodeID: "plan"}
+	decReady := Decision{
+		ItemID:          "item-restart-ready",
+		LaneID:          "item-restart-ready",
+		Action:          ActionDispatch,
+		Reason:          "workflow-next-node",
+		Attempt:         1,
+		Workflow:        w,
+		NodeIndex:       0,
+		Seat:            "plan",
+		WorkflowRestart: true,
+		RunRequest:      reqReady,
+	}
+
+	reqEnded := &run.Request{RunID: "run-item-restart-ended-a1-n1-restart", ItemID: "item-restart-ended", LaneID: "item-restart-ended", Backend: "fixture", Seat: "plan", NodeID: "plan"}
+	decEnded := Decision{
+		ItemID:          "item-restart-ended",
+		LaneID:          "item-restart-ended",
+		Action:          ActionDispatch,
+		Reason:          "workflow-next-node",
+		Attempt:         1,
+		Workflow:        w,
+		NodeIndex:       0,
+		Seat:            "plan",
+		WorkflowRestart: true,
+		RunRequest:      reqEnded,
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// 1. Synthetic -restart record in work.Ready (workflow-next-node) without a running OS worker process.
+		if err := appendEffect(tx, nodeAdvancedKind, reqReady.RunID, &pendingWork{Decision: decReady, Ready: true}, at); err != nil {
+			return err
+		}
+		// 2. Synthetic -restart record whose runs row already ended (timed_out / lease-reclaimed) on an unleased lane.
+		if err := appendEffect(tx, dispatchStartedKind, reqEnded.RunID, &pendingWork{Decision: decEnded}, at); err != nil {
+			return err
+		}
+		atStr := at.Format("2006-01-02T15:04:05Z07:00")
+		return applyTerminal(tx, run.Record{
+			RunID: reqEnded.RunID, ItemID: "item-restart-ended", LaneID: "item-restart-ended", Backend: "fixture",
+			State: run.StateTimedOut, StartedAt: atStr, FinishedAt: atStr,
+			ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndLeaseReclaimed,
+		})
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		active, err := collectActiveOrdinaryAgents(r, at, works, byRun, nil)
+		if err != nil {
+			return err
+		}
+		if len(active) != 0 {
+			t.Fatalf("collectActiveOrdinaryAgents = %v, want empty (non-running synthetic -restart records must not consume ordinary slots)", active)
+		}
+		return nil
+	})
+
+	lanes := []string{"lane-1", "lane-2"}
+	pass := Pass{Now: at.Format("2006-01-02T15:04:05Z07:00"), AvailableLanes: &lanes, ItemWorktrees: true, Build: l.plannerBuild()}
+	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
+	if got["item-queued"].Action != ActionDispatch {
+		t.Fatalf("item-queued = %+v, want ActionDispatch (must not be held on agent-limit by non-running synthetic -restart records)", got["item-queued"])
+	}
+}

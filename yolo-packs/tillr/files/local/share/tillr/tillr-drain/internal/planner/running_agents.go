@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -265,6 +266,15 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		} else if held {
 			continue
 		}
+		if isSyntheticWorkflowRestartRun(work, runID) {
+			rec, err := runhistory.TerminalRecord(r, runID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if rec != nil {
+				continue
+			}
+		}
 		key := runID
 		if key == "" {
 			key = "lane:" + row.LaneID
@@ -370,6 +380,15 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 						continue
 					}
 				}
+				if isSyntheticWorkflowRestartRun(work, node.RunRequest.RunID) {
+					running, err := runHasRunningRow(r, node.RunRequest.RunID)
+					if err != nil {
+						return nil, nil, err
+					}
+					if !running {
+						continue
+					}
+				}
 				if isMechanic(itemID, work, node.Seat) {
 					mechanic[node.RunRequest.RunID] = lane
 				} else {
@@ -408,6 +427,9 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		if !hasNext && drainmodel.IsPoolLaneName(lane) {
 			continue
 		}
+		if isSyntheticWorkflowRestartRun(work, WorkRunID(work)) {
+			continue
+		}
 		key := WorkRunID(work)
 		if key == "" {
 			if hasNext {
@@ -424,6 +446,25 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	}
 
 	return active, mechanic, nil
+}
+
+func isSyntheticWorkflowRestartRun(work *PendingWork, runID string) bool {
+	return work != nil && work.Decision.WorkflowRestart && strings.HasSuffix(runID, "-restart")
+}
+
+func runHasRunningRow(r *store.Reader, runID string) (bool, error) {
+	if r == nil || runID == "" {
+		return false, nil
+	}
+	var state string
+	err := r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, runID).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return state == run.StateRunning, nil
 }
 
 func ReadMechanicItemIDs(r *store.Reader) (map[string]bool, error) {
@@ -1661,6 +1702,9 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 			return nil, err
 		}
 		if !hasNext && drainmodel.IsPoolLaneName(lane) {
+			continue
+		}
+		if isSyntheticWorkflowRestartRun(work, WorkRunID(work)) {
 			continue
 		}
 		key := WorkRunID(work)
