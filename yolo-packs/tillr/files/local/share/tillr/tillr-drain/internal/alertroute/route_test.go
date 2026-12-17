@@ -466,6 +466,54 @@ receiver = "operator-session"
 		}
 	})
 
+	t.Run("consumer repo fails closed when rules are empty or rule is unknown", func(t *testing.T) {
+		s := routeStore(t)
+		seedEpisode(t, s, "alrt-unloaded", "drain-loop-no-pass", "resolved", "uninvestigated", 1)
+
+		filed, err := RouteWithOptions(ctx, s, now, Options{
+			ConsumerRepo: true,
+			Rules:        nil,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(filed) != 0 {
+			t.Fatalf("filed = %+v, want 0 items when consumer repo has no loaded rules", filed)
+		}
+	})
+
+	t.Run("consumer repo skips overridden core rule with file origin", func(t *testing.T) {
+		overrideDir := filepath.Join(t.TempDir(), "config", "tillr", "watch")
+		if err := os.MkdirAll(overrideDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(overrideDir, "override.toml"), []byte(`
+[[override]]
+id = "drain-backend-closed"
+severity = "info"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rulesWithOverride, err := watch.LoadRuleLayersWithOptions(shippedFS, overrideDir, watch.RuleLoadOptions{AllowUnregisteredKinds: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		s := routeStore(t)
+		seedEpisode(t, s, "alrt-overridden-core", "drain-backend-closed", "resolved", "uninvestigated", 1)
+
+		filed, err := RouteWithOptions(ctx, s, now, Options{
+			ConsumerRepo: true,
+			Rules:        rulesWithOverride,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(filed) != 0 {
+			t.Fatalf("filed = %+v, want 0 items for overridden core rule in consumer repo", filed)
+		}
+	})
+
 	t.Run("tillr source repo keeps core and shipped rules", func(t *testing.T) {
 		s := routeStore(t)
 		seedEpisode(t, s, "alrt-core", "drain-backend-closed", "resolved", "uninvestigated", 1)

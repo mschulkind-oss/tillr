@@ -35,9 +35,10 @@ type Options struct {
 	// SkipRules lists rule IDs to skip (for example, rules owned by a triage seat).
 	SkipRules map[string]bool
 	// ConsumerRepo reports whether the operated repository is a consumer
-	// repository (not tillr's own source repository). When true, core and
-	// shipped rules not defined in the operated repository's config/tillr/watch/
-	// are skipped instead of being filed into the consumer's landing queue.
+	// repository (not tillr's own source repository). Consumer repos fail
+	// closed: only rules explicitly present in Rules that are not core or
+	// shipped (i.e. defined in the repository's own config/tillr/watch/
+	// and not core-scoped) are routed into the consumer's landing queue.
 	ConsumerRepo bool
 	// Rules holds the effective watch rules for the operated repository.
 	Rules []watch.Rule
@@ -55,8 +56,15 @@ func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[str
 // alert without a linked item, applying opts.
 func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts Options) ([]Filed, error) {
 	skipRules := opts.SkipRules
+	var allowedConsumerRules map[string]bool
 	if opts.ConsumerRepo {
 		skipRules = ConsumerCoreSkipRules(opts.Rules, skipRules)
+		allowedConsumerRules = make(map[string]bool, len(opts.Rules))
+		for _, r := range opts.Rules {
+			if !isConsumerCoreRule(r) {
+				allowedConsumerRules[r.ID] = true
+			}
+		}
 	}
 	var eps []watch.UnroutedEpisode
 	if watch.HasSidecar(s.Path()) {
@@ -79,6 +87,9 @@ func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts O
 	byRule := map[string][]watch.UnroutedEpisode{}
 	for _, ep := range eps {
 		if skipRules[ep.RuleID] {
+			continue
+		}
+		if opts.ConsumerRepo && !allowedConsumerRules[ep.RuleID] {
 			continue
 		}
 		if _, ok := byRule[ep.RuleID]; !ok {
@@ -197,10 +208,7 @@ func ConsumerCoreSkipRules(rules []watch.Rule, base map[string]bool) map[string]
 }
 
 func isConsumerCoreRule(r watch.Rule) bool {
-	if r.Origin() == watch.RuleSourceShipped {
-		return true
-	}
-	return r.Scope == "core" && r.Origin() != watch.RuleSourceFile
+	return r.Origin() == watch.RuleSourceShipped || r.Scope == "core"
 }
 
 // Words is the filed item's body. It asks the worker to find why the alert fired

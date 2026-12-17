@@ -803,6 +803,7 @@ func TestTriageReceiverLeaseFollowsPolicy(t *testing.T) {
 func TestRouteResolvedAlertsFilesOneItemWithoutATriageSeat(t *testing.T) {
 	f := newRefusalLoopFixture(t)
 	l := f.loop(t, &triageSteps{}, &itemContentStager{})
+	l.cfg.WatchRules = []watch.Rule{{ID: "some-rule"}}
 	l.cfg.Now = func() time.Time { return triageTestBaseNow }
 	s := openWritableFixture(t, f.storePath)
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {

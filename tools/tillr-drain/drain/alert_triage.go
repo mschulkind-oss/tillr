@@ -547,6 +547,12 @@ func (l *Loop) effectiveWatchRules(ctx context.Context) []watch.Rule {
 		if l.cfg.Root != "" {
 			candidates = append(candidates, filepath.Join(l.cfg.Root, "tools", "tillr-watch", "rules"))
 		}
+		if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+			candidates = append(candidates, filepath.Join(xdg, "tillr", "tillr-watch", "rules"))
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			candidates = append(candidates, filepath.Join(home, ".local", "share", "tillr", "tillr-watch", "rules"))
+		}
 		for _, candidate := range candidates {
 			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 				shippedFS = os.DirFS(candidate)

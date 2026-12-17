@@ -233,3 +233,51 @@ func TestRecoverStaleTriageClaimsClearsClaimWithoutFilingInConsumerRepo(t *testi
 		t.Fatalf("expected no defect item filed in consumer repo, got trackingItem=%q itemsCount=%d", trackingItem, itemsCount)
 	}
 }
+
+func TestRouteResolvedAlertsFailsClosedInConsumerRepo(t *testing.T) {
+	ctx := context.Background()
+	consumer := t.TempDir()
+	emptyShare := t.TempDir()
+	t.Setenv("TILLR_INSTALL_ROOT", emptyShare)
+	t.Setenv("XDG_DATA_HOME", emptyShare)
+	t.Setenv("HOME", emptyShare)
+
+	storePath := filepath.Join(consumer, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json,settlement_state) VALUES('alrt-loop-no-pass','drain-loop-no-pass','global',1,'resolved','warning','fp',1,1,1,1,'{}','uninvestigated')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	l := &Loop{cfg: LoopConfig{
+		Root:   consumer,
+		Store:  storePath,
+		Report: io.Discard,
+		Now:    func() time.Time { return time.Date(2026, 12, 17, 16, 0, 0, 0, time.UTC) },
+	}}
+	l.routeResolvedAlerts(ctx)
+
+	rd, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	var itemsCount int
+	if err := rd.ReadTx(ctx, func(tx *store.Reader) error {
+		return tx.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&itemsCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if itemsCount != 0 {
+		t.Fatalf("expected 0 items filed in consumer repo without local repo rules, got %d", itemsCount)
+	}
+}
