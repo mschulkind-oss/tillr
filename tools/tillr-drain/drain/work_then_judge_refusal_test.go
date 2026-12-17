@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -20,6 +21,12 @@ type workThenJudgeNormalFailSteps struct {
 	rejectAttempts int
 	judgeCalls     int
 	workBriefs     []string
+}
+
+func (s *workThenJudgeNormalFailSteps) judgeCallCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.judgeCalls
 }
 
 func (s *workThenJudgeNormalFailSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -207,7 +214,7 @@ func TestWorkThenJudgeNormalExitFailureRecordsRefusalAndRetries(t *testing.T) {
 // TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker verifies that repeated
 // normal-exit judge failures retry automatically up to the existing retry-circuit-breaker
 // bound and then hold on retry-circuit-breaker rather than run-link-missing.
-func TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker(t *testing.T) {
+func TestWorkThenJudgeNormalExitFailureHoldsBeforeCircuitBreaker(t *testing.T) {
 	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
@@ -216,27 +223,37 @@ func TestWorkThenJudgeNormalExitFailureRespectsCircuitBreaker(t *testing.T) {
 	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 20}
 	l.cfg.Steps = steps
 
+	// Three judge rejections stay below the failed-attempt ceiling (runhistory.DefaultCircuitBreakerMaxFailedAttempts)
+	// and the S12 split threshold: the item keeps retrying with no split call and no breaker hold.
 	result := &LoopResult{}
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 40 && steps.judgeCallCount() < 3; i++ {
 		if _, err := l.pass(context.Background(), result); err != nil {
 			t.Fatal(err)
 		}
 		drainOwned(t, l, result)
-		if strings.Contains(result.Detail, ReasonRetryCircuitBreaker) {
-			break
-		}
 	}
 	if result.Landed != 0 {
 		t.Fatalf("result.Landed = %d, want 0", result.Landed)
 	}
-	if steps.judgeCalls < 2 {
-		t.Fatalf("judgeCalls = %d, want >= 2 automatic attempts before circuit breaker", steps.judgeCalls)
+	if steps.judgeCallCount() < 3 {
+		t.Fatalf("judgeCalls = %d, want 3 automatic attempts", steps.judgeCallCount())
 	}
 	if strings.Contains(result.Detail, ReasonRunLinkMissing) {
 		t.Fatalf("result.Detail = %q, must not hold on run-link-missing", result.Detail)
 	}
-	if !strings.Contains(result.Detail, ReasonRetryCircuitBreaker) {
-		t.Fatalf("result.Detail = %q, want %s hold once ceiling is reached", result.Detail, ReasonRetryCircuitBreaker)
+	if strings.Contains(result.Detail, ReasonRetryCircuitBreaker) {
+		t.Fatalf("result.Detail = %q, breaker held before the failed-attempt ceiling", result.Detail)
+	}
+	var call *item.SplitCall
+	if err := l.readStore(context.Background(), func(r *store.Reader) error {
+		var err error
+		call, err = item.PendingSplitCall(r, "item-a")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if call != nil {
+		t.Fatalf("split call recorded before attempt %d: %+v", item.AttemptSplitLimit, call)
 	}
 }
 

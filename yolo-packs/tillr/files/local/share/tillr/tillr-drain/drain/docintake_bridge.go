@@ -100,7 +100,7 @@ var (
 	splitCallBriefSettled            = docintake.SplitCallBriefSettled
 	parseNoSplitReport               = docintake.ParseNoSplitReport
 	extractFencedJSON                = docintake.ExtractFencedJSON
-	s1Signal                         = docintake.S1Signal
+	splitSignalFor                   = docintake.SplitSignalFor
 	s1Holds                          = docintake.S1Holds
 )
 

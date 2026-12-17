@@ -281,10 +281,13 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 // answered by a no-split without new evidence, and never splits a candidate its
 // verifier already accepted (D-SP4).
 func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, at time.Time) (*item.SplitCall, error) {
-	if size == nil || !s1Holds(*size) {
+	if size == nil {
 		return nil, nil
 	}
-	sig := s1Signal(*size)
+	sig, ok := splitSignalFor(*size, attemptFromRunID(candidate.ItemID, candidate.RunID))
+	if !ok {
+		return nil, nil
+	}
 	var answered, accepted bool
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error

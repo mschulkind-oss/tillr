@@ -215,6 +215,29 @@ func S1Holds(size boundary.CandidateSize) bool {
 	return size.Files > size.FileLimit || size.AddedLines > size.AddedLineLimit
 }
 
+// SplitSignalFor returns the split signal a refused candidate raises: S1 when its size
+// exceeds the limits, otherwise S12 once the item reaches item.AttemptSplitLimit attempts.
+func SplitSignalFor(size boundary.CandidateSize, attempt int) (item.SplitSignal, bool) {
+	if S1Holds(size) {
+		return S1Signal(size), true
+	}
+	if attempt >= item.AttemptSplitLimit {
+		return AttemptSignal(size, attempt), true
+	}
+	return item.SplitSignal{}, false
+}
+
+func AttemptSignal(size boundary.CandidateSize, attempt int) item.SplitSignal {
+	return item.SplitSignal{
+		Signal:         item.SplitSignalS12,
+		Files:          size.Files,
+		AddedLines:     size.AddedLines,
+		FileLimit:      size.FileLimit,
+		AddedLineLimit: size.AddedLineLimit,
+		Attempt:        int64(attempt),
+	}
+}
+
 func ReadSplitCallsForPlanner(r *store.Reader) (pending map[string]item.SplitCall, noSplit map[string]item.SplitCall, err error) {
 	return ReadSplitCallsForPlannerForItems(r, nil)
 }

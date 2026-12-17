@@ -1778,14 +1778,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) && lastWriterBeforeEvaluator(d) {
-		// Pre-verify: an unjudged candidate over the S1 limit goes to design, not verify.
+		// Pre-verify: an unjudged candidate over the S1 limit, or an item at the attempt limit, goes to design, not verify.
 		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
 			RefusalDetail: preVerifySizeLimitDetail}
 		if s1Base, err := l.fenceDiffBase(ctx, cand); err == nil && s1Base != "" {
 			cand.BaseSHA = s1Base
 		}
 		size, sizeErr := l.measureCandidateSize(ctx, cand)
-		if sizeErr == nil && s1Holds(size) {
+		if _, held := splitSignalFor(size, attemptFromRunID(cand.ItemID, cand.RunID)); sizeErr == nil && held {
 			call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
 			if err != nil {
 				return true, err

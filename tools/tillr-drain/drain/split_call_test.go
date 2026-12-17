@@ -104,6 +104,50 @@ func TestVerifierSplitCallOnS1ExceedingLimits(t *testing.T) {
 	}
 }
 
+func TestVerifierSplitCallHighAttemptSubLimitItemSplits(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200}
+	base, head := commitTestFiles(t, f.root, 2, 10, "high-attempt") // 20 added lines, far under the S1 limits
+	refuse := func(attempt int) {
+		t.Helper()
+		if err := l.recordRefusal(ctx, Candidate{
+			ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, attempt) + "-n1",
+			Worktree: f.root, BaseSHA: base, HeadSHA: head,
+		}, RefusalVerifyNotDone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	callsFor := func() []item.SplitCall {
+		t.Helper()
+		var calls []item.SplitCall
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var err error
+			calls, err = item.ReadSplitCalls(r, parent)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return calls
+	}
+
+	for _, attempt := range []int{1, 2} {
+		refuse(attempt)
+	}
+	if calls := callsFor(); len(calls) != 0 {
+		t.Fatalf("attempts 1-2 on a sub-limit item recorded split calls: %+v", calls)
+	}
+
+	refuse(item.AttemptSplitLimit)
+	calls := callsFor()
+	if len(calls) != 1 {
+		t.Fatalf("attempt %d on a sub-limit item: split calls = %d, want 1: %+v", item.AttemptSplitLimit, len(calls), calls)
+	}
+	if sig := calls[0].Signals; len(sig) != 1 || sig[0].Signal != item.SplitSignalS12 || sig[0].Attempt != item.AttemptSplitLimit || sig[0].AddedLines != 20 {
+		t.Fatalf("unexpected S12 signal: %+v", sig)
+	}
+}
+
 func TestVerifierSplitCallAtOrBelowLimitRecordsNoCallAndNonRequestItemsSplit(t *testing.T) {
 	ctx := context.Background()
 	f, l, parent := splitFixture(t)

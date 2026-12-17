@@ -1381,6 +1381,12 @@ const (
 	SplitCallStatusAmended = "amended"
 
 	SplitSignalS1 = "S1"
+	// SplitSignalS12 is the attempt signal: an item still refused at AttemptSplitLimit
+	// attempts calls a split even when its candidate is under the S1 size limits.
+	SplitSignalS12 = "S12"
+
+	// AttemptSplitLimit is the attempt number at which the S12 signal holds.
+	AttemptSplitLimit = 4
 )
 
 type SplitSignal struct {
@@ -1389,6 +1395,7 @@ type SplitSignal struct {
 	AddedLines     int64  `json:"added_lines,omitempty"`
 	FileLimit      int64  `json:"file_limit,omitempty"`
 	AddedLineLimit int64  `json:"added_line_limit,omitempty"`
+	Attempt        int64  `json:"attempt,omitempty"`
 }
 
 type SplitNoSplit struct {
@@ -1716,6 +1723,10 @@ func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, e
 		}
 		for _, prev := range signals {
 			if prev.Signal == SplitSignalS1 && s1WithinNoSplitHysteresis(prev, sig) {
+				return true, nil
+			}
+			// An S12 answer stands for the item: a later attempt adds no new evidence to split on.
+			if prev.Signal == SplitSignalS12 && sig.Signal == SplitSignalS12 {
 				return true, nil
 			}
 		}
