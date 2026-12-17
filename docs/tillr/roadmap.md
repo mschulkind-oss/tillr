@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Priority review:** 2026-12-15. Reconciled Wave 2 and Wave 3 consumer reliability, hold-recovery, alerting, and multi-roadmap ergonomics items with clear impact and priority against the checkout and live queue.
+**Priority review:** 2026-12-17. Reorganized the active roadmap into explicit milestones above and below the release cutoff, pruned legacy `git-landing` work in favor of `git-lean`, and pulled the most pressing 50% of still-open consumer bugs into accepted above-cutoff milestones.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -34,49 +34,60 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
-## Active Stage 1–4 priorities
+## Milestone 1: Active Consumer Reliability and Drain Stability
 
-These four stages set the order of the open backlog. Each stage names its design. Work in a later stage waits on an earlier stage only where the stage says so.
+Accepted milestone above the release cutoff. Holds the currently admitted Stage 1 consumer fixes and drain stability items already running or queued at the front of the store:
 
-1. **Stage 1: one git-landing implementation.** Unify on the lean Git landing charter so `git-landing` has one implementation. See [core and git-landing separation](../design/tillr-core-and-git-landing.md).
-2. **Stage 2: split decisions at the cheap seat.** Move `split-call` to the `plan` seat and add worker `split` endings that feed it.
-3. **Stage 3: shared blind pooling and a USD cost matrix.** Add shared blind pooling with union-of-findings adjudication and a USD cost matrix in `tillr-trace backtest`, then reuse them for the `tillr-drain` precision and recall ledger.
-4. **Stage 4: composable audit loops.** Build `cal1` and `cal3` from [composable audit loops](../design/composable-audit-loops.md).
+- **Offer-check timeout pause and heavy-check serialization:** Pause the outer worker wall-clock timeout during live `offer-check` runs, serialize heavy checks across `offer-check`, `change-gate`, and `heavy-proof` through a shared bounded cooperative semaphore, and stop alerting or holding `run-ending-call-failed` while a live worker is still retrying `offer-check`.
+- **Pool-cap leak fix on `stage-failed`:** Close failed run records on `stage-failed` so kept lanes never leak running pool-cap slots.
+- **`conflict-answer` design-guard and ping-pong fix:** Exempt `git add/commit/status/diff` from the 10-call non-check shell cap, preserve valid amendment and split statements when no doc commit is required, and break consecutive unapplied `build`/`design` ping-pong loops.
+- **No-split design-churn exclusion and wider `conflict-answer` fence:** Exclude `SPLIT-ANSWER: no-split` runs from the `build`/`design` churn bounce counter while preserving review ping-pong accounting, allow one post-`no-split` build pass past the pre-split breaker, and widen the `conflict-answer` write fence to governing design docs.
+- **Check-node candidate preservation and closing-check brief parity:** Preserve committed `conflict-answer` candidates when `check` exits with a tooling obstacle or missing report, emit all ten required brief sections in the `# Already-on-trunk Closing Check` brief, and allow empty `findings` arrays on passing split closing-check verdicts.
+- **Workflow, worktree, and recovery parity:** Resolve pre-migration default-workflow items to the active lean charter workflow instead of legacy `single-worker@v1`, unify `worktree-budget-overshoot` `in_use` reporting with `tillr-drain why`, auto-reconcile landed-receipt open items, auto-recover `run-link-missing` holds after a landed commit, auto-close stale `heavy-repair-check-*` items once `refs/tillr/green` advances past their target commit, discard stale pre-amendment donor branches when a conflict answer or plan update lands on trunk, turn orphaned `rebased-base.json` bases into retryable `stale-base` refusals instead of `settle-failed`, show accurate `boundary-no-split` reasons in `tillr-view waiting`, and trigger `[roll]` when external or hand-made trunk commits touch `roll.paths`.
+- **Split-call refusal counting:** Count only substantive judge refusals toward the S12 split-call trigger (pending owner ruling against settled split-call rules).
 
-## Current priority sequence
+## Milestone 2: Pressing Consumer Bug Triage (Top 50% Admitted)
 
-Correctness and quota use come before throughput. The wave numbers below identify workstreams, not dispatch order. A demonstrated threat to data, verification or the quota limit interrupts this sequence. An old alarm alone does not.
+Accepted milestone above the release cutoff. Pulls the most pressing 50% of still-real, non-obviated consumer reliability bugs into active delivery:
 
-1. **Ship confirmed consumer fixes under the verified local limits.** Follow the [delivery order and verification record](../tasks/reliability-campaign.md#delivery-order-after-the-pause). Check hosted results separately from local verification. Then ship small verified fixes without waiting for the full audit. Keep the automated drain stopped: publishing source does not authorize deployment or [attended restart](../tasks/reliability-campaign.md#c2-controlled-rollout-and-attended-restart).
-2. **Build replay and exploration together.** Complete [deterministic simulation](../design/drain-deterministic-simulation.md) around a restart during settlement. Deterministic simulation controls event order and faults; fuzzing generates inputs and schedules to explore. Preserve failing cases for exact replay. Use [Quint](../design/drain-quint-protocols.md) to challenge the same protocol in a bounded model and reproduce its counterexamples in Go.
-3. **Finish state-machine checks alongside the campaign.** Continue [the liveness checks](../design/statemap-liveness.md) ([plan](../design/statemap-liveness-plan.md)) and use incident traces to prioritize the [remaining migrations](../design/statemap-remaining-migrations.md). Liveness means work can still reach a conclusion; static checks do not replace runtime recovery evidence.
-4. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](../design/precomputed-context-and-incremental-digests.md) and the [evaluation task](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage), independently where it does not delay confirmed repairs.
-5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
+1. **Deduplicate heavy-red attribution and per-SHA fixers:** Stop repeating heavy-red attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and unblock acquitted items automatically.
+2. **Stop ad-hoc shell failures from filing blocking `defect-*` items:** Prevent transient or ad-hoc failing shell commands inside lanes from filing `defect-*` items that trap unrelated items in `conflict-whale`.
+3. **Post-relaunch dead-keeper detection and non-fast-forward push classification:** Detect dead keeper PIDs immediately after container relaunch and classify non-fast-forward push rejections accurately instead of retrying blindly.
+4. **Eliminate mechanical hold stranding across full drains:** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
+5. **Stop loop 99% CPU spin on `SIGTERM` / canceled context:** Exit the lane scratch sweep cleanly when the loop context is canceled during stop or restart.
+6. **Cap orphaned `conflict-answer` node restarts:** Bound orphaned workflow restarts on `conflict-answer` nodes instead of looping over 100 consecutive restarts.
+7. **Classify post-gate Claude judge quota refusals as `backend-window`:** Recognize 5-hour quota refusals from the review seat as `backend-window` instead of `judge-unreadable` or `missing-output`.
+8. **Reconcile `SQLITE_BUSY` lander harness errors when a final receipt exists:** Treat an item with a committed final landed receipt on trunk as landed instead of leaving it `in-queue` under `land-harness-error`.
+9. **Fix `run.ending-call-failed` schema/offer rejections and partial timeout spend:** Reduce ending-call schema rejections and record partial token and cost usage on runs reclaimed at their lease limit instead of zero.
+10. **Allow legitimate `git -c core.hooksPath=/dev/null clone` in test fixtures:** Permit read-only or temp-dir test-fixture clones inside `tillr-shim` without loosening the hook-bypass guard on the repository worktree.
+11. **Remove hardcoded `docs/tillr/roadmap.md` assumption from Principle-Zero checks and speed up worktree removal:** Use the configured roadmap paths for Principle-Zero boundary checks and avoid slow recursive worktree deletion stalls.
+12. **Eliminate `worktree-registry.lock` `stage-failed` timeouts and auto-defect tooling-worktree judge mismatches:** Bound registry lock wait contention and ensure tooling-worktree defects target the right diff and judge brief.
 
-## Near-term: queued from recent discussion
+## Milestone 3: Lean Charter Completion, Cheap Splits, Blind-Pooled Judging, and Audit Loops
 
-These items are queued with no owner ruling pending. Each one names its first step. Its detail lives in the linked design, or in the entry it extends.
+Accepted milestone above the release cutoff. Holds the currently admitted Stage 2 through Stage 4 roadmap items and tactical stopgaps so the active queue stays intact when roadmap syncing resumes:
 
-- **Fast rolls on `refs/tillr/green`.** Fix the doctor rolled-binary test and the two pre-existing `tillr-view` root tests, so that rolls advance `refs/tillr/green` cleanly. Read the [roll lifecycle](../reference/roll-lifecycle-transitions.md) first.
+1. **Zero-cost front door for `conflict-answer` `check`:** Add a deterministic path and symbol linter in front of the expensive `check` seat in the [conflict-answer check](../reference/tillr-conflict-answer-check.md) (design settled in `03855282`).
+2. **Drop the unused Neon `open` step from `scouted-design`:** Remove the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) as a tactical stopgap ahead of the unified Context DAG and Designer Context pass.
+3. **Stage 2: lean charter as sole Git implementation and cheap split decisions:** Complete consolidation on `git-lean` as the sole Git landing charter (with zero work on legacy `git-landing` paths), move `split-call` to the cheap `plan` seat, and add worker-initiated early `split` endings on `work` nodes.
+4. **Stage 3: shared blind pooling and USD cost matrix:** Encode shared blind-pooling union-of-findings adjudication, ground-truth scoring, and a real USD cost matrix in `tillr-trace backtest`, then reuse them for opt-in parallel multi-model judging and the live precision/recall ledger in `tillr-drain`.
+5. **Stage 4: composable audit loops and Pi fork removal:** Build `cal1` (audit-loop engine) and `cal3` (uniform Pi, Claude Code, and AGY check-in hooks) from [composable audit loops](../design/composable-audit-loops.md), and complete Pi fork removal once the open owner rulings on Pi fork flags and retirement preconditions clear.
 
-- **Zero-cost front door for `conflict-answer` `check`.** Add a deterministic path and a symbol linter in front of the expensive `check` seat in the [conflict-answer check](../reference/tillr-conflict-answer-check.md). The audit found about 72% of contradictions are catchable without a model, so the check seat sees only the rest.
+## Milestone 4: Remaining Consumer Bugs and Ergonomics (Below Cutoff)
 
-- **Drop the unused Neon `open` step from `scouted-design`.** Tactical stopgap. Remove the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) and replace it with a cheap pre-gather packet and curated tool and sub-agent guidance.
+Held below the release cutoff until Milestones 1 through 3 drain. Holds the remaining 50% of still-real consumer bugs and follow-up ergonomics:
 
-- **Context DAG and Designer Context, one design pass.** Consider these together: the [precomputed context DAG and incremental digests](../design/precomputed-context-and-incremental-digests.md), designer scouts, cheap pre-gather packets, the compacted designer handoff, and design-to-build lineage (so [`conflict-answer`](../reference/tillr-conflict-answer-check.md) can inherit the design's handoff). Benchmark the result with Stage 3's blind-pooling adjudication harness before ruling on it. The two stopgaps above ship on their own and do not wait for this pass.
-
-- **Seat backtests.** Run the `plan`, `judge` and `design` seat backtests once Stage 3's blind-pooling adjudication and USD cost matrix land, so these runs compare real cost. The compacted designer handoff and design-to-build lineage are scoped in the Context DAG and Designer Context pass above.
-- **Pi fork removal.** Verify the upstream `turn_end` usage fields. Then drop the three fork-only flags, default `call-blocks` on, and remove `parked-tool-calls`.
-
-- **Workspace disk retention.** Add bounded pruning for stale durable worktrees, old roll directories and idle lane directories. Extend [tiered scratch placement and worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md).
-
-- **Observatory `/trace` polish.** Track the follow-ups from the `/trace` Pass 4 walkthrough in the [observatory redesign](../reference/observatory-redesign.md).
-
-- **Lean-charter consumer retros.** Four net-new items from the lean-charter consumer retro:
-  - Auto-file a follow-up fix item from structured split closing-check defects, so an item does not sit idle waiting for whale intervention.
-  - Preserve partial token and cost accounting on reclaimed and timed-out runs, and carry prior judge blockers forward on `cause=gate` reruns.
-  - Collapse the `drain-item-fifth-attempt` and `repeated-refusals` double alert when an item is already advancing after a split, and auto-retry stale `judge-unreadable` holds.
-  - Add a lightweight periodic post-landing smoke signal for repos that do not track `refs/tillr/green`.
+- **Pool-branch and graduation fence:** Fix `pool-lane` `lane-branch-held` contention and graduation write-fence catch-22s.
+- **Judge amend pre-commit hooks:** Ensure judge `git commit --amend --no-edit` does not trip repository pre-commit hooks unexpectedly.
+- **Fault re-derivation on `candidate-record-mismatch`:** Prevent `clear-fault` from immediately re-deriving identical `candidate-record-mismatch` faults without superseding the run.
+- **Refusal detail accumulation:** Stop `drain.refusal` from concatenating already-fixed findings from earlier attempts into later refusal details and watch alerts.
+- **Trunk-obstacle return base freshness:** Refresh the staged base SHA on trunk-obstacle returns so preserved worktrees do not keep colliding with stale bases.
+- **Watch wake `triage-failed` and stale sequence recovery:** Prevent `triage-failed` alerts from lingering open across stale sequence numbers.
+- **Provider quota failover and probe auth:** Handle Claude managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
+- **Scout empty final turn and dirty-trunk overdue alerts:** Guard against empty final turns on flash scout models and suppress false `gate-verdict-overdue` alerts on candidates held for dirty trunk.
+- **Judge fail with `RESULT: done` routing:** Ensure a judge `Verdict: FAIL` never routes to gate/landing even if the agent also emitted `RESULT: done`.
+- **Context DAG, seat backtests, and Observatory `/trace` polish:** Run the unified Context DAG and Designer Context pass, run `plan`/`judge`/`design` seat backtests on Stage 3's blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [observatory redesign](../reference/observatory-redesign.md).
+- **Lean-charter consumer retro follow-ups:** Auto-file follow-up fix items from structured split closing-check defects, collapse duplicate `drain-item-fifth-attempt` / `repeated-refusals` alerts when a split is advancing, and add a lightweight periodic post-landing smoke signal for repos without `refs/tillr/green`.
 
 ## Recently shipped
 
@@ -669,39 +680,30 @@ and judgment:
    [`OQ-AMR3`](../design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3)
    (`D-AMR1`–`D-AMR5` settled 2026-12-09).
 
-## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
+## Milestone: Declarative Domain Policy and Core Separation
 
-Ordered after the `statemap` core drain migrations: tie the remaining core-and-charter separation
-units together with declarative domain policy (borrowing Gas City's best ideas without
-bi-directional `gc` runtime coupling) so `chart` and other non-Git consumers are first-class
-citizens on the same queue-and-graph substrate.
+Ordered below the release cutoff after the `statemap` core drain migrations: tie core-and-charter separation together with declarative domain policy (borrowing Gas City's best ideas without bi-directional `gc` runtime coupling) so `chart` and other non-Git consumers are first-class citizens on the same queue-and-graph substrate. Legacy `git-landing` work is retired; `git-lean` is the sole Git charter.
 
-1. [Core and `git-landing` charter separation](../design/tillr-core-and-git-landing.md)
-   ([build plan](../design/tillr-core-and-git-landing-plan.md)): complete the remaining units
-   (`cg1`–`cg5` [3/6] — charter `finished_by_state` Observatory views, `detail` hook panel,
-   `blocked`-item waiting parity, charter `graph_policy` and `workflow-size-budget` hold, and
-   `after-completion` hooks).
-
-2. [Declarative domain policy and core-vs.-domain boundary](../design/declarative-domain-policy.md)
+1. [Declarative domain policy and core-vs.-domain boundary](../design/declarative-domain-policy.md)
    (backed by [Gas City borrowing research](../research/gascity-borrowing.md)):
-   umbrella architecture splitting domain-agnostic `tillr` core from Git-landing specifics and
+   umbrella architecture splitting domain-agnostic `tillr` core from Git specifics and
    setting the `.sm` / TOML / JSON three-format contract.
 
-3. [P1: Declarative review and iteration loops](../design/declarative-review-loops.md):
-   first declarative build after `statemap` core migrations — adds `extends`, `[vars]`,
+2. [P1: Declarative review and iteration loops](../design/declarative-review-loops.md):
+   first declarative build after `statemap` core migrations. Adds `extends`, `[vars]`,
    compile-time `condition`, layer-shadowed `description_file`, and orchestrator-driven `[check]`
    review-fix subtrees (`0`/`75`/`78`/nonzero exit split) to extract hardcoded post-gate review
    loops from `tools/tillr-drain/drain/`.
 
-4. [P2: Declarative escalation ladders and retry/exhaustion policy](../design/declarative-escalation-ladders.md):
-   after P1 because it consumes loop stall/failure outcomes — extracts `holdrules.Rules`,
+3. [P2: Declarative escalation ladders and retry/exhaustion policy](../design/declarative-escalation-ladders.md):
+   after P1 because it consumes loop stall/failure outcomes. Extracts `holdrules.Rules`,
    escalation rung chains, and transient retry `on_exhausted` policies into validated declarative
    config statically verified against `.sm` states and live executable handler registries.
 
-5. [P3: Portable domain packs and no-fork overrides](../design/portable-domain-packs.md):
+4. [P3: Portable domain packs and no-fork overrides](../design/portable-domain-packs.md):
    after P1 and P2 because it bundles charters, loops, ladders, checks, and watch rules into
    `packs.lock`-pinned domain packs with `[[patches.*]]` no-fork overrides and secret-by-pointer
-   `credentials.toml`, extracting `git-landing` from core so `chart` ships a clean peer pack.
+   `credentials.toml`, extracting `git-lean` from core so `chart` ships a clean peer pack.
 
 ## 1. A clone that builds and tests
 
