@@ -63,11 +63,35 @@ type backtestStream struct {
 	Model   string
 	Tokens  int64
 	CostUSD float64
+	// Error is the errorMessage of an assistant message that stopped with
+	// stopReason "error". An errored stream has no verdict.
+	Error string
+}
+
+// backtestStreamError is the assistant-message shape Pi writes when a provider
+// call fails; it appears on message_end and turn_end lines.
+type backtestStreamError struct {
+	Message struct {
+		Role         string `json:"role"`
+		StopReason   string `json:"stopReason"`
+		ErrorMessage string `json:"errorMessage"`
+	} `json:"message"`
 }
 
 func parseBacktestStream(raw []byte) backtestStream {
 	s := backtestStream{Verdict: backtestVerdictFromFooter(raw)}
 	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if bytes.Contains(line, []byte(`"stopReason"`)) || bytes.Contains(line, []byte(`"errorMessage"`)) {
+			var e backtestStreamError
+			if json.Unmarshal(line, &e) == nil && e.Message.Role == "assistant" &&
+				(e.Message.StopReason == "error" || e.Message.ErrorMessage != "") {
+				s.Error = e.Message.ErrorMessage
+				if s.Error == "" {
+					s.Error = "assistant stopped with stopReason error"
+				}
+				s.Verdict = ""
+			}
+		}
 		if !bytes.Contains(line, []byte(`"turn_end"`)) {
 			continue
 		}
@@ -323,8 +347,9 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 
 // BacktestOutcome is one candidate's run of one case.
 type BacktestOutcome struct {
-	Status  string // ok, timeout, no-footer, failed
-	Verdict string // PASS, FAIL, or "" when there is no footer
+	Status  string // ok, timeout, error, no-footer, failed
+	Verdict string // PASS, FAIL, or "" when there is no footer or the stream errored
+	Error   string // the Pi errorMessage when Status is error
 	CostUSD float64
 	Tokens  int64
 	WallMS  int64
@@ -376,6 +401,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	defer artifact.Close()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = job.Worktree
+	cmd.Env = piRunnerEnv(os.Environ())
 	cmd.Stdin = prompt
 	cmd.Stdout = artifact
 	start := time.Now()
@@ -383,10 +409,12 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	wall := time.Since(start).Milliseconds()
 	raw, _ := os.ReadFile(job.ArtifactFile)
 	stream := parseBacktestStream(raw)
-	out := BacktestOutcome{Verdict: stream.Verdict, CostUSD: stream.CostUSD, Tokens: stream.Tokens, WallMS: wall}
+	out := BacktestOutcome{Verdict: stream.Verdict, Error: stream.Error, CostUSD: stream.CostUSD, Tokens: stream.Tokens, WallMS: wall}
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		out.Status = "timeout"
+	case stream.Error != "":
+		out.Status = "error"
 	case stream.Verdict == "":
 		out.Status = "no-footer"
 		if runErr != nil {
@@ -396,6 +424,20 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 		out.Status = "ok"
 	}
 	return out
+}
+
+// piRunnerEnv is the child environment for a candidate run. It drops an ambient
+// PI_CACHE_RETENTION, as run-pi does for a backend whose cache_retention is
+// "short" or "none": a replay has no cache to keep, and a model that refuses
+// long retention fails the call with a 400 instead of a verdict.
+func piRunnerEnv(environ []string) []string {
+	env := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "PI_CACHE_RETENTION=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 // BacktestCell is one candidate on one case, with the scored outcome.

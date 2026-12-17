@@ -55,6 +55,58 @@ func TestBacktestStreamVerdictAndTotals(t *testing.T) {
 	}
 }
 
+// A Pi API error arrives as an assistant message with stopReason "error" and
+// zero usage. It must never score PASS, even when a footer says done.
+const backtestStreamAPIError = `{"type":"message_end","message":{"role":"assistant","provider":"github-copilot","model":"mai-code-2","stopReason":"error","errorMessage":"400 cache_control: ttl 24h is not supported for this model","usage":{"totalTokens":0,"cost":{"total":0}}}}
+{"type":"turn_end","message":{"role":"assistant","provider":"github-copilot","model":"mai-code-2","stopReason":"error","errorMessage":"400 cache_control: ttl 24h is not supported for this model","usage":{"totalTokens":0,"cost":{"total":0}}}}
+RESULT: done
+`
+
+func TestBacktestStreamAPIErrorIsNotPass(t *testing.T) {
+	s := parseBacktestStream([]byte(backtestStreamAPIError))
+	if s.Verdict == "PASS" {
+		t.Fatalf("errored stream verdict = PASS, want no verdict")
+	}
+	if s.Error != "400 cache_control: ttl 24h is not supported for this model" {
+		t.Fatalf("stream error = %q, want the errorMessage", s.Error)
+	}
+}
+
+func TestBacktestPiRunnerScoresAPIErrorAsError(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	stub := filepath.Join(dir, "pi")
+	stream := filepath.Join(dir, "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(backtestStreamAPIError), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ncat "+stream+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := PiRunner{Bin: stub}.RunCase(t.Context(), BacktestJob{
+		Candidate:    BacktestCandidate{Label: "mai", Model: "github-copilot/mai-code-2"},
+		Worktree:     dir,
+		PromptFile:   prompt,
+		ArtifactFile: filepath.Join(dir, "artifact.jsonl"),
+	})
+	if out.Status != "error" || out.Verdict != "" {
+		t.Fatalf("status/verdict = %q/%q, want error/empty", out.Status, out.Verdict)
+	}
+	if out.Error != "400 cache_control: ttl 24h is not supported for this model" {
+		t.Fatalf("outcome error = %q", out.Error)
+	}
+}
+
+func TestBacktestPiRunnerEnvDropsCacheRetention(t *testing.T) {
+	env := piRunnerEnv([]string{"HOME=/h", "PI_CACHE_RETENTION=long", "PI_CODING_AGENT_DIR=/d"})
+	if strings.Join(env, " ") != "HOME=/h PI_CODING_AGENT_DIR=/d" {
+		t.Fatalf("env = %q, want PI_CACHE_RETENTION removed", env)
+	}
+}
+
 func TestBacktestCandidateSpec(t *testing.T) {
 	c, err := parseBacktestCandidate("cheap=github-copilot/claude-haiku-5.5:low")
 	if err != nil {
