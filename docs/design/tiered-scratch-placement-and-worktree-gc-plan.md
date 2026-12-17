@@ -2,28 +2,29 @@
 title: "Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-16
+updated: 2026-12-17
 planning-actions: none
 depends-on:
   - tiered-scratch-placement-and-worktree-gc.md
-summary: "Surveyed at commit 50ca72816780: three build slices (tsp1 through tsp3) completing TILLR-86 by extending .tillr.toml [storage] in tools/tillr/settings/storage.go with scratch_dir and ephemeral_dir (alongside the seven existing retention/compaction keys) plus settings.ReadStorage / settings.ParseStorage and wiring them into tools/tillr-gate spillover, routing telemetry.db, warm lane pools, run logs (LoopDir), and detached-pool spillover to Tier 2 across tools/tillr-drain and tools/tillr/watch, and running unconditional git worktree prune plus Tier-2 LoopDir GC in dirgc."
+summary: "Surveyed at commit b71343e2b00d (building on 50ca72816780): four build slices (tsp1 through tsp4) completing TILLR-86 and workspace disk retention by extending .tillr.toml [storage] in tools/tillr/settings/storage.go with scratch_dir and ephemeral_dir plus settings.ReadStorage / settings.ParseStorage and wiring them into tools/tillr-gate spillover, routing telemetry.db, warm lane pools, run logs (LoopDir), and detached-pool spillover to Tier 2 across tools/tillr-drain and tools/tillr/watch, running unconditional git worktree prune plus Tier-2 LoopDir GC in dirgc, and adding bounded SweepStaleRollDirs and SweepStaleDurableWorktrees retention sweepers wired into dirgc.Run, tillr-drain gc, and (*Loop).runPeriodicDirGC."
 ---
 
 # Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC — implementation plan
 
 **Design:** [`tiered-scratch-placement-and-worktree-gc.md`](./tiered-scratch-placement-and-worktree-gc.md)
-**Tree surveyed at:** `50ca72816780` (2026-12-16)
+**Tree surveyed at:** `b71343e2b00d` (2026-12-17; original `TILLR-86` survey at `50ca72816780`)
 
-Decisions [`D-TSP1`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP1)–[`D-TSP5`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP5) are designer's decisions (synthesized from filed request `TILLR-86`, the warm-resource-pooling spec, and code inspection), which the owner may overturn. Tasks `tsp1` through `tsp3` wait on zero open questions.
+Decisions [`D-TSP1`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP1)–[`D-TSP7`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP7) are designer's decisions (synthesized from filed request `TILLR-86`, the filed workspace-disk-retention request, the warm-resource-pooling spec, and code inspection), which the owner may overturn. Tasks `tsp1` through `tsp4` wait on zero open questions.
 
-## Ground truth on HEAD (`50ca72816780`)
+## Ground truth on HEAD (`b71343e2b00d`)
 
 - **`tools/tillr/settings/storage.go` and `tools/tillr/settings/settings.go`**: `settings.go` defines `Pool` with `ReadPool` / `ParsePool`, already allows `"storage"` in `settings.Read`'s strict table allowlist, initializes `Settings.Storage` via `DefaultStorage()`, and dispatches `[storage]` to `parseStorage(path, values)` in `storage.go`. `storage.go` already defines `type Storage struct`, `DefaultStorage()`, and `parseStorage` for the seven retention/compaction keys (`terminal_grace_days`, `archive_retention_days`, `raw_retention_hours`, `rollup_5m_days`, `rollup_1h_days`, `payload_compress_threshold_bytes`, `compaction_size_threshold_mb`, tested in `tools/tillr/settings/storage_test.go`), without `scratch_dir`, `ephemeral_dir`, `ReadStorage`, or `ParseStorage`.
 - **`tools/tillr-gate/internal/storage/storage.go`**: defines `ResolveGateCacheRoot`, `ResolveEphemeralDir`, `ResolveEphemeralDirWithStatus`, and `HasTier1Headroom` (`max(25%, 2 GiB)`), reading only environment variables (`TILLR_EPHEMERAL_DIR`, `TILLR_SCRATCH_DIR`) without consulting `.tillr.toml` `[storage]`.
 - **`tools/tillr-drain/internal/detachedpool/pool.go`** and **`tools/tillr-drain/internal/lanepool/warm_pool.go`**: implement `ResolveDetachedRoot`, `HasTier1Headroom`, and `Tier2LanePoolRoot` (`[pool] tier2_dir` > `TILLR_SCRATCH_DIR` > `<laneRoot>/.pool-lanes`), without `[storage] scratch_dir` / `ephemeral_dir` defaults.
 - **`tools/tillr-drain/internal/telemetrydb/telemetrydb.go`** (`SiblingPath`) and **`tools/tillr/watch/telemetry_source.go`** (`telemetryDBPath`): hard-code `filepath.Join(filepath.Dir(stateDBPath), "telemetry.db")`, ignoring `TILLR_SCRATCH_DIR` and `[storage] scratch_dir`.
 - **`tools/tillr-drain/internal/drainmodel/spans.go`** (`LoopDir`, `RunDir`), **`tools/tillr-drain/internal/worktreebudget/budget.go`** (`MeasureRunLogs`), and **`tools/tillr-drain/internal/dirgc/gc.go`** (`gcLoopRuns`): hard-code `<root>/.tillr/loop`.
-- **`tools/tillr-drain/internal/dirgc/gc.go`** (`Run`, `gcLaneRoot`): already reclaims clean non-active, non-pool lane worktrees within `DefaultRetainAge` (`7d`) into `Report.PrunedWorktrees` (reason `"terminal-worktree"` / `"clean-idle-worktree"`) while preserving parent lane metadata, **but** still invokes `git worktree prune` only when `removedAnyWorktree` is true in that pass and hard-codes `<root>/.tillr/loop` in `gcLoopRuns`.
+- **`tools/tillr-drain/internal/dirgc/gc.go`** (`Run`, `gcLaneRoot`) and **`tools/tillr-drain/internal/dirgc/cache_shards.go`** (`DefaultShardScanRoots`, `SweepCacheDirs`, `SweepStaleShardDirs`): `gcLaneRoot` already prunes expired terminal/orphan lane dirs and reclaims clean non-active, non-pool lane worktrees within `DefaultRetainAge` (`7d`) into `Report.PrunedWorktrees` (reason `"terminal-worktree"` / `"clean-idle-worktree"`) while preserving parent lane metadata, **but** still invokes `git worktree prune` only when `removedAnyWorktree` is true in that pass, hard-codes `<root>/.tillr/loop` in `gcLoopRuns`, and has no sweepers for orphaned `tillr-roll-*` / `tillr-build-*` directories or external durable git worktrees.
+- **`tools/tillr-roll/roll/lifecycle.go`** (`newRollSession`) and **`tools/tillr-roll/roll/roll.go`** (`Roll`): create `<parent-of-live>/tillr-roll-*` staging directories while holding an exclusive `flock` on `<parent-of-live>/tillr-roll.lock`; `.justfile` (`tillr-build`) similarly creates `tillr-build-*` staging directories.
 - **`tools/tillr-drain/architecture_test.go`** (`TestArchitecture`): forbids new domain `.go` files in `tools/tillr-drain/drain/`, limits `*_bridge.go` and `*_aliases.go` wrappers to at most 10 lines, and bounds `struct Loop` field and mutex counts.
 
 ## Map and traps
@@ -101,3 +102,25 @@ Run `just format` and `just pack-sync` before committing.
   - **c2:** Non-dry-run `dirgc.Run` unconditionally invokes `git worktree prune` so stale `.git/worktrees/*` entries are reaped even when no lane directory or worktree was removed in the pass.
   - **c3:** `dirgc.Options.LoopDir` (defaulting to `drainmodel.LoopDir(root)` when empty) is wired through `gcLoopRuns` and `tools/tillr-drain/drain/worktree_collect.go` so expired terminal `run-*` directories in Tier 2 are garbage-collected.
   - **c4:** Targeted unit tests in `tools/tillr-drain/internal/dirgc/gc_test.go`, `TestArchitecture`, `just format`, and `go run -C tools/tillr ./cmd/pack-sync-check` pass cleanly.
+
+### Task tsp4: Add bounded retention pruning for stale roll directories and stale durable worktrees
+
+Implement [`D-TSP6`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP6) and [`D-TSP7`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP7) ([Section 2.5](./tiered-scratch-placement-and-worktree-gc.md#25-bounded-retention-for-stale-roll-directories-and-durable-worktrees-d-tsp6-d-tsp7)), together with unconditional non-dry-run `git worktree prune` from [`D-TSP5`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP5), keeping `tools/tillr-drain` `TestArchitecture` green (no new domain `.go` file in `tools/tillr-drain/drain/`, `*_bridge.go` / `*_aliases.go` wrappers at most 10 lines, and `struct Loop` within its field and mutex ceilings):
+
+1. In [`tools/tillr-drain/internal/dirgc/`](../../tools/tillr-drain/internal/dirgc/) (e.g., `workspace_retention.go`), add `SweepStaleRollDirs` (`DefaultRollDirMaxAge = 24h`, `DefaultRollDirMaxBytes = 1 GiB`, `IsStaleRollDirName` matching `tillr-roll-*` and `tillr-build-*`, `DefaultRollScanRoots`, `RollSweepOptions`, `RollSweepReport`) with fail-closed `tillr-roll.lock` `flock` protection (`"active-roll-lock"`), `HasLiveProcess` protection (`"live-process"`), strict dotfile/`.yolo`/symlink/non-matching-sibling exclusion, oldest-first age and byte-cap eviction, `MaxItemsPerPass`, and `DryRun`.
+2. In the same package, add `SweepStaleDurableWorktrees` (`DefaultDurableWorktreeMaxAge = 24h`, `DefaultDurableWorktreeMaxCount = 20`, `DefaultDurableWorktreeMaxBytes = 2 GiB`, `DefaultDurableWorktreeRoots`, `DurableWorktreeSweepOptions`, `DurableWorktreeSweepReport`) verifying regular `.git` file `gitdir:` ownership inside `<repoGitCommonDir>/worktrees/` (max depth 2, never touching dotfiles/`.yolo*`, symlinks, `RepoRoot`, `<RepoRoot>/.tillr/`, warm pools, or standalone repos), skipping `ActivePaths`, admin `locked` worktrees, `HasLiveProcess`, and dirty worktrees (`isWorktreeDirty`), evicting stale/over-budget worktrees oldest-first via `git worktree remove --force` (with `os.RemoveAll` fallback), and honoring `MaxItemsPerPass` and `DryRun`.
+3. In [`tools/tillr-drain/internal/dirgc/gc.go`](../../tools/tillr-drain/internal/dirgc/gc.go) (`Options`, `Report`, `Run`), [`tools/tillr-drain/gc_face.go`](../../tools/tillr-drain/gc_face.go) (`gcFace`), and [`tools/tillr-drain/drain/worktree_collect.go`](../../tools/tillr-drain/drain/worktree_collect.go) (`runPeriodicDirGC`), wire `SweepStaleRollDirs` and `SweepStaleDurableWorktrees` under the shared `MaxItemsPerPass` budget, enable default roll and durable-worktree roots in `gcFace` (with optional `--roll-root` and `--durable-worktree-root` flags) and `runPeriodicDirGC`, collect active lane/pool worktree paths into `ActivePaths`, and execute unconditional `git worktree prune` on every non-dry-run `dirgc.Run` pass after lane and durable-worktree sweeps complete.
+4. Add unit tests in `tools/tillr-drain/internal/dirgc/` and [`tools/tillr-drain/gc_face_test.go`](../../tools/tillr-drain/gc_face_test.go) verifying pruning of stale roll dirs, stale durable worktrees, and expired terminal/orphan lanes plus clean idle lane worktrees alongside preservation of active runs/leases, active `tillr-roll.lock` holders, live-process dirs, locked/dirty worktrees, non-stale worktrees/roll dirs within retention, unrelated standalone git repos, and dotfiles/`.yolo` metadata.
+
+Run `just format` and `just pack-sync` before committing.
+
+- **Seat:** `build`
+- **Workflow:** `planned-build@v1`
+- **After:** none
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test -timeout 60s ./internal/dirgc -run 'Test(SweepStaleRoll|SweepStaleDurableWorktree|Run.*(Roll|DurableWorktree|WorktreePrune|Terminal|Idle))' && go -C tools/tillr-drain test -timeout 60s . -run '^(TestGC|TestArchitecture)$' && go run -C tools/tillr ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `SweepStaleRollDirs` prunes expired and over-budget `tillr-roll-*` and `tillr-build-*` directories oldest-first while failing closed on an active `tillr-roll.lock` `flock` or live process and never touching dotfiles/`.yolo` metadata, `.tillr-schema-roll-*`, `bin/`, lock/stamp files, or symlinks.
+  - **c2:** `SweepStaleDurableWorktrees` prunes stale clean linked git worktrees of the current repository under configured/default durable worktree roots within age/count/byte/pass bounds while preserving active paths/runs, locked or dirty worktrees, live-process directories, non-stale worktrees within retention, standalone repos, symlinks, and dotfiles/`.yolo` metadata.
+  - **c3:** `dirgc.Run`, `tillr-drain gc`, and `(*Loop).runPeriodicDirGC` integrate both sweepers with existing `gcLaneRoot` idle/terminal lane GC and unconditional non-dry-run `git worktree prune` while keeping `TestArchitecture` green.
+  - **c4:** Targeted unit tests in `tools/tillr-drain/internal/dirgc/` and `tools/tillr-drain/gc_face_test.go`, `TestArchitecture`, `just format`, and `go run -C tools/tillr ./cmd/pack-sync-check` pass cleanly.
