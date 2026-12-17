@@ -46,6 +46,8 @@ func TestWriteTxPublishesOnlyAfterCommitAndSeesCommittedRowsOnWake(t *testing.T)
 	var sockPath string
 	select {
 	case sockPath = <-ready:
+	case err := <-serveDone:
+		t.Fatalf("relay did not become ready: Serve returned %v", err)
 	case <-time.After(hangGuard):
 		t.Fatal("relay did not become ready")
 	}
@@ -168,6 +170,8 @@ func TestDrainObservationEventsDoNotWakeQueueButMutationsDo(t *testing.T) {
 	var sockPath string
 	select {
 	case sockPath = <-ready:
+	case err := <-serveDone:
+		t.Fatalf("relay did not become ready: Serve returned %v", err)
 	case <-time.After(hangGuard):
 		t.Fatal("relay did not become ready")
 	}
@@ -287,6 +291,8 @@ func TestWriteTxDerivesTopicsAndSucceedsWithoutRelay(t *testing.T) {
 	}()
 	select {
 	case <-ready:
+	case err := <-serveDone:
+		t.Fatalf("relay did not become ready: Serve returned %v", err)
 	case <-time.After(hangGuard):
 		t.Fatal("relay did not become ready")
 	}
