@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -218,7 +219,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work); err != nil {
 					return nil, nil, err
 				} else if noBerth {
 					continue
@@ -261,12 +262,12 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		if itemID != "" && (expressByID[itemID] || settledItems[itemID]) {
 			continue
 		}
-		if stale, err := staleDrainingHold(r, faults, itemID); err != nil {
+		if stale, err := staleDrainingHold(r, faults, itemID, runID, work); err != nil {
 			return nil, nil, err
 		} else if stale {
 			continue
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, runID, work); err != nil {
 			return nil, nil, err
 		} else if noBerth {
 			continue
@@ -461,10 +462,10 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 // runHoldsNoPoolBerth reports whether a leased run must not count against an
 // ordinary or express pool cap. A run that has already ended (exited, failed
 // to start, timed out, or interrupted) has finished and holds no berth, and a
-// run still marked running whose runner process is provably dead is stale. A
-// staged, stopping, or paused run and a run with unknown liveness keep their
-// berth.
-func runHoldsNoPoolBerth(r *store.Reader, runID string) (bool, error) {
+// run still marked running whose runner process is provably dead in the same
+// loop domain is stale. A staged, stopping, paused, foreign-domain, or
+// unknown-liveness run keeps its berth.
+func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork) (bool, error) {
 	if runID == "" {
 		return false, nil
 	}
@@ -490,7 +491,76 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string) (bool, error) {
 			// Liveness is unknown: keep the berth rather than free a live worker's slot.
 			return false, nil
 		}
-		return !live, nil
+		if live {
+			return false, nil
+		}
+		otherDomain, err := runOwnedByOtherDomain(r, runID, work)
+		if err != nil {
+			return false, err
+		}
+		return !otherDomain, nil
+	}
+	return false, nil
+}
+
+func runHasProvablyLiveRunner(r *store.Reader, runID string, work *PendingWork) (bool, error) {
+	if runID == "" {
+		return false, nil
+	}
+	var state string
+	var runnerPID int64
+	var runnerStart sql.NullString
+	err := r.QueryRow(`SELECT state, COALESCE(runner_pid, 0), runner_start FROM runs WHERE run_id = ?`, runID).Scan(&state, &runnerPID, &runnerStart)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state != run.StateRunning || runnerPID <= 0 || runnerStart.String == "" {
+		return false, nil
+	}
+	live, err := run.RunnerProcessLive(int(runnerPID), runnerStart.String)
+	if err != nil {
+		return false, nil
+	}
+	if live {
+		return true, nil
+	}
+	return runOwnedByOtherDomain(r, runID, work)
+}
+
+func runOwnedByOtherDomain(r *store.Reader, runID string, work *PendingWork) (bool, error) {
+	here, err := presence.CurrentOwner()
+	if err != nil || here == nil {
+		return false, nil
+	}
+	if work != nil {
+		return presence.FromOtherDomain(work.Owner, here) || presence.FromOtherDomain(work.Examiner, here), nil
+	}
+	if r == nil || runID == "" {
+		return false, nil
+	}
+	var rawOwner, rawExaminer sql.NullString
+	err = r.QueryRow(
+		`SELECT json_extract(payload,'$.loop_owner'), json_extract(payload,'$.examination_owner')
+		 FROM events WHERE kind IN ('drain.started','drain.node-advanced','drain.graph-changed') AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`,
+		runID,
+	).Scan(&rawOwner, &rawExaminer)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, raw := range []sql.NullString{rawOwner, rawExaminer} {
+		if !raw.Valid || raw.String == "" || raw.String == "null" {
+			continue
+		}
+		var owner presence.Owner
+		if json.Unmarshal([]byte(raw.String), &owner) == nil && presence.FromOtherDomain(&owner, here) {
+			return true, nil
+		}
 	}
 	return false, nil
 }
@@ -732,29 +802,39 @@ func RunItemID(r *store.Reader, runID string) (string, error) {
 
 // staleDrainingHold reports whether a draining lane's item has no live worker to
 // wait on: a stale-base hold, or an item blocked waiting on the owner. Such a lane
-// keeps no ordinary berth.
-func staleDrainingHold(r *store.Reader, faults map[string]runhistory.ItemFault, itemID string) (bool, error) {
+// keeps no ordinary berth unless its runner process is still provably live.
+func staleDrainingHold(r *store.Reader, faults map[string]runhistory.ItemFault, itemID, runID string, work *PendingWork) (bool, error) {
 	if itemID == "" {
 		return false, nil
 	}
-	if f, held := faults[itemID]; held && f.Reason == drainmodel.ReasonStaleBase {
-		return true, nil
-	}
-	var state string
-	if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+	held := false
+	if f, ok := faults[itemID]; ok && f.Reason == drainmodel.ReasonStaleBase {
+		held = true
+	} else {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		if state != drainmodel.StateBlocked {
 			return false, nil
 		}
-		return false, err
+		wait, _, err := item.ReadWaitingOn(r, itemID)
+		if err != nil {
+			return false, err
+		}
+		held = wait != nil && wait.Waiter == "owner"
 	}
-	if state != drainmodel.StateBlocked {
+	if !held {
 		return false, nil
 	}
-	wait, _, err := item.ReadWaitingOn(r, itemID)
+	live, err := runHasProvablyLiveRunner(r, runID, work)
 	if err != nil {
 		return false, err
 	}
-	return wait != nil && wait.Waiter == "owner", nil
+	return !live, nil
 }
 
 func EndedRunHeldOnFault(r *store.Reader, faults map[string]runhistory.ItemFault, itemID, runID string, work *PendingWork) (bool, error) {
@@ -1625,7 +1705,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work); err != nil {
 					return nil, err
 				} else if noBerth {
 					continue
@@ -1656,7 +1736,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				continue
 			}
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, runID, work); err != nil {
 			return nil, err
 		} else if noBerth {
 			continue

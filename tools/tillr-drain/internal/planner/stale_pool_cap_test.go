@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -314,6 +315,156 @@ func TestPlanDispatchesExpressWhileOnlyFinishedAndDeadPIDRunsHoldExpressLane(t *
 			}
 			if got.Action != drainmodel.ActionDispatch {
 				t.Fatalf("item-exp-queued = %+v, want dispatch when finished and dead-PID express runs hold no berth", got)
+			}
+		})
+	}
+}
+
+// TestPlanCountsLiveStaleHeldAndForeignDomainWorkersAgainstMaxAgents pins that
+// an already-running live ordinary worker is counted against --max-agents even
+// when the item has a stale-base/owner-waiting hold or belongs to another loop
+// domain whose PID cannot be probed in local /proc, preventing over-cap 3/2
+// dispatch.
+func TestPlanCountsLiveStaleHeldAndForeignDomainWorkersAgainstMaxAgents(t *testing.T) {
+	t.Parallel()
+	here, err := presence.CurrentOwner()
+	if err != nil || here == nil {
+		t.Fatalf("presence.CurrentOwner() = %v, %v", here, err)
+	}
+	livePID := os.Getpid()
+	liveStart, err := run.ProcessStart(livePID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		mode string
+	}{
+		{name: "live runner with stale-base hold", mode: "stale-base"},
+		{name: "live runner with owner-wait blocked state", mode: "owner-wait"},
+		{name: "foreign-domain live worker", mode: "foreign-domain"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+
+			dir := t.TempDir()
+			adapterPath := filepath.Join(dir, "bin", "pi")
+			if err := os.MkdirAll(filepath.Dir(adapterPath), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+
+			now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+			nowMS := now.UnixMilli()
+			const existingID = "item-request-c782eabc01"
+			const existingRunID = "run-item-request-c782eabc01-a1-n2"
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, 'Existing build', 'in-queue', 'build', 0, ?)`, existingID, nowMS); err != nil {
+					return err
+				}
+				for _, id := range []string{"item-plan-1", "item-plan-2", "item-plan-3"} {
+					if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'build', 0, ?)`, id, id, nowMS); err != nil {
+						return err
+					}
+					if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "in-queue"}, now); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, ?, ?, NULL)`, existingID, drainmodel.LaneStateLeased, existingRunID); err != nil {
+					return err
+				}
+				pid, start := livePID, liveStart
+				if tc.mode == "foreign-domain" {
+					pid, start = 2147483646, "foreign-start"
+					otherOwner := *here
+					otherOwner.Domain = here.Domain + "-other"
+					if err := runhistory.AppendEffectOn(tx, runhistory.DispatchStartedKind, "run", existingRunID, map[string]any{
+						"loop_owner": otherOwner,
+						"decision": map[string]any{
+							"item_id": existingID,
+							"lane_id": existingID,
+							"action":  drainmodel.ActionDispatch,
+							"attempt": 1,
+							"run_request": map[string]any{
+								"run_id":  existingRunID,
+								"item_id": existingID,
+								"lane_id": existingID,
+								"backend": "agy-build",
+							},
+						},
+					}, now); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-build', 'build', ?, 'running', ?, 0, 'running', ?, ?)`, existingRunID, existingID, existingID, nowMS, pid, start); err != nil {
+					return err
+				}
+				switch tc.mode {
+				case "stale-base":
+					if err := runhistory.AppendEffectOn(tx, runhistory.ItemFaultKind, "item", existingID, map[string]any{
+						"item_id": existingID,
+						"run_id":  existingRunID,
+						"reason":  drainmodel.ReasonStaleBase,
+					}, now); err != nil {
+						return err
+					}
+				case "owner-wait":
+					if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":"needs a decision"}' WHERE item_id=?`, existingID); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			pol := &policyPkg.Policy{
+				Root:     dir,
+				Backends: map[string]policyPkg.Backend{"agy-build": {Adapter: "bin/pi"}},
+				Seats:    map[string]string{"build": "agy-build"},
+			}
+			// --max-agents 2
+			lanes := []string{"lane-1", "lane-2"}
+			pass := Pass{Now: now.Format(time.RFC3339Nano), ItemWorktrees: true, AvailableLanes: &lanes}
+			dispatched := 0
+			holds := map[string]Decision{}
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				envs, rErr := Plan(r, pass, pol, nil)
+				if rErr != nil {
+					return rErr
+				}
+				for _, env := range envs {
+					var d Decision
+					if err := json.Unmarshal(env.Payload, &d); err != nil {
+						return err
+					}
+					if d.Action == drainmodel.ActionDispatch {
+						dispatched++
+					}
+					holds[d.ItemID] = d
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if dispatched != 1 {
+				t.Fatalf("dispatched = %d, want 1 (existing live worker + 1 new = 2/2 cap); decisions=%+v", dispatched, holds)
+			}
+			for _, id := range []string{"item-plan-2", "item-plan-3"} {
+				d := holds[id]
+				if d.Action != drainmodel.ActionHold || d.Reason != drainmodel.ReasonAgentLimit || d.CapHold != "ordinary pool cap (2/2)" {
+					t.Fatalf("%s = %+v, want hold/agent-limit ordinary pool cap (2/2)", id, d)
+				}
 			}
 		})
 	}
