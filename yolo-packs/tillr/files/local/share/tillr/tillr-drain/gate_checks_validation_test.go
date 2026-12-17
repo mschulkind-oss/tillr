@@ -14,10 +14,23 @@ import (
 func TestLoopCheckRejectsInvalidGateCheckDeclaration(t *testing.T) {
 	root, _, itemStub := setupMinimalLoopCheckRoot(t)
 	storePath := filepath.Join(t.TempDir(), "state.db")
-	raw, err := os.ReadFile("../../config/tillr/charters/git-lean/definition.json")
-	if err != nil {
-		t.Fatalf("read git-lean definition: %v", err)
-	}
+	raw := []byte(`{
+  "definition": "minimal-lean",
+  "version": 1,
+  "states": ["not-started", "blocked", "in-queue", "landed", "closed"],
+  "ready": "in-queue",
+  "blocked": "blocked",
+  "closed": "closed",
+  "finished": ["landed", "closed"],
+  "transitions": [
+    {"from": "not-started", "to": "in-queue"},
+    {"from": "in-queue", "to": "landed"},
+    {"from": "in-queue", "to": "blocked"},
+    {"from": "in-queue", "to": "closed"}
+  ],
+  "completes": "landing",
+  "retention": "keep"
+}`)
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
@@ -43,6 +56,7 @@ func TestLoopCheckRejectsInvalidGateCheckDeclaration(t *testing.T) {
 		"--store", storePath,
 		"--item-bin", itemStub,
 		"--brief-template", filepath.Join(root, "brief.md"),
+		"--gate", "true", "--land", "true", "--verdict", "true",
 	)
 	if code == 0 {
 		t.Fatalf("loop --check unexpectedly succeeded on invalid gate check declaration:\n%s", out)
