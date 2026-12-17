@@ -161,34 +161,51 @@ func TestRunEndingCallFailedRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, _ := json.Marshal(map[string]any{
-		"run_id":     "run-err",
-		"item_id":    "item-err",
-		"item_title": "Repair gate check",
-		"lane_id":    "lane-2",
-		"tool":       "land",
-		"error":      "land refused: base is not an ancestor",
-		"count":      1,
-	})
-	runID := "run-err"
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: "run.ending-call-failed", ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	appendEndingCallFailed := func(count int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{
+			"run_id":     "run-err",
+			"item_id":    "item-err",
+			"item_title": "Repair gate check",
+			"lane_id":    "lane-2",
+			"tool":       "land",
+			"error":      "land refused: base is not an ancestor",
+			"count":      count,
+		})
+		runID := "run-err"
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: "run.ending-call-failed", ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() []watch.Notice {
+		t.Helper()
+		results, err := e.EvaluateRules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Diagnostic() != "" {
+			t.Fatalf("unexpected evaluation results: %+v", results)
+		}
+		notices, err := e.Pending(ctx, "operator-session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return notices
 	}
 
-	results, err := e.EvaluateRules(ctx)
-	if err != nil {
-		t.Fatal(err)
+	// A single recoverable land refusal stays quiet: the worker retries on its next call.
+	appendEndingCallFailed(1)
+	if notices := pending(); len(notices) != 0 {
+		t.Fatalf("single ending-call failure opened notices: %+v", notices)
 	}
-	if len(results) != 1 || results[0].Diagnostic() != "" {
-		t.Fatalf("unexpected evaluation results: %+v", results)
-	}
-	notices, err := e.Pending(ctx, "operator-session")
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	// A second failure in the same run is no longer a one-off and fires.
+	now = now.Add(time.Minute)
+	appendEndingCallFailed(2)
+	notices := pending()
 	if len(notices) != 1 || notices[0].Bundle.Subject != "run-err" {
 		t.Fatalf("got %+v, want one notice for run-err", notices)
 	}

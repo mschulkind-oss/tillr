@@ -44,8 +44,10 @@ events = ["run.ending-call-failed", "run.finish"]
 
 [rule.when]
 group_by = "run_id"
-pattern = "predicate_match"
+pattern = "count_in_window"
 match = 'event.kind == "run.ending-call-failed"'
+threshold = 2
+window = "24h"
 clear_when = 'event.kind == "run.finish" and event.state != "paused"'
 
 [rule.guidance]
