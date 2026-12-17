@@ -172,4 +172,38 @@ if [ -n "$bounded" ] && [ -z "${TILLR_RUN_EXEC_ID:-}" ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
-exec "$@" <"$prompt" 2>"$err"
+# The ending-contract guard (ending-guard). A node whose contract applies is run turn by
+# turn: a turn that ends successfully without its ending recorded is continued with a nudge
+# naming the ending, at most max_nudges times. AGY has no MCP or stop-hook surface here, so
+# the continuation is a fresh turn on the nudge, and the envelope written to stdout is the
+# last turn's. Without a contract the harness is exec'd exactly as before.
+ending_guard=$SELF_DIR/ending-guard
+guard_rc=0
+"$ending_guard" enabled || guard_rc=$?
+case $guard_rc in
+    0) ;;
+    1) exec "$@" <"$prompt" 2>"$err" ;;
+    *) exit "$guard_rc" ;;
+esac
+max_nudges=$("$ending_guard" max-nudges)
+nudges=0
+turn_prompt=$prompt
+nudge_file=$(lane_path "$brief" ending-nudge.md)
+turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
+: >"$err"
+while :; do
+    rc=0
+    "$@" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+    if [ "$rc" -ne 0 ] || ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"SUCCESS"' "$turn_out"; then
+        break
+    fi
+    if "$ending_guard" satisfied; then break; fi
+    if [ -n "${TILLR_PAUSE_REQUEST:-}" ] && [ -e "$TILLR_PAUSE_REQUEST" ]; then break; fi
+    if [ "$nudges" -ge "$max_nudges" ]; then break; fi
+    nudges=$((nudges + 1))
+    "$ending_guard" nudge >"$nudge_file"
+    turn_prompt=$nudge_file
+done
+cat "$turn_out"
+rm -f -- "$turn_out"
+exit "$rc"

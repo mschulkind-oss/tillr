@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+// ending-guard: the ending contract (TILLR_NODE_ENDING_CONTRACT) for the agy adapter.
+//
+// The Pi adapter registers its ending tools inside the harness (ending-guard.ts). AGY has no
+// tool or stop-hook surface the adapter can use, so run-agy asks this helper instead: whether
+// a node's contract applies, whether its ending is recorded, what the continuation nudge says,
+// and the record itself, which an AGY seat runs through its shell tool. The record lands in
+// YOLO_DURABLE_DIR/ending.json with the same fields as Pi's, plus the tool name.
+//
+// Exit: 0 yes / satisfied / done; 1 no contract, land, or not satisfied; 2 a refusal that
+// recorded nothing.
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DEFAULT_MAX_NUDGES = 2;
+const VERDICT_RESULTS = ["done", "failed", "blocked"];
+
+function refuse(message) {
+    process.stderr.write(`ending-guard: ${message}\n`);
+    process.exit(2);
+}
+
+// readContract returns the node's contract, or undefined when there is none or it is land.
+function readContract() {
+    const raw = process.env.TILLR_NODE_ENDING_CONTRACT;
+    if (!raw) return undefined;
+    let contract;
+    try {
+        contract = JSON.parse(raw);
+    } catch (error) {
+        refuse(`TILLR_NODE_ENDING_CONTRACT is not JSON: ${error.message}`);
+    }
+    if (typeof contract.kind !== "string" || !Array.isArray(contract.required_tools)) {
+        refuse("TILLR_NODE_ENDING_CONTRACT needs a kind and a required_tools list");
+    }
+    if (contract.kind === "land") return undefined;
+    return contract;
+}
+
+function requireContract() {
+    const contract = readContract();
+    if (!contract) refuse("this node has no ending contract to guard");
+    return contract;
+}
+
+function durableFile() {
+    const durable = process.env.YOLO_DURABLE_DIR;
+    if (!durable) refuse("YOLO_DURABLE_DIR is not set: the ending record has nowhere to go");
+    return path.join(durable, "ending.json");
+}
+
+function readRecord() {
+    try {
+        return JSON.parse(fs.readFileSync(durableFile(), "utf8"));
+    } catch (error) {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+    }
+}
+
+function checkRequiredArtifacts(paths) {
+    for (const artifact of paths ?? []) {
+        let size;
+        try {
+            size = fs.statSync(path.join(process.cwd(), artifact)).size;
+        } catch {
+            refuse(`required artifact ${artifact} is missing; write it before ending.`);
+        }
+        if (size === 0) refuse(`required artifact ${artifact} is empty; write it before ending.`);
+    }
+}
+
+// parseFlags reads --name value pairs; --blocker may repeat.
+function parseFlags(args) {
+    const flags = { blocker: [] };
+    for (let i = 0; i < args.length; i += 2) {
+        const name = args[i];
+        const value = args[i + 1];
+        if (value === undefined || !name.startsWith("--")) refuse(`expected --name VALUE, got '${name}'`);
+        const key = name.slice(2);
+        if (key === "blocker") flags.blocker.push(value);
+        else if (["result", "summary", "report"].includes(key)) flags[key] = value;
+        else refuse(`unknown flag ${name}`);
+    }
+    return flags;
+}
+
+function record(args) {
+    const contract = requireContract();
+    const tool = args[0];
+    if (!tool || !contract.required_tools.includes(tool)) {
+        refuse(`'${tool ?? ""}' does not end this node: call one of ${contract.required_tools.join(", ")}`);
+    }
+    const flags = parseFlags(args.slice(1));
+    if (flags.summary === undefined) refuse("--summary is required");
+    const entry = { tool, kind: contract.kind, summary: flags.summary, blockers: flags.blocker, report_path: flags.report };
+    if (tool === "verdict") {
+        if (!VERDICT_RESULTS.includes(flags.result)) refuse(`--result must be one of: ${VERDICT_RESULTS.join(", ")}`);
+        if (flags.result === "done" && flags.blocker.length > 0) {
+            refuse("result done is refused while blockers are listed; use failed or blocked");
+        }
+        entry.result = flags.result;
+    }
+    checkRequiredArtifacts(contract.required_artifacts);
+    fs.writeFileSync(durableFile(), JSON.stringify(entry) + "\n");
+    process.stdout.write(`recorded ${tool}\n`);
+}
+
+// satisfied: the ending record names one of the node's required tools.
+function satisfied() {
+    const contract = requireContract();
+    const entry = readRecord();
+    return entry !== undefined && contract.required_tools.includes(entry.tool);
+}
+
+function nudge() {
+    const contract = requireContract();
+    const self = path.resolve(process.argv[1]);
+    const names = contract.required_tools.map((tool) => `\`${tool}\``).join(" or ");
+    const lines = [
+        "You stopped without recording this node's ending. Before you stop, record it with the helper:",
+        "",
+    ];
+    if (contract.kind === "verdict") {
+        lines.push(`    node ${self} record verdict --result done|failed|blocked --summary TEXT`);
+    } else {
+        lines.push(`    node ${self} record finish_node --summary TEXT`);
+    }
+    lines.push(`    node ${self} record obstacle --summary TEXT   (only if you cannot finish)`);
+    lines.push("", `The required ending is one of ${names}. Record it now, then stop.`);
+    process.stdout.write(lines.join("\n") + "\n");
+}
+
+const [command, ...rest] = process.argv.slice(2);
+switch (command) {
+    case "enabled":
+        process.exit(readContract() ? 0 : 1);
+        break;
+    case "max-nudges": {
+        const contract = requireContract();
+        process.stdout.write(`${contract.max_nudges ?? DEFAULT_MAX_NUDGES}\n`);
+        break;
+    }
+    case "satisfied":
+        process.exit(satisfied() ? 0 : 1);
+        break;
+    case "nudge":
+        nudge();
+        break;
+    case "record":
+        record(rest);
+        break;
+    default:
+        refuse(`unknown command '${command ?? ""}': use enabled, max-nudges, satisfied, nudge, or record`);
+}

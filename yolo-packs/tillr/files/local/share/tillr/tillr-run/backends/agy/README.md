@@ -8,9 +8,11 @@ stream-shaped extractor are most likely to assume by accident. Reference:
 | File | What it is |
 | :--- | :--- |
 | `run-agy` | The adapter. A `run.request`'s `Command[0]` names it. |
+| `ending-guard` | The node ending contract (`TILLR_NODE_ENDING_CONTRACT`): applicability, the nudge, the satisfied check, and the `record` helper an AGY seat runs. |
 | `extract-report` | The dialect: the envelope in, `report.md` out. |
 | [`testdata/complete.json`](./testdata/complete.json) | A complete envelope, ending in the `RESULT:` footer. |
 | [`testdata/truncated.json`](./testdata/truncated.json) | A valid envelope whose answer stops before the footer — the negative control. |
+| [`testdata/ending-guard.test.sh`](./testdata/ending-guard.test.sh) | The guard's tests, run with `sh`, against [`testdata/fake-agy.sh`](./testdata/fake-agy.sh) as the harness. |
 
 ## What the adapter does
 
@@ -49,6 +51,25 @@ waits ten seconds, then kills any surviving process group. Continuing starts a
 fresh session in the same lane and worktree as the same attempt. Its first prompt
 names the earlier transcript, report when present, and worktree with uncommitted
 changes, followed by the original brief. No retry is spent.
+
+## The ending contract
+
+A node staged with `TILLR_NODE_ENDING_CONTRACT` (every node except `kind: land`) is guarded
+by [`ending-guard`](./ending-guard), the adapter's counterpart to Pi's `ending-guard.ts`.
+AGY has no MCP or stop-hook surface the adapter can attach, so the guard runs between turns:
+
+- A turn ends successfully (exit 0, `status` `SUCCESS`) and the ending record in
+  `YOLO_DURABLE_DIR/ending.json` does not name a required tool: the adapter runs a fresh turn
+  whose prompt names the ending and the record helper (`ending-guard record <tool> ...`).
+- The record is refused when the tool is not one the node lists, when `--result` is not
+  `done`, `failed` or `blocked` for `verdict`, or when `done` lists blockers. A required
+  artifact that is missing or empty refuses it too.
+- At most `max_nudges` (default 2) nudges run. After the cap, or when `TILLR_PAUSE_REQUEST`
+  exists, the last turn's envelope is the run's output and the run exits with its code.
+- Without a contract, or with `kind: land`, the harness is exec'd once, as before.
+
+The helper writes `ending.json` with Pi's fields plus `tool`. It is reached through the
+agent's shell tool, so the record depends on the seat running that command.
 
 ## The recording seam
 
