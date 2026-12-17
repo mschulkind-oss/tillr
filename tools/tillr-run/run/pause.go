@@ -134,6 +134,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 	}()
 	for {
 		monitor.updateBlockingPause()
+		monitor.updateOfferCheckPause()
 		// Prefer a natural exit to a pending observation.
 		select {
 		case err := <-done:
@@ -152,7 +153,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 		case err := <-done:
 			return err, false, false, nil
 		case <-silenceCh:
-			if monitor.updateBlockingPause() {
+			blocked := monitor.updateBlockingPause()
+			offer := monitor.updateOfferCheckPause()
+			if blocked || offer {
 				continue
 			}
 			select {
@@ -223,6 +226,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			sample = monitor.after(SettledSampleInterval)
 		case <-ticker.C:
 			blockingPaused := monitor.updateBlockingPause()
+			monitor.updateOfferCheckPause()
 			if monitor.records != nil {
 				if err := monitor.records(); err != nil && !store.IsBusy(err) {
 					_ = endRunProcessesNoReap(cmd.Process.Pid, mark)

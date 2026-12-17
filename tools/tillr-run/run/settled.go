@@ -29,6 +29,7 @@ type settledMonitor struct {
 	log, stderr, backendDir, adapter, backend, durable string
 	endingCapability                                   string
 	blockingPaused                                     bool
+	offerCheckPaused                                   bool
 	wall                                               *pauseableWall
 	wallTimedOut                                       bool
 	heartbeatPath, heartbeatSignature                  string
@@ -72,24 +73,17 @@ type settledMonitor struct {
 // It is called by the wait loop so answer and settlement resume timing immediately.
 func (m *settledMonitor) updateBlockingPause() bool {
 	pending := shouldPauseForBlockingCall(m.endingCapability, m.durable)
-	if pending == m.blockingPaused {
-		return pending
-	}
-	m.blockingPaused = pending
-	if pending {
-		if m.wall != nil {
-			m.wall.pause()
-		}
-	} else if m.wall != nil {
-		m.wall.resume()
-	}
-	if m.silence != nil {
+	if pending != m.blockingPaused {
+		m.blockingPaused = pending
 		if pending {
-			m.silence.pause()
-		} else {
-			m.silence.resume()
+			if m.wall != nil {
+				m.wall.pause()
+			}
+		} else if m.wall != nil {
+			m.wall.resume()
 		}
 	}
+	m.syncSilencePause()
 	return pending
 }
 
