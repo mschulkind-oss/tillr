@@ -86,3 +86,42 @@ func TestLeftUndoneQuoteMismatchRepromptsOnceThenRefuses(t *testing.T) {
 		t.Fatalf("second settle RefusedSteps = %+v, want one %s refusal", res.RefusedSteps, RefusalNodeOutput)
 	}
 }
+
+func TestLeftUndoneCriterionRepromptNamesFailingID(t *testing.T) {
+	ctx := context.Background()
+	_, l, parent := splitFixture(t)
+	for _, cid := range []string{"c1", "c99"} {
+		prompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, parent, []item.LeftUndoneEntryInput{
+			{CriterionID: cid, Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt, `criterion_id "`+cid+`"`) || !strings.Contains(prompt, "Keep this whitespace.") {
+			t.Fatalf("criterion %s reprompt = %q, want the failing criterion_id and the saved words", cid, prompt)
+		}
+	}
+}
+
+func TestLeftUndoneRepromptKeepsWholeListPrecedence(t *testing.T) {
+	ctx := context.Background()
+	_, l, parent := splitFixture(t)
+	bad := item.LeftUndoneEntryInput{Quote: "a sentence the request never said", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"}
+	std := item.LeftUndoneEntryInput{CriterionID: "c1", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "standard"}
+
+	prompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, parent, []item.LeftUndoneEntryInput{bad, std})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, `"a sentence the request never said"`) || strings.Contains(prompt, `criterion_id "`) {
+		t.Fatalf("quote-first list reprompt = %q, want the quote re-prompt only", prompt)
+	}
+
+	prompt, err = leftundonequote.Reprompt(ctx, l.cfg.Store, parent, []item.LeftUndoneEntryInput{std, bad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, `criterion_id "c1"`) || strings.Contains(prompt, "a sentence the request never said") {
+		t.Fatalf("criterion-first list reprompt = %q, want the criterion_id re-prompt for the first failing entry", prompt)
+	}
+}

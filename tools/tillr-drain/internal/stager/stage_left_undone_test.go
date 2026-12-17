@@ -106,3 +106,12 @@ Your final message on success is just RESULT: done.
 		}
 	}
 }
+
+func TestLeftUndoneBriefRuleNamesFilerCriteria(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{"filer criterion", "`c1`", "`c4`", "quote", "amendment"} {
+		if !strings.Contains(LeftUndoneBriefRule, want) {
+			t.Fatalf("LeftUndoneBriefRule = %q, want it to mention %q", LeftUndoneBriefRule, want)
+		}
+	}
+}

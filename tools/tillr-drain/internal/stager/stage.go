@@ -717,7 +717,7 @@ const FiledRequestFlawRule = "On a filed request, when you meet a flaw or a sent
 // LeftUndoneBriefRule is the brief's Finishing/Report-shape instruction for partial
 // completion (`LEFT-UNDONE:` / `left_undone`), rendered only for filed requests that carry
 // request_words.
-const LeftUndoneBriefRule = "On a filed request, when you meet a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) while other work can still be built, finish the rest, commit, and list what you left undone: in `LEFT-UNDONE:` as a JSON array of `{\"quote\" | \"criterion_id\", \"reason\", \"evidence\"}` objects immediately before `RESULT: done` (or in `left_undone` when calling `land`). End with `OBSTACLE: definition` only when nothing can be built."
+const LeftUndoneBriefRule = "On a filed request, when you meet a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) while other work can still be built, finish the rest, commit, and list what you left undone: in `LEFT-UNDONE:` as a JSON array of `{\"quote\" | \"criterion_id\", \"reason\", \"evidence\"}` objects immediately before `RESULT: done` (or in `left_undone` when calling `land`). A `criterion_id` must name a filer criterion of this item, never a standard criterion (`c1`..`c4`); when no filer criterion fits, omit `criterion_id` and name the sentence by `quote` alone. Do not list scope that an amendment already deferred: it does not belong in `left_undone`. End with `OBSTACLE: definition` only when nothing can be built."
 
 // LeftUndoneRuleFor returns LeftUndoneBriefRule when filedRequest is true, or "" for
 // generated items without request_words.
