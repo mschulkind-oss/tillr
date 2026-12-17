@@ -1491,6 +1491,8 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
 
 - **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
 
+- **Compacted designer handoff and design-to-build lineage.** At the end of a design run, compact the designer session into one small, warm handoff artifact that carries the settled decisions, the open questions and the file pointers a builder needs. It sits between cold-start file re-hunting and resuming a full session whose cache has expired. Link each build item to the design item it came from, so [`conflict-answer`](../reference/tillr-conflict-answer-check.md) can inherit that handoff together with the builder's `conflict.json` and diff, without the design-to-build item-ID boundary blocking it. Picking it up means a small paired replay of cold start, expired-cache resume and the compacted handoff on the same items, and a ruling on the result before the handoff is wired into default workflows.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
