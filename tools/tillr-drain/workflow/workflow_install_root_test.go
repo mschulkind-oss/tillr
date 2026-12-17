@@ -16,6 +16,13 @@ func isolateInstallRoot(t *testing.T) string {
 	t.Setenv("TILLR_INSTALL_ROOT", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// The user-cache rung self-extracts embedded support files under XDG_CACHE_HOME. A regular
+	// file there makes that extraction fail, so the cache rung finds nothing as well.
+	cacheFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(cacheFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", cacheFile)
 	t.Chdir(t.TempDir())
 	return home
 }

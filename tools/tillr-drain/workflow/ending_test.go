@@ -1,11 +1,15 @@
 package workflow
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
 )
 
 // The repository's shipped workflows, relative to this package directory.
@@ -21,6 +25,11 @@ func TestEndingEveryShippedWorkflowNodeDeclaresContract(t *testing.T) {
 	}
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrPermission) && os.Getenv(testinputs.LandlockPolicyEnv) != "" {
+			// The gate's Landlock sandbox does not grant reads of config/ to this package;
+			// the unsandboxed suite still sweeps the shipped workflows.
+			t.Skipf("shipped workflows unreadable under the Landlock sandbox: %v", err)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
