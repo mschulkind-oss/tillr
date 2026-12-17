@@ -39,10 +39,7 @@ func dispatch(args []string) int {
 }
 
 func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
-	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrLandSchema()); handled {
-		return code
-	}
-	if handled, code := discovery.HandleDocs(args, stdout, stderr, tillrLandSchema()); handled {
+	if handled, code := discovery.HandleMeta(args, stdout, stderr, tillrLandSchema); handled {
 		return code
 	}
 	if len(args) == 0 {

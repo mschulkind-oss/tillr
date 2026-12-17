@@ -95,3 +95,29 @@ func TestHandleSchemaHasNoFilesystemSideEffects(t *testing.T) {
 		t.Fatalf("side effects: %v %v", entries, err)
 	}
 }
+
+func TestHandleMetaBuildsSchemaLazilyOnce(t *testing.T) {
+	for _, args := range [][]string{nil, {"status"}, {"--help"}, {"status", "__schema"}} {
+		calls := 0
+		var out, errb bytes.Buffer
+		handled, code := HandleMeta(args, &out, &errb, func() Schema {
+			calls++
+			return Schema{Name: "x", Description: "X"}
+		})
+		if handled || code != 0 || calls != 0 {
+			t.Fatalf("args %v: handled=%v code=%d calls=%d, want false/0/0", args, handled, code, calls)
+		}
+	}
+
+	for _, args := range [][]string{{"__schema"}, {"docs"}} {
+		calls := 0
+		var out, errb bytes.Buffer
+		handled, code := HandleMeta(args, &out, &errb, func() Schema {
+			calls++
+			return Schema{Name: "x", Description: "X"}
+		})
+		if !handled || code != 0 || calls != 1 {
+			t.Fatalf("args %v: handled=%v code=%d calls=%d, want true/0/1", args, handled, code, calls)
+		}
+	}
+}

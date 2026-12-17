@@ -37,7 +37,7 @@
       "bin": "tillr",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-cli build -trimpath -o ../.bin/tillr .",
+      "build": "go -C tillr-cli build -trimpath -ldflags='-s -w' -o ../.bin/tillr .",
       "run": ".bin/tillr"
     },
     {
@@ -45,7 +45,7 @@
       "bin": "tillr-bridge",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-bridge build -trimpath -o ../.bin/tillr-bridge .",
+      "build": "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge .",
       "run": ".bin/tillr-bridge"
     },
     {
@@ -53,7 +53,7 @@
       "bin": "tillr-drain",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-drain build -trimpath -o ../.bin/tillr-drain .",
+      "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .",
       "run": ".bin/tillr-drain"
     },
     {
@@ -61,7 +61,7 @@
       "bin": "tillr-gate",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-gate build -trimpath -o ../.bin/tillr-gate .",
+      "build": "go -C tillr-gate build -trimpath -ldflags='-s -w' -o ../.bin/tillr-gate .",
       "run": ".bin/tillr-gate"
     },
     {
@@ -69,7 +69,7 @@
       "bin": "tillr-item",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-item build -trimpath -o ../.bin/tillr-item .",
+      "build": "go -C tillr-item build -trimpath -ldflags='-s -w' -o ../.bin/tillr-item .",
       "run": ".bin/tillr-item"
     },
     {
@@ -77,7 +77,7 @@
       "bin": "tillr-land",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-land build -trimpath -o ../.bin/tillr-land .",
+      "build": "go -C tillr-land build -trimpath -ldflags='-s -w' -o ../.bin/tillr-land .",
       "run": ".bin/tillr-land"
     },
     {
@@ -85,7 +85,7 @@
       "bin": "tillr-loop",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-loop build -trimpath -o ../.bin/tillr-loop .",
+      "build": "go -C tillr-loop build -trimpath -ldflags='-s -w' -o ../.bin/tillr-loop .",
       "run": ".bin/tillr-loop"
     },
     {
@@ -93,7 +93,7 @@
       "bin": "tillr-run",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-run build -trimpath -o ../.bin/tillr-run .",
+      "build": "go -C tillr-run build -trimpath -ldflags='-s -w' -o ../.bin/tillr-run .",
       "run": ".bin/tillr-run"
     },
     {
@@ -101,7 +101,7 @@
       "bin": "tillr-store",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-store build -trimpath -o ../.bin/tillr-store .",
+      "build": "go -C tillr-store build -trimpath -ldflags='-s -w' -o ../.bin/tillr-store .",
       "run": ".bin/tillr-store"
     },
     {
@@ -109,7 +109,7 @@
       "bin": "tillr-trace",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-trace build -trimpath -o ../.bin/tillr-trace .",
+      "build": "go -C tillr-trace build -trimpath -ldflags='-s -w' -o ../.bin/tillr-trace .",
       "run": ".bin/tillr-trace"
     },
     {
@@ -117,7 +117,7 @@
       "bin": "tillr-view",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-view build -trimpath -tags observatory -o ../.bin/tillr-view .",
+      "build": "go -C tillr-view build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/tillr-view .",
       "run": ".bin/tillr-view"
     },
     {
@@ -125,7 +125,7 @@
       "bin": "tillr-watch",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C tillr-watch build -trimpath -o ../.bin/tillr-watch .",
+      "build": "go -C tillr-watch build -trimpath -ldflags='-s -w' -o ../.bin/tillr-watch .",
       "run": ".bin/tillr-watch"
     },
     {
@@ -133,7 +133,7 @@
       "bin": "statemap",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "go -C statemap build -trimpath -o ../.bin/statemap ./cmd/statemap",
+      "build": "go -C statemap build -trimpath -ldflags='-s -w' -o ../.bin/statemap ./cmd/statemap",
       "run": ".bin/statemap"
     },
     // The loop's composition skill: how the eight binaries compose across the seven

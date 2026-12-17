@@ -1169,12 +1169,12 @@ type packProgramDeclaration struct {
 // ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
 func ExpectedProgramBuild(bin, module string) string {
 	if module == "tillr-view" {
-		return fmt.Sprintf("go -C %s build -trimpath -tags observatory -o ../.bin/%s .", module, bin)
+		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/%s .", module, bin)
 	}
 	if module == packmirror.StatemapModule {
-		return fmt.Sprintf("go -C %s build -trimpath -o ../.bin/%s ./cmd/%s", module, bin, module)
+		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s ./cmd/%s", module, bin, module)
 	}
-	return fmt.Sprintf("go -C %s build -trimpath -o ../.bin/%s .", module, bin)
+	return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
 }
 
 // CheckProgramDeclarations checks the `program` contributions of the tillr pack's manifest text: one per

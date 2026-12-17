@@ -96,10 +96,7 @@ func splitFlagEq(arg string) (string, string, bool) {
 }
 
 func runCLI(args []string) int {
-	if handled, code := discovery.HandleSchema(args, os.Stdout, os.Stderr, tillrTraceSchema()); handled {
-		return code
-	}
-	if handled, code := discovery.HandleDocs(args, os.Stdout, os.Stderr, tillrTraceSchema()); handled {
+	if handled, code := discovery.HandleMeta(args, os.Stdout, os.Stderr, tillrTraceSchema); handled {
 		return code
 	}
 	traceRoot := traceRootDefault()

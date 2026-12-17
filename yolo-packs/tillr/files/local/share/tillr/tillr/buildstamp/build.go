@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 )
 
 // greenRevision is supplied by just tillr-build's linker from the pinned proof ref.
@@ -69,8 +70,22 @@ func (b Stamp) String() string {
 	return fmt.Sprintf("%s (%s) green %s digest %s exe %s", rev, at, green, digest, exe)
 }
 
+var (
+	readOnce    sync.Once
+	cachedStamp Stamp
+)
+
 // Read reads the running program's build stamp. It never fails.
+// The result is computed once per process because hashing /proc/self/exe
+// reads the entire binary.
 func Read() Stamp {
+	readOnce.Do(func() {
+		cachedStamp = readUncached()
+	})
+	return cachedStamp
+}
+
+func readUncached() Stamp {
 	stamp := Stamp{
 		Revision:        greenRevision,
 		GreenCommit:     greenRevision,

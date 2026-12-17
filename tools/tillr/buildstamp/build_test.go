@@ -51,4 +51,7 @@ func TestReadReturnsDigestAndExecutable(t *testing.T) {
 	if !strings.HasPrefix(s.SupportRevision, "sha256:") || len(s.SupportRevision) != len("sha256:")+64 {
 		t.Fatalf("Read().SupportRevision = %q, want sha256:<64-hex>", s.SupportRevision)
 	}
+	if again := buildstamp.Read(); again != s {
+		t.Fatalf("repeated Read() = %+v, want %+v", again, s)
+	}
 }

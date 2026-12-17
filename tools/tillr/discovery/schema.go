@@ -51,6 +51,26 @@ func WriteSchema(w io.Writer, s Schema) error {
 // MetaSchema is the reserved meta-command that prints the CLI Schema.
 const MetaSchema = "__schema"
 
+// IsMetaCommand reports whether args request a discovery meta-command (`__schema`
+// or `docs`), the only invocations that need the full Schema constructed.
+func IsMetaCommand(args []string) bool {
+	return len(args) > 0 && (args[0] == MetaSchema || args[0] == MetaDocs)
+}
+
+// HandleMeta serves `<tool> __schema` and `<tool> docs` when requested, calling
+// buildSchema lazily so normal invocations avoid constructing the schema (and
+// hashing the running binary for its build stamp).
+func HandleMeta(args []string, stdout, stderr io.Writer, buildSchema func() Schema) (handled bool, code int) {
+	if !IsMetaCommand(args) {
+		return false, 0
+	}
+	s := buildSchema()
+	if handled, code := HandleSchema(args, stdout, stderr, s); handled {
+		return true, code
+	}
+	return HandleDocs(args, stdout, stderr, s)
+}
+
 // HandleSchema serves `<tool> __schema`. When args (the arguments after the
 // program name) start with MetaSchema it writes s to stdout and returns
 // handled=true with the process exit code (0 on success, 1 on a write error,

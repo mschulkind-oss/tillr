@@ -33,8 +33,5 @@ func tillrStoreSchema() discovery.Schema {
 // tillrStoreDiscovery answers `__schema` and `docs` before any face runs, with no store or
 // filesystem access. handled is false for every other invocation.
 func tillrStoreDiscovery(args []string, stdout, stderr io.Writer) (handled bool, code int) {
-	if handled, code := discovery.HandleSchema(args, stdout, stderr, tillrStoreSchema()); handled {
-		return true, code
-	}
-	return discovery.HandleDocs(args, stdout, stderr, tillrStoreSchema())
+	return discovery.HandleMeta(args, stdout, stderr, tillrStoreSchema)
 }

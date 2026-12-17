@@ -114,10 +114,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		}
 	}()
 	fail := failer(stderr, scanBackend(args))
-	if handled, code := discovery.HandleSchema(args, out, stderr, tillrWatchSchema()); handled {
-		return code
-	}
-	if handled, code := discovery.HandleDocs(args, out, stderr, tillrWatchSchema()); handled {
+	if handled, code := discovery.HandleMeta(args, out, stderr, tillrWatchSchema); handled {
 		return code
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
