@@ -34,19 +34,19 @@ func TestBlockConflictPathsKeepsNestedCompanionDesignDoc(t *testing.T) {
 			name:   "parent-relative recorded design doc stays under the nested docs tree",
 			staged: StagedItem{DesignDoc: "../reference/bar.md"},
 			c:      item.Conflict{BodyRef: "wharf/docs/design/foo-plan.md", Text: definition},
-			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/reference/bar.md"},
+			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/reference/bar.md", "wharf/docs/reference/bar-plan.md"},
 		},
 		{
 			name:   "obstacle text keeps a nested document prefix",
 			staged: StagedItem{},
 			c:      item.Conflict{BodyRef: "wharf/docs/design/foo-plan.md", Text: "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: wharf/docs/design/other.md D-X1 contradicts it\n"},
-			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/foo.md", "wharf/docs/design/other.md"},
+			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/foo.md", "wharf/docs/design/other.md", "wharf/docs/design/other-plan.md"},
 		},
 		{
 			name:   "subdirectory relative recorded design doc resolves against the plan directory",
 			staged: StagedItem{DesignDoc: "reference/bar.md"},
 			c:      item.Conflict{BodyRef: "wharf/docs/design/foo-plan.md", Text: definition},
-			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/reference/bar.md"},
+			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/reference/bar.md", "wharf/docs/design/reference/bar-plan.md"},
 		},
 		{
 			name:   "a missing recorded design doc falls back to the plan's companion",
@@ -82,7 +82,7 @@ func TestBlockConflictPathsKeepsNestedCompanionDesignDoc(t *testing.T) {
 			name:   "a sentence period after a nested match is not part of the path",
 			staged: StagedItem{},
 			c:      item.Conflict{BodyRef: "wharf/docs/design/foo-plan.md", Text: "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: see wharf/docs/design/other.md.\n"},
-			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/foo.md", "wharf/docs/design/other.md"},
+			want:   []string{"wharf/docs/design/foo-plan.md", "wharf/docs/design/foo.md", "wharf/docs/design/other.md", "wharf/docs/design/other-plan.md"},
 		},
 		{
 			name:   "absolute and URL matches are not repository paths",

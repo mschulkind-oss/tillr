@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -577,6 +578,39 @@ func TestPrepareOwnerQuestionForACompanionPlanTaskWritesNothingAndDoesNotFail(t 
 	wrote, err := l.prepareOwnerQuestion(context.Background(), &d, ownerChoiceReport)
 	if err != nil || wrote {
 		t.Fatalf("prepare: wrote=%v err=%v", wrote, err)
+	}
+	if runGit(t, target, "rev-parse", "HEAD") != head {
+		t.Fatal("a commit was written")
+	}
+}
+
+// An owner escalation whose document lies outside document_paths writes no question and is
+// not a fence refusal: the early cut holds only document_paths (D-EL3), so the conflict stays
+// on the board for the owner.
+func TestPrepareOwnerQuestionOutsideDocumentPathsHoldsOnBoard(t *testing.T) {
+	_, l, d, _ := designAnswerFixture(t)
+	target := l.laneTarget(d.LaneID)
+	outside := "src/notes.md"
+	if err := os.MkdirAll(filepath.Join(target, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, outside), "# Notes\n")
+	runGit(t, target, "add", outside)
+	runGit(t, target, "commit", "-qm", "notes")
+	c := *d.BlockConflict
+	c.BodyRef = outside + "#item-foo"
+	d.BlockConflict = &c
+	head := runGit(t, target, "rev-parse", "HEAD")
+	wrote, err := l.prepareOwnerQuestion(context.Background(), &d, ownerChoiceReport)
+	if wrote {
+		t.Fatal("a question was written outside document_paths")
+	}
+	if !errors.Is(err, errOwnerQuestionOutsideDocs) {
+		t.Fatalf("prepare err = %v, want errOwnerQuestionOutsideDocs", err)
+	}
+	var refErr ownerQuestionRefusalError
+	if errors.As(err, &refErr) {
+		t.Fatalf("outside document_paths must not be a fence refusal: %+v", refErr)
 	}
 	if runGit(t, target, "rev-parse", "HEAD") != head {
 		t.Fatal("a commit was written")

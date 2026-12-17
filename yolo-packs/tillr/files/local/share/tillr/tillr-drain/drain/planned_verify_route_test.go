@@ -707,7 +707,7 @@ func TestDocumentItemDesignObstacleIncludesTargetDesignDocInFence(t *testing.T) 
 		Text:       "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: docs/design/example.md D-EX1 contradicts item-a\n",
 	}
 	got := blockConflictPaths(recorded, c)
-	want := []string{"briefs/item-a.md", "docs/design/example.md"}
+	want := []string{"briefs/item-a.md", "docs/design/example.md", "docs/design/example-plan.md"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("blockConflictPaths = %v, want %v", got, want)
 	}

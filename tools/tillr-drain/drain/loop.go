@@ -4242,7 +4242,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			written, prepErr := l.prepareOwnerQuestion(ctx, &decision, log)
 			if prepErr != nil {
 				var refErr ownerQuestionRefusalError
-				if errors.As(prepErr, &refErr) {
+				if errors.Is(prepErr, errOwnerQuestionOutsideDocs) {
+					skipOwnerQuestionFallback = true
+				} else if errors.As(prepErr, &refErr) {
 					if refErr.Step == RefusalNodeOutput && isOwnerObstacleReport(log) {
 						skipOwnerQuestionFallback = true
 					} else {
@@ -4290,6 +4292,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		written := recoveredOwnerQuestion
 		if !written && !skipOwnerQuestionFallback {
 			written, err = l.prepareOwnerQuestion(ctx, &decision, log)
+			if errors.Is(err, errOwnerQuestionOutsideDocs) {
+				written, err = false, nil
+			}
 			if err != nil {
 				return laneOutcome{err: err}
 			}

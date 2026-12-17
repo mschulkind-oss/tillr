@@ -13,7 +13,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
-	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
@@ -323,13 +322,14 @@ func conflictDocPath(raw, bodyFile string) string {
 	return checkDocPath(path.Clean(path.Join(path.Dir(bodyFile), raw)))
 }
 
-// blockConflictPaths is the fence of a design run answering a block conflict. A triage run
+// BlockConflictPaths is the fence of a design run answering a block conflict. A triage run
 // writes its one document. A filed request has no item block, so its design run may update
 // the design documents under docs/. Any other conflict allows the item's own document,
-// plus the item's design document and, for a definition obstacle, a design document the
-// worker's report names, because the obstacle may be a decision recorded there. A design
-// document of a nested companion plan keeps its subdirectory prefix, and a relative design
-// reference resolves against the plan's directory.
+// the item's design document, every governing design document the conflict names (in its
+// report text, for any obstacle kind, or in its cited decisions' sources), and the
+// companion plan (<stem>-plan.md) of each governing design document. A design document of a
+// nested companion plan keeps its subdirectory prefix, and a relative design reference
+// resolves against the plan's directory.
 func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 	file, _, _ := strings.Cut(c.BodyRef, "#")
 	if c.TriageVersion != "" {
@@ -355,16 +355,27 @@ func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 		designDoc = item.CompanionParentPath(file)
 	}
 	add(conflictDocPath(designDoc, file))
-	if triage.ParseObstacle(c.Text).Kind == triage.ObstacleDefinition {
-		for _, loc := range DocsDocumentPattern.FindAllStringIndex(c.Text, -1) {
-			// A match inside a longer token is a tail of an absolute path, a URL, or a longer name.
-			if loc[0] > 0 && isPathByte(c.Text[loc[0]-1]) {
-				continue
-			}
-			if continuesPath(c.Text, loc[1]) {
-				continue
-			}
-			add(conflictDocPath(c.Text[loc[0]:loc[1]], file))
+	// A governing document the report names is editable by the answer whatever the obstacle
+	// kind: the decision it records may be the one the answer has to change.
+	for _, loc := range DocsDocumentPattern.FindAllStringIndex(c.Text, -1) {
+		// A match inside a longer token is a tail of an absolute path, a URL, or a longer name.
+		if loc[0] > 0 && isPathByte(c.Text[loc[0]-1]) {
+			continue
+		}
+		if continuesPath(c.Text, loc[1]) {
+			continue
+		}
+		add(conflictDocPath(c.Text[loc[0]:loc[1]], file))
+	}
+	// A cited decision's source names its governing document before any fragment (#...).
+	for _, cited := range c.CitedDecisions {
+		src, _, _ := strings.Cut(cited.Source, "#")
+		add(conflictDocPath(src, file))
+	}
+	// Each governing document's companion plan (<stem>-plan.md) travels with it.
+	for _, doc := range append([]string(nil), paths[1:]...) {
+		if hasDocsSegment(doc) && !strings.HasSuffix(doc, "-plan.md") {
+			add(strings.TrimSuffix(doc, ".md") + "-plan.md")
 		}
 	}
 	return paths

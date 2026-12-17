@@ -108,6 +108,11 @@ func findOpenVantageQuestionInDoc(relPath string, raw []byte) string {
 	return ""
 }
 
+// errOwnerQuestionOutsideDocs is returned when the conflict's document lies outside
+// document_paths. An early cut may hold only document_paths (D-EL3), so no question is
+// written and the conflict is held on the board for the owner instead of failing the fence.
+var errOwnerQuestionOutsideDocs = errors.New("owner question target is outside document_paths")
+
 // prepareOwnerQuestion authors only the document part of a design settlement. The
 // cut candidate still gates, lands, and syncs this commit. No conflict is answered
 // until that landing succeeds or ends empty.
@@ -129,10 +134,8 @@ func (l *Loop) prepareOwnerQuestion(ctx context.Context, d *Decision, report str
 		return false, err
 	}
 	if !def.MatchesDocumentPath(file) {
-		return false, ownerQuestionRefusalError{
-			Step:   RefusalFence,
-			Detail: fmt.Sprintf("owner question target %q is outside document_paths", file),
-		}
+		l.reportf("loop: %s owner question target %s is outside document_paths; the question stays on the board for the owner\n", c.ItemID, file)
+		return false, errOwnerQuestionOutsideDocs
 	}
 	target := l.laneTarget(d.LaneID)
 	paths, err := l.uncommittedPaths(ctx, target)
@@ -660,6 +663,9 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 	}
 	if qFile == "" {
 		written, prepErr := l.prepareOwnerQuestion(ctx, &d, log)
+		if errors.Is(prepErr, errOwnerQuestionOutsideDocs) {
+			return false, nil
+		}
 		if prepErr != nil {
 			var refErr ownerQuestionRefusalError
 			if errors.As(prepErr, &refErr) {
