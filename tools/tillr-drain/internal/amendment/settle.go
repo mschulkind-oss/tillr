@@ -77,40 +77,73 @@ func ReadRewriteCallsForItems(r *store.Reader, itemIDs []string) (pending map[st
 	return pending, noChange, rows.Err()
 }
 
-// ReadAnsweredRewriteRunsForItems returns the set of design_run_id values for rewrite calls
-// settled as amended or no-change so retryHoldReason does not treat them as unlinked runs.
+// ReadAnsweredRewriteRunsForItems returns the set of design_run_id values that recorded a
+// settled item answer, so retryHoldReason does not treat them as unlinked runs. An answer is
+// a rewrite call settled as amended or no-change, an amendment recorded by a design run (with
+// or without a pending call), a left-undone list answered by a design run, or a conflict
+// answered by a design run with no amendment (NO-AMENDMENT). A normal-exit
+// run that recorded one of these has completed its outcome; it is not run-link-missing.
 func ReadAnsweredRewriteRunsForItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
-	ok, err := tableExists(r, "request_rewrite_calls")
-	if err != nil || !ok {
-		return out, err
-	}
 	placeholders := strings.Repeat("?,", len(itemIDs))
 	placeholders = placeholders[:len(placeholders)-1]
-	args := make([]any, 0, len(itemIDs)+2)
-	args = append(args, item.RewriteStatusAmended, item.RewriteStatusNoChange)
+	ids := make([]any, 0, len(itemIDs))
 	for _, id := range itemIDs {
-		args = append(args, id)
+		ids = append(ids, id)
 	}
-	rows, err := r.Query(
-		`SELECT design_run_id FROM request_rewrite_calls WHERE status IN (?,?) AND design_run_id != '' AND item_id IN (`+placeholders+`)`,
-		args...,
-	)
+	queries := []struct {
+		table, where string
+		args         []any
+	}{
+		{"request_rewrite_calls", "status IN (?,?)", []any{item.RewriteStatusAmended, item.RewriteStatusNoChange}},
+		{"request_amendments", "1=1", nil},
+		{"request_left_undone", "status != ?", []any{item.LeftUndoneStatusPending}},
+	}
+	for _, q := range queries {
+		ok, err := tableExists(r, q.table)
+		if err != nil {
+			return out, err
+		}
+		if !ok {
+			continue
+		}
+		args := append(append([]any{}, q.args...), ids...)
+		rows, err := r.Query(
+			`SELECT design_run_id FROM `+q.table+` WHERE `+q.where+` AND design_run_id != '' AND item_id IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var runID string
+			if err := rows.Scan(&runID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[runID] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	// A conflict answered by a design run with no amendment (NO-AMENDMENT) is also a settled
+	// outcome: the latest conflict transition for the item names the run that answered it.
+	conflicts, err := item.ReadConflictsForItems(r, itemIDs)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var runID string
-		if err := rows.Scan(&runID); err != nil {
-			return nil, err
+	for _, c := range conflicts {
+		if c.Status == "answered" && c.DesignRunID != "" {
+			out[c.DesignRunID] = true
 		}
-		out[runID] = true
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RewriteCallWhyText formats the queue reason for a pending rewrite call.

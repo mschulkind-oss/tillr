@@ -109,6 +109,7 @@ LeftUndoneEntryAnswer
 LeftUndoneEntryInput
 LeftUndoneInput
 LeftUndoneStatusOwner
+LeftUndoneStatusPending
 LeftUndoneStatusRejected
 LeftUndoneStatusStands
 ListDocumentDependencies
