@@ -111,6 +111,9 @@ type StageSpec struct {
 	checkInputs [][2]string
 	// checkHeadSHA is the candidate HEAD a conflict answer's check audits (the answer's commits).
 	checkHeadSHA string
+	// checkObjectorOnHead is true when the conflict's objector_head_sha is an ancestor of
+	// checkHeadSHA, so the check may judge objector_head_sha..HEAD rather than the item base.
+	checkObjectorOnHead bool
 	// RepeatedCall is the repeating-call ending this dispatch answers
 	// (Decision.RepeatedCall). A non-nil value appends its note to the brief.
 	RepeatedCall *RepeatedCall
@@ -1065,6 +1068,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				return err
 			}
 			spec.checkHeadSHA = strings.TrimSpace(head)
+			spec.checkObjectorOnHead = s.objectorOnCandidate(ctx, target, spec.BlockConflict, spec.checkHeadSHA)
 		}
 		brief, err = s.workflowNodeBrief(spec, brief, true, fence)
 		if err != nil {
@@ -1871,6 +1875,16 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 // git runs one git command in a directory and answers its stdout. A failure is reported with
 // git's own stderr, because "a git command failed" is not a diagnostic an operator can act
 // on at 3am.
+// objectorOnCandidate reports whether the conflict's objector_head_sha is an ancestor of the
+// candidate head the check audits. Only then is objector_head_sha..HEAD a valid diff.
+func (s *LaneStager) objectorOnCandidate(ctx context.Context, dir string, c *item.Conflict, head string) bool {
+	if c == nil || c.ObjectorHeadSHA == "" || head == "" {
+		return false
+	}
+	_, err := s.git(ctx, dir, "merge-base", "--is-ancestor", c.ObjectorHeadSHA, head)
+	return err == nil
+}
+
 func (s *LaneStager) git(ctx context.Context, dir string, args ...string) (string, error) {
 	if err := requireLaneWorktreeGit(dir, s.LaneRoot, args); err != nil {
 		return "", err

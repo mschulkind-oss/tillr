@@ -517,15 +517,15 @@ func TestConflictCheckStagesOnTheAnswerWithoutItsReport(t *testing.T) {
 	}
 }
 
-// When the conflict records an objector head, the check judges objector_head_sha..HEAD (a
-// docs-only answer committed on top of preserved build commits), not item_base_sha..HEAD.
+// When the conflict's objector head is an ancestor of the answer's HEAD, the check judges
+// objector_head_sha..HEAD (a docs-only answer committed on top of preserved build commits),
+// not item_base_sha..HEAD.
 func TestConflictCheckBriefJudgesObjectorHeadToHeadWhenSet(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
 	l, _ := newWorktreeCollectTestLoop(t, f)
 	_ = l
 	const itemID = "item-conflict-check-objector"
-	const objector = "0123456789abcdef0123456789abcdef01234567"
 	answerRun := "run-" + itemID + "-a1-n1"
 	_, wt, _, _, head := stageFixtureItemDir(t, f, itemID, answerRun)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -534,6 +534,9 @@ func TestConflictCheckBriefJudgesObjectorHeadToHeadWhenSet(t *testing.T) {
 	})
 	// The fixture's worktree commit is the answer; the trunk commit it was cut from is the base.
 	itemBase := runGit(t, wt, "rev-parse", "HEAD~1")
+	// The fixture history is one commit deep, so the item base doubles as the objector head:
+	// it is an ancestor of the answer's HEAD.
+	objector := itemBase
 	w, err := loadWorkflow(filepath.Join("..", "..", ".."), conflictAnswerWorkflow, &Policy{Seats: map[string]string{"design": "x", "review": "x"}})
 	if err != nil {
 		t.Fatal(err)
@@ -582,6 +585,57 @@ func TestConflictCheckBriefJudgesObjectorHeadToHeadWhenSet(t *testing.T) {
 	}
 	if strings.Contains(got, "ANSWER NARRATIVE") {
 		t.Fatalf("the answer's report reached the check's brief:\n%s", got)
+	}
+}
+
+// When the answer was committed on item_base_sha and the conflict's objector head is not an
+// ancestor of that HEAD (a sibling preserved build commit), the check judges item_base_sha..HEAD.
+func TestConflictCheckBriefJudgesItemBaseWhenObjectorNotAncestor(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	_ = l
+	const itemID = "item-conflict-check-sibling-objector"
+	answerRun := "run-" + itemID + "-a1-n1"
+	_, wt, _, _, head := stageFixtureItemDir(t, f, itemID, answerRun)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'criterion 1', 'open')`, itemID)
+		return err
+	})
+	itemBase := runGit(t, wt, "rev-parse", "HEAD~1")
+	// A sibling commit on item_base_sha stands in for the objector's preserved build work:
+	// it is not an ancestor of the answer's HEAD.
+	objector := runGit(t, wt, "commit-tree", "HEAD~1^{tree}", "-p", itemBase, "-m", "preserved objector work")
+	w, err := loadWorkflow(filepath.Join("..", "..", ".."), conflictAnswerWorkflow, &Policy{Seats: map[string]string{"design": "x", "review": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := filepath.Join(f.root, "brief-template.md")
+	writeCollectFile(t, tpl, "# {{ITEM_ID}}\n{{TASK}}\n")
+	reportPath := filepath.Join(f.root, "answer-report.md")
+	writeCollectFile(t, reportPath, "ANSWER NARRATIVE\n")
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: tpl}
+	node := w.Stages[1]
+	checkRun := "run-" + itemID + "-a1-n2"
+	if err := stager.Stage(ctx, StageSpec{
+		ItemID: itemID, RunID: checkRun, LaneID: itemID, WorkingDir: WorktreeDir,
+		BaseSHA: head, ItemBaseSHA: itemBase, Continue: true, Node: &node,
+		BlockConflict:      &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design", ObjectorHeadSHA: objector},
+		PreviousReport:     reportPath,
+		PreviousReportText: "ANSWER NARRATIVE",
+	}); err != nil {
+		t.Fatalf("staging the check: %v", err)
+	}
+	brief, err := os.ReadFile(filepath.Join(RunDir(f.root, checkRun), BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(brief)
+	if want := "git diff " + itemBase + "..HEAD"; !strings.Contains(got, want) {
+		t.Fatalf("the brief does not tell the check to judge %q:\n%s", want, got)
+	}
+	if strings.Contains(got, objector+"..HEAD") || strings.Contains(got, "objector_head_sha..HEAD") {
+		t.Fatalf("the brief tells the check to diff a non-ancestor objector head:\n%s", got)
 	}
 }
 
