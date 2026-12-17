@@ -35,24 +35,33 @@ func heavyArtifactsDir(only string) string {
 var heavyStepTmpSeq atomic.Uint64
 
 func makeHeavyStepTmp() (string, func()) {
-	dir := fmt.Sprintf("/tmp/th-%d-%d", os.Getpid(), heavyStepTmpSeq.Add(1))
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	// Built under a staging name the sweeper does not parse, locked, then renamed
+	// to its th- name, so the sweeper never sees the final name without the lock.
+	seq := heavyStepTmpSeq.Add(1)
+	stage := fmt.Sprintf("/tmp/.stage-th-%d-%d", os.Getpid(), seq)
+	dir := fmt.Sprintf("/tmp/th-%d-%d", os.Getpid(), seq)
+	if err := os.Mkdir(stage, 0o700); err != nil {
 		return "", func() {}
 	}
-	lockPath := filepath.Join(dir, ".tillr-live.lock")
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(filepath.Join(stage, ".tillr-live.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return dir, func() {}
+		_ = os.RemoveAll(stage)
+		return "", func() {}
 	}
 	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
-		return dir, func() {}
+		_ = os.RemoveAll(stage)
+		return "", func() {}
+	}
+	if err := os.Rename(stage, dir); err != nil {
+		_ = lockFile.Close()
+		_ = os.RemoveAll(stage)
+		return "", func() {}
 	}
 	return dir, func() {
 		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
+		removeOwnLock(lockFile, filepath.Join(dir, ".tillr-live.lock"))
 	}
 }
 
@@ -603,4 +612,17 @@ func readDisabledFailures(path string) []heavy.DisabledTest {
 		out[i].Output = slice
 	}
 	return out
+}
+
+// removeOwnLock unlinks the lock file at path only while the path still names the
+// inode held through lockFile. A directory replaced mid-run may carry a lock of its
+// own at the same path; that file is not ours to remove.
+func removeOwnLock(lockFile *os.File, path string) {
+	held, err := lockFile.Stat()
+	if err != nil {
+		return
+	}
+	if at, err := os.Lstat(path); err == nil && os.SameFile(held, at) {
+		_ = os.Remove(path)
+	}
 }

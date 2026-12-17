@@ -318,3 +318,90 @@ func TestRunGateIsolatesAndCleansGoTmpDir(t *testing.T) {
 		t.Fatalf("runGateProgram GOTMPDIR %q survived exit: %v", got, err)
 	}
 }
+
+// runCheckWhileTmpIsChanged runs a check whose TMPDIR is changed by a second process
+// the check starts and waits for. The change lands while the check is still running,
+// before the gate would remove the directory.
+func runCheckWhileTmpIsChanged(t *testing.T, change string) (VerdictCheck, string, string) {
+	t.Helper()
+	checkTmpRoot(t)
+	dir := scratch(t, "checktmp-external")
+	logs := scratch(t, "checktmp-external-logs")
+	probe := filepath.Join(dir, "probe")
+	got := runCheck(PlanCheck{CheckID: "ext-tmp", Scope: "change",
+		Command: []string{"sh", "-c", `echo "$TMPDIR" > ` + probe + `; (sleep 0.3; ` + change + `) & wait; exit 0`}}, dir, logs, 0)
+	logBody, err := os.ReadFile(got.LogRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpBody, _ := os.ReadFile(probe)
+	return got, string(logBody), strings.TrimSpace(string(tmpBody))
+}
+
+func TestCheckTmpRemovedMidRunIsExternalDeletionNotGateLeak(t *testing.T) {
+	got, log, _ := runCheckWhileTmpIsChanged(t, `rm -rf "$TMPDIR"`)
+	if got.Result != ResultError {
+		t.Fatalf("result = %q, want %q: %+v", got.Result, ResultError, got)
+	}
+	if !strings.Contains(got.Cause, "external deletion") || !strings.Contains(got.Cause, "ext-tmp") {
+		t.Fatalf("cause = %q, want an external-deletion cause naming the check", got.Cause)
+	}
+	if strings.Contains(log, "TMPDIR LEAK") || strings.Contains(got.Cause, "LEAK") {
+		t.Fatalf("external deletion reported as a gate leak: log=%q cause=%q", log, got.Cause)
+	}
+	if !strings.Contains(log, "external deletion") || !strings.Contains(log, "ext-tmp") || !strings.Contains(log, "/tc-") {
+		t.Fatalf("log lacks an external-deletion diagnostic naming path and check: %q", log)
+	}
+}
+
+func TestCheckTmpReplacedMidRunIsLeftUntouched(t *testing.T) {
+	got, log, tmp := runCheckWhileTmpIsChanged(t, `rm -rf "$TMPDIR"; mkdir "$TMPDIR"; echo "not the gate's" > "$TMPDIR/keep"`)
+	if got.Result != ResultError || !strings.Contains(got.Cause, "replaced") {
+		t.Fatalf("result = %q cause = %q, want ResultError naming the replacement: %+v", got.Result, got.Cause, got)
+	}
+	if strings.Contains(log, "TMPDIR LEAK") {
+		t.Fatalf("replacement reported as a gate leak: %q", log)
+	}
+	keep := filepath.Join(tmp, "keep")
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "not the gate's\n" {
+		t.Fatalf("replacement was removed by the gate: %q %v", b, err)
+	}
+}
+
+func TestCheckTmpReplacedMidRunKeepsReplacementLockFile(t *testing.T) {
+	got, log, tmp := runCheckWhileTmpIsChanged(t, `rm -rf "$TMPDIR"; mkdir "$TMPDIR"; echo "not the gate's" > "$TMPDIR/.tillr-live.lock"`)
+	if got.Result != ResultError || !strings.Contains(got.Cause, "replaced") {
+		t.Fatalf("result = %q cause = %q, want ResultError naming the replacement: %+v", got.Result, got.Cause, got)
+	}
+	if strings.Contains(log, "TMPDIR LEAK") {
+		t.Fatalf("replacement reported as a gate leak: %q", log)
+	}
+	lock := filepath.Join(tmp, ".tillr-live.lock")
+	if b, err := os.ReadFile(lock); err != nil || string(b) != "not the gate's\n" {
+		t.Fatalf("replacement's .tillr-live.lock was removed by the gate: %q %v", b, err)
+	}
+}
+
+func TestMakeCheckTmpIsLockedBeforeItsFinalNameAppears(t *testing.T) {
+	root := checkTmpRoot(t)
+	dir, unlock := makeCheckTmp()
+	defer unlock()
+	if dir == "" || filepath.Dir(dir) != root || !strings.HasPrefix(filepath.Base(dir), "tc-") {
+		t.Fatalf("makeCheckTmp() = %q, want a tc- directory under %q", dir, root)
+	}
+	left, _ := os.ReadDir(root)
+	for _, e := range left {
+		if strings.HasPrefix(e.Name(), ".stage-") {
+			t.Fatalf("staging directory %q left behind", e.Name())
+		}
+	}
+	lock := filepath.Join(dir, ".tillr-live.lock")
+	f, err := os.OpenFile(lock, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		t.Fatal("live check TMPDIR lock was not held")
+	}
+}

@@ -614,3 +614,60 @@ func TestSweepStaleTmpDirsPreservesFlockedDirAcrossPIDNamespaces(t *testing.T) {
 		t.Fatalf("expected %q to be reclaimed after lock release, got err=%v", flockedDir, err)
 	}
 }
+
+func TestSweepStaleTmpDirsKeepsLockedScopedDirWithDeadOwner(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const myUID = 1000
+	ownerUID := func(os.FileInfo) (int, bool) { return myUID, true }
+
+	dir := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(999992)+"-1")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, tmpLiveLockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-scopedTmpLegacyGrace - time.Minute)
+	if err := os.Chtimes(dir, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID, time.Now(), goBuildGracePeriod); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("live-locked scoped dir was reaped: %v", err)
+	}
+}
+
+func TestSweepStaleTmpDirsKeepsScopedDirWhoseOwnerIsAliveWithoutLock(t *testing.T) {
+	t.Parallel()
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const myUID = 1000
+	ownerUID := func(os.FileInfo) (int, bool) { return myUID, true }
+	pid := 4343
+	if err := os.Mkdir(filepath.Join(procRoot, strconv.Itoa(pid)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(tmpRoot, "th-"+strconv.Itoa(pid)+"-2")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-scopedTmpLegacyGrace - time.Minute)
+	if err := os.Chtimes(dir, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID, time.Now(), goBuildGracePeriod); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("scoped dir of a live owner was reaped: %v", err)
+	}
+}

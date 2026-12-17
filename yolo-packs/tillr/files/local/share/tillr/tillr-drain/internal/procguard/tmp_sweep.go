@@ -163,6 +163,11 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 			continue
 		}
 		if isScoped {
+			// A PID that still exists owns its directory; check that before the lock, so a
+			// directory whose owner is alive is never reaped on a lock probe alone.
+			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
+				continue
+			}
 			switch checkScopedTmpLock(path) {
 			case scopedTmpLockHeld:
 				continue
@@ -172,10 +177,7 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 				}
 			case scopedTmpLockReleased:
 				// Lockfile exists and is unheld: owning process is gone;
-				// fall through to /proc check and immediate removal.
-			}
-			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
-				continue
+				// owner is gone: remove immediately.
 			}
 			if err := os.RemoveAll(path); err != nil {
 				errs = append(errs, err)

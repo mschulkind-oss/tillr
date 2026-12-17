@@ -324,24 +324,40 @@ func makeRunTmpDir() (string, func()) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", func() {}
 	}
-	dir := filepath.Join(root, fmt.Sprintf("tr-%d-%d", os.Getpid(), runTmpSeq.Add(1)))
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	// Built under a staging name the sweeper does not parse, locked, then renamed
+	// to its tr- name, so the sweeper never sees the final name without the lock.
+	seq := runTmpSeq.Add(1)
+	return makeLockedTmpDir(root, fmt.Sprintf("tr-%d-%d", os.Getpid(), seq), fmt.Sprintf(".stage-tr-%d-%d", os.Getpid(), seq))
+}
+
+// makeLockedTmpDir makes root/final with its .tillr-live.lock held, building it as
+// root/stage and renaming it into place once locked. It returns "" when it cannot
+// be made.
+func makeLockedTmpDir(root, final, stage string) (string, func()) {
+	stagePath := filepath.Join(root, stage)
+	if err := os.Mkdir(stagePath, 0o700); err != nil {
 		return "", func() {}
 	}
-	lockPath := filepath.Join(dir, ".tillr-live.lock")
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(filepath.Join(stagePath, ".tillr-live.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return dir, func() {}
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
 	}
 	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
-		return dir, func() {}
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
+	}
+	dir := filepath.Join(root, final)
+	if err := os.Rename(stagePath, dir); err != nil {
+		_ = lockFile.Close()
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
 	}
 	return dir, func() {
 		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
+		removeOwnLock(lockFile, filepath.Join(dir, ".tillr-live.lock"))
 	}
 }
 
@@ -1868,4 +1884,17 @@ func isHexDigest(s string) bool {
 		}
 	}
 	return true
+}
+
+// removeOwnLock unlinks the lock file at path only while the path still names the
+// inode held through lockFile. A directory replaced mid-run may carry a lock of its
+// own at the same path; that file is not ours to remove.
+func removeOwnLock(lockFile *os.File, path string) {
+	held, err := lockFile.Stat()
+	if err != nil {
+		return
+	}
+	if at, err := os.Lstat(path); err == nil && os.SameFile(held, at) {
+		_ = os.Remove(path)
+	}
 }

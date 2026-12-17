@@ -599,18 +599,28 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	cmd := sources.Command(check.Command)
 	cmd.Dir = root
 	cmd.Env = env
-	if tmp, unlockTmp := makeCheckTmp(); tmp != "" {
-		defer func() {
-			defer unlockTmp()
-			if logDir != "" && logPath != "" {
-				c := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: outcome.Result})
-				if c.Outcome != checkresult.Pass {
-					destDir := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
-					preserveCheckTmpArtifacts(tmp, destDir, maxCheckArtifactsBytes)
-				}
+	tmp, unlockTmp := makeCheckTmp()
+	var tmpMade os.FileInfo
+	if tmp != "" {
+		tmpMade, _ = os.Lstat(tmp)
+	}
+	defer func() {
+		defer unlockTmp()
+		if tmp == "" || checkTmpLost(tmp, tmpMade) != "" {
+			// A TMPDIR that was removed or replaced during the run is not the gate's to
+			// remove: whatever now sits at the path is not the directory the gate made.
+			return
+		}
+		if logDir != "" && logPath != "" {
+			c := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: outcome.Result})
+			if c.Outcome != checkresult.Pass {
+				destDir := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
+				preserveCheckTmpArtifacts(tmp, destDir, maxCheckArtifactsBytes)
 			}
-			_ = os.RemoveAll(tmp)
-		}()
+		}
+		_ = os.RemoveAll(tmp)
+	}()
+	if tmp != "" {
 		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
 	}
 	var evidencePath string
@@ -686,6 +696,15 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	if cleanupErr := endCheckGroup(cmd.Process.Pid); cleanupErr != nil {
 		fmt.Fprintf(logFile, "check process group cleanup failed: %v\n", cleanupErr)
 		waitErr = cleanupErr
+	}
+	if tmp != "" {
+		if why := checkTmpLost(tmp, tmpMade); why != "" {
+			fmt.Fprintf(logFile, "check %q: its private TMPDIR %s was %s during the run by an external actor; "+
+				"this is an external deletion, not a gate leak, so the check cannot be judged\n", check.CheckID, tmp, why)
+			outcome.Result = ResultError
+			outcome.Cause = fmt.Sprintf("private TMPDIR %s of check %q was %s during the run (external deletion)", tmp, check.CheckID, why)
+			return outcome
+		}
 	}
 	ended := sources.Now()
 	outcome.EndUnixNano = ended.UnixNano()
@@ -1216,30 +1235,67 @@ func checkTmpParent() string {
 	return "/tmp"
 }
 
+// checkTmpLost says how a check's private TMPDIR was lost during the run: "removed"
+// when nothing is at the path any more, "replaced" when something other than the
+// directory made (made is its identity from before the run) is there now, and ""
+// while it is still that directory.
+func checkTmpLost(tmp string, made os.FileInfo) string {
+	if made == nil {
+		return "removed"
+	}
+	info, err := os.Lstat(tmp)
+	if err != nil {
+		return "removed"
+	}
+	if !info.IsDir() || !os.SameFile(info, made) {
+		return "replaced"
+	}
+	return ""
+}
+
 // makeCheckTmp creates the private tc-<pid>-<seq> directory one check gets as
 // TMPDIR and GOTMPDIR; it returns "" when it cannot be made. When
 // TILLR_RUN_TMPDIR is set to an existing directory, the directory is created
 // inside it so outer-host tmp sweepers do not mistake an inner-namespace PID
 // for a dead host process. Otherwise it is created under /tmp.
+//
+// The directory is built under a staging name the sweeper does not parse, locked,
+// and only then renamed to its tc- name, so the sweeper never sees the final name
+// without the lock held.
 func makeCheckTmp() (string, func()) {
-	dir := filepath.Join(checkTmpParent(), fmt.Sprintf("tc-%d-%d", os.Getpid(), checkTmpSeq.Add(1)))
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	parent := checkTmpParent()
+	seq := checkTmpSeq.Add(1)
+	return makeLockedTmpDir(parent, fmt.Sprintf("tc-%d-%d", os.Getpid(), seq), fmt.Sprintf(".stage-tc-%d-%d", os.Getpid(), seq))
+}
+
+// makeLockedTmpDir makes parent/final with its .tillr-live.lock held. It builds the
+// directory as parent/stage first and renames it into place once locked. It returns
+// "" when it cannot be made.
+func makeLockedTmpDir(parent, final, stage string) (string, func()) {
+	stagePath := filepath.Join(parent, stage)
+	if err := os.Mkdir(stagePath, 0o700); err != nil {
 		return "", func() {}
 	}
-	lockPath := filepath.Join(dir, ".tillr-live.lock")
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(filepath.Join(stagePath, ".tillr-live.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return dir, func() {}
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
 	}
 	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
-		return dir, func() {}
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
+	}
+	dir := filepath.Join(parent, final)
+	if err := os.Rename(stagePath, dir); err != nil {
+		_ = lockFile.Close()
+		_ = os.RemoveAll(stagePath)
+		return "", func() {}
 	}
 	return dir, func() {
 		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
 		_ = lockFile.Close()
-		_ = os.Remove(lockPath)
+		removeOwnLock(lockFile, filepath.Join(dir, ".tillr-live.lock"))
 	}
 }
 
@@ -1394,4 +1450,17 @@ func encodeVerdict(verdict VerdictPayload, plan record.Envelope) (record.Envelop
 		Payload:       raw,
 	}
 	return envelope, nil
+}
+
+// removeOwnLock unlinks the lock file at path only while the path still names the
+// inode held through lockFile. A directory replaced mid-run may carry a lock of its
+// own at the same path; that file is not ours to remove.
+func removeOwnLock(lockFile *os.File, path string) {
+	held, err := lockFile.Stat()
+	if err != nil {
+		return
+	}
+	if at, err := os.Lstat(path); err == nil && os.SameFile(held, at) {
+		_ = os.Remove(path)
+	}
 }
