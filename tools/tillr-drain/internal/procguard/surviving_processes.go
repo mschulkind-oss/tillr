@@ -79,12 +79,13 @@ func SurvivingRunProcessesWithOptions(storePath, runID string, opts SurvivingOpt
 	spec, liveRuns := loadRunSurvivorSpec(context.Background(), storePath, opts.LaneRoot, runID)
 	delete(liveRuns, runID)
 	matches, err := ScanRunSurvivors(SurvivorMatchInput{
-		ProcRoot:   opts.ProcRoot,
-		SelfPID:    os.Getpid(),
-		UID:        uint32(os.Geteuid()),
-		StorePath:  resolved,
-		LiveRunIDs: liveRuns,
-		Runs:       []RunSurvivorSpec{spec},
+		ProcRoot:                 opts.ProcRoot,
+		SelfPID:                  os.Getpid(),
+		UID:                      uint32(os.Geteuid()),
+		StorePath:                resolved,
+		LiveRunIDs:               liveRuns,
+		Runs:                     []RunSurvivorSpec{spec},
+		RequireOwnedProcessMatch: true,
 	})
 	if err != nil {
 		return nil, err

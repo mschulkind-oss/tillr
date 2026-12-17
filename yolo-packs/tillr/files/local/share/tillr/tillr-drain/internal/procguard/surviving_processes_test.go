@@ -112,7 +112,7 @@ func openTestProcStore(t *testing.T, path string) *store.Store {
 	return s
 }
 
-func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
+func TestSurvivingRunProcessesPPID1RootLineageAndOwnedMatches(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
@@ -170,7 +170,7 @@ func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
 			"TILLR_ROOT_LOOP_STORE": resolvedStore,
 		},
 	})
-	// 2. PPID 1 survivor matching exec_id only.
+	// 2. Exec-id marker without a matching store: not owned proof, must NOT match.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 2002, PPID: 1, Cwd: "/tmp", Cmdline: []string{"helper", "--exec"},
 		Env: map[string]string{
@@ -181,11 +181,11 @@ func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 2003, PPID: 1, Cwd: runTmp + " (deleted)", Cmdline: []string{"sleep", "60"},
 	})
-	// 4. Env-scrubbed PPID 1 survivor with exe in scratch1 (deleted) and cwd=/tmp.
+	// 4. Env-scrubbed PPID 1 survivor with exe in scratch1 (deleted) and cwd=/tmp: exe alone, must NOT match.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 2004, PPID: 1, Cwd: "/tmp", Exe: filepath.Join(scratch1, "bin.test") + " (deleted)", Cmdline: []string{"bin.test"},
 	})
-	// 5. Env-scrubbed PPID 1 survivor with cmdline naming runTmp.
+	// 5. Env-scrubbed PPID 1 survivor with cmdline naming runTmp: argv alone, must NOT match.
 	writeSyntheticProc(t, procRoot, syntheticProcSpec{
 		PID: 2005, PPID: 1, Cwd: "/tmp", Cmdline: []string{"sh", "-c", "cd " + runTmp + " && sleep 60"},
 	})
@@ -213,10 +213,10 @@ func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(procs) != 5 {
-		t.Fatalf("got %d surviving procs, want 5 (2001..2005): %+v", len(procs), procs)
+	if len(procs) != 2 {
+		t.Fatalf("got %d surviving procs, want 2 (2001, 2003): %+v", len(procs), procs)
 	}
-	for i, wantPID := range []int{2001, 2002, 2003, 2004, 2005} {
+	for i, wantPID := range []int{2001, 2003} {
 		p := procs[i]
 		if p.PID != wantPID || p.PPID != 1 {
 			t.Fatalf("procs[%d] = %+v, want PID=%d PPID=1", i, p, wantPID)
@@ -227,7 +227,7 @@ func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
 	}
 
 	res := RetainSurvivingProcesses("item-1", "lane-1", "run-1", procs, nil, func(detail string) error {
-		for _, want := range []string{"ppid=1", "kill 2001 2002 2003 2004 2005"} {
+		for _, want := range []string{"ppid=1", "kill 2001 2003"} {
 			if !strings.Contains(detail, want) {
 				t.Fatalf("detail %q missing %q", detail, want)
 			}
@@ -497,5 +497,62 @@ func TestProcEnvMarkersHasRunMarkerScopesExecIDsToStorePath(t *testing.T) {
 				t.Fatalf("hasRunMarker(%q) = %v, want %v (markers=%+v)", tc.storePath, got, tc.want, tc.markers)
 			}
 		})
+	}
+}
+
+func TestSurvivingRunProcessesIgnoresOperatorCmdlineMentionsOfRunID(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	const runID = "run-cmdline-only-1"
+	scratch := filepath.Join(dir, "lanes", "lane-1", "scratch", runID)
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestProcStore(t, storePath)
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq)
+			VALUES (?, 'item-1', 'lane-1', 'fixture', 'exited', '2026-12-02T00:00:00Z', '2026-12-02T00:01:00Z', ?, 1)`,
+			runID, fmt.Sprintf(`[{"kind":"scratch","ref":%q}]`, scratch))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolvedStore, err := ProcessStoreIdentity(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	procRoot := filepath.Join(dir, "proc")
+	if err := os.MkdirAll(procRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unrelated operator inspection (rg/bash/ps) whose argv names the run ID, with no
+	// TILLR_RUN_ID marker in its environment: must NOT be reported as a live run process.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 7001, PPID: 1, Cwd: "/tmp", Comm: "rg",
+		Cmdline: []string{"rg", runID, scratch},
+	})
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 7002, PPID: 1, Cwd: "/tmp", Comm: "bash",
+		Cmdline: []string{"bash", "-c", "ls " + scratch},
+	})
+	// A real run child carrying TILLR_RUN_ID and the store marker: must be detected.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 7003, PPID: 1, Cwd: "/tmp", Comm: "worker",
+		Cmdline: []string{"worker"},
+		Env: map[string]string{
+			"TILLR_RUN_ID":     runID,
+			"TILLR_LOOP_STORE": resolvedStore,
+		},
+	})
+
+	procs, err := SurvivingRunProcessesWithOptions(storePath, runID, SurvivingOptions{LaneRoot: filepath.Join(dir, "lanes"), ProcRoot: procRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(procs) != 1 || procs[0].PID != 7003 {
+		t.Fatalf("got %+v, want only PID 7003 (cmdline-only mentions 7001/7002 must be ignored)", procs)
 	}
 }

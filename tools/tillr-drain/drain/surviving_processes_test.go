@@ -789,15 +789,17 @@ func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
 			if row.Reason != ReasonRunProcessesLive {
 				t.Fatalf("why reason = %q, want %q", row.Reason, ReasonRunProcessesLive)
 			}
-			pid1, pid2 := pRoot.Process.Pid, pScrubbedPID
-			if pid1 > pid2 {
-				pid1, pid2 = pid2, pid1
-			}
-			wantKill := fmt.Sprintf("kill %d %d", pid1, pid2)
-			for _, want := range []string{"ppid=", strconv.Itoa(pid1), strconv.Itoa(pid2), wantKill} {
+			pid1 := pRoot.Process.Pid
+			wantKill := fmt.Sprintf("kill %d", pid1)
+			for _, want := range []string{"ppid=", strconv.Itoa(pid1), wantKill} {
 				if !strings.Contains(row.Why, want) {
 					t.Fatalf("why detail %q missing %q", row.Why, want)
 				}
+			}
+			// The env-scrubbed process carries no TILLR_* marker and its cwd is not owned by the
+			// run; its only link to the run is argv naming runTmp, which is not ownership evidence.
+			if strings.Contains(row.Why, strconv.Itoa(pScrubbedPID)) {
+				t.Fatalf("why detail %q must not attribute argv-only scrubbed process %d", row.Why, pScrubbedPID)
 			}
 			return nil
 		}
