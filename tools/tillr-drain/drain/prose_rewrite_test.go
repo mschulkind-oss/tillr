@@ -206,7 +206,10 @@ func TestProseRewriteContractRefusedBeforeGate(t *testing.T) {
 			case "number":
 				raw = strings.Replace(raw, "**c1:", "**c2:", 1)
 			case "unmarked":
+				// The base is already unmarked, so dropping the mark alone is an empty diff
+				// refused before the prose check; reword the criterion so the diff is real.
 				raw = strings.Replace(raw, ` prose="2"`, "", 1)
+				raw = strings.Replace(raw, "The feature answers the request.", "The feature answers the request plainly.", 1)
 			}
 			writeForkFile(t, filepath.Join(target, "docs/request.md"), raw)
 			runGit(t, target, "add", "docs")
