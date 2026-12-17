@@ -12,7 +12,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/checkresult"
-	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // WatermarkState holds the in-flight per-check watermark ledger for a
@@ -253,13 +252,12 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 
 	trunkRef := trunk
 	if trunkRef == "" {
-		if cfg, cfgErr := settings.Read(root); cfgErr == nil {
-			trunkRef = cfg.TrunkRef()
+		var cfgErr error
+		if trunkRef, cfgErr = ConfiguredTrunkRef(root); cfgErr != nil {
+			return "", cfgErr
 		}
 	}
-	if trunkRef == "" {
-		trunkRef = "refs/heads/" + settings.DefaultTrunkBranch
-	} else if !strings.HasPrefix(trunkRef, "refs/") {
+	if !strings.HasPrefix(trunkRef, "refs/") {
 		trunkRef = "refs/heads/" + trunkRef
 	}
 

@@ -217,7 +217,9 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		return out, err
 	}
 	if r.Trunk == "" {
-		r.Trunk = DefaultTrunkRef
+		if r.Trunk, err = ConfiguredTrunkRef(r.Root); err != nil {
+			return out, err
+		}
 	}
 	if r.Now == nil {
 		r.Now = time.Now

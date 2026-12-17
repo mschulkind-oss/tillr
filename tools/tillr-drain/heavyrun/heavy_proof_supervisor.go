@@ -276,7 +276,12 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	if tipSHA == "" {
 		trunk := spec.Trunk
 		if trunk == "" {
-			trunk = DefaultTrunkRef
+			var terr error
+			if trunk, terr = ConfiguredTrunkRef(spec.Root); terr != nil {
+				_ = ready.Close()
+				fmt.Fprintln(os.Stderr, "heavy proof supervisor reading trunk:", terr)
+				return 4
+			}
 		}
 		tipSHA, _ = heavy.GitOutput(ctx, spec.Root, "rev-parse", trunk+"^{commit}")
 	}

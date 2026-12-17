@@ -452,7 +452,7 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		} else {
 			trunkRef = "refs/heads/" + trunkBranch
 		}
-	} else if root != "" {
+	} else {
 		cfg, err := settings.Read(root)
 		if err != nil {
 			return status, err

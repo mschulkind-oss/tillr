@@ -140,6 +140,17 @@ func HeavyCancelReason(ctx context.Context, err error) string {
 	return ""
 }
 
+// ConfiguredTrunkRef resolves the repository's configured trunk branch ref from its
+// settings. It falls back to the settings default (main) only when the trunk branch is
+// unset, and returns the settings error when the settings cannot be read.
+func ConfiguredTrunkRef(root string) (string, error) {
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return "", err
+	}
+	return cfg.TrunkRef(), nil
+}
+
 const (
 	DefaultTrunkRef = "refs/heads/" + settings.DefaultTrunkBranch
 	GoTestPrefix    = "go-test:"
