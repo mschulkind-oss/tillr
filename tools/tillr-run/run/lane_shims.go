@@ -34,6 +34,7 @@ var alwaysPinnedLaneShimKeys = map[string]bool{
 	"TILLR_SEAT":                   true,
 	"TILLR_GO_WHOLE_SUITE_CEILING": true,
 	"TILLR_GO_WHOLE_SUITE_MODULES": true,
+	"TILLR_SPILL_TMPDIR":           true,
 }
 
 // LaneShimSpec names what one run's shim layer pins. Every path is made canonical (symlinks
@@ -148,6 +149,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_PROTECTED_PATHS", strings.Join(resolvedProtected, "\n")},
 		{"TILLR_GO_WHOLE_SUITE_CEILING", strconv.FormatInt(wholeSuiteCeiling, 10)},
 		{"TILLR_GO_WHOLE_SUITE_MODULES", strings.Join(spec.WholeSuiteModules, " ")},
+		{"TILLR_SPILL_TMPDIR", activeSpillTMPDIR(spec.RepoRoot, env)},
 	}
 	if spec.GitLanding {
 		pins = append(pins, struct{ key, val string }{"TILLR_GIT_LANDING", "1"})
@@ -419,6 +421,24 @@ func writeReadOnly(p string, data []byte, mode os.FileMode) error {
 		return Internalf("installing %q: %v", p, err)
 	}
 	return nil
+}
+
+// activeSpillTMPDIR returns the run's own spilled TMPDIR when env's TMPDIR is a spill-* directory
+// directly under <repoRoot>/.yolo/durable/tillr-tmp (the directory tillr-run spills into when /tmp is
+// short), and "" otherwise. It is pinned in config.env, so a worker that later changes TMPDIR
+// cannot move the shims' exception to another spill.
+func activeSpillTMPDIR(repoRoot string, env []string) string {
+	tmp := lookupEnvValue(env, "TMPDIR")
+	if tmp == "" || repoRoot == "" {
+		return ""
+	}
+	tmp = canonicalPath(tmp)
+	base := filepath.Base(tmp)
+	if filepath.Dir(tmp) != filepath.Join(canonicalPath(repoRoot), ".yolo", "durable", "tillr-tmp") ||
+		!strings.HasPrefix(base, "spill-") || len(base) == len("spill-") {
+		return ""
+	}
+	return tmp
 }
 
 func canonicalPath(p string) string {

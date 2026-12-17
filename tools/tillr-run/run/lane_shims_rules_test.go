@@ -73,6 +73,10 @@ func newLaneRig(t *testing.T) *laneRig { return newLaneRigWith(t, true) }
 
 func newLaneRigWith(t *testing.T, landing bool) *laneRig {
 	t.Helper()
+	// Stage a private shim tree for this rig. The shared Tier-2 cache under TILLR_SCRATCH_DIR is
+	// keyed by payload hash, so a test that appends to config.env (as root can) would otherwise
+	// leak its override into every later rig in the package.
+	t.Setenv("TILLR_SCRATCH_DIR", "")
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -1332,5 +1336,75 @@ func TestGoShimConsumerRepoRefusalNamesNoGateShards(t *testing.T) {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("consumer refusal lacks %q: %q", want, errOut)
 		}
+	}
+}
+
+// TestRmAllowsActiveSpillTMPDIRAndRefusesOtherDurablePaths pins the spill exception: rm may remove
+// files inside the run's own spilled TMPDIR (<repo>/.yolo/durable/tillr-tmp/spill-*), while rm on
+// sibling spills, other paths under <repo>/.yolo/, and the repository itself stays refused. The
+// exception comes from config.env, so a worker that repoints TMPDIR or TILLR_SPILL_TMPDIR at a
+// sibling spill gains nothing.
+func TestRmAllowsActiveSpillTMPDIRAndRefusesOtherDurablePaths(t *testing.T) {
+	r := newLaneRig(t)
+	spillRoot := filepath.Join(r.root, ".yolo", "durable", "tillr-tmp")
+	spill := filepath.Join(spillRoot, "spill-1")
+	sibling := filepath.Join(spillRoot, "spill-2")
+	otherYolo := filepath.Join(r.root, ".yolo", "durable", "keep.txt")
+	mustWrite(t, filepath.Join(spill, "pi-probe.abc"), "probe\n", 0o644)
+	mustWrite(t, filepath.Join(spill, "sub", "nested"), "nested\n", 0o644)
+	mustWrite(t, filepath.Join(sibling, "pi-probe.def"), "probe\n", 0o644)
+	mustWrite(t, otherYolo, "keep\n", 0o644)
+	mustWrite(t, filepath.Join(r.root, ".yolo", "top.txt"), "keep\n", 0o644)
+
+	// Reinstall the shims with this run's TMPDIR as its spill, as tillr-run does when /tmp is short.
+	base := filepath.Dir(r.root)
+	env := append(withoutEnv(r.env, "TMPDIR"), "TMPDIR="+spill)
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
+		WorkDir: r.lane1, LogDir: filepath.Join(base, "loop"), GitLanding: true,
+	}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.env = env
+	tmpEnv := []string{"TMPDIR=" + spill}
+
+	if _, errOut, code := r.run(t, tmpEnv, "/bin/sh", "-c", `rm "$TMPDIR/pi-probe.abc"`); code != 0 {
+		t.Fatalf("rm inside active spill TMPDIR refused with exit %d: %s", code, errOut)
+	}
+	if exists(filepath.Join(spill, "pi-probe.abc")) {
+		t.Fatal("probe file inside spill TMPDIR was not removed")
+	}
+	if _, errOut, code := r.run(t, tmpEnv, "/bin/sh", "-c", `rm -rf "$TMPDIR/sub"`); code != 0 {
+		t.Fatalf("rm -rf of a directory inside active spill TMPDIR refused with exit %d: %s", code, errOut)
+	}
+	if exists(filepath.Join(spill, "sub")) {
+		t.Fatal("directory inside spill TMPDIR was not removed")
+	}
+
+	refused := []struct {
+		name, script string
+		extra        []string
+	}{
+		{"rm sibling spill file", `rm "` + filepath.Join(sibling, "pi-probe.def") + `"`, tmpEnv},
+		{"rm sibling spill file after TMPDIR is repointed", `rm "` + filepath.Join(sibling, "pi-probe.def") + `"`,
+			[]string{"TMPDIR=" + sibling, "TILLR_SPILL_TMPDIR=" + sibling}},
+		{"rm other file under .yolo", `rm "` + otherYolo + `"`, tmpEnv},
+		{"rm file directly under .yolo", `rm "` + filepath.Join(r.root, ".yolo", "top.txt") + `"`, tmpEnv},
+		{"rm the tillr-tmp spill root itself", `rm -rf "` + spillRoot + `"`, tmpEnv},
+		{"rm the repository's README", `rm "` + filepath.Join(r.root, "README.md") + `"`, tmpEnv},
+		{"rm the .tillr state db", `rm "` + filepath.Join(r.root, ".tillr", "state.db") + `"`, tmpEnv},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errOut, code := r.run(t, tc.extra, "/bin/sh", "-c", tc.script)
+			if code != 1 {
+				t.Fatalf("expected refusal exit 1, got %d (stderr: %s)", code, errOut)
+			}
+		})
+	}
+	if !exists(filepath.Join(sibling, "pi-probe.def")) || !exists(otherYolo) || !exists(filepath.Join(r.root, "README.md")) || !exists(filepath.Join(r.root, ".tillr", "state.db")) {
+		t.Fatal("a refused rm removed a protected path")
 	}
 }

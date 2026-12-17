@@ -87,6 +87,19 @@ shim__in_allowed() {
     return 1
 }
 
+# shim__in_spill <phys>: the lane worker's active per-run spill TMPDIR, <repo>/.yolo/durable/tillr-tmp/spill-*
+# (created by tillr-run when /tmp is short), so run-pi probe cleanup inside it succeeds. The path is
+# pinned read-only in config.env as TILLR_SPILL_TMPDIR (empty when the run has no spill) and is never
+# read from the worker's TMPDIR; its parent must be exactly the spill root.
+shim__in_spill() {
+    [ -n "${TILLR_REPO_ROOT:-}" ] && [ -n "${TILLR_SPILL_TMPDIR:-}" ] || return 1
+    __sp_tmp=$(shim_phys "$TILLR_SPILL_TMPDIR") || return 1
+    __sp_root=$(shim_phys "$TILLR_REPO_ROOT") || return 1
+    [ "${__sp_tmp%/*}" = "$__sp_root/.yolo/durable/tillr-tmp" ] || return 1
+    case ${__sp_tmp##*/} in spill-?*) ;; *) return 1 ;; esac
+    shim_within "$1" "$__sp_tmp"
+}
+
 shim_protected_path() {
     __pp=$1
     SHIM_WHY=
@@ -126,6 +139,10 @@ shim_protected_path() {
     fi
 
     if shim__in_allowed "$__pp"; then
+        return 1
+    fi
+
+    if shim__in_spill "$__pp"; then
         return 1
     fi
 
