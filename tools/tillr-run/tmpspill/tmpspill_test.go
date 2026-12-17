@@ -2,6 +2,7 @@ package tmpspill
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,22 +25,125 @@ func TestSpillIsSkippedWhenTmpHasRoom(t *testing.T) {
 	}
 }
 
-func TestSpillCreatesDirUnderParentAndCleansUp(t *testing.T) {
+// isolateSpillEnv points every spill-root candidate at a temp dir so tests never touch the real cache.
+func isolateSpillEnv(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	t.Setenv(SpillDirEnv, "")
+	t.Setenv(DurableDirEnv, "")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "xdg"))
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	return base
+}
+
+func assertOutsideProtected(t *testing.T, dir string) {
+	t.Helper()
+	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
+		if seg == ".tillr" || seg == ".pool-lanes" {
+			t.Fatalf("spill dir %q lies under a protected .tillr or .pool-lanes path", dir)
+		}
+	}
+}
+
+func TestSpillCreatesDirUnderResolvedRootAndCleansUp(t *testing.T) {
 	setFreeBytes(t, 0)
-	parent := t.TempDir()
-	dir, cleanup, err := Spill(parent)
+	base := isolateSpillEnv(t)
+	root := filepath.Join(base, "spill-root")
+	t.Setenv(SpillDirEnv, root)
+	dir, cleanup, err := Spill(t.TempDir())
 	if err != nil {
 		t.Fatalf("Spill: %v", err)
 	}
-	if !strings.HasPrefix(dir, filepath.Join(parent, ".tillr", "tmp")+string(os.PathSeparator)) {
-		t.Fatalf("spill dir %q is not under %s", dir, filepath.Join(parent, ".tillr", "tmp"))
+	if !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
+		t.Fatalf("spill dir %q is not under %s", dir, root)
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		t.Fatalf("spill dir %q not created: %v", dir, err)
 	}
 	cleanup()
-	if _, err := os.Stat(filepath.Join(parent, ".tillr")); !os.IsNotExist(err) {
-		t.Fatalf("spill parent .tillr survived cleanup (stat err=%v)", err)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("spill dir survived cleanup (stat err=%v)", err)
+	}
+}
+
+func TestSpillNeverPlacesUnderTillrOrPoolLanesWhenParentIsInStore(t *testing.T) {
+	setFreeBytes(t, 0)
+	base := isolateSpillEnv(t)
+	parent := filepath.Join(base, "workspace", ".tillr", "items", "item-1", ".tillr")
+	dir, cleanup, err := Spill(parent)
+	if err != nil {
+		t.Fatalf("Spill(%q): %v", parent, err)
+	}
+	defer cleanup()
+	assertOutsideProtected(t, dir)
+	if strings.HasPrefix(dir, parent) {
+		t.Fatalf("spill dir %q placed under the repoRoot %q", dir, parent)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "tmp")); !os.IsNotExist(err) {
+		t.Fatalf("spill created under parent .tillr (stat err=%v)", err)
+	}
+}
+
+func TestSpillNeverPlacesUnderPoolLanes(t *testing.T) {
+	setFreeBytes(t, 0)
+	base := isolateSpillEnv(t)
+	parent := filepath.Join(base, ".pool-lanes", "lane-1", "worktree")
+	dir, cleanup, err := Spill(parent)
+	if err != nil {
+		t.Fatalf("Spill: %v", err)
+	}
+	defer cleanup()
+	assertOutsideProtected(t, dir)
+}
+
+func TestResolveSpillDirPrefersEnvOrderAndSkipsProtectedPaths(t *testing.T) {
+	base := isolateSpillEnv(t)
+	durable := filepath.Join(base, "durable")
+	xdg := filepath.Join(base, "xdg")
+
+	t.Setenv(DurableDirEnv, durable)
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	got, err := ResolveSpillDir()
+	if err != nil || got != filepath.Join(durable, "tillr-tmp") {
+		t.Fatalf("ResolveSpillDir with durable = (%q, %v), want durable/tillr-tmp", got, err)
+	}
+
+	t.Setenv(SpillDirEnv, filepath.Join(base, "explicit"))
+	if got, err := ResolveSpillDir(); err != nil || got != filepath.Join(base, "explicit") {
+		t.Fatalf("ResolveSpillDir with %s = (%q, %v), want explicit dir", SpillDirEnv, got, err)
+	}
+
+	// A protected candidate is skipped in favour of the next usable one.
+	t.Setenv(SpillDirEnv, filepath.Join(base, "repo", ".tillr", "tmp"))
+	t.Setenv(DurableDirEnv, filepath.Join(base, ".pool-lanes", "x"))
+	if got, err := ResolveSpillDir(); err != nil || got != filepath.Join(xdg, "tillr", "tmp") {
+		t.Fatalf("ResolveSpillDir skipping protected = (%q, %v), want XDG_CACHE_HOME/tillr/tmp", got, err)
+	}
+}
+
+func TestResolveSpillDirFallsBackToHomeCache(t *testing.T) {
+	base := isolateSpillEnv(t)
+	t.Setenv("XDG_CACHE_HOME", "")
+	got, err := ResolveSpillDir()
+	want := filepath.Join(base, "home", ".cache", "tillr", "tmp")
+	if err != nil || got != want {
+		t.Fatalf("ResolveSpillDir with no XDG = (%q, %v), want %q", got, err, want)
+	}
+}
+
+func TestResolveSpillDirRefusesWhenEveryCandidateIsProtected(t *testing.T) {
+	isolateSpillEnv(t)
+	setFreeBytes(t, 0)
+	t.Setenv(SpillDirEnv, "/w/.tillr/tmp")
+	t.Setenv(DurableDirEnv, "")
+	t.Setenv("XDG_CACHE_HOME", "/w/.pool-lanes/cache")
+	t.Setenv("HOME", "")
+	if got, err := ResolveSpillDir(); !errors.Is(err, ErrNoSpillRoot) {
+		t.Fatalf("ResolveSpillDir = (%q, %v), want ErrNoSpillRoot", got, err)
+	}
+	if _, cleanup, err := Spill("/w"); err == nil {
+		cleanup()
+		t.Fatal("Spill with no usable root succeeded; want an error rather than a protected path")
 	}
 }
 
@@ -108,5 +212,70 @@ func TestCheckRoomRefusesRetryablyWhenNoRootHasRoom(t *testing.T) {
 	err := CheckRoom(t.TempDir())
 	if !errors.Is(err, ErrNoRoom) {
 		t.Fatalf("CheckRoom with no free space anywhere = %v, want ErrNoRoom", err)
+	}
+}
+
+func TestResolveSpillDirSkipsSymlinkIntoProtectedDirs(t *testing.T) {
+	base := isolateSpillEnv(t)
+	store := filepath.Join(base, "workspace", ".tillr", "items", "item-1")
+	pool := filepath.Join(base, "workspace", ".pool-lanes", "lane-1")
+	for _, d := range []string{store, pool} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	durable := filepath.Join(base, "durable")
+	t.Setenv(DurableDirEnv, durable)
+	for i, target := range []string{store, pool} {
+		link := filepath.Join(base, fmt.Sprintf("link-%d", i))
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(SpillDirEnv, link)
+		got, err := ResolveSpillDir()
+		if err != nil || got != filepath.Join(durable, "tillr-tmp") {
+			t.Fatalf("ResolveSpillDir with symlink to %s = (%q, %v), want durable fallback", target, got, err)
+		}
+	}
+}
+
+func TestResolveSpillDirSkipsDanglingAndUnwritableCandidates(t *testing.T) {
+	base := isolateSpillEnv(t)
+	durable := filepath.Join(base, "durable")
+	t.Setenv(DurableDirEnv, durable)
+
+	dangling := filepath.Join(base, "dangling")
+	if err := os.Symlink(filepath.Join(base, "missing", ".tillr"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(SpillDirEnv, dangling)
+	if got, err := ResolveSpillDir(); err != nil || got != filepath.Join(durable, "tillr-tmp") {
+		t.Fatalf("ResolveSpillDir with dangling symlink = (%q, %v), want durable fallback", got, err)
+	}
+
+	// A regular file where the root directory should be makes every write fail.
+	blocker := filepath.Join(base, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(SpillDirEnv, filepath.Join(blocker, "root"))
+	if got, err := ResolveSpillDir(); err != nil || got != filepath.Join(durable, "tillr-tmp") {
+		t.Fatalf("ResolveSpillDir with unwritable %s = (%q, %v), want durable fallback", SpillDirEnv, got, err)
+	}
+}
+
+func TestSpillStaysOutsideTillrWhenRepoRootIsInItemStore(t *testing.T) {
+	setFreeBytes(t, 0)
+	base := isolateSpillEnv(t)
+	repo := filepath.Join(base, "workspace", ".tillr", "items", "item-1", "worktree")
+	t.Setenv(SpillDirEnv, filepath.Join(base, "spill"))
+	dir, cleanup, err := Spill(repo)
+	if err != nil {
+		t.Fatalf("Spill(%q): %v", repo, err)
+	}
+	defer cleanup()
+	assertOutsideProtected(t, dir)
+	if !strings.HasPrefix(dir, filepath.Join(base, "spill")+string(os.PathSeparator)) {
+		t.Fatalf("spill dir %q not under the resolved spill root", dir)
 	}
 }

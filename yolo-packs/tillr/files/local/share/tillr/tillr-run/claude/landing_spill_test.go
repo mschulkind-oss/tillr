@@ -15,12 +15,13 @@ func TestOfferCheckChildEnvSpillsGoTmpDirUnderTmpPressure(t *testing.T) {
 	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return 0, nil }
 	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
 	parent := t.TempDir()
+	t.Setenv(tmpspill.SpillDirEnv, filepath.Join(t.TempDir(), "spill"))
 
 	env, cleanup, err := offerCheckChildEnv(parent)
 	if err != nil {
 		t.Fatalf("offerCheckChildEnv: %v", err)
 	}
-	spillRoot := filepath.Join(parent, ".tillr", "tmp") + string(os.PathSeparator)
+	spillRoot := os.Getenv(tmpspill.SpillDirEnv) + string(os.PathSeparator)
 	gotGo := envValue(env, "GOTMPDIR")
 	if !strings.HasPrefix(gotGo, spillRoot) {
 		t.Fatalf("GOTMPDIR=%q, want a directory under %s", gotGo, spillRoot)

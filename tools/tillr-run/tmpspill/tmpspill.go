@@ -24,8 +24,13 @@ const (
 	sysTmp         = "/tmp"
 	defaultMinFree = 2 << 30
 	maxTMPDIRBytes = 72 // keeps a Unix socket path (sun_path) under TMPDIR usable
-	spillParentDir = ".tillr/tmp"
 )
+
+// SpillDirEnv names the operator-chosen spill root. It wins over every other spill root.
+const SpillDirEnv = "TILLR_TMP_SPILL_DIR"
+
+// DurableDirEnv names the run's durable scratch directory; its tillr-tmp child is the second spill root.
+const DurableDirEnv = "YOLO_DURABLE_DIR"
 
 // FreeSpaceFn reports the bytes unprivileged writers can still use on the filesystem holding
 // dir. Tests replace it so pressure is decided without touching the real /tmp.
@@ -59,41 +64,164 @@ func MinFreeBytes() uint64 {
 // have nowhere to go. It is an infrastructure condition, not a fault in the work being run.
 var ErrNoRoom = errors.New("no free space for temp dirs")
 
+// ErrNoSpillRoot reports that no spill root outside .tillr and .pool-lanes could be resolved.
+var ErrNoSpillRoot = errors.New("no usable spill root outside .tillr and .pool-lanes")
+
+// ResolveSpillDir returns the directory spill dirs are created in. It tries, in order:
+// TILLR_TMP_SPILL_DIR, $YOLO_DURABLE_DIR/tillr-tmp, $XDG_CACHE_HOME/tillr/tmp, and
+// $HOME/.cache/tillr/tmp. The first candidate that is absolute, non-empty, and has no
+// .tillr or .pool-lanes path segment wins. Spill dirs never depend on the repository or
+// workdir, so a repoRoot inside .tillr/items/ cannot pull them into the protected store.
+func ResolveSpillDir() (string, error) {
+	candidates := []string{os.Getenv(SpillDirEnv)}
+	if d := os.Getenv(DurableDirEnv); d != "" {
+		candidates = append(candidates, filepath.Join(d, "tillr-tmp"))
+	}
+	if c := os.Getenv("XDG_CACHE_HOME"); c != "" {
+		candidates = append(candidates, filepath.Join(c, "tillr", "tmp"))
+	}
+	if h := os.Getenv("HOME"); h != "" {
+		candidates = append(candidates, filepath.Join(h, ".cache", "tillr", "tmp"))
+	}
+	for _, c := range candidates {
+		usable, ok := usableSpillRoot(c)
+		if !ok {
+			continue
+		}
+		if ensureWritable(usable) != nil {
+			continue
+		}
+		return usable, nil
+	}
+	return "", ErrNoSpillRoot
+}
+
+// usableSpillRoot returns the symlink-resolved absolute form of dir and whether it may hold
+// spill dirs. Both the lexical path and the resolved path must be free of .tillr and
+// .pool-lanes segments, so a symlink cannot route spill dirs into a protected directory.
+func usableSpillRoot(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	resolved, err := resolveExisting(abs)
+	if err != nil {
+		return "", false
+	}
+	if protectedPath(abs) || protectedPath(resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+// protectedPath reports whether any segment of p is a .tillr or .pool-lanes directory.
+func protectedPath(p string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		if seg == ".tillr" || seg == ".pool-lanes" {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveExisting resolves symlinks in the longest existing prefix of abs and re-appends the
+// components that do not exist yet. A dangling symlink is an error.
+func resolveExisting(abs string) (string, error) {
+	cur := abs
+	var rest []string
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		rest = append([]string{filepath.Base(cur)}, rest...)
+		cur = parent
+	}
+	real, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(append([]string{real}, rest...)...), nil
+}
+
+// ensureWritable creates dir and proves an unprivileged write into it succeeds.
+func ensureWritable(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
+}
+
+// existingAncestor returns dir or its nearest existing ancestor, so free space can be read
+// before the spill root has been created.
+func existingAncestor(dir string) string {
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
+	}
+}
+
 var spillSeq atomic.Uint64
 
 // CheckRoom returns an error wrapping ErrNoRoom when /tmp is below MinFreeBytes and the
-// filesystem holding parent, where Spill would place temp dirs, is below it too. It returns nil
-// when /tmp has room or when the free space of either filesystem cannot be read.
+// spill root that Spill would use is below it too (or no spill root resolves). The parent
+// argument does not affect placement. It returns nil when /tmp has room or when the free space
+// of either filesystem cannot be read.
 func CheckRoom(parent string) error {
 	free, err := FreeSpaceFn(sysTmp)
 	if err != nil || free >= MinFreeBytes() {
 		return nil
 	}
-	spillFree, err := FreeSpaceFn(parent)
+	root, err := ResolveSpillDir()
+	if err != nil {
+		return fmt.Errorf("%w: %s has %d bytes free and no spill root: %v", ErrNoRoom, sysTmp, free, err)
+	}
+	spillFree, err := FreeSpaceFn(existingAncestor(root))
 	if err != nil || spillFree >= MinFreeBytes() {
 		return nil
 	}
-	return fmt.Errorf("%w: %s has %d bytes free and %s has %d; %d needed", ErrNoRoom, sysTmp, free, parent, spillFree, MinFreeBytes())
+	return fmt.Errorf("%w: %s has %d bytes free and %s has %d; %d needed", ErrNoRoom, sysTmp, free, root, spillFree, MinFreeBytes())
 }
 
-// Spill creates a per-run temp dir under parent/.tillr/tmp when /tmp has less free space than
+// Spill creates a per-run temp dir under ResolveSpillDir when /tmp has less free space than
 // MinFreeBytes. Otherwise it returns an empty dir and a no-op cleanup. The cleanup removes the
-// spill dir, and the .tillr/tmp and .tillr directories above it when they are empty.
+// spill dir only. The parent argument is accepted for call-site stability and never decides
+// placement: spill dirs never land under parent's .tillr or .pool-lanes.
 func Spill(parent string) (string, func(), error) {
+	_ = parent
 	noop := func() {}
 	free, err := FreeSpaceFn(sysTmp)
 	if err != nil || free >= MinFreeBytes() {
 		return "", noop, nil
 	}
-	tmpParent := filepath.Join(parent, spillParentDir)
-	dir := filepath.Join(tmpParent, fmt.Sprintf("spill-%d-%d", os.Getpid(), spillSeq.Add(1)))
+	root, err := ResolveSpillDir()
+	if err != nil {
+		return "", noop, err
+	}
+	dir := filepath.Join(root, fmt.Sprintf("spill-%d-%d", os.Getpid(), spillSeq.Add(1)))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", noop, fmt.Errorf("creating spill temp dir %s: %w", dir, err)
 	}
 	return dir, func() {
 		_ = os.RemoveAll(dir)
-		_ = os.Remove(tmpParent)
-		_ = os.Remove(filepath.Dir(tmpParent))
 	}, nil
 }
 

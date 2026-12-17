@@ -15,7 +15,7 @@ import (
 )
 
 // TestPiRunSpillsGoTmpDirUnderTmpPressure runs a pi stub while /tmp reports almost no free
-// space. The child must get GOTMPDIR under the lane's .tillr/tmp, and the spill directory
+// space. The child must get GOTMPDIR under the spill root (TILLR_TMP_SPILL_DIR here), and the spill directory
 // must be gone once the run has exited. The pi adapter sets TMPDIR itself from
 // TILLR_RUN_TMPDIR, so TMPDIR is not asserted here.
 func TestPiRunSpillsGoTmpDirUnderTmpPressure(t *testing.T) {
@@ -65,6 +65,7 @@ cat "$STUB_STREAM"
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("TILLR_RUN_TMPDIR", "")
 	t.Setenv("GOTMPDIR", "")
+	t.Setenv(tmpspill.SpillDirEnv, filepath.Join(dir, "spill"))
 
 	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
 	if err != nil {
@@ -114,7 +115,7 @@ cat "$STUB_STREAM"
 	if len(lines) != 2 {
 		t.Fatalf("recorded temp dirs = %q, want 2 lines", string(gotBytes))
 	}
-	spillRoot := filepath.Join(lane, ".tillr", "tmp") + string(os.PathSeparator)
+	spillRoot := filepath.Join(dir, "spill") + string(os.PathSeparator)
 	if !strings.HasPrefix(lines[1], spillRoot) {
 		t.Fatalf("pi saw GOTMPDIR=%q, want a directory under %s", lines[1], spillRoot)
 	}
