@@ -26,14 +26,7 @@ func TestResolveBackendsDirAndBriefTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	origWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(consumer); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	t.Chdir(consumer)
 
 	// (a) Consumer repo with no tools/tillr-run/backends succeeds via TILLR_INSTALL_ROOT.
 	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
@@ -99,6 +92,15 @@ func TestResolveBackendsDirAndBriefTemplate(t *testing.T) {
 	}
 
 	// Unset TILLR_INSTALL_ROOT in consumer repo with decoy is refused.
+	// The user install share and the self-extraction cache are both host state, so pin
+	// them to places that hold no install and cannot be created.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", "")
+	cacheBlocker := filepath.Join(dir, "cache-is-a-file")
+	if err := os.WriteFile(cacheBlocker, []byte("x\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", cacheBlocker)
 	t.Setenv("TILLR_INSTALL_ROOT", "")
 	if _, err := run.ResolveBackendsDir(); err == nil {
 		t.Fatal("expected refusal in consumer repo without TILLR_INSTALL_ROOT")
@@ -131,9 +133,7 @@ func TestResolveBackendsDirAndBriefTemplate(t *testing.T) {
 	if err := os.WriteFile(sourceTemplate, []byte("# source\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(drainSubpkg); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(drainSubpkg)
 	gotBackends, err = run.ResolveBackendsDir()
 	if err != nil {
 		t.Fatalf("ResolveBackendsDir from tools/tillr-drain/drain: %v", err)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	runner "github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr-run/tmpspill"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -66,6 +67,8 @@ cat "$STUB_STREAM"
 	t.Setenv("TILLR_DEPLOYED_PI_AGENT_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("TILLR_RUN_TMPDIR", "")
+	runRoot := filepath.Join(dir, "tmp-root")
+	t.Setenv(tmpspill.RootEnv, runRoot)
 
 	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
 	if err != nil {
@@ -120,8 +123,8 @@ cat "$STUB_STREAM"
 		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
 	}
 	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
-	if !strings.HasPrefix(gotTmpDir, "/tmp/tr-") {
-		t.Fatalf("pi saw TMPDIR=%q, want /tmp/tr-*", gotTmpDir)
+	if !strings.HasPrefix(gotTmpDir, filepath.Join(runRoot, "tr-")) {
+		t.Fatalf("pi saw TMPDIR=%q, want %s/tr-*", gotTmpDir, runRoot)
 	}
 	if gotRunTmpDir != gotTmpDir {
 		t.Fatalf("pi saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)
@@ -350,6 +353,8 @@ printf 'cmd output\n' > "$TMPDIR/work.txt"
 	t.Setenv("STUB_SEEN_TMPDIR", seenTmpDir)
 	t.Setenv("GOTMPDIR", "/tmp/should-be-unset")
 	t.Setenv("TILLR_RUN_TMPDIR", "")
+	runRoot := filepath.Join(dir, "tmp-root")
+	t.Setenv(tmpspill.RootEnv, runRoot)
 
 	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
 	if err != nil {
@@ -390,8 +395,8 @@ printf 'cmd output\n' > "$TMPDIR/work.txt"
 		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
 	}
 	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
-	if !strings.HasPrefix(gotTmpDir, "/tmp/tr-") {
-		t.Fatalf("command saw TMPDIR=%q, want /tmp/tr-*", gotTmpDir)
+	if !strings.HasPrefix(gotTmpDir, filepath.Join(runRoot, "tr-")) {
+		t.Fatalf("command saw TMPDIR=%q, want %s/tr-*", gotTmpDir, runRoot)
 	}
 	if gotRunTmpDir != gotTmpDir {
 		t.Fatalf("command saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)

@@ -845,9 +845,38 @@ func offerCheckChildEnv(parent string) ([]string, func(), error) {
 		return nil, cleanup, err
 	}
 	if dir == "" {
-		return env, cleanup, nil
+		if hasEnvKey(env, "TMPDIR") {
+			return env, cleanup, nil
+		}
+		// No usable TMPDIR was inherited (unset, or a regular file). The checks' tools would
+		// fall back to /tmp, which a sandboxed lane may not write, so give them a scratch
+		// directory of their own under the lane.
+		laneTmp, err := os.MkdirTemp(parent, "offer-tmp-")
+		if err != nil {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("creating offer-check temp dir: %w", err)
+		}
+		out := make([]string, 0, len(env)+1)
+		for _, entry := range env {
+			if !strings.HasPrefix(entry, "TMPDIR=") {
+				out = append(out, entry)
+			}
+		}
+		return append(out, "TMPDIR="+laneTmp), func() {
+			cleanup()
+			_ = os.RemoveAll(laneTmp)
+		}, nil
 	}
 	return tmpspill.Env(env, dir), cleanup, nil
+}
+
+func hasEnvKey(env []string, key string) bool {
+	for _, entry := range env {
+		if strings.HasPrefix(entry, key+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 func formatCheckEnv() []string {
