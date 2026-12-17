@@ -1543,6 +1543,7 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	}
 	req.Seat, req.Access, req.ReadOnlyGroup = s.Seat, run.AccessReadOnly, group
 	req.NodeID, req.Node = "post-gate-"+slug, "post-gate-"+slug
+	req.TimeoutMS = boundPostGateReaderWallMS(req.TimeoutMS)
 	lane := l.laneDirPath(c.LaneID)
 	dir := run.NodeDir(lane, runID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -1598,6 +1599,21 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	}
 	settlePostGateReaderEnding(lane, runID, rec, verdictSource)
 	return raw, nil
+}
+
+// postGateReaderWallMS bounds one read-only post-gate reader run. A reader only writes a
+// verdict, so a run past this wall is stuck and fails fast instead of holding its lane lease
+// until the lease is reclaimed.
+const postGateReaderWallMS = 20 * 60 * 1000
+
+// boundPostGateReaderWallMS returns the wall a post-gate reader run gets: the backend's own
+// wall when it is positive and within postGateReaderWallMS, otherwise postGateReaderWallMS.
+// A zero or negative backend wall means unbounded, so it takes the bound too.
+func boundPostGateReaderWallMS(timeoutMS int) int {
+	if timeoutMS <= 0 || timeoutMS > postGateReaderWallMS {
+		return postGateReaderWallMS
+	}
+	return timeoutMS
 }
 
 // formatPostGateReaderBrief substitutes verdictPath for postGateVerdictToken and adds
