@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
+	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -1684,7 +1685,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return true, err
 	}
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && len(leftUndone) > 0 && formatResumePrompt != nil && !offered && stage.Kind == "agent" {
-		reprompt, err := l.leftUndoneQuoteReprompt(ctx, d.ItemID, leftUndone)
+		reprompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, d.ItemID, leftUndone)
 		if err != nil {
 			return true, err
 		}

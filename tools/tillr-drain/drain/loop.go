@@ -751,16 +751,9 @@ type Loop struct {
 	stopQueryObs      func()
 	restartClock      func() heartbeatTicker
 	restartObservers
-	restartPollMu       sync.Mutex
-	lastRestartPoll     time.Time
-	restartCacheMu      sync.Mutex
-	restartCacheReader  *store.Store
-	restartCacheDV      int64
-	restartCacheHasDV   bool
-	restartCacheHeadSeq int64
-	restartCachePending bool
-	restartCacheQueries atomic.Int64
-	restartCacheHits    atomic.Int64
+	restartPollMu   sync.Mutex
+	lastRestartPoll time.Time
+	restartCache    restartFingerprintCache
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
 	nonLanding       bool
 	syncedSHA        string

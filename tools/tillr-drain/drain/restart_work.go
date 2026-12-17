@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
@@ -17,6 +19,19 @@ const (
 	restartPollInterval = 50 * time.Millisecond
 	restartPollCoalesce = restartPollInterval / 2
 )
+
+// restartFingerprintCache reuses the restart-poll store fingerprint while the store data version
+// and head sequence are unchanged; Loop.restartCache holds the single instance.
+type restartFingerprintCache struct {
+	mu      sync.Mutex
+	reader  *store.Store
+	dv      int64
+	hasDV   bool
+	headSeq int64
+	pending bool
+	queries atomic.Int64
+	hits    atomic.Int64
+}
 
 type pollReaderScope struct {
 	reader *store.Store
@@ -153,44 +168,44 @@ func (l *Loop) restarterPendingWith(ctx context.Context, scope *pollReaderScope)
 		if persistentReader != nil {
 			dv, dvErr := r.DataVersion()
 			if dvErr == nil {
-				l.restartCacheMu.Lock()
-				if l.restartCacheHasDV && l.restartCacheReader == persistentReader && l.restartCacheDV == dv {
-					pending = l.restartCachePending
-					l.restartCacheMu.Unlock()
-					l.restartCacheHits.Add(1)
+				l.restartCache.mu.Lock()
+				if l.restartCache.hasDV && l.restartCache.reader == persistentReader && l.restartCache.dv == dv {
+					pending = l.restartCache.pending
+					l.restartCache.mu.Unlock()
+					l.restartCache.hits.Add(1)
 					return nil
 				}
-				l.restartCacheMu.Unlock()
+				l.restartCache.mu.Unlock()
 
 				if headSeq, seqErr := r.EventHeadSeq(); seqErr == nil {
-					l.restartCacheMu.Lock()
-					if l.restartCacheHasDV && l.restartCacheReader == persistentReader && l.restartCacheHeadSeq == headSeq {
-						l.restartCacheDV = dv
-						pending = l.restartCachePending
-						l.restartCacheMu.Unlock()
-						l.restartCacheHits.Add(1)
+					l.restartCache.mu.Lock()
+					if l.restartCache.hasDV && l.restartCache.reader == persistentReader && l.restartCache.headSeq == headSeq {
+						l.restartCache.dv = dv
+						pending = l.restartCache.pending
+						l.restartCache.mu.Unlock()
+						l.restartCache.hits.Add(1)
 						return nil
 					}
-					l.restartCacheMu.Unlock()
+					l.restartCache.mu.Unlock()
 
-					l.restartCacheQueries.Add(1)
+					l.restartCache.queries.Add(1)
 					state, err := restart.ReadState(r, restart.RoleDrain)
 					if err != nil {
 						return err
 					}
 					pending = len(state.Pending) > 0
-					l.restartCacheMu.Lock()
-					l.restartCacheReader = persistentReader
-					l.restartCacheDV = dv
-					l.restartCacheHasDV = true
-					l.restartCacheHeadSeq = headSeq
-					l.restartCachePending = pending
-					l.restartCacheMu.Unlock()
+					l.restartCache.mu.Lock()
+					l.restartCache.reader = persistentReader
+					l.restartCache.dv = dv
+					l.restartCache.hasDV = true
+					l.restartCache.headSeq = headSeq
+					l.restartCache.pending = pending
+					l.restartCache.mu.Unlock()
 					return nil
 				}
 			}
 		}
-		l.restartCacheQueries.Add(1)
+		l.restartCache.queries.Add(1)
 		state, err := restart.ReadState(r, restart.RoleDrain)
 		pending = len(state.Pending) > 0
 		return err

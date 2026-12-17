@@ -71,10 +71,10 @@ func TestIdleFingerprintAndRestartCacheSkipUnchangedDataVersion(t *testing.T) {
 			t.Fatalf("cached restarterPendingWith[%d] = (%v, %v), want (false, nil)", i, pending, err)
 		}
 	}
-	if got := l.restartCacheQueries.Load(); got != 1 {
+	if got := l.restartCache.queries.Load(); got != 1 {
 		t.Fatalf("restartCacheQueries = %d, want 1", got)
 	}
-	if hits := l.restartCacheHits.Load(); hits < 5 {
+	if hits := l.restartCache.hits.Load(); hits < 5 {
 		t.Fatalf("restartCacheHits = %d, want >= 5", hits)
 	}
 
@@ -87,7 +87,7 @@ func TestIdleFingerprintAndRestartCacheSkipUnchangedDataVersion(t *testing.T) {
 	if err != nil || pending {
 		t.Fatalf("restarterPendingWith after non-event write = (%v, %v), want (false, nil)", pending, err)
 	}
-	if got := l.restartCacheQueries.Load(); got != 1 {
+	if got := l.restartCache.queries.Load(); got != 1 {
 		t.Fatalf("restartCacheQueries after non-event write = %d, want 1", got)
 	}
 
@@ -110,7 +110,7 @@ func TestIdleFingerprintAndRestartCacheSkipUnchangedDataVersion(t *testing.T) {
 	if err != nil || !pending {
 		t.Fatalf("restarterPendingWith after restart request = (%v, %v), want (true, nil)", pending, err)
 	}
-	if got := l.restartCacheQueries.Load(); got != 2 {
+	if got := l.restartCache.queries.Load(); got != 2 {
 		t.Fatalf("restartCacheQueries after restart request = %d, want 2", got)
 	}
 }
