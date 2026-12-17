@@ -35,6 +35,10 @@ func NoRetryCommand(mover string) string {
 	return "No retry command is accepted: " + mover + "."
 }
 
+// reasonNodeAnswerUnread is the fault reason a node whose answer could not be read holds an item
+// on (drain docintake.ReasonNodeAnswerUnread).
+const reasonNodeAnswerUnread = "node-answer-unread"
+
 // AcceptedAck is the acknowledgment a run's record demands: gate-failed for a run whose
 // gate failed, unjudged for a wall-cut run with no verdict, and none otherwise.
 func AcceptedAck(judged, gateFailed bool, class policy.AttemptClass) string {
@@ -84,7 +88,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, storelog.ReadFailure(err)
 	}
 	fault, hasFault := faults[req.ItemID]
-	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed)
+	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed || fault.Reason == drainmodel.ReasonJudgeUnreadable || fault.Reason == reasonNodeAnswerUnread)
 	c := conflicts[req.ItemID]
 	nodeFailed := false
 	if (c.Status == "raised" || c.Status == "awaiting") && !clearableFault {
@@ -107,7 +111,8 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	case (c.Status == "owner" || c.Status == "whale" || ((c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner"))) && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
 	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):
-		// An active resume-failed or settle-failed fault, or a node-failed hold on
+		// An active resume-failed, settle-failed, judge-unreadable or node-answer-unread fault, or a
+		// node-failed hold on
 		// the named design run, prevents the loop from dispatching the design seat:
 		// clear the hold and raise the conflict again.
 	case c.Status == "awaiting" || c.Status == "raised":

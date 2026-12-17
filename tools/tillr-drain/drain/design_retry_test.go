@@ -185,6 +185,10 @@ func TestADesignRetryOfARaisedOrAwaitingConflictWithTransientFaultClearsItAndDis
 		{name: "raised/resume-failed", raised: true, reason: ReasonResumeFailed, detail: "designer session lost"},
 		{name: "raised/settle-failed", raised: true, reason: ReasonSettleFailed, detail: "clean up: settlement failed"},
 		{name: "awaiting/resume-failed", raised: false, reason: ReasonResumeFailed, detail: "designer session lost"},
+		{name: "raised/judge-unreadable", raised: true, reason: ReasonJudgeUnreadable, detail: "judge output unreadable against verdict schema"},
+		{name: "awaiting/judge-unreadable", raised: false, reason: ReasonJudgeUnreadable, detail: "judge output unreadable against verdict schema"},
+		{name: "raised/node-answer-unread", raised: true, reason: ReasonNodeAnswerUnread, detail: "scout2"},
+		{name: "awaiting/node-answer-unread", raised: false, reason: ReasonNodeAnswerUnread, detail: "scout2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := designConflictFixture(t)
