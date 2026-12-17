@@ -56,7 +56,7 @@ vantage:
 
 # The Item Judge and Lifecycle in Tillr
 
-> **Delivered copy.** This is `docs/reference/tillr-judge-and-lifecycle.md` from this repository at commit `61085a8a9f` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-judge-and-lifecycle.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `5ba4dd1f1b385c8d7959fbd3e4c49ad29d9e0b9d`. A row in the [Decision Ledger](#decision-ledger) dated "owner" is an owner ruling; every other row is the designer's decision (or an open-question gate settlement), which the owner may overturn.
 

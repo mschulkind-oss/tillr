@@ -14,7 +14,7 @@ summary: "tillr is distributed through one pack in a source-plus-launcher patter
 
 # Distribution: one source-built pack with eleven `PATH` binaries
 
-> **Delivered copy.** This is `docs/reference/tillr-distribution.md` from this repository at commit `61085a8a9f` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-distribution.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-25 against the tree. UNMEASURED here: the checks that hold it true are [`tools/tillr/packsync`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/packsync) (the mirror and the launchers) and [`tools/tillr/tillrdocs`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/tillrdocs) (the documentation split).
 

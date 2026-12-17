@@ -27,7 +27,7 @@ vantage:
 
 # Conflict-answer check (`conflict-answer@v1`)
 
-> **Delivered copy.** This is `docs/reference/tillr-conflict-answer-check.md` from this repository at commit `61085a8a9f` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-conflict-answer-check.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-conflict-answer-check.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-conflict-answer-check.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `a966775da3f6289974714f27ca8a3e3689226995`.
 
