@@ -87,7 +87,11 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	logPath := filepath.Join(durable, shimRefusalLogName)
 	switch {
 	case traceDir != "":
-		logPath = filepath.Join(canonicalPath(traceDir), shimRefusalLogName)
+		// The trace dir is the run's record directory under .tillr/loop, which a fresh or cleaned
+		// repository does not have yet; create it so the refusal log lands there.
+		if err := os.MkdirAll(traceDir, 0o755); err == nil {
+			logPath = filepath.Join(canonicalPath(traceDir), shimRefusalLogName)
+		}
 	case spec.LogDir != "":
 		if err := os.MkdirAll(spec.LogDir, 0o755); err == nil {
 			logPath = filepath.Join(canonicalPath(spec.LogDir), shimRefusalLogName)

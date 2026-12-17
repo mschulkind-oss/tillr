@@ -617,3 +617,46 @@ func TestInstallLaneShimsTier2SharedAcrossRunsKeepsPerRunConfigIsolated(t *testi
 		t.Fatalf("run-2 pins = %q, want %q", out2, want)
 	}
 }
+
+// A fresh consumer repository has no .tillr/loop yet, so a trace dir named under it does not
+// exist when the shims are installed. The refusal log must still land there, not fail open.
+func TestShimRefusalLogCreatesMissingTraceDir(t *testing.T) {
+	root := t.TempDir()
+	durable := filepath.Join(root, "scratch")
+	real := filepath.Join(root, "realbin")
+	for _, d := range []string{durable, real} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	traceDir := filepath.Join(root, ".tillr", "loop", "run-x")
+	base := []string{"PATH=" + real + ":/usr/bin:/bin", "HOME=" + root, "TILLR_RUN_ID=run-x", "TILLR_LANE_ID=lane-x", "TILLR_ITEM_ID=item-x"}
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: durable, RepoRoot: root, LaneRoot: root, TargetDir: root,
+		ExecID: "exec-constant", TraceDir: traceDir,
+	}, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(canonicalPath(durable), "shims", "bin")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "probe"), []byte(testShimTool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := runIn(t, env, nil, "probe", "--plain")
+	if code != 1 || !strings.Contains(errOut, "Remedy:") {
+		t.Fatalf("exit = %d stderr = %q; want 1 with a remedy", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(canonicalPath(traceDir), "shim-refusals.jsonl"))
+	if err != nil {
+		t.Fatalf("refusal log not written under the missing trace dir: %v", err)
+	}
+	if !strings.Contains(string(data), `"kind":"shim.refusal"`) {
+		t.Errorf("log lacks the refusal: %s", data)
+	}
+}
