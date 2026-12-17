@@ -38,10 +38,13 @@ const ConflictAfterRestartPrefix = "Conflict after restart:"
 
 // Default per-item retry circuit breaker ceilings per item generation (OQ-QB5).
 const (
-	DefaultCircuitBreakerMaxFailedAttempts       = 4
-	DefaultCircuitBreakerMaxTotalAttempts        = 5
-	DefaultCircuitBreakerMaxPingPongCycles       = 2
-	DefaultCircuitBreakerMaxTokens         int64 = 15_000_000
+	DefaultCircuitBreakerMaxFailedAttempts = 4
+	DefaultCircuitBreakerMaxTotalAttempts  = 5
+	DefaultCircuitBreakerMaxPingPongCycles = 2
+	// DefaultCircuitBreakerMaxDesignChurnBounces is the build<->design bounce count at which an
+	// item without a landing is held instead of re-dispatched.
+	DefaultCircuitBreakerMaxDesignChurnBounces       = 3
+	DefaultCircuitBreakerMaxTokens             int64 = 15_000_000
 )
 
 // CircuitBreakerAttempt is one terminal run attempt of an item, in chronological order.
@@ -67,18 +70,22 @@ type CircuitBreakerReset struct {
 
 // CircuitBreakerState summarizes an item's current-generation retry budget.
 type CircuitBreakerState struct {
-	ItemID            string
-	FailedAttempts    int
-	TotalAttempts     int
-	PingPongCycles    int
-	CumulativeTokens  int64
-	MaxFailedAttempts int
-	MaxTotalAttempts  int
-	MaxPingPongCycles int
-	MaxTokens         int64
-	Tripped           bool
-	TrippedBy         string // combination of "attempts", "non-converging", "ping-pong", "tokens"
-	Reset             CircuitBreakerReset
+	ItemID         string
+	FailedAttempts int
+	TotalAttempts  int
+	PingPongCycles int
+	// DesignChurnBounces counts build<->design seat changes in the generation, ignoring other seats.
+	DesignChurnBounces int
+	CumulativeTokens   int64
+	MaxFailedAttempts  int
+	MaxTotalAttempts   int
+	MaxPingPongCycles  int
+	// MaxDesignChurnBounces is the bounce count that trips design-churn.
+	MaxDesignChurnBounces int
+	MaxTokens             int64
+	Tripped               bool
+	TrippedBy             string // combination of "attempts", "non-converging", "ping-pong", "design-churn", "tokens"
+	Reset                 CircuitBreakerReset
 }
 
 // Reason returns the hold reason string when the circuit breaker has tripped, or "".
@@ -89,6 +96,9 @@ func (s CircuitBreakerState) Reason() string {
 	var details []string
 	if s.PingPongCycles >= s.MaxPingPongCycles && s.MaxPingPongCycles > 0 {
 		details = append(details, fmt.Sprintf("%d design/review ping-pong cycles without progress (ceiling: %d)", s.PingPongCycles, s.MaxPingPongCycles))
+	}
+	if s.DesignChurnBounces >= s.MaxDesignChurnBounces && s.MaxDesignChurnBounces > 0 {
+		details = append(details, fmt.Sprintf("design-churn: %d build<->design bounces without landing (ceiling: %d)", s.DesignChurnBounces, s.MaxDesignChurnBounces))
 	}
 	if s.TotalAttempts >= s.MaxTotalAttempts && s.MaxTotalAttempts > 0 && s.FailedAttempts < s.MaxFailedAttempts {
 		details = append(details, fmt.Sprintf("%d non-converging attempts in generation (ceiling: %d)", s.TotalAttempts, s.MaxTotalAttempts))
@@ -119,12 +129,13 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	}
 	maxPingPongCycles := DefaultCircuitBreakerMaxPingPongCycles
 	st := CircuitBreakerState{
-		ItemID:            itemID,
-		MaxFailedAttempts: maxAttempts,
-		MaxTotalAttempts:  maxTotalAttempts,
-		MaxPingPongCycles: maxPingPongCycles,
-		MaxTokens:         maxTokens,
-		Reset:             reset,
+		ItemID:                itemID,
+		MaxFailedAttempts:     maxAttempts,
+		MaxTotalAttempts:      maxTotalAttempts,
+		MaxPingPongCycles:     maxPingPongCycles,
+		MaxDesignChurnBounces: DefaultCircuitBreakerMaxDesignChurnBounces,
+		MaxTokens:             maxTokens,
+		Reset:                 reset,
 	}
 	supersededIdx := -1
 	if reset.SupersededRunID != "" {
@@ -138,6 +149,7 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	unnumberedAttempts := 0
 	var lastPingPongSeat string
 	var pingPongAlternations int
+	var lastChurnSeat string
 	for i, a := range attempts {
 		if supersededIdx >= 0 && i <= supersededIdx {
 			continue
@@ -168,6 +180,12 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			unnumberedAttempts++
 		}
 		seat := strings.ToLower(strings.TrimSpace(a.Seat))
+		if seat == "build" || seat == "design" {
+			if lastChurnSeat != "" && seat != lastChurnSeat {
+				st.DesignChurnBounces++
+			}
+			lastChurnSeat = seat
+		}
 		switch seat {
 		case "design", "review":
 			if lastPingPongSeat != "" && seat != lastPingPongSeat {
@@ -190,6 +208,7 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	byTotal := st.TotalAttempts >= maxTotalAttempts
 	byPingPong := st.PingPongCycles >= maxPingPongCycles
 	byTokens := st.CumulativeTokens >= maxTokens
+	byDesignChurn := st.DesignChurnBounces >= st.MaxDesignChurnBounces
 	var reasons []string
 	if byAttempts {
 		reasons = append(reasons, "attempts")
@@ -198,6 +217,9 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	}
 	if byPingPong {
 		reasons = append(reasons, "ping-pong")
+	}
+	if byDesignChurn {
+		reasons = append(reasons, "design-churn")
 	}
 	if byTokens {
 		reasons = append(reasons, "tokens")
