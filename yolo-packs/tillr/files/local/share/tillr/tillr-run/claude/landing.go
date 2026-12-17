@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr-run/tmpspill"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -339,9 +340,14 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		"--worktree", req.CWD,
 		"--logs", logDir,
 	}
+	childEnv, cleanupSpill, err := offerCheckChildEnv(filepath.Dir(req.CWD))
+	if err != nil {
+		return err
+	}
+	defer cleanupSpill()
 	cmd := exec.Command(gateBin, args...)
 	cmd.Dir = req.CWD
-	cmd.Env = offerCheckEnv()
+	cmd.Env = childEnv
 	var stdoutBuf, stderrBuf strings.Builder
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
@@ -806,6 +812,21 @@ func offerCheckEnv() []string {
 		out = append(out, entry)
 	}
 	return out
+}
+
+// offerCheckChildEnv is offerCheckEnv, with GOTMPDIR (and TMPDIR when short enough) moved into
+// a spill directory under parent/.tillr/tmp while /tmp is short of space. The returned cleanup
+// removes that directory and must run when the checks finish.
+func offerCheckChildEnv(parent string) ([]string, func(), error) {
+	env := offerCheckEnv()
+	dir, cleanup, err := tmpspill.Spill(parent)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	if dir == "" {
+		return env, cleanup, nil
+	}
+	return tmpspill.Env(env, dir), cleanup, nil
 }
 
 func formatCheckEnv() []string {

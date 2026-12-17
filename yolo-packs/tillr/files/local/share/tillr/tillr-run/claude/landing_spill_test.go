@@ -1,0 +1,65 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/tmpspill"
+)
+
+func TestOfferCheckChildEnvSpillsGoTmpDirUnderTmpPressure(t *testing.T) {
+	prevFree := tmpspill.FreeSpaceFn
+	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return 0, nil }
+	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
+	parent := t.TempDir()
+
+	env, cleanup, err := offerCheckChildEnv(parent)
+	if err != nil {
+		t.Fatalf("offerCheckChildEnv: %v", err)
+	}
+	spillRoot := filepath.Join(parent, ".tillr", "tmp") + string(os.PathSeparator)
+	gotGo := envValue(env, "GOTMPDIR")
+	if !strings.HasPrefix(gotGo, spillRoot) {
+		t.Fatalf("GOTMPDIR=%q, want a directory under %s", gotGo, spillRoot)
+	}
+	if info, err := os.Stat(gotGo); err != nil || !info.IsDir() {
+		t.Fatalf("spill directory %q not created: %v", gotGo, err)
+	}
+	cleanup()
+	if _, err := os.Stat(gotGo); !os.IsNotExist(err) {
+		t.Fatalf("spill directory %q survived cleanup (stat err=%v)", gotGo, err)
+	}
+}
+
+func TestOfferCheckChildEnvKeepsTmpWhenTmpHasRoom(t *testing.T) {
+	prevFree := tmpspill.FreeSpaceFn
+	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return tmpspill.MinFreeBytes(), nil }
+	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
+	parent := t.TempDir()
+
+	env, cleanup, err := offerCheckChildEnv(parent)
+	defer cleanup()
+	if err != nil {
+		t.Fatalf("offerCheckChildEnv: %v", err)
+	}
+	if got := envValue(env, "GOTMPDIR"); strings.HasPrefix(got, filepath.Join(parent, ".tillr")) {
+		t.Fatalf("GOTMPDIR=%q spilled although /tmp has room", got)
+	}
+	if _, err := os.Stat(filepath.Join(parent, ".tillr")); !os.IsNotExist(err) {
+		t.Fatalf("spill parent created although /tmp has room (stat err=%v)", err)
+	}
+}
+
+// envValue returns the last value env sets for key, or "" when it is unset.
+func envValue(env []string, key string) string {
+	value := ""
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			value = strings.TrimPrefix(entry, prefix)
+		}
+	}
+	return value
+}

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/tmpspill"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/record"
@@ -316,7 +317,11 @@ func NodeDir(laneDir, runID string) string { return filepath.Join(laneDir, "node
 var runTmpSeq atomic.Uint64
 
 func makeRunTmpDir() (string, func()) {
-	dir := fmt.Sprintf("/tmp/tr-%d-%d", os.Getpid(), runTmpSeq.Add(1))
+	root := tmpspill.RunRoot()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", func() {}
+	}
+	dir := filepath.Join(root, fmt.Sprintf("tr-%d-%d", os.Getpid(), runTmpSeq.Add(1)))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", func() {}
 	}
@@ -528,6 +533,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			unlockTmp()
 		}()
 	}
+	// Under /tmp pressure the Go build cache and tool temp files go to a spill directory in
+	// the lane's own .tillr/tmp, removed when this run returns.
+	spillDir, cleanupSpill, err := tmpspill.Spill(laneDir)
+	if err != nil {
+		logFile.Close()
+		return record.Envelope{}, Internalf("spilling temp dir off /tmp: %v", err)
+	}
+	defer cleanupSpill()
 	storeID := ""
 	if s != nil && s.Path() != "" {
 		if id, err := ProcessStoreIdentity(s.Path()); err == nil && id != "" {
@@ -594,6 +607,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(withoutEnv(env, "TMPDIR"),
 			"TMPDIR="+runTmpDir,
 		)
+	}
+	if spillDir != "" {
+		env = tmpspill.Env(env, spillDir)
 	}
 	env = append(env, "NODE_DISABLE_COMPILE_CACHE=1")
 	if nonLanding {
