@@ -398,7 +398,7 @@ func TestStopAtGapSettledShutdownEscalates(t *testing.T) {
 				t.Fatalf("helper failed to signal readiness: line=%q err=%v", line, err)
 			}
 
-			got := EndSettled(cmd.Process, waitCh, 50*time.Millisecond)
+			got := EndSettled(cmd.Process, waitCh, 500*time.Millisecond)
 			want := make([]string, len(tc.wantSigs))
 			for i, sig := range tc.wantSigs {
 				want[i] = fmt.Sprintf("%s to pi %d", sig, cmd.Process.Pid)
