@@ -367,11 +367,20 @@ func TestRequestWorkflowCheckFallsBackToInstallation(t *testing.T) {
 		t.Fatalf("expected workflow-missing for relative TILLR_INSTALL_ROOT, got %v", rej)
 	}
 
-	// Unset TILLR_INSTALL_ROOT outside a tillr source checkout refuses.
+	// Unset TILLR_INSTALL_ROOT outside a tillr source checkout falls back to
+	// embedded support extraction, while an empty explicit TILLR_INSTALL_ROOT refuses.
 	t.Setenv("TILLR_INSTALL_ROOT", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Chdir(consumerRepo)
+	if err := item.RequestWorkflowCheck(consumerRepo, "scouted-design@v1"); err != nil {
+		t.Fatalf("expected embedded support fallback for unset TILLR_INSTALL_ROOT, got %v", err)
+	}
+	if rej, ok := item.RejectionOf(item.RequestWorkflowCheck(consumerRepo, "no-such@v1")); !ok || rej.Rule != "workflow-missing" {
+		t.Fatalf("expected workflow-missing for unknown workflow with unset TILLR_INSTALL_ROOT, got %v", rej)
+	}
+	t.Setenv("TILLR_INSTALL_ROOT", t.TempDir())
 	if rej, ok := item.RejectionOf(item.RequestWorkflowCheck(consumerRepo, "scouted-design@v1")); !ok || rej.Rule != "workflow-missing" {
-		t.Fatalf("expected workflow-missing without TILLR_INSTALL_ROOT outside checkout, got %v", rej)
+		t.Fatalf("expected workflow-missing for empty TILLR_INSTALL_ROOT, got %v", rej)
 	}
 }
 

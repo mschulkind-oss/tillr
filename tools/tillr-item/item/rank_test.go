@@ -108,6 +108,9 @@ func restorePreRankShape(t *testing.T, path string) {
 		t.Fatalf("opening %s to restore the pre-rank shape failed: %v", path, err)
 	}
 	defer db.Close()
+	if _, err := db.Exec(`DROP INDEX IF EXISTS items_active`); err != nil {
+		t.Fatalf("dropping items_active index failed: %v", err)
+	}
 	if _, err := db.Exec(`ALTER TABLE items DROP COLUMN rank`); err != nil {
 		t.Fatalf("dropping items.rank failed: %v", err)
 	}
