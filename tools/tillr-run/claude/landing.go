@@ -483,7 +483,8 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			effectiveChecksDir = settings.DefaultChecksDir
 		}
 		refusal := formatOfferCheckRefusal(req.CWD, effectiveChecksDir, req.BaseSHA, failingLogs)
-		if statePath != "" {
+		// Transient disk pressure is not a property of the commit: never cache it in offer_refused.
+		if statePath != "" && !offerFailureIsTransientDiskPressure(failingLogs) {
 			_ = recordOfferRefusal(statePath, head, req.CallID, refusal)
 		}
 		return &RefusalError{refusal}
@@ -530,6 +531,27 @@ func RunOfferChecks(req OfferCheckRequest) error {
 type offerCheckFailureDetail struct {
 	ID      string
 	LogPath string
+}
+
+// offerDiskPressurePattern matches low-space output from a check: the kernel's ENOSPC text and
+// the free-space gate message. Such failures reflect host /tmp pressure, not the commit.
+var offerDiskPressurePattern = regexp.MustCompile(`(?i)(no space left on device|ENOSPC|free disk space .* is below)`)
+
+// offerFailureIsTransientDiskPressure reports whether every failing check's log shows low-space output.
+func offerFailureIsTransientDiskPressure(failures []offerCheckFailureDetail) bool {
+	if len(failures) == 0 {
+		return false
+	}
+	for _, failure := range failures {
+		if failure.LogPath == "" {
+			return false
+		}
+		raw, err := os.ReadFile(failure.LogPath)
+		if err != nil || !offerDiskPressurePattern.Match(raw) {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveTillrGateBin() string {

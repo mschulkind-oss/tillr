@@ -1520,6 +1520,35 @@ func TestOfferCheckRefusalReturnsInSessionWithoutParking(t *testing.T) {
 	}
 }
 
+func TestOfferCheckLowSpaceFailureIsNotCachedAsRefusal(t *testing.T) {
+	dir := t.TempDir()
+	enospc := filepath.Join(dir, "enospc.log")
+	if err := os.WriteFile(enospc, []byte("write /tmp/x: no space left on device\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lowSpace := filepath.Join(dir, "lowspace.log")
+	if err := os.WriteFile(lowSpace, []byte("free disk space (1.1 GiB) is below 2.0 GiB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	realFailure := filepath.Join(dir, "real.log")
+	if err := os.WriteFile(realFailure, []byte("FAIL TestFoo: assertion mismatch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "a", LogPath: enospc}}) {
+		t.Fatal("ENOSPC log must be treated as transient disk pressure")
+	}
+	if !offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "b", LogPath: lowSpace}}) {
+		t.Fatal("low-space log must be treated as transient disk pressure")
+	}
+	if offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "c", LogPath: realFailure}}) {
+		t.Fatal("ordinary check failure must remain cacheable as an offer refusal")
+	}
+	if offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "d", LogPath: realFailure}, {ID: "e", LogPath: enospc}}) {
+		t.Fatal("a mixed failure with a real defect must remain cacheable")
+	}
+}
+
 func TestOfferCheckEnvDropsTheLaneShimLayer(t *testing.T) {
 	shim := t.TempDir()
 	t.Setenv("TILLR_SHIM_BIN", shim)
