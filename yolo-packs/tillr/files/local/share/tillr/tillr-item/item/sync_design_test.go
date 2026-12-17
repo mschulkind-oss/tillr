@@ -272,6 +272,51 @@ func TestSyncMirrorsFailClosedOnRefusedIndexAndCheckDocumentSharingExemptsDesign
 	}
 }
 
+func TestNeedsDesignIndexFromStateMatchesNeedsDesignIndex(t *testing.T) {
+	ctx := context.Background()
+	s := syncStore(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "roadmap.md"), []byte("[D](design/d.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "design", "d.md"), []byte("---\nstage: DESIGN\n---\n# D\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "[D](design/d.md)"),
+		doc("docs/design/d.md", "---\nstage: DESIGN\n---\n# D\n"),
+	}
+	in := item.SyncInput{Root: root, Documents: docs}
+
+	var want bool
+	var state item.SyncStoreState
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		want, err = item.NeedsDesignIndex(r, in)
+		if err != nil {
+			return err
+		}
+		state, err = item.ReadSyncStoreState(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := item.NeedsDesignIndexFromState(state, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("NeedsDesignIndexFromState = %v, want %v", got, want)
+	}
+	if !got {
+		t.Fatalf("expected NeedsDesignIndexFromState to be true for uncovered DESIGN doc")
+	}
+}
+
 func TestReopenFinishedDesignItemsAndWithdrawVerdicts(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

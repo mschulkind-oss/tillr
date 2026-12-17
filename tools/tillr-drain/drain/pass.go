@@ -1271,6 +1271,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	// Sample before reading either cached document prerequisites or questions.
 	// A refresh during planning must invalidate even a newly captured idle state.
 	docsGen := l.actors.DocsGen.Load()
+	if singleReader == nil {
+		l.evaluateAIMDWith(readTx, at)
+	}
 	var works map[string]*pendingWork
 	var earlyReturn bool
 	var tick Pass
@@ -1314,7 +1317,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		// A lane a lane-owned staging refusal took out of rotation is offered to no item
 		// until a re-check puts it back (lane_rotation.go).
-		l.evaluateAIMD(r, at)
+		if singleReader != nil {
+			l.evaluateAIMD(r, at)
+		}
 		available := l.effectiveRotationLanes()
 		// The loop's own holds go to the planner, so it holds those items before it offers
 		// lanes rather than having a lane it gave one overridden below and left unused.

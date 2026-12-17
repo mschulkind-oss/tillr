@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -457,7 +458,8 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 
 // refreshSyncPlannerCaches preloads Vantage questions and document-sharing
 // prerequisites outside the scheduling pass so pure passes invoke zero git or
-// Vantage subprocesses.
+// Vantage subprocesses. Store state is snapshotted in a short ReadTx and
+// released before reading docs/ from disk or parsing item blocks.
 func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
 		return false, nil
@@ -470,6 +472,10 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 
 	var declaredDef definition.Definition
 	var needsQuestions bool
+	var needSyncInputs bool
+	var syncState item.SyncStoreState
+	var intakes map[string]ideaIntakeResult
+	var itemStates map[string]string
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		declared, readErr := definition.ForReader(r)
 		if readErr != nil {
@@ -485,23 +491,40 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 		if readErr != nil {
 			return readErr
 		}
+		itemStates = make(map[string]string, len(rows))
 		for _, row := range rows {
-			if finishedState(declaredDef, row.State) || itemIsComment(row.ItemID) || row.DesignDoc == "" {
-				continue
-			}
-			needsQuestions = true
-			break
-		}
-		if !needsQuestions && checkDoc && declaredDef.Completes == "landing" {
-			proseRewrite := l.proseRewriteSettings()
-			if needed, needErr := needsDesignIndex(r, l.cfg.Root, &proseRewrite); needErr == nil && needed {
+			itemStates[row.ItemID] = row.State
+			if !needsQuestions && !finishedState(declaredDef, row.State) && !itemIsComment(row.ItemID) && row.DesignDoc != "" {
 				needsQuestions = true
+			}
+		}
+		if checkDoc && declaredDef.Completes == "landing" {
+			needSyncInputs = true
+			syncState, readErr = item.ReadSyncStoreState(r)
+			if readErr != nil {
+				return readErr
+			}
+			intakes, readErr = readAllIdeaIntakes(r)
+			if readErr != nil {
+				return readErr
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return false, err
+	}
+
+	var docs []item.SyncDocument
+	var docsErr error
+	if needSyncInputs {
+		docs, docsErr = docshare.ReadQueue(l.cfg.Root)
+		if !needsQuestions && docsErr == nil {
+			proseRewrite := l.proseRewriteSettings()
+			if needed, needErr := item.NeedsDesignIndexFromState(syncState, item.SyncInput{Root: l.cfg.Root, Documents: docs, ProseRewrite: &proseRewrite}); needErr == nil && needed {
+				needsQuestions = true
+			}
+		}
 	}
 
 	tip := l.cachedTrunkTip()
@@ -519,37 +542,22 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 			}
 		}
 	}
-	// The pass plans with the last good index, which may predate tip; the refresh above
-	// replaces it when it finishes.
-	preloaded := l.lastGoodQuestions()
 
 	if l.settingsUnreadable() {
 		return false, nil
 	}
 	next := bgactors.DocPrereqsCache{Valid: true}
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		if hasPrerequisite(declaredDef, definition.PrerequisiteDesignDocument) && declaredDef.Completes == "landing" {
-			proseRewrite := l.proseRewriteSettings()
-			var qSource QuestionSource
-			if preloaded != nil {
-				qSource = preloaded
-			} else {
-				l.mu.Lock()
-				qSource = l.questions
-				l.mu.Unlock()
-			}
-			unshared, rewriteHolds, rewriteOwnerHolds, err := documentPrerequisites(r, l.cfg.Root, &proseRewrite, qSource)
-			if err != nil {
-				return err
-			}
-			next.Unshared = unshared
-			next.RewriteHolds = rewriteHolds
-			next.RewriteOwnerHolds = rewriteOwnerHolds
+	if needSyncInputs {
+		if docsErr != nil {
+			return false, docsErr
 		}
-		return nil
-	})
-	if err != nil {
-		return false, err
+		unshared, rewriteHolds, rewriteOwnerHolds, err := documentPrerequisitesFromInputsWithDocs(l.cfg.Root, docs, syncState, intakes, itemStates)
+		if err != nil {
+			return false, err
+		}
+		next.Unshared = unshared
+		next.RewriteHolds = rewriteHolds
+		next.RewriteOwnerHolds = rewriteOwnerHolds
 	}
 	return l.actors.SetCachedDocPrereqs(next), nil
 }

@@ -609,29 +609,36 @@ func NeedsDesignIndex(r *store.Reader, in SyncInput) (bool, error) {
 	if _, err := designStageRoles(in.Root); err != nil {
 		return false, nil
 	}
-	d, err := itemDefinition(r)
+	s, err := ReadSyncStoreState(r)
 	if err != nil {
 		return false, err
 	}
-	finished := func(state string) bool { return d.IsFinished(state) || frozenStates[state] }
-	held := map[string]storedState{}
-	if r != nil {
-		var exists bool
-		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items')`).Scan(&exists); err != nil {
-			return false, Internalf("checking the stored item schema: %v", err)
-		}
-		if exists {
-			if held, err = readStoredStates(r); err != nil {
-				return false, err
-			}
-		}
+	return NeedsDesignIndexFromState(s, in)
+}
+
+// NeedsDesignIndexFromState reports whether Sync will read the external Vantage
+// index for in against a pre-read SyncStoreState without holding a store
+// transaction open across filesystem walks or document parsing.
+func NeedsDesignIndexFromState(s SyncStoreState, in SyncInput) (bool, error) {
+	if in.Index != nil || in.Root == "" {
+		return false, nil
 	}
+	if len(in.Roadmaps) > 0 {
+		in.Partial = true
+	}
+	if in.Partial && len(in.Roadmaps) == 0 {
+		return false, nil
+	}
+	if _, err := designStageRoles(in.Root); err != nil {
+		return false, nil
+	}
+	finished := func(state string) bool { return s.def.IsFinished(state) || frozenStates[state] }
 	rd := collectRoutedDesigns(in)
-	_, uncovered, hasUnfinishedDesignItem, err := designIndexNeeded(rd, held, finished)
+	_, uncovered, hasUnfinishedDesignItem, err := designIndexNeeded(rd, s.held, finished)
 	if err != nil {
 		return false, nil
 	}
-	return len(uncovered) > 0 || hasUnfinishedDesignItem || len(companionCandidates(rd, held, finished)) > 0 || hasGraduationWork(rd, in, held, finished), nil
+	return len(uncovered) > 0 || hasUnfinishedDesignItem || len(companionCandidates(rd, s.held, finished)) > 0 || hasGraduationWork(rd, in, s.held, finished), nil
 }
 
 // readDesignIndex answers the planning index sync reads, failing closed.

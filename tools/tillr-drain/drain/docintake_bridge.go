@@ -7,6 +7,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -167,6 +168,18 @@ func needsDesignIndex(r *store.Reader, root string, proseRewrite *bool) (bool, e
 
 func documentPrerequisites(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource) (map[string]bool, map[string]string, map[string]string, error) {
 	return docintake.DocumentPrerequisites(r, root, proseRewrite, questions, IsGeneratedItem)
+}
+
+func readAllIdeaIntakes(r *store.Reader) (map[string]ideaIntakeResult, error) {
+	return docintake.ReadAllIdeaIntakes(r)
+}
+
+func documentPrerequisitesFromInputs(root string, syncState item.SyncStoreState, intakes map[string]ideaIntakeResult, itemStates map[string]string) (map[string]bool, map[string]string, map[string]string, error) {
+	return docintake.DocumentPrerequisitesFromInputs(root, syncState, intakes, itemStates, IsGeneratedItem)
+}
+
+func documentPrerequisitesFromInputsWithDocs(root string, docs []item.SyncDocument, syncState item.SyncStoreState, intakes map[string]ideaIntakeResult, itemStates map[string]string) (map[string]bool, map[string]string, map[string]string, error) {
+	return docintake.DocumentPrerequisitesFromInputsWithDocs(root, docs, syncState, intakes, itemStates, IsGeneratedItem)
 }
 
 func splitCallBriefCriteria(recorded stagedItem) string {

@@ -213,15 +213,22 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 }
 
 func DocumentPrerequisitesFromInputs(root string, syncState item.SyncStoreState, intakes map[string]IdeaIntakeResult, itemStates map[string]string, isGenerated func(string) bool) (map[string]bool, map[string]string, map[string]string, error) {
+	if root == "" {
+		return map[string]bool{}, map[string]string{}, map[string]string{}, nil
+	}
+	docs, err := docshare.ReadQueue(root)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return DocumentPrerequisitesFromInputsWithDocs(root, docs, syncState, intakes, itemStates, isGenerated)
+}
+
+func DocumentPrerequisitesFromInputsWithDocs(root string, docs []item.SyncDocument, syncState item.SyncStoreState, intakes map[string]IdeaIntakeResult, itemStates map[string]string, isGenerated func(string) bool) (map[string]bool, map[string]string, map[string]string, error) {
 	missing := map[string]bool{}
 	rewrites := map[string]string{}
 	owners := map[string]string{}
 	if root == "" {
 		return missing, rewrites, owners, nil
-	}
-	docs, err := docshare.ReadQueue(root)
-	if err != nil {
-		return nil, nil, nil, err
 	}
 	fed, unsharedOpenIDs, proseFindings, err := item.CheckDocumentSharing(syncState, root, docs)
 	if err != nil {

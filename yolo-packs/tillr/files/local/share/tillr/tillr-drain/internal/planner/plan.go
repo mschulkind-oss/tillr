@@ -332,6 +332,28 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if tick.DocPrereqs.RewriteOwnerHolds != nil {
 				rewriteOwnerHolds = tick.DocPrereqs.RewriteOwnerHolds
 			}
+		} else if singleReader == nil {
+			var syncState item.SyncStoreState
+			var intakes map[string]docintake.IdeaIntakeResult
+			itemStates := make(map[string]string, len(items))
+			for _, it := range items {
+				itemStates[it.ItemID] = it.State
+			}
+			if err := readTx(func(r *store.Reader) error {
+				var rErr error
+				syncState, rErr = item.ReadSyncStoreState(r)
+				if rErr != nil {
+					return rErr
+				}
+				intakes, rErr = docintake.ReadAllIdeaIntakes(r)
+				return rErr
+			}); err != nil {
+				return nil, err
+			}
+			unshared, rewriteHolds, rewriteOwnerHolds, err = docintake.DocumentPrerequisitesFromInputs(root, syncState, intakes, itemStates, triage.IsGeneratedItem)
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			if err := readTx(func(r *store.Reader) error {
 				if details != nil && len(details.ItemIDs) > 0 {

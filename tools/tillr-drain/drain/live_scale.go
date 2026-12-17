@@ -215,6 +215,10 @@ func (l *Loop) effectiveRotationLanes() []string {
 }
 
 func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
+	l.evaluateAIMDWith(func(fn func(*store.Reader) error) error { return fn(r) }, at)
+}
+
+func (l *Loop) evaluateAIMDWith(readTx func(func(*store.Reader) error) error, at time.Time) {
 	l.scale.mu.Lock()
 	if l.scale.aimd == nil {
 		l.scale.aimd = aimd.NewController(aimd.DefaultConfig())
@@ -247,14 +251,37 @@ func (l *Loop) evaluateAIMD(r *store.Reader, at time.Time) {
 	}
 	var stretch float64
 	var ttlMisses int
-	if r != nil {
-		cutoffMS := at.Add(-aimdTelemetryWindow).UnixMilli()
-		evWaitMS, evStretch := readAIMDGateSignals(r, cutoffMS)
-		if evWaitMS > queueWaitMS {
-			queueWaitMS = evWaitMS
+	cutoffMS := at.Add(-aimdTelemetryWindow).UnixMilli()
+	var gotTelemetry bool
+	if storePath := l.cfg.Store; storePath != "" {
+		if tr, err := telemetrydb.OpenRead(context.Background(), telemetrydb.SiblingPath(storePath)); err == nil {
+			samples, readErr := tr.ReadWindow(context.Background(), cutoffMS, 1<<62, FastGateTimingKind)
+			_ = tr.Close()
+			if readErr == nil && len(samples) > 0 {
+				evWaitMS, evStretch := aimdGateSignalsFromPayloads(samplePayloads(samples))
+				if evWaitMS > queueWaitMS {
+					queueWaitMS = evWaitMS
+				}
+				stretch = evStretch
+				gotTelemetry = true
+			}
 		}
-		stretch = evStretch
-		ttlMisses = readAIMDTTLMisses(r, cutoffMS)
+	}
+	if readTx != nil {
+		_ = readTx(func(r *store.Reader) error {
+			if r == nil {
+				return nil
+			}
+			if !gotTelemetry {
+				evWaitMS, evStretch := readAIMDGateSignals(r, cutoffMS)
+				if evWaitMS > queueWaitMS {
+					queueWaitMS = evWaitMS
+				}
+				stretch = evStretch
+			}
+			ttlMisses = readAIMDTTLMisses(r, cutoffMS)
+			return nil
+		})
 	}
 
 	dec := ctrl.Update(at, ceiling, aimd.Signals{

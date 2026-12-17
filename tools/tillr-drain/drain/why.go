@@ -20,6 +20,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
@@ -42,6 +43,68 @@ import (
 
 func Why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource) (WhyAnswer, error) {
 	return why(r, tick, policy, questions, "")
+}
+
+// WhyDocPrereqInputs holds the store state needed to compute document-sharing
+// prerequisites outside any SQLite read transaction.
+type WhyDocPrereqInputs struct {
+	needed     bool
+	syncState  item.SyncStoreState
+	intakes    map[string]ideaIntakeResult
+	itemStates map[string]string
+}
+
+// ReadWhyDocPrereqInputs snapshots the store tables needed for document
+// prerequisites so `why` can release its ReadTx before reading docs/ from disk.
+func ReadWhyDocPrereqInputs(r *store.Reader) (WhyDocPrereqInputs, error) {
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return WhyDocPrereqInputs{}, readFailure(err)
+	}
+	if !hasPrerequisite(declared.Parsed, definition.PrerequisiteDesignDocument) || declared.Parsed.Completes != "landing" {
+		return WhyDocPrereqInputs{}, nil
+	}
+	syncState, err := item.ReadSyncStoreState(r)
+	if err != nil {
+		return WhyDocPrereqInputs{}, err
+	}
+	intakes, err := readAllIdeaIntakes(r)
+	if err != nil {
+		return WhyDocPrereqInputs{}, readFailure(err)
+	}
+	rows, err := readItems(r)
+	if err != nil {
+		return WhyDocPrereqInputs{}, err
+	}
+	itemStates := make(map[string]string, len(rows))
+	for _, row := range rows {
+		itemStates[row.ItemID] = row.State
+	}
+	return WhyDocPrereqInputs{
+		needed:     true,
+		syncState:  syncState,
+		intakes:    intakes,
+		itemStates: itemStates,
+	}, nil
+}
+
+// PopulateWhyDocPrereqs computes document-sharing prerequisites from snapshotted
+// store inputs outside any SQLite read transaction and attaches them to tick.
+func PopulateWhyDocPrereqs(root string, tick *Pass, in WhyDocPrereqInputs) error {
+	if tick == nil || !in.needed || root == "" {
+		return nil
+	}
+	unshared, rewriteHolds, rewriteOwnerHolds, err := documentPrerequisitesFromInputs(root, in.syncState, in.intakes, in.itemStates)
+	if err != nil {
+		return err
+	}
+	tick.DocPrereqs = &bgactors.DocPrereqsCache{
+		Valid:             true,
+		Unshared:          unshared,
+		RewriteHolds:      rewriteHolds,
+		RewriteOwnerHolds: rewriteOwnerHolds,
+	}
+	return nil
 }
 
 // WhyForItem includes a named landed item without adding landed history to the

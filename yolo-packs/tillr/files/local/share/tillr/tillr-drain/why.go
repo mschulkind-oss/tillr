@@ -126,6 +126,9 @@ func whyFace(args []string) int {
 	var costs bytes.Buffer
 	rewriteNote := ""
 	var livePriority *drain.ProcessPrioritySummary
+	var wtInUse map[string]bool
+	var wtAgentLimit int
+	var docPrereqInputs drain.WhyDocPrereqInputs
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		if tick.AvailableLanes == nil {
 			liveLanes, ok, err := drain.LiveLoopLanes(r, *path, time.Now().UTC())
@@ -148,9 +151,26 @@ func whyFace(args []string) int {
 			livePriority = lp
 		}
 		if *root != "" {
-			wtSnap := measureWhyWorktrees(r, *root, tick.AvailableLanes, repositorySettings.Worktrees)
-			tick.WorktreeSnapshot = &wtSnap
+			wtInUse, wtAgentLimit = readWhyWorktreeInputs(r, tick.AvailableLanes)
+			var err error
+			docPrereqInputs, err = drain.ReadWhyDocPrereqInputs(r)
+			if err != nil {
+				return err
+			}
 		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	if *root != "" {
+		wtSnap := measureWhyWorktreesFromInputs(*root, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
+		tick.WorktreeSnapshot = &wtSnap
+		if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {
+			return fail(err)
+		}
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
 		answer, err = drain.WhyForItem(r, tick, policy, questions, itemID)
 		if err == nil {
 			answer.LanesSource = lanesSource
@@ -506,7 +526,7 @@ func revParseTrunk(ctx context.Context, root, trunkRef string) (string, bool) {
 	return sha, sha != ""
 }
 
-func measureWhyWorktrees(r *store.Reader, root string, availableLanes *[]string, bounds settings.Worktrees) worktreebudget.Snapshot {
+func readWhyWorktreeInputs(r *store.Reader, availableLanes *[]string) (map[string]bool, int) {
 	inUse := map[string]bool{}
 	if rows, err := r.Query(`SELECT lane_id FROM lanes WHERE state = 'leased'`); err == nil {
 		for rows.Next() {
@@ -533,6 +553,10 @@ func measureWhyWorktrees(r *store.Reader, root string, availableLanes *[]string,
 		}
 		rows.Close()
 	}
+	return inUse, agentLimit
+}
+
+func measureWhyWorktreesFromInputs(root string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
 	laneRoot, _ := resolveLaneRoot(root, "")
 	snap, _ := worktreebudget.MeasureLaneRoot(laneRoot, inUse)
 	snap.CountLimit = 0 // no count bound: only the disk check limits worktrees

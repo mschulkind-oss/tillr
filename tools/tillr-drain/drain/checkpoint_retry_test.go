@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -1413,5 +1415,116 @@ func TestLoopPassesAndWorktreeCollectionRecordZeroMissedRestarts(t *testing.T) {
 	}
 	if got := checkpointNotRestartedPayloads(t, f.storePath); len(got) != 0 {
 		t.Errorf("recorded %d %s events, want none: %q", len(got), CheckpointNotRestartedKind, got)
+	}
+}
+
+func TestEvaluateAIMDWithDoesNotHoldReadTxAcrossPSIObservation(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var inReadTx atomic.Bool
+	var psiSawOpenReadTx atomic.Bool
+	l.scale.mu.Lock()
+	l.scale.aimdLastEval = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	l.scale.aimdReadPSI = func() aimd.PSIReadings {
+		psiSawOpenReadTx.Store(inReadTx.Load())
+		return aimd.PSIReadings{Available: true}
+	}
+	l.scale.mu.Unlock()
+
+	readTx := func(fn func(*store.Reader) error) error {
+		return s.ReadTx(ctx, func(r *store.Reader) error {
+			inReadTx.Store(true)
+			defer inReadTx.Store(false)
+			return fn(r)
+		})
+	}
+	l.evaluateAIMDWith(readTx, time.Date(2026, 12, 10, 0, 5, 0, 0, time.UTC))
+	if psiSawOpenReadTx.Load() {
+		t.Fatalf("evaluateAIMDWith called aimdReadPSI while holding a store ReadTx open")
+	}
+}
+
+func TestReadAndPopulateWhyDocPrereqs(t *testing.T) {
+	f, l := passFixture(t, "item-doc", "item-unshared")
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDef, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defStore, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(context.Background(), defStore, rawDef); err != nil {
+		_ = defStore.Close()
+		t.Fatal(err)
+	}
+	if err := defStore.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET intake_source = 'sync-block' WHERE item_id = 'item-unshared'`)
+		return err
+	}); err != nil {
+		_ = defStore.Close()
+		t.Fatal(err)
+	}
+	_ = defStore.Close()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "roadmap.md"), []byte("# Roadmap\n\n[D](design/d.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docBody := "# D\n\n### Do thing\n\n<!-- tillr: item id=\"item-doc\" paths=\"candidate.txt\" -->\n- **c1:** do thing\n"
+	if err := os.WriteFile(filepath.Join(root, "docs", "design", "d.md"), []byte(docBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "init", "-q")
+	runGit(t, root, "add", "docs")
+	runGit(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "init")
+
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var inputs WhyDocPrereqInputs
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		inputs, err = ReadWhyDocPrereqInputs(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var tick Pass
+	if err := PopulateWhyDocPrereqs(root, &tick, inputs); err != nil {
+		t.Fatalf("PopulateWhyDocPrereqs: %v", err)
+	}
+	if tick.DocPrereqs == nil || !tick.DocPrereqs.Valid {
+		t.Fatalf("tick.DocPrereqs = %+v, want Valid == true", tick.DocPrereqs)
+	}
+	if !tick.DocPrereqs.Unshared["item-unshared"] {
+		t.Fatalf("expected item-unshared to be marked unshared, got %+v", tick.DocPrereqs.Unshared)
+	}
+
+	// Also verify refreshSyncPlannerCaches produces the same snapshot-and-release result.
+	l.cfg.Root = root
+	if _, err := l.refreshSyncPlannerCaches(ctx); err != nil {
+		t.Fatalf("refreshSyncPlannerCaches: %v", err)
+	}
+	cached := l.cachedDocPrereqs()
+	if cached == nil || !cached.Valid || !cached.Unshared["item-unshared"] {
+		t.Fatalf("cachedDocPrereqs = %+v, want Valid with item-unshared", cached)
 	}
 }
