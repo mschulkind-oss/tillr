@@ -107,10 +107,13 @@ func TestSeatWorkflowDefaultInvalid(t *testing.T) {
 	for _, tc := range []struct {
 		ref, body string
 		tracked   bool
+		// startupErr is set when a tracked declared workflow fails compilation, which
+		// NewLoop rejects at startup before any item is planned.
+		startupErr string
 	}{
-		{"missing@v1", "", false},
-		{"untracked@v1", strings.ReplaceAll(workflowFixture, "scout-then-build", "untracked"), false},
-		{"invalid@v1", `{"name":"invalid","version":1,"stages":[],"edges":[]}`, true},
+		{"missing@v1", "", false, ""},
+		{"untracked@v1", strings.ReplaceAll(workflowFixture, "scout-then-build", "untracked"), false, ""},
+		{"invalid@v1", `{"name":"invalid","version":1,"stages":[],"edges":[]}`, true, "workflow-empty-stages"},
 	} {
 		t.Run(tc.ref, func(t *testing.T) {
 			f, l, _ := defaultWorkflowFixture(t)
@@ -129,6 +132,12 @@ func TestSeatWorkflowDefaultInvalid(t *testing.T) {
 			var startup bytes.Buffer
 			cfg := l.cfg
 			cfg.Report = &startup
+			if tc.startupErr != "" {
+				if _, err := NewLoop(cfg); err == nil || !strings.Contains(err.Error(), tc.startupErr) {
+					t.Fatalf("startup error = %v, want %s", err, tc.startupErr)
+				}
+				return
+			}
 			if _, err := NewLoop(cfg); err != nil {
 				t.Fatal(err)
 			}
