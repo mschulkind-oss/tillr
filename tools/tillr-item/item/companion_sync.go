@@ -272,6 +272,11 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			desired.RoadmapMilestone = stored.RoadmapMilestone
 		}
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
+		// An operator's explicit seat (tillr-item edit --seat) is stored state the plan does not
+		// own: the plan's default must not reset it.
+		if stored.SeatOverride {
+			desired.Seat = stored.Seat
+		}
 		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, id, desired.BlockedBy, stored.BlockedBy); err != nil {
 			return out, err
 		}

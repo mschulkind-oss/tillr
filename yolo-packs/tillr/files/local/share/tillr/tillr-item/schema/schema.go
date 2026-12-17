@@ -303,6 +303,12 @@ CREATE INDEX IF NOT EXISTS items_active ON items (state, rank, item_id) WHERE st
 	if err := store.RegisterColumn("item", "items", "seat", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
+	// items.seat_override is 1 when an operator set the seat explicitly (tillr-item edit --seat).
+	// Sync-plan reconciliation keeps a stored seat whose override is set instead of resetting it
+	// to the plan's default. Defaulted to 0 so every item the plan wrote keeps following the plan.
+	if err := store.RegisterColumn("item", "items", "seat_override", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		panic(err)
+	}
 	// Older stores have no guide mark; preserve that as an empty value.
 	if err := store.RegisterColumn("item", "items", "prose", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)

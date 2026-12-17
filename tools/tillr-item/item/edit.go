@@ -551,6 +551,13 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 
 	reason := strings.TrimSpace(in.Reason)
 	if editSnapshotsEqual(before, after) {
+		if in.Seat != nil {
+			// An explicit --seat records the operator's override even when it names the seat already stored,
+			// so a later sync-plan reconciliation keeps it.
+			if _, err := tx.Exec(`UPDATE items SET seat_override = 1 WHERE item_id = ?`, itemID); err != nil {
+				return EditItemResult{}, Internalf("recording seat override of %s: %v", itemID, err)
+			}
+		}
 		return EditItemResult{
 			ItemID:         itemID,
 			Revision:       currentRev,
@@ -587,8 +594,8 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, workflow = ?, express = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
-		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, after.Workflow, expressVal, newRev, at.UnixMilli(), itemID,
+		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, seat_override = CASE WHEN ? THEN 1 ELSE seat_override END, workflow = ?, express = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
+		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, in.Seat != nil, after.Workflow, expressVal, newRev, at.UnixMilli(), itemID,
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}

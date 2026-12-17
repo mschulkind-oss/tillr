@@ -38,6 +38,13 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 	if payload.Express, err = readExpress(r, id); err != nil {
 		return itemPayload{}, false, err
 	}
+	if cols["seat_override"] {
+		var override int
+		if err := r.QueryRow(`SELECT COALESCE(seat_override, 0) FROM items WHERE item_id = ?`, id).Scan(&override); err != nil {
+			return itemPayload{}, false, Internalf("reading seat_override of %q: %v", id, err)
+		}
+		payload.SeatOverride = override != 0
+	}
 	if payload.Exclusive, err = readExclusive(r, id); err != nil {
 		return itemPayload{}, false, err
 	}

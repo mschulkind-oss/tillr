@@ -97,6 +97,9 @@ type itemPayload struct {
 	// item. Empty means the item asks for no seat; the planner then uses the tick's default
 	// backend.
 	Seat string `json:"seat,omitempty"`
+	// SeatOverride is set when an operator named the seat with tillr-item edit --seat. It is
+	// stored state, not a definition the plan writes, so it never travels in JSON.
+	SeatOverride bool `json:"-"`
 	// Prose is the version of the prose guide recorded by the document author.
 	Prose            string `json:"prose,omitempty"`
 	Workflow         string `json:"workflow"`
