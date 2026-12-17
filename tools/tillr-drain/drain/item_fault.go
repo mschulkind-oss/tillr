@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -670,7 +671,8 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 		}
 	}
 	c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
-	reason, detail := ReasonSettleFailed, fmt.Sprintf("%s: %v", step, failure)
+	cause := examinationFailureCause(failure)
+	reason, detail := ReasonSettleFailed, fmt.Sprintf("%s: %s", step, cause)
 	var collision *decisionCollisionError
 	var seatConflict *seatDispatchConflictError
 	var undeclared *answerDefinitionError
@@ -682,6 +684,18 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	case isStoreReadFailure(failure):
 		reason = ReasonStoreReadFailed
 	}
+	// The handoff record carries the same cause as the fault, so a held examination is never
+	// recorded without its underlying error string.
+	now := l.cfg.Now()
+	if err := storelog.RecordHandoffFailure(l.cfg.Root, c.RunID, storelog.HandoffFailure{
+		HandoffSpan: storelog.NewHandoffSpan("hold_examination_failure", now, now),
+		Step:        step,
+		Reason:      reason,
+		Error:       cause,
+		Detail:      detail,
+	}); err != nil {
+		l.reportf("loop: handoff failure for %s: %v\n", c.RunID, err)
+	}
 	err := l.holdItemFault(ctx, c, reason, detail)
 	if terminal := asItemTerminal(err); terminal != nil {
 		return l.settleTerminalItem(ctx, work, terminal)
@@ -690,6 +704,15 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 		return fmt.Errorf("%v; recording item fault: %w", failure, err)
 	}
 	return nil
+}
+
+// examinationFailureCause is the underlying error string of a held examination failure. An
+// error whose message is empty is named by its type, so the cause is never blank.
+func examinationFailureCause(failure error) string {
+	if msg := failure.Error(); strings.TrimSpace(msg) != "" {
+		return msg
+	}
+	return fmt.Sprintf("%T with an empty error message", failure)
 }
 
 func (l *Loop) clearStageInfraLine(itemID, lane string) {

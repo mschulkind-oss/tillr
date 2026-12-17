@@ -117,6 +117,22 @@ func BeginHandoffTimer(ctx context.Context, phase string) (context.Context, func
 	}
 }
 
+// HandoffFailure is one handoff.jsonl record for an examination whose failure was held as an
+// item fault. It carries the phase span plus the underlying error string the fault detail
+// also carries, so a settlement failure is never silent in the run's handoff record.
+type HandoffFailure struct {
+	HandoffSpan
+	Step   string `json:"step"`
+	Reason string `json:"reason"`
+	Error  string `json:"error"`
+	Detail string `json:"detail"`
+}
+
+// RecordHandoffFailure appends one failure record to the run's handoff.jsonl.
+func RecordHandoffFailure(root, runID string, rec HandoffFailure) error {
+	return drainmodel.AppendRunLine(root, runID, HandoffTimingFile, rec)
+}
+
 // RecordHandoffTimingRuns appends timing to handoff.jsonl for each run in runIDs.
 func RecordHandoffTimingRuns(root, primaryRunID string, runIDs []string, timing HandoffTiming, reportf func(string, ...any)) {
 	for _, id := range runIDs {
