@@ -191,6 +191,24 @@ func TestPolicyGrantsTmpOnlyWhenTheRepositoryIsOutsideIt(t *testing.T) {
 	}
 }
 
+func TestPolicyGrantsNotifyDirOutsideRepoEvenWhenRepoIsUnderTmp(t *testing.T) {
+	repo := "/tmp/tillr-ephemeral/workspace-1/detached/slot-0"
+	notifyDir := "/tmp/tc-123-1/n"
+	pol := BuildPolicy(PolicyOptions{RepoRoot: repo, NotifyDir: notifyDir})
+	if slices.Contains(pol.ReadWrite, "/tmp") {
+		t.Fatalf("policy for repo under /tmp must not grant /tmp: %v", pol.ReadWrite)
+	}
+	if !slices.Contains(pol.ReadWrite, notifyDir) {
+		t.Fatalf("policy did not grant NotifyDir %q: %v", notifyDir, pol.ReadWrite)
+	}
+	if polInside := BuildPolicy(PolicyOptions{RepoRoot: repo, NotifyDir: filepath.Join(repo, "n")}); slices.Contains(polInside.ReadWrite, filepath.Join(repo, "n")) {
+		t.Fatalf("policy must not grant NotifyDir inside repo: %v", polInside.ReadWrite)
+	}
+	if polParent := BuildPolicy(PolicyOptions{RepoRoot: repo, NotifyDir: "/tmp/tillr-ephemeral"}); slices.Contains(polParent.ReadWrite, "/tmp/tillr-ephemeral") {
+		t.Fatalf("policy must not grant NotifyDir ancestor of repo: %v", polParent.ReadWrite)
+	}
+}
+
 func TestPolicyGrantsUVCacheDirOutsideRepoOnly(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")

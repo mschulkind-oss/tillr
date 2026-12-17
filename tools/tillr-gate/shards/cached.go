@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -205,8 +206,12 @@ func runCachedGroupWithLandlock(
 		}
 		polOpts.PathEnv = env["PATH"]
 		polOpts.ExePath = opts.ExePath
+		polOpts.NotifyDir = strings.TrimSpace(env["TILLR_NOTIFY_DIR"])
 		polOpts.AllowLoopbackTCP = true
 		pol := landlock.BuildPolicy(polOpts)
+		if polOpts.NotifyDir != "" && slices.Contains(pol.ReadWrite, filepath.Clean(polOpts.NotifyDir)) {
+			_ = os.MkdirAll(polOpts.NotifyDir, 0o700)
+		}
 		polPath := filepath.Join(scratchDir, "landlock-policy.json")
 		if perr := landlock.WritePolicy(polPath, pol); perr != nil {
 			return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot write landlock policy: %v", label, perr)}

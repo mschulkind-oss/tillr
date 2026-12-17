@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1481,10 +1482,14 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				itemCopy.SelectedTests = inv.shardTests
 				policyItems = []SelectedPackage{itemCopy}
 			}
+			notifyDir := strings.TrimSpace(envMap["TILLR_NOTIFY_DIR"])
 			pol := buildInvocationLandlockPolicy(
 				resolvedRoot, inv.module, policyItems, edges, fallbackGraph,
-				scratchDir, binCacheDir, invGoCache, goRootDir, goModCacheDir, landlock.ResolveUVCacheDir(envMap), envMap["PATH"], exePath,
+				scratchDir, notifyDir, binCacheDir, invGoCache, goRootDir, goModCacheDir, landlock.ResolveUVCacheDir(envMap), envMap["PATH"], exePath,
 			)
+			if notifyDir != "" && slices.Contains(pol.ReadWrite, filepath.Clean(notifyDir)) {
+				_ = os.MkdirAll(notifyDir, 0o700)
+			}
 			if useCompiled {
 				pol.ReadOnly = append(pol.ReadOnly, inv.compiledBinary)
 				pol.ReadDirOnly = append(pol.ReadDirOnly, filepath.Dir(inv.compiledBinary))
@@ -2049,7 +2054,7 @@ func buildInvocationLandlockPolicy(
 	items []SelectedPackage,
 	edges map[string]EdgeSpec,
 	graph *Graph,
-	scratchDir, binCacheDir, goCacheDir, goRootDir, goModCacheDir, uvCacheDir, pathEnv, exePath string,
+	scratchDir, notifyDir, binCacheDir, goCacheDir, goRootDir, goModCacheDir, uvCacheDir, pathEnv, exePath string,
 ) landlock.Policy {
 	var pkgDirs, modRoots, readPaths, buildDirs []string
 	if module != "" {
@@ -2168,6 +2173,7 @@ func buildInvocationLandlockPolicy(
 		ReadPaths:        readPaths,
 		BuildDirs:        buildDirs,
 		ScratchDir:       scratchDir,
+		NotifyDir:        notifyDir,
 		BinCacheDir:      binCacheDir,
 		GoCacheDir:       goCacheDir,
 		GoRoot:           goRootDir,

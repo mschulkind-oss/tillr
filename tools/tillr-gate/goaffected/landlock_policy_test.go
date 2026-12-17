@@ -16,7 +16,7 @@ func TestLandlockPolicyGrantsThePackagesOwnBuildClosure(t *testing.T) {
 	}}
 	items := []SelectedPackage{{ImportPath: "example.com/app", Module: "tools/app", DirRel: "tools/app"}}
 	pol := buildInvocationLandlockPolicy(repo, "tools/app", items, map[string]EdgeSpec{}, graph,
-		filepath.Join(repo, "scratch"), "", "", "", "", "", "", "")
+		filepath.Join(repo, "scratch"), "", "", "", "", "", "", "", "")
 	if !slices.Contains(pol.ReadOnly, filepath.Join(repo, "tools/lib/event")) {
 		t.Fatalf("a test rebuilding its own package cannot read its dependency tools/lib/event: %v", pol.ReadOnly)
 	}
@@ -48,7 +48,7 @@ func TestLandlockPolicyGrantsScopedEdgesForSubtestSelections(t *testing.T) {
 		SelectedTests: []string{"TestFoo/subcase"},
 	}}
 	pol := buildInvocationLandlockPolicy(repo, "tools/app", items, edges, graph,
-		filepath.Join(repo, "scratch"), "", "", "", "", "", "", "")
+		filepath.Join(repo, "scratch"), "", "", "", "", "", "", "", "")
 	for _, want := range []string{
 		filepath.Join(repo, "tools/contract"),
 		filepath.Join(repo, "tools/sib"),
@@ -116,7 +116,7 @@ func TestLandlockPolicyGrantsRepoContractAndHookParityEdges(t *testing.T) {
 			SelectedTests: []string{tc.test},
 		}}
 		pol := buildInvocationLandlockPolicy(absRoot, info.Module, items, edges, graph,
-			filepath.Join(t.TempDir(), "scratch"), "", "", "", "", "", "", "")
+			filepath.Join(t.TempDir(), "scratch"), "", "", "", "", "", "", "", "")
 		for _, want := range tc.want {
 			if !slices.Contains(pol.ReadOnly, want) {
 				t.Fatalf("%s (%s): missing %s in ReadOnly", tc.pkg, tc.test, want)

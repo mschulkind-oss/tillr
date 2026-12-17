@@ -36,6 +36,7 @@ type PolicyOptions struct {
 	BuildDirs        []string
 	BuildFiles       []string
 	ScratchDir       string
+	NotifyDir        string
 	BinCacheDir      string
 	GoCacheDir       string
 	GoRoot           string
@@ -100,6 +101,11 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	// repository input: never when the repository itself lives under /tmp.
 	if repoAbs := cleanAbs(opts.RepoRoot); repoAbs == "" || !isSubpath(repoAbs, "/tmp") {
 		addRW("/tmp")
+	}
+	if opts.NotifyDir != "" {
+		if notifyAbs := cleanAbs(opts.NotifyDir); notifyAbs != "" && (repoAbs == "" || (!isSubpath(notifyAbs, repoAbs) && !isSubpath(repoAbs, notifyAbs))) {
+			addRW(notifyAbs)
+		}
 	}
 	if opts.BinCacheDir != "" {
 		addRW(opts.BinCacheDir)

@@ -621,6 +621,7 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		_ = os.RemoveAll(tmp)
 	}()
 	if tmp != "" {
+		_ = os.MkdirAll(filepath.Join(tmp, "n"), 0o700)
 		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
 	}
 	var evidencePath string
