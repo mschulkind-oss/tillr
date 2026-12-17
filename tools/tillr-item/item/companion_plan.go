@@ -254,6 +254,16 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 			named = true
 		}
 	}
+	if _, parentExists := byPath[parent]; !named && !parentExists {
+		// The mechanical strip names no document on disk: the plan pairs with the existing design
+		// its depends-on or Implementation hand-off declares, not with the missing sibling.
+		for _, owner := range companionOwnerDocs(plan.Path, plan.Content) {
+			if _, ok := byPath[owner]; ok {
+				named = true
+				break
+			}
+		}
+	}
 	if !named {
 		bad(1, "", "", "a companion plan lists %s under `depends-on` in its frontmatter", path.Base(parent))
 	}
@@ -807,7 +817,7 @@ func checkCompanionPlanBytes(root, relPlan string, planBytes []byte, opts CheckP
 		return finishReport(report), nil
 	}
 
-	byPath, err := companionCheckDocuments(root, parent, planBytes, opts.LoadDocument)
+	byPath, err := companionCheckDocuments(root, parent, relPlan, planBytes, opts.LoadDocument)
 	if err != nil {
 		return SyncReport{}, err
 	}
@@ -840,24 +850,67 @@ func checkCompanionPlanBytes(root, relPlan string, planBytes []byte, opts CheckP
 	return finishReport(report), nil
 }
 
+// companionHandoffRef matches a Markdown document path named on an `Implementation hand-off:` line.
+var companionHandoffRef = regexp.MustCompile(`[A-Za-z0-9_./-]+\.md\b`)
+
+// companionOwnerDocs lists the repo-relative paths a `*-delivery-plan.md` may pair with as its
+// owning design when its mechanical strip names no document: the `<stem>.md` sibling named by
+// the plan's `depends-on`, and every Markdown path on an `Implementation hand-off:` line. Each
+// candidate resolves beside the plan and as written from the repository root. Other
+// `depends-on` entries never qualify, so an unrelated dependency cannot stand in for the design.
+func companionOwnerDocs(planPath string, planBytes []byte) []string {
+	dir := path.Dir(planPath)
+	var out []string
+	add := func(ref string) {
+		if ref == "" || !strings.HasSuffix(ref, ".md") || strings.HasSuffix(ref, "-plan.md") {
+			return
+		}
+		out = append(out, path.Clean(path.Join(dir, ref)), path.Clean(ref))
+	}
+	if stem, ok := strings.CutSuffix(path.Base(planPath), "-delivery-plan.md"); ok {
+		sibling := stem + ".md"
+		deps, _ := frontmatterValues(planBytes, "depends-on")
+		for _, dep := range deps {
+			dep, _, _ = strings.Cut(dep, "#")
+			if path.Base(strings.TrimSpace(dep)) == sibling {
+				add(strings.TrimSpace(dep))
+			}
+		}
+	}
+	for _, line := range splitLines(planBytes) {
+		if _, hand, ok := strings.Cut(line, "Implementation hand-off:"); ok {
+			for _, ref := range companionHandoffRef.FindAllString(hand, -1) {
+				add(ref)
+			}
+		}
+	}
+	return out
+}
+
 // companionCheckDocuments gathers the documents a companion-plan check resolves by path. With load
-// nil, it reads the working tree under root. With load set, it asks load only for the parent design
-// and for each `<doc>#<anchor>` a wait in the plan names, so a document load does not return is
-// absent, never read from the working tree.
-func companionCheckDocuments(root, parent string, planBytes []byte, load func(relPath string) (string, bool, error)) (map[string]SyncDocument, error) {
+// nil, it reads the working tree under root. With load set, it asks load only for the parent design,
+// each owning-design candidate of a delivery plan, and each `<doc>#<anchor>` a wait in the plan
+// names, so a document load does not return is absent, never read from the working tree.
+func companionCheckDocuments(root, parent, planPath string, planBytes []byte, load func(relPath string) (string, bool, error)) (map[string]SyncDocument, error) {
 	byPath := map[string]SyncDocument{}
+	owners := companionOwnerDocs(planPath, planBytes)
 	if load == nil {
 		if docs, err := ReadSyncDocuments(root); err == nil {
 			for _, doc := range docs {
 				byPath[doc.Path] = doc
 			}
 		}
-		if parentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(parent))); err == nil {
-			byPath[parent] = SyncDocument{Path: parent, Content: parentBytes}
+		for _, p := range append([]string{parent}, owners...) {
+			if _, loaded := byPath[p]; loaded {
+				continue
+			}
+			if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+				byPath[p] = SyncDocument{Path: p, Content: b}
+			}
 		}
 		return byPath, nil
 	}
-	paths := []string{parent}
+	paths := append([]string{parent}, owners...)
 	for _, match := range waitRefToken.FindAllStringSubmatch(string(planBytes), -1) {
 		doc, _, _ := strings.Cut(match[1], "#")
 		paths = append(paths, doc)
