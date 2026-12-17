@@ -2609,6 +2609,9 @@ type mcpServerOptions struct {
 	base          string
 	allowNoChange bool
 	blocking      bool
+	// ending, when set, serves the node-ending tools (verdict or finish_node) in place of
+	// the landing tools.
+	ending *nodeEndingContract
 }
 
 func serveMCP(durable string, allowNoChange bool, stdin io.Reader, stdout io.Writer) error {
@@ -2650,15 +2653,27 @@ func serveMCPWith(ctx context.Context, opts mcpServerOptions, stdin io.Reader, s
 						},
 					}
 				case "tools/list":
+					tools := mcpTools(allowNoChange, filedRequestFromEnv())
+					if opts.ending != nil {
+						tools = nodeEndingMCPTools(opts.ending)
+					}
 					reply = map[string]any{
 						"jsonrpc": "2.0",
 						"id":      ident,
-						"result":  map[string]any{"tools": mcpTools(allowNoChange, filedRequestFromEnv())},
+						"result":  map[string]any{"tools": tools},
 					}
 				case "tools/call":
 					params, _ := message["params"].(map[string]any)
 					if params == nil {
 						params = map[string]any{}
+					}
+					if opts.ending != nil {
+						reply = map[string]any{
+							"jsonrpc": "2.0",
+							"id":      ident,
+							"result":  callNodeEndingTool(params, durable, opts.ending),
+						}
+						break
 					}
 					if opts.blocking && blockingEndingToolName(strField(params, "name")) != "" {
 						result, err := callBlockingEndingTool(ctx, params, opts)
@@ -2709,6 +2724,7 @@ type landingOptions struct {
 	extraSettingsFile string
 	allowNoChange     bool
 	blocking          bool
+	ending            bool
 }
 
 func parseLandingArgs(argv []string) (landingOptions, error) {
@@ -2724,6 +2740,8 @@ func parseLandingArgs(argv []string) (landingOptions, error) {
 			opts.allowNoChange = true
 		case arg == "--blocking":
 			opts.blocking = true
+		case arg == "--ending":
+			opts.ending = true
 		case arg == "--durable":
 			if i+1 >= len(argv) {
 				return opts, errors.New("--durable needs a value")
@@ -2771,17 +2789,17 @@ func parseLandingArgs(argv []string) (landingOptions, error) {
 	opts.command = positionals[0]
 	opts.rest = positionals[1:]
 	switch opts.command {
-	case "mcp", "pre-tool-use", "post-tool-use", "stop", "held", "prepare", "answer":
+	case "mcp", "pre-tool-use", "post-tool-use", "stop", "held", "prepare", "answer", "ending-stop", "ending-prepare":
 		return opts, nil
 	default:
-		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer)", opts.command)
+		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer, ending-stop, ending-prepare)", opts.command)
 	}
 }
 
 // RunLanding is the CLI entry point for `tillr-run claude-landing`.
 func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,post-tool-use,stop,held,prepare,answer} [options]")
+		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,post-tool-use,stop,held,prepare,answer,ending-stop,ending-prepare} [options]")
 		return 0
 	}
 	opts, err := parseLandingArgs(args)
@@ -2825,8 +2843,39 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch opts.command {
+	case "ending-prepare":
+		settingsPath, err := prepareNodeEnding(opts.durable)
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, settingsPath)
+		return 0
+	case "ending-stop":
+		reason, err := nodeEndingStopReason(opts.durable)
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		if reason != "" {
+			encoded, err := json.Marshal(map[string]any{"decision": "block", "reason": reason})
+			if err != nil {
+				fmt.Fprintf(stderr, "landing: %v\n", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, string(encoded))
+		}
+		return 0
 	case "mcp":
 		mcpOpts := mcpServerOptions{durable: opts.durable, base: opts.base, allowNoChange: opts.allowNoChange, blocking: opts.blocking}
+		if opts.ending {
+			contract, err := readNodeEndingContract()
+			if err != nil || contract == nil {
+				fmt.Fprintf(stderr, "landing: --ending needs a non-land %s: %v\n", nodeEndingContractEnv, err)
+				return 2
+			}
+			mcpOpts.ending = contract
+		}
 		if err := serveMCPWith(context.Background(), mcpOpts, stdin, stdout); err != nil {
 			fmt.Fprintf(stderr, "landing: %v\n", err)
 			return 1

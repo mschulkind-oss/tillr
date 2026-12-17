@@ -437,6 +437,22 @@ process.stdout.write([...set].join(","));
     fi
 fi
 
+# --- the node-ending guard --------------------------------------------------------
+#
+# A verdict or finish node with a typed ending contract (TILLR_NODE_ENDING_CONTRACT) gets its
+# ending MCP tool and a Stop hook that blocks a silent exit until that tool is accepted. Land
+# nodes keep the landing guard above, so a run already staged with it gets no second guard.
+ending_args=
+ending_dir=
+if [ -z "$landing_args" ] && [ -n "${TILLR_NODE_ENDING_CONTRACT:-}" ] && [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+    ending_settings=$("${TILLR_RUN_BIN:-tillr-run}" claude-landing ending-prepare --durable "$YOLO_DURABLE_DIR" 2>>"$err") ||
+        refuse "cannot write the node-ending guard's MCP and settings files"
+    if [ -n "$ending_settings" ]; then
+        ending_dir=$YOLO_DURABLE_DIR
+        ending_args=1
+    fi
+fi
+
 # The harness argv is built in front of the harness arguments still sitting in "$@", so
 # they keep their own words and order with no re-quoting. `${session:+...}` adds the pair
 # only when there is a session id to pass.
@@ -460,6 +476,8 @@ set -- claude -p --output-format stream-json --verbose \
     --strict-mcp-config --dangerously-skip-permissions \
     ${landing_args:+--mcp-config} ${landing_args:+"$landing_dir/claude-mcp.json"} \
     ${landing_args:+--settings} ${landing_args:+"$landing_dir/claude-settings.json"} \
+    ${ending_args:+--mcp-config} ${ending_args:+"$ending_dir/claude-ending-mcp.json"} \
+    ${ending_args:+--settings} ${ending_args:+"$ending_dir/claude-ending-settings.json"} \
     ${agents_json:+--agents} ${agents_json:+"$agents_json"} \
     "$@"
 
