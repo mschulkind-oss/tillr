@@ -305,6 +305,12 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		}
 	}
 
+	if refusal, err := docLintRefusal(req.CWD, req.BaseSHA, head); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-run doc-lint: %v; passing doc lint through\n", err)
+	} else if refusal != "" {
+		return &RefusalError{refusal}
+	}
+
 	// Skip cleanly when neither .tillr.toml [gate] checks_dir nor default tools/gate/checks/ exists.
 	checksDir, cfgErr := settings.ReadChecksDir(req.CWD)
 	if cfgErr == nil {
