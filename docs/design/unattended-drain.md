@@ -50,7 +50,7 @@ to post-merge trunk proof under budget pressure. Lanes stop being a fixed count.
 
 **Start at [Section 5](#5-the-eight-gaps)**: the diagnosis. The rules fall out of it.
 
-**Needs your ruling:** None; the designer's decisions (`D-UD1` through `D-UD11`) in [the ledger](#14-decision-ledger) are
+**Needs your ruling:** None; the designer's decisions (`D-UD1` through `D-UD12`) in [the ledger](#14-decision-ledger) are
 the owner's to overturn.
 
 **Reads with:** [`landing-principles.md`](./landing-principles.md) (the settled rulings these rules
@@ -271,6 +271,58 @@ number (owner ruling [OQ-UD2](#OQ-UD2)).
 - **Limit.** Disk. The drain reports the worktree count and refuses a new one only when the disk
   check fails, naming it.
 - **Evidence.** "Free worker slots while a ready item waits" reads zero.
+
+#### Retiring the `ItemWorktrees` toggle
+
+*(`D-UD12`, the designer's decision; the owner may overturn it. Not yet built.)*
+
+All five production CLI entry points (`planFace`, `onceFace`, and `loopFace` in
+[`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go), `whyFace` in
+[`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go), and `recoveryFace` in
+[`tools/tillr-drain/recovery.go`](../../tools/tillr-drain/recovery.go)) run with
+`ItemWorktrees = true`, leaving the `ItemWorktrees = false` branches dead in production. Across
+non-test Go code on `fca38c52862b`, `ItemWorktrees` appears 61 times in 23 files under
+`tools/tillr-drain/`: 5 sites in top-level `main.go`, `recovery.go`, and `why.go`; 36 sites across
+17 files in `tools/tillr-drain/drain/` (`blocked.go`, `completion_handoff.go`, `ended_item_lane.go`,
+`heavy_link.go`, `held_lane.go`, `lane_rotation.go`, `live_scale.go`, `loop.go`, `owner_answer.go`,
+`owner_question.go`, `pass.go`, `recovery.go`, `settings_reload.go`, `split.go`,
+`start_coordinator.go`, `why.go`, and `worktree_collect.go`); and 20 sites across 3 files in
+`tools/tillr-drain/internal/planner/` (`plan.go`, `returned_lane.go`, and `types.go`, including
+pool-lane helpers `freeLane` and `freeLaneOverLaterReservation`).
+
+Because `LoopConfig.ItemWorktrees` (`tools/tillr-drain/drain/loop.go`) and `Pass.ItemWorktrees`
+(`tools/tillr-drain/internal/planner/types.go`, JSON tag `item_worktrees`) default to `false`,
+hundreds of existing tests still rely on pool-lane mode — including `refusalLoopFixture.loop` in
+[`tools/tillr-drain/drain/stage_refusal_test.go`](../../tools/tillr-drain/drain/stage_refusal_test.go)
+(used via `passFixture` across 301 `drain/` test files), 184 test files constructing `Pass{}` or
+`LoopConfig{}` without `ItemWorktrees`, 263 `drain/` test files asserting pool-lane IDs (`lane-1`
+or `express-1`), and explicit `ItemWorktrees = false` cases in
+[`tools/tillr-drain/drain/item_worktrees_plan_test.go`](../../tools/tillr-drain/drain/item_worktrees_plan_test.go),
+[`tools/tillr-drain/drain/item_worktrees_restart_ext_test.go`](../../tools/tillr-drain/drain/item_worktrees_restart_ext_test.go),
+and
+[`tools/tillr-drain/drain/piece_retry_kept_work_test.go`](../../tools/tillr-drain/drain/piece_retry_kept_work_test.go).
+Deleting the toggle before those tests migrate breaks `go-test-tillr-drain`.
+
+Retirement therefore lands in three trunk-green phases, with each commit running targeted Go tests
+and `just pack-sync` (and recording any deleted test names in
+[`tools/tillr-drain/retired-tests.json`](../../tools/tillr-drain/retired-tests.json)):
+
+1. **Phase 1 — `internal/planner/` and explicit `ItemWorktrees = false` drain tests.** Keep
+   `LoopConfig.ItemWorktrees` and `Pass.ItemWorktrees` intact; migrate all
+   `tools/tillr-drain/internal/planner/` tests to `ItemWorktrees: true` and remove or migrate the
+   explicit `ItemWorktrees = false` test paths in `drain/item_worktrees_plan_test.go`,
+   `drain/item_worktrees_restart_ext_test.go`, and `drain/piece_retry_kept_work_test.go`.
+2. **Phase 2 — remaining `drain/` legacy tests.** Keep the toggle intact while migrating or retiring
+   remaining `tools/tillr-drain/drain/*_test.go` files (in bounded batches if needed), ending with
+   `refusalLoopFixture.loop` setting `ItemWorktrees: true` and all remaining `drain/` tests passing
+   in item-worktree mode.
+3. **Phase 3 — production toggle, false branches, and remaining cleanup.** Once tests no longer
+   depend on `ItemWorktrees = false`, remove `LoopConfig.ItemWorktrees` and `Pass.ItemWorktrees`,
+   delete all 61 non-test Go sites across the 23 files above (including dead pool-lane helpers
+   `freeLane` and `freeLaneOverLaterReservation`), drop redundant `ItemWorktrees: true` assignments
+   and any remaining unnamed test fixtures or stale entries in
+   [`tools/gate-timing-declarations.json`](../../tools/gate-timing-declarations.json), and run
+   `just pack-sync`.
 
 ### 6.5 Rule 5: one item's fault holds that item and nothing else
 
@@ -514,3 +566,4 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: report-only refusal handling and `TestReportOnlyFindingCannotRefuseCandidate` (`d48f7785`) in `tools/tillr-drain/drain/` |
 | <a id="D-UD10"></a>[D-UD10](#D-UD10) | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Section 6.8 rows (covered by `trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
 | D-UD11 | Map a rewritten trunk landing to its unique patch-identical commit on `main` at pass start; with no unique match, hold `blocker-landing-not-on-trunk` on the owner and let `tillr drain accept-rewrite` map it. Designer's decision; the owner may overturn it | 2026-11-21 | [Rewritten blocker landings](#rewritten-blocker-landings) | Yes: `drain.trunk-rewrite-absorbed` and the hold rule in `tools/tillr-drain` |
+| <a id="D-UD12"></a>[D-UD12](#D-UD12) | Retire `LoopConfig.ItemWorktrees`, `Pass.ItemWorktrees`, and all `ItemWorktrees = false` branches in three trunk-green phases — (1) `internal/planner/` tests and explicit `ItemWorktrees = false` drain test files, (2) remaining `drain/` legacy tests including `refusalLoopFixture.loop`, and (3) deleting the toggle, all 61 non-test sites across 23 files, and remaining fixtures — keeping `go-test-tillr-drain` and `just pack-sync` green at every step. Designer's decision; the owner may overturn it | 2026-12-17 | [Retiring the `ItemWorktrees` toggle](#retiring-the-itemworktrees-toggle) | - |
