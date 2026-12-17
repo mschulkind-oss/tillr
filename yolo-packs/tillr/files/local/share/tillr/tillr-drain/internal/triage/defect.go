@@ -30,9 +30,10 @@ func DefectItemID(command string) string {
 }
 
 // DefectItemIDFor answers the defect item for a normalized (PATHS, COMMAND) pair: the
-// command with its whitespace collapsed, and the named paths trimmed, sorted and
-// deduplicated. With no paths it is DefectItemID(command).
+// command canonicalized by CanonicalDefectCommand, and the named paths trimmed, sorted and
+// deduplicated. With no paths it is DefectItemID of the canonical command.
 func DefectItemIDFor(command string, paths []string) string {
+	command = CanonicalDefectCommand(command)
 	seen := map[string]bool{}
 	var clean []string
 	for _, p := range paths {
@@ -45,8 +46,42 @@ func DefectItemIDFor(command string, paths []string) string {
 		return DefectItemID(command)
 	}
 	sort.Strings(clean)
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(command), " ") + "\x00" + strings.Join(clean, "\n")))
+	sum := sha256.Sum256([]byte(command + "\x00" + strings.Join(clean, "\n")))
 	return fmt.Sprintf("%s%x", drainmodel.DefectItemPrefix, sum[:6])
+}
+
+var (
+	defectParenthesizedRe = regexp.MustCompile(`\([^()]*\)`)
+	defectUnclosedParenRe = regexp.MustCompile(`\(.*$`)
+	defectClippedRe       = regexp.MustCompile(`\s*\[clipped\]$`)
+	defectRunIDRe         = regexp.MustCompile(`\brun-(?:item|defect)-\S*`)
+	defectCommitRe        = regexp.MustCompile(`(?i)\b(?:HEAD|commit)\s+[0-9a-f]{7,40}\b`)
+)
+
+// CanonicalDefectCommand answers the command a defect item is keyed by. Workers append
+// per-run commentary to COMMAND (parentheticals, run IDs, commit SHAs, clipped tails), so
+// the commentary is removed and the executable plus its script or subcommand is kept: the
+// variants of one command collapse to one key, and different commands stay distinct. When
+// nothing remains, the whitespace-collapsed command is the key.
+func CanonicalDefectCommand(command string) string {
+	collapsed := strings.Join(strings.Fields(command), " ")
+	s := defectClippedRe.ReplaceAllString(collapsed, "")
+	for {
+		next := defectParenthesizedRe.ReplaceAllString(s, " ")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	s = defectUnclosedParenRe.ReplaceAllString(s, "")
+	s = defectRunIDRe.ReplaceAllString(s, "")
+	s = defectCommitRe.ReplaceAllString(s, "")
+	s = strings.Trim(strings.Join(strings.Fields(s), " "), "\"'`")
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return collapsed
+	}
+	return s
 }
 
 // IsGeneratedRepair answers whether the loop filed the item itself: a trunk fixer, a

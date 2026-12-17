@@ -125,3 +125,42 @@ func TestIsEphemeralToolingCommandKeepsRepoToolDefects(t *testing.T) {
 		}
 	}
 }
+
+func TestDefectItemIDForCollapsesPerRunCommentaryIntoOneDefect(t *testing.T) {
+	t.Parallel()
+
+	paths := []string{"scripts/go-affected-test.py"}
+	base := DefectItemIDFor("python3 scripts/go-affected-test.py", paths)
+	variants := []string{
+		"python3 scripts/go-affected-test.py (offer check go-affected, run run-item-build [clipped",
+		"python3 scripts/go-affected-test.py (gate check go-affected, run against HEAD cf123456)",
+		`"python3 scripts/go-affected-test.py"`,
+		"python3 scripts/go-affected-test.py run-item-build-7f3a",
+		"python3 scripts/go-affected-test.py  (commit 0123abcd)",
+	}
+	for _, command := range variants {
+		if got := DefectItemIDFor(command, paths); got != base {
+			t.Fatalf("DefectItemIDFor(%q) = %s, want %s", command, got, base)
+		}
+	}
+	if got := DefectItemIDFor("python3 scripts/other-test.py", paths); got == base {
+		t.Fatalf("a different script hashed to the same defect item %s", base)
+	}
+}
+
+func TestCanonicalDefectCommandKeepsExecutableAndScriptIdentity(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"python3 scripts/go-affected-test.py":                                         "python3 scripts/go-affected-test.py",
+		"python3 scripts/go-affected-test.py (gate check, run against HEAD cf123456)": "python3 scripts/go-affected-test.py",
+		"just   check-ci":                 "just check-ci",
+		"go test ./drain/... (run 3 of 4": "go test ./drain/...",
+		"(only commentary)":               "(only commentary)",
+	}
+	for in, want := range cases {
+		if got := CanonicalDefectCommand(in); got != want {
+			t.Fatalf("CanonicalDefectCommand(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
