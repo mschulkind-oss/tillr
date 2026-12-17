@@ -53,15 +53,18 @@ type Request struct {
 	// occurred); 0 omits it from run.request and run.allocate payloads.
 	PostLandingAttempt int `json:"post_landing_attempt,omitempty"`
 	// NodeID optionally identifies the node whose program this run executes.
-	NodeID     string   `json:"node_id,omitempty"`
-	Seat       string   `json:"seat,omitempty"`
-	Access     string   `json:"access,omitempty"`
-	Workflow   string   `json:"workflow,omitempty"`
-	Node       string   `json:"node,omitempty"`
-	LaneID     string   `json:"lane_id"`
-	Backend    string   `json:"backend"`
-	Command    []string `json:"command"`
-	WorkingDir string   `json:"working_dir"`
+	NodeID string `json:"node_id,omitempty"`
+	Seat   string `json:"seat,omitempty"`
+	// EndingContract is the node's resolved typed ending as a JSON object. The child receives
+	// it as TILLR_NODE_ENDING_CONTRACT; empty means the node declares no ending.
+	EndingContract string   `json:"ending_contract,omitempty"`
+	Access         string   `json:"access,omitempty"`
+	Workflow       string   `json:"workflow,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	LaneID         string   `json:"lane_id"`
+	Backend        string   `json:"backend"`
+	Command        []string `json:"command"`
+	WorkingDir     string   `json:"working_dir"`
 	// TimeoutMS is the run's wall, and 0 means there is none: the run is bounded by the
 	// operator's own stop and the lane's lease carries no expiry (`leased_until = NULL`,
 	// design D-RW1). A negative value is refused rather than read as unbounded.
@@ -600,7 +603,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			}
 		}
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_BRIEF_PATH", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_BRIEF_PATH", "TILLR_NODE_ENDING_CONTRACT", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
 		env = withoutEnv(env, key)
 	}
 	if ownRunTmpDir {
@@ -637,6 +640,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	if req.NodeID != "" {
 		env = append(env, "TILLR_NODE_ID="+req.NodeID)
+	}
+	if req.EndingContract != "" {
+		if !json.Valid([]byte(req.EndingContract)) || !strings.HasPrefix(strings.TrimSpace(req.EndingContract), "{") {
+			logFile.Close()
+			return record.Envelope{}, Usagef("run %q has an ending_contract that is not a JSON object", req.RunID)
+		}
+		env = append(env, "TILLR_NODE_ENDING_CONTRACT="+req.EndingContract)
 	}
 	access := strings.TrimSpace(req.Access)
 	if access != "" && access != AccessReadOnly && access != AccessWrite {

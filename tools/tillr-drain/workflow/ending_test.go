@@ -61,6 +61,13 @@ func TestEndingRejectsUnknownAndMissingKind(t *testing.T) {
 	}
 }
 
+func TestEndingDecodeRefusesUnknownDeclaredEnding(t *testing.T) {
+	raw := []byte(`{"name":"bad-ending","version":1,"edges":[],"stages":[{"id":"work","kind":"agent","seat":"build","access":"write","ending":"finish"}]}`)
+	if _, err := DecodeWorkflow(raw, "bad-ending@v1"); err == nil {
+		t.Error("DecodeWorkflow accepted a stage with an unknown declared ending")
+	}
+}
+
 func TestEndingRequiredToolsPerKind(t *testing.T) {
 	want := map[EndingKind][]string{
 		EndingLand:           {"land", "obstacle"},

@@ -430,6 +430,11 @@ func DecodeWorkflow(raw []byte, ref string) (*Workflow, error) {
 		if s.Kind != "agent" && s.Kind != "command" && s.Kind != "workflow" && s.Kind != "join" {
 			return nil, fmt.Errorf("workflow-kind: %s: expected agent, command, workflow or join", s.ID)
 		}
+		if s.Ending != "" {
+			if _, err := ParseEndingKind(s.Ending); err != nil {
+				return nil, fmt.Errorf("workflow-ending: %s: %w", s.ID, err)
+			}
+		}
 		if s.Kind == "workflow" {
 			if !item.WorkflowRefValid(s.Workflow) {
 				return nil, fmt.Errorf("workflow-reference: %s: %q", s.ID, s.Workflow)

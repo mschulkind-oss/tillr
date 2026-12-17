@@ -53,6 +53,13 @@ func StampDecisionRequest(d Decision, req *run.Request) {
 		}
 		req.NodeID = stage.ID
 		req.Node = stage.ID
+		if stage.Kind == "agent" && stage.Ending != "" {
+			contract, err := workflow.EndingContractJSON(&stage)
+			if err != nil {
+				panic(err)
+			}
+			req.EndingContract = contract
+		}
 		return
 	}
 	if d.Seat != "" {
