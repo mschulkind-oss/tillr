@@ -2,6 +2,7 @@
 package tmpspill
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,7 +55,26 @@ func MinFreeBytes() uint64 {
 	return defaultMinFree
 }
 
+// ErrNoRoom reports that /tmp and the spill root both lack MinFreeBytes, so a run's temp dirs
+// have nowhere to go. It is an infrastructure condition, not a fault in the work being run.
+var ErrNoRoom = errors.New("no free space for temp dirs")
+
 var spillSeq atomic.Uint64
+
+// CheckRoom returns an error wrapping ErrNoRoom when /tmp is below MinFreeBytes and the
+// filesystem holding parent, where Spill would place temp dirs, is below it too. It returns nil
+// when /tmp has room or when the free space of either filesystem cannot be read.
+func CheckRoom(parent string) error {
+	free, err := FreeSpaceFn(sysTmp)
+	if err != nil || free >= MinFreeBytes() {
+		return nil
+	}
+	spillFree, err := FreeSpaceFn(parent)
+	if err != nil || spillFree >= MinFreeBytes() {
+		return nil
+	}
+	return fmt.Errorf("%w: %s has %d bytes free and %s has %d; %d needed", ErrNoRoom, sysTmp, free, parent, spillFree, MinFreeBytes())
+}
 
 // Spill creates a per-run temp dir under parent/.tillr/tmp when /tmp has less free space than
 // MinFreeBytes. Otherwise it returns an empty dir and a no-op cleanup. The cleanup removes the

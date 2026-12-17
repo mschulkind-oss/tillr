@@ -342,6 +342,9 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		"--worktree", req.CWD,
 		"--logs", logDir,
 	}
+	if err := tmpspill.CheckRoom(filepath.Dir(req.CWD)); err != nil {
+		return offerInfraRefusal(err.Error())
+	}
 	childEnv, cleanupSpill, err := offerCheckChildEnv(filepath.Dir(req.CWD))
 	if err != nil {
 		return err
@@ -515,6 +518,10 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		if len(failingLogs) > 0 && failingLogs[0].LogPath != "" {
 			logPath = failingLogs[0].LogPath
 		}
+		// Disk pressure in the gate's own output is an infrastructure fault: never cache it.
+		if offerDiskPressurePattern.MatchString(detail) {
+			return offerInfraRefusal(detail + "\nLog: " + logPath)
+		}
 		bounded := boundOfferCheckOutput(detail, logPath)
 		refusal := fmt.Sprintf("Offer check evaluation failed because .tillr.toml or %s/ changed in %s..%s:\n%s\n\nLog: %s\nFix the configuration or check declaration and commit a new HEAD before calling `land` again.",
 			effectiveChecksDir, req.BaseSHA, head, bounded, logPath)
@@ -560,6 +567,12 @@ func offerFailureIsTransientDiskPressure(failures []offerCheckFailureDetail) boo
 		}
 	}
 	return true
+}
+
+// offerInfraRefusal refuses the offer in-session for an infrastructure fault. Nothing is cached in
+// landing-state.json, so the same commit is checked again on the next `land` call.
+func offerInfraRefusal(detail string) *RefusalError {
+	return &RefusalError{fmt.Sprintf("Offer checks did not finish because the machine is out of disk space; this is an infrastructure fault, not a problem with the commit. Free space and call `land` again.\n%s", detail)}
 }
 
 func resolveTillrGateBin() string {

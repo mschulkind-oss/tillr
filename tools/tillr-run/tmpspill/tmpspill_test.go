@@ -1,6 +1,7 @@
 package tmpspill
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,34 @@ func TestEnvLeavesTmpDirAloneWhenTooLong(t *testing.T) {
 	want := []string{"TMPDIR=/tmp/tr-1", "GOTMPDIR=" + long}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("Env with long dir = %q, want %q", got, want)
+	}
+}
+
+func TestCheckRoomAllowsRunWhenTmpHasRoom(t *testing.T) {
+	setFreeBytes(t, MinFreeBytes())
+	if err := CheckRoom(t.TempDir()); err != nil {
+		t.Fatalf("CheckRoom with room on /tmp = %v, want nil", err)
+	}
+}
+
+func TestCheckRoomAllowsRunWhenSpillRootHasRoom(t *testing.T) {
+	prev := FreeSpaceFn
+	FreeSpaceFn = func(dir string) (uint64, error) {
+		if dir == sysTmp {
+			return 0, nil
+		}
+		return MinFreeBytes(), nil
+	}
+	t.Cleanup(func() { FreeSpaceFn = prev })
+	if err := CheckRoom(t.TempDir()); err != nil {
+		t.Fatalf("CheckRoom with /tmp full but spill root free = %v, want nil (Spill takes over)", err)
+	}
+}
+
+func TestCheckRoomRefusesRetryablyWhenNoRootHasRoom(t *testing.T) {
+	setFreeBytes(t, 0)
+	err := CheckRoom(t.TempDir())
+	if !errors.Is(err, ErrNoRoom) {
+		t.Fatalf("CheckRoom with no free space anywhere = %v, want ErrNoRoom", err)
 	}
 }
