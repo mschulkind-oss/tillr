@@ -170,11 +170,14 @@ func ApplyFiledWithSource(ctx context.Context, tx *store.Tx, env record.Envelope
 // ApplyWithReceipt records an authorized finished-state move with its reason and actor.
 func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, receipt MoveReceipt) (record.Envelope, error) {
 	var payload itemPayload
+	// show answers read-only fields derived from the store; apply ignores them so a
+	// show record can be widened and applied back unchanged.
+	payloadRaw := stripShowDerivedFields(env.Payload)
 	// Read the whole value to retain the item id even when an unknown field sorts
 	// before item_id. Only unknown fields must refuse a replay: ordinary typed
 	// decoding errors keep their existing behavior after a replay miss.
-	payloadErr := json.Unmarshal(env.Payload, &payload)
-	if field, unknown := unknownPayloadField(env.Payload, reflect.TypeOf(payload)); unknown {
+	payloadErr := json.Unmarshal(payloadRaw, &payload)
+	if field, unknown := unknownPayloadField(payloadRaw, reflect.TypeOf(payload)); unknown {
 		return record.Envelope{}, Rejectionf("unknown-field", payload.ItemID,
 			"item payload carries unknown field %q: this field is not stored", field)
 	}
@@ -208,10 +211,6 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if payload.ItemID == "" {
 		return record.Envelope{}, Usagef("an item.record needs an item_id")
 	}
-	if receipt.ReserveApplyIntakeSource && payload.IntakeSource != "" && payload.IntakeSource != IntakeSourceApply {
-		return record.Envelope{}, Rejectionf("intake-source-reserved", payload.ItemID,
-			"CLI apply cannot claim intake_source %q; only %q is allowed", payload.IntakeSource, IntakeSourceApply)
-	}
 	if payload.IntakeSource != "" && !ValidIntakeSource(payload.IntakeSource) {
 		return record.Envelope{}, Rejectionf("invalid-intake-source", payload.ItemID,
 			"intake_source %q is not one of the allowed doors", payload.IntakeSource)
@@ -230,6 +229,21 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	existing, err := itemExists(ctx, tx.Reader(), payload.ItemID)
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	// The CLI apply face may only create rows with its own door. Restating the door an
+	// existing item already has (as show does) is not a claim, so it passes.
+	if receipt.ReserveApplyIntakeSource && payload.IntakeSource != "" && payload.IntakeSource != IntakeSourceApply {
+		restatesStored := false
+		if existing {
+			restatesStored, err = restatesStoredIntakeSource(tx.Reader(), payload.ItemID, payload.IntakeSource)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+		}
+		if !restatesStored {
+			return record.Envelope{}, Rejectionf("intake-source-reserved", payload.ItemID,
+				"CLI apply cannot claim intake_source %q; only %q is allowed", payload.IntakeSource, IntakeSourceApply)
+		}
 	}
 	checklistNames, appliedInput, err := parsePayloadChecklists(rawChecklists)
 	if err != nil {
@@ -689,6 +703,92 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		}
 	}
 	return env, nil
+}
+
+// showDerivedFields are the top-level keys `show` adds to an item record from the store.
+// None is a stored payload field, so apply drops them before checking for unknown fields.
+var showDerivedFields = map[string]bool{
+	"mechanic_readings":  true,
+	"linked_alerts":      true,
+	"node_outputs":       true,
+	"graph_completed":    true,
+	"dependency_notices": true,
+	"amendments":         true,
+	"rewrite_calls":      true,
+	"filing_read":        true,
+	"deferral_summary":   true,
+	"deferred_from":      true,
+	"amendment_gaps":     true,
+	"left_undone":        true,
+}
+
+// stripShowDerivedFields returns raw without the top-level show-derived keys. It keeps
+// every other member's bytes and every occurrence of a repeated key, so the unknown-field
+// check still sees them. Anything that is not a JSON object is returned unchanged, for
+// typed decoding to judge.
+func stripShowDerivedFields(raw json.RawMessage) json.RawMessage {
+	// Only a complete JSON value is stripped; malformed or trailing input is left for
+	// the typed decoding to reject, as it was before show-derived fields were ignored.
+	if !json.Valid(raw) {
+		return raw
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return raw
+	}
+	var out bytes.Buffer
+	out.WriteByte('{')
+	kept, stripped := 0, false
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return raw
+		}
+		key, ok := token.(string)
+		if !ok {
+			return raw
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return raw
+		}
+		if showDerivedFields[key] {
+			stripped = true
+			continue
+		}
+		name, err := json.Marshal(key)
+		if err != nil {
+			return raw
+		}
+		if kept > 0 {
+			out.WriteByte(',')
+		}
+		out.Write(name)
+		out.WriteByte(':')
+		out.Write(value)
+		kept++
+	}
+	if !stripped {
+		return raw
+	}
+	out.WriteByte('}')
+	return out.Bytes()
+}
+
+// restatesStoredIntakeSource reports whether want is the door the stored item already has.
+func restatesStoredIntakeSource(r *store.Reader, id, want string) (bool, error) {
+	stored, _, err := readStoredItem(r, id)
+	if err != nil {
+		return false, err
+	}
+	effective := stored.IntakeSource
+	if effective == "" {
+		effective, err = ResolveIntakeSource(r, id)
+		if err != nil {
+			return false, err
+		}
+	}
+	return want == effective, nil
 }
 
 // unknownPayloadField checks names independently of value types: a type error in a
