@@ -1,0 +1,143 @@
+package drain
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// A stale-base fault holds its item, and a faulted coordinator judge is set aside by
+// laneSaturatedExcept: neither offers a lane, so they must not make a saturated pass
+// look busy. Before the fix the faulted judge counted as dispatchable and the pass
+// returned at once, re-planning the whole ready queue on every turn.
+func TestLaneSaturatedExceptSetsAsideInertJudges(t *testing.T) {
+	hold := func(reason string) plannedApplication {
+		return plannedApplication{decision: Decision{Action: ActionHold, Reason: reason}}
+	}
+	judge := plannedApplication{decision: Decision{Action: ActionJudge, ItemID: "item-faulted", LaneID: "lane-1"}}
+	plans := []plannedApplication{hold(ReasonNoLane), judge}
+	if laneSaturated(plans) {
+		t.Fatal("a judge is not a berth wait; without setting it aside the pass is not saturated")
+	}
+	if !laneSaturatedExcept(plans, map[int]bool{1: true}) {
+		t.Fatal("a faulted judge set aside beside a no-lane hold must leave the pass saturated")
+	}
+	if laneSaturatedExcept([]plannedApplication{judge}, map[int]bool{0: true}) {
+		t.Fatal("with every plan set aside there is no berth wait, so the pass is not saturated")
+	}
+}
+
+// Stale-base faulted judges beside an active writer hold both lanes while a ready
+// item waits on no-lane. Each saturated pass must plan once, set the faulted judge
+// aside without waking a gate coordinator, and wait for one trigger: a bounded count
+// of passes and wakes, never a hot loop re-planning the queue.
+func TestSaturatedFaultedJudgeWaitsBoundedWithActiveWorker(t *testing.T) {
+	_, l, c := judgeFixtureWithIDs(t, "item-a", "item-b", "item-c")
+	l.cfg.NoNotify = true
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	gate := make(chan struct{}, 64)
+	l.mu.Lock()
+	l.gateLand.Gate.Active = true
+	l.gateLand.Gate.Wake = gate
+	l.active["run-a1"] = true
+	l.mu.Unlock()
+
+	// Before the fault, c is a judge the gate coordinator would take.
+	var judgePlanned bool
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == c.ItemID && p.decision.Action == ActionJudge {
+			judgePlanned = true
+		}
+	}
+	if !judgePlanned {
+		t.Fatalf("%s was not planned as a judge beside the active writer", c.ItemID)
+	}
+	if err := l.holdItemFault(context.Background(), c, ReasonStaleBase, "restage base did not advance"); err != nil {
+		t.Fatal(err)
+	}
+
+	const passes = 5
+	// The trigger stub fires at once, so each pass ends in exactly one wait. Gate
+	// wakes made while planning are counted before that wait; the fallback wakes
+	// a fired timer sends afterwards are drained so they do not count against a pass.
+	waits := 0
+	planWakes := 0
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		waits++
+		planWakes += len(gate)
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now()
+		return ch, func() {}
+	}
+	for pass := 1; pass <= passes; pass++ {
+		var result LoopResult
+		before := waits
+		stop, err := l.passMode(context.Background(), &result)
+		if err != nil || stop != "" {
+			t.Fatalf("pass %d: stop=%q err=%v", pass, stop, err)
+		}
+		if waits-before != 1 {
+			t.Fatalf("pass %d waited %d times, want exactly 1 trigger per saturated pass", pass, waits-before)
+		}
+		for len(gate) > 0 {
+			<-gate
+		}
+	}
+	if planWakes != 0 {
+		t.Fatalf("faulted candidate woke the gate coordinator %d times while planning %d passes, want none", planWakes, passes)
+	}
+}
+
+// Pass-level bookkeeping (hold writes) must not self-wake the trigger, while the same
+// event written by an ordinary transaction does. The control proves the event would
+// publish a wake if it were not suppressed.
+func TestPassBookkeepingWriteDoesNotSelfWakeTrigger(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+	f, l := passFixture(t, "item-a")
+	l.cfg.StorePollInterval = DefaultFallbackPollInterval
+	startInProcessRelay(t, f.storePath)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopNotify := l.startTriggerNotify(ctx)
+	defer stopNotify()
+
+	waitWoke := func() <-chan error {
+		woke := make(chan error, 1)
+		go func() {
+			var result LoopResult
+			stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &result)
+			if err == nil && stop != "" {
+				err = errors.New("unexpected stop: " + stop)
+			}
+			woke <- err
+		}()
+		return woke
+	}
+	bookkeeping := func(tx *store.Tx) error {
+		return appendEffectOn(tx, "drain.heavy-progress", "item", "item-a", map[string]any{"item_id": "item-a", "phase": "ended"}, l.cfg.Now().UTC())
+	}
+
+	control := waitWoke()
+	fixtureWrite(t, f, bookkeeping)
+	select {
+	case err := <-control:
+		if err != nil {
+			t.Fatalf("control waitForTrigger: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("control: an unsuppressed store event did not wake waitForTrigger; the bookkeeping check is not meaningful")
+	}
+
+	quiet := waitWoke()
+	if err := l.writeHolds(ctx, []*holdWrite{{itemID: "item-a", reason: "test", write: bookkeeping}}); err != nil {
+		t.Fatalf("writeHolds: %v", err)
+	}
+	select {
+	case err := <-quiet:
+		t.Fatalf("pass bookkeeping self-woke the trigger (err=%v)", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}

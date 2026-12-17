@@ -304,7 +304,11 @@ func (l *Loop) observeRunningWithoutRun(ctx context.Context) error {
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error { return holdalert.Apply(tx, changes, at) })
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		// Pure liveness bookkeeping: the pass that found these changes already has them.
+		tx.SuppressNotify()
+		return holdalert.Apply(tx, changes, at)
+	})
 }
 
 func (l *Loop) observeRunCommitted(ctx context.Context) error {
@@ -366,7 +370,10 @@ func (l *Loop) observeRunCommitted(ctx context.Context) error {
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error { return holdalert.ApplyCommitted(tx, changes, at) })
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		tx.SuppressNotify()
+		return holdalert.ApplyCommitted(tx, changes, at)
+	})
 }
 
 // ClearItemFault acknowledges a diagnosed fault, binding the act to the latest

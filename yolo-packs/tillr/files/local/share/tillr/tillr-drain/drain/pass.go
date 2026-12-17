@@ -1836,6 +1836,9 @@ func (l *Loop) writeHolds(ctx context.Context, writes []*holdWrite) error {
 	}
 	defer s.Close()
 	return l.writeTx(ctx, s, func(tx *store.Tx) error {
+		// Hold bookkeeping is the pass's own output; publishing it would wake the
+		// next pass to re-plan the same queue.
+		tx.SuppressNotify()
 		for _, w := range pending {
 			if w == nil {
 				continue
@@ -1992,6 +1995,7 @@ func (l *Loop) reconcileReadyStepHoldItem(ctx context.Context, p plannedApplicat
 	}
 	defer sw.Close()
 	return l.writeTx(ctx, sw, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		d, err := readystephold.PlanItemDelta(tx.Reader(), obs)
 		if err != nil || d.Empty() {
 			return err
@@ -2034,6 +2038,7 @@ func (l *Loop) reconcileReadyStepHolds(ctx context.Context, plans []plannedAppli
 	}
 	defer sw.Close()
 	return l.writeTx(ctx, sw, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		d, err := readystephold.PlanPassDelta(tx.Reader(), observations)
 		if err != nil || d.Empty() {
 			return err
@@ -3675,12 +3680,57 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 	return statepartition.EvaluateAndRecord(ctx, s, "drain-pass", at)
 }
 
+// judgeItemFaulted reports whether itemID carries an item fault. Faulted items are
+// outside findGateableCandidates, so a gate or land coordinator never takes them.
+func (l *Loop) judgeItemFaulted(ctx context.Context, itemID string) (bool, error) {
+	var faulted bool
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		_, faulted = faults[itemID]
+		return nil
+	})
+	return faulted, err
+}
+
+// signalJudgeCoordinator wakes the gate or land coordinator for a judge plan. It
+// reports inert for a faulted item: findGateableCandidates skips faulted items, so no
+// coordinator takes one. Waking for it only re-plans the queue on our own store
+// writes, and it must not count as work that could take a lane.
+func (l *Loop) signalJudgeCoordinator(ctx context.Context, d Decision, work *pendingWork) (bool, error) {
+	faulted, err := l.judgeItemFaulted(ctx, d.ItemID)
+	if err != nil {
+		return false, err
+	}
+	if faulted {
+		return true, nil
+	}
+	if l.isGateCoordinatorActive() && isCandidateGateEligible(work, "") {
+		l.signalGateWake()
+	}
+	if l.isLandCoordinatorActive() && isCandidateLandEligible(work, "") {
+		l.signalLandWake()
+	}
+	return false, nil
+}
+
 // laneSaturated reports whether ready work holds on a busy berth (no-lane, or the
 // ordinary pool cap) and the pass offers nothing that could take one: no plan dispatches,
 // retries, or hands work to a coordinator.
 func laneSaturated(plans []plannedApplication) bool {
+	return laneSaturatedExcept(plans, nil)
+}
+
+// laneSaturatedExcept is laneSaturated with the plans at the inert indexes set aside:
+// they offer nothing for a lane, so they neither count as work nor as a berth wait.
+func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
 	waitingOnBerth := false
-	for _, p := range plans {
+	for i, p := range plans {
+		if inert[i] {
+			continue
+		}
 		if p.decision.Action != ActionHold {
 			return false
 		}
@@ -4055,6 +4105,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	}
 	var busySkipped int
 	var lastBusyErr error
+	// inertJudge marks plans that offer nothing for a lane: faulted judges no coordinator takes.
+	inertJudge := map[int]bool{}
 plans:
 	for i := 0; i < len(plans); i++ {
 		if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
@@ -4111,12 +4163,14 @@ plans:
 			continue
 		}
 		if d.Action == ActionJudge && l.coordinatorOwnsJudge(p.work) {
-			coordinatorPending = true
-			if l.isGateCoordinatorActive() && isCandidateGateEligible(p.work, "") {
-				l.signalGateWake()
+			inert, err := l.signalJudgeCoordinator(ctx, d, p.work)
+			if err != nil {
+				return "", err
 			}
-			if l.isLandCoordinatorActive() && isCandidateLandEligible(p.work, "") {
-				l.signalLandWake()
+			if inert {
+				inertJudge[i] = true
+			} else {
+				coordinatorPending = true
 			}
 			continue
 		}
@@ -4247,7 +4301,7 @@ plans:
 	}
 	// A saturated pass (every ready item waits on a busy berth, nothing can take one)
 	// re-plans to the same answer, so it waits for a trigger instead of re-planning at once.
-	saturated := laneSaturated(plans)
+	saturated := laneSaturatedExcept(plans, inertJudge)
 	if timing.Applied > 0 || (timing.TickID != "" && !saturated) {
 		l.idleWait.detail = ""
 		l.idleWait.nextExpiry = time.Time{}
