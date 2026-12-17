@@ -108,6 +108,7 @@ LeftUndoneEntry
 LeftUndoneEntryAnswer
 LeftUndoneEntryInput
 LeftUndoneInput
+LeftUndoneReasonOtherSeat
 LeftUndoneStatusOwner
 LeftUndoneStatusPending
 LeftUndoneStatusRejected
