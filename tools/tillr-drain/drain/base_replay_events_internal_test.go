@@ -399,7 +399,7 @@ func TestRunReplaySingleFlightCanonicalChecksAndContextCancellation(t *testing.T
 		}{out: out, err: err}
 	}()
 
-	waitForFlightRefs(t, loop, baseReplayFlightKey{baseSHA: "base-canon", checks: "a\x00b"}, 2)
+	waitForFlightRefs(t, loop, baseReplayFlightKey{baseSHA: "base-canon", checks: "a"}, 2)
 
 	cancelLeader()
 	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
