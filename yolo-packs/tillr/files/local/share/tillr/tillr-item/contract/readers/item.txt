@@ -171,6 +171,7 @@ ReadSplitStatement
 ReadSplitsForItems
 ReadStored
 ReadSyncDocuments
+ReadSyncSettings
 ReadWaitingOn
 ReadWorkflowSelection
 RecordAmendment

@@ -262,3 +262,48 @@ depends-on:
 		}
 	})
 }
+
+// TestValidateCompanionPlansScopesToDesignDirs pins that the pre-gate fence checks only
+// companion plans under [sync] design_dirs: a malformed docs/research/*-plan.md passes while
+// the same malformed docs/design/*-plan.md is still refused with plan-task-invalid.
+func TestValidateCompanionPlansScopesToDesignDirs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const malformedPlan = `---
+title: Foo Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - foo.md
+---
+## Tasks
+
+### Task s1: Missing criteria
+- **After:** none
+- **Seat:** build
+`
+	t.Run("non-companion docs/research plan passes the fence", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		base := commitFile(t, dir, "docs/research/seed.md", "# Seed\n")
+		head := commitFile(t, dir, "docs/research/foo-plan.md", malformedPlan)
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("got = %q, want empty: docs/research/*-plan.md is outside design_dirs", got)
+		}
+	})
+	t.Run("malformed companion docs/design plan is still refused", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		base := commitFile(t, dir, "docs/design/seed.md", "# Seed\n")
+		head := commitFile(t, dir, "docs/design/foo-plan.md", malformedPlan)
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if !strings.Contains(got, "plan-task-invalid") {
+			t.Fatalf("got = %q, want plan-task-invalid for docs/design/foo-plan.md", got)
+		}
+	})
+}

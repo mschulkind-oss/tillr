@@ -7,13 +7,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
 )
 
-// ValidateCompanionPlans validates any companion plan (*-plan.md) created at
-// DECIDED, promoted to DECIDED, or with modified ## Tasks at DECIDED between
-// baseSHA and headSHA using item.CheckCompanionPlan. Design-stamped-at-only
-// refreshes are skipped.
+// ValidateCompanionPlans validates any companion plan (*-plan.md) under the configured
+// [sync] design_dirs (default docs/design/) created at DECIDED, promoted to DECIDED, or with
+// modified ## Tasks at DECIDED between baseSHA and headSHA using item.CheckCompanionPlan.
+// Plans outside design_dirs (for example docs/research/*-plan.md) are never checked.
+// Design-stamped-at-only refreshes are skipped.
 func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA string, git GitRunner) (string, error) {
 	if worktree == "" || baseSHA == "" || headSHA == "" || baseSHA == headSHA || git == nil {
 		return "", nil
@@ -38,6 +40,18 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 	if len(candidatePlans) == 0 {
 		return "", nil
 	}
+	syncCfg, err := item.ReadSyncSettings(worktree)
+	if err != nil {
+		return "", err
+	}
+	designDirs := syncCfg.EffectiveDesignDirs()
+	var designPlans []string
+	for _, p := range candidatePlans {
+		if docshare.InDesignDir(p, designDirs) {
+			designPlans = append(designPlans, p)
+		}
+	}
+	candidatePlans = designPlans
 	sort.Strings(candidatePlans)
 
 	var plansToCheck []string
