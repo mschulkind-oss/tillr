@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/siblings"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io"
 	"os"
 	"os/exec"
@@ -222,7 +223,9 @@ func acknowledgePatchMoveFace(args []string) int {
 		return fail(err)
 	}
 	fmt.Printf("acknowledged patch/%s observation %d by %s\n", *fork, *seq, *by)
-	if raw, err := exec.CommandContext(ctx, "git", "-C", filepath.Dir(*path), "rev-parse", "--show-toplevel").Output(); err == nil {
+	revCmd := exec.CommandContext(ctx, "git", "-C", filepath.Dir(*path), "rev-parse", "--show-toplevel")
+	subprocenv.Git(nil, "").Apply(revCmd)
+	if raw, err := revCmd.Output(); err == nil {
 		root := strings.TrimSpace(string(raw))
 		if cfg, err := settings.Read(root); err == nil && drain.HasUnpublishedCommits(ctx, root, cfg.Push) {
 			out, err := drain.PushOnce(ctx, root, *path)
@@ -2365,7 +2368,9 @@ func restartConfig() *drain.RestartConfig {
 // last line the check printed, which is the one line a refusal records.
 func checkBinary(args []string) func(context.Context, string) error {
 	return func(ctx context.Context, executable string) error {
-		out, err := exec.CommandContext(ctx, executable, append(append([]string(nil), args...), "--check")...).CombinedOutput()
+		checkCmd := exec.CommandContext(ctx, executable, append(append([]string(nil), args...), "--check")...)
+		subprocenv.Tool(nil).Apply(checkCmd)
+		out, err := checkCmd.CombinedOutput()
 		if err == nil {
 			return nil
 		}

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // ProtectedRemoteSyncConflict rejects protected or unrepresentable conflict
@@ -30,7 +32,7 @@ func ValidateRemoteSyncTree(ctx context.Context, root, worktree, itemID, baseSHA
 		return fmt.Sprintf("%s: candidate base %s does not match staged conflict base %s", ScopeEscape, shortSHA(baseSHA), shortSHA(st.BaseSHA)), nil
 	}
 	parentsCmd := exec.CommandContext(ctx, "git", "-C", worktree, "rev-list", "--parents", "-n", "1", headSHA)
-	parentsCmd.Env = boundaryEnv
+	subprocenv.FromBase(boundaryEnv).Apply(parentsCmd)
 	var parentsStderr bytes.Buffer
 	parentsCmd.Stderr = &parentsStderr
 	parentsBytes, err := parentsCmd.Output()
@@ -44,7 +46,7 @@ func ValidateRemoteSyncTree(ctx context.Context, root, worktree, itemID, baseSHA
 			ScopeEscape, shortSHA(headSHA), shortSHA(st.BaseSHA), strings.TrimSpace(parentsOut)), nil
 	}
 	mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+st.ConflictParent, st.BaseSHA, st.ConflictCommit)
-	mt.Env = boundaryEnv
+	subprocenv.FromBase(boundaryEnv).Apply(mt)
 	var stderr bytes.Buffer
 	mt.Stderr = &stderr
 	out, err := mt.Output()
@@ -66,7 +68,7 @@ func ValidateRemoteSyncTree(ctx context.Context, root, worktree, itemID, baseSHA
 		conflicted[path] = true
 	}
 	diffCmd := exec.CommandContext(ctx, "git", "-C", root, "diff-tree", "-r", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", mergeTree, headSHA+"^{tree}")
-	diffCmd.Env = boundaryEnv
+	subprocenv.FromBase(boundaryEnv).Apply(diffCmd)
 	var diffStderr bytes.Buffer
 	diffCmd.Stderr = &diffStderr
 	diffBytes, err := diffCmd.Output()

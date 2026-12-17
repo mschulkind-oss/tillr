@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )
@@ -710,34 +711,6 @@ func siblingDrainLauncher(launcher string) string {
 	return cand
 }
 
-func envWithout(env []string, key string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
-}
-
-func envWithPrependedPath(env []string, dir string) []string {
-	out := make([]string, 0, len(env)+1)
-	pathVal := dir
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "PATH=") {
-			existing := strings.TrimPrefix(entry, "PATH=")
-			if existing != "" {
-				pathVal = dir + string(os.PathListSeparator) + existing
-			}
-			continue
-		}
-		out = append(out, entry)
-	}
-	return append(out, "PATH="+pathVal)
-}
-
 func isSelfRollingRepo(root string) bool {
 	if root == "" {
 		return false
@@ -1040,11 +1013,9 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		cmd.Stderr = stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if usingLive {
-			env := envWithout(os.Environ(), "TILLR_LAUNCHER")
-			env = envWithout(env, "TILLR_INSTALL_ROOT")
-			cmd.Env = envWithPrependedPath(env, liveBinDir)
+			subprocenv.FromHost().WithStrip("TILLR_LAUNCHER", "TILLR_INSTALL_ROOT").WithPathPrepend(liveBinDir).Apply(cmd)
 		} else if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" && !isDrainLauncher(launcher) {
-			cmd.Env = envWithout(os.Environ(), "TILLR_LAUNCHER")
+			subprocenv.FromHost().WithStrip("TILLR_LAUNCHER").Apply(cmd)
 		}
 		if err := cmd.Start(); err != nil {
 			return nil, err

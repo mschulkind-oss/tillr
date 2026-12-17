@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -59,7 +60,7 @@ func TrunkAncestor(ctx context.Context, root, old, tip string) (bool, error) {
 		return err == nil, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", old, tip)
-	cmd.Env = BoundaryGitEnv()
+	subprocenv.Git(nil, "").Apply(cmd)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return true, nil

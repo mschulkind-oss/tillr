@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // RewriteAcceptedKind records an operator accepting a trunk rewrite that kept the content.
@@ -64,7 +65,7 @@ func AcceptRewrite(ctx context.Context, req AcceptRewriteRequest) (RewriteAccept
 	}
 	git := func(args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", req.Root}, args...)...)
-		cmd.Env = BoundaryGitEnv()
+		subprocenv.Git(nil, "").Apply(cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

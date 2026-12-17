@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // ResolveRestartArgs determines policy and lanes from the running loop, runtime config,
@@ -520,7 +522,7 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 		if len(buildCmd) == 0 {
 			buildCmd = []string{"just", "--justfile", filepath.Join(root, ".justfile"), "tillr-build"}
 		}
-		env := append(os.Environ(), "TILLR_BUILD_UNPROVED="+head)
+		env := subprocenv.FromHost().WithSet("TILLR_BUILD_UNPROVED", head).Build()
 		code, stdoutStr, stderrStr, err := runCmdFn(buildCmd, root, env)
 		if err != nil || code != 0 {
 			if err != nil {
@@ -714,9 +716,7 @@ func defaultRunCmd(argv []string, dir string, env []string) (int, string, string
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if env != nil {
-		cmd.Env = env
-	}
+	subprocenv.FromBase(env).Apply(cmd)
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf

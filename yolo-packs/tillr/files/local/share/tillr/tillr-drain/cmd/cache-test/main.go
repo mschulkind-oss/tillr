@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
-	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 func main() {
@@ -58,7 +58,8 @@ func run(runPattern string) error {
 	}
 
 	module := filepath.Join(repo, "tools", "tillr-drain")
-	env := goflags.EnsureTrimpathSlice(withEnv(os.Environ(), "YOLO_DURABLE_DIR", filepath.Join(temp, "scratch")))
+	env := subprocenv.FromHost().WithSet("YOLO_DURABLE_DIR", filepath.Join(temp, "scratch"))
+	env.EnsureTrimpath = true
 
 	// -timeout is a hang guard, never a budget: a loaded machine runs the drain
 	// suite for ten minutes or more, and Go's default 10m would kill it with no failing test.
@@ -70,7 +71,7 @@ func run(runPattern string) error {
 	check := func(label string, success, cached bool, rootCached *bool) error {
 		cmd := exec.Command("go", goArgs...)
 		cmd.Dir = module
-		cmd.Env = env
+		env.Apply(cmd)
 		outBytes, err := cmd.CombinedOutput()
 		exitCode := 0
 		if err != nil {
@@ -266,17 +267,6 @@ func copyFile(src, dst string, perm os.FileMode) error {
 		return err
 	}
 	return out.Close()
-}
-
-func withEnv(base []string, key, val string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(base)+1)
-	for _, entry := range base {
-		if !strings.HasPrefix(entry, prefix) {
-			out = append(out, entry)
-		}
-	}
-	return append(out, prefix+val)
 }
 
 func matchingPackageLines(lines []string, pkg string) []string {

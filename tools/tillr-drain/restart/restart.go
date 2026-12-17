@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const owner = "drain"
@@ -653,25 +654,12 @@ func (rs *Restarter) Replace(ctx context.Context, request Request, argv []string
 			return ErrSuperseded
 		}
 	}
-	env := append(withoutEnv(os.Environ(), RequestEnv, FromEnv, ScenarioRunEnv), RequestEnv+"="+request.ID, FromEnv+"="+rs.Running.Line)
+	env := subprocenv.FromHost().WithStrip(RequestEnv, FromEnv, ScenarioRunEnv).
+		WithSet(RequestEnv, request.ID).WithSet(FromEnv, rs.Running.Line)
 	if rs.checkedScenarioRun != "" {
-		env = append(env, ScenarioRunEnv+"="+rs.checkedScenarioRun)
+		env = env.WithSet(ScenarioRunEnv, rs.checkedScenarioRun)
 	}
-	return exec(rs.pinnedPath(), argv, env)
-}
-
-func withoutEnv(env []string, keys ...string) []string {
-	out := make([]string, 0, len(env))
-outer:
-	for _, kv := range env {
-		for _, key := range keys {
-			if strings.HasPrefix(kv, key+"=") {
-				continue outer
-			}
-		}
-		out = append(out, kv)
-	}
-	return out
+	return exec(rs.pinnedPath(), argv, env.Build())
 }
 
 func shortDigest(d string) string {
@@ -763,7 +751,7 @@ func LauncherCandidateWith(fallback string, getEnv func(string) string) func(ctx
 			return fallback, nil
 		}
 		cmd := exec.CommandContext(ctx, launcher)
-		cmd.Env = append(withoutEnv(os.Environ(), LauncherResolveEnv), LauncherResolveEnv+"=1")
+		subprocenv.FromHost().WithStrip(LauncherResolveEnv).WithSet(LauncherResolveEnv, "1").Apply(cmd)
 		out, err := cmd.Output()
 		if err != nil {
 			return "", fmt.Errorf("the launcher %s could not name the current build: %v", launcher, err)

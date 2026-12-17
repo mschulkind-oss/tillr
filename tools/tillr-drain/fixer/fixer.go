@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -71,16 +72,9 @@ func ReadsCoverPath(reads []string, path string) bool {
 	return heavy.ReadsCoverPath(reads, path)
 }
 
-// BoundaryGitEnv returns this process's environment without GIT_DIR or GIT_WORK_TREE.
+// BoundaryGitEnv returns this process's environment without ambient Git repository overrides.
 func BoundaryGitEnv() []string {
-	kept := make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, "GIT_DIR=") || strings.HasPrefix(entry, "GIT_WORK_TREE=") {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept
+	return subprocenv.Git(nil, "").Build()
 }
 
 // RawGit runs git in dir and answers its stdout.
@@ -113,7 +107,7 @@ func RawGit(ctx context.Context, dir string, stdin []byte, args ...string) (stri
 		}
 	}
 	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(BoundaryGitEnv(), gitEnv...)
+	subprocenv.Git(nil, "").WithMergeRaw(gitEnv...).Apply(cmd)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const HeavyNiceEnv = "TILLR_HEAVY_NICE"
@@ -221,14 +222,11 @@ func superviseHeavy(args []string) int {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = []*os.File{lock}
-	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "TILLR_HEAVY_LOCK_FD=") && !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") && !strings.HasPrefix(value, HeavyStepArtifactsEnv+"=") {
-			cmd.Env = append(cmd.Env, value)
-		}
-	}
+	env := subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv, "TILLR_HEAVY_LOCK_FD")
 	if args[0] == "declaration" {
-		cmd.Env = append(cmd.Env, "TILLR_HEAVY_LOCK_FD=3")
+		env = env.WithSet("TILLR_HEAVY_LOCK_FD", "3")
 	}
+	env.Apply(cmd)
 	// The supervisor adopts every orphan the command leaves; it reaps them as they exit
 	// rather than only after the command ends (reapWhileSupervising).
 	started := make(chan int, 1)
@@ -304,11 +302,7 @@ func superviseStep(args []string) int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") && !strings.HasPrefix(value, HeavyStepArtifactsEnv+"=") {
-			cmd.Env = append(cmd.Env, value)
-		}
-	}
+	subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv).Apply(cmd)
 	started := make(chan int, 1)
 	stopReaping := ReapWhileSupervising(started)
 	err := RunCheckGroupStarted(cmd, func(pid int) { started <- pid })

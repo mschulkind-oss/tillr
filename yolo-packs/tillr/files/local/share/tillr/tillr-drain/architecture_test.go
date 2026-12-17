@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -271,6 +273,16 @@ func TestArchitecture(t *testing.T) {
 			continue
 		}
 		checkDrainLeafParentBuilds(t, pkg, edges)
+	}
+
+	// 6. D-SE4: no raw os.Environ or direct exec.Cmd.Env construction in production code;
+	// subprocess environments must come from a typed subprocenv.SubprocessEnvSpec.
+	findings, err := subprocenv.ScanModule(".")
+	if err != nil {
+		t.Fatalf("subprocenv.ScanModule: %v", err)
+	}
+	for _, f := range findings {
+		t.Errorf("subprocess environment violation: %s", f.String())
 	}
 }
 

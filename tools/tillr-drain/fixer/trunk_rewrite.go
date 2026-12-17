@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // RewriteAbsorbedKind records the loop absorbing a rewrite.
@@ -216,7 +217,7 @@ func NonMergePatchIDs(ctx context.Context, root, span string) ([]string, map[str
 // common ancestor (exit 1).
 func TryMergeBase(ctx context.Context, root, a, b string) (string, bool, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", a, b)
-	cmd.Env = BoundaryGitEnv()
+	subprocenv.Git(nil, "").Apply(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

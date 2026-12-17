@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // CheckTrunkWorktree refuses an override in the trunk's shared Git config.
@@ -34,7 +36,7 @@ func CheckTrunkWorktree(ctx context.Context, root string) error {
 	}
 	cmd := exec.CommandContext(ctx, "git", "config", "--file", config, "--no-includes", "--get", "core.worktree")
 	cmd.Dir = string(os.PathSeparator)
-	cmd.Env = BoundaryGitEnv()
+	subprocenv.Git(nil, "").Apply(cmd)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return usagef("trunk checkout unsafe: %s sets core.worktree; inspect and remove the override before running the drain", config)
