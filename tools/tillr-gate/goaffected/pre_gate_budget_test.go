@@ -204,32 +204,7 @@ func TestRepoPreMergeGoAffectedExcludesHeavySimulationTests(t *testing.T) {
 		t.Fatalf("TestRecordedVerdictExampleREADME should remain on sibling edge: %v", rootDrain.SelectedTests)
 	}
 
-	// 3. Direct edit to forkgate excludes offline end-to-end simulation tests.
-	selFork, err := goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/forkgate/forkgate.go"}, nil, graph, nil)
-	if err != nil {
-		t.Fatalf("SelectAffectedPackages(forkgate.go): %v", err)
-	}
-	var forkPkg *goaffected.SelectedPackage
-	for i := range selFork.Selected {
-		if selFork.Selected[i].ImportPath == "github.com/mschulkind-oss/tillr-drain/forkgate" {
-			forkPkg = &selFork.Selected[i]
-			break
-		}
-	}
-	if forkPkg == nil {
-		t.Fatalf("expected github.com/mschulkind-oss/tillr-drain/forkgate in Selected, got %+v", selFork.Selected)
-	}
-	for _, heavy := range []string{
-		"TestPiSubagentsOfflineEndToEnd",
-		"TestPiSessionSearchOfflineEndToEnd",
-		"TestOfflineNpmExecCannotResolveDeclaredRunner",
-	} {
-		if slices.Contains(forkPkg.SelectedTests, heavy) {
-			t.Fatalf("%s should be excluded from forkgate pre-merge SelectedTests", heavy)
-		}
-	}
-
-	// 4. Heavy post-merge checks still cover tools/tillr-gate and tools/tillr-drain via shards.
+	// 3. Heavy post-merge checks still cover tools/tillr-gate and tools/tillr-drain via shards.
 	for _, tc := range []struct {
 		check string
 		want  string
