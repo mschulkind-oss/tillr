@@ -6,6 +6,7 @@ const (
 	ReasonResumeFailed         = "resume-failed"
 	ReasonSettleFailed         = "settle-failed"
 	ReasonInfrastructureRepeat = "infrastructure-repeat"
+	ReasonCompleteItemDeclined = "complete-item-declined"
 
 	ReasonGateHarnessError   = "gate-harness-error"
 	ReasonGateStalled        = "gate-stalled"
@@ -45,7 +46,7 @@ var AllStates = []State{
 // an active drain.retry authorization on the failed run supersedes.
 func IsTransientRetryFault(reason string) bool {
 	switch reason {
-	case ReasonResumeFailed, ReasonSettleFailed, ReasonInfrastructureRepeat:
+	case ReasonResumeFailed, ReasonSettleFailed, ReasonInfrastructureRepeat, ReasonCompleteItemDeclined:
 		return true
 	default:
 		return false

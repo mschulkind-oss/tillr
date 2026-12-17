@@ -160,6 +160,14 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "complete-item-declined",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "inspect the judge report and decline reason, then authorize a retry with tillr drain retry",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
+  },
+  {
     "reason": "complete-item-fault",
     "class": "needs a cause",
     "where": "lane",

@@ -177,6 +177,7 @@ var Rules = map[string]Rule{
 	"boundary-scope-escape":        {"waits on work", "fence", "builder; repair the fence violation or escalate to design", HandlerWorker, "seat:worker", "Attempted to edit files outside its allowed scope"},
 	"node-scope-outside-fence":     {"needs you", "fence", "correct the named node's write_scope", HandlerDesigner, "seat:designer", "Step's write scope extends outside the item's allowed files"},
 	"candidate-no-op":              {"needs a cause", "lane", "inspect the run's report for why it committed nothing, then authorize a retry", HandlerWhale, "rung:whale", "Run finished without making any commits"},
+	"complete-item-declined":       {"needs you", "lane", "inspect the judge report and decline reason, then authorize a retry with tillr drain retry", HandlerOwner, "rung:owner:decision", "Judge declined item completion"},
 	"complete-item-fault":          {"needs a cause", "lane", "repair the fault the detail names, then authorize a retry", HandlerWhale, "rung:whale", "Failed while recording item completion"},
 	"run-release-failed":           {"needs you", "lane", "repair the external resource release failure and run tillr drain retry naming the held run", HandlerWhale, "rung:whale", "Failed to release external run resources"},
 	"criteria-unjudged":            {"needs a cause", "lane", "the judge seat; inspect the judge run and authorize a retry", HandlerWhale, "rung:whale", "Acceptance criteria were not evaluated"},

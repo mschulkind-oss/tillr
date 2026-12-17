@@ -108,6 +108,7 @@ type iceboxEntry = docintake.IceboxEntry
 
 // Constants moved down to tools/tillr-drain/internal/drainmodel.
 const (
+	ReasonCompleteItemDeclined       = drainmodel.ReasonCompleteItemDeclined
 	ReasonCompleteItemFault          = drainmodel.ReasonCompleteItemFault
 	ReasonConflictDesign             = drainmodel.ReasonConflictDesign
 	ReasonConflictOwner              = drainmodel.ReasonConflictOwner

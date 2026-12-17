@@ -1279,4 +1279,165 @@ printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath
 			}
 		})
 	}
+
+	t.Run("read-only-no-commit-decline", func(t *testing.T) {
+		f, steps, stager, hash := setupEvalFixture(t, `echo '{"complete":false,"reason":"VERDICT: FAIL: evaluator declined"}'`, "true")
+		f.policy.Seats["verify"] = "judge-backend"
+		writeFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-ro@v1.json"), `{"name":"eval-ro","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"judge","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"work","to_node":"judge"}],"exit":{"requires_nodes":["work","judge"],"requires_candidate":"no_commit","evaluator_slot":"judge"}}`)
+		s, err := store.Open(context.Background(), f.store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET workflow='eval-ro@v1' WHERE item_id='finding'`)
+			return err
+		})
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		evalScript := fmt.Sprintf(`set -eu
+brief=%q"/${TILLR_RUN_ID}/brief.md"
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
+cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["request:words"]}]}
+EOF
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath.Join(f.root, ".tillr/loop"))
+		jb := f.policy.Backends["judge-backend"]
+		jb.Adapter = stub(t, "judge-eval-decline", strings.ReplaceAll(evalScript, "__HASH__", hash))
+		f.policy.Backends["judge-backend"] = jb
+
+		result, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+		if err != nil {
+			t.Fatalf("loop: %+v %v", result, err)
+		}
+		if result.Dispatched != 2 || result.Rejected != 0 || result.RefusedSteps[drain.RefusalNoOp] != 0 {
+			t.Fatalf("expected 2 dispatches (work + judge) and 0 RefusalNoOp, got %+v", result)
+		}
+		sr, err := store.OpenRead(context.Background(), f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var faultReason, detail string
+		err = sr.ReadTx(context.Background(), func(r *store.Reader) error {
+			return r.QueryRow(`SELECT json_extract(payload,'$.reason'), json_extract(payload,'$.detail') FROM events WHERE kind='drain.item-fault' AND json_extract(payload,'$.item_id')='finding' ORDER BY seq DESC LIMIT 1`).Scan(&faultReason, &detail)
+		})
+		sr.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if faultReason != drain.ReasonCompleteItemDeclined || detail != "VERDICT: FAIL: evaluator declined" {
+			t.Fatalf("fault = (%q, %q), want (%q, %q)", faultReason, detail, drain.ReasonCompleteItemDeclined, "VERDICT: FAIL: evaluator declined")
+		}
+	})
+}
+
+func TestHookCompletionReadOnlyNoCommitDeclineHoldsImmediately(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy multi-lane/integration stress test; run without -short")
+	}
+
+	f, steps, stager := hookFixture(t, `echo '{"complete":false,"reason":"VERDICT: FAIL: missing proof"}'`, false)
+	f.policy.Seats = map[string]string{"verify": "fixture"}
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.root, "config/tillr/workflows/ro-judge@v1.json"), `{"name":"ro-judge","version":1,"stages":[{"id":"judge","kind":"agent","seat":"verify","access":"read_only"}],"edges":[],"exit":{"requires_nodes":["judge"],"requires_candidate":"no_commit"}}`)
+	s, err := store.Open(context.Background(), f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='ro-judge@v1' WHERE item_id='finding'`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatalf("loop: %+v %v", result, err)
+	}
+	if result.Dispatched != 1 || result.Rejected != 0 || result.RefusedSteps[drain.RefusalNoOp] != 0 {
+		t.Fatalf("expected 1 dispatch and 0 RefusalNoOp, got %+v", result)
+	}
+	calls, err := os.ReadFile(f.count)
+	if err != nil {
+		t.Fatalf("read hook count: %v", err)
+	}
+	if lines := strings.Count(string(calls), "called"); lines != 1 {
+		t.Fatalf("complete-item call count = %d, want 1", lines)
+	}
+
+	sr, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		refusals                      int
+		faultRun, faultReason, detail string
+		itemState                     string
+	)
+	err = sr.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='finding'`, drain.RefusalKind).Scan(&refusals); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT json_extract(payload,'$.run_id'), json_extract(payload,'$.reason'), json_extract(payload,'$.detail') FROM events WHERE kind='drain.item-fault' AND json_extract(payload,'$.item_id')='finding' ORDER BY seq DESC LIMIT 1`).Scan(&faultRun, &faultReason, &detail); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT state FROM items WHERE item_id='finding'`).Scan(&itemState)
+	})
+	sr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusals != 0 {
+		t.Fatalf("drain.refusal count = %d, want 0", refusals)
+	}
+	if faultReason != drain.ReasonCompleteItemDeclined || detail != "VERDICT: FAIL: missing proof" {
+		t.Fatalf("fault = (%q, %q), want (%q, %q)", faultReason, detail, drain.ReasonCompleteItemDeclined, "VERDICT: FAIL: missing proof")
+	}
+	if itemState != "in-queue" {
+		t.Fatalf("item state = %q, want in-queue", itemState)
+	}
+
+	// Next pass holds the item without dispatching a second attempt.
+	result2, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatalf("second loop: %+v %v", result2, err)
+	}
+	if result2.Dispatched != 0 {
+		t.Fatalf("expected 0 dispatches while held, got %+v", result2)
+	}
+
+	// Explicit `tillr drain retry` clears the fault and dispatches a fresh run.
+	db, err := store.Open(context.Background(), f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := drain.AuthorizeRetry(context.Background(), tx, drain.RetryRequest{
+			ItemID: "finding",
+			RunID:  faultRun,
+			By:     "owner",
+			Why:    "inputs updated",
+			At:     steps.Now(),
+		})
+		return err
+	})
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result3, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatalf("third loop after retry: %+v %v", result3, err)
+	}
+	if result3.Dispatched != 1 {
+		t.Fatalf("expected 1 dispatch after drain retry, got %+v", result3)
+	}
 }

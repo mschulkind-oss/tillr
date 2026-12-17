@@ -232,6 +232,7 @@ func IsDefectItem(itemID string) bool {
 // Hold reasons and stop reasons moved down from drain so that internal/docintake can
 // classify them by name.
 const (
+	ReasonCompleteItemDeclined  = "complete-item-declined"
 	ReasonCompleteItemFault     = "complete-item-fault"
 	ReasonRunReleaseFailed      = "run-release-failed"
 	ReasonConflictDesign        = "conflict-design"

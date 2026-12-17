@@ -18,6 +18,7 @@ candidate-record-mismatch
 capacity
 charter-sync-failed
 command-fault
+complete-item-declined
 complete-item-fault
 condition-probe-failed
 condition-wait

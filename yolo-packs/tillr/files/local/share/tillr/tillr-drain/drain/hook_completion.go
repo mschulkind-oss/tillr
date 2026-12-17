@@ -260,6 +260,29 @@ func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *L
 	return outcome
 }
 
+func isReadOnlyNoCommitStage(d Decision) bool {
+	if d.Workflow == nil || workflowCandidatePolicy(d.Workflow) != "no_commit" {
+		return false
+	}
+	if d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "read_only" {
+		return true
+	}
+	return d.RunRequest != nil && d.RunRequest.Access == "read_only"
+}
+
+func (l *Loop) declineHook(ctx context.Context, d Decision, result *LoopResult, detail string) laneOutcome {
+	c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+	if isReadOnlyNoCommitStage(d) {
+		if strings.TrimSpace(detail) == "" {
+			detail = "complete-item returned complete: false"
+		}
+		return laneOutcome{err: l.holdItemFault(ctx, c, ReasonCompleteItemDeclined, detail)}
+	}
+	// A negative hook answer follows the existing no-candidate refusal rule,
+	// without calling a candidate program or cleaning a Git worktree.
+	return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
+}
+
 func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) laneOutcome {
 	// Recovery reads the item before invoking the hook: a committed finished move
 	// is the durable completion receipt even if the loop never wrote its records.
@@ -295,6 +318,21 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 			return l.settleHookWithEvaluator(ctx, d, slot, artifactDir, declared, hookSteps, result)
 		}
 	}
+	if hookSteps, ok := l.cfg.Steps.(evaluatorCompletionSteps); ok && isReadOnlyNoCommitStage(d) {
+		answer, done, err := hookSteps.RunCompleteItemHook(ctx, d.ItemID, d.RunRequest.RunID, artifactDir, declared)
+		if err != nil {
+			var fault *completionFault
+			if !errors.As(err, &fault) {
+				return laneOutcome{err: err}
+			}
+			c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+			return laneOutcome{err: l.holdItemFault(ctx, c, fault.reason, fault.detail)}
+		}
+		if !done {
+			return l.declineHook(ctx, d, result, answer.Reason)
+		}
+		return l.applyHookCompletion(ctx, d, declared, answer, nil)
+	}
 	done, err := steps.CompleteItem(ctx, d.ItemID, d.RunRequest.RunID, artifactDir, declared)
 	if err != nil {
 		var fault *completionFault
@@ -305,10 +343,7 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 		return laneOutcome{err: l.holdItemFault(ctx, c, fault.reason, fault.detail)}
 	}
 	if !done {
-		// A negative hook answer follows the existing no-candidate refusal rule,
-		// without calling a candidate program or cleaning a Git worktree.
-		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
-		return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
+		return l.declineHook(ctx, d, result, "")
 	}
 	l.signalCIWatchWake()
 	return laneOutcome{}
@@ -353,9 +388,12 @@ func (l *Loop) settleHookWithEvaluator(ctx context.Context, d Decision, slot, ar
 		return laneOutcome{err: l.holdItemFault(ctx, c, fault.reason, fault.detail)}
 	}
 	if !done {
-		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
-		return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
+		return l.declineHook(ctx, d, result, answer.Reason)
 	}
+	return l.applyHookCompletion(ctx, d, declared, answer, receipt)
+}
+
+func (l *Loop) applyHookCompletion(ctx context.Context, d Decision, declared definition.Definition, answer completeItemAnswer, receipt *JudgeReceipt) laneOutcome {
 	db, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return laneOutcome{err: err}
