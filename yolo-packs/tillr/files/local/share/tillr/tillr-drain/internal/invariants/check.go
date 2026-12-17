@@ -161,6 +161,24 @@ func (e Env) ownerItem(path string) string {
 	return ""
 }
 
+// isScratchPath answers whether a worktree path sits under a per-run scratch directory
+// (.../scratch/<run>/worktrees/*): an ephemeral sub-worktree a live worker creates and removes.
+func (e Env) isScratchPath(path string) bool {
+	if e.Root == "" {
+		return false
+	}
+	rel, err := filepath.Rel(e.Root, path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "scratch" {
+			return true
+		}
+	}
+	return false
+}
+
 func checkWorktrees(ctx context.Context, env Env) ([]Violation, error) {
 	if env.Git == nil || env.Root == "" {
 		return nil, nil
@@ -201,7 +219,7 @@ func checkWorktrees(ctx context.Context, env Env) ([]Violation, error) {
 			continue
 		}
 		stalled := []string{env.ownerItem(reg.path)}
-		if _, err := os.Stat(reg.path); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(reg.path); errors.Is(err, os.ErrNotExist) && !env.isScratchPath(reg.path) {
 			state := "registered in git and absent on disk"
 			if reg.locked {
 				state += fmt.Sprintf("; locked %q", reg.lock)

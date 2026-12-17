@@ -485,3 +485,26 @@ func TestRepairStartupDeadWorktreeLocks(t *testing.T) {
 		t.Fatalf("git calls = %v, want %v", calls, wantCalls)
 	}
 }
+
+func TestInvariantDefectScratchWorktreesNotMissing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	laneRoot := filepath.Join(root, "lanes")
+	scratchWT := filepath.Join(laneRoot, "item-a", "scratch", "run-1", "worktrees", "tmp-1")
+	itemsScratchWT := filepath.Join(root, "items", "item-b", "scratch", "run-2", "worktrees", "tmp-2")
+	realMissing := filepath.Join(laneRoot, "item-c", "worktree")
+	porcelain := strings.Join([]string{
+		"worktree " + root, "HEAD abc", "",
+		"worktree " + scratchWT, "HEAD abc", "",
+		"worktree " + itemsScratchWT, "HEAD abc", "",
+		"worktree " + realMissing, "HEAD abc", "",
+	}, "\n")
+	env := Env{
+		Root: root, Owned: []string{laneRoot, filepath.Join(root, "items")},
+		Git: func(context.Context, string, ...string) (string, error) { return porcelain, nil },
+	}
+	got := check(t, env)
+	if want := "worktree-missing:" + realMissing; kinds(got) != want {
+		t.Fatalf("violations = %s\nwant %s", kinds(got), want)
+	}
+}
