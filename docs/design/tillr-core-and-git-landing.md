@@ -135,7 +135,7 @@ One line per step, with the program that owns it.
    ([sync_design.go](../../tools/tillr-item/item/sync_design.go)) and writes them to the store.
    The drain syncs at each new trunk commit.
 2. **Plan.** The drain's planner picks ready items in rank order and names a hold for the rest
-   ([plan.go](../../tools/tillr-drain/drain/plan.go)).
+   ([plan.go](../../tools/tillr-drain/internal/planner/plan.go)).
 3. **Lane.** Under `git-landing`, staging prepares an isolated Git worktree (`<root>/.tillr/items/<item-id>/worktree`
    on fresh checkouts), writes the brief and records the base commit
    ([stage.go](../../tools/tillr-drain/drain/stage.go)), while shared path protections come from
@@ -242,7 +242,7 @@ The places a second use plugs in something other than Git landing.
 | What completes a node | the run ends and passes | Built, with declared outputs |
 | What completes an item | a landing | Built for `completes: "hook"` (`complete-item` with `--artifact-dir` and structured decline vs. `complete-item-fault` in [hook_completion.go](../../tools/tillr-drain/drain/hook_completion.go)); moving `git-landing`'s post-worker steps into item-graph nodes belongs to [tillr-graph-is-the-path.md](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) |
 | Lifecycle | six states; finished `landed`, `resolved-elsewhere` and `closed`; reopen from `closed`, and one move out of `landed` (to `in-queue`), which a revert uses | Built as data in the definition file; per-kind lifecycles and recorded decision moves belong to [tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md) |
-| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tools/tillr/definition/landing.json), [plan.go](../../tools/tillr-drain/drain/plan.go)) |
+| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tools/tillr/definition/landing.json), [plan.go](../../tools/tillr-drain/internal/planner/plan.go)) |
 | Graph change and size policy | single-target `may_replace`, declared on a stage ([workflow.go](../../tools/tillr-drain/workflow/workflow.go)) and applied in [graph_proposal.go](../../tools/tillr-drain/drain/graph_proposal.go); uncapped expansion ([workflow_check.go](../../tools/tillr-drain/workflow/workflow_check.go)) | Core rules built; charter `graph_policy` (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) is Unit 3 in [Section 8.5](#85-the-unbuilt-units) |
 | Uncertain outward effect | none needed for an isolated worktree | Built in [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md) (`release-run` hook and `run-release-failed` hold, [OQ-NLW2](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | Spend per step | wall time, model tokens, and `spend_status: "not-applicable"` on commands | Built ([spend.go](../../tools/tillr-run/run/spend.go), [spend.go](../../tools/tillr-drain/internal/drainmodel/spend.go), [usage.go](../../tools/tillr-view/usage.go)) |
@@ -321,7 +321,7 @@ The choices the build rests on:
 | 2 | The core runs a generic lifecycle; each definition names its states, ready state, finished states and valid moves. Leaving a finished state is always an event with a reason and an actor | The owner's | [OQ-CG2](#OQ-CG2) |
 | 3 | The kind of layer is a charter and the first instance is `git-landing`; the code keeps "definition" | The owner's | [OQ-CG5](#OQ-CG5) |
 | 4 | The store records the definition it runs, at `tillr store init --definition`; a store with none recorded runs `git-landing` | The designer's | `D-CG2` |
-| 5 | Separation runs beside the drain under a safety rule: the Git-landing queue behaves identically, the existing suites pass unchanged, and an older store opens and drains | The owner's go-ahead; the rule is the designer's | [OQ-CG3](#decision-ledger), `D-CG3` |
+| 5 | Separation runs beside the drain under a safety rule: the Git-landing queue behaves identically, the existing suites pass unchanged, and an older store opens and drains. Superseded 2026-12-17 by [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter). | The owner's go-ahead; the rule is the designer's | [OQ-CG3](#decision-ledger), `D-CG3` |
 | 6 | Reopening and graph change are a definition's policy; no fixed graph caps; no clock whose only consequence is a kill | The owner's, except reopening ([Section 1.1](#11-positions-a-second-use-raised)) | `D-CG4` |
 
 ### 8.1 What a store that does not land needs from the core
@@ -478,7 +478,7 @@ planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)):
    when the charter declares at least one transition from a `finished` state back to `ready`),
    allowing stages to be appended on reopen while keeping prior `node_runs` and `node_artifacts`
    immutable; and `max_expanded_nodes` (int, `0` = unlimited), which causes the planner in
-   [plan.go](../../tools/tillr-drain/drain/plan.go) to hold an item exceeding the charter's budget
+   [plan.go](../../tools/tillr-drain/internal/planner/plan.go) to hold an item exceeding the charter's budget
    as `workflow-size-budget` naming `owner` as mover — never a silent refusal. The four core
    protections (single-writer store transaction with `graph_revisions` and `drain.graph-changed`,
    no started node altered, no self-replacement, and downstream input/output shape check) stay
@@ -490,7 +490,7 @@ planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)):
    checks parity on an unplanned `blocked` seed (`item-seed-06`), leaving planned `blocked` items
    carrying `waiting_on` metadata (`waiter: "owner"`, `waiter: "design"`, and
    `waiter: "item:<id>"`) with recorded `hold` dispatches to be asserted across both faces.
-5. **Call the `after-completion` hook after item completion** (`D-CG9`). The
+5. **Call the `after-completion` hook after item completion** (`D-CG9`, superseded 2026-12-17 by [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)). The
    `<argv> after-completion --item <id> --store <path> --root <root>` contract is specified in
    [the definition README](../../tools/tillr/definition/README.md) and validated at startup in
    [hooks.go](../../tools/tillr-drain/drain/hooks.go) and
@@ -510,7 +510,7 @@ planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)):
    existing behavior unchanged under `D-CG3`. Store `retention` remains `"keep"` until a concrete
    owner or consumer request asks to prune store events or run records.
 
-**The safety rule every change to the core carries** (`D-CG3`). Under `git-landing` the queue
+**The safety rule every change to the core carries** (`D-CG3`, superseded 2026-12-17 by [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)). Under `git-landing` the queue
 behaves identically, the existing suites pass unchanged, and a store created before the change
 opens and drains. The drain runs on this code while it is rebuilt, so a change that breaks the
 Git-landing queue stops the building of the rest.
@@ -519,6 +519,17 @@ The embedded `git-landing` definition leaves `hooks` unset: the drain's step fla
 step programs. Naming `tillr-loop` in the embedded definition makes the drain run the hook
 program's `describe` at every loop start, including in fixtures that have no such program, so it
 waits on a change to the drain's start check or its fixtures.
+
+### 8.6 Owner ruling, 2026-12-17: git-lean is the sole charter
+
+**Owner ruling, 2026-12-17.** The legacy `git-landing` charter is retired, with its fallback
+paths, watch rules, loops and workflows. `git-lean` is the sole Git landing charter. Workers are
+authorized to delete `git-landing` code, templates and rules.
+
+This ruling supersedes `D-CG3` (the safety rule for separating code the drain runs on, which
+was written against a `git-landing` queue) and `D-CG9` (the `after-completion` wrapping and the
+`landing.json` hook rule, which were written against `git-landing`), in full. Neither row
+holds planning after this date.
 
 ---
 
@@ -539,11 +550,11 @@ which do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review
 | OQ-CG5 | The kind of layer is a **charter** and the Git instance is **`git-landing`**, ruled in [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) and [`OQ-VO5`](./tillr-vocabulary.md#OQ-VO5). | 2026-11-18, owner | [The words](#the-words-this-document-uses) | ✅ |
 | `D-CG1` | **Designer's decision; the owner may overturn this.** The one file is a data file plus one hook program, and item graphs stay the inside of an item. It is the seam tillr already enforces, processes and records. **Rejected:** the data file alone; the hook program alone; a workflow graph as a rival shape. | 2026-11-17, designer | [Section 4](#4-what-one-file-could-mean) | ✅ |
 | `D-CG2` | **Designer's decision; the owner may overturn this.** The store records the definition it runs; every utility opens the store, so none can disagree. **Rejected:** a flag on each utility. | 2026-11-17, designer | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
-| `D-CG3` | **Designer's decision; the owner may overturn this.** The safety rule for separating code the drain runs on. **Rejected:** a freeze on the drain while it is rebuilt. | 2026-11-17, designer | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
+| `D-CG3` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** The safety rule for separating code the drain runs on. **Rejected:** a freeze on the drain while it is rebuilt. | 2026-11-17, designer | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
 | `D-CG4` | **Designer's decision; the owner may overturn this.** Whether an item may leave a finished state is each definition's policy, stated in its valid moves. **Rejected:** reopening refused core-wide. | 2026-11-17, designer | [Section 1.1](#11-positions-a-second-use-raised) | ✅ |
 | `D-CG5` | **Designer's decision; the owner may overturn this.** The Judgment column of Section 6: which declined requests are tensions a definition settles and which are protections every definition keeps. | 2026-11-17, designer | [Section 6](#6-what-this-changes-in-what-was-said-before) | — |
 | `D-CG6` | **Designer's decision; the owner may overturn this.** Expose `completes` and zero-seeded `finished_by_state` on `view.status` and `/api/v1/snapshot`, hide Landings/Trunk Observatory navigation when `completes != "landing"`, and keep `GET /api/v1/landings` returning `200 []` for API compatibility. **Rejected:** returning `404` on `/api/v1/landings` or omitting zero-count finished states. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
 | `D-CG7` | **Designer's decision; the owner may overturn this.** Serve `GET /api/v1/items/{id}/detail` by reading `body_ref` and `store.definition` in a short `ReadTx` and closing the SQLite reader before running `<argv> detail`, isolating non-landing stores with `GIT_CEILING_DIRECTORIES` and rendering hook faults inline without failing the Item page. **Rejected:** calling the hook inside `GET /api/v1/items/{id}` on every poll or holding a SQLite read lock across subprocess execution. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
 | `D-CG8` | **Designer's decision; the owner may overturn this.** Represent charter graph-reshaping and size policy as an optional `graph_policy` struct (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) enforced inside the core's four invariants, holding oversized expansions as `workflow-size-budget` with `owner` as mover. **Rejected:** arbitrary runtime rewrites of started nodes or silent workflow-expansion refusals. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
-| `D-CG9` | **Designer's decision; the owner may overturn this.** Run `after-completion` outside SQLite write locks once per `(item_id, completion_event_seq)` via a `drain.after-completion` event, wrap post-landing roll/push in `tillr-loop after-completion` while keeping embedded `landing.json` `hooks: null`, and keep `retention: "keep"` as the sole store-retention value until a consumer or owner asks to prune history. **Rejected:** rolling back a completed item on `after-completion` fault or inventing unasked store-event deletion rules. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
+| `D-CG9` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** Run `after-completion` outside SQLite write locks once per `(item_id, completion_event_seq)` via a `drain.after-completion` event, wrap post-landing roll/push in `tillr-loop after-completion` while keeping embedded `landing.json` `hooks: null`, and keep `retention: "keep"` as the sole store-retention value until a consumer or owner asks to prune history. **Rejected:** rolling back a completed item on `after-completion` fault or inventing unasked store-event deletion rules. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
 | `D-CG10` | **Designer's decision; the owner may overturn this.** The verdict check on a move into a finished state stays a flag the caller passes (`--require-verdicts`), which the drain passes on every `complete-item` move; no definition key makes it mandatory. **Rejected:** a definition key that refuses every unjudged move, which would also refuse the owner's hand moves and which no use has asked for. | 2026-11-27, designer | [Section 8.4](#84-completion-through-the-definitions-hook-for-items-that-never-land) | ✅ |

@@ -105,7 +105,7 @@ Precedence is strictly **environment override > `.tillr.toml` `[storage]` > exis
 
 - **Tier-2 scratch root (`effectiveScratchDir`):** `TILLR_SCRATCH_DIR` env > `[storage] scratch_dir` > `""` (unset).
 - **Tier-1 ephemeral root (`effectiveEphemeralDir`):** `TILLR_EPHEMERAL_DIR` env > `[storage] ephemeral_dir` > `os.TempDir()` (or `<os.TempDir()>/tillr-ephemeral` in `detachedpool`).
-- **Warm lane worktree pool (`lanepool.WarmPool` / `detachedpool.Tier2LanePoolRoot`):** explicit `[pool] tier2_dir` > `TILLR_SCRATCH_DIR` env > `[storage] scratch_dir` > `<laneRoot>/.pool-lanes`. In-progress lane work is never placed on Tier 1.
+- **Warm lane worktree pool (`lanepool.WarmPool` / `detachedpool.Tier2LanePoolRoot`, retired 2026-12-17):** explicit `[pool] tier2_dir` > `TILLR_SCRATCH_DIR` env > `[storage] scratch_dir` > `<laneRoot>/.pool-lanes`. In-progress lane work is never placed on Tier 1.
 
 When an effective Tier-2 scratch root is configured, per-repository artifacts are isolated under `<tier2-root>/<repo-scope>/` (using the existing `<sanitized-repo-base>-<sha256[:8]>` scope slug so multiple repositories sharing one `TILLR_SCRATCH_DIR` never collide):
 
@@ -196,6 +196,8 @@ The build seat must add targeted unit tests covering:
 ---
 
 ## 4. Decision Ledger
+
+**Owner ruling, 2026-12-17 (warm-pool portions of [`D-TSP2`](#D-TSP2) and [`D-TSP4`](#D-TSP4) superseded).** The warm lane pool is retired: `tools/tillr-drain/internal/lanepool/warm_pool.go`, `tools/tillr-drain/drain/lanepool_bridge.go`, `pool.enabled`, and every warm-pool branch. Per-item worktree staging is the sole path, so the `[pool] tier2_dir` and `.pool-lanes` precedence in `D-TSP2` and the warm-pool placement in `D-TSP4` no longer apply. The non-pool parts of both rows stand. The live per-item preservation and GC helpers (`preserved.go`, `preserve_hold.go`, `stale_base.go`, `lane_rotation.go`, `ended_item_lane.go`, `scratch_sweep.go`) remain, governed by `D-TRB4` and `D-WBE4`.
 
 | ID | Decision | Authority & Date | Rationale | Alternatives Rejected |
 | :--- | :--- | :--- | :--- | :--- |
