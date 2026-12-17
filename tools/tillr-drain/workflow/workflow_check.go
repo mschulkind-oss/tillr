@@ -73,7 +73,7 @@ func workflowFields(raw []byte) []error {
 			stage := "graph"
 			if field == "stages" {
 				json.Unmarshal(obj["id"], &stage)
-				check(obj, "id kind seat access command_ref flags resolved_argv timeout_ms skippable precondition workflow inputs outputs args repeat prompt write_scope may_replace judge_classes", "stage="+stage)
+				check(obj, "id kind seat access ending command_ref flags resolved_argv timeout_ms skippable precondition workflow inputs outputs args repeat prompt write_scope may_replace judge_classes", "stage="+stage)
 				if rawPre, present := obj["precondition"]; present && !bytes.Equal(bytes.TrimSpace(rawPre), []byte("null")) {
 					var preObj map[string]json.RawMessage
 					if json.Unmarshal(rawPre, &preObj) != nil {

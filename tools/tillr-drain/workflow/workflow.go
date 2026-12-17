@@ -141,6 +141,7 @@ type WorkflowStage struct {
 	Kind             string                `json:"kind"`
 	Seat             string                `json:"seat"`
 	Access           string                `json:"access"`
+	Ending           string                `json:"ending,omitempty"`
 	CommandRef       string                `json:"command_ref,omitempty"`
 	Flags            map[string]any        `json:"flags,omitempty"`
 	Command          []string              `json:"resolved_argv,omitempty"`
@@ -181,6 +182,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		Kind             string                     `json:"kind"`
 		Seat             string                     `json:"seat"`
 		Access           string                     `json:"access"`
+		Ending           string                     `json:"ending,omitempty"`
 		CommandRef       string                     `json:"command_ref,omitempty"`
 		Flags            map[string]any             `json:"flags,omitempty"`
 		Command          []string                   `json:"resolved_argv,omitempty"`
@@ -218,6 +220,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		Kind:             raw.Kind,
 		Seat:             raw.Seat,
 		Access:           raw.Access,
+		Ending:           raw.Ending,
 		CommandRef:       raw.CommandRef,
 		Flags:            raw.Flags,
 		Command:          raw.Command,
@@ -283,6 +286,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		Kind             string                `json:"kind"`
 		Seat             string                `json:"seat"`
 		Access           string                `json:"access"`
+		Ending           string                `json:"ending,omitempty"`
 		CommandRef       string                `json:"command_ref,omitempty"`
 		Flags            map[string]any        `json:"flags,omitempty"`
 		Command          []string              `json:"resolved_argv,omitempty"`
@@ -329,6 +333,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		Kind:             s.Kind,
 		Seat:             s.Seat,
 		Access:           s.Access,
+		Ending:           s.Ending,
 		CommandRef:       s.CommandRef,
 		Flags:            s.Flags,
 		Command:          s.Command,
