@@ -55,9 +55,53 @@ func TestResolveInstallRootFromCheckoutAndNone(t *testing.T) {
 	if err != nil || got != filepath.Join(base, "tools") {
 		t.Fatalf("got %q, %v", got, err)
 	}
+	isolateUserInstallRoot(t)
 	if _, err := ResolveInstallRootFrom("", "", t.TempDir()); err == nil {
 		t.Fatal("expected error outside any install")
 	}
+}
+
+// isolateUserInstallRoot points HOME and XDG_DATA_HOME at empty directories so the
+// user install root probe cannot see the developer's real ~/.local/share/tillr.
+func isolateUserInstallRoot(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", "")
+}
+
+func TestResolveInstallRootFromUserShareFallback(t *testing.T) {
+	cwd := t.TempDir()
+	t.Run("XDG_DATA_HOME", func(t *testing.T) {
+		isolateUserInstallRoot(t)
+		xdg := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", xdg)
+		writeFile(t, filepath.Join(xdg, "tillr", "tillr-run", "backends", "pi", "run-pi"), "x")
+		got, err := ResolveInstallRootFrom("", "", cwd)
+		if err != nil || got != filepath.Join(xdg, "tillr") {
+			t.Fatalf("got %q, %v; want %q", got, err, filepath.Join(xdg, "tillr"))
+		}
+	})
+	t.Run("HOME", func(t *testing.T) {
+		isolateUserInstallRoot(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		writeFile(t, filepath.Join(home, ".local", "share", "tillr", "tillr", "buildstamp", "support-revision"), "x")
+		got, err := ResolveInstallRootFrom("", "", cwd)
+		if err != nil || got != filepath.Join(home, ".local", "share", "tillr") {
+			t.Fatalf("got %q, %v; want %q", got, err, filepath.Join(home, ".local", "share", "tillr"))
+		}
+	})
+	t.Run("TILLR_INSTALL_ROOT wins", func(t *testing.T) {
+		isolateUserInstallRoot(t)
+		xdg := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", xdg)
+		writeFile(t, filepath.Join(xdg, "tillr", "tillr-run", "backends", "pi", "run-pi"), "x")
+		envRoot := t.TempDir()
+		got, err := ResolveInstallRootFrom(envRoot, "", cwd)
+		if err != nil || got != envRoot {
+			t.Fatalf("got %q, %v; want explicit %q", got, err, envRoot)
+		}
+	})
 }
 
 func TestBuiltinAdaptersIncludeNative(t *testing.T) {

@@ -101,10 +101,12 @@ func ResolveInstallRoot() (string, error) {
 	return ResolveInstallRootFrom(os.Getenv("TILLR_INSTALL_ROOT"), resolveExecutable(), cwd)
 }
 
-// ResolveInstallRootFrom resolves the install root in three rungs. First, an explicit
+// ResolveInstallRootFrom resolves the install root in four rungs. First, an explicit
 // envRoot (TILLR_INSTALL_ROOT) must be absolute and is returned without fallback.
 // Second, <exe>/../../share/tillr when it holds tillr/buildstamp/support-revision or
 // tillr-run/backends. Third, <checkout>/tools when exePath or cwd is in a tillr source checkout.
+// Fourth, the user install root: $XDG_DATA_HOME/tillr (when absolute), else $HOME/.local/share/tillr,
+// probed with the same markers as the second rung.
 func ResolveInstallRootFrom(envRoot, exePath, cwd string) (string, error) {
 	if envRoot != "" {
 		if !filepath.IsAbs(envRoot) {
@@ -115,20 +117,47 @@ func ResolveInstallRootFrom(envRoot, exePath, cwd string) (string, error) {
 	exePath = evalExecutable(exePath)
 	if exePath != "" {
 		share := filepath.Join(filepath.Dir(filepath.Dir(exePath)), "share", "tillr")
-		for _, marker := range []string{
-			filepath.Join(share, "tillr", "buildstamp", "support-revision"),
-			filepath.Join(share, "tillr-run", "backends"),
-		} {
-			if _, err := os.Stat(marker); err == nil {
-				return share, nil
-			}
+		if installShareHasMarker(share) {
+			return share, nil
 		}
 	}
 	if checkout, ok := resolveCheckoutDirFrom(exePath, cwd,
 		filepath.Join("tools", "tillr", "go.mod"), tillrModuleLine); ok {
 		return filepath.Join(checkout, "tools"), nil
 	}
+	if share, ok := userInstallShare(); ok {
+		return share, nil
+	}
 	return "", fmt.Errorf("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
+}
+
+// installShareHasMarker reports whether share holds a tillr install: the build stamp
+// support revision or the tillr-run backends directory.
+func installShareHasMarker(share string) bool {
+	for _, marker := range []string{
+		filepath.Join(share, "tillr", "buildstamp", "support-revision"),
+		filepath.Join(share, "tillr-run", "backends"),
+	} {
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// userInstallShare returns the user install root under the XDG data home (an absolute
+// XDG_DATA_HOME, else $HOME/.local/share) when it holds a tillr install.
+func userInstallShare() (string, bool) {
+	dataHome := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(dataHome) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		dataHome = filepath.Join(home, ".local", "share")
+	}
+	share := filepath.Join(dataHome, "tillr")
+	return share, installShareHasMarker(share)
 }
 
 // ReadInstallSupportRevision reads <installRoot>/tillr/buildstamp/support-revision.
