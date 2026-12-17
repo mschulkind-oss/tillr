@@ -89,13 +89,14 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
 	expected := map[string]string{"tillr-drain": "tillr-drain", "tillr-view": "tillr-view"}
 	const good = `{"contributes": [
   // a comment line is ignored
-  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
-  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
 ]}`
 	if err := CheckProgramDeclarations([]byte(good), expected); err != nil {
 		t.Fatalf("well-formed declarations refused: %v", err)
 	}
 	cases := map[string]string{
+		"missing -trimpath":                  strings.Replace(good, " -trimpath", "", 1),
 		"tillr-view without observatory tag": strings.Replace(good, "-tags observatory ", "", 1),
 		"launcher source still declared":     strings.Replace(good, `"from": "files/local/share/tillr", "build"`, `"from": "programs/tillr-drain", "build"`, 1),
 		"run names the directory":            strings.Replace(good, `"run": ".bin/tillr-drain"`, `"run": "tillr-drain"`, 1),
