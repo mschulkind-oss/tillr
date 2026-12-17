@@ -280,6 +280,8 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 | **Idle worktree wedged on `lane-holds-uncommitted-work` after `exit -1` abort** | **High / P1** (`triaged`, queued) | `tools/tillr-drain/drain/` | Auto-clean or explicitly recover idle dirty worktrees left by an interrupted (`exit -1`) run with no live worker instead of wedging on `lane-holds-uncommitted-work`. | `R6`, `H8` |
 | **`--max-concurrent-gates 1` bypassed by `gate-recovery` / adopted examination leases** | **High / P1** (`queued`) | `tools/tillr-drain/drain/` | Enforce `--max-concurrent-gates` strictly across all heavy candidate gates, including `gate-recovery` and adopted examination leases. | `H4`, `H8` |
 | **Interrupted examination leases stall after loop restart while newer candidates jump ahead** | **High / P1** (`queued`) | `tools/tillr-drain/drain/` | Re-dispatch interrupted examination leases promptly on loop startup and preserve queue/FIFO gating order instead of stranding them idle. | `R6`, `H8` |
+| **Closed items still dispatched to `tillr-drain gate`** | **High / P1** (`queued`) | `tools/tillr-drain/drain/` | Reap pending examination leases on closed/terminal items and skip or cancel gating when an item is no longer open so `--max-concurrent-gates` is not wasted on closed items. | `R6`, `H8` |
+| **Pre-existing `tools/tillr-item/item` test failures on `main` (`rank_test.go`, `request_test.go`)** | **High / P1** (`queued`) | `tools/tillr-item/item/` | Fix `TestAStoreCreatedBeforeTheRankColumnGainsItOnFirstOpen` (`items_active` index vs `DROP COLUMN rank`) and `TestRequestWorkflowCheckFallsBackToInstallation` so the full `tools/tillr-item/item` suite passes on `main`. | `H4` |
 
 ## Wave 2.5: Deterministic replay and fuzzing foundation
 
