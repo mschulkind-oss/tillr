@@ -599,6 +599,11 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}
+	if after.Workflow != before.Workflow {
+		if err := ClearWorkflowSelection(tx, itemID); err != nil {
+			return EditItemResult{}, err
+		}
+	}
 
 	if criteriaChanged(before.Criteria, after.Criteria) {
 		if _, err := tx.Exec(`DELETE FROM item_criteria WHERE item_id = ?`, itemID); err != nil {
