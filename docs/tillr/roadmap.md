@@ -53,6 +53,26 @@ Correctness and quota use come before throughput. The wave numbers below identif
 4. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](../design/precomputed-context-and-incremental-digests.md) and the [evaluation task](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage), independently where it does not delay confirmed repairs.
 5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
 
+## Near-term: queued from recent discussion
+
+These items are queued with no owner ruling pending. Each one names its first step. Its detail lives in the linked design, or in the entry it extends.
+
+- **Fast rolls on `refs/tillr/green`.** Fix the doctor rolled-binary test and the two pre-existing `tillr-view` root tests, so that rolls advance `refs/tillr/green` cleanly. Read the [roll lifecycle](../reference/roll-lifecycle-transitions.md) first.
+
+- **Zero-cost front door for `conflict-answer` `check`.** Add a deterministic path and a symbol linter in front of the expensive `check` seat in the [conflict-answer check](../reference/tillr-conflict-answer-check.md). The audit found about 72% of contradictions are catchable without a model, so the check seat sees only the rest.
+
+- **Cheap pre-gather for `scouted-design`.** Replace the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) with a cheap pre-gather packet and curated tool and sub-agent guidance.
+
+- **Designer handoff and seat backtests.** Build the [compacted designer handoff and design-to-build lineage](#icebox) from the Icebox. Run the `plan`, `judge` and `design` seat backtests once Stage 3's blind-pooling adjudication and USD cost matrix land, so these runs compare real cost.
+
+- **Pi fork removal.** Verify the upstream `turn_end` usage fields. Then drop the three fork-only flags, default `call-blocks` on, and remove `parked-tool-calls`.
+
+- **Workspace disk retention.** Add bounded pruning for stale durable worktrees, old roll directories and idle lane directories. Extend [tiered scratch placement and worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md).
+
+- **Observatory `/trace` polish.** Track the follow-ups from the `/trace` Pass 4 walkthrough in the [observatory redesign](../reference/observatory-redesign.md).
+
+- **Lean-charter consumer retros.** Incorporate the lean-charter consumer retro feedback into the Stage 1 git-landing work.
+
 ## Recently shipped
 
 These landed on `main` on 2026-12-16. The references under [`docs/reference/`](../reference/) describe how they work.
