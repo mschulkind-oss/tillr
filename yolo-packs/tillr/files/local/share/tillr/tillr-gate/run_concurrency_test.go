@@ -21,6 +21,78 @@ func TestRunPlanChecksSerializesGoButOverlapsOtherTools(t *testing.T) {
 	checkPlanConcurrency(t, 4, 3, true)
 }
 
+func TestRunPlanChecksSerializesHeavyChecksEvenWithoutGoTool(t *testing.T) {
+	previous := runtime.GOMAXPROCS(4)
+	defer runtime.GOMAXPROCS(previous)
+	root := scratch(t, "heavy-serial-root")
+	logs := scratch(t, "heavy-serial-logs")
+	checks := []PlanCheck{
+		{CheckID: "lint-ci", Tier: "heavy", Tools: []string{"golangci-lint"}, Command: []string{"sh", "-c", "exit 0", "lint-ci"}},
+		{CheckID: "test-fast", Tier: "heavy", Tools: []string{"go"}, Command: []string{"sh", "-c", "exit 0", "test-fast"}},
+		{CheckID: "format", Tier: "fast", Tools: []string{"gofmt"}, BudgetMS: 5000, Command: []string{"sh", "-c", "exit 0", "format"}},
+		{CheckID: "citations", Tier: "fast", Tools: []string{"go"}, BudgetMS: 5000, Command: []string{"sh", "-c", "exit 0", "citations"}},
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		type admission struct {
+			id      string
+			release chan struct{}
+		}
+		admitted := make(chan admission, len(checks))
+		options := RunOptions{watchdog: &watchSources{
+			Command: func(args []string) *exec.Cmd {
+				release := make(chan struct{})
+				admitted <- admission{id: args[3], release: release}
+				<-release
+				return exec.Command(args[0], args[1:]...)
+			},
+			Ticks: func() (<-chan time.Time, func()) { return nil, func() {} },
+		}}
+		var outcomes []VerdictCheck
+		var errs []error
+		done := make(chan struct{})
+		go func() {
+			outcomes, errs = runPlanChecks(checks, nil, root, logs, options)
+			close(done)
+		}()
+
+		peak := 0
+		for {
+			synctest.Wait()
+			batch := make([]admission, 0, len(admitted))
+			for len(admitted) > 0 {
+				batch = append(batch, <-admitted)
+			}
+			heavyCount := 0
+			for _, entry := range batch {
+				if entry.id == "lint-ci" || entry.id == "test-fast" {
+					heavyCount++
+				}
+			}
+			if heavyCount > 1 {
+				t.Errorf("%d heavy checks admitted together, want at most 1 (batch=%v)", heavyCount, batch)
+			}
+			if len(batch) > peak {
+				peak = len(batch)
+			}
+			for _, entry := range batch {
+				close(entry.release)
+			}
+			select {
+			case <-done:
+				if peak != 3 {
+					t.Errorf("peak overlapping check executions = %d, want 3 (1 heavy + 2 fast)", peak)
+				}
+				if len(outcomes) != len(checks) || len(errs) != len(checks) {
+					t.Fatalf("got %d outcomes and %d errors, want %d each", len(outcomes), len(errs), len(checks))
+				}
+				return
+			default:
+			}
+		}
+	})
+}
+
 func checkPlanConcurrency(t *testing.T, procs, limit int, sharedGo bool) {
 	previous := runtime.GOMAXPROCS(procs)
 	defer runtime.GOMAXPROCS(previous)
@@ -36,11 +108,12 @@ func checkPlanConcurrency(t *testing.T, procs, limit int, sharedGo bool) {
 
 	goChecks := make(map[string]bool)
 	if sharedGo {
-		// A lightweight Go check and a heavy non-Go check can still overlap.
+		// Lightweight checks (including Go) can still overlap with one heavy check.
 		checks[3].Tools = []string{"go"}
 		checks[3].Tier = "fast"
 		checks[3].BudgetMS = 5000
-		checks[4].Tier = "heavy"
+		checks[4].Tier = "fast"
+		checks[4].BudgetMS = 5000
 		for i := range 3 {
 			checks[i].Tier = "heavy"
 			checks[i].Tools = []string{"sh", "go"}

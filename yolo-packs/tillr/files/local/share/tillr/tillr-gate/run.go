@@ -366,10 +366,10 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 	active, doneCount := 0, 0
 	cond := sync.NewCond(&mu)
 
-	// Each heavy Go check can consume the full worker budget in its own
+	// Each heavy check can consume the full worker budget in its own
 	// subprocesses. Admit only one per plan, without blocking lighter work.
-	heavyGo := func(i int) bool {
-		return checks[i].Tier == "heavy" && slices.Contains(checks[i].Tools, "go")
+	isHeavy := func(i int) bool {
+		return checks[i].Tier == "heavy"
 	}
 	canStart := func(i int) bool {
 		if completed[i] || running[i] {
@@ -382,7 +382,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 		}
 		for j := 0; j < n; j++ {
 			if running[j] {
-				if heavyGo(i) && heavyGo(j) {
+				if isHeavy(i) && isHeavy(j) {
 					return false
 				}
 				if checks[i].Exclusive || checks[j].Exclusive || writesOverlap(checks[i].Writes, checks[j].Writes) {
