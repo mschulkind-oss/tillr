@@ -286,6 +286,49 @@ func ClearActiveHoldsByCause(tx *store.Tx, itemID, cause, mover, newInputDigest 
 	return nil
 }
 
+// clearActiveHoldsOnTerminal clears every active hold on an item that reached a
+// terminal state, so closed or resolved items do not retain stale active holds.
+func clearActiveHoldsOnTerminal(r *store.Reader, tx *store.Tx, itemID string, at time.Time) error {
+	have, err := hasReaderTable(r, "holds")
+	if err != nil || !have {
+		return err
+	}
+	rows, err := tx.Query(`SELECT hold_id, generation FROM holds WHERE item_id = ? AND state = ? ORDER BY hold_id`,
+		itemID, HoldStateActive)
+	if err != nil {
+		return Internalf("reading active holds of %s: %v", itemID, err)
+	}
+	type activeHold struct {
+		id  string
+		gen int64
+	}
+	var active []activeHold
+	for rows.Next() {
+		var h activeHold
+		if err := rows.Scan(&h.id, &h.gen); err != nil {
+			rows.Close()
+			return Internalf("reading active holds of %s: %v", itemID, err)
+		}
+		active = append(active, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return Internalf("reading active holds of %s: %v", itemID, err)
+	}
+	rows.Close()
+	for _, h := range active {
+		if err := statemachine.TransitionTx(tx, DeclaredHoldMachine(), statemachine.Request{
+			ID: h.id, From: HoldStateActive, To: HoldStateCleared, ExpectedGen: h.gen, At: at,
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE holds SET updated_at = ? WHERE hold_id = ?`, at.UnixMilli(), h.id); err != nil {
+			return Internalf("clearing active hold %s of %s: %v", h.id, itemID, err)
+		}
+	}
+	return nil
+}
+
 // UpdateTitle updates an item's title inside the owning item package.
 func UpdateTitle(tx *store.Tx, itemID, title string) error {
 	res, err := tx.Exec(`UPDATE items SET title = ? WHERE item_id = ?`, title, itemID)

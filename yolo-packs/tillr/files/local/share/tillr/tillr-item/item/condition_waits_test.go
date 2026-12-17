@@ -437,3 +437,78 @@ func TestWaitConditionRecordsLatestCanonicalFinishedRun(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseAndResolveClearActiveHolds(t *testing.T) {
+	a, b, c := requestID("a"), requestID("b"), requestID("c")
+	s := conditionItems(t, "a", "b", "c")
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := item.RecordHold(tx, item.HoldRecord{
+			HoldID:          "hold-a-fault",
+			ItemID:          a,
+			Cause:           item.HoldCauseItemFault,
+			AuthorizedMover: "operator",
+		}, syncAt); err != nil {
+			return err
+		}
+		if _, err := item.RecordHold(tx, item.HoldRecord{
+			HoldID:          "hold-a-design",
+			ItemID:          a,
+			Cause:           item.HoldCauseConflictDesign,
+			AuthorizedMover: "design",
+			InputDigest:     "digest-a",
+		}, syncAt); err != nil {
+			return err
+		}
+		if _, err := item.RecordHold(tx, item.HoldRecord{
+			HoldID:          "hold-b-fault",
+			ItemID:          b,
+			Cause:           item.HoldCauseItemFault,
+			AuthorizedMover: "operator",
+		}, syncAt); err != nil {
+			return err
+		}
+		if _, err := item.RecordHold(tx, item.HoldRecord{
+			HoldID:          "hold-c-owner",
+			ItemID:          c,
+			Cause:           item.HoldCauseConflictOwner,
+			AuthorizedMover: "owner",
+		}, syncAt); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, a, "not wanted", "owner", syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM holds WHERE item_id = ? AND state = 'active'`, a); n != 0 {
+		t.Fatalf("closed item %s still has %d active holds, want 0", a, n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM holds WHERE item_id = ? AND state = 'cleared'`, a); n != 2 {
+		t.Fatalf("closed item %s has %d cleared holds, want 2", a, n)
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.SetStateWithReceipt(ctx, tx, b, "resolved-elsewhere", syncAt.Add(2*time.Minute), item.MoveReceipt{
+			Reason:      "fixed elsewhere",
+			By:          "owner",
+			ResolvesVia: "commit:0123456789abcdef0123456789abcdef01234567",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM holds WHERE item_id = ? AND state = 'active'`, b); n != 0 {
+		t.Fatalf("resolved item %s still has %d active holds, want 0", b, n)
+	}
+
+	if n := count(t, s, `SELECT count(*) FROM holds WHERE item_id = ? AND state = 'active'`, c); n != 1 {
+		t.Fatalf("open item %s has %d active holds, want 1", c, n)
+	}
+}

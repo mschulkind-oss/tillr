@@ -106,6 +106,9 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err := clearConditionWaitsOnTerminal(tx.Reader(), tx, id, at); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := clearActiveHoldsOnTerminal(tx.Reader(), tx, id, at); err != nil {
+		return record.Envelope{}, err
+	}
 	if err := enqueueDeclinedOnClose(tx, id, reason, at); err != nil {
 		return record.Envelope{}, err
 	}

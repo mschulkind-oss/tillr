@@ -190,6 +190,9 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		if err := clearConditionWaitsOnTerminal(tx.Reader(), tx, itemID, at); err != nil {
 			return record.Envelope{}, err
 		}
+		if err := clearActiveHoldsOnTerminal(tx.Reader(), tx, itemID, at); err != nil {
+			return record.Envelope{}, err
+		}
 	}
 	// The event carries the item record, as apply's does: the row holds the state the item
 	// is in, and the log holds how it got there. A reader that asks an item's history for
