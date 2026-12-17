@@ -187,6 +187,12 @@
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/pihelper:TestStopAtGapSettledShutdownEscalates/survives=0",
+      "source": "trunk-proof",
+      "failed_on": "bda2255d0c58d5ec62b72ead63020ecad65c2f85",
+      "first_line": "stop_at_gap_test.go:407: EndSettled() = [SIGTERM to pi 1742307 SIGTERM to pi 1742307], want [SIGTERM to pi 1742307]"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/run:TestSilenceWatchdogTerminatesWedgedProcessGroupAndDetachedChild",
       "source": "trunk-proof",
       "failed_on": "39f64996843c5d39fc961aab85773dc2e5fe436e"
