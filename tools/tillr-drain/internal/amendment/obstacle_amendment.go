@@ -110,10 +110,8 @@ func RecordObstacleAmendment(ctx context.Context, tx *store.Tx, c item.Conflict,
 	c.Status = "answered"
 	c.WaitingOn = "build"
 	c.DesignRunID = runID
-	c.AnswerDetail = fmt.Sprintf("Recorded amendment %s (seq %d)", am.AmendmentID, am.Seq)
-	if len(am.Statement.DesignSections) > 0 {
-		c.AnswerDetail += " (design_sections: " + strings.Join(am.Statement.DesignSections, ", ") + ")"
-	}
+	// The worker resumes on this text: the replaced criteria, readings and scope are inlined.
+	c.AnswerDetail = AnswerText(am)
 	if err := item.RecordConflict(tx, c, at); err != nil {
 		return item.Amendment{}, c, err
 	}

@@ -3631,7 +3631,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.Reason = triage.ReasonConflictAnswered
 			if returned != nil && answeredObstacle != nil && decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
-				decision.RunRequest.ResumePrompt = conflict.Text
+				decision.RunRequest.ResumePrompt = amendedResumePrompt(conflict)
 			} else if conflict.ObjectorHeadSHA != "" {
 				reason := flowgraph.ObjectorSessionReason(conflict, decision.RunRequest)
 				decision.WorkerSessionReason = reason
@@ -7863,4 +7863,14 @@ func judgeStageNext(d Decision) bool {
 	}
 	stage := w.Stages[d.NodeIndex]
 	return stage.Kind == "agent" && stage.Seat == "review"
+}
+
+// amendedResumePrompt is the brief a worker resumed after a conflict-answer gets. A recorded
+// amendment's text (replaced criteria, readings, scope) replaces the stale obstacle and
+// design-seat prompt; the obstacle text stays only when no answer text was recorded.
+func amendedResumePrompt(c item.Conflict) string {
+	if strings.TrimSpace(c.AnswerDetail) == "" {
+		return c.Text
+	}
+	return "The design seat answered your obstacle. Continue the same attempt from this answer, preserving existing work.\n\n" + c.AnswerDetail
 }
