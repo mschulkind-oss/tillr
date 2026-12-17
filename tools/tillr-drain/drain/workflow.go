@@ -65,6 +65,9 @@ func (l *Loop) committedRestartBases(ctx context.Context, lane, nodeBase string)
 	// Prefer the live item boundary: a successful rebase updates the lane's
 	// metadata, not the original run's archive.
 	base := l.laneBase(lane)
+	if base == "" {
+		base = nodeBase
+	}
 	target := l.laneTarget(lane)
 	head, err := l.revParse(ctx, target, "HEAD")
 	if err != nil || base == "" || base == head {
@@ -74,7 +77,7 @@ func (l *Loop) committedRestartBases(ctx context.Context, lane, nodeBase string)
 	if err != nil || !ok {
 		return "", nodeBase, err
 	}
-	if base != nodeBase {
+	if nodeBase != "" && base != nodeBase {
 		// A node that started from the old trunk must not count the new
 		// trunk's changes against its own fence after a rebase.
 		onTrunk, err := containsCommit(ctx, target, nodeBase, base)

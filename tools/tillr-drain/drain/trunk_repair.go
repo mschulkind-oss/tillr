@@ -1476,6 +1476,13 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 	if spec != nil {
 		spec.ItemBaseSHA = targetSHA
 		spec.BaseSHA = newHead
+		if spec.RestartResetTo != "" && spec.RestartResetTo != "HEAD" {
+			// A non-committed restart was due to reset back to its old nodeBase;
+			// after advancing/rebasing onto targetSHA, reset to targetSHA instead.
+			spec.RestartResetTo = targetSHA
+			decision.NodeBaseSHA = targetSHA
+			spec.BaseSHA = targetSHA
+		}
 		if restoredMissing {
 			spec.Continue = true
 			spec.KeptHeadSHA = ""

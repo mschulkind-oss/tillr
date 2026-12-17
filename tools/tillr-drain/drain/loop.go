@@ -2994,22 +2994,36 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				} else {
 					target := l.laneTarget(decision.LaneID)
 					nodeBase := decision.NodeBaseSHA
-					if decision.NodeIndex == 0 && decision.NodeStartRunID == "" && previous != "" {
+					if decision.NodeIndex == 0 && previous != "" && (decision.NodeStartRunID == "" || nodeBase == "") {
 						raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, previous), BaseSHAFile))
-						if err != nil {
+						if err == nil {
+							if s := strings.TrimSpace(string(raw)); s != "" {
+								nodeBase = s
+							}
+						} else if decision.NodeStartRunID == "" {
 							if holdErr := failStage("read staged base", err); holdErr != nil {
 								return nil, holdErr
 							}
 							continue
 						}
-						nodeBase = strings.TrimSpace(string(raw))
-						spec.BaseSHA = nodeBase
-					}
-					if decision.NodeIndex == 0 {
-						spec.BaseSHA = nodeBase
 					}
 					if nodeBase == "" {
 						nodeBase = l.laneBase(decision.LaneID)
+					}
+					if nodeBase == "" && l.cfg.Store != "" {
+						if pb, pbErr := l.pendingItemBase(ctx, request.ItemID); pbErr == nil && pb != "" {
+							nodeBase = pb
+						}
+					}
+					if decision.NodeIndex == 0 && nodeBase != "" {
+						spec.BaseSHA = nodeBase
+					}
+					if spec.BaseSHA == "" {
+						if nodeBase != "" {
+							spec.BaseSHA = nodeBase
+						} else {
+							spec.BaseSHA = baseSHA
+						}
 					}
 					forkTarget := l.laneForkTarget(decision.LaneID)
 					_, gitStatErr := os.Stat(filepath.Join(target, ".git"))
@@ -3079,18 +3093,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						if resumeCommitted {
 							resetTo = "HEAD"
 						}
-						if _, err := l.git(ctx, target, "reset", "--hard", resetTo); err != nil {
-							if holdErr := failStage("reset workflow lane", err); holdErr != nil {
-								return nil, holdErr
-							}
-							continue
-						}
-						if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
-							if holdErr := failStage("clean workflow lane", err); holdErr != nil {
-								return nil, holdErr
-							}
-							continue
-						}
+						spec.RestartResetTo = resetTo
 					}
 				}
 			}

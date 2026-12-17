@@ -321,3 +321,362 @@ func TestWorkflowRestartMissingGitWorktreeRestagesFresh(t *testing.T) {
 		}
 	}
 }
+
+type recordingStageWrapper struct {
+	inner Stager
+	specs []StageSpec
+	errOn func(StageSpec) error
+}
+
+func (s *recordingStageWrapper) Stage(ctx context.Context, spec StageSpec) error {
+	s.specs = append(s.specs, spec)
+	if s.errOn != nil {
+		if err := s.errOn(spec); err != nil {
+			return err
+		}
+	}
+	return s.inner.Stage(ctx, spec)
+}
+
+func TestWorkflowRestartInheritsPinnedBaseSHAAndPreservesCommits(t *testing.T) {
+	f, l, _ := restartGraphFixture(t)
+	base1 := runGit(t, f.root, "rev-parse", "HEAD")
+
+	recStager := &recordingStageWrapper{inner: l.cfg.Stage}
+	l.cfg.Stage = recStager
+
+	ctx := context.Background()
+	result := &LoopResult{}
+	p := mustPlanItem(t, l, "item-a")
+	deadOwnerClaim(t, f, l, p)
+	initialWork := pendingForTest(t, f, "item-a")
+	staged, err := l.stageDispatches(ctx, []Decision{initialWork.Decision}, base1, result)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("initial stageDispatches = (%v, %v), want 1", len(staged), err)
+	}
+	d := staged[0]
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: base1}, l.cfg.Now())
+	})
+
+	target := l.laneTarget(d.LaneID)
+	if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, "tools/item-a/work.txt"), "committed before silent exit\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "work before silent exit")
+	commit1 := runGit(t, target, "rev-parse", "HEAD")
+
+	// Simulate an exit-0 run with missing-output (no readable RESULT footer).
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend,
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+		StartedAt: "2026-12-17T00:00:00Z", FinishedAt: "2026-12-17T00:00:10Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	if handled, err := l.settleNode(ctx, d, rec, "Stopped without footer.\n", base1, result, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+
+	// Advance main to a newer commit after the interrupted run.
+	writeForkFile(t, filepath.Join(f.root, "unrelated.txt"), "trunk moved\n")
+	runGit(t, f.root, "add", "unrelated.txt")
+	runGit(t, f.root, "commit", "-qm", "advance main")
+	base2 := runGit(t, f.root, "rev-parse", "HEAD")
+
+	work := pendingForTest(t, f, "item-a")
+	if !work.Decision.WorkflowRestart || !strings.HasSuffix(work.Decision.RunRequest.RunID, "-restart") {
+		t.Fatalf("expected -restart decision, got %+v", work.Decision)
+	}
+	// Even when NodeBaseSHA is empty while NodeStartRunID is set, staging must inherit
+	// the pinned base_sha from the interrupted run instead of clearing spec.BaseSHA.
+	work.Decision.NodeBaseSHA = ""
+
+	recStager.specs = nil
+	reStaged, err := l.stageDispatches(ctx, []Decision{work.Decision}, base2, result)
+	if err != nil || len(reStaged) != 1 {
+		t.Fatalf("restart stageDispatches = (%d, %v), want 1 staged without needs-a-base-sha error", len(reStaged), err)
+	}
+	if len(recStager.specs) != 1 {
+		t.Fatalf("recorded specs = %d, want 1", len(recStager.specs))
+	}
+	gotSpec := recStager.specs[0]
+	if gotSpec.BaseSHA != base1 {
+		t.Fatalf("restart spec.BaseSHA = %q, want pinned base1 %q (not empty or main %q)", gotSpec.BaseSHA, base1, base2)
+	}
+	if gotSpec.KeptItemBaseSHA != base1 {
+		t.Fatalf("restart spec.KeptItemBaseSHA = %q, want %q", gotSpec.KeptItemBaseSHA, base1)
+	}
+	if gotHead := runGit(t, target, "rev-parse", "HEAD"); gotHead != commit1 {
+		t.Fatalf("restart worktree HEAD = %s, want preserved commit %s", gotHead, commit1)
+	}
+}
+
+func TestWorkflowRestartDoesNotResetCommitsWhenStageFails(t *testing.T) {
+	for _, failover := range []bool{false, true} {
+		name := "restart_write_node"
+		if failover {
+			name = "failover_non_committed_restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+				writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/write-test@v1.json"), `{"name":"write-test","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`)
+			}, `UPDATE items SET workflow='write-test@v1', body_ref='' WHERE item_id='item-a'`)
+			base1 := runGit(t, f.root, "rev-parse", "HEAD")
+
+			recStager := &recordingStageWrapper{
+				inner: l.cfg.Stage,
+				errOn: func(spec StageSpec) error {
+					if strings.HasSuffix(spec.RunID, "-restart") || strings.HasSuffix(spec.RunID, "-failover") {
+						return Usagef("simulated staging failure")
+					}
+					return nil
+				},
+			}
+			l.cfg.Stage = recStager
+
+			ctx := context.Background()
+			result := &LoopResult{}
+			p := mustPlanItem(t, l, "item-a")
+			deadOwnerClaim(t, f, l, p)
+			initialWork := pendingForTest(t, f, "item-a")
+			staged, err := l.stageDispatches(ctx, []Decision{initialWork.Decision}, base1, result)
+			if err != nil || len(staged) != 1 {
+				t.Fatalf("initial stageDispatches = (%v, %v), want 1", len(staged), err)
+			}
+			d := staged[0]
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: base1}, l.cfg.Now())
+			})
+
+			target := l.laneTarget(d.LaneID)
+			if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(target, "tools/item-a/work.txt"), "commit before failed restart stage\n")
+			runGit(t, target, "add", ".")
+			runGit(t, target, "commit", "-qm", "commit before failed restart stage")
+			commit1 := runGit(t, target, "rev-parse", "HEAD")
+			untracked := filepath.Join(target, "tools/item-a/untracked.txt")
+			writeForkFile(t, untracked, "keep if stage fails\n")
+
+			rec := run.Record{
+				RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend,
+				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+				StartedAt: "2026-12-17T00:00:00Z", FinishedAt: "2026-12-17T00:00:10Z",
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+			if handled, err := l.settleNode(ctx, d, rec, "Stopped without footer.\n", base1, result, false); err != nil || !handled {
+				t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+
+			work := pendingForTest(t, f, "item-a")
+			if failover {
+				work.Decision.RunRequest.RunID = d.RunRequest.RunID + "-failover"
+			}
+			reStaged, err := l.stageDispatches(ctx, []Decision{work.Decision}, base1, result)
+			if err != nil {
+				t.Fatalf("stageDispatches unexpected error: %v", err)
+			}
+			if len(reStaged) != 0 {
+				t.Fatalf("expected 0 staged on simulated stage failure, got %d", len(reStaged))
+			}
+			if gotHead := runGit(t, target, "rev-parse", "HEAD"); gotHead != commit1 {
+				t.Fatalf("worktree HEAD after failed restart staging = %s, want preserved commit %s", gotHead, commit1)
+			}
+			if _, err := os.Stat(untracked); err != nil {
+				t.Fatalf("untracked file should not be cleaned before staging succeeds: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkflowRestartNonCommittedResetUpdatesBaseSHA(t *testing.T) {
+	f, l, _ := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/write-test@v1.json"), `{"name":"write-test","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`)
+	}, `UPDATE items SET workflow='write-test@v1', body_ref='' WHERE item_id='item-a'`)
+	base1 := runGit(t, f.root, "rev-parse", "HEAD")
+
+	ctx := context.Background()
+	result := &LoopResult{}
+	p := mustPlanItem(t, l, "item-a")
+	deadOwnerClaim(t, f, l, p)
+	initialWork := pendingForTest(t, f, "item-a")
+	staged, err := l.stageDispatches(ctx, []Decision{initialWork.Decision}, base1, result)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("initial stageDispatches = (%v, %v), want 1", len(staged), err)
+	}
+	d := staged[0]
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: base1}, l.cfg.Now())
+	})
+
+	target := l.laneTarget(d.LaneID)
+	if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, "tools/item-a/stray.txt"), "stray commit on non-committed restart\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "stray commit")
+
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend,
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0),
+		StartedAt: "2026-12-17T00:00:00Z", FinishedAt: "2026-12-17T00:00:10Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	if handled, err := l.settleNode(ctx, d, rec, "Stopped without footer.\n", base1, result, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+
+	work := pendingForTest(t, f, "item-a")
+	work.Decision.RunRequest.RunID = d.RunRequest.RunID + "-failover"
+	reStaged, err := l.stageDispatches(ctx, []Decision{work.Decision}, base1, result)
+	if err != nil || len(reStaged) != 1 {
+		t.Fatalf("restart stageDispatches = (%d, %v), want 1", len(reStaged), err)
+	}
+	if gotHead := runGit(t, target, "rev-parse", "HEAD"); gotHead != base1 {
+		t.Fatalf("worktree HEAD = %s, want reset to %s", gotHead, base1)
+	}
+	rawBase, err := os.ReadFile(filepath.Join(l.laneDirPath(d.LaneID), BaseSHAFile))
+	if err != nil {
+		t.Fatalf("read lane base_sha: %v", err)
+	}
+	if got := strings.TrimSpace(string(rawBase)); got != base1 {
+		t.Fatalf("lane BaseSHAFile = %q, want %q", got, base1)
+	}
+	rawRunBase, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, reStaged[0].RunRequest.RunID), BaseSHAFile))
+	if err != nil {
+		t.Fatalf("read archived run base_sha: %v", err)
+	}
+	if got := strings.TrimSpace(string(rawRunBase)); got != base1 {
+		t.Fatalf("archived run BaseSHAFile = %q, want %q", got, base1)
+	}
+}
+
+func TestWorkflowRestartNonCommittedWithLandedBlockerAdvancesToBlockerSHA(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-blocker", "item-restart")
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	wf := &Workflow{
+		Name: "ro-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "read_only"},
+		},
+	}
+	stager := &LaneStager{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	l.cfg.Stage = stager
+	if err := stager.Stage(ctx, StageSpec{
+		LaneID:     "item-restart",
+		ItemID:     "item-restart",
+		RunID:      "run-restart-1",
+		Backend:    "fixture",
+		BaseSHA:    oldBase,
+		WorkingDir: WorktreeDir,
+		TimeoutMS:  60000,
+		Node:       &wf.Stages[0],
+	}); err != nil {
+		t.Fatalf("initial Stage at oldBase: %v", err)
+	}
+
+	writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+	runGit(t, f.root, "add", "blocker.txt")
+	runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+	blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-restart','item-blocker','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+			oldBase, blockerSHA, oldBase, blockerSHA)
+		return err
+	})
+
+	d := Decision{
+		Action:          ActionDispatch,
+		ItemID:          "item-restart",
+		LaneID:          "item-restart",
+		Workflow:        wf,
+		NodeIndex:       0,
+		NodeBaseSHA:     oldBase,
+		NodeStartRunID:  "run-restart-1",
+		WorkflowRestart: true,
+		Attempt:         1,
+		RunRequest: &run.Request{
+			RunID:      "run-restart-1-restart",
+			ItemID:     "item-restart",
+			LaneID:     "item-restart",
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{
+			Decision: d,
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
+
+	staged, err := l.stageDispatches(ctx, []Decision{d}, blockerSHA, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%d, %v), want 1", len(staged), err)
+	}
+	if staged[0].NodeBaseSHA != blockerSHA {
+		t.Fatalf("staged NodeBaseSHA = %s, want %s", staged[0].NodeBaseSHA, blockerSHA)
+	}
+	if got := runGit(t, l.laneTarget("item-restart"), "rev-parse", "HEAD"); got != blockerSHA {
+		t.Fatalf("worktree HEAD = %s, want %s (must not revert to oldBase %s)", got, blockerSHA, oldBase)
+	}
+	rawBase, err := os.ReadFile(filepath.Join(l.laneDirPath("item-restart"), BaseSHAFile))
+	if err != nil {
+		t.Fatalf("read lane base_sha: %v", err)
+	}
+	if got := strings.TrimSpace(string(rawBase)); got != blockerSHA {
+		t.Fatalf("lane BaseSHAFile = %q, want %q", got, blockerSHA)
+	}
+}
+
+func TestCommittedRestartBasesFallsBackToNodeBaseWhenLaneBaseMissing(t *testing.T) {
+	f, l, _ := restartGraphFixture(t)
+	ctx := context.Background()
+	result := &LoopResult{}
+	p := mustPlan(t, l)[0]
+	deadOwnerClaim(t, f, l, p)
+	work := pendingForTest(t, f, "item-a")
+	base1 := runGit(t, f.root, "rev-parse", "HEAD")
+	staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, base1, result)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%v, %v)", len(staged), err)
+	}
+	target := l.laneTarget("lane-1")
+	if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, "tools/item-a/work.txt"), "commit\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "commit")
+
+	_ = os.Remove(filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile))
+	_ = os.Remove(filepath.Join(l.laneDirPath("lane-1"), ItemBaseSHAFile))
+
+	itemBase, scopeBase, err := l.committedRestartBases(ctx, "lane-1", base1)
+	if err != nil {
+		t.Fatalf("committedRestartBases: %v", err)
+	}
+	if itemBase != base1 || scopeBase != base1 {
+		t.Fatalf("committedRestartBases = (%q, %q), want (%q, %q)", itemBase, scopeBase, base1, base1)
+	}
+}

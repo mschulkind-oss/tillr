@@ -131,6 +131,10 @@ type StageSpec struct {
 	// ConflictAnswerOnTrunk is true when a conflict-answer@v1 run was staged on current
 	// trunk tip rather than pinned to BlockConflict.ObjectorHeadSHA.
 	ConflictAnswerOnTrunk bool
+	// RestartResetTo, when non-empty, resets and cleans the lane worktree to
+	// this revision inside Stage after spec validation and before reading HEAD
+	// for baseSHA or reconciling shared dependencies.
+	RestartResetTo string
 }
 
 func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, _ bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
@@ -324,6 +328,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		}
 	}
 	target, targetKind := primaryWorktree, "lane worktree"
+	if spec.RestartResetTo != "" {
+		if _, err := s.git(ctx, target, "reset", "--hard", spec.RestartResetTo); err != nil {
+			endRead()
+			return Externalf("reset workflow lane: %v", err)
+		}
+		if _, err := s.git(ctx, target, "clean", "-fd"); err != nil {
+			endRead()
+			return Externalf("clean workflow lane: %v", err)
+		}
+	}
 	baseSHA := spec.BaseSHA
 	itemBaseSHA := baseSHA
 	worktreeSpec := spec
