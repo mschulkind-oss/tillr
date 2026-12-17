@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -811,4 +813,99 @@ func TestALandedDefectiveVerdictAnswerOnACompanionPlanTaskSyncsWithoutDefinition
 		}
 		return nil
 	})
+}
+
+// A landed conflict answer on an item whose roadmap is paused under dispatch-scope and
+// excluded from [sync] roadmaps, with its ### Task heading in a nested design directory's
+// companion plan, settles without a definition-sync-failed fault. The tree is read through
+// the real docquestions index (no mocked QuestionsCmd).
+func TestALandedAnswerOnAPausedRoadmapNestedCompanionPlanTaskSyncsAndAnswersConflict(t *testing.T) {
+	f, l := passFixture(t, "item-nested-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design/nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, ".vantage.toml"), "[planning.stages]\nDESIGN = \"open\"\nDECIDED = \"ready\"\n")
+	// The roadmap lists the item, but [sync] roadmaps names only another roadmap, so
+	// docs/roadmap.md is excluded from sync.
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[sync]\nroadmaps = [\"docs/other-roadmap.md\"]\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/other-roadmap.md"), "---\ntitle: Other\n---\n\n# Other\n\n## Icebox\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/roadmap.md"), "---\ntitle: Roadmap\n---\n\n# Roadmap\n\n## Icebox\n\n- [Foo](design/nested/foo.md)\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/nested/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/nested/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **After:** none\n- **Waits on questions:** none\n- **Criteria:**\n  - **c1:** the amended criterion\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "land nested companion plan answer")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	// Pause the roadmap: a restricted dispatch-scope admits request intake only.
+	if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, []string{"request"}, "whale", l.cfg.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET intake_source = ?, body_ref = ?, design_doc = ?, roadmap_file = 'docs/roadmap.md' WHERE item_id = ?`, item.IntakeSourceSyncPlan, "docs/design/nested/foo-plan.md#task-t1-build-it", "docs/design/nested/foo.md", "item-nested-foo-t1")
+		return err
+	})
+	s0 := openFixture(t, f.storePath)
+	if err := s0.ReadTx(ctx, func(r *store.Reader) error {
+		held, err := internalplanner.HeldByDispatchScope(r, "item-nested-foo-t1")
+		if err != nil {
+			return err
+		}
+		if held == "" {
+			t.Fatal("item is not held by dispatch-scope; the paused-roadmap fixture does not pause it")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s0.Close()
+
+	c := item.Conflict{
+		ConflictID:      "conflict-run-item-nested-foo-t1-a3",
+		ItemID:          "item-nested-foo-t1",
+		RunID:           "run-item-nested-foo-t1-a2",
+		Text:            "a conflict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     "run-item-nested-foo-t1-a3",
+		BodyRef:         "docs/design/nested/foo-plan.md#task-t1-build-it",
+		BlockedCriteria: []string{},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, c, l.cfg.Now()) })
+
+	if err := l.answerBlock(ctx, Candidate{
+		ItemID:        "item-nested-foo-t1",
+		RunID:         c.DesignRunID,
+		LaneID:        "lane-1",
+		BaseSHA:       head,
+		HeadSHA:       head,
+		BlockConflict: &c,
+	}); err != nil {
+		t.Fatalf("paused-roadmap nested companion plan landed answer failed: %v", err)
+	}
+	if got, _ := conflictOf(t, f, "item-nested-foo-t1"); got.Status != "answered" || got.WaitingOn != "build" || got.AnswerHead != head {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if got, ok := faults["item-nested-foo-t1"]; ok {
+			t.Fatalf("landed answer faulted the item: %+v", got)
+		}
+		var text string
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = 'c1'`, "item-nested-foo-t1").Scan(&text); err != nil {
+			return err
+		}
+		if text != "the amended criterion" {
+			t.Fatalf("criterion c1 = %q, want %q", text, "the amended criterion")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
