@@ -5,5 +5,5 @@
 // fault readers. The Loop-, Decision-, Candidate- and itemRow-bound pass and settlement
 // glue stays in the drain package until the judge-settlement extraction.
 //
-// tillr-arch: layer=7 imports=drainmodel,boundary,runhistory,policy,splitclosing
+// tillr-arch: layer=7 imports=drainmodel,boundary,runhistory,conflictcheck,policy,splitclosing
 package flowgraph
