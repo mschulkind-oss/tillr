@@ -238,13 +238,40 @@ func bumpLandingsAlarm(r *store.Reader) (*Alarm, error) {
 }
 
 func trunkReplayUnknownAlarm(r *store.Reader) (*Alarm, error) {
-	return eventAlarm(r,
+	a, err := eventAlarm(r,
 		TrunkReplayUnknown, "replay",
 		TrunkReplayUnknownKind, TrunkReplayClearedKind,
 		"trunk replay could not judge",
-		"a base replay produces a verdict",
+		"a base replay produces a verdict or an after-merge heavy proof is green",
 		"repair the replay program so base checks can be judged",
 	)
+	if a == nil || err != nil {
+		return a, err
+	}
+	// Under after-merge gate policy no pre-dispatch base replay runs, so a green
+	// after-merge heavy proof is the only verdict that can retire the alarm.
+	green, err := greenHeavyProofAfterActiveTrunkReplayUnknown(r)
+	if err != nil || green {
+		return nil, err
+	}
+	return a, nil
+}
+
+// greenHeavyProofAfterActiveTrunkReplayUnknown reports whether an after-merge heavy proof
+// ended green after the newest unresolved trunk-replay-unknown event.
+func greenHeavyProofAfterActiveTrunkReplayUnknown(r *store.Reader) (bool, error) {
+	var green bool
+	err := r.QueryRow(`SELECT EXISTS (
+  SELECT 1 FROM events
+  WHERE kind = 'drain.heavy-progress'
+    AND seq > (
+      SELECT seq FROM events
+      WHERE kind = ? AND seq > COALESCE((SELECT seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1), 0)
+      ORDER BY seq DESC LIMIT 1)
+    AND json_extract(payload,'$.phase') = 'ended'
+    AND json_extract(payload,'$.outcome') = 'green'
+)`, TrunkReplayUnknownKind, TrunkReplayClearedKind).Scan(&green)
+	return green, err
 }
 
 func shortRev(sha string) string {
