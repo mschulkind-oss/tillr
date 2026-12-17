@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	drainstop "github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -998,8 +999,10 @@ func checkPreconditions(ctx context.Context, storePath, commonDir string, now ti
 	}
 	defer sr.Close()
 
-	hereHost, _ := os.Hostname()
-	hereUID := uint32(os.Getuid())
+	here, err := procguard.CurrentLoopOwner()
+	if err != nil {
+		return fmt.Errorf("identifying current loop owner: %w", err)
+	}
 	var liveErr error
 	err = sr.ReadTx(ctx, func(r *store.Reader) error {
 		var hasSessions bool
@@ -1023,12 +1026,16 @@ func checkPreconditions(ctx context.Context, storePath, commonDir string, now ti
 				if json.Unmarshal(raw, &owner) != nil {
 					continue
 				}
-				if owner.Domain == hereHost && owner.UID == hereUID {
-					if owner.PID > 0 && pidAlive(owner.PID) {
+				if owner.Domain == here.Domain && owner.UID == here.UID {
+					dead, err := procguard.OwnerDead(&owner, here)
+					if err != nil {
+						return err
+					}
+					if !dead && owner.PID > 0 && pidAlive(owner.PID) {
 						liveErr = fmt.Errorf("refusing rewrite-history: live loop session %s (pid %d) is running; run `tillr-drain stop` first", sid, owner.PID)
 						return nil
 					}
-				} else if now.UnixMilli() <= nextPassAt+60_000 {
+				} else if now.UnixMilli() <= nextPassAt+drainstop.SessionGrace.Milliseconds() {
 					liveErr = fmt.Errorf("refusing rewrite-history: live foreign loop session %s is active; run `tillr-drain stop` first", sid)
 					return nil
 				}

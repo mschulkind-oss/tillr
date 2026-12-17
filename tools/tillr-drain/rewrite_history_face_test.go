@@ -91,8 +91,11 @@ func TestRewriteHistoryFaceHelp(t *testing.T) {
 func TestRewriteHistoryFaceRefusesLiveLoopWorkerAndHeavyLockWithExit1(t *testing.T) {
 	t.Run("live-loop-session", func(t *testing.T) {
 		root, storePath, oldTip, _, mapPath := setupFaceRepoAndStore(t)
-		host, _ := os.Hostname()
-		ownerRaw, _ := json.Marshal(presence.Owner{Domain: host, UID: uint32(os.Getuid()), PID: os.Getpid()})
+		here, err := presence.CurrentOwner()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ownerRaw, _ := json.Marshal(*here)
 		s, err := store.Open(context.Background(), storePath, true)
 		if err != nil {
 			t.Fatal(err)
@@ -171,4 +174,49 @@ func TestRewriteHistoryFaceJSONSucceedsWhenQuiescent(t *testing.T) {
 		t.Fatalf("observed ref = %s, want %s (old %s)", got, newTip, oldTip)
 	}
 	var _ = rewritehistory.Result{}
+}
+
+func TestRewriteHistoryFaceIgnoresDeadLocalLoopSession(t *testing.T) {
+	root, storePath, _, newTip, mapPath := setupFaceRepoAndStore(t)
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	start, err := presence.ProcessStart(cmd.Process.Pid)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal(err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+
+	deadOwner := *here
+	deadOwner.PID = cmd.Process.Pid
+	deadOwner.Start = start
+	ownerRaw, _ := json.Marshal(deadOwner)
+
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner) VALUES ('dead-sess', 1, 1, ?, ?)`,
+			time.Now().Add(time.Minute).UnixMilli(), ownerRaw)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if code := rewriteHistoryFace([]string{"--root", root, "--store", storePath, "--commit-map", mapPath, "--json"}); code != record.ExitOK {
+		t.Fatalf("exit code = %d, want %d", code, record.ExitOK)
+	}
+	if got := runGitCmd(t, root, "rev-parse", "refs/tillr/trunk-history/observed"); got != newTip {
+		t.Fatalf("observed ref = %s, want %s", got, newTip)
+	}
 }
