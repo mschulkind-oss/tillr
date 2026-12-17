@@ -34,6 +34,18 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
+## Milestone 0: Top-Priority Carrying-Cost and Dead-Code Cleanup
+
+Accepted milestone at the very front of the queue above the release cutoff. Actively rips out legacy code, compatibility shims, dead branches, unused workflows, and stale docs so the repository stops paying carrying cost on unused systems:
+
+1. **Rip out legacy `git-landing` completely:** Make `git-lean` the sole embedded Git charter (aliasing/migrating existing stores transparently on open), delete embedded `landing.json` and `GitLanding()` fallbacks, retarget or delete the 4 `charter:git-landing` watch rules and 5 `git-landing` audit loops, and delete drifting top-level duplicate workflows.
+2. **Delete dead `ItemWorktrees=false` branches:** Remove the `ItemWorktrees` toggle and all legacy non-item-worktree production branches and tests in `tillr-drain`.
+3. **Rip out the warm lane pool (~10.7k lines):** Remove `internal/lanepool`, `lanepool_bridge.go`, and warm-pool settings/callers so per-item staging is the sole lane path.
+4. **Delete legacy `.tillr.toml` compatibility keys and unused mirror/backend leftovers:** Remove retired compatibility keys (`MaxPerRun`, `MaxOpen`, legacy `after_landing`, old `.tillr.toml` lane-count keys), delete `working_methods.ts` if unused, and trim unused `tillr-cli`/`tillr-roll` outputs from the `pack-sync` generator.
+5. **Audit and delete unused legacy workflows:** Remove unreferenced workflows (`scout-then-build@v1`, `scouted-design@v1`, `design-from-scouts@v1`) and their mirrors.
+6. **Delete unused Observatory mockups (~1 MB) and 18 finished/retired plan docs:** Remove the 6 unreferenced mockup directories and 18 finished/retired `-plan.md` files, keeping inbound links green.
+7. **Graduate and delete remaining `stage: BUILT` design docs:** Graduate finished designs into `docs/reference/`, delete the superseded design docs, and update inbound links.
+
 ## Milestone 1: Active Consumer Reliability and Drain Stability
 
 Accepted milestone above the release cutoff. Holds the currently admitted Stage 1 consumer fixes and drain stability items already running or queued at the front of the store:
