@@ -17,6 +17,7 @@ AnswerRewriteNoChange
 AnswerSplitNoSplit
 Apply
 ApplyFiledWithSource
+AttemptSplitLimit
 BlocksFrom
 CharterSyncErrorMetaKey
 CheckCompanionPlan
@@ -162,6 +163,7 @@ ReadEvaluatorBinding
 ReadFiledRequestsForItems
 ReadFilingReadsForItems
 ReadQuestionWaits
+ReadRoadmapLinks
 ReadSplit
 ReadSplitDonorRefs
 ReadSplitPartLandings
@@ -254,6 +256,7 @@ SplitPartMembership
 SplitRequiredParts
 SplitSignal
 SplitSignalS1
+SplitSignalS12
 SplitStatement
 SplitTakesNamed
 SplitTakesWhole
@@ -278,6 +281,7 @@ Usagef
 ValidSeatName
 ValidateEntries
 ValidateEntry
+ValidateLeftUndoneEntries
 ValidateOutsideWorkEntry
 ValidateProseRewrite
 VerdictBlocked
