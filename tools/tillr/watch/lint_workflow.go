@@ -65,6 +65,7 @@ type lintWorkflowStage struct {
 	Kind         string              `json:"kind"`
 	Seat         string              `json:"seat"`
 	Access       string              `json:"access"`
+	Ending       string              `json:"ending,omitempty"`
 	CommandRef   string              `json:"command_ref,omitempty"`
 	Flags        map[string]any      `json:"flags,omitempty"`
 	Command      []string            `json:"resolved_argv,omitempty"`
