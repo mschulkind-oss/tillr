@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbin"
@@ -55,6 +56,10 @@ func scratch(t *testing.T, prefix string) string {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER") == "1" {
+		_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
+		os.Exit(loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// The config face reads these; an owner's exported value must not reach its cases.
 	// An empty value is a usage error, so the variables are removed, not blanked.
 	for _, k := range []string{"TILLR_DRAIN_LANES", "TILLR_DRAIN_MAX_AGENTS", "TILLR_DRAIN_POLICY", "TILLR_DRAIN_PROFILE", "TILLR_DRAIN_PROFILES"} {
@@ -702,5 +707,24 @@ func TestRetryAcceptsRootWithoutStore(t *testing.T) {
 		"--why", "missing store and root",
 	); code != 2 || !strings.Contains(string(out), "--store") {
 		t.Fatalf("retry with empty --root and no --store: code=%d out=%s", code, out)
+	}
+}
+
+func TestTestBinaryDispatchesExecLoopAdapter(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "fixer-gate", "--help")
+	cmd.Env = append(os.Environ(), "TILLR_DRAIN_EXEC_LOOP_ADAPTER=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("exec loop adapter failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "--only") {
+		t.Fatalf("expected fixer-gate --help output to mention --only, got:\n%s", out)
 	}
 }
