@@ -54,6 +54,42 @@ if [ -z "${TILLR_TRACE_DIR:-}" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
+# Skip proc.exec tracing for Nix store wrapper scripts (cc/ld/rustc/etc.):
+# their bash wrappers run hundreds of internal commands per compiler/linker
+# invocation, which otherwise fires the DEBUG trap on every line and bloats
+# proc-exec.jsonl.  TILLR_SEAT_BASH_ENV above still ran, so lane PATH/kill
+# guarantees remain intact.  Do not skip bash/sh binaries themselves (e.g.
+# /nix/store/.../bin/bash -c "cargo test").
+__tillr_proc_is_nix_wrapper() {
+    local target=${0:-} store=${NIX_STORE:-/nix/store}
+    store=${store%/}
+    if [ -z "$target" ] || [ -z "$store" ]; then
+        return 1
+    fi
+    case $target in
+        "$store"/*) ;;
+        *)
+            if [ -L "$target" ]; then
+                target=$({ command readlink -f "$target"; } 2>/dev/null || true)
+            fi
+            case $target in
+                "$store"/*) ;;
+                *) return 1 ;;
+            esac
+            ;;
+    esac
+    case $target in
+        */bin/bash|*/bin/sh|*/bin/bash-*|*/bin/sh-*) return 1 ;;
+    esac
+    return 0
+}
+
+if __tillr_proc_is_nix_wrapper; then
+    unset -f __tillr_proc_is_nix_wrapper
+    return 0 2>/dev/null || exit 0
+fi
+unset -f __tillr_proc_is_nix_wrapper
+
 __tillr_proc_cap=512
 __tillr_proc_pending=0
 __tillr_proc_seq=0

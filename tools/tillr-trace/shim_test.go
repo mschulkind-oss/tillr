@@ -703,3 +703,87 @@ env echo done >/dev/null
 		t.Fatalf("codes = %v, want %v (cmds: %v)", codes, wantCodes, cmds)
 	}
 }
+
+func TestShimSkipsNixStoreWrappersWhileKeepingSeatEnvAndBash(t *testing.T) {
+	work := t.TempDir()
+	loopDir := filepath.Join(work, "nix-loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatalf("mkdir loopDir: %v", err)
+	}
+
+	nixStore := filepath.Join(work, "nix-store")
+	wrapperBinDir := filepath.Join(nixStore, "abc-gcc-wrapper", "bin")
+	if err := os.MkdirAll(wrapperBinDir, 0o755); err != nil {
+		t.Fatalf("mkdir wrapperBinDir: %v", err)
+	}
+	wrapper := filepath.Join(wrapperBinDir, "gcc")
+	wrapperBody := `#!/usr/bin/env bash
+set -euo pipefail
+env echo "wrapped-gcc:${SEAT_ENV_APPLIED:-no}"
+exit 3
+`
+	if err := os.WriteFile(wrapper, []byte(wrapperBody), 0o755); err != nil {
+		t.Fatalf("write wrapper: %v", err)
+	}
+
+	linkDir := filepath.Join(work, "bin")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("mkdir linkDir: %v", err)
+	}
+	wrapperLink := filepath.Join(linkDir, "gcc")
+	if err := os.Symlink(wrapper, wrapperLink); err != nil {
+		t.Fatalf("symlink wrapper: %v", err)
+	}
+
+	seatEnv := filepath.Join(work, "seat-bash-env.sh")
+	if err := os.WriteFile(seatEnv, []byte("SEAT_ENV_APPLIED=yes\n"), 0o644); err != nil {
+		t.Fatalf("write seatEnv: %v", err)
+	}
+
+	env := shimEnv(t, loopDir, "run-nix-1",
+		"NIX_STORE="+nixStore,
+		"TILLR_SEAT_BASH_ENV="+seatEnv,
+	)
+
+	for _, target := range []string{wrapper, wrapperLink} {
+		res := runBash(t, work, env, target)
+		if res.code != 3 || res.stdout != "wrapped-gcc:yes\n" || res.stderr != "" {
+			t.Fatalf("wrapper %s result = %+v", target, res)
+		}
+	}
+
+	procPath := filepath.Join(loopDir, "proc-exec.jsonl")
+	if _, err := os.Stat(procPath); !os.IsNotExist(err) {
+		raw, _ := os.ReadFile(procPath)
+		t.Fatalf("expected no proc-exec.jsonl for Nix wrappers, got:\n%s", raw)
+	}
+
+	// A bash binary living inside NIX_STORE must still trace commands it executes.
+	realBash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("LookPath bash: %v", err)
+	}
+	nixBashDir := filepath.Join(nixStore, "xyz-bash", "bin")
+	if err := os.MkdirAll(nixBashDir, 0o755); err != nil {
+		t.Fatalf("mkdir nixBashDir: %v", err)
+	}
+	nixBash := filepath.Join(nixBashDir, "bash")
+	if err := os.Symlink(realBash, nixBash); err != nil {
+		t.Fatalf("symlink bash: %v", err)
+	}
+
+	cmd := exec.Command(nixBash, "-c", "env echo from-nix-bash")
+	cmd.Dir = work
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("nixBash failed: %v\n%s", err, out)
+	}
+	if string(out) != "from-nix-bash\n" {
+		t.Fatalf("nixBash output = %q", out)
+	}
+	rows := shimRows(t, loopDir)
+	if len(rows) != 1 || rows[0]["cmd"] != "env echo from-nix-bash" {
+		t.Fatalf("expected 1 traced command from nixBash, got: %v", rows)
+	}
+}
