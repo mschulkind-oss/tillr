@@ -10,7 +10,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/briefending"
-	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
@@ -23,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -264,14 +264,72 @@ type StagedItem struct {
 	} `json:"criteria"`
 }
 
-// docsDocumentPattern finds a design document path in a worker's report.
-var DocsDocumentPattern = regexp.MustCompile(`docs/[A-Za-z0-9._/-]+\.md`)
+// DocsDocumentPattern finds a design document path in a worker's report. A path may carry a
+// repository subdirectory before its docs/ segment (for example wharf/docs/design/foo.md).
+var DocsDocumentPattern = regexp.MustCompile(`(?:[A-Za-z0-9._-]+/)*docs/[A-Za-z0-9._/-]+\.md`)
+
+// hasDocsSegment reports whether a repo-relative path has a docs/ segment at its root or below
+// a subdirectory.
+func hasDocsSegment(p string) bool {
+	return strings.HasPrefix(p, "docs/") || strings.Contains(p, "/docs/")
+}
+
+// isPathByte reports whether b can be part of a repository path token.
+func isPathByte(b byte) bool {
+	return b == '/' || b == '\\' || b == '_' || b == '-' || b == '.' ||
+		(b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// continuesPath reports whether s[i:] continues a path token, so a match ending before i is a
+// prefix of a longer name (foo.md/other, foo.mdx) and not a document path. A sentence period
+// after the match does not continue it.
+func continuesPath(s string, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+	b := s[i]
+	if b == '.' {
+		return i+1 < len(s) && isPathByte(s[i+1]) && s[i+1] != '.'
+	}
+	return isPathByte(b)
+}
+
+// checkDocPath accepts a clean repo-relative Markdown path under a docs/ segment, or "".
+func checkDocPath(p string) string {
+	if p == "" || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") ||
+		!strings.HasSuffix(p, ".md") || !hasDocsSegment(p) {
+		return ""
+	}
+	return p
+}
+
+// conflictDocPath normalizes a design document reference from a conflict into a clean
+// repo-relative Markdown path, or "" when the reference is not one. A repo-relative reference
+// with a docs/ segment keeps its subdirectory prefix and must already be clean, so traversal
+// such as wharf/../docs/x.md is refused rather than normalized. A relative reference
+// (foo.md, ./foo.md, ../reference/x.md) resolves against the directory of bodyFile, the
+// conflict's body document.
+func conflictDocPath(raw, bodyFile string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || path.IsAbs(raw) || strings.Contains(raw, "://") || strings.ContainsAny(raw, "\\ \t\n") {
+		return ""
+	}
+	if hasDocsSegment(raw) && !strings.HasPrefix(raw, "./") && !strings.HasPrefix(raw, "../") {
+		if path.Clean(raw) != raw {
+			return ""
+		}
+		return checkDocPath(raw)
+	}
+	return checkDocPath(path.Clean(path.Join(path.Dir(bodyFile), raw)))
+}
 
 // blockConflictPaths is the fence of a design run answering a block conflict. A triage run
 // writes its one document. A filed request has no item block, so its design run may update
 // the design documents under docs/. Any other conflict allows the item's own document,
 // plus the item's design document and, for a definition obstacle, a design document the
-// worker's report names, because the obstacle may be a decision recorded there.
+// worker's report names, because the obstacle may be a decision recorded there. A design
+// document of a nested companion plan keeps its subdirectory prefix, and a relative design
+// reference resolves against the plan's directory.
 func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 	file, _, _ := strings.Cut(c.BodyRef, "#")
 	if c.TriageVersion != "" {
@@ -292,10 +350,21 @@ func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 		}
 		paths = append(paths, p)
 	}
-	add(docintake.TriageDocument(recorded.DesignDoc))
+	designDoc := recorded.DesignDoc
+	if designDoc == "" {
+		designDoc = item.CompanionParentPath(file)
+	}
+	add(conflictDocPath(designDoc, file))
 	if triage.ParseObstacle(c.Text).Kind == triage.ObstacleDefinition {
-		for _, match := range DocsDocumentPattern.FindAllString(c.Text, -1) {
-			add(docintake.TriageDocument(match))
+		for _, loc := range DocsDocumentPattern.FindAllStringIndex(c.Text, -1) {
+			// A match inside a longer token is a tail of an absolute path, a URL, or a longer name.
+			if loc[0] > 0 && isPathByte(c.Text[loc[0]-1]) {
+				continue
+			}
+			if continuesPath(c.Text, loc[1]) {
+				continue
+			}
+			add(conflictDocPath(c.Text[loc[0]:loc[1]], file))
 		}
 	}
 	return paths
