@@ -287,7 +287,14 @@ func TestTheGateReclaimsItsLaneUntilItAnswers(t *testing.T) {
 	other := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	other.cfg.Policy.Backends = l.cfg.Policy.Backends
 	other.cfg.Lanes = l.cfg.Lanes
+	// The gate runs in this process under the real owner. The other pass is a
+	// separate process, so it runs under a foreign owner that cannot see this
+	// loop's in-memory examinations.
+	here := currentLoopOwner
+	owner := foreignOwner(t)
+	currentLoopOwner = func() (*LoopOwner, error) { return &owner, nil }
 	plans, leases, err := other.passPlans(context.Background(), other.cfg.Now())
+	currentLoopOwner = here
 	if err != nil {
 		close(steps.gateRelease)
 		t.Fatal(err)
