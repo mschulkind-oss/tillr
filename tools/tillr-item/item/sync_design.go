@@ -1033,8 +1033,14 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		}
 	}
 
+	mirrored := make(map[string]bool, len(rd.mirroredRoadmaps))
+	for _, rm := range rd.mirroredRoadmaps {
+		mirrored[rm] = true
+	}
+
 	// Close unfinished item-design-* rows whose design_doc is no longer routed,
-	// unless they are standalone design-landing rows whose document still exists.
+	// unless they are standalone design-landing rows whose document still exists
+	// or their governing roadmap was not mirrored in this sync.
 	var unroutedIDs []string
 	var standaloneTargets []string
 	for id, st := range held {
@@ -1048,6 +1054,12 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				if !finished(st.state) || st.state == "landed" {
 					standaloneTargets = append(standaloneTargets, target)
 				}
+				continue
+			}
+			if st.roadmapFile != "" && !mirrored[st.roadmapFile] {
+				continue
+			}
+			if in.Partial && len(in.Roadmaps) > 0 && st.roadmapFile == "" {
 				continue
 			}
 			if !finished(st.state) {

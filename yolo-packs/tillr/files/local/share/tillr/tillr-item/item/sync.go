@@ -559,8 +559,37 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			}
 		}
 	} else if !in.Partial {
-		if _, err := tx.Exec(`UPDATE items SET roadmap_file = '' WHERE roadmap_file != ''`); err != nil {
-			return SyncReport{}, Internalf("clearing roadmap_file: %v", err)
+		mirrored := make(map[string]bool, len(plan.designMirror.mirroredRoadmaps))
+		for _, rm := range plan.designMirror.mirroredRoadmaps {
+			mirrored[rm] = true
+		}
+		rows, err := tx.Reader().Query(`SELECT item_id, COALESCE(roadmap_file, '') FROM items WHERE roadmap_file != ''`)
+		if err != nil {
+			return SyncReport{}, Internalf("reading roadmap_file: %v", err)
+		}
+		var clearIDs []string
+		for rows.Next() {
+			var id, rf string
+			if err := rows.Scan(&id, &rf); err != nil {
+				rows.Close()
+				return SyncReport{}, Internalf("reading roadmap_file: %v", err)
+			}
+			// Preserve roadmap_file on design items whose governing roadmap was not
+			// mirrored in this unscoped sync (for example, a root roadmap.md).
+			if isDesignItemID(id) && !mirrored[rf] {
+				continue
+			}
+			clearIDs = append(clearIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return SyncReport{}, Internalf("reading roadmap_file: %v", err)
+		}
+		rows.Close()
+		for _, id := range clearIDs {
+			if _, err := tx.Exec(`UPDATE items SET roadmap_file = '' WHERE item_id = ?`, id); err != nil {
+				return SyncReport{}, Internalf("clearing roadmap_file: %v", err)
+			}
 		}
 	}
 	// Follow source marks after all successful imports have appended.
@@ -1302,6 +1331,7 @@ type storedState struct {
 	state        string
 	designDoc    string
 	bodyRef      string
+	roadmapFile  string
 	filedBy      string
 	intakeSource string
 	updatedAt    int64
@@ -1331,6 +1361,10 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err != nil {
 		return nil, Internalf("checking intake source: %v", err)
 	}
+	var hasRoadmapFile bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'roadmap_file')`).Scan(&hasRoadmapFile); err != nil {
+		return nil, Internalf("checking roadmap file: %v", err)
+	}
 	kindColumn := "''"
 	designCond := "item_id LIKE 'item-design-%'"
 	if hasKind {
@@ -1340,6 +1374,10 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	intakeSourceColumn := "''"
 	if hasIntakeSource {
 		intakeSourceColumn = "COALESCE(intake_source, '')"
+	}
+	roadmapFileColumn := "''"
+	if hasRoadmapFile {
+		roadmapFileColumn = "COALESCE(roadmap_file, '')"
 	}
 	argsColumn := "0"
 	if hasArgs {
@@ -1352,7 +1390,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if hasRequests {
 		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
 	}
-	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+intakeSourceColumn+`, `+argsColumn+` FROM items`, AddKind)
+	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), `+roadmapFileColumn+`, CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+intakeSourceColumn+`, `+argsColumn+` FROM items`, AddKind)
 	if err != nil {
 		return nil, Internalf("reading the stored items: %v", err)
 	}
@@ -1361,7 +1399,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	for rows.Next() {
 		var id string
 		var st storedState
-		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.intakeSource, &st.storeDeclared); err != nil {
+		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.roadmapFile, &st.filedBy, &st.intakeSource, &st.storeDeclared); err != nil {
 			return nil, Internalf("reading a stored item: %v", err)
 		}
 		held[id] = st

@@ -1679,3 +1679,124 @@ func TestSyncDesignDecidedReleasesStaleDefinitionConflictHold(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSyncLandingOneRoadmapDesignDoesNotCloseSiblings(t *testing.T) {
+	s := syncStore(t)
+	idx := indexForStages(
+		map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"},
+		map[string]string{
+			"docs/design/status-bar.md":        "DECIDED",
+			"docs/design/ui-storybook.md":      "DECIDED",
+			"docs/design/cached-compaction.md": "DECIDED",
+		},
+	)
+	roadmap := strings.Join([]string{
+		"# Roadmap",
+		"1. [Status Bar](docs/design/status-bar.md)",
+		"2. [UI Storybook](docs/design/ui-storybook.md)",
+		"3. [Cached Compaction](docs/design/cached-compaction.md)",
+	}, "\n")
+	designDocs := []item.SyncDocument{
+		doc("docs/design/status-bar.md", "---\ntitle: \"Status Bar\"\nstage: DECIDED\n---\n# Status Bar\n"),
+		doc("docs/design/ui-storybook.md", "---\ntitle: \"UI Storybook\"\nstage: DECIDED\n---\n# UI Storybook\n"),
+		doc("docs/design/cached-compaction.md", "---\ntitle: \"Cached Compaction\"\nstage: DECIDED\n---\n# Cached Compaction\n"),
+	}
+	allDocs := append([]item.SyncDocument{doc("roadmap.md", roadmap)}, designDocs...)
+
+	r1 := syncWithInput(t, s, item.SyncInput{
+		Documents: allDocs,
+		Roadmaps:  []string{"roadmap.md"},
+		Partial:   true,
+		Index:     idx,
+		At:        syncAt,
+	})
+	if len(r1.Created) != 3 {
+		t.Fatalf("created = %v, want 3 design items", r1.Created)
+	}
+	for _, id := range []string{
+		"item-design-design-status-bar",
+		"item-design-design-ui-storybook",
+		"item-design-design-cached-compaction",
+	} {
+		if got := column(t, s, `SELECT roadmap_file FROM items WHERE item_id=?`, id); got != "roadmap.md" {
+			t.Fatalf("%s roadmap_file = %q, want roadmap.md", id, got)
+		}
+	}
+
+	// Land item-design-design-status-bar.
+	exec(t, s, `UPDATE items SET state = 'landed' WHERE item_id = 'item-design-design-status-bar'`)
+
+	// 1. An unscoped sync (without root roadmap.md in Documents) must not close
+	// still-routed sibling items whose governing roadmap was not mirrored.
+	syncWithInput(t, s, item.SyncInput{
+		Documents: designDocs,
+		Index:     idx,
+		At:        syncAt.Add(time.Minute),
+	})
+	for _, id := range []string{"item-design-design-ui-storybook", "item-design-design-cached-compaction"} {
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+			t.Fatalf("after unscoped sync 1, sibling %s state = %q, want in-queue", id, got)
+		}
+	}
+	// 2. A second unscoped sync must also leave them open (roadmap_file preserved).
+	syncWithInput(t, s, item.SyncInput{
+		Documents: designDocs,
+		Index:     idx,
+		At:        syncAt.Add(2 * time.Minute),
+	})
+	for _, id := range []string{"item-design-design-ui-storybook", "item-design-design-cached-compaction"} {
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+			t.Fatalf("after unscoped sync 2, sibling %s state = %q, want in-queue", id, got)
+		}
+	}
+	// 3. A scoped sync on a different roadmap must also leave them open.
+	syncWithInput(t, s, item.SyncInput{
+		Documents: append([]item.SyncDocument{doc("docs/other/roadmap.md", "# Other\n")}, designDocs...),
+		Roadmaps:  []string{"docs/other/roadmap.md"},
+		Partial:   true,
+		Index:     idx,
+		At:        syncAt.Add(3 * time.Minute),
+	})
+	for _, id := range []string{"item-design-design-ui-storybook", "item-design-design-cached-compaction"} {
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+			t.Fatalf("after other-roadmap sync, sibling %s state = %q, want in-queue", id, got)
+		}
+	}
+	// 4. Re-syncing with --roadmap roadmap.md keeps both siblings in-queue.
+	syncWithInput(t, s, item.SyncInput{
+		Documents: allDocs,
+		Roadmaps:  []string{"roadmap.md"},
+		Partial:   true,
+		Index:     idx,
+		At:        syncAt.Add(4 * time.Minute),
+	})
+
+	for _, id := range []string{"item-design-design-ui-storybook", "item-design-design-cached-compaction"} {
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+			t.Fatalf("sibling %s state = %q, want in-queue", id, got)
+		}
+	}
+
+	// 5. Explicitly unrouting a sibling on its mirrored roadmap still closes it.
+	unroutedRoadmap := strings.Join([]string{
+		"# Roadmap",
+		"1. [Status Bar](docs/design/status-bar.md)",
+		"2. [UI Storybook](docs/design/ui-storybook.md)",
+	}, "\n")
+	syncWithInput(t, s, item.SyncInput{
+		Documents: append([]item.SyncDocument{doc("roadmap.md", unroutedRoadmap)}, designDocs...),
+		Roadmaps:  []string{"roadmap.md"},
+		Partial:   true,
+		Index:     idx,
+		At:        syncAt.Add(5 * time.Minute),
+	})
+	if got := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-ui-storybook'`); got != "in-queue" {
+		t.Fatalf("still-routed sibling state = %q, want in-queue", got)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-cached-compaction'`); got != "closed" {
+		t.Fatalf("unrouted sibling state = %q, want closed", got)
+	}
+	if got := column(t, s, `SELECT close_reason FROM items WHERE item_id='item-design-design-cached-compaction'`); got != "design no longer routed by mirrored roadmap" {
+		t.Fatalf("unrouted sibling close_reason = %q", got)
+	}
+}
