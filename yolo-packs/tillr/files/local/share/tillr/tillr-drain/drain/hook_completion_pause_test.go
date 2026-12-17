@@ -19,7 +19,7 @@ type countedCompletion struct {
 
 func (s *countedCompletion) Run(_ context.Context, req run.Request) (run.Record, string, error) {
 	s.resumed = append(s.resumed, req)
-	return run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z"}, "", nil
+	return run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z"}, "RESULT: done\n", nil
 }
 
 func (s *countedCompletion) CompleteItem(context.Context, string, string, string, definition.Definition) (bool, error) {
@@ -55,12 +55,17 @@ func testHookCompletionPausedParallelMember(t *testing.T, staged bool) {
 		writeForkFile(t, filepath.Join(dir, BriefFile), "a staged reader\n")
 		writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
 	}
+	reportPath := filepath.Join(t.TempDir(), "first.log")
+	writeForkFile(t, reportPath, "RESULT: done\n")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for i, node := range parallelNodes(d) {
 			if err := startNode(tx, node); err != nil {
 				return err
 			}
 			rec := run.Record{RunID: node.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z"}
+			if i == 0 {
+				rec.ArtifactRefs = []run.ArtifactRef{{Kind: "report", Ref: reportPath}}
+			}
 			if i == 1 {
 				rec.State, rec.ExitCode = run.StatePaused, nil
 			}
@@ -77,7 +82,7 @@ func testHookCompletionPausedParallelMember(t *testing.T, staged bool) {
 		t.Fatal(err)
 	}
 	l.cfg.ChildEnv = []string{"PATH=" + filepath.Dir(bin) + ":" + os.Getenv("PATH")}
-	outcome := l.settleHookGroup(context.Background(), &pendingWork{Decision: d}, &LoopResult{}, &PassTiming{})
+	outcome := l.settleHookGroup(context.Background(), &pendingWork{Decision: d}, &LoopResult{}, &PassTiming{}, nil)
 	if outcome.err != nil || outcome.stop != "" {
 		t.Fatalf("settlement: %+v", outcome)
 	}

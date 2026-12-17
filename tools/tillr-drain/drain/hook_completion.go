@@ -169,18 +169,23 @@ func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifact
 	return true, nil
 }
 
-// settleHookGroup completes an ended reader group once, without the Git-only
-// parallel boundary or candidate policy. Each run still gets its spend receipt.
-func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *LoopResult, timing *PassTiming) laneOutcome {
+// settleHookGroup settles an ended non-landing parallel group once, without
+// Git boundary or candidate policy. Each run gets its spend receipt, reader
+// outputs are validated and recorded as node_artifacts, and the workflow
+// advances to any ready downstream node; complete-item runs only when no
+// downstream node remains.
+func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *LoopResult, timing *PassTiming, watched []string) laneOutcome {
 	d := work.Decision
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return laneOutcome{err: err}
 	}
 	nodes := parallelNodes(d)
-	var records []run.Record
+	recs := make([]run.Record, len(nodes))
+	logs := make([]string, len(nodes))
+	var spend []run.Record
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		for _, node := range nodes {
+		for i, node := range nodes {
 			rec, err := terminalRecord(r, node.RunRequest.RunID)
 			if err != nil {
 				return err
@@ -188,7 +193,37 @@ func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *L
 			if rec == nil {
 				return fmt.Errorf("parallel node %s has no terminal record", node.RunRequest.RunID)
 			}
-			records = append(records, *rec)
+			recs[i] = *rec
+			logs[i] = logTail(rec.ArtifactRefs)
+		}
+		if d.RunRequest != nil && d.RunRequest.ReadOnlyGroup != "" {
+			rows, err := r.Query(`SELECT run_id FROM read_only_runs WHERE group_id=?`, d.RunRequest.ReadOnlyGroup)
+			if err != nil {
+				return err
+			}
+			var ids []string
+			for rows.Next() {
+				var id string
+				if err = rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				ids = append(ids, id)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				rec, err := terminalRecord(r, id)
+				if err != nil {
+					return err
+				}
+				if rec != nil {
+					spend = append(spend, *rec)
+				}
+			}
 		}
 		return nil
 	})
@@ -196,60 +231,59 @@ func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *L
 	if err != nil {
 		return laneOutcome{err: err}
 	}
-	paused := false
-	for i, rec := range records {
+	if len(spend) == 0 {
+		spend = recs
+	}
+	for _, rec := range spend {
 		if err := l.recordSettlementSpend(ctx, timing.TickID, work.LoopID, rec); err != nil {
 			return laneOutcome{err: err}
 		}
 		l.countSettledSpend(result, rec, work.LoopID)
-		if rec.State == run.StatePaused {
-			node := nodes[i]
-			resumed, _, stop, err := l.resumeAfterWall(ctx, node.LaneID, *node.RunRequest, l.lanePath(node.LaneID), rec, timing.TickID, l.cfg.Now(), result, nil)
-			if err != nil || stop != "" {
-				return laneOutcome{err: err, stop: stop}
-			}
-			if resumed.State == run.StatePaused {
-				return laneOutcome{}
-			}
-			if resumed.RunID != "" {
-				continue
-			}
-			// No session to resume: retain the unjudged-node hold rather
-			// than asking the definition to finish a paused session.
-			if err := l.nodeOutcome(ctx, node, "unjudged"); err != nil {
-				return laneOutcome{err: err}
-			}
-			paused = true
-		}
 	}
-	if paused {
-		return laneOutcome{err: l.markExamined(ctx, d)}
+	if handled, outcome := l.checkHookGroupReadOnlyBoundary(ctx, d, nodes, result); handled {
+		return outcome
 	}
-	if l.nonLanding && d.RunRequest != nil && len(nodes) > 0 && !isParallelWriterDecision(nodes[0]) {
-		target := l.plainWorkingTarget(d)
-		violations, restored, err := l.checkPlainReadOnlyTarget(ctx, d.RunRequest.RunID, target)
-		if err != nil {
+	failed, retry, infraRetry := false, false, false
+	for i, node := range nodes {
+		var outcome string
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, node.RunRequest.RunID).Scan(&outcome)
+		}); err != nil {
 			return laneOutcome{err: err}
 		}
-		if len(violations) > 0 {
-			for _, node := range nodes {
-				if err := l.nodeOutcome(ctx, node, "refused"); err != nil {
-					return laneOutcome{err: err}
-				}
+		if outcome == "running" || outcome == "interrupted" || (outcome == "unjudged" && ClassifyAttempt(recs[i], logs[i]) != AttemptUnjudged && recs[i].State != run.StatePaused) {
+			updated, rec, log, ending, settled := l.settleParallelReader(ctx, work, node, recs[i], logs[i], result, timing, watched)
+			if settled.err != nil || settled.stop != "" || ending == "" {
+				return settled
 			}
-			detail := fmt.Sprintf("%s: parallel read_only group violated its worktree boundary (%s)", ScopeEscape, violations[0].Detail)
-			if !restored {
-				detail += " (restore failed)"
-			}
-			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: target, RefusalDetail: detail}
-			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
-				return laneOutcome{err: err}
-			}
-			if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, "", detail); stop != "" {
-				return laneOutcome{err: retainedAfter(d.LaneID, stop)}
-			}
-			return laneOutcome{err: l.markExamined(ctx, d)}
+			nodes[i], recs[i], logs[i], outcome = updated, rec, log, ending
 		}
+		retry = retry || strings.HasPrefix(outcome, "workflow-node-")
+		infraRetry = infraRetry || outcome == "workflow-node-restart"
+		failed = failed || outcome == "failed" || outcome == "fault" || outcome == "blocked" || outcome == "unjudged" || outcome == "refused"
+	}
+	if handled, outcome := l.checkHookGroupReadOnlyBoundary(ctx, d, nodes, result); handled {
+		return outcome
+	}
+	if failed {
+		if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, "", "read-only nodes failed"); stop != "" {
+			return laneOutcome{err: retainedAfter(d.LaneID, stop)}
+		}
+		return laneOutcome{err: l.markExamined(ctx, d)}
+	}
+	if retry {
+		reason := "workflow-node-interrupted"
+		if infraRetry {
+			reason = "workflow-node-restart"
+		}
+		return laneOutcome{err: l.advanceParallelRetry(ctx, work, nodes, reason)}
+	}
+	next, err := l.nextWorkflowNode(ctx, d)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	if next >= 0 {
+		return laneOutcome{err: l.advanceNode(ctx, d, work.BaseSHA, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), "node-report.md"))}
 	}
 	outcome := l.settleHook(ctx, d, result)
 	if terminal := asItemTerminal(outcome.err); terminal != nil {
@@ -258,6 +292,37 @@ func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *L
 		outcome.err = l.markExamined(ctx, d)
 	}
 	return outcome
+}
+
+func (l *Loop) checkHookGroupReadOnlyBoundary(ctx context.Context, d Decision, nodes []Decision, result *LoopResult) (bool, laneOutcome) {
+	if !l.nonLanding || d.RunRequest == nil || len(nodes) == 0 || isParallelWriterDecision(nodes[0]) {
+		return false, laneOutcome{}
+	}
+	target := l.plainWorkingTarget(d)
+	violations, restored, err := l.checkPlainReadOnlyTarget(ctx, d.RunRequest.RunID, target)
+	if err != nil {
+		return true, laneOutcome{err: err}
+	}
+	if len(violations) == 0 {
+		return false, laneOutcome{}
+	}
+	for _, node := range nodes {
+		if err := l.nodeOutcome(ctx, node, "refused"); err != nil {
+			return true, laneOutcome{err: err}
+		}
+	}
+	detail := fmt.Sprintf("%s: parallel read_only group violated its worktree boundary (%s)", ScopeEscape, violations[0].Detail)
+	if !restored {
+		detail += " (restore failed)"
+	}
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: target, RefusalDetail: detail}
+	if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+		return true, laneOutcome{err: err}
+	}
+	if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, "", detail); stop != "" {
+		return true, laneOutcome{err: retainedAfter(d.LaneID, stop)}
+	}
+	return true, laneOutcome{err: l.markExamined(ctx, d)}
 }
 
 func isReadOnlyNoCommitStage(d Decision) bool {

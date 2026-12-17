@@ -122,6 +122,106 @@ func TestHookCompletionParallelPlainDirectory(t *testing.T) {
 	assertHookReceipt(t, f)
 }
 
+func TestHookCompletionIntermediateParallelReadOnlyAdvances(t *testing.T) {
+	f, steps, stager := hookFixture(t, `echo '{"state":"confirmed","reason":"evidence checked","resolves_via":"doc:evidence.md"}'`, true)
+	f.policy.Seats = map[string]string{"build": "fixture"}
+	f.policy.SeatLists = map[string][]string{"build": {"fixture"}}
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	observations := filepath.Join(scratch(t, "parallel-observations"), "calls")
+	adapter := stub(t, "parallel-adapter", fmt.Sprintf(`set -eu
+printf '%%s|%%s\n' "${TILLR_NODE_ID-}" "${TILLR_RUN_ID-}" >> %q
+case "${TILLR_NODE_ID-}" in
+  track-*)
+    art=%q"/.tillr/loop/${TILLR_RUN_ID}/artifacts"
+    mkdir -p "$art"
+    printf 'variant-%%s\n' "${TILLR_NODE_ID}" > "$art/variant"
+    printf '{"track":"%%s"}\n' "${TILLR_NODE_ID}" > "$art/provenance"
+    ;;
+esac
+printf 'RESULT: done\n'`, observations, f.root))
+	backend := f.policy.Backends["fixture"]
+	backend.Adapter = adapter
+	f.policy.Backends["fixture"] = backend
+	writeFile(t, filepath.Join(f.root, "config/tillr/workflows/tracks@v1.json"), `{"name":"tracks","version":1,"stages":[{"id":"track-1","kind":"agent","seat":"build","access":"read_only","outputs":{"variant":"markdown","provenance":"json"}},{"id":"track-2","kind":"agent","seat":"build","access":"read_only","outputs":{"variant":"markdown","provenance":"json"}},{"id":"track-3","kind":"agent","seat":"build","access":"read_only","outputs":{"variant":"markdown","provenance":"json"}},{"id":"synthesize","kind":"agent","seat":"build","access":"read_only"}],"edges":[{"from_node":"track-1","to_node":"synthesize"},{"from_node":"track-2","to_node":"synthesize"},{"from_node":"track-3","to_node":"synthesize"}]}`)
+	s, err := store.Open(context.Background(), f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='tracks@v1' WHERE item_id='finding'`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if err := os.MkdirAll(filepath.Join(f.laneRoot, fmt.Sprintf("lane-%d", i)), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := f.newLoopWith(t, 5, steps, stager, os.Stderr).Run(context.Background())
+	if err != nil || result.Landed != 0 || result.Candidates != 0 {
+		t.Fatalf("intermediate parallel completion: %+v %v", result, err)
+	}
+	assertHookReceipt(t, f)
+	rawObs, err := os.ReadFile(observations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawObs)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("node runs = %d (%q), want 4 (3 tracks + synthesize)", len(lines), string(rawObs))
+	}
+	if !strings.HasPrefix(lines[3], "synthesize|") {
+		t.Fatalf("final node = %q, want synthesize after parallel tracks", lines[3])
+	}
+	s, err = store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var artifacts int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM node_artifacts WHERE item_id='finding' AND attempt=1`).Scan(&artifacts); err != nil {
+			return err
+		}
+		if artifacts != 6 {
+			t.Errorf("node_artifacts count = %d, want 6", artifacts)
+		}
+		var refusals int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.refusal'`).Scan(&refusals); err != nil {
+			return err
+		}
+		if refusals != 0 {
+			t.Errorf("drain.refusal count = %d, want 0", refusals)
+		}
+		rows, err := r.Query(`SELECT node_id, outcome FROM node_runs WHERE item_id='finding' AND attempt=1 ORDER BY rowid`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		outcomes := map[string]string{}
+		for rows.Next() {
+			var nodeID, outcome string
+			if err := rows.Scan(&nodeID, &outcome); err != nil {
+				return err
+			}
+			outcomes[nodeID] = outcome
+		}
+		for _, id := range []string{"track-1", "track-2", "track-3", "synthesize"} {
+			if outcomes[id] != "passed" {
+				t.Errorf("node %s outcome = %q, want passed", id, outcomes[id])
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHookCompletionCommandWorkflowDirectoryAndEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string

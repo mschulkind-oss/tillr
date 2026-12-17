@@ -537,7 +537,7 @@ func parallelTerminal(r *store.Reader, d Decision) (bool, error) {
 
 func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *LoopResult, timing *PassTiming, watched []string) laneOutcome {
 	if l.nonLanding {
-		return l.settleHookGroup(ctx, work, result, timing)
+		return l.settleHookGroup(ctx, work, result, timing, watched)
 	}
 	if isParallelWriterDecision(work.Decision) {
 		return l.settleParallelWriters(ctx, work, result, timing, watched)
@@ -729,6 +729,9 @@ func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *Lo
 func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node Decision, rec run.Record, log string, result *LoopResult, timing *PassTiming, watched []string) (Decision, run.Record, string, string, laneOutcome) {
 	d := work.Decision
 	target, head := l.laneTarget(d.LaneID), d.NodeBaseSHA
+	if l.nonLanding {
+		target = l.plainWorkingTarget(d)
+	}
 	var err error
 	stage := node.Workflow.Stages[node.NodeIndex]
 	if stage.Kind == "agent" {
@@ -850,9 +853,13 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 		case footer != "done":
 			outcome = "blocked"
 			if footer == "blocked" {
-				if writer, _ := missingCandidateFinding(node, work.BaseSHA, head, "", log); writer >= 0 {
-					outcome = missingCandidateOutcome
-				} else if err = l.reportedBlock(ctx, node, log); err != nil {
+				if !l.nonLanding {
+					if writer, _ := missingCandidateFinding(node, work.BaseSHA, head, "", log); writer >= 0 {
+						outcome = missingCandidateOutcome
+						break
+					}
+				}
+				if err = l.reportedBlock(ctx, node, log); err != nil {
 					return node, rec, log, "", laneOutcome{err: err}
 				}
 			}
