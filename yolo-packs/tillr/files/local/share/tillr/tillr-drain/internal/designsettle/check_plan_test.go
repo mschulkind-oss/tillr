@@ -307,3 +307,75 @@ depends-on:
 		}
 	})
 }
+
+// TestValidateCompanionPlansPreexistingTaskInvalid pins the plan-task-invalid fence to errors the
+// candidate introduces: a plan already invalid at base_sha passes a link-only edit, while a new
+// invalid task in the same plan still refuses.
+func TestValidateCompanionPlansPreexistingTaskInvalid(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const header = `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Missing criteria
+- **After:** none
+- **Seat:** build
+- Read [the design](example.md) first.
+`
+	const linkEdited = `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Missing criteria
+- **After:** none
+- **Seat:** build
+- Read [the design](example.md#example) first.
+`
+	const newInvalid = linkEdited + `
+### Task s2: Also missing criteria
+- **After:** none
+- **Seat:** build
+`
+
+	t.Run("link-only edit on plan invalid at base passes", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		base := commitFile(t, dir, "docs/design/example-plan.md", header)
+		head := commitFile(t, dir, "docs/design/example-plan.md", linkEdited)
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("got = %q, want empty (pre-existing plan-task-invalid must not refuse a link-only edit)", got)
+		}
+	})
+
+	t.Run("new invalid task on plan invalid at base still refuses", func(t *testing.T) {
+		dir, _ := initGitRepo(t)
+		commitFile(t, dir, "docs/design/example.md", "---\ntitle: Example\nstage: DECIDED\nstatus: accepted\n---\n# Example\n")
+		base := commitFile(t, dir, "docs/design/example-plan.md", header)
+		head := commitFile(t, dir, "docs/design/example-plan.md", newInvalid)
+		got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateCompanionPlans: %v", err)
+		}
+		if !strings.Contains(got, "plan-task-invalid") || !strings.Contains(got, "Also missing criteria") {
+			t.Fatalf("got = %q, want plan-task-invalid for the new task s2", got)
+		}
+		if strings.Contains(got, "Missing criteria") && !strings.Contains(got, "Also missing criteria") {
+			t.Fatalf("got = %q, pre-existing s1 finding leaked", got)
+		}
+	})
+}

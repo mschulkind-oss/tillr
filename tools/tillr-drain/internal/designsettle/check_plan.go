@@ -70,6 +70,7 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 
 	var findings []string
 	loadHead := headDocumentLoader(ctx, worktree, headSHA, git)
+	loadBase := headDocumentLoader(ctx, worktree, baseSHA, git)
 	for _, p := range plansToCheck {
 		planContent, err := readCandidateFile(ctx, worktree, headSHA, p, git)
 		if err != nil {
@@ -79,7 +80,19 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 		if err != nil {
 			return "", err
 		}
-		for _, f := range report.Findings {
+		headFindings := report.Findings
+		baseContent, existedInBase, err := readBaseCompanionPlan(ctx, worktree, baseSHA, p, git)
+		if err != nil {
+			return "", err
+		}
+		if existedInBase {
+			baseReport, err := item.CheckCompanionPlanContent(worktree, p, []byte(baseContent), item.CheckPlanOptions{LoadDocument: loadBase})
+			if err != nil {
+				return "", err
+			}
+			headFindings = newTaskInvalidFindings(headFindings, baseReport.Findings)
+		}
+		for _, f := range headFindings {
 			if f.Heading != "" {
 				findings = append(findings, fmt.Sprintf("%s: %s:%d (%s): %s", f.Rule, f.File, f.Line, f.Heading, f.Message))
 			} else {
@@ -88,6 +101,45 @@ func ValidateCompanionPlans(ctx context.Context, worktree, baseSHA, headSHA stri
 		}
 	}
 	return strings.Join(findings, "; "), nil
+}
+
+// readBaseCompanionPlan reads a plan's bytes at baseSHA; existed is false when the path is absent there.
+func readBaseCompanionPlan(ctx context.Context, worktree, baseSHA, p string, git GitRunner) (content string, existed bool, err error) {
+	if _, err := git(ctx, worktree, "cat-file", "-e", baseSHA+":"+p); err != nil {
+		return "", false, nil
+	}
+	content, err = git(ctx, worktree, "show", baseSHA+":"+p)
+	if err != nil {
+		return "", false, err
+	}
+	return content, true, nil
+}
+
+// newTaskInvalidFindings keeps every head finding except a plan-task-invalid finding that the
+// same plan already carried at base_sha. Matching ignores line numbers, so an edit that shifts
+// a pre-existing defect does not count as new; each base finding absorbs at most one head finding.
+func newTaskInvalidFindings(head, base []item.SyncNote) []item.SyncNote {
+	preexisting := map[string]int{}
+	for _, f := range base {
+		if f.Rule == ruleTaskInvalidName {
+			preexisting[taskInvalidKey(f)]++
+		}
+	}
+	var kept []item.SyncNote
+	for _, f := range head {
+		if f.Rule == ruleTaskInvalidName && preexisting[taskInvalidKey(f)] > 0 {
+			preexisting[taskInvalidKey(f)]--
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return kept
+}
+
+const ruleTaskInvalidName = "plan-task-invalid"
+
+func taskInvalidKey(f item.SyncNote) string {
+	return f.ItemID + "\x00" + f.Heading + "\x00" + f.Message
 }
 
 // headDocumentLoader reads documents from headSHA only. A path absent at headSHA is reported as
