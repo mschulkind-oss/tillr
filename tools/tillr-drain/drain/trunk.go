@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // Broken-trunk detection and healing.
@@ -2627,14 +2628,14 @@ func (l *Loop) retitleIntermittentFixer(ctx context.Context, candidate Candidate
 		return candidate, err
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", candidate.Worktree, "commit-tree", strings.TrimSpace(tree), "-p", candidate.BaseSHA, "-m", msg)
-	cmd.Env = append(os.Environ(),
+	subprocenv.Git(nil, "").WithMergeRaw(
 		"GIT_AUTHOR_NAME="+an,
 		"GIT_AUTHOR_EMAIL="+ae,
 		"GIT_AUTHOR_DATE="+ai,
 		"GIT_COMMITTER_NAME="+cn,
 		"GIT_COMMITTER_EMAIL="+ce,
 		"GIT_COMMITTER_DATE="+l.cfg.Now().UTC().Format(time.RFC3339),
-	)
+	).Apply(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return candidate, Externalf("retitling intermittent fixer %s: %v (%s)", candidate.ItemID, err, strings.TrimSpace(string(out)))

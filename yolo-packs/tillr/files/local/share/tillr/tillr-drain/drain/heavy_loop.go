@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 type heavyParentCtxKey struct{}
@@ -967,6 +968,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		return detachedHeavyHandle{}, false, Externalf("creating heavy proof readiness pipe: %v", err)
 	}
 	cmd := exec.Command(self, "--tillr-heavy-proof", specPath)
+	subprocenv.Tool(nil).Apply(cmd)
 	cmd.Dir = absRoot
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if procSteps.priority.Mechanism() == "cgroup" {

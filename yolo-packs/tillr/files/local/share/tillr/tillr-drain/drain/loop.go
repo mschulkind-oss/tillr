@@ -56,6 +56,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"github.com/mschulkind-oss/tillr/vantage"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -7475,11 +7476,7 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		} else {
 			cmd = exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
 		}
-		baseEnv := os.Environ()
-		if len(l.cfg.ChildEnv) > 0 {
-			baseEnv = append(baseEnv, l.cfg.ChildEnv...)
-		}
-		cmd.Env = withGitCeilingEnv(baseEnv, l.cfg.LaneRoot)
+		subprocenv.Git(nil, laneCeilingDir(l.cfg.LaneRoot)).WithMergeRaw(l.cfg.ChildEnv...).Apply(cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

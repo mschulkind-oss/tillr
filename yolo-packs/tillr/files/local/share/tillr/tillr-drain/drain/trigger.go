@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // DefaultFallbackPollInterval is 15 seconds: the fallback store reconciliation
@@ -281,6 +282,7 @@ func (l *Loop) ensureRelayStarted(ctx context.Context) error {
 		return err
 	}
 	cmd := exec.Command(bin, "notify", "serve", "--store", l.cfg.Store, "--idle-exit", idleExit.String())
+	subprocenv.Tool(nil).Apply(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err

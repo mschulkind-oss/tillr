@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -247,7 +248,9 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 	var changedPaths []string
 	hasChangedPaths := false
 	if baseSHA != "" && headSHA != "" {
-		out, diffErr := exec.CommandContext(ctx, "git", "-C", worktree, "diff", "--name-only", "-z", baseSHA+".."+headSHA).Output()
+		diffCmd := exec.CommandContext(ctx, "git", "-C", worktree, "diff", "--name-only", "-z", baseSHA+".."+headSHA)
+		subprocenv.Git(nil, laneCeilingDir(laneRoot)).Apply(diffCmd)
+		out, diffErr := diffCmd.Output()
 		if ctx.Err() != nil {
 			return false, "", ctx.Err()
 		}
@@ -261,10 +264,8 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 		}
 	}
 
-	baseEnv := withGitCeilingEnv(
-		append(withoutProcessEnv(os.Environ(), append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...), "PYTHONDONTWRITEBYTECODE=1"),
-		laneRoot,
-	)
+	baseEnv := subprocenv.WorkerIsolated(nil).WithStrip(append([]string{"PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...).WithSet("PYTHONDONTWRITEBYTECODE", "1").Build()
+	laneSpec := childSpec(baseEnv, laneRoot)
 
 	for _, decl := range decls {
 		if hasChangedPaths && len(decl.Reads) > 0 && !directReadsMatch(decl.Reads, changedPaths) {
@@ -298,7 +299,7 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 		}
 		cmd := exec.CommandContext(ctx, prog, argv[1:]...)
 		cmd.Dir = worktree
-		cmd.Env = baseEnv
+		laneSpec.Apply(cmd)
 		var outBuf bytes.Buffer
 		cmd.Stdout = &outBuf
 		cmd.Stderr = &outBuf
@@ -460,7 +461,9 @@ func (l *Loop) attemptGateRecovery(ctx context.Context, c Candidate, trigger str
 		return GateOutcome{}, false, nil
 	}
 	candidateBin := filepath.Join(recoveryDir, "tillr-gate")
-	buildEnv := goflags.EnsureTrimpathSlice(os.Environ())
+	buildSpec := subprocenv.Tool(nil)
+	buildSpec.EnsureTrimpath = true
+	buildEnv := buildSpec.Build()
 	buildArgs := []string{"build"}
 	if goflags.TrimpathEnabledSlice(buildEnv) {
 		buildArgs = append(buildArgs, "-trimpath")
@@ -468,7 +471,7 @@ func (l *Loop) attemptGateRecovery(ctx context.Context, c Candidate, trigger str
 	buildArgs = append(buildArgs, "-o", candidateBin, ".")
 	buildCmd := exec.CommandContext(ctx, "go", buildArgs...)
 	buildCmd.Dir = gateSrcDir
-	buildCmd.Env = buildEnv
+	buildSpec.Apply(buildCmd)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return GateOutcome{}, false, ctx.Err()

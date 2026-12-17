@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // SessionIDFile (session.go) is the harness session this run is launched under. It is staged
@@ -1726,7 +1727,7 @@ func (s *LaneStager) cleanWorktreeForReuse(ctx context.Context, worktree string)
 	}
 	if len(poolCfg.DepsSyncCmd) > 0 {
 		stateFile := filepath.Join(filepath.Dir(worktree), ".slot-sync-state.json")
-		syncEnv := lanepool.SharedCacheEnv(os.Environ(), "", s.LaneRoot, poolCfg.Tier2Dir)
+		syncEnv := lanepool.SharedCacheEnv(subprocenv.Tool(nil).Build(), "", s.LaneRoot, poolCfg.Tier2Dir)
 		if _, _, err := lanepool.SyncDeps(ctx, worktree, stateFile, poolCfg.PreservePaths, poolCfg.Lockfiles, poolCfg.DepsSyncCmd, syncEnv); err != nil {
 			return err
 		}
@@ -1877,11 +1878,7 @@ func (s *LaneStager) git(ctx context.Context, dir string, args ...string) (strin
 		gitBin = resolved
 	}
 	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
-	baseEnv := os.Environ()
-	if len(s.GitEnv) > 0 {
-		baseEnv = append(baseEnv, s.GitEnv...)
-	}
-	cmd.Env = withGitCeilingEnv(baseEnv, s.LaneRoot)
+	subprocenv.Git(nil, laneCeilingDir(s.LaneRoot)).WithMergeRaw(s.GitEnv...).Apply(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -2177,7 +2174,7 @@ func sharedDependencyGit(ctx context.Context, worktree string, gitEnv []string, 
 		gitBin = resolved
 	}
 	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", worktree}, args...)...)
-	cmd.Env = withGitCeilingEnv(append(os.Environ(), gitEnv...), laneRoot)
+	subprocenv.Git(nil, laneCeilingDir(laneRoot)).WithMergeRaw(gitEnv...).Apply(cmd)
 	out, err := cmd.Output()
 	return string(out), err
 }

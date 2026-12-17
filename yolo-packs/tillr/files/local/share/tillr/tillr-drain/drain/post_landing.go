@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -655,10 +656,7 @@ func actionCommandWithCPU(ctx context.Context, root, program string, args ...str
 func actionCommandWithCPUEnv(ctx context.Context, base []string, root, program string, args ...string) (string, *int64, string, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = root
-	if base == nil {
-		base = os.Environ()
-	}
-	cmd.Env = withoutProcessEnv(base, "TILLR_SQLITE_TRACE")
+	subprocenv.Tool(base).Apply(cmd)
 	output, err := cmd.CombinedOutput()
 	cpuMS, cpuSource := cmdCPUMS(cmd)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // SyncOutcome is what the loop's startup sync did, read from the item.sync record the item
@@ -154,9 +155,7 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	cmd := exec.CommandContext(ctx, s.ItemBin, args...)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
-	if len(s.ChildEnv) > 0 || s.BaseEnv != nil {
-		cmd.Env = append(s.baseEnv(), s.ChildEnv...)
-	}
+	subprocenv.FromBase(append(s.baseEnv(), s.ChildEnv...)).Apply(cmd)
 	if s.childEnvValue("TILLR_SQLITE_TRACE") == "1" {
 		traces := &sqliteTraceForwarder{Output: s.traceWriter()}
 		cmd.Stderr = io.MultiWriter(&stderr, traces)

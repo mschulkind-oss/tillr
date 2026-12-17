@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
@@ -294,7 +295,7 @@ func (s *ProcessSteps) baseEnv() []string {
 	if s != nil && s.BaseEnv != nil {
 		return append([]string(nil), s.BaseEnv...)
 	}
-	return os.Environ()
+	return subprocenv.FromHost().Build()
 }
 
 func (s *ProcessSteps) traceWriter() io.Writer {
@@ -458,7 +459,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		}
 	}
 	runEnv = lanepool.SharedCacheEnv(runEnv, s.childEnvValue(detachedpool.ScratchDirEnv), s.LaneRoot, "")
-	cmd.Env = withGitCeilingEnv(runEnv, s.LaneRoot)
+	childSpec(runEnv, s.LaneRoot).Apply(cmd)
 	// Both streams are regular files: even stdout must survive replacement of
 	// the loop. Close the parent's handles immediately after inheritance so the
 	// loop only opens files to read once the run has finished.
@@ -1460,7 +1461,7 @@ func superviseDetachedGate(args []string) int {
 
 	child := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	child.Dir = spec.Cwd
-	child.Env = spec.Env
+	subprocenv.FromBase(spec.Env).Apply(child)
 	child.Stdout = stdoutFile
 	child.Stderr = stderrFile
 	if stdinFile != nil {
@@ -1817,7 +1818,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 			strip = append(strip, gateHintEnv...)
 			baseEnv = withoutProcessEnv(baseEnv, strip...)
 		}
-		cmd.Env = withGitCeilingEnv(append(baseEnv, env...), s.LaneRoot)
+		childSpec(append(baseEnv, env...), s.LaneRoot).Apply(cmd)
 	} else {
 		baseEnv := env
 		if gateCheck {
@@ -1828,7 +1829,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 			cmd = s.stepCommand(ctx, argv, nil)
 			strip := append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)
 			strip = append(strip, gateHintEnv...)
-			cmd.Env = append(withoutProcessEnv(cmd.Env, strip...), env...)
+			subprocenv.FromBase(append(withoutProcessEnv(cmd.Env, strip...), env...)).Apply(cmd)
 		} else {
 			cmd = s.stepCommand(ctx, argv, baseEnv)
 		}
@@ -1930,6 +1931,28 @@ func (s *ProcessSteps) gitCeilingEnv() []string {
 		return nil
 	}
 	return []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(abs)}
+}
+
+// laneCeilingDir is the directory git may not climb above for a lane's worktrees: the
+// parent of the lane root, or empty when there is no lane root.
+func laneCeilingDir(laneRoot string) string {
+	if laneRoot == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(laneRoot)
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(abs)
+}
+
+// childSpec declares a drain child's environment: base (or the host environment when
+// base is nil) with the lane's git ceiling set. Callers apply it once with Apply(cmd).
+func childSpec(base []string, laneRoot string) subprocenv.SubprocessEnvSpec {
+	if base == nil {
+		return subprocenv.FromHost().WithGitCeiling(laneCeilingDir(laneRoot))
+	}
+	return subprocenv.FromBase(base).WithGitCeiling(laneCeilingDir(laneRoot))
 }
 
 func withGitCeilingEnv(env []string, laneRoot string) []string {
@@ -2352,12 +2375,13 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		}
 		cmd := s.stepCommand(ctx, argv, nil)
 		cmd.Dir = dir
-		env := s.replayChildEnv(candidate, "TILLR_FORK_DRIFT=1")
-		env = append(withoutProcessEnv(env, "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), stepBuildEnv())
+		replaySpec := subprocenv.FromBase(s.replayChildEnv(candidate, "TILLR_FORK_DRIFT=1")).
+			WithStrip("TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER").
+			WithMergeRaw(stepBuildEnv())
 		if s.standardAdapterArg(argv) >= 0 {
-			env = append(env, execLoopAdapterEnv)
+			replaySpec = replaySpec.WithMergeRaw(execLoopAdapterEnv)
 		}
-		cmd.Env = env
+		replaySpec.Apply(cmd)
 		replayClass := ProcessClassGate
 		if IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) {
 			replayClass = ProcessClassRepair
@@ -2619,12 +2643,13 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	cmd := s.stepCommand(ctx, argv, nil)
 	cmd.Dir = dir
-	env := s.checkProcessEnv(append(s.baseEnv(), s.ChildEnv...), "TILLR_GATE_SPANS_OUT="+spans)
-	env = append(withoutProcessEnv(env, "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), stepBuildEnv())
+	rollingSpec := subprocenv.FromBase(s.checkProcessEnv(append(s.baseEnv(), s.ChildEnv...), "TILLR_GATE_SPANS_OUT="+spans)).
+		WithStrip("TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER").
+		WithMergeRaw(stepBuildEnv())
 	if s.standardAdapterArg(argv) >= 0 {
-		env = append(env, execLoopAdapterEnv)
+		rollingSpec = rollingSpec.WithMergeRaw(execLoopAdapterEnv)
 	}
-	cmd.Env = env
+	rollingSpec.Apply(cmd)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
 	rollingLog := ""
@@ -2799,7 +2824,7 @@ func (s *ProcessSteps) ProbeDefectCommand(ctx context.Context, root, tipSHA, com
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, "sh", "-c", command)
 	cmd.Dir = work
-	cmd.Env = s.checkProcessEnv(s.gitCeilingEnv())
+	subprocenv.FromBase(s.checkProcessEnv(s.gitCeilingEnv())).Apply(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // compactionUnavailableError reports that the previous desk session could not
@@ -158,7 +159,7 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 			runBin = ps.RunBin
 			baseEnv = ps.baseEnv()
 		} else {
-			baseEnv = os.Environ()
+			baseEnv = subprocenv.FromHost().Build()
 		}
 		compactBin, compactPrefix := compactCommand(d.RunRequest, runBin, l.cfg.GetEnv)
 		args := append([]string{}, compactPrefix...)
@@ -185,7 +186,7 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		if l.nonLanding {
 			env = append(env, "TILLR_NON_LANDING=1")
 		}
-		cmd.Env = withGitCeilingEnv(env, l.cfg.LaneRoot)
+		childSpec(env, l.cfg.LaneRoot).Apply(cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		raw, err = cmd.Output()
@@ -292,7 +293,7 @@ func (l *Loop) defaultPrePauseCompact(ctx context.Context, req PrePauseCompactRe
 			runBin = ps.RunBin
 			baseEnv = ps.baseEnv()
 		} else {
-			baseEnv = os.Environ()
+			baseEnv = subprocenv.FromHost().Build()
 		}
 		compactBin, compactPrefix := compactCommand(&run.Request{Command: req.Command}, runBin, l.cfg.GetEnv)
 		if compactBin != "" {
@@ -323,7 +324,7 @@ func (l *Loop) defaultPrePauseCompact(ctx context.Context, req PrePauseCompactRe
 			if l.nonLanding {
 				env = append(env, "TILLR_NON_LANDING=1")
 			}
-			cmd.Env = withGitCeilingEnv(env, l.cfg.LaneRoot)
+			childSpec(env, l.cfg.LaneRoot).Apply(cmd)
 			var stderr strings.Builder
 			cmd.Stderr = &stderr
 			raw, err := cmd.Output()

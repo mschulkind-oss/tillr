@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // Hook protocol: tools/tillr/definition/README.md, Hook program contract.
@@ -119,7 +119,7 @@ func (s *ProcessSteps) checkHooks(ctx context.Context) error {
 	argv := append(append([]string{}, s.hooks.Argv...), "describe")
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.Root
-	cmd.Env = withGitCeilingEnv(s.baseEnv(), s.LaneRoot)
+	childSpec(s.baseEnv(), s.LaneRoot).Apply(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -361,9 +361,8 @@ func invokeReleaseRunHook(ctx context.Context, root, laneRoot, storePath string,
 	)
 	cmd := exec.CommandContext(hookCtx, argv[0], argv[1:]...)
 	cmd.Dir = absRoot
-	env := withoutProcessEnv(os.Environ(), "TILLR_LANE_DIR", "TILLR_SCRATCH_DIR")
-	env = append(env, "TILLR_LANE_DIR="+laneDir, "TILLR_SCRATCH_DIR="+scratchDir)
-	cmd.Env = withGitCeilingEnv(env, laneRoot)
+	env := subprocenv.Tool(nil).WithStrip("TILLR_LANE_DIR", "TILLR_SCRATCH_DIR").WithMergeRaw("TILLR_LANE_DIR="+laneDir, "TILLR_SCRATCH_DIR="+scratchDir).Build()
+	childSpec(env, laneRoot).Apply(cmd)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -443,7 +442,7 @@ func (l *Loop) runLifecycleHooks(ctx context.Context, eventName, itemID, itemSta
 	rootDir := l.cfg.Root
 	storePath := l.cfg.Store
 
-	baseEnv := append(withoutProcessEnv(os.Environ(),
+	baseSpec := subprocenv.Tool(nil).WithStrip(
 		"TILLR_HOOK_EVENT",
 		"TILLR_ITEM_ID",
 		"TILLR_ITEM_TITLE",
@@ -451,7 +450,7 @@ func (l *Loop) runLifecycleHooks(ctx context.Context, eventName, itemID, itemSta
 		"TILLR_COMMIT_SHA",
 		"TILLR_STORE_PATH",
 		"TILLR_ROOT",
-	),
+	).WithMergeRaw(
 		"TILLR_HOOK_EVENT="+eventName,
 		"TILLR_ITEM_ID="+itemID,
 		"TILLR_ITEM_TITLE="+itemTitle,
@@ -470,7 +469,7 @@ func (l *Loop) runLifecycleHooks(ctx context.Context, eventName, itemID, itemSta
 		if rootDir != "" {
 			cmd.Dir = rootDir
 		}
-		cmd.Env = baseEnv
+		baseSpec.Apply(cmd)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error {
 			if cmd.Process != nil {

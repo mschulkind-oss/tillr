@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -963,9 +964,7 @@ func probePiEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDe
 	probe, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "--features")
-	if len(env) > 0 {
-		cmd.Env = append(append([]string(nil), os.Environ()...), env...)
-	}
+	subprocenv.WorkerIsolated(nil).WithMergeRaw(env...).Apply(cmd)
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	var features []string
@@ -1011,7 +1010,7 @@ func probeClaudeEndingCapabilityWithTiming(ctx context.Context, probeTimeout, wa
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "-p", "--setting-sources", "", "--continue")
 	cmd.Dir = dir
-	cmd.Env = append(append(append([]string(nil), os.Environ()...), env...), "YOLO_NO_LAUNCH_FLAGS=1")
+	subprocenv.WorkerIsolated(nil).WithMergeRaw(env...).WithMergeRaw("YOLO_NO_LAUNCH_FLAGS=1").Apply(cmd)
 	cmd.Stdin = strings.NewReader("")
 	cmd.WaitDelay = waitDelay
 	var stderr strings.Builder

@@ -117,11 +117,10 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 		}
 		cmd = exec.CommandContext(ctx, bin, argv[1:]...)
 	}
-	cmd.Env = mergedEnv
-	cmd.Env = append(cmd.Env, stepBuildEnv())
+	spec := childSpec(mergedEnv, s.LaneRoot).WithMergeRaw(stepBuildEnv())
 	if index >= 0 {
-		cmd.Env = append(cmd.Env, execLoopAdapterEnv)
+		spec = spec.WithMergeRaw(execLoopAdapterEnv)
 	}
-	cmd.Env = withGitCeilingEnv(cmd.Env, s.LaneRoot)
+	spec.Apply(cmd)
 	return cmd
 }

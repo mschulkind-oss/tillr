@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // A push the remote refuses because it has moved (a rejected ref "fetch first",
@@ -104,7 +105,7 @@ func (l *Loop) healRefusedPushResult(ctx context.Context, p settings.Push, refus
 		}
 		c, parent := f[0], f[1]
 		mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+parent, cur, c)
-		mt.Env = append(boundaryGitEnv(), l.cfg.ChildEnv...)
+		subprocenv.FromBase(append(boundaryGitEnv(), l.cfg.ChildEnv...)).Apply(mt)
 		var mtErr bytes.Buffer
 		mt.Stderr = &mtErr
 		tree, err := mt.Output()

@@ -3,13 +3,13 @@ package drain
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // activeGate tracks one running candidate gate so a trunk landing can test
@@ -126,9 +126,7 @@ func (l *Loop) checkTrunkSquashConflict(ctx context.Context, tip string, candida
 	}
 	cmd := exec.CommandContext(ctx, gitBin, "-C", l.cfg.Root,
 		"merge-tree", "--write-tree", "--merge-base="+baseSHA, tip, candidate.HeadSHA)
-	if len(l.cfg.ChildEnv) > 0 {
-		cmd.Env = append(os.Environ(), l.cfg.ChildEnv...)
-	}
+	subprocenv.Git(nil, "").WithMergeRaw(l.cfg.ChildEnv...).Apply(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
