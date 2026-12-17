@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/buildstamp"
 )
 
 func writeFile(t *testing.T, path, body string) {
@@ -21,6 +23,7 @@ func TestResolveInstallRootFromShareThroughSymlink(t *testing.T) {
 	prefix := filepath.Join(base, "prefix")
 	cellar := filepath.Join(base, "Cellar", "tillr", "1.0")
 	writeFile(t, filepath.Join(cellar, "bin", "tillr"), "x")
+	writeFile(t, filepath.Join(cellar, "share", "tillr", "tillr", "buildstamp", "support-revision"), buildstamp.SupportRevision()+"\n")
 	writeFile(t, filepath.Join(cellar, "share", "tillr", "tillr-run", "backends", "keep"), "x")
 	if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0o755); err != nil {
 		t.Fatal(err)
@@ -56,8 +59,10 @@ func TestResolveInstallRootFromCheckoutAndNone(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 	isolateUserInstallRoot(t)
-	if _, err := ResolveInstallRootFrom("", "", t.TempDir()); err == nil {
-		t.Fatal("expected error outside any install")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	got, err = ResolveInstallRootFrom("", "", t.TempDir())
+	if err != nil || got != extractedSupportDir(os.Getenv("XDG_CACHE_HOME")) {
+		t.Fatalf("outside any install: got %q, %v; want self-extracted support root", got, err)
 	}
 }
 
@@ -75,6 +80,7 @@ func TestResolveInstallRootFromUserShareFallback(t *testing.T) {
 		isolateUserInstallRoot(t)
 		xdg := t.TempDir()
 		t.Setenv("XDG_DATA_HOME", xdg)
+		writeFile(t, filepath.Join(xdg, "tillr", "tillr", "buildstamp", "support-revision"), buildstamp.SupportRevision()+"\n")
 		writeFile(t, filepath.Join(xdg, "tillr", "tillr-run", "backends", "pi", "run-pi"), "x")
 		got, err := ResolveInstallRootFrom("", "", cwd)
 		if err != nil || got != filepath.Join(xdg, "tillr") {
@@ -85,7 +91,7 @@ func TestResolveInstallRootFromUserShareFallback(t *testing.T) {
 		isolateUserInstallRoot(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		writeFile(t, filepath.Join(home, ".local", "share", "tillr", "tillr", "buildstamp", "support-revision"), "x")
+		writeFile(t, filepath.Join(home, ".local", "share", "tillr", "tillr", "buildstamp", "support-revision"), buildstamp.SupportRevision()+"\n")
 		got, err := ResolveInstallRootFrom("", "", cwd)
 		if err != nil || got != filepath.Join(home, ".local", "share", "tillr") {
 			t.Fatalf("got %q, %v; want %q", got, err, filepath.Join(home, ".local", "share", "tillr"))

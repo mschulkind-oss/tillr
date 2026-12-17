@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/buildstamp"
 )
 
 const relBackendsPrefix = "tools/tillr-run/backends/"
@@ -106,7 +108,10 @@ func ResolveInstallRoot() (string, error) {
 // Second, <exe>/../../share/tillr when it holds tillr/buildstamp/support-revision or
 // tillr-run/backends. Third, <checkout>/tools when exePath or cwd is in a tillr source checkout.
 // Fourth, the user install root: $XDG_DATA_HOME/tillr (when absolute), else $HOME/.local/share/tillr,
-// probed with the same markers as the second rung.
+// probed with the same markers as the second rung. A share rung is used only when its
+// support-revision matches this binary. Otherwise, or when no rung holds an install, the
+// embedded support files are self-extracted into <user cache>/tillr/support/<digest>.
+// A stale share is returned only when that extraction fails.
 func ResolveInstallRootFrom(envRoot, exePath, cwd string) (string, error) {
 	if envRoot != "" {
 		if !filepath.IsAbs(envRoot) {
@@ -115,20 +120,51 @@ func ResolveInstallRootFrom(envRoot, exePath, cwd string) (string, error) {
 		return envRoot, nil
 	}
 	exePath = evalExecutable(exePath)
+	var staleShare string
 	if exePath != "" {
 		share := filepath.Join(filepath.Dir(filepath.Dir(exePath)), "share", "tillr")
-		if installShareHasMarker(share) {
+		if installShareMatches(share) {
 			return share, nil
 		}
+		staleShare = keepStale(staleShare, share)
 	}
 	if checkout, ok := resolveCheckoutDirFrom(exePath, cwd,
 		filepath.Join("tools", "tillr", "go.mod"), tillrModuleLine); ok {
 		return filepath.Join(checkout, "tools"), nil
 	}
 	if share, ok := userInstallShare(); ok {
-		return share, nil
+		if installShareMatches(share) {
+			return share, nil
+		}
+		staleShare = keepStale(staleShare, share)
+	}
+	if cacheHome, err := os.UserCacheDir(); err == nil {
+		if dir, err := extractEmbeddedSupport(cacheHome); err == nil {
+			return dir, nil
+		} else if staleShare == "" {
+			return "", err
+		}
+	}
+	if staleShare != "" {
+		return staleShare, nil
 	}
 	return "", fmt.Errorf("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
+}
+
+// keepStale returns the first install share that holds a tillr install whose support revision
+// differs from this binary's, so a failed self-extraction can still fall back to it.
+func keepStale(current, share string) string {
+	if current == "" && installShareHasMarker(share) {
+		return share
+	}
+	return current
+}
+
+// installShareMatches reports whether share holds a tillr install recording this binary's
+// support revision.
+func installShareMatches(share string) bool {
+	rev, _, err := ReadInstallSupportRevision(share)
+	return err == nil && rev == buildstamp.SupportRevision()
 }
 
 // installShareHasMarker reports whether share holds a tillr install: the build stamp

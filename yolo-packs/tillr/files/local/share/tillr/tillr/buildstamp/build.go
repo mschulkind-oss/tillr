@@ -71,14 +71,10 @@ func (b Stamp) String() string {
 
 // Read reads the running program's build stamp. It never fails.
 func Read() Stamp {
-	sr := strings.TrimSpace(supportRevision)
-	if sr == "" {
-		sr = strings.TrimSpace(embeddedSupportRevision)
-	}
 	stamp := Stamp{
 		Revision:        greenRevision,
 		GreenCommit:     greenRevision,
-		SupportRevision: sr,
+		SupportRevision: SupportRevision(),
 	}
 	exe, err := os.Executable()
 	if err == nil {

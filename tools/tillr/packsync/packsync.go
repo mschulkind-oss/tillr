@@ -992,7 +992,19 @@ func CaseSupportRevision(root string, candidate bool, stdout io.Writer) error {
 	if !bytes.Equal(srcBytes, copyBytes) {
 		return fmt.Errorf("the pack's copy of %s diverges from its source: run `just pack-sync`", packmirror.SupportRevisionBuildstampRelPath)
 	}
-	ok(stdout, fmt.Sprintf("support-revision matches live support files and pack mirror (%s)", want))
+	wantArchive, err := packmirror.BuildSupportArchive(root)
+	if err != nil {
+		return err
+	}
+	archivePath := filepath.Join(root, filepath.FromSlash(packmirror.SupportArchiveRelPath))
+	if gotArchive, err := os.ReadFile(archivePath); err != nil || !bytes.Equal(gotArchive, wantArchive) {
+		return fmt.Errorf("%s is missing or stale: run `just pack-sync`", packmirror.SupportArchiveRelPath)
+	}
+	archiveCopy := filepath.Join(copyDir(root), filepath.FromSlash(strings.TrimPrefix(packmirror.SupportArchiveRelPath, "tools/")))
+	if gotCopy, err := os.ReadFile(archiveCopy); err != nil || !bytes.Equal(gotCopy, wantArchive) {
+		return fmt.Errorf("the pack's copy of %s diverges from its source: run `just pack-sync`", packmirror.SupportArchiveRelPath)
+	}
+	ok(stdout, fmt.Sprintf("support-revision matches live support files and pack mirror (%s); support archive matches (%d bytes)", want, len(wantArchive)))
 	return nil
 }
 

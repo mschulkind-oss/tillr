@@ -2,7 +2,9 @@
 package packmirror
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/modules"
 )
@@ -33,6 +36,7 @@ const (
 	WorkflowsMount                   = "workflows"
 	SupportRevisionRelPath           = "tools/tillr/buildstamp/support-revision"
 	SupportRevisionBuildstampRelPath = "tillr/buildstamp/support-revision"
+	SupportArchiveRelPath            = "tools/tillr/buildstamp/support.tar.gz"
 	WebSourceDir                     = "tools/tillr-view/web"
 	WebDistRel                       = "web/dist"
 	WebDistDigestRel                 = "web/dist-source-digest"
@@ -793,43 +797,13 @@ func IsSupportFile(repoRel string) bool {
 // ("sha256:<64-hex>") over sorted (logical_path, sha256(file_bytes)) entries of
 // tillr's runtime support files under root.
 func ComputeSupportRevision(root string) (string, error) {
-	cmd := exec.Command(
-		"git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-		"tools/tillr-run/backends",
-		"tools/tillr-run/shims",
-		"tools/tillr-trace/bash-shim.sh",
-		"tools/tillr-gate",
-		WorkflowsDir,
-	)
-	cmd.Dir = root
-	out, err := cmd.Output()
+	candidates, err := listSupportCandidates(root)
 	if err != nil {
-		return "", fmt.Errorf("list support files under %s: %w", root, err)
+		return "", err
 	}
-
 	type entry struct {
 		logical string
 		digest  string
-	}
-	var candidates []struct {
-		repoRel string
-		logical string
-		full    string
-	}
-	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		repoRel := string(raw)
-		logical, ok := SupportFileLogicalPath(repoRel)
-		if !ok {
-			continue
-		}
-		candidates = append(candidates, struct {
-			repoRel string
-			logical string
-			full    string
-		}{repoRel: repoRel, logical: logical, full: filepath.Join(root, filepath.FromSlash(repoRel))})
 	}
 	results := make([]entry, len(candidates))
 	keep := make([]bool, len(candidates))
@@ -890,6 +864,44 @@ func ComputeSupportRevision(root string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// supportCandidate is a tracked or untracked support file: its install-root-relative
+// logical path and the absolute path it is read from.
+type supportCandidate struct {
+	repoRel string
+	logical string
+	full    string
+}
+
+// listSupportCandidates lists the runtime support files under root in git's order.
+func listSupportCandidates(root string) ([]supportCandidate, error) {
+	cmd := exec.Command(
+		"git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+		"tools/tillr-run/backends",
+		"tools/tillr-run/shims",
+		"tools/tillr-trace/bash-shim.sh",
+		"tools/tillr-gate",
+		WorkflowsDir,
+	)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list support files under %s: %w", root, err)
+	}
+	var candidates []supportCandidate
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		if len(raw) == 0 {
+			continue
+		}
+		repoRel := string(raw)
+		logical, ok := SupportFileLogicalPath(repoRel)
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, supportCandidate{repoRel: repoRel, logical: logical, full: filepath.Join(root, filepath.FromSlash(repoRel))})
+	}
+	return candidates, nil
+}
+
 // WriteSupportRevision computes SupportRevision for root and writes it to
 // tools/tillr/buildstamp/support-revision.
 func WriteSupportRevision(root string) (string, error) {
@@ -902,6 +914,81 @@ func WriteSupportRevision(root string) (string, error) {
 		return "", err
 	}
 	return rev, nil
+}
+
+// BuildSupportArchive returns the deterministic gzip tar of root's runtime support files
+// plus tillr/buildstamp/support-revision, which names them. Entries are sorted by logical
+// path, carry a fixed mtime and owner, and keep the executable bit of each file on disk.
+// Embedding it lets a binary self-extract a support root whose revision matches its own.
+func BuildSupportArchive(root string) ([]byte, error) {
+	rev, err := ComputeSupportRevision(root)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := listSupportCandidates(root)
+	if err != nil {
+		return nil, err
+	}
+	type member struct {
+		name string
+		mode int64
+		data []byte
+	}
+	members := []member{{
+		name: SupportRevisionBuildstampRelPath,
+		mode: 0o644,
+		data: []byte(rev + "\n"),
+	}}
+	for _, c := range candidates {
+		info, err := os.Stat(c.full)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(c.full)
+		if err != nil {
+			return nil, fmt.Errorf("read support file %s: %w", c.repoRel, err)
+		}
+		mode := int64(0o644)
+		if info.Mode().Perm()&0o111 != 0 {
+			mode = 0o755
+		}
+		members = append(members, member{name: c.logical, mode: mode, data: data})
+	}
+	sort.Slice(members, func(i, j int) bool { return members[i].name < members[j].name })
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, m := range members {
+		hdr := &tar.Header{
+			Name:    m.name,
+			Mode:    m.mode,
+			Size:    int64(len(m.data)),
+			ModTime: time.Unix(0, 0),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return nil, fmt.Errorf("archive %s: %w", m.name, err)
+		}
+		if _, err := tw.Write(m.data); err != nil {
+			return nil, fmt.Errorf("archive %s: %w", m.name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WriteSupportArchive writes BuildSupportArchive(root) to SupportArchiveRelPath.
+func WriteSupportArchive(root string) error {
+	data, err := BuildSupportArchive(root)
+	if err != nil {
+		return err
+	}
+	return syncFile(filepath.Join(root, filepath.FromSlash(SupportArchiveRelPath)), data, 0o644)
 }
 
 // MirrorStatemap mirrors tools/statemap into both yolo-packs/statemap/files/local/share/statemap
@@ -992,6 +1079,10 @@ func Sync(root string, modules []string, stdout, stderr io.Writer) int {
 			if m == "tillr" {
 				if _, revErr := WriteSupportRevision(absRoot); revErr != nil {
 					fmt.Fprintf(stderr, "pack-sync: %v\n", revErr)
+					return 1
+				}
+				if archErr := WriteSupportArchive(absRoot); archErr != nil {
+					fmt.Fprintf(stderr, "pack-sync: %v\n", archErr)
 					return 1
 				}
 			}
