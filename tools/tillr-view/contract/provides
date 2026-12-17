@@ -53,6 +53,9 @@ route GET /api/v1/runs/{id}/trace
 route GET /api/v1/runs/{id}/transcript
 route GET /api/v1/runs/{id}/transcript/{seq}
 route GET /api/v1/snapshot
+route GET /api/v1/trace/items
+route GET /api/v1/trace/items/{id}
+route GET /api/v1/trace/runs/{runId}
 route GET /api/v1/waiting
 route GET /api/v1/why
 route GET /api/v1/ws

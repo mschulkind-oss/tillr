@@ -812,7 +812,7 @@ func (s *server) traceItemsPayload(r *store.Reader, req *http.Request) (any, *ap
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}
-	return precleaned{raw: traceItemsResponse{Items: rows, TotalCount: total}}, nil
+	return traceItemsResponse{Items: rows, TotalCount: total}, nil
 }
 
 func buildTraceItemRow(
@@ -1043,14 +1043,14 @@ func (s *server) traceItemPayload(r *store.Reader, req *http.Request) (any, *api
 	attempts, _ := readItemGraphIn(r, id, "", iruns, nil, s.loopDir())
 	dag := s.buildTraceDAG(iruns, attempts, usageMap, itemRow.EstCostUSD, nowMS)
 
-	return precleaned{raw: traceItemDetailResponse{
+	return traceItemDetailResponse{
 		Item:             itemRow,
 		SplitInfo:        splitInfo,
 		ModelSummary:     modelSummary,
 		SeatSummary:      seatSummary,
 		SeatModelSummary: seatModelSummary,
 		DAG:              dag,
-	}}, nil
+	}, nil
 }
 
 func (s *server) buildTraceDAG(
@@ -1316,7 +1316,7 @@ func (s *server) traceRunPost(raw any, _ *http.Request) (any, *apiFailure) {
 	run := st.run
 	logPath := s.resolveRunLogPath(run)
 	resp := parseTraceRunLog(run, st.usage, logPath, s.root, s.clock().UnixMilli())
-	return precleaned{raw: resp}, nil
+	return resp, nil
 }
 
 const traceMaxDetailBytes = 16 << 10 // 16 KB per tool result in drill-down payload

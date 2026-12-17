@@ -284,8 +284,8 @@ func TestTraceHTTPEndpoints(t *testing.T) {
 	if first["item_id"] != "item-seed-02" {
 		t.Fatalf("expected highest-cost item-seed-02 first, got %v", first["item_id"])
 	}
-	if first["expensive_cost_share"] != float64(100) {
-		t.Fatalf("expected expensive_cost_share=100, got %v (raw=%s)", first["expensive_cost_share"], string(raw))
+	if _, priced := first["expensive_cost_share"]; priced {
+		t.Fatalf("trace item exposes a price field expensive_cost_share (OQ-OR1): %v", first)
 	}
 	if first["is_split_parent"] != true || first["split_child_count"] != float64(1) {
 		t.Fatalf("expected split parent metadata, got %v", first)
