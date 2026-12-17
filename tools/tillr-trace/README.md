@@ -142,6 +142,27 @@ check, and they exist to compare a before and after configuration on the same co
   the answers against a separate local answer key and returns nonzero on an incomparable
   pair or a wrong result.
 
+## Node-level backtest (`backtest`, `backtest-aggregate`)
+
+These two are operator-invoked only, and they read the store read-only.
+
+- **`backtest --candidate SPEC...`** replays each completed node of a seat (`--seat`,
+  optionally `--node`) against every candidate model. `SPEC` is
+  `[label=]provider/model[:thinking]`. Each case runs in a detached worktree at the
+  run's `base_sha` and is scored against the recorded `RESULT:` footer, giving agreement,
+  false-pass, false-reject, timeout and no-footer counts, plus cost, tokens and wall time.
+  It never writes the checkout or the store. Worktrees and prompts go under the work root
+  (default under `$YOLO_DURABLE_DIR`, else a temp directory), and each worktree is removed
+  after its cell. `--dry-run` prints the selected cohort and runs no candidate. `--help`
+  lists every flag.
+- **`backtest --summary-out FILE --repo-tag TAG`** writes a sanitized summary for sharing.
+  It holds aggregate counts and anonymized per-case tuples only, with no paths, commit SHAs,
+  item or run ids, titles or brief text.
+- **`backtest-aggregate SUMMARY...`** combines summaries from several repositories for the
+  same seat and node into one decision report: weighted overall totals per candidate and a
+  per-repo breakdown. It refuses summaries from different seats or nodes and repeated repo
+  tags. `--json` writes the aggregate as JSON, and `--out` writes it to a file.
+
 
 ## The log shapes the parser reads
 

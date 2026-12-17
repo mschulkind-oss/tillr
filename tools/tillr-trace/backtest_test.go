@@ -1,0 +1,441 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// backtestFixtureDir makes a fixture directory in the durable scratch, never the
+// system temporary one, as the README requires for fixtures.
+func backtestFixtureDir(t *testing.T) string {
+	t.Helper()
+	root := os.Getenv("YOLO_DURABLE_DIR")
+	if root == "" {
+		root = filepath.Join("..", "..", ".yolo", "durable")
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(root, "tillr-trace-backtest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+const backtestStreamDone = `{"type":"turn_end","message":{"provider":"github-copilot","model":"claude-haiku-5.5","usage":{"totalTokens":100,"cost":{"total":0.25}}}}
+{"type":"turn_end","message":{"provider":"github-copilot","model":"claude-haiku-5.5","usage":{"totalTokens":50,"cost":{"total":0.5}}}}
+RESULT: done
+`
+
+func TestBacktestStreamVerdictAndTotals(t *testing.T) {
+	s := parseBacktestStream([]byte(backtestStreamDone))
+	if s.Verdict != "PASS" || s.Model != "github-copilot/claude-haiku-5.5" {
+		t.Fatalf("verdict/model = %q %q", s.Verdict, s.Model)
+	}
+	if s.Tokens != 150 || s.CostUSD != 0.75 {
+		t.Fatalf("tokens/cost = %d %v, want 150 0.75", s.Tokens, s.CostUSD)
+	}
+	if got := parseBacktestStream([]byte(`{"type":"turn_end"}` + "\n" + "RESULT: blocked\n")).Verdict; got != "FAIL" {
+		t.Fatalf("blocked footer verdict = %q, want FAIL", got)
+	}
+	if got := parseBacktestStream([]byte("no footer here\n")).Verdict; got != "" {
+		t.Fatalf("missing footer verdict = %q, want empty", got)
+	}
+}
+
+func TestBacktestCandidateSpec(t *testing.T) {
+	c, err := parseBacktestCandidate("cheap=github-copilot/claude-haiku-5.5:low")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Label != "cheap" || c.Model != "github-copilot/claude-haiku-5.5" || c.Thinking != "low" {
+		t.Fatalf("parsed %+v", c)
+	}
+	if _, err := parseBacktestCandidate("no-provider"); err == nil {
+		t.Fatal("expected a provider/model error")
+	}
+}
+
+// backtestFixture writes a store with four runs of the build seat and one of
+// review, plus loop artifacts and run logs. run-d lacks base_sha and is skipped.
+// It returns the store path, the loop dir and the repo's base commit.
+func backtestFixture(t *testing.T, dir string) (store, loop, base string) {
+	t.Helper()
+	repo := filepath.Join(dir, "repo")
+	base = initBacktestRepo(t, repo)
+	store = filepath.Join(dir, "state.db")
+	loop = filepath.Join(dir, "loop")
+	logs := filepath.Join(dir, "logs")
+	for _, d := range []string{loop, logs} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, seat TEXT, node TEXT,
+		state TEXT, exit_code INTEGER, started_at INTEGER, finished_at INTEGER, usage_tokens INTEGER,
+		usage_cost_usd REAL, artifact_refs TEXT);`); err != nil {
+		t.Fatal(err)
+	}
+	pass := backtestStreamDone
+	fail := "RESULT: blocked\n"
+	rows := []struct {
+		id, item, seat, node, stream string
+		started, wall                int64
+		hasBase                      bool
+	}{
+		{"run-a", "item-1", "build", "implement", pass, 1000, 400, true},
+		{"run-b", "item-2", "build", "implement", fail, 2000, 600, true},
+		{"run-c", "item-3", "review", "review", pass, 3000, 300, true},
+		{"run-d", "item-4", "build", "implement", pass, 4000, 300, false},
+	}
+	for _, r := range rows {
+		logPath := filepath.Join(logs, r.id+".jsonl")
+		if err := os.WriteFile(logPath, []byte(r.stream), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		refs := `[{"kind":"log","ref":"` + logPath + `"}]`
+		if _, err := db.Exec(`INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?)`, r.id, r.item, r.seat, r.node,
+			"done", 0, r.started, r.started+r.wall, 150, 0.75, refs); err != nil {
+			t.Fatal(err)
+		}
+		d := filepath.Join(loop, r.id)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if r.hasBase {
+			os.WriteFile(filepath.Join(d, "base_sha"), []byte(base+"\n"), 0o644)
+		}
+		os.WriteFile(filepath.Join(d, "brief.md"), []byte("brief for "+r.id), 0o644)
+	}
+	return store, loop, base
+}
+
+func initBacktestRepo(t *testing.T, repo string) string {
+	t.Helper()
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README.md")
+	run("commit", "-q", "-m", "init")
+	return run("rev-parse", "HEAD")
+}
+
+func storeDigest(t *testing.T, path string) [32]byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(raw)
+}
+
+func TestBacktestCohortSelectsSeatAndSkipsUnreplayableRuns(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, _ := backtestFixture(t, dir)
+	before := storeDigest(t, store)
+	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: filepath.Join(dir, "repo")}
+	cases, skipped, err := selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 2 || cases[0].RunID != "run-b" || cases[1].RunID != "run-a" {
+		t.Fatalf("cohort = %+v, want run-b then run-a (newest first)", cases)
+	}
+	if cases[1].BaselineVerdict != "PASS" || cases[0].BaselineVerdict != "FAIL" {
+		t.Fatalf("baseline verdicts wrong: %+v", cases)
+	}
+	if len(skipped) != 1 || skipped[0].RunID != "run-d" || skipped[0].Reason != "base_sha unavailable" {
+		t.Fatalf("skipped = %+v, want run-d without base_sha", skipped)
+	}
+	if storeDigest(t, store) != before {
+		t.Fatal("cohort selection changed the store file")
+	}
+}
+
+func TestBacktestCohortLimitAndBalanced(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, _ := backtestFixture(t, dir)
+	o := BacktestOpts{StorePath: store, LoopDir: loop, Repo: filepath.Join(dir, "repo"), Limit: 2}
+	cases, _, err := selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 2 || cases[0].Index != 1 || cases[1].Index != 2 {
+		t.Fatalf("limit 2 cohort = %+v", cases)
+	}
+	o.Balanced = true
+	o.Limit = 2
+	o.Seat = ""
+	cases, _, err = selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdicts := map[string]bool{}
+	for _, c := range cases {
+		verdicts[c.BaselineVerdict] = true
+	}
+	if len(cases) != 2 || !verdicts["PASS"] || !verdicts["FAIL"] {
+		t.Fatalf("balanced limit 2 must mix verdicts: %+v", cases)
+	}
+}
+
+// fakeBacktestRunner returns a scripted outcome per candidate label and run id,
+// and counts calls. It never starts a process, so no live model is called.
+type fakeBacktestRunner struct {
+	mu       sync.Mutex
+	outcomes map[string]BacktestOutcome
+	calls    int
+}
+
+func (f *fakeBacktestRunner) RunCase(_ context.Context, job BacktestJob) BacktestOutcome {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	return f.outcomes[job.Candidate.Label+"/"+job.Case.RunID]
+}
+
+func TestBacktestFakeRunnerScoringAndCleanup(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo,
+		WorkRoot: filepath.Join(dir, "work"), Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0)}
+	cand, err := parseBacktestCandidate("m=github-copilot/claude-haiku-5.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Candidates = []BacktestCandidate{cand}
+	cases, _, err := selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// run-b baseline FAIL; the candidate says PASS: a false pass.
+	// run-a baseline PASS; the candidate says FAIL: a false reject.
+	runner := &fakeBacktestRunner{outcomes: map[string]BacktestOutcome{
+		"m/run-b": {Status: "ok", Verdict: "PASS", CostUSD: 0.1, Tokens: 10, WallMS: 100},
+		"m/run-a": {Status: "timeout", Verdict: "", CostUSD: 0.2, Tokens: 20, WallMS: 300},
+	}}
+	cells := runBacktestCells(o, runner, cases)
+	if runner.calls != 2 {
+		t.Fatalf("runner calls = %d, want 2 (one per cell)", runner.calls)
+	}
+	for _, cell := range cells {
+		if cell.Error != "" {
+			t.Fatalf("cell error: %s", cell.Error)
+		}
+	}
+	report := buildBacktestReport(o, cases, nil, cells)
+	if len(report.Candidates) != 1 {
+		t.Fatalf("candidates = %+v", report.Candidates)
+	}
+	got := report.Candidates[0]
+	if got.Cases != 2 || got.FalsePass != 1 || got.FalseReject != 0 || got.Timeouts != 1 || got.Agree != 0 {
+		t.Fatalf("scoring wrong: %+v", got)
+	}
+	if got.TotalTokens != 30 || got.AvgWallMS != 200 {
+		t.Fatalf("totals wrong: tokens=%d avg_wall=%d", got.TotalTokens, got.AvgWallMS)
+	}
+	if !strings.Contains(renderBacktestReport(report), "| m |") {
+		t.Fatal("markdown report misses the candidate row")
+	}
+	// The worktrees are removed after each cell, and the checkout's HEAD is unchanged.
+	list, err := exec.Command("git", "-C", repo, "worktree", "list", "--porcelain").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(list), "worktree ") != 1 {
+		t.Fatalf("worktrees left behind:\n%s", list)
+	}
+	head, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if strings.TrimSpace(string(head)) != base {
+		t.Fatal("checkout HEAD moved")
+	}
+}
+
+// backtestSummaryKeys is the closed key set of the summary document.
+var backtestSummaryKeys = map[string]bool{
+	"schema_version": true, "kind": true, "repo_tag": true, "seat": true, "node": true,
+	"created_at": true, "baseline_model": true, "candidates": true, "label": true, "cases": true,
+	"total_cost_usd": true, "total_tokens": true, "avg_wall_ms": true, "agree": true,
+	"false_pass": true, "false_reject": true, "timeouts": true, "no_footer": true,
+	"case_tuples": true, "case_index": true, "baseline_verdict": true, "candidate_verdict": true,
+	"cost_usd": true, "tokens": true, "wall_ms": true, "status": true,
+}
+
+func TestBacktestSummaryIsSanitized(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Node: "implement", Repo: repo,
+		WorkRoot: filepath.Join(dir, "work"), Concurrency: 1, Timeout: time.Minute, RepoTag: "repo-x",
+		Now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	cand, _ := parseBacktestCandidate("m=github-copilot/claude-haiku-5.5")
+	o.Candidates = []BacktestCandidate{cand}
+	cases, skipped, err := selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeBacktestRunner{outcomes: map[string]BacktestOutcome{
+		"m/run-b": {Status: "ok", Verdict: "FAIL", CostUSD: 0.1, Tokens: 10, WallMS: 100},
+		"m/run-a": {Status: "no-footer", Verdict: "", CostUSD: 0.2, Tokens: 20, WallMS: 300},
+	}}
+	cells := runBacktestCells(o, runner, cases)
+	body, err := marshalBacktest(buildBacktestSummary(o, buildBacktestReport(o, cases, skipped, cells)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	assertKeysWithin(t, doc, backtestSummaryKeys, "$")
+	for _, private := range []string{base, "run-a", "run-b", "run-d", "item-1", "item-2", "brief for",
+		"hello", repo, "work", "implement", "logs", "README"} {
+		// The seat and node are summary fields by design; only the private values are checked.
+		if private == "implement" {
+			continue
+		}
+		if bytes.Contains(body, []byte(private)) {
+			t.Fatalf("summary leaks %q:\n%s", private, body)
+		}
+	}
+	if !bytes.Contains(body, []byte(`"kind": "backtest.summary"`)) || !bytes.Contains(body, []byte(`"repo_tag": "repo-x"`)) {
+		t.Fatalf("summary header wrong:\n%s", body)
+	}
+}
+
+// assertKeysWithin fails when any object key in doc is outside allowed.
+func assertKeysWithin(t *testing.T, doc any, allowed map[string]bool, path string) {
+	t.Helper()
+	switch v := doc.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if !allowed[k] {
+				t.Fatalf("summary has a key outside the schema: %s.%s", path, k)
+			}
+			assertKeysWithin(t, child, allowed, path+"."+k)
+		}
+	case []any:
+		for _, child := range v {
+			assertKeysWithin(t, child, allowed, path+"[]")
+		}
+	}
+}
+
+func writeTestSummary(t *testing.T, path string, s BacktestSummary) {
+	t.Helper()
+	body, err := marshalBacktest(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBacktestAggregateMultiRepo(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	a := filepath.Join(dir, "a.json")
+	b := filepath.Join(dir, "b.json")
+	privatePath := "/home/private/secret-repo"
+	mk := func(tag string, cases int, cost float64, wall int64, agree, fp int) BacktestSummary {
+		return BacktestSummary{SchemaVersion: 1, Kind: "backtest.summary", RepoTag: tag, Seat: "build", Node: "implement",
+			CreatedAt: "2026-01-01T00:00:00Z", BaselineModel: "m0",
+			Candidates: []SummaryCandidate{{Label: "cheap", Cases: cases, TotalCostUSD: cost, TotalTokens: 10,
+				AvgWallMS: wall, Agree: agree, FalsePass: fp}}}
+	}
+	writeTestSummary(t, a, mk("repo-a", 2, 0.5, 100, 2, 0))
+	writeTestSummary(t, b, mk("repo-b", 4, 1.5, 400, 1, 2))
+	// A private field in the input must not reach the aggregate.
+	raw, _ := os.ReadFile(b)
+	var tainted map[string]any
+	json.Unmarshal(raw, &tainted)
+	tainted["repo_path"] = privatePath
+	tainted["base_sha"] = "cafebabe"
+	tainted["brief"] = "secret brief text"
+	raw, _ = json.Marshal(tainted)
+	os.WriteFile(b, raw, 0o644)
+
+	sa, err := readBacktestSummary(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := readBacktestSummary(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, err := buildBacktestAggregate([]BacktestSummary{sa, sb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agg.Candidates) != 1 {
+		t.Fatalf("candidates = %+v", agg.Candidates)
+	}
+	c := agg.Candidates[0]
+	// Weighted wall: (100*2 + 400*4) / 6 = 300.
+	if c.Cases != 6 || c.TotalCostUSD != 2.0 || c.AvgWallMS != 300 || c.Agree != 3 || c.FalsePass != 2 {
+		t.Fatalf("weighted overall wrong: %+v", c)
+	}
+	if len(agg.PerRepo) != 2 || agg.PerRepo[0].RepoTag != "repo-a" || agg.PerRepo[1].Cases != 4 {
+		t.Fatalf("per-repo breakdown wrong: %+v", agg.PerRepo)
+	}
+	body, err := marshalBacktest(agg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{privatePath, "cafebabe", "secret brief"} {
+		if bytes.Contains(body, []byte(private)) {
+			t.Fatalf("aggregate leaks %q", private)
+		}
+	}
+	if !strings.Contains(renderBacktestAggregate(agg), "repo-b") {
+		t.Fatal("markdown aggregate misses the per-repo breakdown")
+	}
+}
+
+func TestBacktestAggregateRefusesMismatchedSummaries(t *testing.T) {
+	base := BacktestSummary{SchemaVersion: 1, Kind: "backtest.summary", RepoTag: "r1", Seat: "build", Node: "n"}
+	other := base
+	other.RepoTag, other.Seat = "r2", "review"
+	if _, err := buildBacktestAggregate([]BacktestSummary{base, other}); err == nil {
+		t.Fatal("different seats must be refused")
+	}
+	dup := base
+	dup.RepoTag = "r1"
+	if _, err := buildBacktestAggregate([]BacktestSummary{base, dup}); err == nil {
+		t.Fatal("a repeated repo tag must be refused")
+	}
+}

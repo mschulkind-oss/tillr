@@ -90,6 +90,20 @@ func tillrTraceSchema() discovery.Schema {
 				Usage:   "tillr-trace eval-diff MANIFEST_A MANIFEST_B",
 				Example: "tillr-trace eval-diff evals/base evals/cand",
 			},
+			{
+				Name:    "backtest",
+				Group:   "Evaluate",
+				Short:   "Replay recorded nodes against candidate models, read-only",
+				Usage:   "tillr-trace backtest --candidate SPEC... [--seat SEAT] [--node NODE] [--limit N] [--dry-run]",
+				Example: "tillr-trace backtest --seat review --candidate cheap=github-copilot/claude-haiku-5.5 --limit 20",
+			},
+			{
+				Name:    "backtest-aggregate",
+				Group:   "Evaluate",
+				Short:   "Combine per-repo backtest summaries into one decision report",
+				Usage:   "tillr-trace backtest-aggregate [--json] [--out FILE] SUMMARY...",
+				Example: "tillr-trace backtest-aggregate --json repo-a.json repo-b.json",
+			},
 		},
 	}
 }
