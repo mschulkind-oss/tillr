@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -775,16 +776,20 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		reason = fmt.Sprintf("trunk-green.json (%s) at %s", tgState, shortSHA(tgTarget))
 	}
 	if reason == "" {
-		// Trunk moved but no repair is newer: rebase only when trunk touched this candidate's files.
+		// Trunk moved but no repair is newer: rebase when trunk touched this candidate's files,
+		// or when the candidate's tree lacks check declarations that trunk now provides.
 		behind, err := trunkAncestor(ctx, l.cfg.Root, mergeBase, mainSHA)
 		if err != nil || !behind {
 			return candidate, err
 		}
 		paths := pathclaims.CandidatePaths(l.cfg.Root, mergeBase, candidate.HeadSHA, nil)
-		if !pathclaims.TrunkOverlaps(l.cfg.Root, mergeBase, mainSHA, paths) {
+		if pathclaims.TrunkOverlaps(l.cfg.Root, mergeBase, mainSHA, paths) {
+			reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
+		} else if l.worktreeMissingChecksPresentOnTrunk(ctx, candidate.Worktree, mainSHA) {
+			reason = "trunk provides gate check declarations missing from candidate base " + shortSHA(candidate.BaseSHA)
+		} else {
 			return candidate, nil
 		}
-		reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
 	}
 	// The rebase runs on the pinned candidate: changes a run left in the lane are recorded
 	// and removed first, and an index lock is waited out rather than held for the operator.
@@ -848,6 +853,58 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	l.reportf("loop: pre-rebased %s onto %s before gate (%s)\n",
 		candidate.ItemID, shortSHA(rebaseTarget), reason)
 	return candidate, nil
+}
+
+// worktreeMissingChecksPresentOnTrunk reports whether the candidate worktree has no *.json
+// check declarations in its configured checks_dir while mainSHA provides at least one.
+func (l *Loop) worktreeMissingChecksPresentOnTrunk(ctx context.Context, worktree, mainSHA string) bool {
+	if worktree == "" || l.cfg.Root == "" || mainSHA == "" {
+		return false
+	}
+	configured, err := settings.ReadChecksDir(worktree)
+	if err != nil {
+		return false
+	}
+	if dirHasCheckJSON(filepath.Join(worktree, filepath.FromSlash(configured))) {
+		return false
+	}
+	trunkChecksDir := settings.DefaultChecksDir
+	if rawToml, err := l.git(ctx, l.cfg.Root, "show", mainSHA+":.tillr.toml"); err == nil {
+		parsed, pErr := settings.ParseChecksDir(mainSHA+":.tillr.toml", []byte(rawToml))
+		if pErr != nil {
+			return false
+		}
+		trunkChecksDir = parsed
+	} else if ctx.Err() != nil {
+		return false
+	}
+	out, err := l.git(ctx, l.cfg.Root, "ls-tree", mainSHA+":"+trunkChecksDir)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.SplitN(line, "\t", 2)
+		if len(fields) == 2 && strings.Contains(fields[0], " blob ") && strings.HasSuffix(fields[1], ".json") {
+			return true
+		}
+	}
+	return false
+}
+
+func dirHasCheckJSON(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // rebaseCandidateOntoTip rebases a candidate onto a repaired trunk tip after its gate

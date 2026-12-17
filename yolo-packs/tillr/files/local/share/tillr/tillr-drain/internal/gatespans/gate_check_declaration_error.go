@@ -5,11 +5,26 @@ import (
 	"strings"
 )
 
-// gateCheckDeclarationSignature is the installed gate's refusal to read a check declaration
-// in the candidate's tree. A candidate based on an older trunk carries declarations the
-// installed gate no longer accepts (for example a heavy check without timeout_ms), and the
-// same installed gate answers the same on every pass.
-const gateCheckDeclarationSignature = "could not judge: check declaration "
+// gateCheckDeclarationSignatures are the installed gate's deterministic refusals when a
+// candidate's check declarations are missing, empty, unreadable, or incompatible with the
+// installed gate (for example, branched before tools/gate/checks/ existed, or carrying an
+// older heavy check without timeout_ms).
+var gateCheckDeclarationSignatures = []string{
+	"could not judge: check declaration ",
+	"could not judge: check directory ",
+	"could not judge: reading check directory ",
+	"could not judge: reading the check registry: ",
+}
+
+func matchGateCheckDeclarationSignature(text string) bool {
+	lower := strings.ToLower(text)
+	for _, sig := range gateCheckDeclarationSignatures {
+		if strings.Contains(lower, sig) {
+			return true
+		}
+	}
+	return false
+}
 
 // GateCheckDeclarationError reports whether stderr or triage carries the gate's check
 // declaration refusal, ignoring signal kills ("killed by a signal"), as GateNonAncestorError does.
@@ -18,18 +33,17 @@ func GateCheckDeclarationError(stderr, triage string) bool {
 		strings.Contains(strings.ToLower(triage), "killed by a signal") {
 		return false
 	}
-	return strings.Contains(strings.ToLower(stderr), gateCheckDeclarationSignature) ||
-		strings.Contains(strings.ToLower(triage), gateCheckDeclarationSignature)
+	return matchGateCheckDeclarationSignature(stderr) || matchGateCheckDeclarationSignature(triage)
 }
 
 // GateCheckDeclarationDetail produces the deterministic hold detail for a candidate whose
 // check declarations the installed gate refused: the refusing line and the remedy.
 func GateCheckDeclarationDetail(headSHA, stderr, triage string) string {
-	line := gateCheckDeclarationSignature
+	line := gateCheckDeclarationSignatures[0]
 	for _, src := range []string{stderr, triage} {
 		for _, raw := range strings.Split(src, "\n") {
 			text := strings.TrimSpace(raw)
-			if strings.Contains(strings.ToLower(text), gateCheckDeclarationSignature) {
+			if matchGateCheckDeclarationSignature(text) {
 				line = text
 				break
 			}

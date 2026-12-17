@@ -9,6 +9,9 @@ func TestGateCheckDeclarationError(t *testing.T) {
 	t.Parallel()
 
 	declarationLine := "tillr-gate checks: could not judge: check declaration /t/checks/heavy.json: timeout_ms is required for tier heavy"
+	missingRegistryLine := "tillr-gate checks: could not judge: reading the check registry: open /t/tools/gate/checks: no such file or directory"
+	emptyDirLine := "tillr-gate checks: could not judge: check directory /t/tools/gate/checks: no *.json declarations"
+	readDirLine := "fast-tree: lint: could not judge: reading check directory /t/tools/gate/checks: no such file or directory"
 	cases := []struct {
 		name   string
 		stderr string
@@ -17,7 +20,11 @@ func TestGateCheckDeclarationError(t *testing.T) {
 	}{
 		{name: "stderr refusal", stderr: declarationLine + "\n", want: true},
 		{name: "triage refusal", triage: strings.ToUpper(declarationLine) + "\n", want: true},
+		{name: "missing check registry", stderr: missingRegistryLine + "\n", want: true},
+		{name: "empty check directory", stderr: emptyDirLine + "\n", want: true},
+		{name: "unreadable check directory", triage: readDirLine + "\n", want: true},
 		{name: "signal kill ignored", stderr: declarationLine + "\nkilled by a signal: terminated\n", want: false},
+		{name: "missing registry signal kill ignored", stderr: missingRegistryLine + "\nkilled by a signal: terminated\n", want: false},
 		{name: "unrelated could-not-judge", stderr: "tillr-gate checks: could not judge: missing --logs argument\n", want: false},
 		{name: "empty", want: false},
 	}

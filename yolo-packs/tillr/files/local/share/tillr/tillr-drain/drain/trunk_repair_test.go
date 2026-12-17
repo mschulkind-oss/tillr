@@ -1032,6 +1032,31 @@ func TestPreRebaseDisjointTrunkFilesLeavesCandidateAlone(t *testing.T) {
 	}
 }
 
+// A candidate branched before tools/gate/checks/ existed rebases onto main before gating
+// once main has check declarations, rather than failing gate with missing checks.
+func TestPreRebaseMissingGateChecksPresentOnTrunkRebasesBeforeGate(t *testing.T) {
+	f, l, steps, c, oldBase, report := ordinaryCandidateFixture(t)
+
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/gate/checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools/gate/checks/format.json"), `{"id":"format","scope":"tree","tier":"fast","reads":["."]}`)
+	runGit(t, f.root, "add", "tools/gate/checks/format.json")
+	runGit(t, f.root, "commit", "-qm", "chore(tillr): add gate check declarations")
+	newBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	var result LoopResult
+	if _, landed, err := l.Verify(context.Background(), c, &result, nil); err != nil || !landed {
+		t.Fatalf("Verify = %v, %v\n%s", landed, err, report.String())
+	}
+	if len(steps.gated) != 1 || steps.gated[0].BaseSHA != newBase {
+		t.Fatalf("expected rebase from %s to %s before gate, got gated=%+v\n%s", shortSHA(oldBase), shortSHA(newBase), steps.gated, report.String())
+	}
+	if _, err := os.Stat(filepath.Join(c.Worktree, "tools/gate/checks/format.json")); err != nil {
+		t.Fatalf("expected rebased worktree to have tools/gate/checks/format.json: %v", err)
+	}
+}
+
 // A finished candidate whose gate fails on a check that is red on its base and green
 // at the trunk tip is rebased onto the repaired trunk and gated again with no worker
 // run dispatched in between.
