@@ -34,6 +34,15 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
+## Active Stage 1–4 priorities
+
+These four stages set the order of the open backlog. Each stage names its design. Work in a later stage waits on an earlier stage only where the stage says so.
+
+1. **Stage 1: one git-landing implementation.** Unify on the lean Git landing charter so `git-landing` has one implementation. See [core and git-landing separation](../design/tillr-core-and-git-landing.md).
+2. **Stage 2: split decisions at the cheap seat.** Move `split-call` to the `plan` seat and add worker `split` endings that feed it.
+3. **Stage 3: shared blind pooling and a USD cost matrix.** Add shared blind pooling with union-of-findings adjudication and a USD cost matrix in `tillr-trace backtest`, then reuse them for the `tillr-drain` precision and recall ledger.
+4. **Stage 4: composable audit loops.** Build `cal1` and `cal3` from [composable audit loops](../design/composable-audit-loops.md).
+
 ## Current priority sequence
 
 Correctness and quota use come before throughput. The wave numbers below identify workstreams, not dispatch order. A demonstrated threat to data, verification or the quota limit interrupts this sequence. An old alarm alone does not.
@@ -43,6 +52,16 @@ Correctness and quota use come before throughput. The wave numbers below identif
 3. **Finish state-machine checks alongside the campaign.** Continue [the liveness checks](../design/statemap-liveness.md) ([plan](../design/statemap-liveness-plan.md)) and use incident traces to prioritize the [remaining migrations](../design/statemap-remaining-migrations.md). Liveness means work can still reach a conclusion; static checks do not replace runtime recovery evidence.
 4. **Test the context workers receive.** Freeze a small, varied baseline before changing the cache. Check decisions and evidence first, then tokens per correct outcome. Start with [context verification](../design/precomputed-context-and-incremental-digests.md) and the [evaluation task](../design/precomputed-context-and-incremental-digests-plan.md#task-pc16-test-context-evaluation-coverage), independently where it does not delay confirmed repairs.
 5. Resume unrelated consumer work and throughput improvements after these checks. Fix a repeat loop or a scope leak sooner if it is actively wasting quota.
+
+## Recently shipped
+
+These landed on `main` on 2026-12-16. The references under [`docs/reference/`](../reference/) describe how they work.
+
+- **Typed node ending contracts.** Workflow agent nodes declare a typed ending contract, enforced on the Pi, Claude Code and AGY harnesses.
+- **Embedded support archive.** Workflows, shims and backend adapters are embedded in the binaries and self-extract into a versioned cache, so a live binary upgrade does not need a launch-time mount.
+- **Read-only trace backtest.** `tillr-trace backtest` replays a historical workflow node without mutating the item, store or trunk. The USD cost matrix and blinded judging remain under Stage 3.
+- **Observatory `/trace` dense layout.** A craft-floor header, merged run bar, timeline strip and one-row-per-turn table.
+- **Consumer fixes.** The install root falls back to the per-user share directory. `tillr doctor --profile` resolves a user profile. Legacy `trunk-replay-unknown` alarms clear on a green `after-merge` proof. A judge that already verified the landed tree skips the redundant post-gate review. Hung gate subprocesses are bounded and their process groups reaped. A `build`/`design` ping-pong breaker reports `design-churn`. Split-call triggers on high-attempt items under 1200 lines. A stale definition conflict clears when sync-design sees `DECIDED`. Loop directories are created before writes.
 
 ## Consumer follow-up by wave
 
@@ -88,7 +107,7 @@ or queue entry names the behavior. The owner decides which gaps become work.
   can hold gigabytes of temporary space and block the trunk proof until an operator intervenes.
   Partly covered by [process slot bounds and run reaping](../design/process-slot-bounds-and-run-reaping.md)
   and the 15-minute per-run wall timeout (`qb7` in the
-  [quota-burn controls](../design/drain-quota-burn-and-scope-controls.md)). Not covered: a gate-specific
+  [quota-burn controls](../design/drain-quota-burn-and-scope-controls.md)). Shipped: hung gate subprocesses are bounded and their process groups reaped. Not covered: a gate-specific
   zero-CPU-progress timeout, a stack dump written to the gate log before the kill, and cleanup of the
   gate's temporary directory afterwards.
 
@@ -108,7 +127,7 @@ or queue entry names the behavior. The owner decides which gaps become work.
   judge already approved, with no change between them. The git-lean charter already skips the
   post-gate loop. Not covered for other charters: reusing a fresh judge pass on the same tree. Decided
   by [`OQ-PCV3`](#open-decisions-that-block-entries) (row 2), bounded by
-  [tillr review rules](../design/tillr-review-rules.md). Scope after `qb7` and `qb8` land.
+  [tillr review rules](../design/tillr-review-rules.md). Scope after `qb7` and `qb8` land. A judge that already verified the landed tree now skips the redundant post-gate review (shipped); the reuse question in [`OQ-PCV3`](#open-decisions-that-block-entries) stays open.
 
 - **Partial usage on reclaimed or timed-out runs.** A run reclaimed at its lease limit records zero
   cost, which hides provider spend already consumed. Not covered: recording the partial usage. Unknown
@@ -122,19 +141,16 @@ or queue entry names the behavior. The owner decides which gaps become work.
 - **Per-model and per-seat spend on the Observatory trace.** The trace page should show each model's
   and each seat's share of price, tokens and work. Not covered: the pages show usage and no dollar
   prices, per [usage without dollar prices](../reference/observatory-redesign.md#usage-without-dollar-prices).
-  Picking it up means settling price derivation, as the [Icebox](#icebox) entry describes.
+  Picking it up means settling price derivation, as the [Icebox](#icebox) entry describes. **Shipped:** the Observatory `/trace` page has a dense craft-floor layout. Dollar prices remain open.
 
 ### Newly filed consumer requests
 
 Four requests were filed after the reports above. Their stored bodies are empty, so each entry
 states the request as its title gives it. The owner has not yet ruled on scope for any of them.
 
-- **Backend fallback for run backends when no install root is set.** Backend workflows should resolve
-  from the per-user share directory when the install-root setting is unset, rather than failing.
 - **Memoized base-replay verdicts and fast-fail for no-op and fence candidates.** Reuse a base-replay
   verdict across lanes, and reject no-op or fence-only candidates before review spends a reviewer run.
-- **Bounded post-gate reviewer runs and output directory creation.** Cap post-gate reviewer runs in
-  time, and create the loop output directory before spawning reader processes.
+- **Bounded post-gate reviewer runs.** Cap post-gate reviewer runs in time. Loop output directory creation before reader spawn has shipped.
 - **Land metadata, obstacle schema, and partial spend.** Normalize land metadata limits, make the
   required fields of the obstacle schema explicit, and record partial spend for runs reclaimed on a
   lease or silent on their stream instead of recording zero.
@@ -173,13 +189,11 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 | **Weekly quota stall failover, berth release & `unknown field evidence` judge holds** | **High / P1** (zero-throughput quota stalls) | `tools/tillr-drain/drain/` + `tools/tillr-drain/internal/reviewcheck/` | Release or exclude quota-paused lane berths so healthy seats are not starved during weekly quota windows, support policy-configured failover where authorized, and tolerate unknown `evidence` fields in judge verdicts instead of holding as `judge-unreadable`. | `R3`, `H3` |
 | **Multi-lane `gate-policy` defaults & onboarding** | **High / P1** (slow default multi-lane throughput) | P2 above + `config/tillr/gate-policy.json` | Ship faster built-in multi-lane `gate-policy` defaults (`after-merge`, `auto_revert: true`, `lane_base: "tip"`, `heavy_cadence: 120m/30c`, `cap: 6`) or a startup/`tillr doctor` warning; lead onboarding docs with `gate-policy.json`, affected-package fast checks, and bulk commands (`tillr-view waiting`, `tillr-drain clear-fault --all-matching`); add optional `request` to `sync-plan` lineage propagation and transitive `sync-plan` child unpause when `dispatch-scope --unpause` is used on a `sync-design` parent. | `H2` |
 | **One-command hold unblock ergonomics** | High (`triaged`) | P1 (Holds) + `tools/tillr-drain` | Provide one exact actionable command per hold class (`tillr drain unblock --item <id>` / `why --fix`) covering `lane-holds-unlanded-change`, `answered obstacles`, and `conflict-whale`; enforce the 15M token ceiling mid-run; add `--reset-attempts` and `--raise-token-ceiling` to `tillr drain retry`. | `R6`, `H1` |
-| **Install-root error vs. `workflow-invalid`** | High (`triaged`) | `tools/tillr-drain/workflow/workflow.go` (`LoadWorkflowWith`) | Distinguish `ResolveInstallRoot()` failure from missing repo workflow file in `LoadWorkflowWith`; surface `"cannot locate tillr installation root; set TILLR_INSTALL_ROOT"` (or probe `~/.local/share/tillr` fallback) instead of reporting bogus `workflow-invalid` holds across all items. | `H4` |
 | **Dedicated judge slot & auto-consume answers** | High (`triaged`) | P1 (Holds) + `tools/tillr-drain/drain/` | Reserve a dedicated judge slot (or priority bypass above build agent cap) so finished candidates do not starve behind build lanes; auto-schedule judge runs for `run-unjudged` holds; auto-consume recorded answers on `node-answer-unread` holds on the next tick. | `R3`, `H1` |
 | **Heavy-red attribution memoization & duplicate fixers** | High (`triaged`) | `tools/tillr-drain/drain/` (heavy-red / revert attribution) | Memoize failed revert attribution per `(tip_sha, candidate_landing)`; deduplicate active/`resolved-elsewhere` `fixer-main-*` items per failing check + trunk range; immediately release `acquitted as trunk-already-red` items when trunk advances past the red commit or the fixer is auto-cancelled. | `H5` |
 | **AIMD `wall_cpu_stretch` guard & WAL checkpoints** | High (`triaged`) | `tools/tillr-drain/drain/` (AIMD) + `tools/tillr-store` (WAL) | Guard near-zero CPU denominators in AIMD `wall_cpu_stretch` calculation and require PSI corroboration before halving lanes (stops `495x-603x` false positives collapsing lanes 10 to 2); shorten read transactions / tune checkpointing so `tillr-view` and `tillr-drain why` do not starve SQLite WAL restarts. | `H6` |
 | **Stop junk auto-defects from shell plumbing** — **shipped** | High (`triaged`) | `tools/tillr-drain/drain/` (auto-defect filing) | Junk shell and git plumbing obstacles no longer create defects. The implementation is at `4e943da9`; retain a regression for bulk dismissal and tooling-defect release. | `H7` |
 | **Generated defect dedupe on normalized tool path, and whole-suite-blocked defects** | High (`triaged`) | `tools/tillr-drain/drain/defect.go` + `tools/tillr-drain/internal/triage/` + `tools/tillr-run/shims/lib/go.sh` | Key generated `defect-*` identity on the tool path, not the raw command with SHAs or notes, so a repeated report attaches to the open defect; give a defect blocked by the `go/whole-suite` shim a scoped grant or a non-looping hold instead of a `conflict-whale` dead end in repos without `tools/tillr-gate`. | `H9` |
-| **Self-contained embedded support files for live binary upgrades** | Normal (`triaged`) | `tools/tillr/setupcheck/` + `tools/tillr/buildstamp/` + `tools/tillr-run/` + `tools/tillr-drain/` | Embed support files (workflows, shims, and backend adapters) into the binaries via `//go:embed` with a versioned self-extracted cache keyed by `support-revision` so live binary upgrades work without depending on a launch-time `~/.local/share/tillr` mount or requiring a jail relaunch. | `H10` |
 | **Post-relaunch dead-keeper liveness & NFF push classification** — **shipped** | High (`triaged`) | `tools/tillr-view` + `tools/tillr-drain/drain/` + `tools/tillr-run` | Dead-keeper PID liveness and non-fast-forward push classification are shipped at `242fe28d`. Remaining scope is keeper-log deduplication and `pi-scout` cost/pricing. | `H8` |
 | **Short-circuit gate and `judge-fresh` on `stated_ending=objection`** | High (`triaged`) | [Skip gate on objection ending](../design/skip-gate-on-objection-ending.md) ([plan](../design/skip-gate-on-objection-ending-plan.md), `so1`) | Implement slice `so1` to skip verification gates and `judge-fresh` when a writer node exits with `stated_ending.cause == "objection"`, routing directly via `Loop.routeObstacle` or `Loop.reportedBlock`. | `H3` |
 | **Accept exit-0 `agy` judge `verdict.json` when `RESULT: done` is omitted** — **shipped** | High (`triaged`) | `tools/tillr-run/extract/` + `tools/tillr-drain/internal/postgatereview/` | Valid exit-0 `agy` judge and post-gate `verdict.json` envelopes with `status: SUCCESS` are accepted at `225637b6` even when `RESULT: done` is omitted. | `H3` |
@@ -260,7 +274,7 @@ model. Keep single-choice policies unchanged.
 | **Tiered scratch placement & worktree GC** | High (`in_progress`) | [Tiered scratch placement & worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md) ([plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)) | Core `TILLR_SCRATCH_DIR` Tier-2 placement and warm pool fixes landed. Tiered storage's `tillr-store compact --telemetry` / `--telemetry-only` CLI is shipped at `fe881602` on current `HEAD`; remaining work is final routing of `telemetry.db`, warm lane pools, run logs and settled worktree GC onto Tier-2 scratch. |
 | **Flapboard bridge adapter (`etb6`)** | High (`triaged`) | [External ticket bridge](../design/external-ticket-bridge.md) ([plan](../design/external-ticket-bridge-plan.md), `etb6`) | Core `tools/tillr-bridge/` (`etb1`–`etb5`: contract, intake, outbox, supervisor, doctor) is shipped. Remaining work: build `etb6` (`tools/tillr-bridge/adapters/flapboard` = `tillr-bridge-flapboard` + `just pack-sync` install), surface bridge health in `tillr doctor`, and auto-link existing `[PROJ-N]` request titles on cutover to avoid duplicates. |
 | **Ad-hoc read-only scout command** | High (`triaged`) | [Designer scouts](../design/tillr-designer-scouts.md) + `tools/tillr-run` | Add a first-class ad-hoc read-only scout CLI command (`tillr scout` / `tillr run scout`) accepting a prompt/question, optional `--format markdown\|json`, output path, and parallel fan-out of N independent read-only scouts; dispatch strictly on the configured `scout` seat from `--policy` / `.tillr.toml` with tillr cost/token/quota accounting and zero queue-item or git mutation. |
-| **Node-level read-only replay & model backtesting** | High (`triaged`) | `tools/tillr-run` + `tools/tillr-trace` | Derive immutable, read-only replay runs from any historical workflow node (starting with the `work-then-judge@v1` `judge` node), using the recorded `head_sha`, `base_sha` and rendered brief and criteria without mutating the original item, store or trunk. Select cohorts by item, run, workflow and node, date window, or a balanced PASS/FAIL sample; fan out across candidate backends in isolated read-only worktrees; and emit a Markdown and JSON comparison with verdict agreement, false passes, false rejects, criterion overlap, token spend and wall time per model. |
+| **Node-level read-only replay & model backtesting** | High (`triaged`) | `tools/tillr-run` + `tools/tillr-trace` | **Partly shipped:** `tillr-trace backtest` is on main. The USD cost matrix and blinded judging are Stage 3. Still open: derive immutable, read-only replay runs from any historical workflow node (starting with the `work-then-judge@v1` `judge` node), using the recorded `head_sha`, `base_sha` and rendered brief and criteria without mutating the original item, store or trunk. Select cohorts by item, run, workflow and node, date window, or a balanced PASS/FAIL sample; fan out across candidate backends in isolated read-only worktrees; and emit a Markdown and JSON comparison with verdict agreement, false passes, false rejects, criterion overlap, token spend and wall time per model. |
 | **Briefing & skill diet (`SKILL.md`, `brief-template.md`, `AGENTS.md`)** | High (`triaged`) | `yolo-packs/tillr/skills/` + `tools/tillr-run/backends/brief-template.md` + `AGENTS.md` | Trim `tillr-operating/SKILL.md`, `whale/SKILL.md`, `tillr-designs/SKILL.md`, `brief-template.md`, and `AGENTS.md` by moving deep reference tables and flag catalogs into on-demand `references/` files and live `--help`. |
 | **Enforce `design-doc` OQ walkthrough and `prose-style` in compliance gate** | High (`triaged`) | `tools/tillr-drain/internal/reviewcheck/` + `config/tillr/` | Update the `design-document-style` compliance brief and rules to enforce 4-beat open-question walkthroughs (with no internal IDs in options) and `prose-style` rules (including no em-dashes). |
 | **Prebuild shared `tillr-*` binaries on roll & quiet launcher** | Normal (`triaged`) | `yolo-packs/tillr/programs/` + `tools/tillr-roll/` | Prebuild shared `tillr-*` binaries into `~/.cache/tillr/bin/` once on roll (eliminating ~40s cold-start rebuilds) and print the `tree=... hash=...` launcher banner only on `built` or verbose mode. |
