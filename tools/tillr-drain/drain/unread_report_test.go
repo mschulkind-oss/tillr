@@ -222,11 +222,8 @@ func TestSerialNodeUnreadTwiceIsRestartedOnceThenRefused(t *testing.T) {
 func classifyFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.ClassifyUnanchored = true
 	l.cfg.Policy.Seats["classify"] = "fixture"
-	if err := os.Mkdir(filepath.Join(f.root, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "upstream/pi patch/pi\n")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1',seat='build' WHERE item_id='item-a'`)
 		return err

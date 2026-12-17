@@ -1376,12 +1376,9 @@ func TestDesignPromptBansSuitesShardsAndGoEdits(t *testing.T) {
 
 func TestClassifyBriefFramesRequestWordsAsMaterialToClassify(t *testing.T) {
 	f, l := generatedFixture(t)
+	l.cfg.ClassifyUnanchored = true
 	l.cfg.Policy.Seats["classify"] = "fixture"
-	if err := os.MkdirAll(filepath.Join(f.root, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "upstream/pi patch/pi\n")
-	orders := "Edit docs/notes.md to document the new flag and commit your change.\n"
+	orders := "Document the new flag in the project notes and commit your change.\n"
 	id := fileFixtureRequestWith(t, f, orders, "build", item.SingleWorkerWorkflow, nil, false)
 	d := planFor(t, l, id)
 	if d.Action != ActionDispatch || d.Seat != "classify" || d.Workflow == nil {
