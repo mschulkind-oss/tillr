@@ -392,3 +392,112 @@ func TestGatherReapEvidenceReapsExitedPredecessorLeaseBlockingSequentialNextNode
 		t.Fatalf("StaleLeases = %+v, want exited predecessor run-item-1-a2-n1 on lane-1 to be reaped", ev.StaleLeases)
 	}
 }
+
+func TestReapDeadLoopRunsReleasesClosedItemReadOnlyGroupLease(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "board.sqlite3")
+	db, err := store.InitFixture(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, ended_at INTEGER, loop_owner TEXT)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS read_only_runs (run_id TEXT PRIMARY KEY, group_id TEXT, item_id TEXT, lane_id TEXT, settled INTEGER NOT NULL DEFAULT 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items (item_id, kind, title, body_ref, state, updated_at) VALUES (?, 'idea', 'Closed idea', 'items/closed.md', 'in-queue', ?)`,
+			"item-closed-ro", now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-closed-ro'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq, runner_pid, runner_start) VALUES (?, ?, ?, ?, ?, ?, 0, '[]', 1, ?, ?)`,
+			"run-ro-1", "item-closed-ro", "lane-1", "pi", run.StateRunning, now.UnixMilli(), 99999999, "100"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO read_only_runs (run_id, group_id, item_id, lane_id, settled) VALUES (?, ?, ?, ?, 0)`,
+			"run-ro-1", "group-ro-1", "item-closed-ro", "lane-1"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'leased', 1, ?, NULL)`,
+			"lane-1", run.LaneStateLeased, "group-ro-1"); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	here := LoopOwner{PID: 4242, Start: "100", Domain: "local"}
+	ev, err := GatherReapEvidence(ctx, db, GatherHost[int]{
+		StorePath: dbPath,
+		ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) {
+			return []PendingWorkView[int]{{
+				ItemID:        "item-closed-ro",
+				LaneID:        "lane-1",
+				RunID:         "run-ro-1",
+				ReadOnlyGroup: "group-ro-1",
+				Owner:         &here,
+				Ready:         true,
+				HasParallel:   true,
+			}}, nil
+		},
+		IsActive:       func(string) bool { return false },
+		RunOutputFiles: func(string) []string { return nil },
+	})
+	if err != nil {
+		t.Fatalf("GatherReapEvidence error = %v", err)
+	}
+	if len(ev.StaleLeases) != 1 || ev.StaleLeases[0].LaneID != "lane-1" || ev.StaleLeases[0].RunID != "group-ro-1" {
+		t.Fatalf("StaleLeases = %+v, want group-ro-1 on lane-1", ev.StaleLeases)
+	}
+
+	var releasedEvents int
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return ReapDeadLoopRuns(ctx, tx, now, ev, ReapTxHost[int]{
+			ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) { return nil, nil },
+			AppendEffect: func(tx *store.Tx, kind, objectID string, payload any, at time.Time) error {
+				if kind == LaneReleasedKind && objectID == "group-ro-1" {
+					releasedEvents++
+				}
+				return nil
+			},
+			ReapParallel: func(context.Context, *store.Tx, int, ReapEvidence[int]) (bool, error) { return false, nil },
+			RetractClaim: func(*store.Tx, int, time.Time) error { return nil },
+			CloneRaw:     func(v int) int { return v },
+		})
+	}); err != nil {
+		t.Fatalf("ReapDeadLoopRuns error = %v", err)
+	}
+
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var laneState string
+		var runID sql.NullString
+		if err := r.QueryRow(`SELECT state, run_id FROM lanes WHERE lane_id = 'lane-1'`).Scan(&laneState, &runID); err != nil {
+			return err
+		}
+		if laneState != run.LaneStateIdle || runID.Valid {
+			t.Fatalf("lane-1 = (%q, %v), want idle with NULL run_id", laneState, runID)
+		}
+		var unsettled int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM read_only_runs WHERE group_id = 'group-ro-1' AND settled = 0`).Scan(&unsettled); err != nil {
+			return err
+		}
+		if unsettled != 0 {
+			t.Fatalf("unsettled read_only_runs = %d, want 0", unsettled)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if releasedEvents == 0 {
+		t.Fatalf("expected drain.lane-released event for group-ro-1")
+	}
+}

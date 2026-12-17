@@ -1377,3 +1377,90 @@ func TestReadLoopSessionClocksOwnerLiveness(t *testing.T) {
 		})
 	}
 }
+
+func TestRunningExcludesClosedItemOrphansAndWipedGroupLeases(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	nowMS := h.now.UnixMilli()
+	// Seed a closed item with a dead run (pid=99999999) holding a read_only_runs group lease
+	// on lane-1, and an open item with a live run on lane-2.
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS read_only_runs(run_id TEXT PRIMARY KEY, group_id TEXT, item_id TEXT, lane_id TEXT, settled INTEGER NOT NULL DEFAULT 0);
+		INSERT INTO items(item_id, kind, title, body_ref, state, updated_at) VALUES
+			('item-closed-1', 'idea', 'Closed item', 'items/closed.md', 'in-queue', ?),
+			('item-open-1', 'idea', 'Open item', 'items/open.md', 'in-queue', ?);
+		UPDATE items SET state = 'closed' WHERE item_id = 'item-closed-1';
+		INSERT OR REPLACE INTO lanes(lane_id, state, run_id, leased_until) VALUES
+			('lane-1', 'leased', 'group-closed-1', NULL),
+			('lane-2', 'leased', 'run-live-1', NULL);
+		INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq, runner_pid, runner_start) VALUES
+			('run-closed-dead', 'item-closed-1', 'lane-1', 'pi', 'running', ?, 0, '[]', 1, 99999999, '100'),
+			('run-live-1', 'item-open-1', 'lane-2', 'pi', 'running', ?, 0, '[]', 2, ?, ?);
+		INSERT INTO read_only_runs(run_id, group_id, item_id, lane_id, settled) VALUES
+			('run-closed-dead', 'group-closed-1', 'item-closed-1', 'lane-1', 0);
+	`, nowMS, nowMS, nowMS-10_000, nowMS-5_000, os.Getpid(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Override deadRunsOf so run-closed-dead is dead and run-live-1 is live, while group-closed-1
+	// is NOT itself in dead[].
+	origDeadRunsOf := deadRunsOf
+	deadRunsOf = func(*store.Reader, string, string) (map[string]bool, error) {
+		return map[string]bool{"run-closed-dead": true}, nil
+	}
+	defer func() { deadRunsOf = origDeadRunsOf }()
+
+	p, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Orphaned) != 0 {
+		t.Fatalf("Orphaned = %+v, want 0 (closed-item dead run must be excluded)", p.Orphaned)
+	}
+	if p.Lanes.Leased != 1 {
+		t.Fatalf("Lanes.Leased = %d, want 1 (only lane-2); Idle=%v", p.Lanes.Leased, p.Lanes.Idle)
+	}
+	if len(p.Lanes.Idle) != 1 || p.Lanes.Idle[0] != "lane-1" {
+		t.Fatalf("Lanes.Idle = %v, want [lane-1]", p.Lanes.Idle)
+	}
+
+	// Direct buildRunningPayload + reconcileRunningOrphans check for DeadRunID on a terminal item
+	// and a leased lane whose ActiveNodes are all dead.
+	d := &storeDomain{
+		items: []storeItem{
+			{ItemID: "item-closed-direct", State: "closed", Title: "Closed"},
+			{ItemID: "item-open-direct", State: "in-queue", Title: "Open"},
+		},
+		lanes: []storeLane{
+			{LaneID: "lane-dead-direct", State: "idle", DeadRunID: "run-closed-direct"},
+			{LaneID: "lane-group-all-dead", State: "leased", RunID: "group-all-dead", ActiveNodes: []string{"run-member-1"}},
+			{LaneID: "lane-live", State: "leased", RunID: "run-open-live"},
+		},
+		runs: []storeRun{
+			{RunID: "run-closed-direct", ItemID: "item-closed-direct", LaneID: "lane-dead-direct", State: "running"},
+			{RunID: "run-member-1", ItemID: "item-closed-direct", LaneID: "lane-group-all-dead", State: "running"},
+			{RunID: "run-open-live", ItemID: "item-open-direct", LaneID: "lane-live", State: "running"},
+		},
+		deadRuns: func() (map[string]bool, error) {
+			return map[string]bool{"run-closed-direct": true, "run-member-1": true}, nil
+		},
+	}
+	built := buildRunningPayload(h.now, snapshot{SchemaVersion: 1, Source: sourceStore}, d, map[string]gateVerdict{}, loopResult{}, 0, t.TempDir())
+	if len(built.Orphaned) != 0 {
+		t.Fatalf("built.Orphaned = %+v, want 0", built.Orphaned)
+	}
+	if err := reconcileRunningOrphans(&built, d, h.store); err != nil {
+		t.Fatalf("reconcileRunningOrphans: %v", err)
+	}
+	if len(built.Orphaned) != 0 {
+		t.Fatalf("reconciled.Orphaned = %+v, want 0", built.Orphaned)
+	}
+	if built.Lanes.Leased != 1 {
+		t.Fatalf("reconciled.Lanes.Leased = %d, want 1; Idle=%v", built.Lanes.Leased, built.Lanes.Idle)
+	}
+}

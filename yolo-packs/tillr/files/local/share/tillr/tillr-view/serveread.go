@@ -1715,7 +1715,8 @@ func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([
 			if out[i].State != laneStateLeased {
 				continue
 			}
-			if len(out[i].ActiveNodes) > 0 {
+			hadActiveNodes := len(out[i].ActiveNodes) > 0
+			if hadActiveNodes {
 				kept := out[i].ActiveNodes[:0]
 				for _, id := range out[i].ActiveNodes {
 					if !dead[id] {
@@ -1728,9 +1729,11 @@ func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([
 					out[i].ActiveNodes = kept
 				}
 			}
-			if dead[out[i].RunID] && len(out[i].ActiveNodes) == 0 {
-				out[i].DeadRunID = out[i].RunID
-				out[i].DeadResumedSeq = out[i].ResumedSeq
+			if (dead[out[i].RunID] || hadActiveNodes) && len(out[i].ActiveNodes) == 0 {
+				if dead[out[i].RunID] {
+					out[i].DeadRunID = out[i].RunID
+					out[i].DeadResumedSeq = out[i].ResumedSeq
+				}
 				out[i].State = "idle"
 				out[i].RunID = ""
 				out[i].LeasedUntilMS = nil

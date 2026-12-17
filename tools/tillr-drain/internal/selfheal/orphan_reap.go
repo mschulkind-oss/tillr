@@ -385,40 +385,57 @@ func ReapDeadOrphanedRunsTx(ctx context.Context, tx *store.Tx, at time.Time, can
 				return reaped, err
 			}
 		}
-		if !terminalMachine && hasReadOnly {
+		if hasReadOnly {
 			if err := run.SettleReadOnlyRun(tx, cand.RunID); err != nil {
 				return reaped, err
 			}
 		}
-		lRows, lErr := tx.Reader().Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ? ORDER BY lane_id`, cand.RunID, run.LaneStateLeased)
-		if lErr != nil {
-			return reaped, lErr
+		leaseKeys := []string{cand.RunID}
+		if hasReadOnly {
+			var groupID string
+			if gErr := tx.Reader().QueryRow(`SELECT COALESCE(group_id, '') FROM read_only_runs WHERE run_id = ? LIMIT 1`, cand.RunID).Scan(&groupID); gErr == nil && groupID != "" && groupID != cand.RunID {
+				var unsettled int
+				if uErr := tx.Reader().QueryRow(`SELECT COUNT(*) FROM read_only_runs WHERE group_id = ? AND settled = 0`, groupID).Scan(&unsettled); uErr != nil {
+					return reaped, uErr
+				}
+				if unsettled == 0 {
+					leaseKeys = append(leaseKeys, groupID)
+				}
+			} else if gErr != nil && !errors.Is(gErr, sql.ErrNoRows) {
+				return reaped, gErr
+			}
 		}
-		var leasedLanes []string
-		for lRows.Next() {
-			var lID string
-			if sErr := lRows.Scan(&lID); sErr != nil {
+		for _, leaseRunID := range leaseKeys {
+			lRows, lErr := tx.Reader().Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ? ORDER BY lane_id`, leaseRunID, run.LaneStateLeased)
+			if lErr != nil {
+				return reaped, lErr
+			}
+			var leasedLanes []string
+			for lRows.Next() {
+				var lID string
+				if sErr := lRows.Scan(&lID); sErr != nil {
+					lRows.Close()
+					return reaped, sErr
+				}
+				leasedLanes = append(leasedLanes, lID)
+			}
+			if lErr := lRows.Err(); lErr != nil {
 				lRows.Close()
-				return reaped, sErr
+				return reaped, lErr
 			}
-			leasedLanes = append(leasedLanes, lID)
-		}
-		if lErr := lRows.Err(); lErr != nil {
 			lRows.Close()
-			return reaped, lErr
-		}
-		lRows.Close()
-		for _, leasedLane := range leasedLanes {
-			released, rErr := run.ReleaseLaneByRun(tx, leasedLane, cand.RunID, false, at)
-			if rErr != nil {
-				return reaped, rErr
-			}
-			if released {
-				if aErr := runhistory.AppendEffect(tx, runhistory.LaneReleasedKind, cand.RunID, laneReleasedPayload{
-					LaneID: leasedLane,
-					Cause:  procguard.LaneReleaseReap,
-				}, at); aErr != nil {
-					return reaped, aErr
+			for _, leasedLane := range leasedLanes {
+				released, rErr := run.ReleaseLaneByRun(tx, leasedLane, leaseRunID, false, at)
+				if rErr != nil {
+					return reaped, rErr
+				}
+				if released {
+					if aErr := runhistory.AppendEffect(tx, runhistory.LaneReleasedKind, leaseRunID, laneReleasedPayload{
+						LaneID: leasedLane,
+						Cause:  procguard.LaneReleaseReap,
+					}, at); aErr != nil {
+						return reaped, aErr
+					}
 				}
 			}
 		}

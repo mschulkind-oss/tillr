@@ -579,7 +579,11 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			continue
 		}
 		seenOrphaned[lane.DeadRunID] = true
-		out.Orphaned = append(out.Orphaned, orphanedRunForLane(lane, domain.allocations, runsByID, items, places, laneRoot))
+		row := orphanedRunForLane(lane, domain.allocations, runsByID, items, places, laneRoot)
+		if terminalItemStates[items[row.ItemID].State] {
+			continue
+		}
+		out.Orphaned = append(out.Orphaned, row)
 	}
 
 	candidates := map[string]storeCandidate{}
@@ -1449,10 +1453,22 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 		}
 	}
 
+	terminalItems := make(map[string]bool, len(domain.items))
+	for _, it := range domain.items {
+		if terminalItemStates[it.State] {
+			terminalItems[it.ItemID] = true
+		}
+	}
+
 	seenOrphaned := make(map[string]bool, len(out.Orphaned))
+	filteredOrphaned := make([]runningRun, 0, len(out.Orphaned))
 	for _, r := range out.Orphaned {
 		seenOrphaned[r.RunID] = true
+		if !terminalItems[r.ItemID] {
+			filteredOrphaned = append(filteredOrphaned, r)
+		}
 	}
+	out.Orphaned = filteredOrphaned
 
 	kept := make([]runningRun, 0, len(out.Active))
 	for _, r := range out.Active {
@@ -1464,7 +1480,9 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 			r.LeaseNoExpiry = false
 			if !seenOrphaned[r.RunID] {
 				seenOrphaned[r.RunID] = true
-				out.Orphaned = append(out.Orphaned, r)
+				if !terminalItems[r.ItemID] {
+					out.Orphaned = append(out.Orphaned, r)
+				}
 			}
 			continue
 		}
