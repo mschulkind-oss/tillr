@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -256,6 +257,15 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		}
 		switch step {
 		case "", RefusalFence:
+			// A plan-task-invalid fence refusal is a companion-plan validation refusal, not a
+			// scope escape: it returns to the plan step with its diagnostics, as plan-wrong does.
+			detail, err := refusalDetailOf(r, runID)
+			if err != nil {
+				return "", err
+			}
+			if drainmodel.IsPlanTaskInvalidRefusal(detail) {
+				return "", nil
+			}
 			return ReasonBoundaryScopeEscape, nil
 		case RefusalGate:
 			return ReasonGateFailed, nil
@@ -408,4 +418,14 @@ func repeatConflictOpen(r *store.Reader, itemID, runID string) (bool, error) {
 	}
 	c, ok := conflicts[itemID]
 	return ok && c.RunID == runID && c.Status != "closed" && c.Status != "answered" && strings.HasPrefix(c.Text, IdenticalRepeatPrefix), nil
+}
+
+// refusalDetailOf reads the detail of the latest refusal recorded for a run.
+func refusalDetailOf(r *store.Reader, runID string) (string, error) {
+	var detail sql.NullString
+	err := r.QueryRow(`SELECT json_extract(payload,'$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&detail)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return detail.String, err
 }

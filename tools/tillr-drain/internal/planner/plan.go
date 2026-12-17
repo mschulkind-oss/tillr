@@ -4656,6 +4656,11 @@ func (p *planner) retryHoldReason(itemID string) string {
 	case runhistory.RefusalReportMissing:
 		return docintake.ReasonReportMissing
 	case runhistory.RefusalFence:
+		// A plan-task-invalid refusal is a plan validation finding: the plan step runs again
+		// (RefusalPlanWrong), never a boundary-scope-escape hold.
+		if drainmodel.IsPlanTaskInvalidRefusal(p.History.Endings[latest].Detail) {
+			return runhistory.RefusalPlanWrong
+		}
 		return drainmodel.ReasonBoundaryScopeEscape
 	case runhistory.RefusalNoOp:
 		return drainmodel.ReasonCandidateNoOp

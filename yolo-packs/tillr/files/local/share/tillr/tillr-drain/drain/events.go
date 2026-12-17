@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -492,7 +493,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	if err := publishLandingAnswer(landingAnswer); err != nil {
 		return err
 	}
-	if step == RefusalFence && candidate.PieceScope == nil && candidate.ReadOnlyEscape == nil {
+	if step == RefusalFence && drainmodel.ShouldEscalateNoSplitFence(candidate.PieceScope != nil || candidate.ReadOnlyEscape != nil, candidate.RefusalDetail) {
 		return l.escalateNoSplitFence(ctx, candidate)
 	}
 	return nil

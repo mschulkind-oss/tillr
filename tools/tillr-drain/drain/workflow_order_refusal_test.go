@@ -18,7 +18,22 @@ import (
 // settlement does, so commandNodeHold and Why read the refusal the run recorded.
 func seedRefusedRun(t *testing.T, f refusalLoopFixture, d Decision, step string) {
 	t.Helper()
+	seedRefusedRunDetail(t, f, d, step, "")
+}
+
+// seedRefusedRunDetail records a refused run whose refusal carries a detail, as a pre-gate
+// fence refusal does; an empty detail records only the step.
+func seedRefusedRunDetail(t *testing.T, f refusalLoopFixture, d Decision, step, detail string) {
+	t.Helper()
 	runID := d.RunRequest.RunID
+	payload := map[string]string{"step": step}
+	if detail != "" {
+		payload["detail"] = detail
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES(?,?,'lane-1','fixture','exited',0,0)`, runID, d.ItemID); err != nil {
 			return err
@@ -29,7 +44,7 @@ func seedRefusedRun(t *testing.T, f refusalLoopFixture, d Decision, step string)
 		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,'refused')`, d.ItemID, 1, "build", runID); err != nil {
 			return err
 		}
-		_, err := tx.Append(event.Event{Kind: RefusalKind, ObjectType: "run", ObjectID: &runID, Payload: json.RawMessage(`{"step":"` + step + `"}`), At: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)})
+		_, err := tx.Append(event.Event{Kind: RefusalKind, ObjectType: "run", ObjectID: &runID, Payload: raw, At: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)})
 		return err
 	})
 }
@@ -188,5 +203,60 @@ func TestReportMissingHoldIsNamedWithRetryAndCause(t *testing.T) {
 	}
 	if cause.Error != "report missing at <lane> for <run>" {
 		t.Fatalf("report-missing cause error = %q, want normalized refusal detail", cause.Error)
+	}
+}
+
+// A plan-task-invalid fence refusal after SPLIT-ANSWER: no-split is a plan validation
+// refusal. It holds nothing (it returns to the plan step, as plan-wrong does), and
+// recording it raises no boundary-no-split conflict.
+func TestCommandNodeHoldPlanTaskInvalidFenceAfterNoSplitIsNotBoundaryScopeEscape(t *testing.T) {
+	f, l, d, _ := designAnswerFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := item.RecordSplitCall(context.Background(), tx, item.SplitCall{Caller: item.SplitCallerVerifier, Timestamp: l.cfg.Now(), ItemID: d.ItemID, RunID: "seed-run", DonorRef: "refs/tillr/runs/seed-run", DonorSHA: "seed", BaseSHA: "seed",
+			Signals: []item.SplitSignal{{Signal: item.SplitSignalS1, Files: 1000, AddedLines: 100000}}, Status: item.SplitCallStatusPending}); err != nil {
+			return err
+		}
+		_, err := item.AnswerSplitNoSplit(context.Background(), tx, d.ItemID, "seed-design", "one shared invariant", l.cfg.Now())
+		return err
+	})
+	detail := "plan-task-invalid: docs/design/foo-plan.md:12 (Task s1): task s1 names no criteria"
+	runID := d.RunRequest.RunID
+	// The refusal is recorded by the real path first: a seeded identical refusal would make
+	// it a repeat, which returns before any escalation.
+	if err := l.recordRefusal(context.Background(), Candidate{ItemID: d.ItemID, RunID: runID, LaneID: d.LaneID, RefusalDetail: detail}, RefusalFence); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(context.Background(), func(r *store.Reader) error {
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		// ReadConflicts is keyed by item: a boundary-no-split conflict would be the item's conflict.
+		if c, ok := conflicts[d.ItemID]; ok && c.ConflictID == "boundary-no-split-"+runID {
+			t.Fatalf("plan-task-invalid fence after no-split raised boundary conflict %+v, want none", c)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The run and its refused node, as settlement records them; the refusal event is already recorded.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES(?,?,'lane-1','fixture','exited',0,0)`, runID, d.ItemID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,'refused')`, d.ItemID, 1, "build", runID)
+		return err
+	})
+	if hold := commandHoldFor(t, f, l, d.ItemID); hold != "" {
+		t.Fatalf("plan-task-invalid fence after no-split held as %q, want no hold (returned to the plan step)", hold)
+	}
+}
+
+// A real boundary fence refusal after no-split keeps its boundary classification.
+func TestCommandNodeHoldBoundaryFenceAfterNoSplitStaysBoundaryScopeEscape(t *testing.T) {
+	f, l, d, _ := designAnswerFixture(t)
+	seedRefusedRunDetail(t, f, d, RefusalFence, "boundary-scope-escape: node build: outside/file.txt")
+	if hold := commandHoldFor(t, f, l, d.ItemID); hold != ReasonBoundaryScopeEscape {
+		t.Fatalf("boundary fence refusal held as %q, want %q", hold, ReasonBoundaryScopeEscape)
 	}
 }
