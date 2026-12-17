@@ -136,5 +136,5 @@ and not escalated to owner or claimed by triage.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `firing` | `remind(AlertID, SettlementState, EscalatedTo, EscalationRung, ActiveTriageRunID, QuietActive, ElapsedMS, RemindAfterMS)` | `IsReminderDue` | `last_reminded_at_updated` | `MarkEpisodeReminded` -> `{Due}` | `firing` | `evaluator` | `(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go` |
-| `acknowledged` | `remind(AlertID, SettlementState, EscalatedTo, EscalationRung, ActiveTriageRunID, QuietActive, ElapsedMS, RemindAfterMS)` | `IsReminderDue` | `last_reminded_at_updated` | `MarkEpisodeReminded` -> `{Due}` | `acknowledged` | `evaluator` | `(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go` |
+| `firing` | `remind(AlertID, SettlementState, EscalatedTo, EscalationRung, ActiveTriageRunID, QuietActive, ElapsedMS, RemindAfterMS, RemindedRecently)` | `IsReminderDue` | `last_reminded_at_updated` | `MarkEpisodeReminded` -> `{Due}` | `firing` | `evaluator` | `(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go` |
+| `acknowledged` | `remind(AlertID, SettlementState, EscalatedTo, EscalationRung, ActiveTriageRunID, QuietActive, ElapsedMS, RemindAfterMS, RemindedRecently)` | `IsReminderDue` | `last_reminded_at_updated` | `MarkEpisodeReminded` -> `{Due}` | `acknowledged` | `evaluator` | `(Evaluator).UnsettledReminders in tools/tillr/watch/delivery.go` |

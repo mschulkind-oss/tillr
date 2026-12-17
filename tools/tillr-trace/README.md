@@ -152,7 +152,7 @@ These two are operator-invoked only, and they read the store read-only.
   run's `base_sha` and is scored against the recorded `RESULT:` footer, giving agreement,
   false-pass, false-reject, timeout and no-footer counts, plus cost, tokens and wall time.
   It never writes the checkout or the store. Worktrees and prompts go under the work root
-  (default under `$YOLO_DURABLE_DIR`, else a temp directory), and each worktree is removed
+  (default under the run's durable directory, else a temp directory), and each worktree is removed
   after its cell. `--dry-run` prints the selected cohort and runs no candidate. `--help`
   lists every flag.
 - **`backtest --summary-out FILE --repo-tag TAG`** writes a sanitized summary for sharing.

@@ -59,7 +59,7 @@ by [`ending-guard`](./ending-guard), the adapter's counterpart to Pi's `ending-g
 AGY has no MCP or stop-hook surface the adapter can attach, so the guard runs between turns:
 
 - A turn ends successfully (exit 0, `status` `SUCCESS`) and the ending record in
-  `YOLO_DURABLE_DIR/ending.json` does not name a required tool: the adapter runs a fresh turn
+  `ending.json` in the run's durable directory does not name a required tool: the adapter runs a fresh turn
   whose prompt names the ending and the record helper (`ending-guard record <tool> ...`).
 - The record is refused when the tool is not one the node lists, when `--result` is not
   `done`, `failed` or `blocked` for `verdict`, or when `done` lists blockers. A required

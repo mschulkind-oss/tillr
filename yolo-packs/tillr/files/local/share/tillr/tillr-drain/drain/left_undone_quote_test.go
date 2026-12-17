@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 )
@@ -16,7 +17,7 @@ func TestLeftUndoneQuoteRepromptNamesFailingQuoteAndSavedWords(t *testing.T) {
 	ctx := context.Background()
 	_, l, parent := splitFixture(t)
 
-	prompt, err := l.leftUndoneQuoteReprompt(ctx, parent, []item.LeftUndoneEntryInput{
+	prompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, parent, []item.LeftUndoneEntryInput{
 		{Quote: "a sentence the request never said", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"},
 	})
 	if err != nil {
@@ -26,7 +27,7 @@ func TestLeftUndoneQuoteRepromptNamesFailingQuoteAndSavedWords(t *testing.T) {
 		t.Fatalf("reprompt = %q, want the failing quote and the saved request words", prompt)
 	}
 
-	prompt, err = l.leftUndoneQuoteReprompt(ctx, parent, []item.LeftUndoneEntryInput{
+	prompt, err = leftundonequote.Reprompt(ctx, l.cfg.Store, parent, []item.LeftUndoneEntryInput{
 		{Quote: "Keep this whitespace.", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "owned elsewhere"},
 	})
 	if err != nil {
