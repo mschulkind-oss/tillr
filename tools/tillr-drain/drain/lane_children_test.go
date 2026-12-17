@@ -405,7 +405,9 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	pScrubbedCmd := exec.Command(shBin, "-c", `"`+shBin+`" -c 'trap "kill \$c 2>/dev/null; exit 0" TERM; "`+sleepBin+`" 60 & c=$!; wait $c' _ "$1" </dev/null >/dev/null 2>&1 & echo $!`, "_", runTmp)
-	pScrubbedCmd.Dir = "/tmp"
+	// Owned matching attributes a process by its cwd or markers, not argv, so the
+	// scrubbed child starts inside the run's tmpdir.
+	pScrubbedCmd.Dir = runTmp
 	pScrubbedCmd.Env = []string{}
 	// The backgrounded child is reparented to init with a rebuilt env, so proctest cannot prove it
 	// is the test's; it shares the launcher's group, which the test signals instead.
