@@ -924,8 +924,8 @@ func TestRunningSeparatesOrphanedDBWorkersFromActive(t *testing.T) {
 		}
 
 		orig := liveRunProcessesOf
-		liveRunProcessesOf = func(string) (map[string]bool, error) {
-			return map[string]bool{"run-live": true}, nil
+		liveRunProcessesOf = func(string) (map[string]int, error) {
+			return map[string]int{"run-live": 4242}, nil
 		}
 		t.Cleanup(func() { liveRunProcessesOf = orig })
 
@@ -1294,7 +1294,7 @@ func TestRunningWorkerPIDLivenessAndStageWedge(t *testing.T) {
 	for _, want := range []string{
 		"WORKER",
 		"STEP",
-		"pid=- dead",
+		"pid=- unspawned",
 		"step=stage",
 		fmt.Sprintf("pid=%d live", selfPID),
 		fmt.Sprintf("pid=%d dead", selfPID),

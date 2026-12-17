@@ -114,7 +114,10 @@ type runningRun struct {
 	LogPath       string `json:"log_path"`
 	WorkerPID     *int   `json:"worker_pid"`
 	WorkerLive    bool   `json:"worker_live"`
-	Step          string `json:"step,omitempty"`
+	// WorkerUnspawned is true for an active run with no recorded or visible worker process:
+	// no runner PID has been recorded yet, so it has not spawned and is not dead.
+	WorkerUnspawned bool   `json:"worker_unspawned,omitempty"`
+	Step            string `json:"step,omitempty"`
 	// Spend is what the run's own stream reports so far: its finished turns, tokens and
 	// cost (liveSpend). The store holds a run's spend only once it has ended.
 	Spend        liveSpend         `json:"spend"`
@@ -376,9 +379,22 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		out.GatePolicy = readGatePolicySummary(policyRoot, loopDir)
 	}
 	// The live runs' spend, in-run loop recoveries, and open pipeline step are in their logs/files, read after the store's transaction.
+	var procPIDs map[string]int
 	for i := range out.Active {
-		out.Active[i].Spend, out.Active[i].LoopRecovery = readLiveRunStream(out.Active[i].LogPath)
-		out.Active[i].Step = openPipelineStep(loopDir, out.Active[i].RunID)
+		row := &out.Active[i]
+		row.Spend, row.LoopRecovery = readLiveRunStream(row.LogPath)
+		row.Step = openPipelineStep(loopDir, row.RunID)
+		// A run whose runs row has no runner_pid yet may already have its worker in /proc.
+		if noWorkerPID(row.WorkerPID) {
+			if procPIDs == nil {
+				procPIDs, _ = liveRunProcessesOf(storePath)
+			}
+			if pid := procPIDs[row.RunID]; pid > 0 {
+				row.WorkerPID = &pid
+				row.WorkerLive = true
+			}
+		}
+		row.WorkerUnspawned = noWorkerPID(row.WorkerPID)
 	}
 	for i := range out.Orphaned {
 		out.Orphaned[i].Step = openPipelineStep(loopDir, out.Orphaned[i].RunID)
@@ -760,7 +776,7 @@ func renderRunning(w io.Writer, p runningPayload) {
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat),
-				workerText(run.WorkerPID, run.WorkerLive), stepText(run.Step),
+				workerText(run.WorkerPID, run.WorkerLive, run.WorkerUnspawned), stepText(run.Step),
 				elapsedText(run.ElapsedMS), turnsText(run.Spend.Turns), costText(run.Spend.CostUSD), loopRecoveryText(run.LoopRecovery), lease, orDash(run.LogPath))
 		}
 		tw.Flush()
@@ -773,7 +789,7 @@ func renderRunning(w io.Writer, p runningPayload) {
 		for _, run := range p.Orphaned {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				orDash(run.LaneID), orDash(run.ItemID), placeText(run.Place), orDash(run.Title), orDash(run.Seat),
-				workerText(run.WorkerPID, run.WorkerLive), stepText(run.Step), orDash(run.LogPath))
+				workerText(run.WorkerPID, run.WorkerLive, false), stepText(run.Step), orDash(run.LogPath))
 		}
 		tw.Flush()
 	}
@@ -936,8 +952,11 @@ func openPipelineStep(loopDir, runID string) string {
 	return ""
 }
 
-func workerText(pid *int, live bool) string {
-	if pid == nil || *pid <= 0 {
+func workerText(pid *int, live, unspawned bool) string {
+	if noWorkerPID(pid) {
+		if unspawned {
+			return "pid=- unspawned"
+		}
 		return "pid=- dead"
 	}
 	state := "dead"
@@ -1332,11 +1351,17 @@ func orphanedRunForLane(lane storeLane, allocations map[string]allocation, runsB
 // liveRunProcessesOf is a package-level hook so tests can override OS process inspection.
 var liveRunProcessesOf = liveRunProcesses
 
+// noWorkerPID is true when a run has no recorded worker process: runner_pid is null or not
+// a process ID.
+func noWorkerPID(pid *int) bool {
+	return pid == nil || *pid <= 0
+}
+
 // liveRunProcesses scans /proc for live worker processes carrying TILLR_RUN_ID and
-// TILLR_LOOP_STORE matching storePath.
-func liveRunProcesses(storePath string) (map[string]bool, error) {
+// TILLR_LOOP_STORE matching storePath. It maps each run to the lowest PID visible for it.
+func liveRunProcesses(storePath string) (map[string]int, error) {
 	if storePath == "" {
-		return map[string]bool{}, nil
+		return map[string]int{}, nil
 	}
 	abs, err := filepath.Abs(storePath)
 	if err != nil {
@@ -1352,7 +1377,7 @@ func liveRunProcesses(storePath string) (map[string]bool, error) {
 	}
 	uid := uint32(os.Geteuid())
 	self := os.Getpid()
-	live := map[string]bool{}
+	live := map[string]int{}
 	wantStore := "TILLR_LOOP_STORE=" + resolved
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
@@ -1383,7 +1408,9 @@ func liveRunProcesses(storePath string) (map[string]bool, error) {
 			}
 		}
 		if hasStore && runID != "" {
-			live[runID] = true
+			if prev, ok := live[runID]; !ok || pid < prev {
+				live[runID] = pid
+			}
 		}
 	}
 	return live, nil
@@ -1415,7 +1442,7 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 			break
 		}
 	}
-	var liveProcs map[string]bool
+	var liveProcs map[string]int
 	if loopInactive && (len(out.Active) > 0 || hasLeased) {
 		if procs, err := liveRunProcessesOf(storePath); err == nil {
 			liveProcs = procs
@@ -1429,7 +1456,7 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 
 	kept := make([]runningRun, 0, len(out.Active))
 	for _, r := range out.Active {
-		orphaned := dead[r.RunID] || (loopInactive && liveProcs != nil && !liveProcs[r.RunID])
+		orphaned := dead[r.RunID] || (loopInactive && liveProcs != nil && liveProcs[r.RunID] <= 0)
 		if orphaned {
 			r.ElapsedMS = nil
 			r.LeaseLeftMS = nil
@@ -1474,7 +1501,7 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 			}
 			laneOrphaned = allDead
 		}
-		if !laneOrphaned && loopInactive && liveProcs != nil && lane.RunID != "" && !liveProcs[lane.RunID] {
+		if !laneOrphaned && loopInactive && liveProcs != nil && lane.RunID != "" && liveProcs[lane.RunID] <= 0 {
 			laneOrphaned = true
 		}
 		if laneOrphaned {

@@ -64,7 +64,13 @@ func TestWorkersFaceListsFixtureRunWhoseProcessHasGoneAndLiveWorker(t *testing.T
 		if err := seed(tx, "lane-2", "item-live", "run-live"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-judge', 'leased', 'run-parent-judge', NULL)`)
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-judge', 'leased', 'run-parent-judge', NULL)`); err != nil {
+			return err
+		}
+		// run-gone records a positive PID that is no longer live, so it is dead; run-live
+		// has no recorded PID and is alive through /proc.
+		_, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+			('run-gone', 'item-gone', 'lane-1', 'fixture', 'running', 1, 0, 999999999, NULL)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)

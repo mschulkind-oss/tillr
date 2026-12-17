@@ -13,6 +13,20 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// workerStatus labels a leased worker: alive when its process is visible, staging when it
+// has no recorded runner PID yet (tillr-run has not spawned it), and dead only when a
+// recorded PID is no longer live.
+func workerStatus(w drain.Worker) string {
+	switch {
+	case w.Alive:
+		return "alive"
+	case w.Staging:
+		return "staging"
+	default:
+		return "dead"
+	}
+}
+
 func workersFace(args []string) int {
 	fs := newFlagSet("workers")
 	root := fs.String("root", ".", "the repository whose workers to list")
@@ -62,10 +76,7 @@ func workersFace(args []string) int {
 		if w.PID > 0 {
 			pid = strconv.Itoa(w.PID)
 		}
-		status := "dead"
-		if w.Alive {
-			status = "alive"
-		}
+		status := workerStatus(w)
 		if _, err := fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", w.Lane, w.Item, w.Run, pid, status); err != nil {
 			return fail(drain.Externalf("writing workers: %v", err))
 		}

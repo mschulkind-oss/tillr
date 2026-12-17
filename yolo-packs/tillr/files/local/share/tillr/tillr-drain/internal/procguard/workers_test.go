@@ -128,6 +128,13 @@ func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('lane-3', 'idle', NULL, NULL)`); err != nil {
 			return err
 		}
+		// run-dead records a positive worker PID that is no longer live; run-live has no
+		// recorded PID yet, as before tillr-run spawns its worker.
+		if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+			('run-dead', 'item-dead', 'lane-1', 'fixture', 'running', 1, 0, 999999999, NULL),
+			('run-live', 'item-live', 'lane-2', 'fixture', 'running', 1, 0, NULL, NULL)`); err != nil {
+			return err
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -153,8 +160,8 @@ func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("Workers = %+v, want 2 rows", got)
 	}
-	if got[0] != (Worker{Lane: "lane-1", Item: "item-dead", Run: "run-dead", PID: 0, Alive: false}) {
-		t.Errorf("got[0] = %+v, want lane-1 dead", got[0])
+	if got[0] != (Worker{Lane: "lane-1", Item: "item-dead", Run: "run-dead", PID: 0, Alive: false, Staging: false}) {
+		t.Errorf("got[0] = %+v, want lane-1 dead (recorded PID not live)", got[0])
 	}
 	if got[1] != (Worker{Lane: "lane-2", Item: "item-live", Run: "run-live", PID: child.Process.Pid, Alive: true}) {
 		t.Errorf("got[1] = %+v, want lane-2 live with pid %d", got[1], child.Process.Pid)
@@ -173,8 +180,9 @@ func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[1].Alive || got[1].PID != 0 {
-		t.Fatalf("after process exit, Workers = %+v, want lane-2 dead with pid 0", got)
+	// With no recorded PID and no live process, run-live is still pre-spawn: staging, not dead.
+	if len(got) != 2 || got[1].Alive || got[1].PID != 0 || !got[1].Staging {
+		t.Fatalf("after process exit, Workers = %+v, want lane-2 unspawned (staging) with pid 0", got)
 	}
 }
 
@@ -250,13 +258,14 @@ func TestWorkersForeignDomainSessionRelaunch(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("Workers = %+v, want 3 rows", got)
 	}
-	if got[0] != (Worker{Lane: "lane-1", Item: "item-relaunch-dead", Run: "run-relaunch-dead", PID: 0, Alive: false}) {
+	// No runner PID is recorded for these fixture runs, so they are unspawned (staging), not dead.
+	if got[0] != (Worker{Lane: "lane-1", Item: "item-relaunch-dead", Run: "run-relaunch-dead", PID: 0, Alive: false, Staging: true}) {
 		t.Errorf("got[0] = %+v, want dead relaunched run", got[0])
 	}
 	if got[1] != (Worker{Lane: "lane-2", Item: "item-relaunch-live", Run: "run-relaunch-live", PID: 0, Alive: true}) {
 		t.Errorf("got[1] = %+v, want live foreign run", got[1])
 	}
-	if got[2] != (Worker{Lane: "lane-3", Item: "item-rebooted", Run: "run-rebooted", PID: 0, Alive: false}) {
+	if got[2] != (Worker{Lane: "lane-3", Item: "item-rebooted", Run: "run-rebooted", PID: 0, Alive: false, Staging: true}) {
 		t.Errorf("got[2] = %+v, want dead rebooted run", got[2])
 	}
 }
@@ -374,10 +383,64 @@ func TestWorkersIncludesUnsettledReadOnlyRunsAndEmptyStore(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("Workers = %+v, want 2 unsettled read-only runs", got)
 	}
-	if got[0] != (Worker{Lane: "lane-1", Item: "item-a", Run: "run-ro-1", PID: 0, Alive: false}) {
+	if got[0] != (Worker{Lane: "lane-1", Item: "item-a", Run: "run-ro-1", PID: 0, Alive: false, Staging: true}) {
 		t.Errorf("got[0] = %+v, want run-ro-1", got[0])
 	}
-	if got[1] != (Worker{Lane: "lane-1", Item: "item-b", Run: "run-ro-2", PID: 0, Alive: false}) {
+	if got[1] != (Worker{Lane: "lane-1", Item: "item-b", Run: "run-ro-2", PID: 0, Alive: false, Staging: true}) {
 		t.Errorf("got[1] = %+v, want run-ro-2", got[1])
+	}
+}
+
+// A run whose runs row records a positive worker PID that is no longer live is dead, even
+// with no open pipeline step; a run with no recorded PID is unspawned whatever its step.
+func TestWorkersStagingIsNoRecordedPIDNotOpenStage(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	loopDir := filepath.Join(dir, "loop")
+	ctx := context.Background()
+
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		seedWorkerStart(t, tx, "lane-1", "item-pre", "run-pre", nil)
+		seedWorkerStart(t, tx, "lane-2", "item-dead", "run-dead", nil)
+		_, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, runner_pid, runner_start) VALUES
+			('run-pre', 'item-pre', 'lane-1', 'fixture', 'running', 1, 0, NULL, NULL),
+			('run-dead', 'item-dead', 'lane-2', 'fixture', 'running', 1, 0, 999999999, NULL)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Open a stage observation for neither run: no pipeline.jsonl exists under loopDir.
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var got []Worker
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		got, rerr = Workers(r, storePath, loopDir)
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Workers = %+v, want 2 rows", got)
+	}
+	byRun := map[string]Worker{}
+	for _, w := range got {
+		byRun[w.Run] = w
+	}
+	if w := byRun["run-dead"]; w.Alive || w.Staging {
+		t.Errorf("recorded dead PID = %+v, want dead (not staging)", w)
+	}
+	if w := byRun["run-pre"]; w.Alive || !w.Staging {
+		t.Errorf("pre-spawn run without open stage = %+v, want unspawned (staging)", w)
 	}
 }

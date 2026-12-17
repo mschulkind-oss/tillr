@@ -27,6 +27,10 @@ type Worker struct {
 	Run   string `json:"run"`
 	PID   int    `json:"pid"`
 	Alive bool   `json:"alive"`
+	// Staging is true for a leased worker that is not alive and has no recorded positive
+	// runner PID: tillr-run has not spawned it yet, so it is unspawned, not dead. A
+	// recorded positive PID that is no longer live is dead, never staging.
+	Staging bool `json:"staging"`
 }
 
 type workerKey struct {
@@ -342,6 +346,13 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 				w.Alive = presence.ForeignRunLive(paths, loopDir != "", ownerDomain, here.Domain)
 			}
 		}
+		if !w.Alive && w.PID == 0 {
+			staging, err := workerStaging(r, w.Run)
+			if err != nil {
+				return nil, workerReadFailure(err)
+			}
+			w.Staging = staging
+		}
 		if strings.HasSuffix(w.Run, "-judge") && !w.Alive {
 			isGroupCoordinator := readOnlyGroups[w.Run] && !readOnlyRunIDs[w.Run]
 			hasRunRecord, err := workerRunRecordExists(r, w.Run)
@@ -361,6 +372,21 @@ func Workers(r *store.Reader, storePath, loopDir string) ([]Worker, error) {
 		return out[i].Run < out[j].Run
 	})
 	return out, nil
+}
+
+// workerStaging is true when the run has no recorded positive runner PID, so tillr-run
+// has not spawned its worker yet. A run row that records a positive PID is not staging:
+// if that process is gone the worker is dead.
+func workerStaging(r *store.Reader, runID string) (bool, error) {
+	var pid sql.NullInt64
+	err := r.QueryRow(`SELECT runner_pid FROM runs WHERE run_id = ?`, runID).Scan(&pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !(pid.Valid && pid.Int64 > 0), nil
 }
 
 func workerRunRecordExists(r *store.Reader, runID string) (bool, error) {
