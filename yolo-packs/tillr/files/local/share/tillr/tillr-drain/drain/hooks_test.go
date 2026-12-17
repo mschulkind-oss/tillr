@@ -221,21 +221,13 @@ func TestDefinitionHooksAlsoRunInHeavyJudgment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "tools/gate/checks"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	writeForkFile(t, filepath.Join(root, "tools/gate/checks/.keep"), "")
+	writeForkFile(t, filepath.Join(root, "tools/gate/checks/legacy.json"), `{"id":"legacy","label":"a check with spaces","scope":"tree","tier":"heavy","budget_ms":1,"timeout_ms":5000,"reads":["legacy-input"],"command":["true"],"remember":false}`)
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-qm", "declarations directory")
-	raw, err := os.ReadFile(hooks.Argv[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, hooks.Argv[1], string(raw)+`
-import os
-if args[0] == 'rolling':
-    with open(os.environ['TILLR_GATE_SPANS_OUT'], 'w') as f:
-        json.dump({'check_spans': []}, f)
-`)
-	steps := &ProcessSteps{Root: root, LaneRoot: filepath.Join(root, ".tillr/lanes"),
-		HeavyGateBin: executable(t, `echo '{"kind":"gate.verdict","payload":{"checks":[]}}'`)}
+	gateLog := filepath.Join(scratchUnderDurable(t), "gate-args.txt")
+	gate := executable(t, `echo "$@" >> `+gateLog+`
+echo '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"legacy","result":"PASS"}]}}'`)
+	steps := &ProcessSteps{Root: root, LaneRoot: filepath.Join(root, ".tillr/lanes"), HeavyGateBin: gate}
 	steps.ConfigureHooks(hooks, nil)
 	steps.heavyReplaySelectors.Store("legacy", "shell:a check with spaces")
 	runner := HeavyRunner{Root: root, Lock: loopHeld(t, root), Work: filepath.Join(steps.LaneRoot, ".rolling/worktree"), Trunk: TrunkRef,
@@ -248,12 +240,14 @@ if args[0] == 'rolling':
 	if _, err := runner.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	raw, err = os.ReadFile(log)
+	raw, err := os.ReadFile(gateLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "[\"rolling\", \"--all\"]\n[\"replay\", \"--only\", \"shell:a check with spaces\"]\n"
-	if string(raw) != want {
-		t.Fatalf("heavy argv = %s, want %s", raw, want)
+	if !strings.Contains(string(raw), "--only legacy") {
+		t.Fatalf("gate was not asked for the declared check: %s", raw)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("retired rolling and replay hooks ran during heavy judgment: %v", err)
 	}
 }

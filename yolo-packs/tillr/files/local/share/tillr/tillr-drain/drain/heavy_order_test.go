@@ -26,9 +26,9 @@ func TestHeavyProcessRunsAffectedChecksFirst(t *testing.T) {
 	}{
 		{"declaration", []string{"late-input"}, false, "z-affected a-unaffected legacy"},
 		{"legacy", []string{"legacy-input"}, false, "legacy a-unaffected z-affected"},
-		{"both", []string{"late-input", "legacy-input"}, false, "z-affected legacy a-unaffected"},
-		{"neither", []string{"other"}, false, "a-unaffected z-affected legacy"},
-		{"no-green", []string{"late-input", "legacy-input"}, true, "a-unaffected z-affected legacy"},
+		{"both", []string{"late-input", "legacy-input"}, false, "legacy z-affected a-unaffected"},
+		{"neither", []string{"other"}, false, "a-unaffected legacy z-affected"},
+		{"no-green", []string{"late-input", "legacy-input"}, true, "a-unaffected legacy z-affected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _ := heavyRepo(t)
@@ -38,14 +38,13 @@ func TestHeavyProcessRunsAffectedChecksFirst(t *testing.T) {
 			if err := os.MkdirAll(checks, 0755); err != nil {
 				t.Fatal(err)
 			}
-			for id, read := range map[string]string{"a-unaffected": "unrelated/", "z-affected": "late-input"} {
+			for id, read := range map[string]string{"a-unaffected": "unrelated/", "z-affected": "late-input", "legacy": "legacy-input"} {
 				raw, err := json.Marshal(map[string]any{"id": id, "label": id, "scope": "tree", "tier": "heavy", "budget_ms": 1, "timeout_ms": 1000, "command": []string{"sh", "-c", "echo " + id + " >> \"$1\"", "sh", order}, "reads": []string{read}, "remember": false})
 				if err != nil {
 					t.Fatal(err)
 				}
 				writeForkFile(t, filepath.Join(checks, id+".json"), string(raw))
 			}
-			writeForkFile(t, filepath.Join(root, "tools", "fork-check.py"), `print('{"declarations":[{"id":"legacy","watches":[{"path":"legacy-input"}]}]}')`)
 			base := heavyCommit(t, root, "declarations")
 			if !tc.noGreen {
 				heavyGit(t, root, "update-ref", GreenRef, base)
@@ -54,11 +53,7 @@ func TestHeavyProcessRunsAffectedChecksFirst(t *testing.T) {
 				writeForkFile(t, filepath.Join(root, path), "changed")
 			}
 			heavyCommit(t, root, "changed")
-			legacy := executable(t, `echo legacy >> '`+order+`'
-cat > "$TILLR_GATE_SPANS_OUT" <<'JSON'
-{"check_spans":[{"check_id":"legacy","status":"PASS","attributes_json":"{}"}]}
-JSON`)
-			steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: bin, RollingProgram: legacy}
+			steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: bin}
 			runner := HeavyRunner{Root: root, Lock: loopHeld(t, root), Work: filepath.Join(work, ".rolling", "worktree"), Trunk: TrunkRef, Judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				judged, err := steps.JudgeHeavy(ctx, dir, only)
 				if err == nil {

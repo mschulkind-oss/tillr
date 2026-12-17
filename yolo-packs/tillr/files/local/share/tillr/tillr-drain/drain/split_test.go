@@ -35,13 +35,6 @@ func splitFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 func splitFixtureWithCriterion(t *testing.T, criterion string) (refusalLoopFixture, *Loop, string) {
 	t.Helper()
 	f, l := passFixture(t, "queue-before", "queue-after")
-	workflow := filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json")
-	if err := os.MkdirAll(filepath.Dir(workflow), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(workflow, []byte(`{}`), 0644); err != nil {
-		t.Fatal(err)
-	}
 	var parent string
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := item.Place(context.Background(), tx, "queue-before", item.Destination{To: "first"}, l.cfg.Now(), "operator", "test"); err != nil {

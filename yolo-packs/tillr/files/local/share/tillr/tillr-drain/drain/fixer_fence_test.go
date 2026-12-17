@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,18 +23,16 @@ func TestFixerLegacyReadsIncludeUntouchedTest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(work, ".rolling"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	writeForkFile(t, filepath.Join(root, "tools/gate/checks/fast.json"), `{"id":"fast","scope":"tree","tier":"fast"}`)
-	writeForkFile(t, filepath.Join(root, "tools/fork-check.py"), `import json,sys
-assert sys.argv[1:]==['--registry-json']
-print(json.dumps({'declarations':[{'id':'storybook/roster','kind':'storybook','label':'regenerate the pi-subagents roster storybook','watches':[{'path':'src/'},{'path':'tests/untouched_test.go'},{'path':'tools/gate/'}]}]}))
-`)
-	legacy := executable(t, `cat > "$TILLR_GATE_SPANS_OUT" <<'JSON'
-{"check_spans":[{"check_id":"storybook/regenerate-the-pi-subagents-roster-storybook","kind":"storybook","label":"regenerate the pi-subagents roster storybook","status":"FAIL","attributes_json":"{\"writes\":[\"src/changed.go\"]}"}]}
-JSON
-exit 1`)
+	writeForkFile(t, filepath.Join(root, "tools/gate/checks/fast.json"), `{"id":"fast","label":"fast","scope":"tree","tier":"fast","budget_ms":1,"reads":["."],"command":["true"]}`)
+	writeForkFile(t, filepath.Join(root, "tools/gate/checks/storybook-roster.json"), `{"id":"storybook-roster","label":"regenerate the pi-subagents roster storybook","scope":"tree","tier":"heavy","budget_ms":1,"timeout_ms":5000,"reads":["src/","tests/untouched_test.go","tools/gate/"],"command":["sh","-c","exit 1"],"remember":false}`)
 	heavyCommit(t, root, "bad")
-	gate := executable(t, `printf '%s' '{"kind":"gate.verdict","payload":{"checks":[]}}'`)
-	steps := &ProcessSteps{Root: root, LaneRoot: work, RollingProgram: legacy, HeavyGateBin: gate}
+	bin := filepath.Join(scratchUnderDurable(t), "tillr-gate")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = filepath.Join("..", "..", "tillr-gate")
+	if raw, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, raw)
+	}
+	steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: bin}
 	runner := heavyFixture(t, root, steps.JudgeHeavy)
 	out, err := runner.Run(context.Background())
 	if err != nil {
