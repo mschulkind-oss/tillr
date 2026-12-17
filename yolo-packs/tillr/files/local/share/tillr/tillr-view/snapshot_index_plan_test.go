@@ -309,14 +309,20 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 		t.Fatalf("PRAGMA query_only = %d, want 1", queryOnly)
 	}
 
-	// 1. readRunning must stay < 200ms with 50k historical events and 10 active lanes.
+	// 1. readRunning must read O(active + recent) rows, never scanning the 50k historical events.
+	q0 := store.SQLQueriesIssued()
+	r0 := store.SQLRowsRead()
+	ev0 := store.EventRowsRead()
 	t0 := time.Now()
 	payload, err := readRunningFromStore(ctx, ro, storePath, loopDir, laneRoot, now)
 	runningDur := time.Since(t0)
+	runningQueries := store.SQLQueriesIssued() - q0
+	runningRows := store.SQLRowsRead() - r0
+	runningEvents := store.EventRowsRead() - ev0
 	if err != nil {
 		t.Fatalf("readRunningFromStore: %v", err)
 	}
-	t.Logf("readRunningFromStore with 50k events + 10 active lanes took %s", runningDur)
+	t.Logf("readRunningFromStore with 50k events + 10 active lanes took %s (queries=%d sqlRows=%d eventRows=%d)", runningDur, runningQueries, runningRows, runningEvents)
 	if len(payload.Active) != 10 {
 		t.Fatalf("Active = %d, want 10", len(payload.Active))
 	}
@@ -326,25 +332,41 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 	if payload.Throughput == nil || payload.Throughput.TimeGoodputPct < 99.9 {
 		t.Fatalf("Throughput = %+v, want ~100%% time goodput", payload.Throughput)
 	}
-	if runningDur > 200*time.Millisecond {
-		t.Fatalf("readRunningFromStore took %s (>200ms budget) on 50k events", runningDur)
+	const (
+		maxBoundedSQLRows   = 1000
+		maxBoundedEventRows = 100
+	)
+	if runningEvents > maxBoundedEventRows {
+		t.Fatalf("readRunningFromStore read %d event rows (>%d bound) on 50k historical events", runningEvents, maxBoundedEventRows)
+	}
+	if runningRows > maxBoundedSQLRows {
+		t.Fatalf("readRunningFromStore read %d SQL rows (>%d bound) on 50k historical events", runningRows, maxBoundedSQLRows)
 	}
 
-	// 2. /api/v1/snapshot cold build must stay < 200ms on the same 50k-event store.
+	// 2. /api/v1/snapshot cold build must read O(active + recent) rows on the same 50k-event store.
 	srv := newServer(ctx, storePath, loopDir, laneRoot, "", dir, "", nil)
 	defer srv.close()
 	handler := srv.routes()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/snapshot?now="+now.Format(time.RFC3339), nil)
 	rec := httptest.NewRecorder()
+	q1 := store.SQLQueriesIssued()
+	r1 := store.SQLRowsRead()
+	ev1 := store.EventRowsRead()
 	t1 := time.Now()
 	handler.ServeHTTP(rec, req)
 	snapDur := time.Since(t1)
-	t.Logf("cold GET /api/v1/snapshot with 50k events + 10 active lanes took %s", snapDur)
+	snapQueries := store.SQLQueriesIssued() - q1
+	snapRows := store.SQLRowsRead() - r1
+	snapEvents := store.EventRowsRead() - ev1
+	t.Logf("cold GET /api/v1/snapshot with 50k events + 10 active lanes took %s (queries=%d sqlRows=%d eventRows=%d)", snapDur, snapQueries, snapRows, snapEvents)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/snapshot status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if snapDur > 200*time.Millisecond {
-		t.Fatalf("GET /api/v1/snapshot took %s (>200ms budget) on 50k events", snapDur)
+	if snapEvents > maxBoundedEventRows {
+		t.Fatalf("GET /api/v1/snapshot read %d event rows (>%d bound) on 50k historical events", snapEvents, maxBoundedEventRows)
+	}
+	if snapRows > maxBoundedSQLRows {
+		t.Fatalf("GET /api/v1/snapshot read %d SQL rows (>%d bound) on 50k historical events", snapRows, maxBoundedSQLRows)
 	}
 }
 
@@ -644,16 +666,29 @@ func TestSnapshotScalesOActiveItemsWith10kTerminalItems(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/snapshot?now="+now.Format(time.RFC3339), nil)
 	rec := httptest.NewRecorder()
+	q0 := store.SQLQueriesIssued()
+	r0 := store.SQLRowsRead()
+	ev0 := store.EventRowsRead()
 	t0 := time.Now()
 	handler.ServeHTTP(rec, req)
 	dur := time.Since(t0)
-	t.Logf("cold GET /api/v1/snapshot with 10,000 terminal items + 5 active items took %s", dur)
+	snapQueries := store.SQLQueriesIssued() - q0
+	snapRows := store.SQLRowsRead() - r0
+	snapEvents := store.EventRowsRead() - ev0
+	t.Logf("cold GET /api/v1/snapshot with 10,000 terminal items + 5 active items took %s (queries=%d sqlRows=%d eventRows=%d)", dur, snapQueries, snapRows, snapEvents)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/snapshot status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if dur > 200*time.Millisecond {
-		t.Fatalf("GET /api/v1/snapshot took %s (>200ms budget) on 10k terminal items", dur)
+	const (
+		maxBoundedSQLRows   = 1000
+		maxBoundedEventRows = 100
+	)
+	if snapRows > maxBoundedSQLRows {
+		t.Fatalf("GET /api/v1/snapshot read %d SQL rows (>%d bound) on 10k terminal items", snapRows, maxBoundedSQLRows)
+	}
+	if snapEvents > maxBoundedEventRows {
+		t.Fatalf("GET /api/v1/snapshot read %d event rows (>%d bound) on 10k terminal items", snapEvents, maxBoundedEventRows)
 	}
 
 	var env struct {

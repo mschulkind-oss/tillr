@@ -209,7 +209,7 @@ func (s *server) streamInvalidations(ctx context.Context, conn *websocket.Conn, 
 	wake := make(chan struct{}, 1)
 	stateChanged := make(chan struct{}, 1)
 	if !s.noNotify {
-		subCtx, subCancel := context.WithTimeout(ctx, wsSpawnWaitTimeout)
+		subCtx, subCancel := context.WithTimeout(ctx, s.effectiveSpawnWaitTimeout())
 		initialSub, _ := s.subscribeNotify(subCtx)
 		subCancel()
 		if ctx.Err() != nil {
@@ -335,7 +335,7 @@ func (s *server) runNotifySubscriber(ctx context.Context, initialSub *notify.Sub
 		case <-timer.C:
 		}
 
-		subCtx, subCancel := context.WithTimeout(ctx, wsSpawnWaitTimeout)
+		subCtx, subCancel := context.WithTimeout(ctx, s.effectiveSpawnWaitTimeout())
 		nextSub, err := s.subscribeNotify(subCtx)
 		subCancel()
 		if err != nil {
@@ -422,6 +422,13 @@ func isRelayUnavailable(err error) bool {
 		errors.Is(err, syscall.ECONNREFUSED)
 }
 
+func (s *server) effectiveSpawnWaitTimeout() time.Duration {
+	if s.spawnWaitTimeout > 0 {
+		return s.spawnWaitTimeout
+	}
+	return wsSpawnWaitTimeout
+}
+
 func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, error) {
 	sub, err := notify.Subscribe(ctx, s.storePath)
 	if err == nil || !s.autoSpawnNotify || !isRelayUnavailable(err) || ctx.Err() != nil {
@@ -438,7 +445,7 @@ func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, err
 		return nil, err
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, wsSpawnWaitTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, s.effectiveSpawnWaitTimeout())
 	defer cancel()
 	sockPath, pathErr := notify.SocketPath(s.storePath)
 	if pathErr != nil {
@@ -473,9 +480,12 @@ func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, err
 	if spawnErr != nil {
 		return nil, spawnErr
 	}
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
 	for {
 		if sub, err = notify.Subscribe(waitCtx, s.storePath); err == nil {
-			go func() { _ = cmd.Wait() }()
 			return sub, nil
 		}
 		if !isRelayUnavailable(err) {
@@ -483,6 +493,15 @@ func (s *server) subscribeNotify(ctx context.Context) (*notify.Subscription, err
 		}
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {
+		case waitErr := <-waitDone:
+			timer.Stop()
+			if waitErr != nil {
+				err = fmt.Errorf("notify relay exited before accepting subscription: %w", waitErr)
+			} else {
+				err = errors.New("notify relay exited before accepting subscription")
+			}
+			_ = procgroup.Kill(cmd.Process.Pid)
+			return nil, err
 		case <-waitCtx.Done():
 			timer.Stop()
 			if ctx.Err() != nil {
@@ -500,7 +519,7 @@ startupFailed:
 	// killing the group also reaps descendants such as background subshells.
 	_ = procgroup.Kill(cmd.Process.Pid)
 	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	<-waitDone
 	return nil, err
 }
 

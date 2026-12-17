@@ -158,6 +158,7 @@ type server struct {
 	noNotify          bool
 	autoSpawnNotify   bool
 	notifyIdleExit    time.Duration
+	spawnWaitTimeout  time.Duration // overrides wsSpawnWaitTimeout in tests when > 0
 	tillrFlag         string
 	notifySpawnMu     sync.Mutex
 	newWSTicker       func(time.Duration) wsTicker

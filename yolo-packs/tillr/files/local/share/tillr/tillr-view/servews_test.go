@@ -773,10 +773,10 @@ func TestNotifyRelayColdStartsSerializeAcrossServers(t *testing.T) {
 	subs := make(chan *notify.Subscription, callers)
 	errs := make(chan error, callers)
 	for i := 0; i < callers; i++ {
-		srv := &server{storePath: storePath, autoSpawnNotify: true, tillrFlag: launcher, notifyIdleExit: 100 * time.Millisecond}
+		srv := &server{storePath: storePath, autoSpawnNotify: true, tillrFlag: launcher, notifyIdleExit: 2 * time.Second, spawnWaitTimeout: hangGuard}
 		go func() {
 			<-start
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 			sub, err := srv.subscribeNotify(ctx)
 			if err != nil {
@@ -892,7 +892,8 @@ func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
 		h := newServeHarness(t)
 		h.srv.autoSpawnNotify = true
 		h.srv.tillrFlag = tillrBin
-		h.srv.notifyIdleExit = 150 * time.Millisecond
+		h.srv.notifyIdleExit = 2 * time.Second
+		h.srv.spawnWaitTimeout = hangGuard
 
 		sockPath, err := notify.SocketPath(h.store)
 		if err != nil {
@@ -943,4 +944,35 @@ func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
 	t.Run("ECONNREFUSED_stale_socket", func(t *testing.T) {
 		runCase(t, true)
 	})
+}
+
+func TestNotifyRelayPrematureExitFailsFast(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	notifyRuntimeDir(t)
+	launcher := filepath.Join(t.TempDir(), "tillr-launcher")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{
+		storePath:        filepath.Join(t.TempDir(), "state.db"),
+		autoSpawnNotify:  true,
+		tillrFlag:        launcher,
+		spawnWaitTimeout: hangGuard,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	sub, err := srv.subscribeNotify(ctx)
+	if sub != nil {
+		_ = sub.Close()
+		t.Fatalf("subscribeNotify unexpectedly succeeded")
+	}
+	if err == nil {
+		t.Fatal("subscribeNotify returned nil error on dead relay")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("subscribeNotify waited for deadline instead of failing fast on child exit: %v", err)
+	}
+	if !strings.Contains(err.Error(), "exited before accepting subscription") {
+		t.Fatalf("subscribeNotify error = %v, want premature exit error", err)
+	}
 }
