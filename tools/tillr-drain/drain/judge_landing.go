@@ -1152,19 +1152,19 @@ func (l *Loop) postGateCandidate(ctx context.Context, c Candidate, stage string)
 	return out, nil
 }
 
-// conflictAnswerArtifacts answers the conflict-answer@v1 check verdict that audited this
-// head: the item's latest check run, dispatched after its latest answer run, whose
-// declared verdict output is on disk (D-RJ6).
-func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]reviewrules.CheckArtifact, error) {
+// conflictAnswerCheckAudit returns the run and audited head of the item's latest
+// conflict-answer check, when that check was dispatched after its latest answer run.
+// It returns an empty run when no such check audited the item.
+func (l *Loop) conflictAnswerCheckAudit(ctx context.Context, itemID string) (string, string, error) {
 	if l.cfg.Store == "" {
-		return nil, nil
+		return "", "", nil
 	}
 	var answerSeq, checkSeq int64
 	var checkRun, checkHead string
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(`SELECT seq, COALESCE(json_extract(payload,'$.decision.run_request.node_id'),''), COALESCE(json_extract(payload,'$.decision.run_request.run_id'),''), COALESCE(json_extract(payload,'$.decision.node_base_sha'),'')
  FROM events WHERE kind IN (?,?) AND json_valid(payload) AND json_extract(payload,'$.decision.item_id')=? AND json_extract(payload,'$.decision.run_request.workflow')=? ORDER BY seq`,
-			dispatchStartedKind, nodeAdvancedKind, c.ItemID, reviewrules.ConflictAnswerWorkflow)
+			dispatchStartedKind, nodeAdvancedKind, itemID, reviewrules.ConflictAnswerWorkflow)
 		if err != nil {
 			return err
 		}
@@ -1185,6 +1185,44 @@ func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]revi
 		return rows.Err()
 	})
 	if err != nil || checkRun == "" || checkHead == "" || checkSeq < answerSeq {
+		return "", "", err
+	}
+	return checkRun, checkHead, nil
+}
+
+// conflictAnswerAuditedNoOp reports whether a conflict-answer head that equals the stale
+// design continuation head is really a no-op. A check that audited a different commit
+// means the answer amended or rewrote the commit, so the candidate is the audited head,
+// not the continuation head.
+func conflictAnswerAuditedNoOp(d Decision, headSHA, auditedHead string) bool {
+	if d.DesignContinuationHead == "" || headSHA != d.DesignContinuationHead {
+		return false
+	}
+	if auditedHead != "" && d.Workflow != nil && d.Workflow.Name == reviewrules.ConflictAnswerWorkflow {
+		return auditedHead == d.DesignContinuationHead
+	}
+	return true
+}
+
+// conflictAnswerCandidateHead returns the commit a conflict-answer candidate is built from. A
+// head that is still the stale design continuation head, while the check audited a different
+// commit, means the answer amended or rewrote that commit: the audited commit is the candidate.
+func conflictAnswerCandidateHead(d Decision, headSHA, auditedHead string) string {
+	if auditedHead == "" || auditedHead == headSHA || d.DesignContinuationHead == "" || headSHA != d.DesignContinuationHead {
+		return headSHA
+	}
+	if d.Workflow == nil || d.Workflow.Name != reviewrules.ConflictAnswerWorkflow {
+		return headSHA
+	}
+	return auditedHead
+}
+
+// conflictAnswerArtifacts answers the conflict-answer@v1 check verdict that audited this
+// head: the item's latest check run, dispatched after its latest answer run, whose
+// declared verdict output is on disk (D-RJ6).
+func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]reviewrules.CheckArtifact, error) {
+	checkRun, checkHead, err := l.conflictAnswerCheckAudit(ctx, c.ItemID)
+	if err != nil || checkRun == "" {
 		return nil, err
 	}
 	raw, err := os.ReadFile(filepath.Join(nodeOutputsDir(l.cfg.Root, checkRun), "verdict"))

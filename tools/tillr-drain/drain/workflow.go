@@ -1514,7 +1514,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return false, nil
 	}
 	if !l.nonLanding && isConflictAnswerNode(d, "answer") && stage.Kind == "agent" {
-		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
+		_, auditedHead, auditErr := l.conflictAnswerCheckAudit(ctx, d.ItemID)
+		if auditErr != nil {
+			return true, auditErr
+		}
+		noNewCommit := head == base || head == nodeBase || conflictAnswerAuditedNoOp(d, head, auditedHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
 		if noNewCommit {
 			if d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && designNextActor(log) == "" && d.RunRequest != nil {
 				if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, d, *d.RunRequest, d.LaneID, head, base, log, l.cfg.Now().UTC()); handled {

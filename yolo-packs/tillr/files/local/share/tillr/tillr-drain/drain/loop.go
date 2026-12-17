@@ -4320,7 +4320,17 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err != nil {
 		return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 	}
-	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && headSHA == decision.BlockConflict.ObjectorHeadSHA)
+	_, auditedHead, auditErr := l.conflictAnswerCheckAudit(ctx, request.ItemID)
+	if auditErr != nil {
+		return laneOutcome{err: auditErr}
+	}
+	headSHA = conflictAnswerCandidateHead(decision, headSHA, auditedHead)
+	if headSHA != l.headOf(ctx, lane) {
+		if _, err := l.revParse(ctx, target, headSHA+"^{commit}"); err != nil {
+			return laneOutcome{err: fmt.Errorf("audited conflict-answer head %s: %w", headSHA, err)}
+		}
+	}
+	noNewCommit := headSHA == baseSHA || conflictAnswerAuditedNoOp(decision, headSHA, auditedHead) || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && headSHA == decision.BlockConflict.ObjectorHeadSHA)
 	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput && decision.Returned.Cause != RefusalClassifyNoDecision {
 		previous := decision.Returned.WorkerSession.HeadSHA
 		// An evaluator can ask for evidence without asking for a code change, and a resumed
