@@ -622,12 +622,17 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 			nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
+			// A receipt whose effective base is not on the trunk tip was written before the trunk
+			// advanced past it (rebase_trunk + land); VerifyAndSettleRebasedBase would refuse it
+			// with settle-failed, so it is cleared and the base is re-evaluated from trunk.
+			offTrunk := eff != "" && strings.TrimSpace(mainSHA) != "" &&
+				!l.isCommitAncestor(ctx, worktree, eff, mainSHA)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if staleEff || staleNodeEff {
+			if staleEff || staleNodeEff || offTrunk {
 				_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
-				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): effective_base_sha %s is not an ancestor of HEAD\n",
+				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): effective_base_sha %s is not an ancestor of HEAD or the trunk tip\n",
 					trunkgreen.RebasedBaseFile, itemID, runID, lane, eff)
 				return "", nil
 			}

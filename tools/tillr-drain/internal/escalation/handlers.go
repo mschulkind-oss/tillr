@@ -1,6 +1,10 @@
 package escalation
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/mschulkind-oss/tillr-item/intakemeta"
+)
 
 // HandlerRef binds one HandlerID to the live Go function the loop runs for it. Fn is
 // a function value (a package function or a method expression), never nil, so a
@@ -37,12 +41,25 @@ func NilEntries(refs map[string]HandlerRef) []string {
 	return bad
 }
 
+// NoSplitFenceRemedy is the command line a boundary-no-split hold names for its item. A
+// sync-design or sync-plan item's intake_source is reserved by its roadmap sync: tillr item
+// apply rejects any intake_source but apply (intake-source-reserved), so the remedy never
+// names it for those items. Their fence lives in the governing document's tillr:item
+// directive, which the designer or operator updates before a retry.
+func NoSplitFenceRemedy(itemID, intakeSource string) string {
+	if intakeSource == intakemeta.SyncDesign || intakeSource == intakemeta.SyncPlan {
+		return "the designer or owner; update the governing document's tillr:item directive so the item's fence covers the whole change, or retry with the right scope: tillr drain retry --item " + itemID + "; or close the item"
+	}
+	return "widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item " + itemID + "; or close the item"
+}
+
 // BoundaryNoSplitPresentation is how a boundary-scope-escape hold reads once the
 // design seat has answered SPLIT-ANSWER: no-split: the candidate is cohesive and the
 // item's fence cannot hold it, so the hold climbs the ladder past the designer to
-// the whale when one is active and to the owner otherwise.
-func BoundaryNoSplitPresentation(route Route, itemID string) (class, where, mover string) {
-	fix := "widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item " + itemID + "; or close the item"
+// the whale when one is active and to the owner otherwise. intakeSource is the item's
+// intake_source (empty when unknown); see NoSplitFenceRemedy.
+func BoundaryNoSplitPresentation(route Route, itemID, intakeSource string) (class, where, mover string) {
+	fix := NoSplitFenceRemedy(itemID, intakeSource)
 	if route.WaitingOn == Whale {
 		return "waits on work", "fence", "whale; " + fix + "; promoted to the owner if the whale does not act within the escalation bound"
 	}

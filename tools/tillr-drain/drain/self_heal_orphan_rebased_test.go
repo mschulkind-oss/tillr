@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -222,6 +223,114 @@ func TestSettleRebasedBaseIgnoresAndRemovesStaleNonAncestorFile(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// TestReleaseRebasedBaseClearsPreExistingOffTrunkSettleFault verifies that a settle-failed hold
+// left by the trunk-ancestry race (effective_base_sha not an ancestor of refs/heads/main after
+// rebase_trunk and landing) is cleared by the release pass, so the item re-settles instead of
+// staying faulted.
+func TestReleaseRebasedBaseClearsPreExistingOffTrunkSettleFault(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "checkout", "-q", "-b", "side-trunk-race", base)
+	writeForkFile(t, filepath.Join(f.root, "race.txt"), "race\n")
+	runGit(t, f.root, "add", "race.txt")
+	runGit(t, f.root, "commit", "-qm", "commit the trunk later passed")
+	offTrunkSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1"}, ReasonSettleFailed,
+		"settle: rebased-base.json effective_base_sha "+offTrunkSHA+" is not an ancestor of refs/heads/main"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, held := faults["item-a"]; held {
+			t.Fatalf("off-trunk rebased-base settle-failed hold still active: %+v", f)
+		}
+		return nil
+	})
+}
+
+// TestRebasedBaseOffTrunkDetailMatchesTrunkTipOnly pins which settle-failed details the
+// release pass treats as the trunk-ancestry race: refs/heads/main or a bare trunk sha only.
+func TestRebasedBaseOffTrunkDetailMatchesTrunkTipOnly(t *testing.T) {
+	sha := strings.Repeat("ab", 20)
+	cases := map[string]bool{
+		"settle: rebased-base.json effective_base_sha " + sha + " is not an ancestor of refs/heads/main":      true,
+		"settle: rebased-base.json effective_base_sha " + sha + " is not an ancestor of " + sha:               true,
+		"settle: rebased-base.json effective_base_sha " + sha + " is not an ancestor of refs/heads/dev":       false,
+		"settle: rebased-base.json effective_base_sha " + sha + " is not an ancestor of HEAD":                 true,
+		"settle: rebased-base.json effective_node_base_sha " + sha + " is not an ancestor of refs/heads/main": false,
+	}
+	for detail, want := range cases {
+		if got := rebasedBaseStagedAncestorDetail(detail); got != want {
+			t.Errorf("rebasedBaseStagedAncestorDetail(%q) = %v, want %v", detail, got, want)
+		}
+	}
+}
+
+// TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting verifies that a receipt whose
+// effective_base_sha is an ancestor of the lane HEAD but not of the trunk tip (written before
+// the trunk advanced past it) is cleared and re-evaluated, not settled as settle-failed.
+func TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+
+	// A lane-only commit that the worktree HEAD contains but trunk does not.
+	worktree := l.laneTarget("lane-1")
+	runGit(t, worktree, "commit", "--allow-empty", "-qm", "lane-only commit")
+	offTrunk := runGit(t, worktree, "rev-parse", "HEAD")
+
+	runID := "run-item-a-a1"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: offTrunk,
+		RebasedFromHead:  base,
+		RebasedToHead:    offTrunk,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rebasedFrom, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC())
+	if err != nil {
+		t.Fatalf("settleRebasedBase faulted on off-trunk receipt: %v", err)
+	}
+	if rebasedFrom != "" {
+		t.Fatalf("rebasedFrom = %q, want empty", rebasedFrom)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected off-trunk %s to be removed, stat err = %v", rbPath, statErr)
+	}
+	if gotBase := l.laneFile("lane-1", BaseSHAFile); gotBase != base {
+		t.Fatalf("base_sha = %q, want unchanged %q", gotBase, base)
+	}
 }
 
 // TestSettleRebasedBaseScopedToCurrentRun verifies settleRebasedBase only consults

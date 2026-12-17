@@ -757,7 +757,11 @@ func RouteBoundaryNoSplit(r *store.Reader, d planner.Decision, noSplit map[strin
 	if err != nil {
 		return "", "", "", false, err
 	}
-	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID)
+	intakeSource, err := itemIntakeSource(r, d.ItemID)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID, intakeSource)
 	return class, where, mover, true, nil
 }
 
@@ -785,4 +789,17 @@ func ExplainHoldRetryStatus(state holdlifecycle.State, d planner.Decision, work 
 	}
 	out, _ := res.Output.(holdlifecycle.ExplainStatusOutput)
 	return out
+}
+
+// itemIntakeSource reads an item's intake_source ("" when the item or column is absent).
+func itemIntakeSource(r *store.Reader, itemID string) (string, error) {
+	var src string
+	err := r.QueryRow(`SELECT COALESCE(intake_source, '') FROM items WHERE item_id = ?`, itemID).Scan(&src)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return src, nil
 }

@@ -17,6 +17,7 @@ package tillr-item itemmeta
 package tillr-item requestmeta
 package tillr-item rollup
 package tillr-item docshare
+package tillr-item intakemeta
 face tillr-item state
 face tillr-item sync
 table tillr-item items

@@ -1840,10 +1840,14 @@ func (l *Loop) settleFilingReadRun(ctx context.Context, decision Decision, reque
 // the bound), an owner conflict with its notice otherwise. It never stays on a prose mover.
 func (l *Loop) escalateNoSplitFence(ctx context.Context, c Candidate) error {
 	var answered bool
+	var intakeSource string
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		_, noSplit, err := readSplitCallsForPlannerForItems(r, []string{c.ItemID})
 		_, answered = noSplit[c.ItemID]
-		return err
+		if err != nil || !answered {
+			return err
+		}
+		return r.QueryRow(`SELECT COALESCE(intake_source, '') FROM items WHERE item_id = ?`, c.ItemID).Scan(&intakeSource)
 	}); err != nil || !answered {
 		return err
 	}
@@ -1851,7 +1855,7 @@ func (l *Loop) escalateNoSplitFence(ctx context.Context, c Candidate) error {
 		ConflictID:      "boundary-no-split-" + c.RunID,
 		ItemID:          c.ItemID,
 		RunID:           c.RunID,
-		Text:            fmt.Sprintf("Run %s was refused by the fence (%s) after the design seat answered SPLIT-ANSWER: no-split, so the cohesive change cannot be split to fit. Widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item %s; or close the item.", c.RunID, ReasonBoundaryScopeEscape, c.ItemID),
+		Text:            fmt.Sprintf("Run %s was refused by the fence (%s) after the design seat answered SPLIT-ANSWER: no-split, so the cohesive change cannot be split to fit. %s", c.RunID, ReasonBoundaryScopeEscape, escalation.NoSplitFenceRemedy(c.ItemID, intakeSource)),
 		Status:          "raised",
 		WaitingOn:       "design",
 		BlockedCriteria: []string{},

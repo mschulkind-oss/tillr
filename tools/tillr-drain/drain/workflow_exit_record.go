@@ -515,9 +515,37 @@ func rebasedBaseStagedAncestorDetail(detail string) bool {
 		strings.Contains(detail, " is not an ancestor of effective_base_sha ") {
 		return true
 	}
+	if strings.Contains(detail, trunkgreen.RebasedBaseFile+" effective_base_sha ") && rebasedBaseOffTrunkDetail(detail) {
+		return true
+	}
 	return (strings.Contains(detail, trunkgreen.RebasedBaseFile+" effective_base_sha ") ||
 		strings.Contains(detail, trunkgreen.RebasedBaseFile+" effective_node_base_sha ")) &&
 		(strings.Contains(detail, " is not an ancestor of HEAD") || strings.Contains(detail, " is not a valid commit"))
+}
+
+// rebasedBaseOffTrunkDetail reports whether a settle detail says the effective base is not an
+// ancestor of the trunk ref named by VerifyAndSettleRebasedBase: refs/heads/main, or a bare
+// commit sha when the trunk ref was absent and the tip was passed in. A receipt written before
+// the trunk advanced past its effective base holds this fault after rebase_trunk and landing.
+func rebasedBaseOffTrunkDetail(detail string) bool {
+	const marker = " is not an ancestor of "
+	i := strings.LastIndex(detail, marker)
+	if i < 0 {
+		return false
+	}
+	tail := detail[i+len(marker):]
+	if tail == "refs/heads/main" {
+		return true
+	}
+	if len(tail) != 40 {
+		return false
+	}
+	for _, c := range tail {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
