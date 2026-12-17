@@ -1209,3 +1209,139 @@ func TestRunDirectGateChecksRejectsInvalidFastTimeoutDeclaration(t *testing.T) {
 		t.Fatalf("expected timeout_ms validation error in detail, got %q", detail)
 	}
 }
+
+func TestAttemptGateRecoveryRespectsMaxConcurrentGates(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+
+	f := newRefusalLoopFixture(t, "item-rec-sem")
+	_, _, childEnv := installFakeTillrGateEnv(t, "#!/bin/sh\nexit 0\n")
+
+	recoveryEntered := make(chan struct{}, 1)
+	recoveryRelease := make(chan struct{})
+	steps := &gateRecoveryTestSteps{
+		storePath: f.storePath,
+		gateWithBinaryFn: func(ctx context.Context, c Candidate, gateBin string) (GateOutcome, error) {
+			select {
+			case recoveryEntered <- struct{}{}:
+			default:
+			}
+			<-recoveryRelease
+			return GateOutcome{Outcome: GatePassed}, nil
+		},
+	}
+
+	l := f.loop(t, steps, &itemContentStager{})
+	l.cfg.ChildEnv = childEnv
+	l.cfg.MaxConcurrentGates = 1
+	l.gateLand.GateSem = NewGateSemaphore(1)
+
+	c := stageCandidateForRecoveryTest(t, f, l, "item-rec-sem", "lane-1", map[string]string{
+		"tools/tillr-gate/go.mod":                  "module example.com/test-tillr-gate\n\ngo 1.22\n",
+		"tools/tillr-gate/main.go":                 "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"ok\") }\n",
+		"tools/gate/checks/fast-ok.json":           `{"id":"fast-ok","label":"fast ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`,
+		"tools/gate/checks/change-ok.json":         `{"id":"change-ok","label":"change ok","scope":"change","tier":"fast","budget_ms":100,"reads":["."],"command":["sh","-c","test -n \"$1\" && test -n \"$2\"","change-ok"]}`,
+		"tools/tillr-drain/drain/gate_recovery.go": "// touch heavy path\n",
+	}, []string{"tools/tillr-gate/", "tools/gate/checks/", "tools/tillr-drain/"})
+
+	// Hold the single ordinary heavy gate slot with another active heavy gate.
+	otherPermit, err := l.acquireGateSlot(ctx, Candidate{
+		ItemID:                "item-other",
+		LaneID:                "lane-2",
+		CandidateChangedPaths: []string{"tools/tillr-drain/drain/loop.go"},
+	}, false)
+	if err != nil {
+		t.Fatalf("acquireGateSlot(other): %v", err)
+	}
+
+	type recResult struct {
+		out GateOutcome
+		ok  bool
+		err error
+	}
+	done := make(chan recResult, 1)
+	go func() {
+		out, ok, err := l.attemptGateRecovery(ctx, c, "gate-external-error")
+		done <- recResult{out: out, ok: ok, err: err}
+	}()
+
+	// GateWithBinary must not start while the other heavy gate holds the slot;
+	// wait until attemptGateRecovery actually queues on the semaphore.
+	queueDeadline := time.Now().Add(hangGuard)
+	for {
+		if l.gateLand.GateSem.Snapshot().HeavyQueued >= 1 {
+			break
+		}
+		if time.Now().After(queueDeadline) {
+			otherPermit.Release()
+			close(recoveryRelease)
+			t.Fatal("timed out waiting for attemptGateRecovery to queue on gate semaphore")
+		}
+		select {
+		case <-recoveryEntered:
+			otherPermit.Release()
+			close(recoveryRelease)
+			t.Fatal("attemptGateRecovery started GateWithBinary while --max-concurrent-gates 1 slot was held")
+		case res := <-done:
+			otherPermit.Release()
+			close(recoveryRelease)
+			t.Fatalf("attemptGateRecovery returned early without waiting for gate slot: %+v", res)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	select {
+	case <-recoveryEntered:
+		otherPermit.Release()
+		close(recoveryRelease)
+		t.Fatal("attemptGateRecovery started GateWithBinary while --max-concurrent-gates 1 slot was held")
+	default:
+	}
+
+	// Releasing the other gate's permit unblocks GateWithBinary.
+	otherPermit.Release()
+	select {
+	case <-recoveryEntered:
+	case <-time.After(hangGuard):
+		close(recoveryRelease)
+		t.Fatal("timed out waiting for GateWithBinary after releasing active gate permit")
+	}
+
+	// While GateWithBinary is running, a second heavy gate must block on the semaphore.
+	secondAcquired := make(chan struct{}, 1)
+	secondCtx, secondCancel := context.WithCancel(ctx)
+	defer secondCancel()
+	go func() {
+		p, err := l.acquireGateSlot(secondCtx, Candidate{
+			ItemID:                "item-second",
+			LaneID:                "lane-2",
+			CandidateChangedPaths: []string{"tools/tillr-drain/drain/loop.go"},
+		}, false)
+		if err == nil {
+			p.Release()
+			secondAcquired <- struct{}{}
+		}
+	}()
+
+	select {
+	case <-secondAcquired:
+		close(recoveryRelease)
+		t.Fatal("second heavy gate acquired slot while attemptGateRecovery GateWithBinary was running")
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	close(recoveryRelease)
+	res := <-done
+	if res.err != nil || !res.ok || res.out.Outcome != GatePassed {
+		t.Fatalf("attemptGateRecovery = (%+v, %v, %v), want (GatePassed, true, nil)", res.out, res.ok, res.err)
+	}
+
+	select {
+	case <-secondAcquired:
+	case <-time.After(hangGuard):
+		t.Fatal("second heavy gate did not acquire slot after attemptGateRecovery finished")
+	}
+
+	if snap := l.gateLand.GateSem.Snapshot(); snap != (GateSemaphoreSnapshot{}) {
+		t.Fatalf("final semaphore snapshot = %+v, want all zero", snap)
+	}
+}

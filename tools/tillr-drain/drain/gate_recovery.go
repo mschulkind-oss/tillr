@@ -485,7 +485,12 @@ func (l *Loop) attemptGateRecovery(ctx context.Context, c Candidate, trigger str
 	}
 
 	// (c) Run the full landing gate under the candidate-built tillr-gate binary.
+	gatePermit, semErr := l.acquireGateSlot(ctx, c, false)
+	if semErr != nil {
+		return GateOutcome{}, false, semErr
+	}
 	outcome, err := runner.GateWithBinary(ctx, c, candidateBin)
+	gatePermit.Release()
 	if err != nil {
 		if ctx.Err() != nil {
 			return GateOutcome{}, false, err

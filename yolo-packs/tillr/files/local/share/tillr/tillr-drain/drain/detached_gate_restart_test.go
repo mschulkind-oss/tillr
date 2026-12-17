@@ -1234,3 +1234,150 @@ PY
 		t.Fatalf("item-a state = %q, want %q", got, StateLanded)
 	}
 }
+
+func TestAdoptedExaminationLeaseRespectsMaxConcurrentGates(t *testing.T) {
+	t.Parallel()
+
+	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
+	holdWALKeeper(t, f.storePath)
+
+	work := scratchUnderDurable(t)
+	counterFile := filepath.Join(work, "gate-count")
+	enteredFile := filepath.Join(work, "gate-entered")
+	releaseFile := filepath.Join(work, "gate-release")
+	gateProg := blockingCounterGateProgram(t, work, counterFile, enteredFile, releaseFile)
+
+	steps1 := detachedGateTestSteps(t, f, time.Now, gateProg)
+	l1 := configureDetachedGateLoop(t, f, steps1)
+	c := prepareReadyCandidate(t, f, l1, "item-a")
+	// Add a .go file so the candidate requires a heavy ordinary gate slot rather than fast/docs.
+	writeForkFile(t, filepath.Join(c.Worktree, "main.go"), "package main\nfunc main() {}\n")
+	runGit(t, c.Worktree, "add", "main.go")
+	runGit(t, c.Worktree, "commit", "-qm", "add main.go")
+	c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(l1.laneDirPath(c.LaneID), FenceFile), "candidate.txt\nmain.go\n")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt","main.go"]' WHERE item_id=?`, "item-a"); err != nil {
+			return err
+		}
+		return appendEffect(tx, candidateReadyKind, c.RunID, c, l1.cfg.Now())
+	})
+
+	exe := filepath.Join(work, "tillr-drain-next")
+	if err := writeForkSafe(exe, []byte("replacement-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l1.cfg.Restart = &RestartConfig{
+		Executable: exe,
+		Check:      func(context.Context, string) error { return nil },
+		Exec:       func(_ string, _ []string, _ []string) error { return nil },
+	}
+
+	ctx1, cancel1 := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel1()
+	done1 := make(chan struct{})
+	var res1 LoopResult
+	var err1 error
+	go func() {
+		defer close(done1)
+		res1, err1 = l1.Run(ctx1)
+	}()
+
+	enteredTicker := time.NewTicker(15 * time.Millisecond)
+	defer enteredTicker.Stop()
+	for {
+		if _, err := os.Stat(enteredFile); err == nil {
+			break
+		}
+		select {
+		case <-done1:
+			t.Fatalf("l1 exited before %s: res=%+v err=%v", enteredFile, res1, err1)
+		case <-enteredTicker.C:
+		}
+	}
+	runDir := RunDir(f.root, c.RunID)
+	face, ok := readDetachedGateFace(runDir)
+	if !ok {
+		t.Fatalf("missing %s in %s while gate blocked", GateFaceFile, runDir)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+		proctest.Kill(t, face.PID)
+	})
+
+	req, err := restart.File(ctx1, f.storePath, restart.RoleDrain, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done1:
+	case <-time.After(hangGuard):
+		t.Fatal("l1 did not exit on restart")
+	}
+	if res1.Stop != StopRestarted || err1 != nil {
+		t.Fatalf("l1 Run = (%+v, %v), want StopRestarted", res1, err1)
+	}
+
+	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
+	l2 := configureDetachedGateLoop(t, f, steps2)
+	l2.cfg.MaxConcurrentGates = 1
+	l2.gateLand.GateSem = NewGateSemaphore(1)
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID, restart.FromEnv: "old-build"})
+	l2.cfg.Restart = &RestartConfig{
+		Executable: exe,
+		Check:      func(context.Context, string) error { return nil },
+	}
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel2()
+	if err := l2.adoptRestart(ctx2); err != nil {
+		t.Fatalf("adoptRestart: %v", err)
+	}
+
+	// Adopt the live detached gate examination lease; the single ordinary heavy
+	// gate slot must be held immediately before any new item can start a gate.
+	if err := l2.reclaimDetachedGateExaminations(ctx2); err != nil {
+		t.Fatalf("reclaimDetachedGateExaminations: %v", err)
+	}
+	if snap := l2.gateLand.GateSem.Snapshot(); snap.OrdinaryInFlight != 1 {
+		t.Fatalf("OrdinaryInFlight after adopting live detached gate = %d, want 1", snap.OrdinaryInFlight)
+	}
+
+	secondAcquired := make(chan struct{}, 1)
+	secondCtx, secondCancel := context.WithCancel(ctx2)
+	defer secondCancel()
+	go func() {
+		p, err := l2.acquireGateSlot(secondCtx, Candidate{
+			ItemID:                "item-b",
+			LaneID:                "lane-2",
+			CandidateChangedPaths: []string{"tools/tillr-drain/drain/loop.go"},
+		}, false)
+		if err == nil {
+			p.Release()
+			secondAcquired <- struct{}{}
+		}
+	}()
+
+	select {
+	case <-secondAcquired:
+		t.Fatal("second heavy gate acquired slot while adopted examination lease had live detached gate")
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// Releasing the detached gate allows the adopted examination to finish and
+	// frees the semaphore slot for the second heavy gate.
+	if err := os.WriteFile(releaseFile, []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l2.examinations.Wait()
+
+	select {
+	case <-secondAcquired:
+	case <-time.After(hangGuard):
+		t.Fatal("second heavy gate did not acquire slot after adopted detached gate finished")
+	}
+
+	if snap := l2.gateLand.GateSem.Snapshot(); snap != (GateSemaphoreSnapshot{}) {
+		t.Fatalf("final semaphore snapshot = %+v, want all zero", snap)
+	}
+}

@@ -520,6 +520,9 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				if loopCtx := l.getLoopCtx(); loopCtx != nil {
 					launchCtx = loopCtx
 				}
+				if !reclaimJudge && live && !done && claimedWork != nil && claimedWork.Candidate != nil {
+					l.setPreAcquiredGatePermit(id, l.acquireAdoptedGateSlot(launchCtx, *claimedWork.Candidate, true))
+				}
 				l.launchExamination(launchCtx, judgeDecision, claimedWork, now, passTiming, nil)
 			}
 		} else {

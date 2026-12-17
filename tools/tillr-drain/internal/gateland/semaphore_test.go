@@ -8,14 +8,18 @@ import (
 	"time"
 )
 
+const hangGuard = 5 * time.Minute
+
 func waitForHeavyQueued(t *testing.T, sem *GateSemaphore, want int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(hangGuard)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
 	for time.Now().Before(deadline) {
 		if sem.Snapshot().HeavyQueued >= want {
 			return
 		}
-		time.Sleep(time.Millisecond)
+		<-ticker.C
 	}
 	t.Fatalf("timed out waiting for %d heavy waiters, got %+v", want, sem.Snapshot())
 }
@@ -277,5 +281,59 @@ func TestGateSemaphoreQueueWaitTelemetryAndPercentiles(t *testing.T) {
 		if _, ok := fields[key]; !ok {
 			t.Fatalf("missing JSON key %q in %s", key, string(raw))
 		}
+	}
+}
+
+func TestGateSemaphoreAcquireAdoptedBlocksWaitersUntilBothFinish(t *testing.T) {
+	sem := NewGateSemaphoreWithPools(1, 0, 0)
+	ctx := context.Background()
+
+	active, err := sem.Acquire(ctx, GatePriority{Tier: GateTierOrdinary, Place: 1})
+	if err != nil {
+		t.Fatalf("Acquire(active): %v", err)
+	}
+
+	waiterAcquired := make(chan GatePermit, 1)
+	go func() {
+		p, err := sem.Acquire(ctx, GatePriority{Tier: GateTierOrdinary, Place: 2})
+		if err != nil {
+			t.Errorf("Acquire(waiter): %v", err)
+			return
+		}
+		waiterAcquired <- p
+	}()
+	waitForHeavyQueued(t, sem, 1)
+
+	adopted := sem.AcquireAdopted(GatePriority{Tier: GateTierOrdinary, Place: 3})
+	if snap := sem.Snapshot(); snap.OrdinaryInFlight != 2 || snap.HeavyQueued != 1 {
+		t.Fatalf("snapshot after AcquireAdopted = %+v, want OrdinaryInFlight=2 HeavyQueued=1", snap)
+	}
+
+	// Releasing active while adopted is still running must decrement OrdinaryInFlight to 1
+	// without waking the queued waiter.
+	active.Release()
+	select {
+	case p := <-waiterAcquired:
+		p.Release()
+		adopted.Release()
+		t.Fatal("queued waiter acquired slot while adopted permit was still held")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if snap := sem.Snapshot(); snap.OrdinaryInFlight != 1 || snap.HeavyQueued != 1 {
+		t.Fatalf("snapshot after releasing active = %+v, want OrdinaryInFlight=1 HeavyQueued=1", snap)
+	}
+
+	// Releasing adopted drops in-flight to capacity and hands off to the queued waiter.
+	adopted.Release()
+	var waiterPermit GatePermit
+	select {
+	case waiterPermit = <-waiterAcquired:
+	case <-time.After(hangGuard):
+		t.Fatal("queued waiter did not acquire slot after adopted permit released")
+	}
+	waiterPermit.Release()
+
+	if snap := sem.Snapshot(); snap != (GateSemaphoreSnapshot{}) {
+		t.Fatalf("final snapshot = %+v, want all zero", snap)
 	}
 }

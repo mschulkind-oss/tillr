@@ -282,6 +282,62 @@ func (s *GateSemaphore) newPermit(kind gateSlotKind, queueWait time.Duration) Ga
 	}
 }
 
+// tryAcquireLocked attempts to acquire a slot immediately without waiting.
+// Caller must hold s.mu.
+func (s *GateSemaphore) tryAcquireLocked(pri GatePriority) (GatePermit, bool) {
+	if pri.Fast && s.fastCap > 0 {
+		if s.fastInFlight < s.fastCap && len(s.fastWaiters) == 0 {
+			s.fastInFlight++
+			s.recordQueueWaitLocked(0)
+			return s.newPermit(slotFast, 0), true
+		}
+		return GatePermit{}, false
+	}
+
+	if pri.Tier <= GateTierExpress {
+		if s.reservedInFlight < s.reservedCap {
+			s.reservedInFlight++
+			s.recordQueueWaitLocked(0)
+			return s.newPermit(slotReserved, 0), true
+		}
+		if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
+			s.ordinaryInFlight++
+			s.recordQueueWaitLocked(0)
+			return s.newPermit(slotOrdinary, 0), true
+		}
+		return GatePermit{}, false
+	}
+
+	if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
+		s.ordinaryInFlight++
+		s.recordQueueWaitLocked(0)
+		return s.newPermit(slotOrdinary, 0), true
+	}
+	return GatePermit{}, false
+}
+
+// AcquireAdopted records a gate slot that is already running (e.g. an adopted
+// detached gate across restart) without blocking, even if in-flight count
+// temporarily exceeds capacity. Callers must release the returned permit when
+// the adopted gate completes.
+func (s *GateSemaphore) AcquireAdopted(pri GatePriority) GatePermit {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pri.Fast && s.fastCap > 0 {
+		s.fastInFlight++
+		s.recordQueueWaitLocked(0)
+		return s.newPermit(slotFast, 0)
+	}
+	if pri.Tier <= GateTierExpress && s.reservedInFlight < s.reservedCap {
+		s.reservedInFlight++
+		s.recordQueueWaitLocked(0)
+		return s.newPermit(slotReserved, 0)
+	}
+	s.ordinaryInFlight++
+	s.recordQueueWaitLocked(0)
+	return s.newPermit(slotOrdinary, 0)
+}
+
 // Acquire blocks until a slot eligible for pri is available or ctx is done.
 // On cancellation, any queued waiter is removed immediately without leaking a
 // permit or waking the wrong waiter.
@@ -290,14 +346,12 @@ func (s *GateSemaphore) Acquire(ctx context.Context, pri GatePriority) (GatePerm
 		return GatePermit{}, err
 	}
 	s.mu.Lock()
+	if permit, ok := s.tryAcquireLocked(pri); ok {
+		s.mu.Unlock()
+		return permit, nil
+	}
 	now := s.nowLocked()
 	if pri.Fast && s.fastCap > 0 {
-		if s.fastInFlight < s.fastCap && len(s.fastWaiters) == 0 {
-			s.fastInFlight++
-			s.recordQueueWaitLocked(0)
-			s.mu.Unlock()
-			return s.newPermit(slotFast, 0), nil
-		}
 		w := &gateWaiter{
 			pri:        pri,
 			seq:        s.nextSeq,
@@ -309,28 +363,6 @@ func (s *GateSemaphore) Acquire(ctx context.Context, pri GatePriority) (GatePerm
 		s.fastWaiters = append(s.fastWaiters, w)
 		s.mu.Unlock()
 		return s.awaitWaiter(ctx, w, &s.fastWaiters)
-	}
-
-	if pri.Tier <= GateTierExpress {
-		if s.reservedInFlight < s.reservedCap {
-			s.reservedInFlight++
-			s.recordQueueWaitLocked(0)
-			s.mu.Unlock()
-			return s.newPermit(slotReserved, 0), nil
-		}
-		if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
-			s.ordinaryInFlight++
-			s.recordQueueWaitLocked(0)
-			s.mu.Unlock()
-			return s.newPermit(slotOrdinary, 0), nil
-		}
-	} else {
-		if s.ordinaryInFlight < s.ordinaryCap && len(s.heavyWaiters) == 0 {
-			s.ordinaryInFlight++
-			s.recordQueueWaitLocked(0)
-			s.mu.Unlock()
-			return s.newPermit(slotOrdinary, 0), nil
-		}
 	}
 
 	w := &gateWaiter{
@@ -423,43 +455,49 @@ func (s *GateSemaphore) releaseLocked(kind gateSlotKind) {
 	now := s.nowLocked()
 	switch kind {
 	case slotFast:
-		if w, ok := s.popBestWaiterLocked(&s.fastWaiters, now, GateTierOrdinary); ok {
-			w.queued = false
-			wait := now.Sub(w.enqueuedAt)
-			if wait < 0 {
-				wait = 0
+		if s.fastInFlight <= s.fastCap {
+			if w, ok := s.popBestWaiterLocked(&s.fastWaiters, now, GateTierOrdinary); ok {
+				w.queued = false
+				wait := now.Sub(w.enqueuedAt)
+				if wait < 0 {
+					wait = 0
+				}
+				s.recordQueueWaitLocked(wait)
+				w.granted <- gateGrant{kind: slotFast, queueWait: wait}
+				return
 			}
-			s.recordQueueWaitLocked(wait)
-			w.granted <- gateGrant{kind: slotFast, queueWait: wait}
-			return
 		}
 		if s.fastInFlight > 0 {
 			s.fastInFlight--
 		}
 	case slotOrdinary:
-		if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierOrdinary); ok {
-			w.queued = false
-			wait := now.Sub(w.enqueuedAt)
-			if wait < 0 {
-				wait = 0
+		if s.ordinaryInFlight <= s.ordinaryCap {
+			if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierOrdinary); ok {
+				w.queued = false
+				wait := now.Sub(w.enqueuedAt)
+				if wait < 0 {
+					wait = 0
+				}
+				s.recordQueueWaitLocked(wait)
+				w.granted <- gateGrant{kind: slotOrdinary, queueWait: wait}
+				return
 			}
-			s.recordQueueWaitLocked(wait)
-			w.granted <- gateGrant{kind: slotOrdinary, queueWait: wait}
-			return
 		}
 		if s.ordinaryInFlight > 0 {
 			s.ordinaryInFlight--
 		}
 	case slotReserved:
-		if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierExpress); ok {
-			w.queued = false
-			wait := now.Sub(w.enqueuedAt)
-			if wait < 0 {
-				wait = 0
+		if s.reservedInFlight <= s.reservedCap {
+			if w, ok := s.popBestWaiterLocked(&s.heavyWaiters, now, GateTierExpress); ok {
+				w.queued = false
+				wait := now.Sub(w.enqueuedAt)
+				if wait < 0 {
+					wait = 0
+				}
+				s.recordQueueWaitLocked(wait)
+				w.granted <- gateGrant{kind: slotReserved, queueWait: wait}
+				return
 			}
-			s.recordQueueWaitLocked(wait)
-			w.granted <- gateGrant{kind: slotReserved, queueWait: wait}
-			return
 		}
 		if s.reservedInFlight > 0 {
 			s.reservedInFlight--

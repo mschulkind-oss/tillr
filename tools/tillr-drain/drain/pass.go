@@ -4694,6 +4694,11 @@ func (l *Loop) launchExamination(ctx context.Context, d Decision, work *pendingW
 			l.mu.Unlock()
 		}
 		defer clearExamining()
+		defer func() {
+			if permit, ok := l.takePreAcquiredGatePermit(d.RunRequest.RunID); ok {
+				permit.Release()
+			}
+		}()
 		comp := l.examineClaimed(runCtx, d, work, at, &timing, watched)
 		clearExamining()
 		l.sendCompletion(ctx, comp)

@@ -58,10 +58,41 @@ func (s *LaneState) MarkDone(itemID, runID string) {
 // State groups both Step 4 (Gate) and Step 5 (Land) coordinator states so
 // drain.Loop holds a single field for both coordinators.
 type State struct {
-	Gate      LaneState
-	Land      LaneState
-	GateSem   *GateSemaphore
-	faultExit uint32
+	Gate               LaneState
+	Land               LaneState
+	GateSem            *GateSemaphore
+	preAcquiredPermits map[string]GatePermit
+	faultExit          uint32
+}
+
+// SetPreAcquiredPermit stores a gate permit acquired ahead of launching an
+// examination (e.g., when adopting a live detached gate) so judgeCandidate
+// consumes it instead of racing with newly dispatched items. Callers guard
+// mutations under the loop mutex.
+func (s *State) SetPreAcquiredPermit(runID string, permit GatePermit) {
+	if runID == "" {
+		return
+	}
+	if s.preAcquiredPermits == nil {
+		s.preAcquiredPermits = map[string]GatePermit{}
+	}
+	if prev, ok := s.preAcquiredPermits[runID]; ok {
+		prev.Release()
+	}
+	s.preAcquiredPermits[runID] = permit
+}
+
+// TakePreAcquiredPermit removes and returns any pre-acquired gate permit for
+// runID. Callers guard mutations under the loop mutex.
+func (s *State) TakePreAcquiredPermit(runID string) (GatePermit, bool) {
+	if runID == "" || s.preAcquiredPermits == nil {
+		return GatePermit{}, false
+	}
+	p, ok := s.preAcquiredPermits[runID]
+	if ok {
+		delete(s.preAcquiredPermits, runID)
+	}
+	return p, ok
 }
 
 // MarkFaultExit records that the loop is exiting on a fault rather than an

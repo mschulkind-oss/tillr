@@ -5471,23 +5471,27 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	endGate := timeHandoffPhase(ctx, "candidate_gate")
 	var gatePermit GatePermit
-	if !reattaching && !doneGate {
-		var semErr error
-		gatePermit, semErr = l.acquireGateSlot(gateCtx, candidate, true)
-		if semErr != nil {
-			endGate()
-			l.unregisterActiveGate(active)
-			if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
-				return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
+	if !doneGate {
+		if pre, ok := l.takePreAcquiredGatePermit(candidate.RunID); ok {
+			gatePermit = pre
+		} else {
+			var semErr error
+			gatePermit, semErr = l.acquireGateSlot(gateCtx, candidate, true)
+			if semErr != nil {
+				endGate()
+				l.unregisterActiveGate(active)
+				if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
+					return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
+				}
+				if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
+					l.reportf("loop: %s no longer applies to trunk %s while waiting for gate slot (%s); sending to conflict repair\n",
+						candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
+					endConflict := timeHandoffPhase(ctx, "conflict_fix")
+					defer endConflict()
+					return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+				}
+				return "", false, semErr
 			}
-			if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
-				l.reportf("loop: %s no longer applies to trunk %s while waiting for gate slot (%s); sending to conflict repair\n",
-					candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
-				endConflict := timeHandoffPhase(ctx, "conflict_fix")
-				defer endConflict()
-				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
-			}
-			return "", false, semErr
 		}
 		defer gatePermit.Release()
 		waitMS := gatePermit.QueueWait.Milliseconds()
@@ -7999,6 +8003,32 @@ func (l *Loop) acquireGateSlot(ctx context.Context, c Candidate, allowFast bool)
 		})
 	}
 	return l.gateLand.GateSem.Acquire(ctx, pri)
+}
+
+func (l *Loop) acquireAdoptedGateSlot(ctx context.Context, c Candidate, allowFast bool) GatePermit {
+	if l == nil || l.gateLand.GateSem == nil {
+		return GatePermit{}
+	}
+	return l.gateLand.GateSem.AcquireAdopted(l.gatePriority(ctx, c, false, allowFast))
+}
+
+func (l *Loop) setPreAcquiredGatePermit(runID string, permit GatePermit) {
+	if l == nil || runID == "" {
+		return
+	}
+	l.mu.Lock()
+	l.gateLand.SetPreAcquiredPermit(runID, permit)
+	l.mu.Unlock()
+}
+
+func (l *Loop) takePreAcquiredGatePermit(runID string) (GatePermit, bool) {
+	if l == nil || runID == "" {
+		return GatePermit{}, false
+	}
+	l.mu.Lock()
+	permit, ok := l.gateLand.TakePreAcquiredPermit(runID)
+	l.mu.Unlock()
+	return permit, ok
 }
 
 func (l *Loop) acquireFixerGateSlot(ctx context.Context, c Candidate) (GatePermit, error) {
