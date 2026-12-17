@@ -1,13 +1,11 @@
 import { useMemo, useState } from "react";
 import {
   formatTraceDuration,
-  type TraceRunDetailData,
   type TraceSpan,
   type TraceTimeBreakdown as TraceTimeBreakdownData,
 } from "../models/traceTypes";
 
 export interface TraceTimeBreakdownProps {
-  run: TraceRunDetailData;
   timeBreakdown: TraceTimeBreakdownData;
   spans: TraceSpan[];
 }
@@ -33,7 +31,7 @@ function topToolTotals(spans: TraceSpan[]): ToolTotal[] {
   return [...byName.values()].sort((a, b) => b.durationMs - a.durationMs || a.name.localeCompare(b.name));
 }
 
-export function TraceTimeBreakdown({ run, timeBreakdown, spans }: TraceTimeBreakdownProps) {
+export function TraceTimeBreakdown({ timeBreakdown, spans }: TraceTimeBreakdownProps) {
   const [showAllTools, setShowAllTools] = useState(false);
   const tools = useMemo(() => topToolTotals(spans), [spans]);
   const visibleTools = showAllTools ? tools : tools.slice(0, TOP_TOOLS_LIMIT);
@@ -44,20 +42,8 @@ export function TraceTimeBreakdown({ run, timeBreakdown, spans }: TraceTimeBreak
   const overheadPct = Math.max(0, 100 - thinkPct - toolPct);
 
   return (
-    <section className="trace-panel trace-time-breakdown" aria-label="Time and tool breakdown">
-      <div className="trace-time-breakdown__run">
-        <h2>Time &amp; Tool Breakdown</h2>
-        <span className="trace-mono trace-time-breakdown__run-id">{run.run_id}</span>
-        <span className="trace-badge" data-tone="neutral">{run.stage}</span>
-        {run.model ? (
-          <span className="trace-badge" data-tone={run.expensive ? "expensive" : "cheap"}>
-            {run.model}
-          </span>
-        ) : null}
-        <span className="trace-muted trace-mono">
-          Wall {formatTraceDuration(timeBreakdown.total_wall_ms)}
-        </span>
-      </div>
+    <section className="trace-time-breakdown" aria-label="Time and tool breakdown">
+      <h2>Time &amp; Tool Breakdown</h2>
 
       <div
         className="trace-time-bar"

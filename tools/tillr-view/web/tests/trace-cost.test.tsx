@@ -4,10 +4,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TraceCostPage } from "../src/components/TraceCostPage";
 import { TraceExecutionDag } from "../src/components/TraceExecutionDag";
 import { TraceTimeBreakdown } from "../src/components/TraceTimeBreakdown";
+import { TraceWaterfall } from "../src/components/TraceWaterfall";
 import { TraceSplitBanner } from "../src/components/TraceSplitBanner";
 import { TraceSpendBreakdown } from "../src/components/TraceSpendBreakdown";
 import type {
   TraceItemDetailData,
+  TraceSpan,
   TraceSplitInfo,
   TraceItemsData,
   TraceRunDetailData,
@@ -367,8 +369,9 @@ test("TraceCostPage renders spend strip, split banner, waterfall, context manife
   expect(screen.getByText(/Multi-item split-graph view is not yet built in v1/)).toBeTruthy();
   expect(screen.getByRole("link", { name: /item-part-a/ })).toBeTruthy();
 
-  // Waterfall, context manifest, and transcript
-  // The inline node inspector and the waterfall both name the serve.go read.
+  // Header metadata strip, activity strip, context manifest, and transcript
+  expect(document.querySelector(".trace-strip__meta")?.textContent).toContain("Cache");
+  // The activity strip and the context manifest both name the serve.go read.
   await screen.findAllByText("tools/tillr-view/serve.go");
   expect(screen.getByText("3x")).toBeTruthy();
   expect(screen.getByText("200%")).toBeTruthy();
@@ -419,7 +422,6 @@ test("TraceTimeBreakdown shows the run header, three-way summary, and top six to
   }));
   render(
     <TraceTimeBreakdown
-      run={sampleRun}
       timeBreakdown={sampleRun.time_breakdown}
       spans={tools}
     />,
@@ -500,17 +502,13 @@ test("TraceSplitBanner renders nothing for items with no split or dependency lin
 
 test("TraceExecutionDag provides toolbar controls, expensive-only toggle, fullscreen modal with inspector, and Escape close", () => {
   const onSelectRun = vi.fn();
-  const onJumpToDrilldown = vi.fn();
 
   render(
     <TraceExecutionDag
       dag={sampleDetail.dag}
-      itemTotalTokens={sampleItems.items[0].total_tokens}
       spendHighlight={null}
       selectedRunId="run-judge-1"
       onSelectRun={onSelectRun}
-      runDetail={sampleRun}
-      onJumpToDrilldown={onJumpToDrilldown}
     />,
   );
 
@@ -524,52 +522,15 @@ test("TraceExecutionDag provides toolbar controls, expensive-only toggle, fullsc
 
   // Open fullscreen modal
   fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
-  const dialog = screen.getByRole("dialog", { name: "Execution DAG" });
-  expect(dialog).toBeTruthy();
-
-  // Inspector drawer shows selected node timing, cost, top context reads, and jump button
-  expect(screen.getByText("Node inspector")).toBeTruthy();
-  expect(screen.getByText("Model think")).toBeTruthy();
-  expect(screen.getByText("25.0s (71%)")).toBeTruthy();
-  expect(screen.getByText("tools/tillr-view/serve.go")).toBeTruthy();
-
-  // Collapse and reopen inspector drawer
-  fireEvent.click(screen.getByRole("button", { name: "Collapse node inspector" }));
+  expect(screen.getByRole("dialog", { name: "Execution DAG" })).toBeTruthy();
   expect(screen.queryByText("Node inspector")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Inspector" }));
-  expect(screen.getByText("Node inspector")).toBeTruthy();
 
   // Press Escape to close modal
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
-
-  // Reopen and jump to drill-down
-  fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
-  fireEvent.click(screen.getByRole("button", { name: /Jump to full drill-down/ }));
-  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("TraceExecutionDag shows the node inspector inline and jumps to turns and tools", () => {
-  const onJumpToDrilldown = vi.fn();
-  render(
-    <TraceExecutionDag
-      dag={sampleDetail.dag}
-      itemTotalTokens={sampleItems.items[0].total_tokens}
-      spendHighlight={null}
-      selectedRunId="run-judge-1"
-      onSelectRun={vi.fn()}
-      runDetail={sampleRun}
-      onJumpToDrilldown={onJumpToDrilldown}
-    />,
-  );
-
-  expect(screen.getByText("Node inspector")).toBeTruthy();
-  expect(screen.getByText("Model think")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Inspect turns & tools ↓" }));
-  expect(onJumpToDrilldown).toHaveBeenCalledTimes(1);
-});
-
-test("TraceSpendBreakdown sorts by price, switches to seat × model, and toggles a dismissable highlight", () => {
+test("TraceSpendBreakdown defaults to seat × model, switches to by model, and toggles a dismissable highlight", () => {
   const onHighlight = vi.fn();
   const { rerender } = render(
     <TraceSpendBreakdown
@@ -580,19 +541,19 @@ test("TraceSpendBreakdown sorts by price, switches to seat × model, and toggles
     />,
   );
 
-  const rows = Array.from(document.querySelectorAll<HTMLButtonElement>(".trace-spend-row"));
-  expect(rows[0].textContent).toContain("gemini-4-neon");
-  expect(rows[1].textContent).toContain("claude-haiku-5.5");
+  expect(screen.getByRole("button", { name: "By Seat × Model" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("columnheader", { name: "Seat / Model" })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "% Price" })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "% Tokens" })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: "% Work" })).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: /claude-haiku-5\.5/ }));
-  expect(onHighlight).toHaveBeenLastCalledWith({ seat: null, model: "claude-haiku-5.5" });
-
-  fireEvent.click(screen.getByRole("button", { name: "By Seat × Model" }));
   fireEvent.click(screen.getByRole("button", { name: /build · claude-haiku-5\.5/ }));
   expect(onHighlight).toHaveBeenLastCalledWith({ seat: "build", model: "claude-haiku-5.5" });
+
+  fireEvent.click(screen.getByRole("button", { name: "By Model" }));
+  fireEvent.click(screen.getByRole("button", { name: /claude-haiku-5\.5/ }));
+  expect(onHighlight).toHaveBeenLastCalledWith({ seat: null, model: "claude-haiku-5.5" });
+  fireEvent.click(screen.getByRole("button", { name: "By Seat × Model" }));
 
   rerender(
     <TraceSpendBreakdown
@@ -611,11 +572,9 @@ test("TraceExecutionDag weights nodes by cost share and dims nodes outside a spe
   const { container } = render(
     <TraceExecutionDag
       dag={sampleDetail.dag}
-      itemTotalTokens={sampleItems.items[0].total_tokens}
       spendHighlight={{ seat: null, model: "gemini-4-neon" }}
       selectedRunId="run-judge-1"
       onSelectRun={vi.fn()}
-      runDetail={sampleRun}
     />,
   );
 
@@ -626,21 +585,59 @@ test("TraceExecutionDag weights nodes by cost share and dims nodes outside a spe
   expect(build?.getAttribute("data-weight")).toBe("quiet");
 });
 
-test("TraceExecutionDag inspector shows the run profile with top tools and repeat-run context", () => {
+function turnSpan(index: number, durationMs: number, costUsd: number, offsetMs: number): TraceSpan {
+  return {
+    id: `turn-${index}`,
+    turn_index: index,
+    kind: "llm_turn",
+    name: "turn",
+    label: `turn ${index}`,
+    model: "claude-haiku-5.5",
+    started_at_ms: offsetMs,
+    finished_at_ms: offsetMs + durationMs,
+    duration_ms: durationMs,
+    offset_ms: offsetMs,
+    est_cost_usd: costUsd,
+    input_tokens: 1000,
+    output_tokens: 200,
+  };
+}
+
+test("TraceWaterfall sorts one-row turns by timeline, slowest, and most expensive, and selects from the activity strip", () => {
+  const onSelectSpan = vi.fn();
+  const spans: TraceSpan[] = [
+    turnSpan(1, 1000, 0.5, 0),
+    turnSpan(2, 5000, 0.1, 1000),
+    turnSpan(3, 2000, 2.0, 6000),
+  ];
   render(
-    <TraceExecutionDag
-      dag={sampleDetail.dag}
-      itemTotalTokens={sampleItems.items[0].total_tokens}
-      spendHighlight={null}
-      selectedRunId="run-judge-1"
-      onSelectRun={vi.fn()}
-      runDetail={sampleRun}
+    <TraceWaterfall
+      spans={spans}
+      selectedSpanId={null}
+      selectedTurnIndex={null}
+      onSelectSpan={onSelectSpan}
     />,
   );
 
-  const profile = screen.getByRole("region", { name: "Run profile" });
-  expect(profile.textContent).toContain("Item token share");
-  const tools = document.querySelector(".trace-run-profile__tool-list");
-  expect(tools?.textContent).toContain("read");
-  expect(screen.getByText(/of 1 attempt for judge/)).toBeTruthy();
+  const turnOrder = () =>
+    Array.from(document.querySelectorAll<HTMLTableRowElement>(".trace-turn-table tbody tr")).map(
+      (row) => row.querySelector(".trace-turn-table__turn")?.textContent,
+    );
+  expect(turnOrder()).toEqual(["1", "2", "3"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Slowest" }));
+  expect(turnOrder()).toEqual(["2", "3", "1"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Most expensive" }));
+  expect(turnOrder()).toEqual(["3", "1", "2"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "turn 2" }));
+  expect(onSelectSpan).toHaveBeenCalledWith(spans[1]);
+});
+
+test("TraceWaterfall shows an empty state when the run log has no spans", () => {
+  render(
+    <TraceWaterfall spans={[]} selectedSpanId={null} selectedTurnIndex={null} onSelectSpan={vi.fn()} />,
+  );
+  expect(screen.getByText("No turn or tool spans recorded in this run log.")).toBeTruthy();
 });

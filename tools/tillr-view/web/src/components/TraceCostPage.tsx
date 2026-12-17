@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { navigate } from "../models/route";
 import {
   useTraceItemQuery,
@@ -7,6 +7,7 @@ import {
 } from "../models/queries";
 import {
   formatEstUSD,
+  formatTraceDuration,
   type TraceSortKey,
   type TraceSpan,
   type TraceSpendHighlight,
@@ -37,7 +38,6 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
   const [selectedToolCallId, setSelectedToolCallId] = useState<string | null>(null);
   const [spendHighlight, setSpendHighlight] = useState<TraceSpendHighlight | null>(null);
   const [pickerOpen, setPickerOpen] = useState(!itemId);
-  const drilldownRef = useRef<HTMLDivElement | null>(null);
 
   const itemsQuery = useTraceItemsQuery(sort, query, live, paused, true);
   const items = itemsQuery.data?.data.items ?? [];
@@ -102,10 +102,6 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
     setSelectedToolCallId(null);
   };
 
-  const handleJumpToDrilldown = () => {
-    drilldownRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
   return (
     <main className="trace-page" data-picker={pickerOpen ? "shown" : "hidden"}>
       {pickerOpen ? (
@@ -162,42 +158,37 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
             <TraceSpendStrip item={detail.item} />
 
             <div className="trace-summary-band">
-              <TraceSpendBreakdown
-                modelRows={detail.model_summary}
-                seatModelRows={detail.seat_model_summary}
-                highlight={spendHighlight}
-                onHighlight={setSpendHighlight}
-              />
-              <div className="trace-summary-band__side">
-                {runDetail ? (
-                  <TraceTimeBreakdown
-                    run={runDetail}
-                    timeBreakdown={runDetail.time_breakdown}
-                    spans={runDetail.spans}
-                  />
-                ) : null}
+              <div className="trace-summary-band__main">
+                <TraceSpendBreakdown
+                  modelRows={detail.model_summary}
+                  seatModelRows={detail.seat_model_summary}
+                  highlight={spendHighlight}
+                  onHighlight={setSpendHighlight}
+                />
                 <TraceSplitBanner
                   splitInfo={detail.split_info}
                   onSelectItem={handleSelectItem}
                 />
               </div>
+              {runDetail ? (
+                <TraceTimeBreakdown
+                  timeBreakdown={runDetail.time_breakdown}
+                  spans={runDetail.spans}
+                />
+              ) : null}
             </div>
 
             <TraceExecutionDag
               dag={detail.dag}
-              itemTotalTokens={detail.item.total_tokens}
               spendHighlight={spendHighlight}
               selectedRunId={effectiveRunId}
               onSelectRun={handleSelectRun}
-              runDetail={runDetail}
-              runLoading={runQuery.isPending}
-              onJumpToDrilldown={handleJumpToDrilldown}
             />
 
             {effectiveRunId ? (
-              <div className="trace-drilldown" ref={drilldownRef}>
+              <div className="trace-drilldown">
                 <div className="trace-drilldown__bar">
-                  <div className="trace-drilldown__run-id">
+                  <div className="trace-drilldown__run-line">
                     <strong>Run drill-down:</strong>{" "}
                     <a className="trace-mono" href={`/run/${encodeURIComponent(effectiveRunId)}`}>
                       {effectiveRunId}
@@ -215,23 +206,38 @@ export function TraceCostPage({ itemId, live, paused }: TraceCostPageProps) {
                         ) : null}
                       </>
                     ) : null}
+                    {detail.dag.nodes.filter((n) => Boolean(n.run_id)).length > 1 ? (
+                      <label className="trace-drilldown__select">
+                        <span>Node:</span>
+                        <select
+                          value={effectiveRunId}
+                          onChange={(e) => handleSelectRun(e.target.value)}
+                        >
+                          {detail.dag.nodes
+                            .filter((n) => Boolean(n.run_id))
+                            .map((n) => (
+                              <option key={n.id} value={n.run_id}>
+                                a{n.attempt} · {n.stage} ({n.model || n.backend}) · {formatEstUSD(n.est_cost_usd)} est.
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ) : null}
                   </div>
-                  {detail.dag.nodes.filter((n) => Boolean(n.run_id)).length > 1 ? (
-                    <label className="trace-drilldown__select">
-                      <span>Node:</span>
-                      <select
-                        value={effectiveRunId}
-                        onChange={(e) => handleSelectRun(e.target.value)}
-                      >
-                        {detail.dag.nodes
-                          .filter((n) => Boolean(n.run_id))
-                          .map((n) => (
-                            <option key={n.id} value={n.run_id}>
-                              a{n.attempt} · {n.stage} ({n.model || n.backend}) · {formatEstUSD(n.est_cost_usd)} est.
-                            </option>
-                          ))}
-                      </select>
-                    </label>
+                  {runDetail ? (
+                    <div className="trace-drilldown__run-meta trace-mono">
+                      <span>{runDetail.seat}</span>
+                      <span>{runDetail.backend}</span>
+                      <span>{runDetail.status}</span>
+                      <span>{formatTraceDuration(runDetail.finished_at_ms - runDetail.started_at_ms)}</span>
+                      {detail.dag.nodes.find((n) => n.run_id === effectiveRunId) ? (
+                        <span>
+                          {formatEstUSD(
+                            detail.dag.nodes.find((n) => n.run_id === effectiveRunId)?.est_cost_usd ?? 0,
+                          )} est.
+                        </span>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
 

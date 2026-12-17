@@ -18,26 +18,18 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import {
-  formatBytesCompact,
   formatEstUSD,
-  formatTokensCompact,
   formatTraceDuration,
   type TraceDag,
   type TraceDagNode,
-  type TraceRunDetailData,
-  type TraceSpan,
   type TraceSpendHighlight,
 } from "../models/traceTypes";
 
 export interface TraceExecutionDagProps {
   dag: TraceDag;
-  itemTotalTokens: number;
   spendHighlight: TraceSpendHighlight | null;
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
-  runDetail?: TraceRunDetailData | null;
-  runLoading?: boolean;
-  onJumpToDrilldown?: () => void;
 }
 
 // Heavy nodes carry at least this share of item cost; quiet nodes are cached or below the light share.
@@ -213,305 +205,6 @@ function layoutDag(
   return { nodes, edges };
 }
 
-function pct(part: number, total: number): number {
-  if (total <= 0 || part <= 0) return 0;
-  return Math.min(100, Math.round((part / total) * 100));
-}
-
-interface ToolTotal {
-  name: string;
-  calls: number;
-  duration_ms: number;
-}
-
-// Groups a run's tool_call spans by tool name, longest total duration first.
-function topToolTotals(spans: TraceSpan[], limit: number): ToolTotal[] {
-  const byName = new Map<string, ToolTotal>();
-  for (const span of spans) {
-    if (span.kind !== "tool_call") continue;
-    const total = byName.get(span.name) ?? { name: span.name, calls: 0, duration_ms: 0 };
-    total.calls += 1;
-    total.duration_ms += span.duration_ms;
-    byName.set(span.name, total);
-  }
-  return [...byName.values()]
-    .sort((a, b) => b.duration_ms - a.duration_ms || a.name.localeCompare(b.name))
-    .slice(0, limit);
-}
-
-interface DagInspectorDrawerProps {
-  selectedNode: TraceDagNode | null;
-  runDetail?: TraceRunDetailData | null;
-  runLoading?: boolean;
-  itemTotalTokens: number;
-  stageAttemptCount: number;
-  jumpLabel: string;
-  onJumpToDrilldown: () => void;
-  onCollapse?: () => void;
-}
-
-function DagInspectorDrawer({
-  selectedNode,
-  runDetail,
-  runLoading,
-  itemTotalTokens,
-  stageAttemptCount,
-  jumpLabel,
-  onJumpToDrilldown,
-  onCollapse,
-}: DagInspectorDrawerProps) {
-  const matchingRun =
-    selectedNode && runDetail && runDetail.run_id === selectedNode.run_id ? runDetail : null;
-  const tb = matchingRun?.time_breakdown;
-  const wallTotal = tb?.total_wall_ms || selectedNode?.wall_ms || 0;
-  const modelPct = tb ? pct(tb.model_think_ms, wallTotal) : 0;
-  const toolPct = tb ? pct(tb.tool_wait_ms, wallTotal) : 0;
-  const overheadPct = tb ? Math.max(0, 100 - modelPct - toolPct) : 0;
-  const topReads = matchingRun ? matchingRun.context_reads.slice(0, 5) : [];
-  const topTools = matchingRun ? topToolTotals(matchingRun.spans, 2) : [];
-  const tokenShare = selectedNode ? pct(selectedNode.total_tokens, itemTotalTokens) : 0;
-
-  return (
-    <aside className="trace-dag-inspector" aria-label="Node inspector">
-      <div className="trace-dag-inspector__head">
-        <h3>Node inspector</h3>
-        {onCollapse ? (
-          <button
-            type="button"
-            className="trace-dag-btn"
-            onClick={onCollapse}
-            aria-label="Collapse node inspector"
-          >
-            Hide
-          </button>
-        ) : null}
-      </div>
-
-      {!selectedNode ? (
-        <p className="trace-empty">
-          Click any node in the DAG to inspect its timing, cost, and top context reads.
-        </p>
-      ) : (
-        <div className="trace-dag-inspector__body">
-          <div className="trace-dag-inspector__identity">
-            <div className="trace-dag-inspector__stage-row">
-              <strong>{selectedNode.stage}</strong>
-              <span className="trace-badge trace-mono" data-tone="neutral">
-                a{selectedNode.attempt}
-              </span>
-              {selectedNode.seat ? (
-                <span className="trace-badge" data-tone="neutral">
-                  {selectedNode.seat}
-                </span>
-              ) : null}
-              <span className="trace-badge" data-tone="neutral">
-                {selectedNode.status}
-              </span>
-              {selectedNode.reused_from_attempt ? (
-                <span className="trace-badge" data-tone="neutral">
-                  cached from a{selectedNode.reused_from_attempt}
-                </span>
-              ) : null}
-            </div>
-            <div className="trace-dag-inspector__model-row">
-              <span
-                className="trace-badge"
-                data-tone={
-                  selectedNode.model
-                    ? selectedNode.expensive
-                      ? "expensive"
-                      : "cheap"
-                    : "neutral"
-                }
-              >
-                {selectedNode.model || selectedNode.backend || "unrecorded"}
-              </span>
-              {selectedNode.backend && selectedNode.model ? (
-                <span className="trace-muted trace-mono">{selectedNode.backend}</span>
-              ) : null}
-            </div>
-          </div>
-
-          <dl className="trace-dag-inspector__metrics">
-            <div>
-              <dt>Wall time</dt>
-              <dd className="trace-mono">{formatTraceDuration(selectedNode.wall_ms)}</dd>
-            </div>
-            <div>
-              <dt>Turns</dt>
-              <dd className="trace-mono">{selectedNode.turns}</dd>
-            </div>
-            <div>
-              <dt>
-                Est. cost <span className="trace-est-tag">est.</span>
-              </dt>
-              <dd
-                className="trace-mono"
-                data-tone={selectedNode.expensive ? "expensive" : "cheap"}
-              >
-                {formatEstUSD(selectedNode.est_cost_usd)}
-                <span className="trace-dag-inspector__sub">
-                  {selectedNode.cost_share.toFixed(1)}% of item
-                </span>
-              </dd>
-            </div>
-            <div>
-              <dt>Tokens</dt>
-              <dd className="trace-mono">
-                {formatTokensCompact(selectedNode.total_tokens)}
-                <span className="trace-dag-inspector__sub">
-                  in {formatTokensCompact(selectedNode.input_tokens)} · out{" "}
-                  {formatTokensCompact(selectedNode.output_tokens)}
-                </span>
-              </dd>
-            </div>
-          </dl>
-
-          <section className="trace-dag-inspector__section trace-run-profile" aria-label="Run profile">
-            <h4>Run profile</h4>
-            <ul className="trace-run-profile__share trace-mono">
-              <li>
-                <span>Item cost share</span>
-                <span>{selectedNode.cost_share.toFixed(1)}%</span>
-              </li>
-              <li>
-                <span>Item token share</span>
-                <span>{tokenShare}%</span>
-              </li>
-            </ul>
-            {tb ? (
-              <>
-                <div className="trace-time-bar" aria-hidden="true">
-                  {modelPct > 0 ? (
-                    <span
-                      className="trace-time-bar__seg"
-                      data-kind="model"
-                      style={{ width: `${modelPct}%` }}
-                    />
-                  ) : null}
-                  {toolPct > 0 ? (
-                    <span
-                      className="trace-time-bar__seg"
-                      data-kind="tool"
-                      style={{ width: `${toolPct}%` }}
-                    />
-                  ) : null}
-                  {overheadPct > 0 ? (
-                    <span
-                      className="trace-time-bar__seg"
-                      data-kind="overhead"
-                      style={{ width: `${overheadPct}%` }}
-                    />
-                  ) : null}
-                </div>
-                <ul className="trace-dag-inspector__time-list trace-mono">
-                  <li className="trace-time-chip" data-kind="model">
-                    <span>Model think</span>
-                    <span>
-                      {formatTraceDuration(tb.model_think_ms)} ({modelPct}%)
-                    </span>
-                  </li>
-                  <li className="trace-time-chip" data-kind="tool">
-                    <span>Tool wait</span>
-                    <span>
-                      {formatTraceDuration(tb.tool_wait_ms)} ({toolPct}%)
-                    </span>
-                  </li>
-                  <li className="trace-time-chip" data-kind="overhead">
-                    <span>Overhead</span>
-                    <span>
-                      {formatTraceDuration(tb.overhead_ms)} ({overheadPct}%)
-                    </span>
-                  </li>
-                </ul>
-              </>
-            ) : runLoading ? (
-              <p className="trace-dag-inspector__hint">Loading run timing…</p>
-            ) : (
-              <p className="trace-dag-inspector__hint">
-                Timing breakdown unavailable for this node.
-              </p>
-            )}
-          </section>
-
-          <section className="trace-dag-inspector__section trace-run-profile__tools">
-            <h4>Top tools</h4>
-            {matchingRun ? (
-              topTools.length > 0 ? (
-                <ul className="trace-run-profile__tool-list trace-mono">
-                  {topTools.map((tool) => (
-                    <li key={tool.name}>
-                      <span>{tool.name}</span>
-                      <span>
-                        {formatTraceDuration(tool.duration_ms)} · {tool.calls}{" "}
-                        {tool.calls === 1 ? "call" : "calls"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="trace-dag-inspector__hint">No tool calls recorded in this run.</p>
-              )
-            ) : runLoading ? (
-              <p className="trace-dag-inspector__hint">Loading tool calls…</p>
-            ) : (
-              <p className="trace-dag-inspector__hint">Tool calls unavailable for this node.</p>
-            )}
-          </section>
-
-          <section className="trace-dag-inspector__section trace-run-profile__repeat">
-            <h4>Repeat runs</h4>
-            <p className="trace-dag-inspector__hint trace-mono">
-              a{selectedNode.attempt} of {stageAttemptCount}{" "}
-              {stageAttemptCount === 1 ? "attempt" : "attempts"} for {selectedNode.stage}
-              {selectedNode.reused_from_attempt
-                ? ` · reused from a${selectedNode.reused_from_attempt}`
-                : ""}
-            </p>
-          </section>
-
-          <section className="trace-dag-inspector__section">
-            <h4>Top context reads</h4>
-            {matchingRun ? (
-              topReads.length > 0 ? (
-                <ul className="trace-dag-inspector__reads">
-                  {topReads.map((read) => (
-                    <li key={read.path}>
-                      <span className="trace-dag-inspector__read-path trace-mono" title={read.path}>
-                        {read.path}
-                      </span>
-                      <span className="trace-dag-inspector__read-meta trace-mono">
-                        ×{read.read_count} · {formatBytesCompact(read.bytes_read)}
-                        {read.pct_of_file !== null ? ` (${read.pct_of_file.toFixed(0)}%)` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="trace-dag-inspector__hint">No file reads recorded in this run.</p>
-              )
-            ) : runLoading ? (
-              <p className="trace-dag-inspector__hint">Loading context reads…</p>
-            ) : (
-              <p className="trace-dag-inspector__hint">Context read manifest unavailable.</p>
-            )}
-          </section>
-
-          <div className="trace-dag-inspector__footer">
-            <button
-              type="button"
-              className="trace-dag-btn trace-dag-btn--primary"
-              onClick={onJumpToDrilldown}
-            >
-              {jumpLabel}
-            </button>
-          </div>
-        </div>
-      )}
-    </aside>
-  );
-}
-
 interface DagFlowSurfaceProps {
   nodes: Node<DagFlowData>[];
   edges: Edge[];
@@ -520,14 +213,11 @@ interface DagFlowSurfaceProps {
   expensiveCount: number;
   totalNodes: number;
   isModal: boolean;
-  inspectorOpen?: boolean;
   onToggleExpensiveOnly: () => void;
   onOpenModal?: () => void;
   onCloseModal?: () => void;
-  onToggleInspector?: () => void;
   expandButtonRef?: React.RefObject<HTMLButtonElement | null>;
   closeButtonRef?: React.RefObject<HTMLButtonElement | null>;
-  inspectorSlot?: React.ReactNode;
 }
 
 function DagFlowSurface({
@@ -538,14 +228,11 @@ function DagFlowSurface({
   expensiveCount,
   totalNodes,
   isModal,
-  inspectorOpen,
   onToggleExpensiveOnly,
   onOpenModal,
   onCloseModal,
-  onToggleInspector,
   expandButtonRef,
   closeButtonRef,
-  inspectorSlot,
 }: DagFlowSurfaceProps) {
   const reactFlow = useReactFlow();
   const initializedKeyRef = useRef<string | null>(null);
@@ -639,15 +326,6 @@ function DagFlowSurface({
           {isModal ? (
             <>
               <button
-                type="button"
-                className="trace-dag-btn"
-                data-active={inspectorOpen ? "true" : undefined}
-                aria-pressed={inspectorOpen}
-                onClick={onToggleInspector}
-              >
-                Inspector
-              </button>
-              <button
                 ref={closeButtonRef}
                 type="button"
                 className="trace-dag-btn"
@@ -700,7 +378,6 @@ function DagFlowSurface({
             ) : null}
           </ReactFlow>
         </div>
-        {inspectorSlot}
       </div>
     </>
   );
@@ -708,17 +385,12 @@ function DagFlowSurface({
 
 export function TraceExecutionDag({
   dag,
-  itemTotalTokens,
   spendHighlight,
   selectedRunId,
   onSelectRun,
-  runDetail,
-  runLoading,
-  onJumpToDrilldown,
 }: TraceExecutionDagProps) {
   const [expensiveOnly, setExpensiveOnly] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
   // Reused runs share one run_id across several nodes, so the clicked node id is kept too.
   const [clickedNodeId, setClickedNodeId] = useState<string | null>(null);
   const expandButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -744,14 +416,6 @@ export function TraceExecutionDag({
     [dag, selectedNodeId, expensiveOnly, spendHighlight, handleSelectNode],
   );
 
-  // Attempts per stage, so the inspector can say which attempt of a repeated stage is shown.
-  const stageAttemptCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const n of dag.nodes) counts.set(n.stage, (counts.get(n.stage) ?? 0) + 1);
-    return counts;
-  }, [dag.nodes]);
-  const stageAttemptCount = selectedNode ? (stageAttemptCounts.get(selectedNode.stage) ?? 1) : 1;
-
   const expensiveCount = useMemo(
     () => dag.nodes.filter((n) => n.expensive).length,
     [dag.nodes],
@@ -763,13 +427,6 @@ export function TraceExecutionDag({
       expandButtonRef.current?.focus();
     });
   }, []);
-
-  const handleJumpFromModal = useCallback(() => {
-    setModalOpen(false);
-    window.requestAnimationFrame(() => {
-      onJumpToDrilldown?.();
-    });
-  }, [onJumpToDrilldown]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -815,19 +472,6 @@ export function TraceExecutionDag({
           onToggleExpensiveOnly={() => setExpensiveOnly((v) => !v)}
           onOpenModal={() => setModalOpen(true)}
           expandButtonRef={expandButtonRef}
-          inspectorSlot={
-            modalOpen ? null : (
-              <DagInspectorDrawer
-                selectedNode={selectedNode}
-                runDetail={runDetail}
-                runLoading={runLoading}
-                itemTotalTokens={itemTotalTokens}
-                stageAttemptCount={stageAttemptCount}
-                jumpLabel="Inspect turns & tools ↓"
-                onJumpToDrilldown={() => onJumpToDrilldown?.()}
-              />
-            )
-          }
         />
       </ReactFlowProvider>
 
@@ -854,25 +498,9 @@ export function TraceExecutionDag({
                     expensiveCount={expensiveCount}
                     totalNodes={dag.nodes.length}
                     isModal
-                    inspectorOpen={inspectorOpen}
                     onToggleExpensiveOnly={() => setExpensiveOnly((v) => !v)}
                     onCloseModal={handleCloseModal}
-                    onToggleInspector={() => setInspectorOpen((v) => !v)}
                     closeButtonRef={closeButtonRef}
-                    inspectorSlot={
-                      inspectorOpen ? (
-                        <DagInspectorDrawer
-                          selectedNode={selectedNode}
-                          runDetail={runDetail}
-                          runLoading={runLoading}
-                          itemTotalTokens={itemTotalTokens}
-                          stageAttemptCount={stageAttemptCount}
-                          jumpLabel="Jump to full drill-down ↓"
-                          onJumpToDrilldown={handleJumpFromModal}
-                          onCollapse={() => setInspectorOpen(false)}
-                        />
-                      ) : null
-                    }
                   />
                 </ReactFlowProvider>
               </div>

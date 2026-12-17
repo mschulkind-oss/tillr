@@ -29,7 +29,7 @@ export function TraceSpendBreakdown({
   highlight,
   onHighlight,
 }: TraceSpendBreakdownProps) {
-  const [tab, setTab] = useState<SpendTab>("model");
+  const [tab, setTab] = useState<SpendTab>("seat");
   const rows = useMemo(
     () => sortByPrice(tab === "model" ? modelRows : seatModelRows),
     [tab, modelRows, seatModelRows],
