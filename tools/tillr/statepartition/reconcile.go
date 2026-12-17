@@ -52,6 +52,16 @@ func isAwaitingConflictRun(s Snapshot, itemID, runID string) bool {
 	return runID != "" && s.AwaitingConflictRuns[itemID] == runID
 }
 
+// isLiveSplitClosingRun reports whether runID is a split-closing-check run (closing-<parent>-<seq>
+// or closing-extend-<parent>-<seq>) on a blocked split parent. A split parent stays blocked while
+// its closing check runs, so that run is not a blocked-with-running-attempt contradiction.
+func isLiveSplitClosingRun(s Snapshot, itemID string, itemState map[string]string, runID string) bool {
+	if runID == "" || itemState[itemID] != stateBlocked || len(s.SplitRequiredParts[itemID]) == 0 {
+		return false
+	}
+	return strings.HasPrefix(runID, "closing-"+itemID+"-") || strings.HasPrefix(runID, "closing-extend-"+itemID+"-")
+}
+
 // Reconcile answers the contradictory tuples in s, ordered by item and kind. It passes the
 // legitimate in-flight shapes: a worker running on an open item, a candidate awaiting verify
 // (a retained checkout), an early landing on an open item, a restart examination (a
@@ -73,6 +83,9 @@ func Reconcile(s Snapshot) []Fault {
 		if itemState[r.ItemID] == stateBlocked && (isAwaitingConflictRun(s, r.ItemID, r.RunID) || isAwaitingConflictRun(s, r.ItemID, r.ReadOnlyGroup)) {
 			continue
 		}
+		if isLiveSplitClosingRun(s, r.ItemID, itemState, r.RunID) {
+			continue
+		}
 		runs[r.ItemID] = append(runs[r.ItemID], fmt.Sprintf("runs:%s", r.RunID))
 	}
 	newest := map[string]int{}
@@ -81,6 +94,9 @@ func Reconcile(s Snapshot) []Fault {
 			newest[a.ItemID] = a.Attempt
 		}
 		if itemState[a.ItemID] == stateBlocked && isAwaitingConflictRun(s, a.ItemID, a.RunID) {
+			continue
+		}
+		if isLiveSplitClosingRun(s, a.ItemID, itemState, a.RunID) {
 			continue
 		}
 		runs[a.ItemID] = append(runs[a.ItemID], fmt.Sprintf("node_runs:%s/%d", a.ItemID, a.Attempt))

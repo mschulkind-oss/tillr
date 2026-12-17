@@ -473,3 +473,79 @@ func TestReadSnapshotConflictQueryUsesCoveringIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReconcileSplitClosingRunOnBlockedSplitParent(t *testing.T) {
+	t.Parallel()
+
+	runningFault := func(faults []Fault) bool {
+		for _, f := range faults {
+			if f.Kind == FaultBlockedRunning {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("blocked_split_parent_with_live_closing_run_has_no_running_fault", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:              []Item{{ItemID: "item-sp", State: "blocked"}},
+			SplitRequiredParts: map[string][]string{"item-sp": {"item-sp-a"}},
+			Runs:               []Run{{RunID: "closing-item-sp-3", ItemID: "item-sp", LaneID: "lane-sp"}},
+			Attempts:           []Attempt{{ItemID: "item-sp", Attempt: 3, RunID: "closing-item-sp-3"}},
+		}
+		if faults := Reconcile(s); runningFault(faults) {
+			t.Fatalf("expected no blocked-with-running-attempt for split parent closing run, got %+v", faults)
+		}
+	})
+
+	t.Run("blocked_split_parent_with_live_closing_extend_run_has_no_running_fault", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:              []Item{{ItemID: "item-sp", State: "blocked"}},
+			SplitRequiredParts: map[string][]string{"item-sp": {"item-sp-a"}},
+			Runs:               []Run{{RunID: "closing-extend-item-sp-4", ItemID: "item-sp", LaneID: "lane-sp"}},
+			Attempts:           []Attempt{{ItemID: "item-sp", Attempt: 4, RunID: "closing-extend-item-sp-4"}},
+		}
+		if faults := Reconcile(s); runningFault(faults) {
+			t.Fatalf("expected no blocked-with-running-attempt for split parent closing-extend run, got %+v", faults)
+		}
+	})
+
+	t.Run("blocked_split_parent_with_non_closing_run_still_raises_running_fault", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:              []Item{{ItemID: "item-sp", State: "blocked"}},
+			SplitRequiredParts: map[string][]string{"item-sp": {"item-sp-a"}},
+			Runs:               []Run{{RunID: "run-sp-5", ItemID: "item-sp", LaneID: "lane-sp"}},
+			Attempts:           []Attempt{{ItemID: "item-sp", Attempt: 5, RunID: "run-sp-5"}},
+		}
+		if faults := Reconcile(s); !runningFault(faults) {
+			t.Fatalf("expected blocked-with-running-attempt for non-closing run on split parent, got %+v", faults)
+		}
+	})
+
+	t.Run("blocked_non_split_item_with_closing_named_run_still_raises_running_fault", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:    []Item{{ItemID: "item-ns", State: "blocked"}},
+			Runs:     []Run{{RunID: "closing-item-ns-2", ItemID: "item-ns", LaneID: "lane-ns"}},
+			Attempts: []Attempt{{ItemID: "item-ns", Attempt: 2, RunID: "closing-item-ns-2"}},
+		}
+		if faults := Reconcile(s); !runningFault(faults) {
+			t.Fatalf("expected blocked-with-running-attempt for non-split blocked item, got %+v", faults)
+		}
+	})
+
+	t.Run("blocked_non_split_item_with_running_attempt_raises_running_fault", func(t *testing.T) {
+		t.Parallel()
+		s := Snapshot{
+			Items:    []Item{{ItemID: "item-ns", State: "blocked"}},
+			Runs:     []Run{{RunID: "run-ns-1", ItemID: "item-ns", LaneID: "lane-ns"}},
+			Attempts: []Attempt{{ItemID: "item-ns", Attempt: 1, RunID: "run-ns-1"}},
+		}
+		if faults := Reconcile(s); !runningFault(faults) {
+			t.Fatalf("expected blocked-with-running-attempt for non-split blocked item, got %+v", faults)
+		}
+	})
+}
