@@ -1313,3 +1313,24 @@ func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
 		})
 	}
 }
+
+// A consumer repository has no tools/tillr-gate, so its whole-suite refusal must not send the worker
+// to gate shards that do not exist; it names the targeted package run and the land-side gate instead.
+func TestGoShimConsumerRepoRefusalNamesNoGateShards(t *testing.T) {
+	r := newLaneRig(t)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	writeTests(t, filepath.Join(mod, "big"), 26)
+	_, errOut, code := r.sh(t, "cd "+mod+" && go test ./...")
+	if code != 1 || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") {
+		t.Fatalf("exit %d stderr %q", code, errOut)
+	}
+	if strings.Contains(errOut, "go run -C tools/tillr-gate") {
+		t.Errorf("consumer refusal names gate shards: %q", errOut)
+	}
+	for _, want := range []string{"go test ./<pkg>`", "`land` or `offer-check` run this repository's gate"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("consumer refusal lacks %q: %q", want, errOut)
+		}
+	}
+}

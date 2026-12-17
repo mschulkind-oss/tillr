@@ -437,7 +437,7 @@ $__gw_repro"
   For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
     else
         __gw_remedy="$__gw_remedy
-  This repository has no \`tools/tillr-gate\`, so no whole-suite grant can be staged; narrow the run with a \`-run\` pattern instead."
+  This repository has no \`tools/tillr-gate\`, so no whole-suite grant can be staged; run the targeted packages (\`go test ./<pkg>\`) and let \`land\` or \`offer-check\` run this repository's gate."
     fi
     # No shim_guard: TILLR_SHIM_BYPASS_GO_WHOLE_SUITE is never honored (OQ-ER2).
     shim_refuse go whole-suite "$SHIM_WHY" "$__gw_remedy" "$SHIM_HIT" "$@"
