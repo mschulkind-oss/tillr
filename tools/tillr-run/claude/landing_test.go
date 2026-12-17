@@ -1533,22 +1533,127 @@ func TestOfferCheckLowSpaceFailureIsNotCachedAsRefusal(t *testing.T) {
 	if err := os.WriteFile(lowSpace, []byte("free disk space (1.1 GiB) is below 2.0 GiB\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	timeoutPanic := filepath.Join(dir, "timeout.log")
+	if err := os.WriteFile(timeoutPanic, []byte("panic: test timed out after 10m0s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	realFailure := filepath.Join(dir, "real.log")
 	if err := os.WriteFile(realFailure, []byte("FAIL TestFoo: assertion mismatch\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if !offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "a", LogPath: enospc}}) {
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "a", LogPath: enospc}}) {
 		t.Fatal("ENOSPC log must be treated as transient disk pressure")
 	}
-	if !offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "b", LogPath: lowSpace}}) {
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "b", LogPath: lowSpace}}) {
 		t.Fatal("low-space log must be treated as transient disk pressure")
 	}
-	if offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "c", LogPath: realFailure}}) {
+	if offerFailureIsTransient([]offerCheckFailureDetail{{ID: "c", LogPath: realFailure}}) {
 		t.Fatal("ordinary check failure must remain cacheable as an offer refusal")
 	}
-	if offerFailureIsTransientDiskPressure([]offerCheckFailureDetail{{ID: "d", LogPath: realFailure}, {ID: "e", LogPath: enospc}}) {
-		t.Fatal("a mixed failure with a real defect must remain cacheable")
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "d", LogPath: realFailure}, {ID: "e", LogPath: enospc}}) {
+		t.Fatal("a mixed failure carrying an ENOSPC check must not be cached")
+	}
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "f", LogPath: realFailure}, {ID: "g", Cause: "timed out after 900 ms (timeout_ms=500)"}}) {
+		t.Fatal("a mixed failure carrying a timed-out check must not be cached")
+	}
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "h", LogPath: realFailure}, {ID: "i", LogPath: realFailure, OverBudgetMS: 1200}}) {
+		t.Fatal("a mixed failure carrying a budget overrun must not be cached")
+	}
+	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "j", LogPath: timeoutPanic}}) {
+		t.Fatal("a check whose output reports a test timeout must not be cached")
+	}
+	if !offerSavedRefusalIsTransient("Log: x\nwrite /tmp/x: no space left on device") {
+		t.Fatal("a cached refusal with ENOSPC output must not be replayed")
+	}
+	if offerSavedRefusalIsTransient("Log: x\nFAIL TestFoo: assertion mismatch") {
+		t.Fatal("a cached refusal of a real failure must still be replayed")
+	}
+}
+
+// offerGateStub stands in for tillr-gate on one `checks --offer` run: it appends one line to runs,
+// writes the failing check's log and prints a gate.verdict envelope whose single check failed with
+// the given cause and over_budget_ms. Each run rewrites its log, since RunOfferChecks moves it.
+func offerGateStub(t *testing.T, logBody, cause string, overBudgetMS int64, runs string) string {
+	t.Helper()
+	logPath := filepath.Join(t.TempDir(), "check.log")
+	envelope := `{"record_version":1,"kind":"gate.verdict","id":"v1","producer":{"system":"tillr","utility":"tillr-gate","version":"test"},` +
+		`"created_at":"2026-12-17T00:00:00Z","payload":{"tree_sha":"abc","result":"fail","checks":[{"check_id":"lint","result":"fail",` +
+		`"duration_ms":5,"cause":` + strconv.Quote(cause) + `,"over_budget_ms":` + strconv.FormatInt(overBudgetMS, 10) +
+		`,"log_ref":` + strconv.Quote(logPath) + `}]}}`
+	script := "#!/bin/sh\n" +
+		"echo run >> " + shQuote(runs) + "\n" +
+		"printf '%s\\n' " + shQuote(logBody) + " > " + shQuote(logPath) + "\n" +
+		"printf '%s\\n' " + shQuote(envelope) + "\n"
+	stub := filepath.Join(t.TempDir(), "tillr-gate")
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return stub
+}
+
+// A failed offer check caused by the host (ENOSPC, a timeout, a budget overrun) is not cached in
+// offer_refused, so a retry on the same tree runs the checks again. A real failure is still cached.
+func TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed(t *testing.T) {
+	for _, tc := range []struct {
+		name, logBody, cause string
+		overBudgetMS         int64
+		cached               bool
+	}{
+		{name: "enospc", logBody: "write /tmp/x: no space left on device"},
+		{name: "timeout", logBody: "hung", cause: "timed out after 900 ms (timeout_ms=500)"},
+		{name: "budget overrun", logBody: "FAIL TestSlow: assertion mismatch", overBudgetMS: 1200},
+		{name: "timeout in log output", logBody: "panic: test timed out after 10m0s"},
+		{name: "real failure", logBody: "FAIL TestFoo: assertion mismatch", cached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLandingFixture(t)
+			checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
+			if err := os.MkdirAll(checksDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rawDecl, _ := json.Marshal(map[string]any{
+				"id": "lint", "label": "lint", "scope": "tree", "tier": "fast", "budget_ms": 5000,
+				"command": []string{"sh", "-c", "true"},
+			})
+			if err := os.WriteFile(filepath.Join(checksDir, "lint.json"), rawDecl, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f.sh("git", "add", "tools/gate/checks/lint.json")
+			f.sh("git", "commit", "-qm", "add lint check")
+			var err error
+			f.base, err = HeadOf(f.repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.repo, "bad.txt"), []byte("bad\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f.sh("git", "add", "bad.txt")
+			f.sh("git", "commit", "-qm", "c1")
+
+			runs := filepath.Join(t.TempDir(), "runs")
+			t.Setenv("TILLR_GATE_BIN", offerGateStub(t, tc.logBody, tc.cause, tc.overBudgetMS, runs))
+
+			if d, _ := f.pre("", "call-1", nil); d != "deny" {
+				t.Fatalf("first offer decision = %q, want deny", d)
+			}
+			d2, reason2 := f.pre("", "call-1b", nil)
+			if d2 != "deny" {
+				t.Fatalf("retry offer decision = %q, want deny", d2)
+			}
+			rawRuns, _ := os.ReadFile(runs)
+			gateRuns := strings.Count(string(rawRuns), "run\n")
+			if tc.cached {
+				if !strings.Contains(reason2, "already failed offer checks") || gateRuns != 1 {
+					t.Fatalf("real failure retry = %q with %d gate runs; want cached refusal and 1 run", reason2, gateRuns)
+				}
+				return
+			}
+			if strings.Contains(reason2, "already failed offer checks") || gateRuns != 2 {
+				t.Fatalf("%s retry = %q with %d gate runs; want checks re-run (2 runs), not replayed", tc.name, reason2, gateRuns)
+			}
+		})
 	}
 }
 
@@ -1708,5 +1813,76 @@ func TestMCPToolsOmitsLeftUndoneOffNonRequestItems(t *testing.T) {
 	}
 	if _, ok := landProperties(mcpTools(true, true))["left_undone"]; !ok {
 		t.Fatal("land schema on a filed request must keep left_undone")
+	}
+}
+
+// offerLintFixture commits a lint tree check and one bad commit on top of it, so RunOfferChecks has a
+// failing verdict to judge, and returns the fixture with the bad commit's SHA.
+func offerLintFixture(t *testing.T) (*landingFixture, string) {
+	t.Helper()
+	f := newLandingFixture(t)
+	checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawDecl, _ := json.Marshal(map[string]any{
+		"id": "lint", "label": "lint", "scope": "tree", "tier": "fast", "budget_ms": 5000,
+		"command": []string{"sh", "-c", "true"},
+	})
+	if err := os.WriteFile(filepath.Join(checksDir, "lint.json"), rawDecl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", "tools/gate/checks/lint.json")
+	f.sh("git", "commit", "-qm", "add lint check")
+	var err error
+	f.base, err = HeadOf(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := f.commit("bad")
+	return f, head
+}
+
+// A refusal cached before transient failures were excluded, or from an ENOSPC, timeout, or budget
+// overrun run, is not replayed for the same tree: the retry runs the offer checks again. A real
+// failure cached for the same tree is still replayed without a gate run.
+func TestOfferCheckStaleTransientRefusalIsRunAgainNotReplayed(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		replayed     bool
+	}{
+		{name: "enospc", answer: "Offer checks failed before landing:\n### lint\nLog: x\nwrite /tmp/x: no space left on device"},
+		{name: "timeout cause", answer: "Offer checks failed before landing:\n### lint\nCause: timed out after 900 ms (timeout_ms=500)"},
+		{name: "budget overrun", answer: "Offer checks failed before landing:\n### lint\nOver budget by 1200 ms (over its budget_ms)"},
+		{name: "timeout in log", answer: "Offer checks failed before landing:\n### lint\npanic: test timed out after 10m0s"},
+		{name: "real failure", answer: "Offer checks failed before landing:\n### lint\nFAIL TestFoo: assertion mismatch", replayed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, head := offerLintFixture(t)
+			state, _ := json.Marshal(map[string]any{
+				"offer_refused": []map[string]any{{"commit": head, "call_id": "call-0", "answer": tc.answer}},
+			})
+			if err := os.WriteFile(filepath.Join(f.durable, "landing-state.json"), state, 0644); err != nil {
+				t.Fatal(err)
+			}
+			runs := filepath.Join(t.TempDir(), "runs")
+			t.Setenv("TILLR_GATE_BIN", offerGateStub(t, "FAIL TestFoo: assertion mismatch", "", 0, runs))
+
+			decision, reason := f.pre("", "call-1", nil)
+			if decision != "deny" {
+				t.Fatalf("retry decision = %q, want deny", decision)
+			}
+			rawRuns, _ := os.ReadFile(runs)
+			gateRuns := strings.Count(string(rawRuns), "run\n")
+			if tc.replayed {
+				if !strings.Contains(reason, "already failed offer checks") || gateRuns != 0 {
+					t.Fatalf("real failure retry = %q with %d gate runs; want replayed refusal and no run", reason, gateRuns)
+				}
+				return
+			}
+			if strings.Contains(reason, "already failed offer checks") || gateRuns != 1 {
+				t.Fatalf("%s retry = %q with %d gate runs; want checks re-run (1 run), not replayed", tc.name, reason, gateRuns)
+			}
+		})
 	}
 }

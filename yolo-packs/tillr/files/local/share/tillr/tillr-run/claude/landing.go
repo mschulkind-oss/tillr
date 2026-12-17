@@ -293,7 +293,7 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			if offerRefused, ok := state["offer_refused"].([]any); ok {
 				for _, rawEntry := range offerRefused {
 					entry, _ := rawEntry.(map[string]any)
-					if strField(entry, "commit") == head {
+					if strField(entry, "commit") == head && !offerSavedRefusalIsTransient(strField(entry, "answer")) {
 						msg := fmt.Sprintf("Commit %s already failed offer checks; commit a fix or report an obstacle.", head)
 						if saved := strField(entry, "answer"); saved != "" {
 							msg += "\n" + saved
@@ -369,6 +369,7 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		CheckID      string `json:"check_id"`
 		Result       string `json:"result"`
 		DurationMS   int64  `json:"duration_ms"`
+		Cause        string `json:"cause,omitempty"`
 		OverBudgetMS int64  `json:"over_budget_ms,omitempty"`
 		LogRef       string `json:"log_ref"`
 	}
@@ -452,8 +453,10 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			if res.Outcome == checkresult.Fail {
 				failedChecks = append(failedChecks, c.CheckID)
 				failingLogs = append(failingLogs, offerCheckFailureDetail{
-					ID:      c.CheckID,
-					LogPath: absLog,
+					ID:           c.CheckID,
+					LogPath:      absLog,
+					Cause:        c.Cause,
+					OverBudgetMS: c.OverBudgetMS,
 				})
 			}
 		}
@@ -500,8 +503,8 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			effectiveChecksDir = settings.DefaultChecksDir
 		}
 		refusal := formatOfferCheckRefusal(req.CWD, effectiveChecksDir, req.BaseSHA, failingLogs)
-		// Transient disk pressure is not a property of the commit: never cache it in offer_refused.
-		if statePath != "" && !offerFailureIsTransientDiskPressure(failingLogs) {
+		// Transient host faults (ENOSPC, timeout, budget overrun) are not properties of the commit: never cache them in offer_refused.
+		if statePath != "" && !offerFailureIsTransient(failingLogs) {
 			_ = recordOfferRefusal(statePath, head, req.CallID, refusal)
 		}
 		return &RefusalError{refusal}
@@ -550,30 +553,54 @@ func RunOfferChecks(req OfferCheckRequest) error {
 }
 
 type offerCheckFailureDetail struct {
-	ID      string
-	LogPath string
+	ID           string
+	LogPath      string
+	Cause        string
+	OverBudgetMS int64
 }
 
 // offerDiskPressurePattern matches low-space output from a check: the kernel's ENOSPC text and
 // the free-space gate message. Such failures reflect host /tmp pressure, not the commit.
 var offerDiskPressurePattern = regexp.MustCompile(`(?i)(no space left on device|ENOSPC|free disk space .* is below)`)
 
-// offerFailureIsTransientDiskPressure reports whether every failing check's log shows low-space output.
-func offerFailureIsTransientDiskPressure(failures []offerCheckFailureDetail) bool {
-	if len(failures) == 0 {
-		return false
-	}
+// offerTimeoutCausePrefix opens the gate's cause for a check killed at its timeout_ms.
+const offerTimeoutCausePrefix = "timed out after "
+
+// offerTimeoutOutputPattern matches a timeout reported in a check's own output: the Go test panic
+// for a test binary killed by -timeout, and the shard runner's no-progress stall message.
+var offerTimeoutOutputPattern = regexp.MustCompile(`(?m)(^panic: test timed out after |timed out after \S+ without test progress)`)
+
+// offerFailureIsTransient reports whether any failing check failed because of the host, not the
+// commit: low-space output (ENOSPC), a timeout (in the verdict's cause or the check's output), or a
+// CPU/wall budget overrun. A verdict carrying such a failure is never cached in offer_refused, even
+// when it also holds a real failure, so a retry on the same tree runs the checks again.
+func offerFailureIsTransient(failures []offerCheckFailureDetail) bool {
 	for _, failure := range failures {
+		if strings.HasPrefix(failure.Cause, offerTimeoutCausePrefix) || failure.OverBudgetMS > 0 {
+			return true
+		}
 		if failure.LogPath == "" {
-			return false
+			continue
 		}
 		raw, err := os.ReadFile(failure.LogPath)
-		if err != nil || !offerDiskPressurePattern.Match(raw) {
-			return false
+		if err == nil && (offerDiskPressurePattern.Match(raw) || offerTimeoutOutputPattern.Match(raw)) {
+			return true
 		}
 	}
-	return true
+	return false
 }
+
+// offerSavedRefusalIsTransient reports whether a cached refusal's saved text shows low-space,
+// timeout, or budget-overrun output. Entries cached before transient failures were excluded are not
+// replayed.
+func offerSavedRefusalIsTransient(answer string) bool {
+	return offerDiskPressurePattern.MatchString(answer) || offerTimeoutOutputPattern.MatchString(answer) ||
+		offerSavedOverrunPattern.MatchString(answer)
+}
+
+// offerSavedOverrunPattern matches the cause and budget lines formatOfferCheckRefusal writes for a
+// timed-out or over-budget check, and the gate's own over-budget log line.
+var offerSavedOverrunPattern = regexp.MustCompile(`(?im)(^Cause: timed out after |over budget by \d+ ms|over its budget_ms)`)
 
 // offerInfraRefusal refuses the offer in-session for an infrastructure fault. Nothing is cached in
 // landing-state.json, so the same commit is checked again on the next `land` call.
@@ -724,6 +751,12 @@ func formatOfferCheckRefusal(cwd, checksDir, baseSHA string, failures []offerChe
 		b.WriteByte('\n')
 		if command != "" {
 			fmt.Fprintf(&b, "Command: %s\n", command)
+		}
+		if f.Cause != "" {
+			fmt.Fprintf(&b, "Cause: %s\n", f.Cause)
+		}
+		if f.OverBudgetMS > 0 {
+			fmt.Fprintf(&b, "Over budget by %d ms (over its budget_ms)\n", f.OverBudgetMS)
 		}
 		if f.LogPath != "" {
 			fmt.Fprintf(&b, "Log: %s\n", f.LogPath)
