@@ -419,6 +419,11 @@ if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &
     fi
 fi
 unset TILLR_CALL_SUSPENDS
+# A node with a typed ending contract (TILLR_NODE_ENDING_CONTRACT) gets its ending tool
+# and the nudge that asks for it (ending-guard.ts). Without the variable it loads nothing.
+if [ -n "${TILLR_NODE_ENDING_CONTRACT:-}" ]; then
+    set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/ending-guard.ts"
+fi
 if [ -n "$goal_base" ]; then
     TILLR_GOAL_BASE=$goal_base
     export TILLR_GOAL_BASE
