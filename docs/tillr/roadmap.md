@@ -61,17 +61,22 @@ These items are queued with no owner ruling pending. Each one names its first st
 
 - **Zero-cost front door for `conflict-answer` `check`.** Add a deterministic path and a symbol linter in front of the expensive `check` seat in the [conflict-answer check](../reference/tillr-conflict-answer-check.md). The audit found about 72% of contradictions are catchable without a model, so the check seat sees only the rest.
 
-- **Cheap pre-gather for `scouted-design`.** Replace the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) with a cheap pre-gather packet and curated tool and sub-agent guidance.
+- **Drop the unused Neon `open` step from `scouted-design`.** Tactical stopgap. Remove the expensive `open` stage of the [designer scouts](../design/tillr-designer-scouts.md) and replace it with a cheap pre-gather packet and curated tool and sub-agent guidance.
 
-- **Designer handoff and seat backtests.** Build the [compacted designer handoff and design-to-build lineage](#icebox) from the Icebox. Run the `plan`, `judge` and `design` seat backtests once Stage 3's blind-pooling adjudication and USD cost matrix land, so these runs compare real cost.
+- **Context DAG and Designer Context, one design pass.** Consider these together: the [precomputed context DAG and incremental digests](../design/precomputed-context-and-incremental-digests.md), designer scouts, cheap pre-gather packets, the compacted designer handoff, and design-to-build lineage (so [`conflict-answer`](../reference/tillr-conflict-answer-check.md) can inherit the design's handoff). Benchmark the result with Stage 3's blind-pooling adjudication harness before ruling on it. The two stopgaps above ship on their own and do not wait for this pass.
 
+- **Seat backtests.** Run the `plan`, `judge` and `design` seat backtests once Stage 3's blind-pooling adjudication and USD cost matrix land, so these runs compare real cost. The compacted designer handoff and design-to-build lineage are scoped in the Context DAG and Designer Context pass above.
 - **Pi fork removal.** Verify the upstream `turn_end` usage fields. Then drop the three fork-only flags, default `call-blocks` on, and remove `parked-tool-calls`.
 
 - **Workspace disk retention.** Add bounded pruning for stale durable worktrees, old roll directories and idle lane directories. Extend [tiered scratch placement and worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md).
 
 - **Observatory `/trace` polish.** Track the follow-ups from the `/trace` Pass 4 walkthrough in the [observatory redesign](../reference/observatory-redesign.md).
 
-- **Lean-charter consumer retros.** Incorporate the lean-charter consumer retro feedback into the Stage 1 git-landing work.
+- **Lean-charter consumer retros.** Four net-new items from the lean-charter consumer retro:
+  - Auto-file a follow-up fix item from structured split closing-check defects, so an item does not sit idle waiting for whale intervention.
+  - Preserve partial token and cost accounting on reclaimed and timed-out runs, and carry prior judge blockers forward on `cause=gate` reruns.
+  - Collapse the `drain-item-fifth-attempt` and `repeated-refusals` double alert when an item is already advancing after a split, and auto-retry stale `judge-unreadable` holds.
+  - Add a lightweight periodic post-landing smoke signal for repos that do not track `refs/tillr/green`.
 
 ## Recently shipped
 
