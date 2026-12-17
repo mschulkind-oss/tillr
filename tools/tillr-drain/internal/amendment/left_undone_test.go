@@ -56,6 +56,39 @@ func TestLeftUndoneParsersAndFormatters(t *testing.T) {
 		if res.Kind != amendment.LeftUndoneSettleMalformed {
 			t.Fatalf("missing entry got %+v", res)
 		}
+
+		splitRaw := []byte(`{"parts":[{"label":"p1","title":"Part 1","case_text":"Do part 1"}]}`)
+		res = amendment.ParseLeftUndoneDesignAnswerWithSplit(nil, nil, splitRaw, pending, "")
+		if res.Kind != amendment.LeftUndoneSettleSplit || string(res.SplitRaw) != string(splitRaw) {
+			t.Fatalf("split-only got %+v", res)
+		}
+		res = amendment.ParseLeftUndoneDesignAnswerWithSplit(nil, amendRaw, splitRaw, pending, "")
+		if res.Kind != amendment.LeftUndoneSettleMalformed {
+			t.Fatalf("split+amend conflict got %+v", res)
+		}
+	})
+
+	t.Run("AmendmentClaimsUnlandedDocsEdit guards unlanded docs claims", func(t *testing.T) {
+		pendingDocs := []item.LeftUndoneEntry{
+			{EntryID: "lu-1", CriterionID: "c5", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "requires docs/design/spec.md"},
+		}
+		withSections := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"design_sections":["docs/design/spec.md#s1"]}`)
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, "", false); got == "" {
+			t.Fatal("expected refusal when design_sections is set without a docs/ commit")
+		}
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, "", true); got != "" {
+			t.Fatalf("expected allowed when docsCommitted=true, got %q", got)
+		}
+
+		withDefer := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"deferred_cases":[{"label":"d1","title":"Update design","case_text":"Update docs/design/spec.md"}],"remaining_followup":{"label":"rem","title":"Remaining","case_text":"Remaining"}}`)
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withDefer, pendingDocs, "", false); got != "" {
+			t.Fatalf("expected allowed when deferred_cases is set, got %q", got)
+		}
+
+		otherSeatNoDocsCommit := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"readings":[{"quote":"q","reading":"design owns it","share_seat":"design"}]}`)
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(otherSeatNoDocsCommit, pendingDocs, "", false); got == "" {
+			t.Fatal("expected refusal when other-seat docs/design/ is claimed without a docs/ commit or deferral")
+		}
 	})
 
 	t.Run("FormatVerifierLeftUndoneSection renders entry and answer", func(t *testing.T) {

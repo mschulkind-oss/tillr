@@ -27,6 +27,7 @@ type LeftUndoneSettleKind string
 const (
 	LeftUndoneSettleStands     LeftUndoneSettleKind = "stands"
 	LeftUndoneSettleRejected   LeftUndoneSettleKind = "rejected"
+	LeftUndoneSettleSplit      LeftUndoneSettleKind = "split"
 	LeftUndoneSettleOwner      LeftUndoneSettleKind = "owner"
 	LeftUndoneSettleMalformed  LeftUndoneSettleKind = "malformed"
 	LeftUndoneSettleUnanswered LeftUndoneSettleKind = "unanswered"
@@ -43,6 +44,7 @@ type LeftUndoneDesignResult struct {
 	Kind          LeftUndoneSettleKind
 	Answers       []item.LeftUndoneEntryAnswer
 	AmendRaw      []byte
+	SplitRaw      []byte
 	OwnerQuestion string
 	ErrorReason   string
 }
@@ -199,10 +201,10 @@ func LeftUndoneBriefTask(ctx LeftUndoneBriefContext) string {
 		"Review the worker's left-undone list (%d %s) on the committed candidate before verification (§7.2).\n\n"+
 			"For each entry, decide whether it stands, is rejected (request is right as written), or requires the owner.\n\n"+
 			"End with one of:\n"+
-			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share (such as updating a design doc or slice table), make that commit on this lane before ending.\n"+
+			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share under `docs/` (such as updating a `docs/design/` doc or slice table), you must either commit that `docs/` edit on this lane before ending, defer it via `deferred_cases` in `amendment-statement.json`, or split ownership via `split-statement.json` in `%s` (instead of `amendment-statement.json`).\n"+
 			"2. If any entry is rejected: write `%s` (`{\"entries\":[{\"entry_id\":\"...\",\"status\":\"stands\"|\"rejected\",\"note\":\"...\"}]}`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
 			"3. If only the owner can decide: for a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions rather than raising raw `OBSTACLE: owner` without a draft doc; otherwise write `%s` with `\"owner\"` (and `\"owner_question\"`) or end with `OBSTACLE: owner` and `QUESTION: <question>` (reserved for non-design operational/access blockers).",
-		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, ansPath, ansPath,
+		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath, ansPath,
 	)
 }
 
@@ -269,6 +271,24 @@ func LeftUndoneBriefSettled(durableDir string) string {
 
 // ParseLeftUndoneDesignAnswer parses the design seat's output for a left-undone review.
 func ParseLeftUndoneDesignAnswer(answerRaw, amendRaw []byte, pending []item.LeftUndoneEntry, log string) LeftUndoneDesignResult {
+	return ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, nil, pending, log)
+}
+
+// ParseLeftUndoneDesignAnswerWithSplit parses the design seat's output for a left-undone review,
+// including an optional split-statement.json when ownership is split across items.
+func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, pending []item.LeftUndoneEntry, log string) LeftUndoneDesignResult {
+	if len(splitRaw) > 0 {
+		if len(amendRaw) > 0 || len(answerRaw) > 0 {
+			return LeftUndoneDesignResult{
+				Kind:        LeftUndoneSettleMalformed,
+				ErrorReason: "cannot provide both split-statement.json and amendment-statement.json or left-undone-answer.json",
+			}
+		}
+		return LeftUndoneDesignResult{
+			Kind:     LeftUndoneSettleSplit,
+			SplitRaw: splitRaw,
+		}
+	}
 	if len(answerRaw) == 0 && len(amendRaw) > 0 {
 		answers := make([]item.LeftUndoneEntryAnswer, 0, len(pending))
 		for _, e := range pending {
@@ -392,7 +412,7 @@ func ParseLeftUndoneDesignAnswer(answerRaw, amendRaw []byte, pending []item.Left
 	}
 	return LeftUndoneDesignResult{
 		Kind:        LeftUndoneSettleUnanswered,
-		ErrorReason: "design run ended without amendment-statement.json, left-undone-answer.json, NO-AMENDMENT, or OBSTACLE: owner",
+		ErrorReason: "design run ended without amendment-statement.json, left-undone-answer.json, split-statement.json, NO-AMENDMENT, or OBSTACLE: owner",
 	}
 }
 
@@ -480,4 +500,50 @@ func FormatVerifierLeftUndoneSection(entries []item.LeftUndoneEntry) string {
 		}
 	}
 	return b.String()
+}
+
+// AmendmentClaimsUnlandedDocsEdit reports whether an amendment statement claims design-seat
+// edits under docs/ (via design_sections or an F1/other-seat docs/ reading without
+// deferred_cases) when no docs/ commit was made by the design run.
+func AmendmentClaimsUnlandedDocsEdit(amendRaw []byte, pending []item.LeftUndoneEntry, conflictText string, docsCommitted bool) string {
+	if docsCommitted || len(amendRaw) == 0 {
+		return ""
+	}
+	var stmt item.AmendmentStatement
+	if err := json.Unmarshal(amendRaw, &stmt); err != nil {
+		return ""
+	}
+	if len(stmt.DeferredCases) > 0 {
+		return ""
+	}
+	if len(stmt.DesignSections) > 0 {
+		return fmt.Sprintf("amendment cites design_sections (%s) without committing any docs/ changes or deferring via deferred_cases; commit the docs/ edit on the lane, defer it via deferred_cases, or split ownership via split-statement.json", strings.Join(stmt.DesignSections, ", "))
+	}
+	hasDesignShare := false
+	for _, r := range stmt.Readings {
+		if strings.EqualFold(strings.TrimSpace(r.ShareSeat), "design") {
+			hasDesignShare = true
+			break
+		}
+	}
+	mentionsDocs := strings.Contains(conflictText, "docs/design/") || strings.Contains(conflictText, "docs/")
+	if !mentionsDocs {
+		for _, r := range stmt.Reasons {
+			if strings.Contains(r.Evidence, "docs/design/") || strings.Contains(r.Evidence, "docs/") {
+				mentionsDocs = true
+				break
+			}
+		}
+	}
+	pendingOtherSeatDocs := false
+	for _, e := range pending {
+		if e.Reason == item.LeftUndoneReasonOtherSeat && (strings.Contains(e.Evidence, "docs/design/") || strings.Contains(e.Evidence, "docs/")) {
+			pendingOtherSeatDocs = true
+			break
+		}
+	}
+	if (hasDesignShare && mentionsDocs) || (pendingOtherSeatDocs && !stmt.RequiresCandidateChange) {
+		return "amendment claims a design-seat docs/ edit without committing any docs/ changes or deferring via deferred_cases; commit the docs/ edit on the lane, defer it via deferred_cases, or split ownership via split-statement.json"
+	}
+	return ""
 }

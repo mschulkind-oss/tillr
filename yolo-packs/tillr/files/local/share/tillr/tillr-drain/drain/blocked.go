@@ -1361,6 +1361,12 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 	c := *decision.BlockConflict
 	switch ans.Kind {
 	case amendmentSettleAmended:
+		if reason := amendmentClaimsUnlandedDocsEdit(ans.Raw, nil, c.Text, false); reason != "" {
+			if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "amendment statement", reason); refErr != nil {
+				return laneOutcome{err: refErr}, true
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "amendment claimed docs edits without committing")}, true
+		}
 		s, err := store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
 			return laneOutcome{err: err}, true
