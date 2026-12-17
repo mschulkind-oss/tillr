@@ -189,10 +189,21 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		}
 		// A build step that reported the plan wrong refused nothing about its checkout: the
 		// item goes back to the plan step (RefusalPlanWrong) rather than holding. A first
-		// report-missing refusal returns to its builder (D-JL38); a repeat escalates through
-		// readRepeatedEnding.
-		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest || step == RefusalLeftUndoneInvalid || step == RefusalReportMissing {
+		// report-missing refusal on a serial node returns to its builder (D-JL38); a repeat
+		// escalates through readRepeatedEnding. A parallel read-only reader that reaches
+		// report-missing already spent its one unread-report restart, so it holds rather
+		// than re-running the whole reader group.
+		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest || step == RefusalLeftUndoneInvalid {
 			return "", nil
+		}
+		if step == RefusalReportMissing {
+			inReadOnly, roErr := runInReadOnlyRuns(r, runID)
+			if roErr != nil {
+				return "", roErr
+			}
+			if !inReadOnly {
+				return "", nil
+			}
 		}
 		// An identical repeat of the refusal raised its conflict for this run (the design
 		// seat's, or the owner's when no design seat exists): that conflict is the hold,
@@ -418,6 +429,18 @@ func repeatConflictOpen(r *store.Reader, itemID, runID string) (bool, error) {
 	}
 	c, ok := conflicts[itemID]
 	return ok && c.RunID == runID && c.Status != "closed" && c.Status != "answered" && strings.HasPrefix(c.Text, IdenticalRepeatPrefix), nil
+}
+
+func runInReadOnlyRuns(r *store.Reader, runID string) (bool, error) {
+	hasTable, err := tableExists(r, "read_only_runs")
+	if err != nil || !hasTable {
+		return false, err
+	}
+	var inReadOnly bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM read_only_runs WHERE run_id = ?)`, runID).Scan(&inReadOnly); err != nil {
+		return false, err
+	}
+	return inReadOnly, nil
 }
 
 // refusalDetailOf reads the detail of the latest refusal recorded for a run.

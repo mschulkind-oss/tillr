@@ -21,7 +21,7 @@ const TillrMirrorRoot = "yolo-packs/tillr/files/local/share/tillr/"
 // TillrMirrorRoot that packmirror.Sync owns, returning its module name. Paths owned by
 // pack-docs (such as tillr-loop/README.md or docs/) return false.
 func PackMirrorModule(path string) (string, bool) {
-	if path == packmirror.SupportRevisionRelPath {
+	if path == packmirror.SupportRevisionRelPath || path == packmirror.SupportArchiveRelPath {
 		return "tillr", true
 	}
 	if !strings.HasPrefix(path, TillrMirrorRoot) {
@@ -128,7 +128,7 @@ func StagePackMirror(
 		if strings.HasPrefix(path, packmirror.WorkflowsDir+"/") || strings.HasPrefix(path, TillrMirrorRoot+packmirror.WorkflowsMount+"/") {
 			addModule(packmirror.WorkflowsMount)
 		}
-		if packmirror.IsSupportFile(path) || path == packmirror.SupportRevisionRelPath {
+		if packmirror.IsSupportFile(path) || path == packmirror.SupportRevisionRelPath || path == packmirror.SupportArchiveRelPath {
 			addModule("tillr")
 		}
 	}
@@ -211,7 +211,8 @@ func syncAndStagePackMirrorModules(
 	if git == nil {
 		git = BoundaryGit
 	}
-	destinations := make([]string, 0, len(selectedModules)+1)
+	destinations := make([]string, 0, len(selectedModules)+2)
+	destinations = append(destinations, packmirror.SupportArchiveRelPath)
 	for _, module := range selectedModules {
 		destinations = append(destinations, TillrMirrorRoot+module)
 		if module == "tillr" {

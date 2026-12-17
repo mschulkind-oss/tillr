@@ -106,6 +106,7 @@ func diff(root, base, head string) []string {
 // unrelated items regenerate: the support revision stamp and the web build output.
 func sharedOutput(p string) bool {
 	return p == packmirror.SupportRevisionRelPath || strings.HasSuffix(p, "/support-revision") ||
+		p == packmirror.SupportArchiveRelPath || strings.HasSuffix(p, "/support.tar.gz") ||
 		packmirror.IsGeneratedWebDistPath(p) || strings.Contains(p, "/web/dist/") ||
 		strings.HasSuffix(p, "/web/dist-source-digest")
 }

@@ -124,7 +124,7 @@ func ClaimCompanionPaths(paths []string) []string {
 }
 
 func companionPath(p string) (string, bool) {
-	if p == packmirror.SupportRevisionRelPath {
+	if p == packmirror.SupportRevisionRelPath || p == packmirror.SupportArchiveRelPath {
 		return "", false
 	}
 	if rel, ok := strings.CutPrefix(p, workflowsSourceRoot); ok {
