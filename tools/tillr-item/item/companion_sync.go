@@ -37,10 +37,13 @@ type companionResult struct {
 	tasksByParent map[string][]string
 }
 
+const ruleCompanionOverlap = "companion-overlap"
+
 // planCompanionPlans reads the DECIDED companion plan of every outstanding routed design
 // and plans the items its tasks declare. A plan with a finding writes nothing.
-// declared names the ids document blocks already declare.
-func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool) (companionResult, error) {
+// declared names the ids document blocks already declare, and blockDesignOwners maps
+// cleaned design paths to block-declared item ids referencing them.
+func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool, blockDesignOwners map[string][]string) (companionResult, error) {
 	out := companionResult{waits: map[string][]QuestionRef{}, conditions: map[string][]ConditionRef{}, tasksByParent: map[string][]string{}}
 	partialNoRoadmap := in.Partial && len(in.Roadmaps) == 0
 	candidates := companionCandidates(rd, held, finished)
@@ -109,6 +112,43 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 					Message: fmt.Sprintf("item %q is declared more than once (%s)", id, strings.Join(owners[id], ", "))})
 				bad[plan.path] = true
 			}
+		}
+	}
+	for _, plan := range plans {
+		if bad[plan.path] {
+			continue
+		}
+		planTaskIDs := make(map[string]bool, len(plan.tasks))
+		for _, t := range plan.tasks {
+			planTaskIDs[t.payload.ItemID] = true
+		}
+		overlapSet := map[string]bool{}
+		designID := designItemID(plan.parent)
+		for id, st := range held {
+			if finished(st.state) || st.designDoc == "" {
+				continue
+			}
+			if cleanDocRef(st.designDoc) == plan.parent && id != designID && !isDesignStoredItem(id, st) && !isCompanionPiece(st, plan.parent) && !planTaskIDs[id] {
+				overlapSet[id] = true
+			}
+		}
+		for _, id := range blockDesignOwners[plan.parent] {
+			if id != designID && !planTaskIDs[id] {
+				overlapSet[id] = true
+			}
+		}
+		if len(overlapSet) > 0 {
+			overlap := make([]string, 0, len(overlapSet))
+			for id := range overlapSet {
+				overlap = append(overlap, id)
+			}
+			sort.Strings(overlap)
+			out.warnings = append(out.warnings, SyncNote{
+				File:    plan.path,
+				Rule:    ruleCompanionOverlap,
+				Message: fmt.Sprintf("companion plan %q overlaps unfinished item(s) covering %s (%s); skipping companion task creation to avoid parallel duplicate work", plan.path, plan.parent, strings.Join(overlap, ", ")),
+			})
+			bad[plan.path] = true
 		}
 	}
 	// A blocker is a task of a plan that imports, a block, or an item the store holds.

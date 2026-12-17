@@ -892,10 +892,16 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 				return syncPlan{}, err
 			}
 			declaredIDs := make(map[string]bool, len(byID))
-			for id := range byID {
+			blockDesignOwners := make(map[string][]string)
+			for id, bs := range byID {
 				declaredIDs[id] = true
+				for _, b := range bs {
+					if target := cleanDocRef(b.payload.DesignDoc); target != "" {
+						blockDesignOwners[target] = append(blockDesignOwners[target], id)
+					}
+				}
 			}
-			companion, err := planCompanionPlans(r, in, rd, index, held, d, finished, declaredIDs)
+			companion, err := planCompanionPlans(r, in, rd, index, held, d, finished, declaredIDs, blockDesignOwners)
 			if err != nil {
 				return syncPlan{}, err
 			}
