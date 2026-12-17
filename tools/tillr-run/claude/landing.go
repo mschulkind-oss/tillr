@@ -356,7 +356,7 @@ func RunOfferChecks(req OfferCheckRequest) error {
 	var stdoutBuf, stderrBuf strings.Builder
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
-	cmdErr := cmd.Run()
+	cmdErr := runGateProcessGroup(cmd, offerCheckGateTimeout)
 	wallMS := time.Since(started).Milliseconds()
 
 	type verdictCheck struct {
