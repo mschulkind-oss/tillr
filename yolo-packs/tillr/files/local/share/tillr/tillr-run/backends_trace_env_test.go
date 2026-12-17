@@ -215,14 +215,14 @@ func TestAgyAndMuseRecordProcExecViaBashEnv(t *testing.T) {
 			filepath.Join("backends", "agy", "run-agy"),
 			"agy",
 			[]string{"--backend", "agy", "--model", "m"},
-			"cat >/dev/null\nenv > \"$STUB_ENV\"\nbash -c 'echo shim-agy >/dev/null'\n",
+			"cat >/dev/null\nenv > \"$STUB_ENV\"\nbash -c 'env echo shim-agy >/dev/null'\n",
 		},
 		{
 			"muse",
 			filepath.Join("backends", "muse", "run-muse"),
 			"muse",
 			[]string{"--backend", "muse", "--model", "m", "--effort", "medium"},
-			"if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\nbash -c 'echo shim-muse >/dev/null'\n",
+			"if [ \"${1:-}\" = model-profile ]; then exit 0; fi\nenv > \"$STUB_ENV\"\nbash -c 'env echo shim-muse >/dev/null'\n",
 		},
 	}
 	for _, tc := range cases {

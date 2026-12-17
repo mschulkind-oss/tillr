@@ -214,6 +214,104 @@ __tillr_proc_flush() {
     return 0
 }
 
+# __tillr_proc_skip <cmd> — returns 0 when <cmd> is a shell builtin, keyword/conditional,
+# or pure variable assignment so it is not recorded as proc.exec.  Pure builtins only;
+# no forks or subshells.
+__tillr_proc_skip() {
+    local s=${1:-}
+    case $s in
+        [[:space:]]*)
+            while case $s in [[:space:]]*) true ;; *) false ;; esac; do
+                s=${s#?}
+            done
+            ;;
+    esac
+    case $s in
+        ''|'('*|'[['*) return 0 ;;
+    esac
+
+    local w=${s%%[[:space:]]*}
+    case $w in
+        *=*|*\[*)
+            while :; do
+                case $s in
+                    '') return 0 ;;
+                    [a-zA-Z_]*=*) ;;
+                    *) break ;;
+                esac
+                local lhs=${s%%=*}
+                local after=${s#*=}
+                lhs=${lhs%+}
+                case $lhs in
+                    *[!a-zA-Z0-9_]*)
+                        local name=${lhs%%\[*}
+                        case $name in
+                            ''|[0-9]*|*[!a-zA-Z0-9_]*) break ;;
+                        esac
+                        local rest_lhs=${lhs#"$name"}
+                        case $rest_lhs in
+                            \[*\]) ;;
+                            *) break ;;
+                        esac
+                        ;;
+                    '') break ;;
+                esac
+                case $after in
+                    '('*) return 0 ;;
+                    *[[:space:]]*) ;;
+                    *) return 0 ;;
+                esac
+                local i=0 len=${#after} ch q= depth=0 esc=0
+                while [ "$i" -lt "$len" ]; do
+                    ch=${after:$i:1}
+                    if [ "$esc" -eq 1 ]; then
+                        esc=0
+                    elif [ -n "$q" ]; then
+                        if [ "$q" = "'" ]; then
+                            [ "$ch" = "'" ] && q=
+                        elif [ "$q" = '"' ]; then
+                            if [ "$ch" = '\' ]; then
+                                esc=1
+                            elif [ "$ch" = '"' ]; then
+                                q=
+                            fi
+                        fi
+                    else
+                        case $ch in
+                            '\') esc=1 ;;
+                            "'"|'"') q=$ch ;;
+                            '(') depth=$(( depth + 1 )) ;;
+                            ')') [ "$depth" -gt 0 ] && depth=$(( depth - 1 )) ;;
+                            ' '|$'\t'|$'\n')
+                                if [ "$depth" -eq 0 ]; then
+                                    break
+                                fi
+                                ;;
+                        esac
+                    fi
+                    i=$(( i + 1 ))
+                done
+                s=${after:$i}
+                case $s in
+                    [[:space:]]*)
+                        while case $s in [[:space:]]*) true ;; *) false ;; esac; do
+                            s=${s#?}
+                        done
+                        ;;
+                esac
+            done
+            w=${s%%[[:space:]]*}
+            ;;
+    esac
+
+    case $w in
+        ''|'('*|'[['*) return 0 ;;
+        .|':'|'['|alias|bg|bind|break|builtin|caller|case|cd|command|compgen|complete|compopt|continue|coproc|declare|dirs|disown|do|done|echo|elif|else|enable|esac|eval|exec|exit|export|false|fc|fg|fi|for|function|getopts|hash|help|history|if|in|jobs|kill|let|local|logout|mapfile|popd|printf|pushd|pwd|read|readarray|readonly|return|select|set|shift|shopt|source|suspend|test|then|time|times|trap|true|type|typeset|ulimit|umask|unalias|unset|until|wait|while|'{'|'}'|'!')
+            return 0 ;;
+    esac
+    return 1
+}
+
 # The DEBUG trap fires before every simple command of the shell, which is the only
 # per-command hook a non-interactive bash offers. It records the command that just
 # finished (its status is the `$?` on entry) and remembers the one about to start, and
@@ -229,7 +327,14 @@ __tillr_proc_begin() {
     case $cmd in
         *'__tillr_proc_'*|*'__TILLR_PROC_'*) return 0 ;;
     esac
-    __tillr_proc_flush "$rc" || true
+    # Flush any pending external command first so its exit_code and ts_end come from
+    # this trap entry, even when the next statement is filtered out.
+    if [ "${__tillr_proc_pending:-0}" = 1 ]; then
+        __tillr_proc_flush "$rc" || true
+    fi
+    if __tillr_proc_skip "$cmd"; then
+        return 0
+    fi
     __tillr_proc_cmd=$cmd
     __tillr_proc_start=${EPOCHREALTIME:-}
     __tillr_proc_pending=1

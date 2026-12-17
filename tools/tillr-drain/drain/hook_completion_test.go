@@ -590,7 +590,7 @@ if [ "${1:-}" = "--features" ]; then
     exit 0
 fi
 cat >/dev/null
-bash -c 'true'
+bash -c 'env true'
 printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done"}]}}\n'
 `
 	if err := os.WriteFile(piStub, []byte(piBody), 0o755); err != nil {

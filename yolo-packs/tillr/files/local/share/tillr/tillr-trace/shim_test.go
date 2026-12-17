@@ -98,7 +98,7 @@ func TestBashShimRecordsACommandAndKeepsTheExitCode(t *testing.T) {
 	makeStore(t, store, []storeRunSeed{{runID: runID, itemID: "574", laneID: "lane-1"}})
 
 	env := shimEnv(t, loopDir, runID, "TILLR_REPO_ROOT="+testRepoRoot)
-	res := runBash(t, testRepoRoot, env, "-c", "cd tools/tillr-store && false; echo after")
+	res := runBash(t, testRepoRoot, env, "-c", "cd tools/tillr-store && env false; env echo after")
 	if res.code != 0 || res.stdout != "after\n" || res.stderr != "" {
 		t.Fatalf("unexpected bash result: %+v", res)
 	}
@@ -118,11 +118,11 @@ func TestBashShimRecordsACommandAndKeepsTheExitCode(t *testing.T) {
 	for _, r := range rows {
 		cmds = append(cmds, r["cmd"].(string))
 	}
-	wantCmds := []string{"cd tools/tillr-store", "false", "echo after"}
+	wantCmds := []string{"env false", "env echo after"}
 	if !slices.Equal(cmds, wantCmds) {
 		t.Fatalf("commands = %v, want %v", cmds, wantCmds)
 	}
-	failed := rows[1]
+	failed := rows[0]
 	if failed["exit_code"] != float64(1) {
 		t.Fatalf("failed exit_code = %v, want 1", failed["exit_code"])
 	}
@@ -161,7 +161,7 @@ func TestShimStampsUTCInAnyHostZone(t *testing.T) {
 		// Bash 5+ reads its builtin clock even with EPOCHREALTIME in the
 		// environment. Older shells use this sample of the same UTC clock.
 		env := shimEnv(t, loopDir, "run-shell-1", "TZ="+zone, fmt.Sprintf("EPOCHREALTIME=%.6f", before))
-		res := runBash(t, "", env, "-c", "true")
+		res := runBash(t, "", env, "-c", "env true")
 		if res.code != 0 {
 			t.Fatalf("TZ=%s failed (%d): %s", zone, res.code, res.stderr)
 		}
@@ -242,7 +242,7 @@ func TestShimScriptKeepsRepeatedCommandsWithoutAClock(t *testing.T) {
 	script := filepath.Join(loopDir, "repeat.sh")
 	// At EOF the DEBUG trap can see the last command again on entry to EXIT.
 	// Unlike bash -c, a script file reproduces this even on Bash 5.
-	if err := os.WriteFile(script, []byte("unset EPOCHREALTIME\nfalse; false\n"), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte("unset EPOCHREALTIME\nenv false; env false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res := runBash(t, "", shimEnv(t, loopDir, "run-repeat"), script)
@@ -250,11 +250,11 @@ func TestShimScriptKeepsRepeatedCommandsWithoutAClock(t *testing.T) {
 		t.Fatalf("script result = %+v", res)
 	}
 	rows := shimRows(t, loopDir)
-	if len(rows) != 3 || rows[0]["cmd"] != "unset EPOCHREALTIME" {
-		t.Fatalf("want unset followed by two failures, got %v", rows)
+	if len(rows) != 2 {
+		t.Fatalf("want two failures (unset filtered), got %v", rows)
 	}
-	for _, row := range rows[1:] {
-		if row["cmd"] != "false" || row["exit_code"] != float64(1) || row["ts"] != "" || row["ts_end"] != "" || row["duration_ms"] != nil {
+	for _, row := range rows {
+		if row["cmd"] != "env false" || row["exit_code"] != float64(1) || row["ts"] != "" || row["ts_end"] != "" || row["duration_ms"] != nil {
 			t.Fatalf("unexpected clockless command: %v", row)
 		}
 	}
@@ -267,9 +267,9 @@ func TestShimWritesOneRowPerCommandIncludingTheLast(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	plain := filepath.Join(work, "exitrow-plain.sh")
-	_ = os.WriteFile(plain, []byte("set -euo pipefail\necho one\nexit 0\n"), 0o644)
+	_ = os.WriteFile(plain, []byte("set -euo pipefail\nenv echo one\nexit 0\n"), 0o644)
 	seven := filepath.Join(work, "exitrow-seven.sh")
-	_ = os.WriteFile(seven, []byte("echo out\necho err >&2\nexit 7\n"), 0o644)
+	_ = os.WriteFile(seven, []byte("env echo out\nenv echo err >&2\nsh -c 'exit 7'\n"), 0o644)
 
 	ok := runBash(t, "", shimEnv(t, loopDir, "run-shell-1"), plain)
 	if ok.code != 0 || ok.stdout != "one\n" || ok.stderr != "" {
@@ -288,8 +288,8 @@ func TestShimWritesOneRowPerCommandIncludingTheLast(t *testing.T) {
 		cmds = append(cmds, r["cmd"].(string))
 		codes = append(codes, int(r["exit_code"].(float64)))
 	}
-	wantCmds := []string{"set -euo pipefail", "echo one", "exit 0", "echo out", "echo err 1>&2", "exit 7"}
-	wantCodes := []int{0, 0, 0, 0, 0, 7}
+	wantCmds := []string{"env echo one", "env echo out", "env echo err 1>&2", "sh -c 'exit 7'"}
+	wantCodes := []int{0, 0, 0, 7}
 	if !slices.Equal(cmds, wantCmds) {
 		t.Fatalf("cmds = %v, want %v", cmds, wantCmds)
 	}
@@ -379,6 +379,7 @@ exit 7
 if false; then echo unreachable; fi
 printf 'ok:%s\n' "${VALUE:-safe}"
 printf 'pipe:%s\n' "$(printf x | cat)"
+env true
 `)
 	if success.code != 0 || success.stdout != "ok:safe\npipe:x\n" || success.stderr != "" {
 		t.Fatalf("strict success result = %+v", success)
@@ -405,8 +406,8 @@ func TestShimAddsNoTraceLinesToAnXShell(t *testing.T) {
 		return res
 	}
 
-	one := xtrace("true")
-	two := xtrace("true; true")
+	one := xtrace("env true")
+	two := xtrace("env true; env true")
 	oneLines := strings.Split(strings.TrimSuffix(one.stderr, "\n"), "\n")
 	twoLines := strings.Split(strings.TrimSuffix(two.stderr, "\n"), "\n")
 	if len(twoLines)-len(oneLines) != 1 {
@@ -414,7 +415,7 @@ func TestShimAddsNoTraceLinesToAnXShell(t *testing.T) {
 			len(oneLines), len(twoLines), one.stderr, two.stderr)
 	}
 
-	noisy := xtrace("echo keep-this >&2")
+	noisy := xtrace("env echo keep-this >&2")
 	noisyLines := strings.Split(strings.TrimSuffix(noisy.stderr, "\n"), "\n")
 	if noisyLines[len(noisyLines)-1] != "keep-this" {
 		t.Fatalf("last line of noisy stderr = %q, want keep-this", noisyLines[len(noisyLines)-1])
@@ -424,7 +425,7 @@ func TestShimAddsNoTraceLinesToAnXShell(t *testing.T) {
 	for _, r := range shimRows(t, loopDir) {
 		cmds = append(cmds, r["cmd"].(string))
 	}
-	wantCmds := []string{"true", "true", "true", "echo keep-this 1>&2"}
+	wantCmds := []string{"env true", "env true", "env true", "env echo keep-this 1>&2"}
 	if !slices.Equal(cmds, wantCmds) {
 		t.Fatalf("cmds = %v, want %v", cmds, wantCmds)
 	}
@@ -541,28 +542,26 @@ func TestShimEscapesControlCharsAndCapsAt512Bytes(t *testing.T) {
 	pad510 := strings.Repeat("b", 510)
 	pad509 := strings.Repeat("c", 509)
 	script := strings.Join([]string{
-		"true \"tab:\t\" 'quote:\"and\\slash'",
-		"true \"multi\nline\rcarriage\"",
-		"true $'ansi:\\x1b[31mred\\x1b[0m\\x08\\x0c\\x01'",
-		"true '" + pad511 + "\n' # split \\n at 512",
-		"true '" + pad511 + "\"' # split \\\" at 512",
-		"true '" + pad511 + "\\' # split \\\\ at 512",
-		"true '" + pad510 + "\\' # even \\\\ at 512",
-		"true '" + pad509 + "\\\n' # odd \\\\\\n at 512",
+		"env true \"tab:\t\" 'quote:\"and\\slash'",
+		"env true \"multi\nline\rcarriage\"",
+		"env true $'ansi:\\x1b[31mred\\x1b[0m\\x08\\x0c\\x01'",
+		"env true '" + pad511 + "\n' # split \\n at 512",
+		"env true '" + pad511 + "\"' # split \\\" at 512",
+		"env true '" + pad511 + "\\' # split \\\\ at 512",
+		"env true '" + pad510 + "\\' # even \\\\ at 512",
+		"env true '" + pad509 + "\\\n' # odd \\\\\\n at 512",
 	}, "\n") + "\n"
 
-	// Wait: `true '...'` wraps the payload in `true '` (6 bytes), so compute payloads
-	// whose escaped `cmd` hits the exact 512-byte boundary as well.
-	// `true ` (5 bytes) + `'` (1 byte) = 6 bytes prefix: 511 - 6 = 505 filler bytes.
-	b505 := strings.Repeat("x", 505)
-	b504 := strings.Repeat("y", 504)
-	b503 := strings.Repeat("z", 503)
+	// `env true '` is 10 bytes, so 501/500/499 filler bytes hit the exact 512-byte boundary.
+	b501 := strings.Repeat("x", 501)
+	b500 := strings.Repeat("y", 500)
+	b499 := strings.Repeat("z", 499)
 	script += strings.Join([]string{
-		"true '" + b505 + "\n'",
-		"true '" + b505 + "\"'",
-		"true '" + b505 + "\\'",
-		"true '" + b504 + "\\'",
-		"true '" + b503 + "\\\n'",
+		"env true '" + b501 + "\n'",
+		"env true '" + b501 + "\"'",
+		"env true '" + b501 + "\\'",
+		"env true '" + b500 + "\\'",
+		"env true '" + b499 + "\\\n'",
 	}, "\n") + "\n"
 
 	// Also exercise control characters, quotes, and backslashes in run_id, lane_id, and cwd.
@@ -611,5 +610,96 @@ func TestShimEscapesControlCharsAndCapsAt512Bytes(t *testing.T) {
 	}
 	if len(parsed.Rows.Rows) != len(lines) {
 		t.Fatalf("parsed %d rows, want %d", len(parsed.Rows.Rows), len(lines))
+	}
+}
+
+func TestShimFiltersBuiltinsConditionalsAndAssignments(t *testing.T) {
+	work := t.TempDir()
+	loopDir := filepath.Join(work, "filter-loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatalf("mkdir loopDir: %v", err)
+	}
+	sourced := filepath.Join(work, "sourced.sh")
+	if err := os.WriteFile(sourced, []byte("SOURCED_VAR=ok\n"), 0o644); err != nil {
+		t.Fatalf("write sourced.sh: %v", err)
+	}
+
+	script := filepath.Join(work, "wrapper.sh")
+	scriptBody := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+x=1
+y="hello world"
+arr=(a b c)
+arr[0]=z
+x+=2
+A=1 B="two three"
+export EXPORTED=yes
+local_helper() {
+    local inner=1
+    printf '%%s' "$inner" >/dev/null
+}
+local_helper
+source %q
+. %q
+if [[ -n "$y" ]] && [ -n "$x" ] && test -n "$EXPORTED"; then
+    :
+fi
+case "$x" in
+    12) echo twelve >/dev/null ;;
+    *) true ;;
+esac
+item_count=0
+for item in "${arr[@]}"; do
+    (( item_count = item_count + 1 )) || true
+done
+for ((i=0; i<200; i++)); do
+    z=$i
+    [[ $i -lt 200 ]]
+done
+# External command after non-zero exit must keep the external exit code even when
+# followed by filtered builtins/assignments.
+env false || true
+FOO="a b" BAR='c d' env true
+FOO=$(echo subshell >/dev/null) env true
+env echo done >/dev/null
+`, sourced, sourced)
+	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
+		t.Fatalf("write wrapper.sh: %v", err)
+	}
+
+	res := runBash(t, work, shimEnv(t, loopDir, "run-filter"), script)
+	if res.code != 0 || res.stderr != "" {
+		t.Fatalf("wrapper.sh failed: %+v", res)
+	}
+
+	rows := shimRows(t, loopDir)
+	var cmds []string
+	var codes []int
+	for _, r := range rows {
+		cmds = append(cmds, r["cmd"].(string))
+		codes = append(codes, int(r["exit_code"].(float64)))
+	}
+	wantCmds := []string{
+		"local_helper",
+		"env false",
+		`FOO="a b" BAR='c d' env true`,
+		"FOO=$(echo subshell >/dev/null) env true",
+		"env echo done >/dev/null",
+	}
+	// Accept either bash's quoted or unquoted rendering for redirections if it varies.
+	if len(cmds) != len(wantCmds) {
+		t.Fatalf("got %d rows, want %d:\ngot:  %v\nwant: %v", len(cmds), len(wantCmds), cmds, wantCmds)
+	}
+	for i := range wantCmds {
+		if i < 3 && cmds[i] != wantCmds[i] {
+			t.Fatalf("cmds[%d] = %q, want %q (all: %v)", i, cmds[i], wantCmds[i], cmds)
+		}
+	}
+	if !strings.Contains(cmds[3], "env true") || !strings.Contains(cmds[4], "env echo done") {
+		t.Fatalf("unexpected trailing cmds: %v", cmds[3:])
+	}
+	wantCodes := []int{0, 1, 0, 0, 0}
+	if !slices.Equal(codes, wantCodes) {
+		t.Fatalf("codes = %v, want %v (cmds: %v)", codes, wantCodes, cmds)
 	}
 }

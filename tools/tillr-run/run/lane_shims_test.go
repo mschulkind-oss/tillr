@@ -348,7 +348,7 @@ func TestLaneBashEnvChainsWithoutDoubleSourcing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, errOut, code := runIn(t, env, nil, "bash", "-c", `echo "$TILLR_LANE_EXEC_ID"; echo "$PATH"`)
+			out, errOut, code := runIn(t, env, nil, "bash", "-c", `env echo "$TILLR_LANE_EXEC_ID"; env echo "$PATH"`)
 			if code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut)
 			}

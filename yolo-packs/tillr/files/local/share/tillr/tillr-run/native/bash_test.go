@@ -392,7 +392,7 @@ func TestBashWiresTraceShimAndGitGuard(t *testing.T) {
 
 	// 1. bash-shim.sh records proc.exec in traceDir/proc-exec.jsonl.
 	out, isErr := mustCall(t, ts, "bash", map[string]any{
-		"command": "echo trace-check",
+		"command": "env echo trace-check; :",
 	})
 	if isErr {
 		t.Fatalf("bash failed: %s", out)
