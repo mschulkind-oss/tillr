@@ -1782,6 +1782,17 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	}}, in.At); err != nil {
 		return SyncReport{}, err
 	}
+	if role == vantage.StageRoleReady && len(unanswered) == 0 && stored.State == d.Blocked {
+		released, err := releaseDefinitionConflictHold(tx, id, in.At)
+		if err != nil {
+			return SyncReport{}, err
+		}
+		if released {
+			if stored, _, err = storedItem(tx.Reader(), id); err != nil {
+				return SyncReport{}, err
+			}
+		}
+	}
 	waiting, _, err := ReadWaitingOn(tx.Reader(), id)
 	if err != nil {
 		return SyncReport{}, err
@@ -1823,6 +1834,31 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	}
 	report.Updated = append(report.Updated, id)
 	return finishReport(report), nil
+}
+
+// releaseDefinitionConflictHold answers the owner conflict that holds an item for an
+// OBSTACLE: definition, once its design document is DECIDED with no open questions. The
+// answer moves the item out of blocked and clears the conflict's own wait, so the hold
+// cannot outlive the decision that settled it. A hold the conflict does not own is kept.
+func releaseDefinitionConflictHold(tx *store.Tx, itemID string, at time.Time) (bool, error) {
+	waiting, _, err := ReadWaitingOn(tx.Reader(), itemID)
+	if err != nil || waiting == nil {
+		return false, err
+	}
+	conflicts, err := ReadConflictsForItems(tx.Reader(), []string{itemID})
+	if err != nil {
+		return false, err
+	}
+	c, ok := conflicts[itemID]
+	if !ok || c.ObstacleKind != "definition" || !c.ownsWait(*waiting) {
+		return false, nil
+	}
+	c.Status = "answered"
+	c.AnswerDetail = "design document is DECIDED with no open questions"
+	if err := RecordConflict(tx, c, at); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // designCriterionText is the c1 criterion of a design item. A plan-seat item without an

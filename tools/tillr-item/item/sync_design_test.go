@@ -1552,3 +1552,85 @@ depends-on:
 		t.Fatalf("verdicts-withdrawn events = %d, want 0", n)
 	}
 }
+
+// TILLR-235: a design item held by an owner conflict whose obstacle is "definition" must
+// leave that hold when sync-design sees its document DECIDED with no open questions,
+// or the stale hold keeps the item blocked and the settled-decision alert open.
+func TestSyncDesignDecidedReleasesStaleDefinitionConflictHold(t *testing.T) {
+	s := syncStore(t)
+	designID := "item-design-design-tillr-235"
+	docPath := "docs/design/tillr-235.md"
+	idxOpen := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{docPath: "DESIGN"},
+	)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			DocPath:    docPath,
+			DocContent: []byte("---\ntitle: TILLR-235\nstage: DESIGN\n---\n# TILLR-235\n"),
+			At:         syncAt,
+			Index:      idxOpen,
+		})
+		if err != nil {
+			return err
+		}
+		// The worker reported OBSTACLE: definition, and the owner conflict holds the item.
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:   "conflict-run-" + designID + "-a1-n1",
+			ItemID:       designID,
+			RunID:        "run-" + designID + "-a1-n1",
+			Text:         "definition is ambiguous",
+			WaitingOn:    "owner",
+			Status:       "owner",
+			ObstacleKind: "definition",
+		}, syncAt.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "blocked" {
+		t.Fatalf("conflict-held state = %q, want blocked", got)
+	}
+
+	idxDecided := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{docPath: "DECIDED"},
+	)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		report, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			DocPath:    docPath,
+			DocContent: []byte("---\ntitle: TILLR-235\nstage: DECIDED\n---\n# TILLR-235\n"),
+			At:         syncAt.Add(2 * time.Minute),
+			Index:      idxDecided,
+		})
+		if err != nil {
+			return err
+		}
+		if len(report.Updated) != 1 || report.Updated[0] != designID {
+			t.Fatalf("SyncDesignLanding updated = %v, want [%s]", report.Updated, designID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, designID); got != "plan" {
+		t.Fatalf("decided seat = %q, want plan", got)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "in-queue" {
+		t.Fatalf("decided state = %q, want in-queue", got)
+	}
+	if got := column(t, s, `SELECT COALESCE(waiting_on, '') FROM items WHERE item_id=?`, designID); got != "" {
+		t.Fatalf("decided waiting_on = %q, want the stale hold cleared", got)
+	}
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		conflicts, err := item.ReadConflicts(rd)
+		if err != nil {
+			return err
+		}
+		if c := conflicts[designID]; c.Status == "owner" {
+			t.Fatalf("conflict status = %q after DECIDED sync, want it resolved", c.Status)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
