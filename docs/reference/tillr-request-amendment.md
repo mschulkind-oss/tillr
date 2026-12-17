@@ -150,16 +150,18 @@ When any writing stage in a workflow with a reachable `plan` step — including 
 An `AmendmentStatement` (`tools/tillr-item/item/amendment.go`) contains:
 
 1. **Reasons:** one or more amendable flaw IDs with evidence.
-2. **Readings:** quoted sentences from `request_words` (checked byte-for-byte) paired with how each is read.
+2. **Readings:** quoted sentences from `request_words` (checked byte-for-byte) paired with how each is read, plus optional `share_seat` (`AmendmentReading.ShareSeat`) when a sentence belongs to another seat's share under `F1`.
 3. **Scope:** testable scope sentences for this item, plus any `deferred_cases` and mandatory `remaining_followup` when deferring.
 4. **Criteria:** per-criterion action (`keep`, `replace`, or `move`) covering every filer criterion.
 5. **Design sections:** cited `docs/` sections when a design document also changed.
+
+When a filed request on a non-`design` seat (`build`, `edit`, `docs`, `test-write`, or `tricky`) asks to edit or delete files under `docs/design/` — which `DesignDocumentRule` and `CarriesDesignDocumentRule` (`tools/tillr-drain/internal/stager/stage.go`) reserve to the `design` seat, matching `planDesignGraduations` assigning `Seat: "design"` (`tools/tillr-item/item/sync_design.go`) — an `F1` amendment keeps non-`docs/design/` deliverables (such as `docs/reference/`, `docs/tillr/`, `tools/`, and synced mirrors) on the item and records the `docs/design/` edits or deletions under `readings[].share_seat: "design"` (per `P3`).
 
 Each amendment is the full current reading; later amendments supersede earlier ones while every prior amendment remains stored. Recording is atomic in one `store.Tx` and idempotent on `(item_id, content_hash)`.
 
 When a `design` turn runs for a rewrite call or filed-request `definition` obstacle (`tools/tillr-drain/internal/amendment/settle.go`, `obstacle_amendment.go`), it answers with one of four outcomes:
 
-- **Amendment (`amendment-statement.json`):** recorded in the store. When no `docs/` file changed (`HeadSHA == BaseSHA`), no gate or trunk landing is required and the item resumes immediately with the amendment in its next brief. When a design decision was missing or changed, the `design` seat commits the `docs/` edit and cites the section in the same turn, and trunk-containment applies to that commit.
+- **Amendment (`amendment-statement.json`):** recorded in the store. When no `docs/` file changed (`HeadSHA == BaseSHA`), no gate or trunk landing is required and the item resumes immediately with the amendment in its next brief. When a `docs/` edit also commits in the same turn, `recordBlockAnswerThen` (`tools/tillr-drain/drain/blocked.go`) records `amendment-statement.json` alongside the landed `AnswerHead`, and trunk-containment applies to that commit.
 - **Split statement (`split-statement.json`):** settled via `item.FileSplit` and `MarkCallSplit`.
 - **No change (`NO-AMENDMENT: <reason>`):** recorded via `AnswerRewriteNoChange`; `ShouldSuppressRepeatCall` suppresses identical repeat calls lacking new evidence.
 - **Owner (`OBSTACLE: owner` / `NEXT-ACTOR: owner`):** recorded via `MarkCallOwner`, holding the item on `owner`.
