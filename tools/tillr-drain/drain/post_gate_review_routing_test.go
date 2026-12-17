@@ -642,9 +642,15 @@ func TestPostGateReviewRouting(t *testing.T) {
 		cases := []struct {
 			name, itemID, base, head, want string
 		}{
-			{"empty diff", "item-a", notesHead, notesHead, postgatereview.SkipEmptyDiff},
 			{"automatic revert", RevertItemPrefix + "abc", planHead, notesHead, postgatereview.SkipRevert},
 			{"stamp refresh", "item-a", planBase, planHead, postgatereview.SkipStampRefresh},
+		}
+		// D-BRF4 seam 3: an empty diff is refused before post-gate review with zero reader sessions.
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-skip-empty-diff", notesHead, notesHead), &LoopResult{}); err != nil || advance {
+			t.Fatalf("empty diff: postGateReview = %v, %v; want refused without advancing", advance, err)
+		}
+		if len(ln.sessions) != 0 {
+			t.Fatalf("an empty diff ran readers: %+v", ln.sessions)
 		}
 		for _, tc := range cases {
 			advance, err := p.l.postGateReview(ctx, p.candidate(tc.itemID, "run-skip-"+strings.ReplaceAll(tc.name, " ", "-"), tc.base, tc.head), &LoopResult{})

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -245,4 +247,127 @@ func (l *Loop) resolvePreflightElsewhere(ctx context.Context, itemID, runID, bas
 		}
 		return endItemUnfinishedRunsInTx(ctx, tx, itemID, runID, l.cfg.Now().UTC())
 	})
+}
+
+// candidateDiffEmpty reports whether baseSHA..headSHA changes no path. Identical commits
+// are empty by definition; any Git error is returned so the caller records a fault rather
+// than treating an unreadable diff as a no-op.
+func (l *Loop) candidateDiffEmpty(ctx context.Context, dir, baseSHA, headSHA string) (bool, error) {
+	if headSHA == baseSHA {
+		return true, nil
+	}
+	out, err := l.git(ctx, dir, "diff", "--no-renames", "--name-only", baseSHA, headSHA)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "", nil
+}
+
+// readOnlyCandidateSeat reports whether the candidate's seat is read-only by policy, so an
+// empty diff is its ordinary outcome (a scout answers in its report, not in a commit).
+func (l *Loop) readOnlyCandidateSeat(seat string) bool {
+	if seat == "scout" {
+		return true
+	}
+	return l.cfg.Policy != nil && seat != "" && slices.Contains(l.cfg.Policy.ReadOnlySeats, seat)
+}
+
+// emptyDiffExempt lists the candidates whose empty diff is a legitimate outcome and is
+// settled by their own path rather than refused as a no-op.
+func (l *Loop) emptyDiffExempt(ctx context.Context, c Candidate) (bool, error) {
+	if c.NoChange != nil || item.IsCommentItem(c.ItemID) || IsRevertItem(c.ItemID) || l.readOnlyCandidateSeat(c.Seat) {
+		return true, nil
+	}
+	_, lc, hasLC, err := l.itemKindLifecycle(ctx, c.ItemID, c.Kind)
+	if err != nil {
+		return false, err
+	}
+	return hasLC && lc.AllowsResolvedElsewhere, nil
+}
+
+// workerCandidate returns the candidate with the head the worker actually produced, so a
+// fence or diff check judges the commit the builder wrote rather than a rebased replay.
+func workerCandidate(c Candidate) Candidate {
+	worker := c
+	if c.WorkerHeadSHA != "" {
+		worker.HeadSHA = c.WorkerHeadSHA
+	}
+	return worker
+}
+
+// refuseEmptyCandidateDiff is the pre-judge fast-fail (D-BRF4): an empty diff is refused
+// mechanically before any judge or gate session is dispatched. handled reports that the
+// candidate was settled here and the caller must return without advancing.
+func (l *Loop) refuseEmptyCandidateDiff(ctx context.Context, c Candidate, result *LoopResult) (handled bool, err error) {
+	exempt, err := l.emptyDiffExempt(ctx, c)
+	if err != nil {
+		return true, err
+	}
+	if exempt {
+		return false, nil
+	}
+	worker := workerCandidate(c)
+	empty, err := l.candidateDiffEmpty(ctx, worker.Worktree, worker.BaseSHA, worker.HeadSHA)
+	if err != nil {
+		return true, l.candidateFault(ctx, c, err.Error())
+	}
+	if !empty {
+		return false, nil
+	}
+	if c.RebasedFromHead != "" {
+		return true, l.settleAlreadyOnTrunk(ctx, c)
+	}
+	l.reportf("loop: refusing %s before the judge: empty diff against base %s\n", c.ItemID, shortSHA(worker.BaseSHA))
+	if c.RefusalDetail == "" {
+		c.RefusalDetail = "empty diff against base " + shortSHA(worker.BaseSHA)
+	}
+	if err := l.refuse(ctx, c, result, RefusalNoOp); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// refuseOutOfFenceCandidate is the pre-judge fence fast-fail (D-BRF4): a candidate that
+// changes a path outside its scope, or leaves its worktree dirty, is refused before the
+// judge or a gate session is dispatched. handled reports that the caller must return.
+func (l *Loop) refuseOutOfFenceCandidate(ctx context.Context, c Candidate, result *LoopResult) (bool, error) {
+	escape, err := l.fenceViolation(ctx, workerCandidate(c))
+	if err != nil {
+		return true, err
+	}
+	if escape == "" {
+		return false, nil
+	}
+	l.reportf("loop: refusing %s before the judge: %s\n", c.ItemID, escape)
+	if c.RefusalDetail == "" {
+		c.RefusalDetail = escape
+	}
+	if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// settleBoundaryCandidate is the writing-boundary fast-fail (D-BRF4, seam 1) for a node whose
+// next stage is read-only: the cumulative fence and the empty-diff refusal run before any
+// verify, judge or check stage. handled reports that the node was refused and the caller must
+// return without advancing.
+func (l *Loop) settleBoundaryCandidate(ctx context.Context, d Decision, c Candidate, result *LoopResult) (bool, error) {
+	handled, err := l.refuseOutOfFenceCandidate(ctx, c, result)
+	if err != nil || !handled {
+		if err != nil || c.Worktree == "" {
+			return handled, err
+		}
+		handled, err = l.refuseEmptyCandidateDiff(ctx, c, result)
+		if err != nil || !handled {
+			return handled, err
+		}
+	}
+	if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+		return true, err
+	}
+	if stop := l.abandon(ctx, d.LaneID, c.RunID, c.HeadSHA, c.RefusalDetail); stop != "" {
+		return true, retainedAfter(d.LaneID, stop)
+	}
+	return true, l.markExamined(ctx, d)
 }

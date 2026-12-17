@@ -1822,6 +1822,15 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if err != nil {
 		return true, err
 	}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != base && next >= 0 && d.Workflow != nil && d.Workflow.Stages[next].Access == "read_only" {
+		seat := stage.Seat
+		if seat == "" {
+			seat = d.Seat
+		}
+		if handled, err := l.settleBoundaryCandidate(ctx, d, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Seat: seat}, result); handled || err != nil {
+			return true, err
+		}
+	}
 	if next < 0 {
 		if l.nonLanding {
 			outcome := l.settleHook(ctx, d, result)
@@ -2317,6 +2326,11 @@ func (l *Loop) settleJoinStage(ctx context.Context, d Decision, rec run.Record, 
 	head, err := l.revParse(ctx, primaryWT, "HEAD")
 	if err != nil {
 		return true, err
+	}
+	if next >= 0 && d.Workflow != nil && d.Workflow.Stages[next].Access == "read_only" && head != "" && head != base {
+		if handled, err := l.settleBoundaryCandidate(ctx, d, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: primaryWT, BaseSHA: base, HeadSHA: head, Seat: d.Seat}, result); handled || err != nil {
+			return true, err
+		}
 	}
 	if next < 0 {
 		return l.finishWorkflow(ctx, d, rec, base, head, result)

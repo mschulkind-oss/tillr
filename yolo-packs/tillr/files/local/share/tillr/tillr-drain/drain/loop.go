@@ -5058,6 +5058,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, nil
 		}
+		if handled, err := l.refuseEmptyCandidateDiff(ctx, candidate, result); handled || err != nil {
+			return "", false, err
+		}
 		var candidateCheckDetail string
 		var candidateCheckErr error
 		if def, lc, hasLC, lcErr := l.itemKindLifecycle(ctx, worker.ItemID, worker.Kind); lcErr != nil {
@@ -5363,6 +5366,12 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 		if candidate.BlockConflict == nil {
+			if handled, err := l.refuseOutOfFenceCandidate(ctx, candidate, result); handled || err != nil {
+				return "", false, err
+			}
+			if handled, err := l.refuseEmptyCandidateDiff(ctx, candidate, result); handled || err != nil {
+				return "", false, err
+			}
 			var accepted bool
 			candidate, accepted, err = l.judgeCandidate(ctx, candidate, result)
 			if err != nil || !accepted {

@@ -809,6 +809,12 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 		l.reportf("loop: post-gate review of %s skipped: its lane was released during trunk replay\n", c.ItemID)
 		return true, nil
 	}
+	if handled, err := l.refuseOutOfFenceCandidate(ctx, c, result); handled || err != nil {
+		return false, err
+	}
+	if handled, err := l.refuseEmptyCandidateDiff(ctx, c, result); handled || err != nil {
+		return false, err
+	}
 	group := judgeRunID(c.RunID + "-pgr-" + shortSHA(c.HeadSHA))
 	prior, priorPasses, advanced, err := l.postGateHistory(ctx, c)
 	if err != nil {
