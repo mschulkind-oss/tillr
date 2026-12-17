@@ -372,6 +372,8 @@ func WhyPresentation(d planner.Decision) (class, where, mover string) {
 		return "needs a cause", "fence", "inspect the idea outcome and authorize a retry"
 	case runhistory.RefusalDesignZeroOQStageMismatch:
 		return "waits on work", "design", "add an unanswered question directive or set status: accepted and stage: DECIDED"
+	case runhistory.RefusalLeftUndoneInvalid:
+		return "waits on work", "worker", "fix the rejected left_undone entry (a filer criterion_id or a verbatim quote from the saved words) and call land again"
 	case runhistory.RefusalLeftUndoneNotRequest:
 		return "waits on work", "worker", "complete remaining criteria on the partial commit or report obstacle(kind: \"definition\")"
 	case drainmodel.ReasonBoundaryScopeEscape:

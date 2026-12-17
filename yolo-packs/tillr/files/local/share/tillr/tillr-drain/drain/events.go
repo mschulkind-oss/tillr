@@ -214,6 +214,7 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 		RefusalNoOp,
 		RefusalNodeOutput,
 		RefusalLeftUndoneNotRequest,
+		RefusalLeftUndoneInvalid,
 		RefusalReportMissing,
 		RefusalVerifyNoVerdict,
 		RefusalPlanWrong,
@@ -331,7 +332,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			if err != nil {
 				return err
 			}
-		case RefusalPlanWrong, RefusalDeliveryOrder, RefusalNodeOutput, RefusalLeftUndoneNotRequest:
+		case RefusalPlanWrong, RefusalDeliveryOrder, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid:
 			// Return the feedback, not a session working on the wrong plan or target.
 		case RefusalFence:
 			if candidate.PieceScope != nil {

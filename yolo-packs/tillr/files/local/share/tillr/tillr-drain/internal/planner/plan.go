@@ -1711,7 +1711,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictOwner
 						identifyDecision(&decision)
 					}
-					if len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && evaluatorNode(decision))) {
+					if len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && (evaluatorNode(decision) || judgeStageNext(decision)))) {
 						decision = p.leftUndoneDecision(item, work, entries)
 						if policyPkg.IsDispatchAction(decision.Action) {
 							if blockedBackend, held := p.reopenGateHoldForDecision(decision); held {
@@ -4639,7 +4639,7 @@ func (p *planner) retryHoldReason(itemID string) string {
 	}
 	switch p.History.Refusals[latest] {
 	case runhistory.ReasonEvalFailed, drainmodel.ReasonJudgeUnreadable, drainmodel.ReasonJudgeDefectiveMismatch, drainmodel.ReasonJudgeCloseRefused,
-		runhistory.RefusalWordsMissing, runhistory.RefusalWordsAltered, runhistory.RefusalIdeaNoOutcome, runhistory.RefusalDesignZeroOQStageMismatch, runhistory.RefusalLeftUndoneNotRequest:
+		runhistory.RefusalWordsMissing, runhistory.RefusalWordsAltered, runhistory.RefusalIdeaNoOutcome, runhistory.RefusalDesignZeroOQStageMismatch, runhistory.RefusalLeftUndoneNotRequest, runhistory.RefusalLeftUndoneInvalid:
 		return p.History.Refusals[latest]
 	case runhistory.RefusalVerifyNotDone:
 		return runhistory.RefusalVerifyNotDone
@@ -7846,4 +7846,16 @@ func (p *planner) diagnosisPreAdmitDecision(diagState diagnosis.State, probeCach
 
 func (p *planner) conditionHoldReason(itemID string) string {
 	return conditionhold.HoldReason(p.conditionWaits[itemID], p.conditionConfigs, p.conditionMeta)
+}
+
+// judgeStageNext reports whether a dispatch decision is the judge stage (the review seat) of
+// its workflow. A work-then-judge workflow declares no evaluator slot, so a parked left_undone
+// must route to design before that judge runs.
+func judgeStageNext(d Decision) bool {
+	w := d.Workflow
+	if w == nil || d.NodeIndex < 0 || d.NodeIndex >= len(w.Stages) {
+		return false
+	}
+	stage := w.Stages[d.NodeIndex]
+	return stage.Kind == "agent" && stage.Seat == "review"
 }

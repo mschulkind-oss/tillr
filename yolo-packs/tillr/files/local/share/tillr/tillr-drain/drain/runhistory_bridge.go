@@ -85,6 +85,7 @@ const (
 	RefusalConflict                  = runhistory.RefusalConflict
 	RefusalNodeOutput                = runhistory.RefusalNodeOutput
 	RefusalLeftUndoneNotRequest      = runhistory.RefusalLeftUndoneNotRequest
+	RefusalLeftUndoneInvalid         = runhistory.RefusalLeftUndoneInvalid
 	RefusalReportMissing             = runhistory.RefusalReportMissing
 	RefusalPlanOutput                = runhistory.RefusalPlanOutput
 	RefusalClassifyNoDecision        = runhistory.RefusalClassifyNoDecision

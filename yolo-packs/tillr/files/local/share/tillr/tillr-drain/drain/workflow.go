@@ -1733,6 +1733,12 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 					return true, err
 				}
 				step, detail := leftUndoneRecordRefusal(luErr)
+				if offered {
+					step, detail, err = parkedLeftUndoneRefusal(ctx, l.cfg.Store, d.ItemID, leftUndone, luErr)
+					if err != nil {
+						return true, err
+					}
+				}
 				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, Workflow: d.WorkflowRef(), RefusalDetail: detail}
 				if err := l.refuse(ctx, c, result, step); err != nil {
 					return true, err

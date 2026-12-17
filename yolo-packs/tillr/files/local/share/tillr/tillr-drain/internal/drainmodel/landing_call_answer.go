@@ -19,6 +19,8 @@ func ChooseLandingCallAnswer(outcome string) LandingCallChoice {
 		return LandingCallChoice{Kind: "refused", Stage: "gate"}
 	case RefusalDeliveryOrder:
 		return LandingCallChoice{Kind: "refused", Stage: RefusalDeliveryOrder}
+	case "left-undone-invalid":
+		return LandingCallChoice{Kind: "refused", Stage: "left-undone"}
 	case "conflict", "reverted":
 		return LandingCallChoice{Kind: outcome}
 	case "identical-repeat":

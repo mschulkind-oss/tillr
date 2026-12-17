@@ -1215,6 +1215,10 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 		outcome = "judge-refused"
 	case IdenticalRepeatPrefix:
 		outcome = "identical-repeat"
+	case RefusalLeftUndoneInvalid:
+		// A parked land(left_undone) the validator rejected is answered as a refusal the
+		// worker can fix on the same call, so the offer does not stay open.
+		outcome = RefusalLeftUndoneInvalid
 	}
 	writerID := judgeWriterRun(candidate)
 	choice := chooseLandingCallAnswer(outcome)

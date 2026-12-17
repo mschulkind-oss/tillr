@@ -190,7 +190,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		// item goes back to the plan step (RefusalPlanWrong) rather than holding. A first
 		// report-missing refusal returns to its builder (D-JL38); a repeat escalates through
 		// readRepeatedEnding.
-		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest || step == RefusalReportMissing {
+		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest || step == RefusalLeftUndoneInvalid || step == RefusalReportMissing {
 			return "", nil
 		}
 		// An identical repeat of the refusal raised its conflict for this run (the design
@@ -286,7 +286,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
-	if step == RefusalPlanOutput || step == RefusalClassifyNoDecision || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest || step == RefusalVerifyNotDone {
+	if step == RefusalPlanOutput || step == RefusalClassifyNoDecision || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest || step == RefusalLeftUndoneInvalid || step == RefusalVerifyNotDone {
 		return "", nil
 	}
 	raised, err := conflictRaisedForDesign(r, id)

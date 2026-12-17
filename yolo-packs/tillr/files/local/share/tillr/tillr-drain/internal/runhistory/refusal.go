@@ -53,6 +53,10 @@ const (
 	// RefusalLeftUndoneNotRequest means a non-filed-request (such as a sync-plan or
 	// document-declared item) submitted left_undone, which is only supported on filed requests.
 	RefusalLeftUndoneNotRequest = "left-undone-not-a-request"
+	// RefusalLeftUndoneInvalid means a parked land(left_undone=[...]) named an entry the
+	// validator rejected (a standard criterion, an unknown criterion, or a quote not found in
+	// the saved words). The worker is returned to fix that entry; it is not a node-output fault.
+	RefusalLeftUndoneInvalid = "left-undone-invalid"
 	// RefusalReverted is the ending a reverted landing's run is given.
 	RefusalReverted = "reverted"
 	// ReasonLandingReverted is the planner's hold spelling of that ending.
@@ -98,7 +102,7 @@ func FormatRepeatedRefusalLine(report *RepeatedRefusal) string {
 
 // RefusalStepsWords is the steps breakdown as one phrase: `fence=2`, `gate=1, fence=1`.
 func RefusalStepsWords(steps map[string]int) string {
-	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch}
+	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch}
 	parts := make([]string, 0, len(order))
 	for _, step := range order {
 		if steps[step] > 0 {
@@ -112,7 +116,7 @@ func RefusalStepsWords(steps map[string]int) string {
 }
 
 // ConcludingRefusals are the refusal steps that end their run's examination.
-var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalDesignZeroOQStageMismatch}
+var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalDesignZeroOQStageMismatch}
 
 // maxShardRefusalCauses bounds the number of package/test cause keys emitted for a
 // single go-test-* shard check so a broad regression cannot fan out unboundedly.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
+	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1608,6 +1609,31 @@ func leftUndoneRecordRefusal(err error) (string, string) {
 		)
 	}
 	return RefusalNodeOutput, err.Error()
+}
+
+// parkedLeftUndoneRefusal maps a rejected left_undone list on a parked land(left_undone=[...])
+// call. The call is parked and the candidate kept, so a rejection the worker can fix returns the
+// worker (RefusalLeftUndoneInvalid, retryable) rather than holding the item on node-output-missing
+// with no retry. A quote or criterion rejection carries the saved request words through
+// leftundonequote.Reprompt. Not-a-request keeps its own refusal.
+func parkedLeftUndoneRefusal(ctx context.Context, storePath, itemID string, entries []item.LeftUndoneEntryInput, err error) (string, string, error) {
+	if _, ok := item.RejectionOf(err); !ok {
+		// A storage or other non-validator failure is not the worker's to fix.
+		return RefusalNodeOutput, err.Error(), nil
+	}
+	step, detail := leftUndoneRecordRefusal(err)
+	if step != RefusalNodeOutput {
+		return step, detail, nil
+	}
+	guidance := "name a filer criterion_id from the request, or a verbatim quote copied from the saved words, and call land again"
+	prompt, rerr := leftundonequote.Reprompt(ctx, storePath, itemID, entries)
+	if rerr != nil {
+		return "", "", rerr
+	}
+	if prompt != "" {
+		guidance = prompt
+	}
+	return RefusalLeftUndoneInvalid, fmt.Sprintf("%s; %s", err.Error(), guidance), nil
 }
 
 func workflowHasPlanStage(w *Workflow) bool {
