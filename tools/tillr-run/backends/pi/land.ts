@@ -38,8 +38,26 @@ const VALID_LEFT_UNDONE_REASONS = new Set([
 	"ruling-forbids",
 ]);
 
-function validateLeftUndone(raw: unknown) {
+// savedRequestWords returns the saved request words of a filed request's brief, or undefined
+// when the brief is not one; left_undone is only supported on filed requests.
+function savedRequestWords(briefPath?: string): string | undefined {
+	const target = briefPath || process.env.BOARD_DRAIN_BRIEF;
+	if (!target) return undefined;
+	let raw: string;
+	try {
+		raw = readFileSync(target, "utf8");
+	} catch {
+		return undefined;
+	}
+	const match = /^## Saved request words \(verbatim; \d+ bytes\)\n/m.exec(raw);
+	return match ? raw.slice(match.index + match[0].length) : undefined;
+}
+
+function validateLeftUndone(raw: unknown, requestWords: string | undefined) {
 	if (raw === undefined) return undefined;
+	if (requestWords === undefined) {
+		throw new Error("left_undone is only supported on filed requests; this item is not one, so land without left_undone.");
+	}
 	if (!Array.isArray(raw)) throw new Error("left_undone must be an array.");
 	const out = [];
 	for (let i = 0; i < raw.length; i++) {
@@ -60,6 +78,12 @@ function validateLeftUndone(raw: unknown) {
 		const evidence = typeof rec.evidence === "string" ? rec.evidence.trim() : "";
 		if (!evidence) {
 			throw new Error(`left_undone[${i}].evidence must be non-empty.`);
+		}
+		if (quote && !requestWords.includes(quote)) {
+			throw new Error(
+				`Your LEFT-UNDONE quote ${JSON.stringify(quote)} is not found byte for byte in the saved request words below. ` +
+				`Copy each quote exactly from these words, or name a filer criterion_id instead.\n\nSaved request words:\n${requestWords}`,
+			);
 		}
 		const entry: Record<string, string> = { reason, evidence };
 		if (quote) entry.quote = quote;
@@ -186,7 +210,7 @@ function finishLand(
 	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
 ) {
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
-	const normalizedLeftUndone = validateLeftUndone(leftUndone);
+	const normalizedLeftUndone = validateLeftUndone(leftUndone, savedRequestWords(briefPath));
 	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
 	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
 	const normalizedWorkingMethods = validateWorkingMethodsList(workingMethods);

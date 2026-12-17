@@ -3,10 +3,12 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1123,6 +1125,7 @@ func TestBuildEndingOfferLeftUndone(t *testing.T) {
 		Transcript: f.transcript,
 		DurableDir: f.durable,
 		BaseSHA:    f.base,
+		BriefPath:  writeFiledRequestBrief(t, "Mark slice built."),
 		Input: map[string]any{
 			"left_undone": []any{
 				map[string]any{"quote": "Mark slice built.", "reason": "bogus", "evidence": "ev"},
@@ -1331,7 +1334,7 @@ func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
 	}
 
 	// 5. MCP tool list includes rebase_trunk, and tools/call invokes tillr-run lane-rebase.
-	tools := mcpTools(false)
+	tools := mcpTools(false, true)
 	foundRebase := false
 	for _, item := range tools {
 		if item["name"] == "rebase_trunk" {
@@ -1601,5 +1604,109 @@ func TestR13TranscriptErrorsAndServeMCP(t *testing.T) {
 	out.Reset()
 	if err := serveMCP(t.TempDir(), false, strings.NewReader("not-json\n"), &out); err == nil {
 		t.Fatal("serveMCP succeeded on non-JSON line")
+	}
+}
+
+// writeFiledRequestBrief writes a brief whose saved request words are words, as the drain stages
+// a filed request; the returned path is the brief for EndingOfferRequest.BriefPath.
+func writeFiledRequestBrief(t *testing.T, words string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "brief.md")
+	text := "# Item — Title\n\n## Task\n\nDo the work.\n\n## Saved request words (verbatim; " +
+		strconv.Itoa(len(words)) + " bytes)\n" + words
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLeftUndoneRefusedOnNonRequestBrief(t *testing.T) {
+	f := newLandingFixture(t)
+	f.commit("2")
+	brief := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(brief, []byte("# Item — Sync plan\n\n## Task\n\nUpdate the plan.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := EndingOfferRequest{
+		Tool:       "land",
+		CallID:     "toolu_lu_sync",
+		CWD:        f.repo,
+		Transcript: f.transcript,
+		DurableDir: f.durable,
+		BaseSHA:    f.base,
+		BriefPath:  brief,
+		Input: map[string]any{
+			"left_undone": []any{
+				map[string]any{"criterion_id": "c2", "reason": "tree-contradicts", "evidence": "tree disagrees"},
+			},
+		},
+	}
+	_, err := BuildEndingOffer(req)
+	var refusal *RefusalError
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), "only supported on filed requests") {
+		t.Fatalf("BuildEndingOffer(left_undone on sync-plan brief) = %v, want an in-session refusal naming filed requests", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.durable, "landing-offer.json")); err == nil {
+		t.Fatal("a refused land call must not write an offer")
+	}
+}
+
+func TestLeftUndoneQuoteMustMatchSavedRequestWords(t *testing.T) {
+	f := newLandingFixture(t)
+	f.commit("2")
+	brief := writeFiledRequestBrief(t, "Mark slice built. Keep the table.")
+	req := EndingOfferRequest{
+		Tool:       "land",
+		CallID:     "toolu_lu_paraphrase",
+		CWD:        f.repo,
+		Transcript: f.transcript,
+		DurableDir: f.durable,
+		BaseSHA:    f.base,
+		BriefPath:  brief,
+		Input: map[string]any{
+			"left_undone": []any{
+				map[string]any{"quote": "sanitizeTicket and the aggregation methods", "reason": "other-seat", "evidence": "sibling part owns it"},
+			},
+		},
+	}
+	_, err := BuildEndingOffer(req)
+	var refusal *RefusalError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("BuildEndingOffer(paraphrased quote) = %v, want an in-session refusal", err)
+	}
+	for _, want := range []string{"sanitizeTicket and the aggregation methods", "Saved request words:", "Mark slice built. Keep the table."} {
+		if !strings.Contains(refusal.Error(), want) {
+			t.Fatalf("refusal %q does not contain %q", refusal.Error(), want)
+		}
+	}
+
+	req.CallID = "toolu_lu_exact"
+	req.Input = map[string]any{
+		"left_undone": []any{
+			map[string]any{"quote": "Mark slice built.", "reason": "other-seat", "evidence": "design owns slices"},
+			map[string]any{"criterion_id": "c5", "reason": "tree-does-not-establish", "evidence": "missing table"},
+		},
+	}
+	if _, err := BuildEndingOffer(req); err != nil {
+		t.Fatalf("BuildEndingOffer(exact quote, criterion_id): %v", err)
+	}
+}
+
+func TestMCPToolsOmitsLeftUndoneOffNonRequestItems(t *testing.T) {
+	landProperties := func(tools []map[string]any) map[string]any {
+		t.Helper()
+		for _, item := range tools {
+			if item["name"] == "land" {
+				return item["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			}
+		}
+		t.Fatal("mcpTools has no land tool")
+		return nil
+	}
+	if _, ok := landProperties(mcpTools(true, false))["left_undone"]; ok {
+		t.Fatal("land schema on a non-request item must omit left_undone")
+	}
+	if _, ok := landProperties(mcpTools(true, true))["left_undone"]; !ok {
+		t.Fatal("land schema on a filed request must keep left_undone")
 	}
 }

@@ -9,7 +9,7 @@ import (
 
 func TestClaudeWorkingMethods(t *testing.T) {
 	// Verify mcpTools schema exposes working_methods on land/no_change, leaving obstacle unchanged.
-	tools := mcpTools(true)
+	tools := mcpTools(true, true)
 	byName := map[string]map[string]any{}
 	for _, tool := range tools {
 		byName[tool["name"].(string)] = tool

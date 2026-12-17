@@ -12,6 +12,12 @@ import surfaceWorkTool, { executeSurfaceWork } from '../surface_work.ts';
 import keepGoing, { queryOwedWakesAsync } from '../keep-going.ts';
 import { adapter, tillrRunBin, cleanupTillrRunBin, landFixture, settle } from './land-helpers.mjs';
 
+function requestBrief(dir, words) {
+  const path = join(dir, 'request-brief.md');
+  writeFileSync(path, `# Item — Title\n\n## Task\n\nDo the work.\n\n## Saved request words (verbatim; ${Buffer.byteLength(words)} bytes)\n${words}`);
+  return path;
+}
+
 test.before(() => {
   tillrRunBin();
 });
@@ -36,17 +42,18 @@ test('land accepts optional left_undone entries and rejects malformed ones befor
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'change');
   const head = git('rev-parse', 'HEAD');
   const offer = join(dir, 'landing-offer.json');
+  const brief = requestBrief(dir, 'Mark slice built. Keep the table.');
 
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ reason: 'other-seat', evidence: 'ev' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ reason: 'other-seat', evidence: 'ev' }], undefined, brief),
     /quote or criterion_id/,
   );
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ criterion_id: 'c5', reason: 'bad', evidence: 'ev' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ criterion_id: 'c5', reason: 'bad', evidence: 'ev' }], undefined, brief),
     /reason must be one of/,
   );
   assert.throws(
-    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ quote: 'x', reason: 'other-seat', evidence: '   ' }]),
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '/actual/session.jsonl', [{ quote: 'x', reason: 'other-seat', evidence: '   ' }], undefined, brief),
     /evidence must be non-empty/,
   );
   assert.equal(existsSync(offer), false);
@@ -55,11 +62,44 @@ test('land accepts optional left_undone entries and rejects malformed ones befor
     { quote: 'Mark slice built.', reason: 'other-seat', evidence: 'only design marks slices built' },
     { criterion_id: 'c5', reason: 'tree-does-not-establish', evidence: 'missing table' },
   ];
-  const res = executeLand('c-ok', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', entries);
+  const res = executeLand('c-ok', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', entries, undefined, brief);
   assert.equal(res.park, true);
   const recorded = JSON.parse(readFileSync(offer, 'utf8'));
   assert.equal(recorded.commit, head);
   assert.deepEqual(recorded.left_undone, entries);
+});
+
+test('land refuses left_undone on a non-request brief and a quote missing from the saved request words', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'land-left-undone-refuse-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  writeFileSync(join(cwd, 'in'), 'base');
+  git('add', 'in');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  writeFileSync(join(cwd, 'in'), 'changed');
+  git('add', 'in');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'change');
+  const offer = join(dir, 'landing-offer.json');
+  const entries = [{ criterion_id: 'c2', reason: 'tree-contradicts', evidence: 'tree disagrees' }];
+
+  const syncPlan = join(dir, 'sync-plan-brief.md');
+  writeFileSync(syncPlan, '# Item — Sync plan\n\n## Task\n\nUpdate the plan.\n');
+  assert.throws(
+    () => executeLand('c-sync', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', entries, undefined, syncPlan),
+    /only supported on filed requests/,
+  );
+  assert.equal(existsSync(offer), false);
+
+  const brief = requestBrief(dir, 'Mark slice built. Keep the table.');
+  assert.throws(
+    () => executeLand('c-para', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', [{ quote: 'sanitizeTicket and aggregation', reason: 'other-seat', evidence: 'sibling owns it' }], undefined, brief),
+    /not found byte for byte[\s\S]*Saved request words:\n/,
+  );
+  assert.equal(existsSync(offer), false);
 });
 
 test('surface_work and outside_work on land and no_change enforce bounds, persist offers, and leave obstacle unchanged', () => {

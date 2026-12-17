@@ -53,7 +53,7 @@ func TestClaudeOutsideWorkAndSurfaceWork(t *testing.T) {
 	t.Setenv("TILLR_ITEM_TITLE", "")
 
 	// Verify mcpTools schema exposes surface_work and outside_work on land/no_change, leaving obstacle unchanged.
-	tools := mcpTools(true)
+	tools := mcpTools(true, true)
 	byName := map[string]map[string]any{}
 	for _, tool := range tools {
 		byName[strField(tool, "name")] = tool

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -79,11 +80,12 @@ var obstacleFields = []string{
 }
 
 var (
-	savedWordsRe = regexp.MustCompile(`(?m)^## Saved (?:idea|request) words \(verbatim; \d+ bytes\)$`)
-	unchangedRe  = regexp.MustCompile(`(?m)^## Workflow node\n\nRun only node .+ on the .+ seat; access: write\.\nAn unchanged piece may finish without a commit\.$`)
-	nodeNoChgRe  = regexp.MustCompile(`(?m)^\nRun only node .+ on the .+ seat; access: (?:read_only|write)\.\nA reproduced no-change finding may finish with no_change\.$`)
-	plainNoChgRe = regexp.MustCompile(`(?m)^A reproduced no-change finding may finish with no_change\.$`)
-	shSafeRe     = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+	savedWordsRe        = regexp.MustCompile(`(?m)^## Saved (?:idea|request) words \(verbatim; \d+ bytes\)$`)
+	savedRequestWordsRe = regexp.MustCompile(`(?m)^## Saved request words \(verbatim; \d+ bytes\)\n`)
+	unchangedRe         = regexp.MustCompile(`(?m)^## Workflow node\n\nRun only node .+ on the .+ seat; access: write\.\nAn unchanged piece may finish without a commit\.$`)
+	nodeNoChgRe         = regexp.MustCompile(`(?m)^\nRun only node .+ on the .+ seat; access: (?:read_only|write)\.\nA reproduced no-change finding may finish with no_change\.$`)
+	plainNoChgRe        = regexp.MustCompile(`(?m)^A reproduced no-change finding may finish with no_change\.$`)
+	shSafeRe            = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 )
 
 // RefusalError indicates a local ending-tool validation failure that the
@@ -1071,7 +1073,8 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}); err != nil {
 			return nil, err
 		}
-		leftUndone, err := validateLeftUndone(toolInput["left_undone"])
+		requestWords, filedRequest := briefSavedRequestWords(briefPath)
+		leftUndone, err := validateLeftUndone(toolInput["left_undone"], requestWords, filedRequest)
 		if err != nil {
 			return nil, err
 		}
@@ -1273,9 +1276,35 @@ func validateObstacle(args map[string]any) (map[string]any, error) {
 	return map[string]any{"kind": kind, "fields": fields}, nil
 }
 
-func validateLeftUndone(raw any) ([]map[string]any, error) {
+// briefSavedRequestWords returns the saved request words of a filed request's brief and whether
+// the brief is one. A brief without the section is not a filed request.
+func briefSavedRequestWords(briefPath string) ([]byte, bool) {
+	if briefPath == "" {
+		briefPath = os.Getenv("BOARD_DRAIN_BRIEF")
+	}
+	if briefPath == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(briefPath)
+	if err != nil {
+		return nil, false
+	}
+	loc := savedRequestWordsRe.FindIndex(raw)
+	if loc == nil {
+		return nil, false
+	}
+	return raw[loc[1]:], true
+}
+
+// validateLeftUndone checks a land call's left_undone list. Only a filed request may carry it,
+// and each quote must appear byte for byte in the saved request words; both refusals name the
+// fix so the worker can retry in the same session.
+func validateLeftUndone(raw any, requestWords []byte, filedRequest bool) ([]map[string]any, error) {
 	if raw == nil {
 		return nil, nil
+	}
+	if !filedRequest {
+		return nil, &RefusalError{"left_undone is only supported on filed requests; this item is not one, so land without left_undone."}
 	}
 	arr, ok := raw.([]any)
 	if !ok {
@@ -1308,6 +1337,9 @@ func validateLeftUndone(raw any) ([]map[string]any, error) {
 		}
 		entry := map[string]any{"reason": reason, "evidence": evidence}
 		if quote != "" {
+			if !bytes.Contains(requestWords, []byte(quote)) {
+				return nil, &RefusalError{leftUndoneQuoteRefusal(quote, requestWords)}
+			}
 			entry["quote"] = quote
 		}
 		if cid != "" {
@@ -2177,7 +2209,18 @@ func validateWorkingMethods(raw any) ([]run.WorkingMethodEntry, error) {
 	return entries, nil
 }
 
-func mcpTools(allowNoChange bool) []map[string]any {
+// leftUndoneQuoteRefusal names a quote that is not found byte for byte in the saved request
+// words, carrying the words so the worker can copy a quote exactly or name a criterion_id.
+func leftUndoneQuoteRefusal(quote string, requestWords []byte) string {
+	return fmt.Sprintf(
+		"Your LEFT-UNDONE quote %q is not found byte for byte in the saved request words below. "+
+			"Copy each quote exactly from these words, or name a filer criterion_id instead.\n\nSaved request words:\n%s",
+		quote, requestWords,
+	)
+}
+
+// mcpTools lists the ending tools. left_undone is advertised only on a filed request.
+func mcpTools(allowNoChange, filedRequest bool) []map[string]any {
 	kinds := make([]string, 0, len(obstacleRequired))
 	for k := range obstacleRequired {
 		kinds = append(kinds, k)
@@ -2332,7 +2375,17 @@ func mcpTools(allowNoChange bool) []map[string]any {
 			"additionalProperties": false,
 		},
 	})
+	if !filedRequest {
+		landProperties := items[0]["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		delete(landProperties, "left_undone")
+	}
 	return items
+}
+
+// filedRequestFromEnv reports whether the staged brief is a filed request's.
+func filedRequestFromEnv() bool {
+	_, ok := briefSavedRequestWords("")
+	return ok
 }
 
 const (
@@ -2600,7 +2653,7 @@ func serveMCPWith(ctx context.Context, opts mcpServerOptions, stdin io.Reader, s
 					reply = map[string]any{
 						"jsonrpc": "2.0",
 						"id":      ident,
-						"result":  map[string]any{"tools": mcpTools(allowNoChange)},
+						"result":  map[string]any{"tools": mcpTools(allowNoChange, filedRequestFromEnv())},
 					}
 				case "tools/call":
 					params, _ := message["params"].(map[string]any)
