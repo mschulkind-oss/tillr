@@ -2848,7 +2848,14 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
 func (p *planner) heldBehindReleaseCutoff(item ItemRow) string {
-	if p.releaseCutoff == nil || p.releaseCutoff.Rank == "" {
+	return releaseCutoffHold(p.releaseCutoff, item)
+}
+
+// releaseCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
+// continuation gate (pendingDecisionInternal, via HeldBehindReleaseCutoffByID) both answer
+// through it, so a restarted loop holds exactly what `tillr-drain why` reports.
+func releaseCutoffHold(cutoff *heavy.ReleaseCutoff, item ItemRow) string {
+	if cutoff == nil || cutoff.Rank == "" {
 		return ""
 	}
 	if strings.HasPrefix(item.ItemID, "fixer-") ||
@@ -2857,19 +2864,45 @@ func (p *planner) heldBehindReleaseCutoff(item ItemRow) string {
 		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
 		return ""
 	}
-	if p.releaseCutoff.Kind == "milestone" && p.releaseCutoff.Milestone != "" && item.RoadmapMilestone == p.releaseCutoff.Milestone {
+	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && item.RoadmapMilestone == cutoff.Milestone {
 		return ""
 	}
-	if p.releaseCutoff.Kind == "item" && p.releaseCutoff.ItemID != "" && item.ItemID == p.releaseCutoff.ItemID {
+	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
 		return ""
 	}
-	if item.Express && (item.Rank == "" || item.Rank <= p.releaseCutoff.Rank) {
+	if item.Express && (item.Rank == "" || item.Rank <= cutoff.Rank) {
 		return ""
 	}
-	if item.Rank != "" && item.Rank <= p.releaseCutoff.Rank {
+	if item.Rank != "" && item.Rank <= cutoff.Rank {
 		return ""
 	}
-	return drainmodel.ReasonHeldBehindReleaseCutoff + " " + p.releaseCutoff.Target
+	return drainmodel.ReasonHeldBehindReleaseCutoff + " " + cutoff.Target
+}
+
+// HeldBehindReleaseCutoffByID evaluates the stored release cutoff for one item with the same
+// predicate as the planner. It is the dispatch gate for pending continuations, which bypass
+// fresh planning (and so survive a loop restart unchecked) unless this is consulted.
+func HeldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error) {
+	if r == nil || itemID == "" {
+		return "", nil
+	}
+	var state heavy.ReleaseModeState
+	if err := heavy.ReadReleaseModeFromReader(r, &state); err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	if state.Cutoff == nil || state.Cutoff.Rank == "" {
+		return "", nil
+	}
+	items, err := readItems(r)
+	if err != nil {
+		return "", err
+	}
+	for _, it := range items {
+		if it.ItemID == itemID {
+			return releaseCutoffHold(state.Cutoff, it), nil
+		}
+	}
+	return "", nil
 }
 
 func effectiveItemIntakeSource(item ItemRow) string {

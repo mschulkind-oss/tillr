@@ -462,3 +462,7 @@ func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]i
 func heldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	return internalplanner.HeldByDispatchScope(r, itemID)
 }
+
+func heldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error) {
+	return internalplanner.HeldBehindReleaseCutoffByID(r, itemID)
+}

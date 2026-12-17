@@ -1,0 +1,153 @@
+package drain
+
+import (
+	"context"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// releaseCutoffFixture ranks item-m2 (inside v0.9) and item-post (behind it), then sets the
+// v0.9 cutoff. It returns the why reason the drain reports for item-post.
+func releaseCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
+	t.Helper()
+	f, l := passFixture(t, "item-m2", "item-post")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id WHEN 'item-m2' THEN 'am' WHEN 'item-post' THEN 'b' ELSE '' END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m2' THEN 'v0.9: Reliable local storage'
+				WHEN 'item-post' THEN 'v1.0: Offline client'
+				ELSE '' END`)
+		return err
+	})
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	}
+	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	var whyReason string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		ans, err := Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range ans.Rows {
+			if row.ItemID == "item-post" {
+				whyReason = row.Reason
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Why: %v", err)
+	}
+	const wantReason = "held behind release cutoff v0.9"
+	if whyReason != wantReason {
+		t.Fatalf("why reason for item-post = %q, want %q", whyReason, wantReason)
+	}
+	return f, l, whyReason
+}
+
+// TestReleaseCutoffBlocksDispatchAfterRestart pins that an ordinary item the drain
+// reports as "held behind release cutoff" is not dispatched by a pass run after a
+// loop restart, and that the pass decision agrees with `tillr-drain why`.
+func TestReleaseCutoffBlocksDispatchAfterRestart(t *testing.T) {
+	f, l, whyReason := releaseCutoffFixture(t)
+
+	// A fresh loop over the same store stands in for the restarted drain: a real dispatch
+	// pass must run the in-cutoff item and never claim or run the held one.
+	steps := &recordingSteps{}
+	restarted := f.loop(t, steps, &itemContentStager{})
+	restarted.cfg.TmpUsagePath = t.TempDir()
+	restarted.cfg.Policy.Backends = l.cfg.Policy.Backends
+	restarted.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	onePassNoStop(t, restarted)
+	if steps.ran("item-post") {
+		t.Fatalf("restarted dispatch pass ran item-post while why reports %q", whyReason)
+	}
+	if !steps.ran("item-m2") {
+		t.Fatal("restarted dispatch pass ran no in-cutoff item; the held assertion is vacuous")
+	}
+	for _, p := range mustPlan(t, restarted) {
+		if p.decision.ItemID == "item-post" && p.decision.Reason != whyReason {
+			t.Fatalf("restarted pass reason = %q, want %q (matching why)", p.decision.Reason, whyReason)
+		}
+	}
+}
+
+// TestReleaseCutoffHoldsPersistedContinuationAfterRestart pins the restart path fresh
+// planning never sees: a Ready continuation persisted before a loop restart is resumed by
+// the restarted loop's pass. Under the active cutoff that pass must hold it with the reason
+// `tillr-drain why` reports, not dispatch it.
+func TestReleaseCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
+	f, l, whyReason := releaseCutoffFixture(t)
+	at := l.cfg.Now().UTC()
+
+	buildReq := &run.Request{RunID: "run-item-post-a1-n2", ItemID: "item-post", LaneID: "lane-1", Backend: "fixture", NodeID: "build"}
+	buildDec := Decision{ItemID: "item-post", LaneID: "lane-1", Action: ActionDispatch, Attempt: 1, Seat: "build", RunRequest: buildReq}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, nodeAdvancedKind, buildReq.RunID, &pendingWork{Decision: buildDec, Ready: true}, at)
+	})
+
+	restarted := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	restarted.cfg.TmpUsagePath = t.TempDir()
+	restarted.cfg.Policy.Backends = l.cfg.Policy.Backends
+	restarted.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	sawHeld := false
+	for _, p := range mustPlan(t, restarted) {
+		if p.decision.ItemID != "item-post" {
+			continue
+		}
+		sawHeld = true
+		if p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry {
+			t.Fatalf("restarted pass dispatched the persisted continuation for item-post (%s, %s) while why reports %q", p.decision.Action, p.decision.Reason, whyReason)
+		}
+		if p.decision.Action != ActionHold || p.decision.Reason != whyReason {
+			t.Fatalf("restarted continuation = (%s, %q), want (hold, %q) matching why", p.decision.Action, p.decision.Reason, whyReason)
+		}
+	}
+	if !sawHeld {
+		t.Fatal("restarted pass produced no decision for item-post; the held assertion is vacuous")
+	}
+}
+
+// TestReleaseCutoffSetAfterPlanningDeclinesApply pins the claim-time recheck: a dispatch
+// planned before a cutoff was set is declined when applied, with the reason `why` reports,
+// and nothing is written for it.
+func TestReleaseCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
+	f, l := passFixture(t, "item-m2", "item-post")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id WHEN 'item-m2' THEN 'am' WHEN 'item-post' THEN 'b' ELSE '' END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m2' THEN 'v0.9: Reliable local storage'
+				WHEN 'item-post' THEN 'v1.0: Offline client'
+				ELSE '' END`)
+		return err
+	})
+	var plan plannedApplication
+	found := false
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-post" && isDispatch(p.decision) {
+			plan, found = p, true
+		}
+	}
+	if !found {
+		t.Fatal("pre-cutoff plan did not dispatch item-post; the apply assertion would be vacuous")
+	}
+
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	}
+	const wantReason = "held behind release cutoff v0.9"
+	before := eventCount(t, f.storePath)
+	ok, _, err := l.applyPlan(context.Background(), plan, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now().UTC())
+	if err != nil || ok {
+		t.Fatalf("dispatch applied behind an active cutoff: ok=%v err=%v", ok, err)
+	}
+	assertOnlyDispatchDecline(t, f.storePath, before, plan.decision, wantReason)
+}
