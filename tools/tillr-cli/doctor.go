@@ -41,13 +41,14 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	rootFlag := fs.String("root", ".", "repository root directory")
 	storeFlag := fs.String("store", "", "path to the tillr state database (default <root>/.tillr/state.db)")
 	policyFlag := fs.String("policy", "", "path to the seat policy JSON (default <root>/config/tillr/backend-policy.json)")
+	profileFlag := fs.String("profile", "", "named seat profile, read from <config-dir>/backend-policy.<name>.json (mutually exclusive with --policy)")
 	briefFlag := fs.String("brief-template", "", "path to the brief template (default resolved from installation)")
 	rulesFlag := fs.String("rules", "", "path to the watch rules directory (default <root>/config/tillr/watch)")
 	checksFlag := fs.String("checks", "", "path to the gate checks directory (default <root>/tools/gate/checks)")
 
 	if parseErr := fs.Parse(args); parseErr != nil {
 		if errors.Is(parseErr, flag.ErrHelp) {
-			fmt.Fprintln(stdout, "Usage: tillr doctor [--root <dir>] [--store <path>] [--policy <path>] [--brief-template <path>] [--rules <dir>] [--checks <dir>]")
+			fmt.Fprintln(stdout, "Usage: tillr doctor [--root <dir>] [--store <path>] [--policy <path> | --profile <name>] [--brief-template <path>] [--rules <dir>] [--checks <dir>]")
 			fs.SetOutput(stdout)
 			fs.PrintDefaults()
 			return record.ExitOK
@@ -70,9 +71,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if storePath == "" {
 		storePath = filepath.Join(root, ".tillr", "state.db")
 	}
-	policyPath := strings.TrimSpace(*policyFlag)
-	if policyPath == "" {
-		policyPath = filepath.Join(root, "config", "tillr", "backend-policy.json")
+	policyPath, err := resolveDoctorPolicyPath(root, strings.TrimSpace(*policyFlag), strings.TrimSpace(*profileFlag))
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr doctor: %v\n", err)
+		return record.ExitUsage
 	}
 	briefPath := strings.TrimSpace(*briefFlag)
 	rulesDir := strings.TrimSpace(*rulesFlag)
