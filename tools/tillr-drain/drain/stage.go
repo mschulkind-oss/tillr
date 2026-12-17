@@ -641,7 +641,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	if err != nil {
 		return err
 	}
-	if ideaTask != "" {
+	if ideaTask != "" && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil {
 		for i := range values {
 			if values[i].Placeholder == "TASK" {
 				values[i].Text = ideaTask
@@ -1176,6 +1176,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	if spec.BlockConflict != nil {
 		files = append(files, stagedFile{"conflict.json", mustJSON(spec.BlockConflict) + "\n"})
+		// The conflict-answer worker is fenced to its worktree and durableDir, not .tillr/items.
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			return Externalf("creating the conflict record directory %s: %v", durableDir, err)
+		}
+		if err := os.WriteFile(filepath.Join(durableDir, "conflict.json"), []byte(mustJSON(spec.BlockConflict)+"\n"), 0o644); err != nil {
+			return Externalf("writing conflict.json under %s: %v", durableDir, err)
+		}
 		if spec.BlockConflict.TriageVersion == "" && spec.BlockConflict.BodyRef == "" {
 			files = append(files, stagedFile{"request-flaws.json", mustJSON(map[string]any{"flaws": item.RequestFlaws()}) + "\n"})
 		}
@@ -2004,7 +2011,7 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	}
 	if spec.BlockConflict != nil {
 		c := spec.BlockConflict
-		task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend only that item's block; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(filepath.Dir(target), "conflict.json"))
+		task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend only that item's block; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(durableDir, "conflict.json"))
 		criteria = "The document's item block is amended to answer the recorded conflict. Leave its directive and item identity intact."
 		settled = "This run acts on the design seat. A commit that passes the gate and lands is your answer, whatever it changes, and returns the original work to its own seat; a commit the gate refuses comes back to the design seat to fix. To object without a commit, end your report with a line `" + DesignNextActorField + ": build` when the block stands as written and the worker should build it, or `" + DesignNextActorField + ": owner` when only the owner can rule; a report that commits nothing and names no next actor, even one of blocked, comes back to the design seat to state it."
 		if c.TriageVersion != "" {
@@ -2014,7 +2021,7 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		}
 		if c.TriageVersion == "" && c.BodyRef == "" {
 			// A filed request has no item block, and the design seat must never add one.
-			task = obstacleBriefTask(*c, filepath.Join(filepath.Dir(target), "conflict.json"), durableDir)
+			task = obstacleBriefTask(*c, filepath.Join(durableDir, "conflict.json"), durableDir)
 			criteria = "The recorded conflict is answered with amendment-statement.json, split-statement.json, NO-AMENDMENT: <reason>, or OBSTACLE: owner (editing docs/ only when a design decision is missing or changes). No item block is added, edited or removed."
 			settled = strings.Replace(settled, "when the block stands as written", "when the request stands as written", 1) + "\n\n" + obstacleBriefSettled(durableDir)
 			if spec.ObstacleAmendmentFacts != "" {
@@ -2023,7 +2030,7 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 				facts = spec.ObstacleAmendmentFacts
 			}
 		} else if c.TriageVersion == "" && len(recorded.AllowedPaths) > 1 {
-			task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend the item's block, or the design document under docs/ that the conflict names, so it answers the conflict; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(filepath.Dir(target), "conflict.json"))
+			task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend the item's block, or the design document under docs/ that the conflict names, so it answers the conflict; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(durableDir, "conflict.json"))
 			criteria = "The item's block or the named design document is amended to answer the recorded conflict. Leave the block's directive and item identity intact."
 		}
 		question := " Settlement preserves that question and those options in a numbered Vantage question beneath the item's block, gated like a design ruling."
