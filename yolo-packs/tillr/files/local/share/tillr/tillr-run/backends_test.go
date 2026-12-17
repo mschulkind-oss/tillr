@@ -669,6 +669,8 @@ func TestBriefPreflightAcceptsPostGateReaderBriefs(t *testing.T) {
 	complianceBrief := "You are the compliance officer for a change before it lands. You did not write\nit. Nothing you do may change this worktree.\n\n## Files\n\n- Change: aaa..bbb\n- Verdict file: /tmp/verdict.json\n\n## Policies\n\n### Policy p1\n"
 	landingBrief := "You are reviewing a change before it lands on the main branch. You did not\nwrite it. Nothing you do may change this worktree.\n\n## Files\n\n- Diff: /tmp/candidate.diff\n- Verdict file: /tmp/verdict.json\n\n## Item\n\nFix bug\n"
 	bespokeBrief := "Custom non-template reader brief.\n\n## Instructions\n\nCheck the diff.\n"
+	evaluatorBrief := "# Judge candidate\n\n## Header\nItem: item-a; run: run-1; seat: review; target: /tmp/work\n\n## Task\nAct as an independent read-only judge.\n\n## Scope and boundaries\nDo not modify the working directory.\n\n## Seats\n- review\n\n## Settled decisions\nThe item criteria are the bar.\n\n## Facts carried\nEvaluated digest: sha256:abc\n\n## Criteria\n- c1: works\n"
+	evaluatorMissingCriteria := "# Judge candidate\n\n## Header\nItem: item-a\n\n## Task\nJudge.\n\n## Scope and boundaries\nRead-only.\n\n## Seats\n- review\n\n## Settled decisions\nBar.\n\n## Facts carried\nNone.\n"
 
 	for _, tc := range []struct {
 		name      string
@@ -744,6 +746,28 @@ func TestBriefPreflightAcceptsPostGateReaderBriefs(t *testing.T) {
 			literals:  "0\n",
 			wantOK:    false,
 			wantMsg:   "no '## Header' section",
+		},
+		{
+			name:      "evaluator brief with brief-kind marker",
+			body:      evaluatorBrief,
+			briefKind: "bespoke\n",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "evaluator brief without brief-kind marker",
+			body:      evaluatorBrief,
+			briefKind: "",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "evaluator brief missing Criteria without brief-kind is refused",
+			body:      evaluatorMissingCriteria,
+			briefKind: "",
+			literals:  "0\n",
+			wantOK:    false,
+			wantMsg:   "no '## Criteria' section",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -135,6 +135,15 @@ preflight_brief() {
         && printf '%s\n' "$template_text" | grep -q '^- Verdict file: '; then
         # Compatibility with post-gate reader briefs staged before brief-kind was written.
         return 0
+    elif printf '%s\n' "$template_text" | head -n 1 | grep -qx '# Judge candidate'; then
+        # Compatibility with evaluator (# Judge candidate) briefs staged without brief-kind:
+        # validate their own load-bearing sections instead of the 10-section worker template.
+        for heading in 'Header' 'Task' 'Scope and boundaries' 'Seats' 'Settled decisions' 'Facts carried' 'Criteria'; do
+            if ! printf '%s\n' "$template_text" | grep -q "^## $heading"; then
+                refuse "the brief '$1' has no '## $heading' section: evaluator briefs require all seven judge sections"
+            fi
+        done
+        return 0
     fi
     headings=$REQUIRED_HEADINGS
     contract="all ten of the template's sections"

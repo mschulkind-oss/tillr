@@ -338,3 +338,35 @@ func TestJudgeSupersessionStaleIsRecognized(t *testing.T) {
 		t.Fatal("only criterion-hash rejections are stale")
 	}
 }
+
+func TestNonLandingJudgeBriefPassesPreflight(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	_ = f
+	l.nonLanding = true
+	ctx := context.Background()
+	receipt := JudgeReceipt{
+		Request: run.Request{RunID: "nonlanding-judge", WorkingDir: "worktree"},
+		Options: item.JudgeOptions{EvaluatedDigest: "sha256:0123456789abcdef"},
+	}
+	if err := l.stageJudge(ctx, c, &receipt, "judge-session"); err != nil {
+		t.Fatalf("stageJudge: %v", err)
+	}
+	dir := run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
+	kindPath := filepath.Join(dir, "brief-kind")
+	kindBytes, err := os.ReadFile(kindPath)
+	if err != nil {
+		t.Fatalf("read brief-kind: %v", err)
+	}
+	if string(kindBytes) != "bespoke\n" {
+		t.Fatalf("brief-kind = %q, want %q", string(kindBytes), "bespoke\n")
+	}
+	preflight, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(dir, BriefFile)
+	cmd := exec.Command("sh", "-c", `PROG=run-agy; . "$1"; preflight_brief "$2"`, "run-agy", preflight, briefPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("adapter preflight: %v: %s", err, out)
+	}
+}
