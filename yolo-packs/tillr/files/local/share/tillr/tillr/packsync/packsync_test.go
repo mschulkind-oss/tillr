@@ -247,6 +247,87 @@ func TestCaseLoopAdapterAndDocsDeliveredAndFresh(t *testing.T) {
 	}
 }
 
+// pack-sync and pack-docs share tools/tillr-loop/README.md: pack-docs owns the delivered copy
+// and its snapshot, and pack-sync must leave that copy alone so running it never invalidates
+// the snapshot.
+func TestPackSyncLeavesDocsOwnedLoopReadme(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init")
+
+	loopDir := filepath.Join(repo, "tools", "tillr-loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(loopDir, "go.mod"), []byte("module example.com/tillr-loop\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(loopDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loopReadme := "# tillr-loop\n\nSee [the design](../../docs/design/a.md).\n"
+	if err := os.WriteFile(filepath.Join(loopDir, "README.md"), []byte(loopReadme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "docs", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	indexContent := "# Status\n\n| Doc | Pack |\n| :--- | :--- |\n| [A](../design/a.md) | shipped |\n| [Loop](../../tools/tillr-loop/README.md) | shipped |\n"
+	if err := os.WriteFile(filepath.Join(repo, packdocs.Index), []byte(indexContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "docs", "design", "a.md"), []byte("# A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+
+	var buf, errBuf bytes.Buffer
+	if code := packdocs.Sync(repo, "HEAD", &buf, &errBuf); code != 0 {
+		t.Fatalf("packdocs.Sync = %d: %s", code, errBuf.String())
+	}
+	delivered := filepath.Join(repo, filepath.FromSlash(packdocs.DeliveredPrefix), "tillr-loop", "README.md")
+	docsCopy, err := os.ReadFile(delivered)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code := packmirror.Sync(repo, []string{packmirror.LoopModule}, &buf, &errBuf); code != 0 {
+		t.Fatalf("packmirror.Sync = %d: %s", code, errBuf.String())
+	}
+	afterSync, err := os.ReadFile(delivered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(afterSync, docsCopy) {
+		t.Fatalf("pack-sync rewrote the pack-docs copy of tillr-loop/README.md:\n%s", afterSync)
+	}
+
+	var out bytes.Buffer
+	if err := CaseDocsDelivered(repo, false, &out); err != nil {
+		t.Fatalf("pack-sync left the delivered tillr-loop README stale against the snapshot: %v", err)
+	}
+	if err := CaseLoopAdapter(repo, false, &out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCaseWorkflows(t *testing.T) {
 	repo := t.TempDir()
 	runGit := func(args ...string) {
