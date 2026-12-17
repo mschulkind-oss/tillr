@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -439,6 +440,13 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}
 	releaseBlocked := false
 	if state == lc.Blocked {
+		// A run that ended on an obstacle-owner hold leaves its item blocked on the owner
+		// with no conflict to close. The retry answers that hold, so the item returns to
+		// the queue even when a verify-triage fault names the same run.
+		ownerHeld, err := runHeldOnOwner(tx.Reader(), req.ItemID, req.RunID)
+		if err != nil {
+			return Retry{}, readFailure(err)
+		}
 		conflicts, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return Retry{}, readFailure(err)
@@ -466,7 +474,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 					}
 				}
 			}
-		} else if triage.Reason != reasonVerifyTriage {
+		} else if triage.Reason != reasonVerifyTriage || ownerHeld {
 			releaseBlocked = true
 		}
 	}
@@ -854,4 +862,18 @@ func settleOrphanedRunForRetry(ctx context.Context, tx *store.Tx, itemID string,
 		AlreadyOrph: alreadyOrph,
 	}}, nil)
 	return err
+}
+
+// runHeldOnOwner reports whether the latest obstacle hold recorded for itemID names runID
+// and holds it on the owner (obstacle-owner).
+func runHeldOnOwner(r *store.Reader, itemID, runID string) (bool, error) {
+	var kind, held string
+	err := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.kind'),''), COALESCE(json_extract(payload,'$.run_id'),'') FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq DESC LIMIT 1`, obstacles.HeldKind, itemID).Scan(&kind, &held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return held == runID && kind == "owner", nil
 }
