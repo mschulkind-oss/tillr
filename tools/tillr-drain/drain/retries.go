@@ -13,6 +13,7 @@ import (
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
+	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -67,6 +68,25 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, readFailure(err)
 	}
 	lc := lifecycleFor(declared.Parsed, kind)
+	// splitHeld is true when the run this retry supersedes is the closing check holding a
+	// split parent on its parts. Such a parent stays blocked on waiting_on.source="split":
+	// the retry is recorded, and the split closing check releases the hold it names.
+	// checkSplitMove refuses a move of such a parent back to the queue. It is read before
+	// this call writes the retry row, which would clear the hold.
+	splitHeld := false
+	if state == lc.Blocked {
+		var source string
+		if err := tx.Reader().QueryRow(`SELECT COALESCE(CASE WHEN json_valid(waiting_on) THEN json_extract(waiting_on, '$.source') END, '') FROM items WHERE item_id=?`, req.ItemID).Scan(&source); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Retry{}, readFailure(err)
+		}
+		if source == item.SplitWaitSource {
+			held, err := splitclosing.ReadState(tx.Reader(), req.ItemID)
+			if err != nil {
+				return Retry{}, readFailure(err)
+			}
+			splitHeld = held.Held != nil && held.Held.RunID == req.RunID
+		}
+	}
 	if lc.IsFinished(state) {
 		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
 	}
@@ -447,7 +467,10 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 			releaseBlocked = true
 		}
 	}
-	if state == StateInProgress || releaseBlocked {
+	// A split parent waiting on its parts stays blocked on waiting_on.source="split": the
+	// retry is recorded above, and the split closing check releases the hold it names.
+	// checkSplitMove refuses a move of such a parent back to the queue.
+	if (state == StateInProgress || releaseBlocked) && !splitHeld {
 		if _, err := item.SetState(ctx, tx, req.ItemID, lc.Ready, at); err != nil {
 			return Retry{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
 		}

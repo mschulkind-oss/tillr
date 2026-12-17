@@ -1132,8 +1132,18 @@ func TestBuildEndingOfferLeftUndone(t *testing.T) {
 			},
 		},
 	}
-	if _, err := BuildEndingOffer(req); err == nil {
-		t.Fatal("expected refusal for invalid left_undone reason")
+	_, err := BuildEndingOffer(req)
+	var refusal *RefusalError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("invalid left_undone reason: err = %v, want a retryable *RefusalError", err)
+	}
+	for _, want := range []string{"other-seat", "tree-does-not-establish", "tree-contradicts", "ruling-forbids"} {
+		if !strings.Contains(refusal.Error(), want) {
+			t.Errorf("refusal %q does not name valid reason %q", refusal.Error(), want)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(f.durable, "landing-offer.json")); !os.IsNotExist(statErr) {
+		t.Errorf("refused left_undone wrote landing-offer.json (stat err %v)", statErr)
 	}
 	req.CallID = "toolu_lu_ok"
 	req.Input = map[string]any{

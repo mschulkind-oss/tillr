@@ -96,6 +96,10 @@ type State struct {
 	Finding       *FindingPayload
 	Refused       *RefusedPayload
 	RefusalSeq    int64 // Latest refusal across all statements for this parent.
+	// HeldSeq is the event sequence of the recorded hold, and HeldTrunkSHA the trunk
+	// the held closing check ran against (empty for a run that was not a closing check).
+	HeldSeq      int64
+	HeldTrunkSHA string
 }
 
 type RunState int
@@ -253,6 +257,9 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	}
 	var latestStarted *StartedPayload
 	settledRuns := map[string]bool{}
+	startedByRun := map[string]StartedPayload{}
+	var heldSeq int64
+	var heldTrunk string
 	for _, ev := range events {
 		if ev.ObjectType != "item" {
 			continue
@@ -265,6 +272,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 			if err := json.Unmarshal(raw, &p); err == nil && p.StatementHash == stmtHash {
 				cp := p
 				latestStarted = &cp
+				startedByRun[p.RunID] = p
 				st.Held = nil
 			}
 		case FindingKind:
@@ -292,6 +300,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 			if err := json.Unmarshal(raw, &p); err == nil && p.StatementHash == stmtHash {
 				cp := p
 				st.Held = &cp
+				heldSeq, heldTrunk = ev.Seq, startedByRun[p.RunID].TrunkSHA
 				if p.RunID != "" {
 					settledRuns[p.RunID] = true
 				}
@@ -303,6 +312,18 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	}
 	if IsRetriableHold(st.Held) {
 		st.Held = nil
+	}
+	if st.Held != nil {
+		st.HeldSeq, st.HeldTrunkSHA = heldSeq, heldTrunk
+		// An operator retry that names the held run releases the hold, so the
+		// closing check runs again.
+		superseded, err := retrySupersedesRun(r, parent, st.Held.RunID)
+		if err != nil {
+			return State{}, err
+		}
+		if superseded {
+			st.Held = nil
+		}
 	}
 	return st, nil
 }
@@ -881,6 +902,15 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			st, err = ReadState(r, parent)
 			if err != nil {
 				return err
+			}
+			if st.Held != nil {
+				released, err := blockerReleased(r, parent, st, mainSHA)
+				if err != nil {
+					return err
+				}
+				if released {
+					st.Held = nil
+				}
 			}
 			if st.Held == nil {
 				ready = true
