@@ -198,10 +198,10 @@ func restartBackendRequest(policy *Policy, d Decision, runID, backend string) *r
 // unreadReportRepeats answers whether rec, a workflow agent node's run that exited 0
 // with no readable ending, is the second such ending of this node: the run is itself the
 // restart the node got for an unreadable report. It is a structural stop on repeating
-// that restart, not a count or a timer. Evaluator slots keep their own route and design
-// runs theirs, and an ending that is not an exit 0 is not a missing report.
+// that restart, not a count or a timer. Evaluator slots keep their own route, and an
+// ending that is not an exit 0 is not a missing report.
 func (l *Loop) unreadReportRepeats(ctx context.Context, d Decision, rec run.Record) (bool, error) {
-	if d.Workflow == nil || evaluatorNode(d) || isDesignDecision(d) ||
+	if d.Workflow == nil || evaluatorNode(d) ||
 		rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
 		return false, nil
 	}
