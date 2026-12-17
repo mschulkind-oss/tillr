@@ -218,6 +218,11 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID); err != nil {
+					return nil, nil, err
+				} else if noBerth {
+					continue
+				}
 				if held, err := EndedRunHeldOnFault(r, faults, m.ItemID, m.RunID, work); err != nil {
 					return nil, nil, err
 				} else if held {
@@ -259,6 +264,11 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		if stale, err := staleDrainingHold(r, faults, itemID); err != nil {
 			return nil, nil, err
 		} else if stale {
+			continue
+		}
+		if noBerth, err := runHoldsNoPoolBerth(r, runID); err != nil {
+			return nil, nil, err
+		} else if noBerth {
 			continue
 		}
 		if held, err := EndedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
@@ -446,6 +456,43 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	}
 
 	return active, mechanic, nil
+}
+
+// runHoldsNoPoolBerth reports whether a leased run must not count against an
+// ordinary or express pool cap. A run that has already ended (exited, failed
+// to start, timed out, or interrupted) has finished and holds no berth, and a
+// run still marked running whose runner process is provably dead is stale. A
+// staged, stopping, or paused run and a run with unknown liveness keep their
+// berth.
+func runHoldsNoPoolBerth(r *store.Reader, runID string) (bool, error) {
+	if runID == "" {
+		return false, nil
+	}
+	var state string
+	var runnerPID int64
+	var runnerStart sql.NullString
+	err := r.QueryRow(`SELECT state, COALESCE(runner_pid, 0), runner_start FROM runs WHERE run_id = ?`, runID).Scan(&state, &runnerPID, &runnerStart)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch state {
+	case run.StateExited, run.StateFailedToStart, run.StateTimedOut, run.StateInterrupted:
+		return true, nil
+	case run.StateRunning:
+		if runnerPID <= 0 || runnerStart.String == "" {
+			return false, nil
+		}
+		live, err := run.RunnerProcessLive(int(runnerPID), runnerStart.String)
+		if err != nil {
+			// Liveness is unknown: keep the berth rather than free a live worker's slot.
+			return false, nil
+		}
+		return !live, nil
+	}
+	return false, nil
 }
 
 func isSyntheticWorkflowRestartRun(work *PendingWork, runID string) bool {
@@ -1578,6 +1625,11 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID); err != nil {
+					return nil, err
+				} else if noBerth {
+					continue
+				}
 				if held, err := EndedRunHeldOnFault(r, faults, m.ItemID, m.RunID, work); err != nil {
 					return nil, err
 				} else if held {
@@ -1603,6 +1655,11 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 			} else if inGate {
 				continue
 			}
+		}
+		if noBerth, err := runHoldsNoPoolBerth(r, runID); err != nil {
+			return nil, err
+		} else if noBerth {
+			continue
 		}
 		if held, err := EndedRunHeldOnFault(r, faults, row.LaneID, runID, work); err != nil {
 			return nil, err

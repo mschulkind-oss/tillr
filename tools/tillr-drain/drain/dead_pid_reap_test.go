@@ -48,19 +48,23 @@ func TestDeadPIDRunningRowUnderCurrentLiveLoopReapedAndFreesAgentLimit(t *testin
 		return err
 	})
 
-	// Before reaping, item-b is starved on agent-limit (1/1).
+	// Before reaping, the dead-PID run holds no ordinary pool berth, so item-b is
+	// not held on agent-limit; it waits only for the still-leased lane (no-lane).
 	beforePlans, _, err := l.passPlansModeWithHousekeeping(context.Background(), l.cfg.Now(), nil, false)
 	if err != nil {
 		t.Fatalf("passPlansModeWithHousekeeping before reap: %v", err)
 	}
 	var heldBefore bool
 	for _, bp := range beforePlans {
-		if bp.decision.ItemID == "item-b" && bp.decision.Action == ActionHold && bp.decision.Reason == ReasonAgentLimit {
+		if bp.decision.ItemID == "item-b" && bp.decision.Action == ActionHold && bp.decision.Reason == ReasonNoLane {
 			heldBefore = true
+		}
+		if bp.decision.ItemID == "item-b" && bp.decision.Reason == ReasonAgentLimit {
+			t.Fatalf("dead-PID stale run consumed the ordinary pool cap before reap: %+v", bp.decision)
 		}
 	}
 	if !heldBefore {
-		t.Fatalf("expected item-b to be held on %s before reaping dead-PID run, got %+v", ReasonAgentLimit, beforePlans)
+		t.Fatalf("expected item-b to be held on %s before reaping dead-PID run, got %+v", ReasonNoLane, beforePlans)
 	}
 
 	// Reap reconciles the dead-PID run even though the loop owner itself is still alive.
