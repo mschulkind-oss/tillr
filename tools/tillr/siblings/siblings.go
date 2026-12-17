@@ -16,6 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 
 	"github.com/mschulkind-oss/tillr/record"
 )
@@ -73,10 +76,12 @@ func Resolve(explicit, selfExe, target string, lookPath func(string) (string, er
 	}
 	dir, base := filepath.Dir(exe), filepath.Base(exe)
 
-	if digest := selfDigest(exe, deleted); digest != "" {
-		staged := filepath.Join(dir, SchemaStage+digest, target)
-		if executableFile(staged) {
-			return staged, nil
+	if hasStagedCandidate(dir, target) {
+		if digest := selfDigest(exe, deleted); digest != "" {
+			staged := filepath.Join(dir, SchemaStage+digest, target)
+			if executableFile(staged) {
+				return staged, nil
+			}
 		}
 	}
 	if plain := filepath.Join(dir, target); executableFile(plain) {
@@ -172,22 +177,94 @@ func hasOtherPlainTillr(dir, self string) bool {
 	return false
 }
 
-// selfDigest is the SHA-256 of the running image, which names its staged schema-roll
-// directory. A replaced executable can no longer be read by path, so the process's own image
-// stands in for it.
-func selfDigest(exe string, deleted bool) string {
-	if d, err := fileDigest(exe); err == nil && !deleted {
-		return d
+// hasStagedCandidate reports whether dir may hold a staged schema-roll companion for target.
+// Skipping selfDigest when no staged directory for target exists avoids reading and hashing
+// the running executable on every startup or short-lived CLI invocation.
+func hasStagedCandidate(dir, target string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		// If dir is execute-only (searchable but not readable), fall back to checking selfDigest.
+		return true
 	}
-	if deleted {
-		if d, err := fileDigest("/proc/self/exe"); err == nil {
-			return d
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return true
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, SchemaStage) && executableFile(filepath.Join(dir, name, target)) {
+			return true
 		}
 	}
-	return ""
+	return false
+}
+
+type digestCacheKey struct {
+	path    string
+	size    int64
+	modTime int64
+	dev     uint64
+	ino     uint64
+}
+
+const maxDigestCacheEntries = 64
+
+var (
+	digestCacheMu   sync.Mutex
+	digestCache     = make(map[digestCacheKey]string)
+	deletedSelfOnce sync.Once
+	deletedSelfSum  string
+	fileDigestCalls atomic.Int64
+)
+
+// selfDigest is the SHA-256 of the running image, which names its staged schema-roll
+// directory. A replaced executable can no longer be read by path, so the process's own image
+// stands in for it. Results are cached in-process by file stat identity (or process-wide for
+// /proc/self/exe) so resolving multiple siblings does not re-hash the binary.
+func selfDigest(exe string, deleted bool) string {
+	if deleted {
+		deletedSelfOnce.Do(func() {
+			if d, err := fileDigest("/proc/self/exe"); err == nil {
+				deletedSelfSum = d
+			}
+		})
+		return deletedSelfSum
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return ""
+	}
+	key := digestCacheKey{
+		path:    exe,
+		size:    info.Size(),
+		modTime: info.ModTime().UnixNano(),
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		key.dev = uint64(st.Dev)
+		key.ino = uint64(st.Ino)
+	}
+	digestCacheMu.Lock()
+	if d, ok := digestCache[key]; ok {
+		digestCacheMu.Unlock()
+		return d
+	}
+	digestCacheMu.Unlock()
+
+	d, err := fileDigest(exe)
+	if err != nil {
+		return ""
+	}
+	digestCacheMu.Lock()
+	if len(digestCache) >= maxDigestCacheEntries {
+		clear(digestCache)
+	}
+	digestCache[key] = d
+	digestCacheMu.Unlock()
+	return d
 }
 
 func fileDigest(path string) (string, error) {
+	fileDigestCalls.Add(1)
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err

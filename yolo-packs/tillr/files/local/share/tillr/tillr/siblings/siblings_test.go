@@ -216,3 +216,93 @@ func TestCurrentPackSiblingBeforePATH(t *testing.T) {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
 	}
 }
+
+func TestResolveSkipsSelfDigestWithoutStagedSchemaRoll(t *testing.T) {
+	dir := t.TempDir()
+	self := put(t, filepath.Join(dir, "tillr-drain"), "self")
+	want := put(t, filepath.Join(dir, "tillr-run"), "run")
+
+	before := fileDigestCalls.Load()
+	got, err := Resolve("", self, "tillr-run", pathHas("/p/tillr-run"))
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 0 {
+		t.Fatalf("Resolve hashed self %d times without any staged schema-roll dir", calls)
+	}
+
+	// A staged directory for a different target still must not hash self.
+	put(t, filepath.Join(dir, SchemaStage+hex64, "tillr-gate"), "gate")
+	before = fileDigestCalls.Load()
+	got, err = Resolve("", self, "tillr-run", pathHas("/p/tillr-run"))
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 0 {
+		t.Fatalf("Resolve hashed self %d times when staged dir lacked target", calls)
+	}
+}
+
+func TestResolveCachesSelfDigestByStatAndInvalidatesOnChange(t *testing.T) {
+	dir := t.TempDir()
+	self := put(t, filepath.Join(dir, "tillr-drain"), "image-one")
+	d1, err := fileDigest(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedRun := put(t, filepath.Join(dir, SchemaStage+d1, "tillr-run"), "staged-run")
+	stagedItem := put(t, filepath.Join(dir, SchemaStage+d1, "tillr-item"), "staged-item")
+
+	// Clear cache entry from fileDigest? No, fileDigest() doesn't populate digestCache,
+	// so the first Resolve below will populate it.
+	before := fileDigestCalls.Load()
+	got, err := Resolve("", self, "tillr-run", pathHas("/p"))
+	if err != nil || got != stagedRun {
+		t.Fatalf("first resolve: got %q, %v; want %q", got, err, stagedRun)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 1 {
+		t.Fatalf("first resolve hashed self %d times, want 1", calls)
+	}
+
+	before = fileDigestCalls.Load()
+	got, err = Resolve("", self, "tillr-item", pathHas("/p"))
+	if err != nil || got != stagedItem {
+		t.Fatalf("second resolve: got %q, %v; want %q", got, err, stagedItem)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 0 {
+		t.Fatalf("second resolve re-hashed unchanged self %d times, want 0", calls)
+	}
+
+	// Replace self on disk with new content/size: cache must invalidate and re-hash.
+	put(t, self, "image-two-longer")
+	d2, err := fileDigest(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedRun2 := put(t, filepath.Join(dir, SchemaStage+d2, "tillr-run"), "staged-run-2")
+
+	before = fileDigestCalls.Load()
+	got, err = Resolve("", self, "tillr-run", pathHas("/p"))
+	if err != nil || got != stagedRun2 {
+		t.Fatalf("updated self resolve: got %q, %v; want %q", got, err, stagedRun2)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 1 {
+		t.Fatalf("updated self resolve hashed %d times, want 1", calls)
+	}
+}
+
+func TestSelfDigestDeletedMemoizes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tillr-drain")
+	first := selfDigest(path, true)
+	if first == "" {
+		t.Skip("/proc/self/exe not readable in this environment")
+	}
+	before := fileDigestCalls.Load()
+	second := selfDigest(path, true)
+	if second != first {
+		t.Fatalf("deleted selfDigest changed: %q vs %q", first, second)
+	}
+	if calls := fileDigestCalls.Load() - before; calls != 0 {
+		t.Fatalf("deleted selfDigest re-hashed /proc/self/exe %d times", calls)
+	}
+}
