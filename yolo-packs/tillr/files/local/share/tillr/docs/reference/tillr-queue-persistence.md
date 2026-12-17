@@ -34,7 +34,7 @@ vantage:
 
 # Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory
 
-> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `53f04c6900` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `3ce4e2e05c` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-20. UNMEASURED: the blocks' tests are the evidence.
 
