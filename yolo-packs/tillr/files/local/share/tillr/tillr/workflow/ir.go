@@ -199,6 +199,7 @@ type Stage struct {
 	Kind                    string              `json:"kind"`
 	Seat                    string              `json:"seat,omitempty"`
 	Access                  string              `json:"access,omitempty"`
+	Ending                  string              `json:"ending,omitempty"`
 	Role                    string              `json:"role,omitempty"`
 	Scope                   string              `json:"scope,omitempty"`
 	Checkpoint              bool                `json:"checkpoint,omitempty"`

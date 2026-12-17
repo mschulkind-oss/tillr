@@ -44,6 +44,34 @@ func TestCompileExistingJSONWorkflows(t *testing.T) {
 	}
 }
 
+func TestCompileJSONStageEndingAcceptsEveryTrackedWorkflow(t *testing.T) {
+	wfDir := filepath.Join("..", "..", "..", "config", "tillr", "workflows")
+	wf, err := CompileFile(filepath.Join(wfDir, "build-pieces@v1.json"), CompileOptions{Ref: "build-pieces@v1"})
+	if err != nil {
+		t.Fatalf("compile build-pieces@v1.json: %v", err)
+	}
+	if len(wf.Stages) == 0 || wf.Stages[0].Ending != "mechanic" {
+		t.Fatalf("build-pieces@v1 piece stage Ending = %q, want \"mechanic\"", wf.Stages[0].Ending)
+	}
+
+	entries, err := os.ReadDir(wfDir)
+	if err != nil {
+		t.Fatalf("readdir %s: %v", wfDir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		ref := strings.TrimSuffix(entry.Name(), ".json")
+		if _, err := CompileFile(filepath.Join(wfDir, entry.Name()), CompileOptions{Ref: ref}); err != nil {
+			if strings.Contains(err.Error(), "workflow-unknown-field") {
+				t.Fatalf("%s: rejected as unknown field: %v", entry.Name(), err)
+			}
+			t.Fatalf("compile %s: %v", entry.Name(), err)
+		}
+	}
+}
+
 func TestCompileJSONPreservesContracts(t *testing.T) {
 	cases := []struct {
 		name    string
