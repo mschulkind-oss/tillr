@@ -1,7 +1,6 @@
 # kind: required fields; optional fields after a semicolon
 access: MISSING EVIDENCE
 definition: CRITERIA EVIDENCE; DECISIONS
-delivery: FORK
 owner: QUESTION
 seat: TRIED MISSING
 tooling: COMMAND EVIDENCE PATHS

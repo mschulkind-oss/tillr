@@ -225,7 +225,6 @@ export const OBSTACLE_REQUIRED: Record<string, string[]> = {
 	tooling: ["COMMAND", "EVIDENCE", "PATHS"],
 	seat: ["TRIED", "MISSING"],
 	owner: ["QUESTION"],
-	delivery: ["FORK"],
 };
 
 // Optional fields: a report may carry them, and omitting one never makes it incomplete.
@@ -324,17 +323,6 @@ export function obstacleProblem(text: string): string {
 			if (path.startsWith("/") || path === ".." || path.startsWith("../")) return `the ${kind} obstacle's \`PATHS:\` must be repository-relative, and ${path} is not`;
 		}
 	}
-	if (kind === "delivery") {
-		const problem = forkProblem(fields.FORK);
-		if (problem) return `the ${kind} obstacle's \`FORK:\` ${problem}`;
-	}
-	return "";
-}
-
-// forkProblem answers what makes a delivery obstacle's FORK value invalid, or "" when it is one fork name.
-export function forkProblem(fork: string): string {
-	const value = fork.trim();
-	if (value.split(/\s+/).length !== 1 || /[,/]/.test(value)) return `must be one fork name with no comma or slash, and ${JSON.stringify(value)} is not`;
 	return "";
 }
 

@@ -1896,3 +1896,13 @@ func TestOfferCheckStaleTransientRefusalIsRunAgainNotReplayed(t *testing.T) {
 		})
 	}
 }
+
+func TestObstacleToolRefusesAKindSettleRefusesAtCallTime(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"delivery", "fence"} {
+		_, err := validateObstacle(map[string]any{"kind": kind, "fork": "pi", "evidence": "e"})
+		if err == nil || !strings.Contains(err.Error(), `Invalid obstacle kind "`+kind+`"; expected one of access, definition, owner, seat, tooling, trunk.`) {
+			t.Fatalf("kind %q: err = %v", kind, err)
+		}
+	}
+}

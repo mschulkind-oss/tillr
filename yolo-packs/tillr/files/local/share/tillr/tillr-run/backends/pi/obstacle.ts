@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakesAsync, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
+import { OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakesAsync, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
 import { checkObstacleTrunkGuard, readEffectiveBase } from "./rebase_trunk.ts";
 import { awaitEndingCall } from "./ending-call.ts";
 
@@ -29,7 +29,6 @@ export interface ObstacleArgs {
 	tried?: string;
 	missing?: string;
 	question?: string;
-	fork?: string;
 }
 
 export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields: Record<string, string> } {
@@ -65,10 +64,6 @@ export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields
 				throw new Error(`The ${kind} obstacle's paths must be repository-relative, and ${path} is not.`);
 			}
 		}
-	}
-	if (kind === "delivery") {
-		const problem = forkProblem(fields.FORK);
-		if (problem) throw new Error(`The ${kind} obstacle's fork ${problem}.`);
 	}
 	return { kind, fields };
 }
@@ -176,7 +171,6 @@ export default function obstacle(pi: any) {
 				tried: { type: "string" },
 				missing: { type: "string" },
 				question: { type: "string" },
-				fork: { type: "string", description: "For a delivery obstacle, name the one fork from the repository fork catalog the change belongs in." },
 			},
 			additionalProperties: false,
 		},

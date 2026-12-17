@@ -144,16 +144,14 @@
   "ending": false
  },
  {
-  "name": "delivery complete",
+  "name": "delivery is not a kind",
   "report": "OBSTACLE: delivery\nFORK: pi\nRESULT: blocked",
-  "ending": true,
-  "kind": "delivery"
+  "ending": false
  },
  {
-  "name": "delivery tool-call form",
+  "name": "delivery tool-call form is not a kind",
   "report": "obstacle: delivery\nfork: pi\nRESULT: blocked",
-  "ending": true,
-  "kind": "delivery"
+  "ending": false
  },
  {
   "name": "delivery missing fork",

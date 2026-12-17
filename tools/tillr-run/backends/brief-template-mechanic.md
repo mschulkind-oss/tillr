@@ -93,7 +93,7 @@ Run each of these. Leave the full landing gate to the loop at landing time.
 
 The goal of this run is one commit in the target that meets the criteria above. Do not end your turn until that commit exists and its verification has run.
 
-The only other ending is an **obstacle** (`definition`, `trunk`, `tooling`, `seat`, `owner`, `access`, or `delivery`).
+The only other ending is an **obstacle** (`definition`, `trunk`, `tooling`, `seat`, `owner`, or `access`).
 
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
