@@ -366,7 +366,10 @@ func TestDoctorConsumerRepoSilentAboutRolledBinary(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
-	if strings.Contains(stdout, "rolled-binary") || strings.Contains(stdout, "tillr-roll") {
+	// The fixture root is printed in store/settings paths; scrub it so a TMPDIR
+	// containing "tillr-roll" (as under `just tillr-roll`) cannot false-positive.
+	scrubbed := strings.ReplaceAll(stdout, root, "<root>")
+	if strings.Contains(scrubbed, "rolled-binary") || strings.Contains(scrubbed, "tillr-roll") {
 		t.Fatalf("consumer repo emitted rolled-binary output: %s", stdout)
 	}
 }
