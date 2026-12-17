@@ -129,6 +129,12 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 	if len(failingIndices) == 0 {
 		return nil
 	}
+	// Host ENOSPC is environmental: bisecting, reverting, or filing a fixer would blame a commit.
+	for _, idx := range failingIndices {
+		if c := run.Checks[idx]; heavyHostNoSpace(c) {
+			return Externalf("heavy %s failed on a host out of space (%s); environmental, no commit attributed", c.CheckID, hostNoSpaceText)
+		}
+	}
 
 	// 1. Find culprit landing commit via FirstRed bisection when base != tip.
 	culpritByCheck := make(map[string]string, len(failingIndices))
