@@ -43,35 +43,49 @@ const (
 
 // Options configures one retention/GC pass over a repository's .tillr/ tree.
 type Options struct {
-	Root                     string
-	Store                    string
-	LaneRoot                 string
-	RetainAge                time.Duration
-	RetainAgeSet             bool
-	MaxLoopRuns              int
-	MaxLoopRunsSet           bool
-	MaxLoopBytes             int64
-	MaxLoopBytesSet          bool
-	MaxLaneScratchRuns       int
-	MaxLaneScratchRunsSet    bool
-	MaxScratchBytes          int64
-	MaxScratchBytesSet       bool
-	CacheDirs                []CacheDirBudget
-	CacheHome                string
-	IncludeDefaultCacheDirs  bool
-	ShardScanRoots           []string
-	IncludeDefaultShardRoots bool
-	ShardMaxAge              time.Duration
-	ShardMaxAgeSet           bool
-	ShardMaxBytes            int64
-	ShardMaxBytesSet         bool
-	MaxItemsPerPass          int
-	DryRun                   bool
-	Now                      time.Time
-	ActiveLanes              map[string]bool
-	ActiveRuns               map[string]bool
-	HasLiveProcess           func(path string) bool
-	GitEnv                   []string
+	Root                               string
+	Store                              string
+	LaneRoot                           string
+	RetainAge                          time.Duration
+	RetainAgeSet                       bool
+	MaxLoopRuns                        int
+	MaxLoopRunsSet                     bool
+	MaxLoopBytes                       int64
+	MaxLoopBytesSet                    bool
+	MaxLaneScratchRuns                 int
+	MaxLaneScratchRunsSet              bool
+	MaxScratchBytes                    int64
+	MaxScratchBytesSet                 bool
+	CacheDirs                          []CacheDirBudget
+	CacheHome                          string
+	IncludeDefaultCacheDirs            bool
+	ShardScanRoots                     []string
+	IncludeDefaultShardRoots           bool
+	ShardMaxAge                        time.Duration
+	ShardMaxAgeSet                     bool
+	ShardMaxBytes                      int64
+	ShardMaxBytesSet                   bool
+	MaxItemsPerPass                    int
+	RollScanRoots                      []string
+	IncludeDefaultRollRoots            bool
+	RollMaxAge                         time.Duration
+	RollMaxAgeSet                      bool
+	RollMaxBytes                       int64
+	RollMaxBytesSet                    bool
+	DurableWorktreeRoots               []string
+	IncludeDefaultDurableWorktreeRoots bool
+	DurableWorktreeMaxAge              time.Duration
+	DurableWorktreeMaxAgeSet           bool
+	DurableWorktreeMaxCount            int
+	DurableWorktreeMaxCountSet         bool
+	DurableWorktreeMaxBytes            int64
+	DurableWorktreeMaxBytesSet         bool
+	DryRun                             bool
+	Now                                time.Time
+	ActiveLanes                        map[string]bool
+	ActiveRuns                         map[string]bool
+	HasLiveProcess                     func(path string) bool
+	GitEnv                             []string
 }
 
 // Entry records one inspected directory that was pruned (or would be pruned in
@@ -87,23 +101,25 @@ type Entry struct {
 
 // Report summarizes one retention/GC pass.
 type Report struct {
-	DryRun          bool      `json:"dry_run"`
-	RetainAge       string    `json:"retain_age"`
-	MaxLoopRuns     int       `json:"max_loop_runs"`
-	MaxLoopBytes    int64     `json:"max_loop_bytes,omitempty"`
-	CutoffAt        time.Time `json:"cutoff_at"`
-	PrunedLanes     []Entry   `json:"pruned_lanes,omitempty"`
-	PrunedWorktrees []Entry   `json:"pruned_worktrees,omitempty"`
-	PrunedScratch   []Entry   `json:"pruned_scratch,omitempty"`
-	PrunedLoopRuns  []Entry   `json:"pruned_loop_runs,omitempty"`
-	PrunedCache     []Entry   `json:"pruned_cache,omitempty"`
-	PrunedShards    []Entry   `json:"pruned_shards,omitempty"`
-	Skipped         []Entry   `json:"skipped,omitempty"`
-	KeptLoopRuns    int       `json:"kept_loop_runs"`
-	KeptLoopBytes   int64     `json:"kept_loop_bytes,omitempty"`
-	DeferredCount   int       `json:"deferred_count,omitempty"`
-	FreedBytes      int64     `json:"freed_bytes"`
-	Errors          []string  `json:"errors,omitempty"`
+	DryRun                 bool      `json:"dry_run"`
+	RetainAge              string    `json:"retain_age"`
+	MaxLoopRuns            int       `json:"max_loop_runs"`
+	MaxLoopBytes           int64     `json:"max_loop_bytes,omitempty"`
+	CutoffAt               time.Time `json:"cutoff_at"`
+	PrunedLanes            []Entry   `json:"pruned_lanes,omitempty"`
+	PrunedWorktrees        []Entry   `json:"pruned_worktrees,omitempty"`
+	PrunedScratch          []Entry   `json:"pruned_scratch,omitempty"`
+	PrunedLoopRuns         []Entry   `json:"pruned_loop_runs,omitempty"`
+	PrunedCache            []Entry   `json:"pruned_cache,omitempty"`
+	PrunedShards           []Entry   `json:"pruned_shards,omitempty"`
+	PrunedRollDirs         []Entry   `json:"pruned_roll_dirs,omitempty"`
+	PrunedDurableWorktrees []Entry   `json:"pruned_durable_worktrees,omitempty"`
+	Skipped                []Entry   `json:"skipped,omitempty"`
+	KeptLoopRuns           int       `json:"kept_loop_runs"`
+	KeptLoopBytes          int64     `json:"kept_loop_bytes,omitempty"`
+	DeferredCount          int       `json:"deferred_count,omitempty"`
+	FreedBytes             int64     `json:"freed_bytes"`
+	Errors                 []string  `json:"errors,omitempty"`
 }
 
 // ParseDuration parses a Go duration string (e.g. "168h", "30m", "0") or a
@@ -216,21 +232,14 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	// 1. Prune stale terminal lane directories and reclaim clean idle/terminal
 	// per-item worktrees under .tillr/lanes, .tillr/items, and any explicit LaneRoot.
 	laneRoots := CollectLaneRoots(root, opts.LaneRoot)
-	removedAnyWorktree := false
 	for _, laneRoot := range laneRoots {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		removedWT, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, &rep, &prunedTotal, withinBudget)
+		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, &rep, &prunedTotal, withinBudget)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 		}
-		if removedWT {
-			removedAnyWorktree = true
-		}
-	}
-	if removedAnyWorktree && !opts.DryRun {
-		_ = runGit(ctx, root, opts.GitEnv, "worktree", "prune")
 	}
 	gcIdlePoolSlotBranches(ctx, root, laneRoots, opts, &rep)
 
@@ -365,6 +374,99 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		rep.FreedBytes += shardRep.FreedBytes
 		rep.DeferredCount += shardRep.DeferredCount
 		rep.Errors = append(rep.Errors, shardRep.Errors...)
+	}
+
+	// 6. Bounded retention for orphaned roll/build staging directories and
+	// stale clean durable linked worktrees (D-TSP6, D-TSP7).
+	rollRoots := append([]string{}, opts.RollScanRoots...)
+	if opts.IncludeDefaultRollRoots {
+		rollRoots = append(rollRoots, DefaultRollScanRoots()...)
+	}
+	durableRoots := append([]string{}, opts.DurableWorktreeRoots...)
+	if opts.IncludeDefaultDurableWorktreeRoots {
+		durableRoots = append(durableRoots, DefaultDurableWorktreeRoots(root)...)
+	}
+	if len(rollRoots) > 0 {
+		if ctx.Err() != nil {
+			return rep, ctx.Err()
+		}
+		rollOpts := RollSweepOptions{
+			Roots:          rollRoots,
+			MaxAge:         opts.RollMaxAge,
+			MaxAgeSet:      opts.RollMaxAgeSet,
+			MaxBytes:       opts.RollMaxBytes,
+			MaxBytesSet:    opts.RollMaxBytesSet,
+			DryRun:         opts.DryRun,
+			Now:            now,
+			HasLiveProcess: opts.HasLiveProcess,
+		}
+		rollBudgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
+		if opts.MaxItemsPerPass > 0 && !rollBudgetExhausted {
+			rollOpts.MaxItemsPerPass = opts.MaxItemsPerPass - prunedTotal
+		}
+		if rollBudgetExhausted {
+			rollOpts.DryRun = true
+		}
+		rollRep, err := SweepStaleRollDirs(ctx, rollOpts)
+		if err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+		} else if rollBudgetExhausted {
+			rep.DeferredCount += len(rollRep.Pruned) + rollRep.DeferredCount
+		} else {
+			prunedTotal += len(rollRep.Pruned)
+			rep.PrunedRollDirs = append(rep.PrunedRollDirs, rollRep.Pruned...)
+			rep.Skipped = append(rep.Skipped, rollRep.Skipped...)
+			rep.FreedBytes += rollRep.FreedBytes
+			rep.DeferredCount += rollRep.DeferredCount
+			rep.Errors = append(rep.Errors, rollRep.Errors...)
+		}
+	}
+	if len(durableRoots) > 0 {
+		if ctx.Err() != nil {
+			return rep, ctx.Err()
+		}
+		activePaths := durableActivePaths(laneRoots, snap.activeLanes)
+		wtOpts := DurableWorktreeSweepOptions{
+			RepoRoot:       root,
+			Roots:          durableRoots,
+			ActivePaths:    activePaths,
+			MaxAge:         opts.DurableWorktreeMaxAge,
+			MaxAgeSet:      opts.DurableWorktreeMaxAgeSet,
+			MaxCount:       opts.DurableWorktreeMaxCount,
+			MaxCountSet:    opts.DurableWorktreeMaxCountSet,
+			MaxBytes:       opts.DurableWorktreeMaxBytes,
+			MaxBytesSet:    opts.DurableWorktreeMaxBytesSet,
+			DryRun:         opts.DryRun,
+			Now:            now,
+			HasLiveProcess: opts.HasLiveProcess,
+			GitEnv:         opts.GitEnv,
+		}
+		wtBudgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
+		if opts.MaxItemsPerPass > 0 && !wtBudgetExhausted {
+			wtOpts.MaxItemsPerPass = opts.MaxItemsPerPass - prunedTotal
+		}
+		if wtBudgetExhausted {
+			wtOpts.DryRun = true
+		}
+		wtRep, err := SweepStaleDurableWorktrees(ctx, wtOpts)
+		if err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+		} else if wtBudgetExhausted {
+			rep.DeferredCount += len(wtRep.Pruned) + wtRep.DeferredCount
+		} else {
+			prunedTotal += len(wtRep.Pruned)
+			rep.PrunedDurableWorktrees = append(rep.PrunedDurableWorktrees, wtRep.Pruned...)
+			rep.Skipped = append(rep.Skipped, wtRep.Skipped...)
+			rep.FreedBytes += wtRep.FreedBytes
+			rep.DeferredCount += wtRep.DeferredCount
+			rep.Errors = append(rep.Errors, wtRep.Errors...)
+		}
+	}
+
+	// Unconditional: reap stale .git/worktrees admin entries after lane and
+	// durable-worktree collection (D-TSP5 step 2).
+	if !opts.DryRun {
+		_ = runGit(ctx, root, opts.GitEnv, "worktree", "prune")
 	}
 
 	return rep, nil

@@ -52,17 +52,19 @@ func gcFace(args []string) int {
 
 	var probeErr error
 	rep, err := dirgc.Run(context.Background(), drain.PendingCheckoutLanes, dirgc.Options{
-		Root:            *root,
-		Store:           *storePath,
-		LaneRoot:        *laneRoot,
-		RetainAge:       retainAge,
-		RetainAgeSet:    true,
-		MaxLoopRuns:     *maxLoopRuns,
-		MaxLoopRunsSet:  true,
-		MaxItemsPerPass: *maxItems,
-		DryRun:          *dryRun,
-		Now:             time.Now().UTC(),
-		HasLiveProcess:  drain.LiveChildProcessChecker(*storePath, func(err error) { probeErr = err }),
+		Root:                               *root,
+		Store:                              *storePath,
+		LaneRoot:                           *laneRoot,
+		RetainAge:                          retainAge,
+		RetainAgeSet:                       true,
+		MaxLoopRuns:                        *maxLoopRuns,
+		MaxLoopRunsSet:                     true,
+		MaxItemsPerPass:                    *maxItems,
+		DryRun:                             *dryRun,
+		Now:                                time.Now().UTC(),
+		HasLiveProcess:                     drain.LiveChildProcessChecker(*storePath, func(err error) { probeErr = err }),
+		IncludeDefaultRollRoots:            true,
+		IncludeDefaultDurableWorktreeRoots: true,
 	})
 	if err != nil {
 		return fail(err)
@@ -102,6 +104,12 @@ func gcFace(args []string) int {
 	}
 	for _, e := range rep.PrunedLoopRuns {
 		fmt.Printf("  %s loop-run %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, e := range rep.PrunedRollDirs {
+		fmt.Printf("  %s roll-dir %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, e := range rep.PrunedDurableWorktrees {
+		fmt.Printf("  %s durable-worktree %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
 	}
 	for _, errMsg := range rep.Errors {
 		fmt.Fprintf(os.Stderr, "tillr-drain gc: %s\n", errMsg)

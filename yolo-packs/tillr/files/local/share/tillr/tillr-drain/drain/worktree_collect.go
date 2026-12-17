@@ -1882,22 +1882,24 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 	}
 
 	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
-		Root:            l.cfg.Root,
-		Store:           l.cfg.Store,
-		LaneRoot:        l.cfg.LaneRoot,
-		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
-		Now:             now,
-		ActiveLanes:     activeLanes,
-		ActiveRuns:      activeRuns,
-		HasLiveProcess:  l.liveChildProcessChecker(),
+		Root:                               l.cfg.Root,
+		Store:                              l.cfg.Store,
+		LaneRoot:                           l.cfg.LaneRoot,
+		MaxItemsPerPass:                    dirgc.DefaultPeriodicMaxItems,
+		Now:                                now,
+		ActiveLanes:                        activeLanes,
+		ActiveRuns:                         activeRuns,
+		HasLiveProcess:                     l.liveChildProcessChecker(),
+		IncludeDefaultRollRoots:            true,
+		IncludeDefaultDurableWorktreeRoots: true,
 	})
 	if err != nil {
 		l.reportf("loop: periodic .tillr gc failed: %v\n", err)
 		return
 	}
-	if len(rep.PrunedLanes) > 0 || len(rep.PrunedWorktrees) > 0 || len(rep.PrunedScratch) > 0 || len(rep.PrunedLoopRuns) > 0 {
-		l.reportf("loop: .tillr gc pruned %d lane(s), %d worktree(s), %d scratch dir(s), %d loop run(s) (freed %s)\n",
-			len(rep.PrunedLanes), len(rep.PrunedWorktrees), len(rep.PrunedScratch), len(rep.PrunedLoopRuns), worktreebudget.FormatBytes(rep.FreedBytes))
+	if len(rep.PrunedLanes) > 0 || len(rep.PrunedWorktrees) > 0 || len(rep.PrunedScratch) > 0 || len(rep.PrunedLoopRuns) > 0 || len(rep.PrunedRollDirs) > 0 || len(rep.PrunedDurableWorktrees) > 0 {
+		l.reportf("loop: .tillr gc pruned %d lane(s), %d worktree(s), %d scratch dir(s), %d loop run(s), %d roll dir(s), %d durable worktree(s) (freed %s)\n",
+			len(rep.PrunedLanes), len(rep.PrunedWorktrees), len(rep.PrunedScratch), len(rep.PrunedLoopRuns), len(rep.PrunedRollDirs), len(rep.PrunedDurableWorktrees), worktreebudget.FormatBytes(rep.FreedBytes))
 	}
 	if len(rep.PrunedWorktrees) > 0 || len(rep.PrunedLanes) > 0 {
 		if refs, sweepErr := SweepRefs(ctx, RefSweepRequest{
