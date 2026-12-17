@@ -228,7 +228,14 @@ func FixerExtraEnv(ctx context.Context) []string {
 
 // JudgeHeavy judges declaration-file heavy checks plus the legacy rolling checks
 // that have not yet migrated to declarations. Attribution runs exactly one named check.
+// A same-HEAD judgement already in flight for dir (whole tree or the same check) is shared,
+// not re-run; heavy-tree runs are capped at one at a time (see acquireRollingGateSlot).
 func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]HeavyCheck, error) {
+	return coalescedJudgeHeavy(ctx, cfg, dir, only)
+}
+
+// judgeHeavy is JudgeHeavy without coalescing.
+func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]HeavyCheck, error) {
 	if strings.HasPrefix(only, GoTestPrefix) {
 		return JudgeHeavyGo(ctx, cfg, dir, only)
 	}

@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -2306,7 +2308,31 @@ func (s *ProcessSteps) changedPaths(candidate Candidate) ([]string, error) {
 // Replay re-runs a named set of checks on one revision in a scratch worktree, and answers
 // which of them are red. It is the trunk-already-red replay's program: it judges the base,
 // never the candidate, so it takes no candidate verdict and writes no record.
+// replayFlights and rollingFlights coalesce duplicate in-flight heavy-tree triggers on the
+// direct replay (step examination) and rolling (trunk proof) paths, the same way
+// gatespans.JudgeHeavy coalesces same-HEAD judgements. A duplicate with the same checkout
+// (or candidate worktree), HEAD and check set shares the in-flight run's outcome instead of
+// starting another tillr-loop, and so another heavy-tree gate run.
+var (
+	replayFlights  = gatespans.NewFlightGroup[string, ReplayOutcome]()
+	rollingFlights = gatespans.NewFlightGroup[string, RollingOutcome]()
+)
+
+func replayFlightKey(worktree, rev string, checks []string) string {
+	sorted := append([]string(nil), checks...)
+	sort.Strings(sorted)
+	return strings.Join(append([]string{worktree, rev}, sorted...), "\x00")
+}
+
 func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev string, checks []string) (ReplayOutcome, error) {
+	key := replayFlightKey(candidate.Worktree, rev, checks)
+	return replayFlights.Do(ctx, key, func() (ReplayOutcome, error) {
+		return s.replayOnce(ctx, candidate, rev, checks)
+	})
+}
+
+// replayOnce is Replay without coalescing.
+func (s *ProcessSteps) replayOnce(ctx context.Context, candidate Candidate, rev string, checks []string) (ReplayOutcome, error) {
 	if s.ReplayProgram == "" || len(checks) == 0 {
 		return ReplayOutcome{Rev: rev, Known: false, Detail: "no replay program configured"}, nil
 	}
@@ -2614,6 +2640,14 @@ func (s *ProcessSteps) RollingConfigured() bool {
 // run that failed without recording a failing span answers Known=false: it advances no
 // watermark and files no fixer, rather than inventing an empty failure list.
 func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (RollingOutcome, error) {
+	key := strings.Join([]string{s.Root, s.RollingProgram, baseSHA, tipSHA}, "\x00")
+	return rollingFlights.Do(ctx, key, func() (RollingOutcome, error) {
+		return s.rollingOnce(ctx, baseSHA, tipSHA)
+	})
+}
+
+// rollingOnce is Rolling without coalescing.
+func (s *ProcessSteps) rollingOnce(ctx context.Context, baseSHA, tipSHA string) (RollingOutcome, error) {
 	if s.RollingProgram == "" {
 		return RollingOutcome{Known: false}, nil
 	}

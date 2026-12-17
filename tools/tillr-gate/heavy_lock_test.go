@@ -1,0 +1,118 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func initHeavyLockRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	return root
+}
+
+func TestHeavyTreeLockSerializesSameRepoHolders(t *testing.T) {
+	t.Setenv(heavyTreeHeldEnv, "")
+	root := initHeavyLockRepo(t)
+
+	first, err := acquireHeavyTreeLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan func(), 1)
+	go func() {
+		rel, err := acquireHeavyTreeLock(root)
+		if err != nil {
+			t.Error(err)
+		}
+		acquired <- rel
+	}()
+	select {
+	case <-acquired:
+		t.Fatal("second heavy-tree run acquired the lock while the first held it")
+	case <-time.After(300 * time.Millisecond):
+	}
+	first()
+	select {
+	case rel := <-acquired:
+		rel()
+	case <-time.After(5 * time.Minute):
+		t.Fatal("second heavy-tree run never acquired the lock after the first released")
+	}
+}
+
+func TestHeavyTreeLockRefusesNestedChildOfHolder(t *testing.T) {
+	root := initHeavyLockRepo(t)
+	held, err := acquireHeavyTreeLock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	// A child process of the holder carries the holder's PID, not its own: it must be refused
+	// (not waited on, which would deadlock, and not let through, which would breach cap 1).
+	t.Setenv(heavyTreeHeldEnv, testLockPath(t, root)+"|"+strconv.Itoa(os.Getpid()+1))
+	done := make(chan error, 1)
+	go func() {
+		rel, err := acquireHeavyTreeLock(root)
+		if err == nil {
+			rel()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("nested heavy-tree run was let through beside its parent")
+		}
+	case <-time.After(5 * time.Minute):
+		t.Fatal("nested heavy-tree run waited on its parent's lock")
+	}
+}
+
+func TestHeavyTreeLockIgnoresMarkerOfAnotherRepository(t *testing.T) {
+	// A heavy-tree run in one repository (a test sandbox, say) must not be refused because an
+	// unrelated repository's holder marked its environment.
+	other := initHeavyLockRepo(t)
+	held, err := acquireHeavyTreeLock(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	root := initHeavyLockRepo(t)
+	t.Setenv(heavyTreeHeldEnv, testLockPath(t, other)+"|"+strconv.Itoa(os.Getpid()+1))
+	rel, err := acquireHeavyTreeLock(root)
+	if err != nil {
+		t.Fatalf("heavy-tree run in another repository refused: %v", err)
+	}
+	rel()
+}
+
+func testLockPath(t *testing.T, root string) string {
+	t.Helper()
+	common, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "heavy-tree.lock")
+}
+
+func TestHeavyTreeLockNoopOutsideGitRepo(t *testing.T) {
+	t.Setenv(heavyTreeHeldEnv, "")
+	dir := t.TempDir()
+	rel, err := acquireHeavyTreeLock(filepath.Clean(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel()
+	if _, statErr := os.Stat(filepath.Join(dir, "tillr-gate")); statErr == nil {
+		t.Fatal("lock directory created outside a git repository")
+	}
+}

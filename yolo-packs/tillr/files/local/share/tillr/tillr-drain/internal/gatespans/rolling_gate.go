@@ -31,11 +31,19 @@ type activeRollingGateRun struct {
 type rollingGateCoordinator struct {
 	mu     sync.Mutex
 	active map[rollingGateKey]*activeRollingGateRun
+	// slot holds one token while a heavy-tree run is in flight: every check, trunk proof,
+	// loop revision and step examination alike, so this process starts at most one heavy run.
+	slot chan struct{}
 }
 
-var defaultRollingGateCoordinator = &rollingGateCoordinator{
-	active: make(map[rollingGateKey]*activeRollingGateRun),
+func newRollingGateCoordinator() *rollingGateCoordinator {
+	return &rollingGateCoordinator{
+		active: make(map[rollingGateKey]*activeRollingGateRun),
+		slot:   make(chan struct{}, 1),
+	}
 }
+
+var defaultRollingGateCoordinator = newRollingGateCoordinator()
 
 type rollingSlotMeta struct {
 	PID        int    `json:"pid"`
@@ -159,8 +167,22 @@ func (c *rollingGateCoordinator) acquire(ctx context.Context, laneRoot, dir, che
 		break
 	}
 
+	select {
+	case c.slot <- struct{}{}:
+	case <-runCtx.Done():
+		cancelRun(nil)
+		c.mu.Lock()
+		if c.active[key] == entry {
+			delete(c.active, key)
+		}
+		close(entry.done)
+		c.mu.Unlock()
+		return nil, nil, context.Cause(runCtx)
+	}
+
 	releaseInProcess := sync.OnceFunc(func() {
 		cancelRun(nil)
+		<-c.slot
 		c.mu.Lock()
 		if c.active[key] == entry {
 			delete(c.active, key)
