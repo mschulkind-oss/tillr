@@ -309,7 +309,7 @@ func TestProposalLoopOrderCompletedOutputsAndRestart(t *testing.T) {
 				if mode == "accepted" && len(steps.runs) == 2 {
 					// The accepted snapshot must survive source edits and loop reconstruction.
 					if p := pendingForTest(t, f, "item-a"); p.Decision.Workflow.Revision == 1 {
-						writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/replacement@v1.json"), `broken source`)
+						writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/replacement@v1.json"), `{"name":"replacement","version":1,`+strings.ReplaceAll(replacementBody, "join", "joined")+`}`)
 						next := f.loop(t, steps, l.cfg.Stage)
 						next.cfg = l.cfg
 						l = next
