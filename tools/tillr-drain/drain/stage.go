@@ -109,6 +109,8 @@ type StageSpec struct {
 	// checkInputs are the files the read-only check of a conflict answer is staged with,
 	// as (name, body) pairs: the blocked item's statement and any prior contradictions.
 	checkInputs [][2]string
+	// checkHeadSHA is the candidate HEAD a conflict answer's check audits (the answer's commits).
+	checkHeadSHA string
 	// RepeatedCall is the repeating-call ending this dispatch answers
 	// (Decision.RepeatedCall). A non-nil value appends its note to the brief.
 	RepeatedCall *RepeatedCall
@@ -616,9 +618,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		spec.ObstacleAmendmentFacts = obstacleBriefFacts(*spec.BlockConflict, criteria, earlier, item.RequestFlaws())
 	}
 	briefBaseSHA := baseSHA
-	if judgeWorkflowNode(spec) {
+	if judgeWorkflowNode(spec) || conflictCheckNode(spec) {
 		// The judge reviews the writer's committed work from the item base, so its brief names
-		// that base rather than the writer's head that a continuation stages from.
+		// that base rather than the writer's head that a continuation stages from. A conflict
+		// answer's check diffs the same item base to its candidate head.
 		briefBaseSHA = itemBaseSHA
 	}
 	values, err := briefValuesFor(recorded, spec, target, targetKind, briefBaseSHA, durableDir, now().UTC())
@@ -1057,6 +1060,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
 				return err
 			}
+			head, err := s.git(ctx, target, "rev-parse", "HEAD")
+			if err != nil {
+				return err
+			}
+			spec.checkHeadSHA = strings.TrimSpace(head)
 		}
 		brief, err = s.workflowNodeBrief(spec, brief, true, fence)
 		if err != nil {

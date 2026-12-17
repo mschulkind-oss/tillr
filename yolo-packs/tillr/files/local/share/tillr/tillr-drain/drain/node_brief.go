@@ -217,6 +217,9 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		} else {
 			brief += "The answer's own report is withheld: judge the committed diff (item base to HEAD) and the tree, not the author's account of it.\n"
 		}
+		if spec.checkHeadSHA != "" {
+			brief += "Candidate HEAD (the answer's committed head, not the Base sha): " + spec.checkHeadSHA + ". The committed diff is `git diff <Base sha>..HEAD`.\n"
+		}
 	}
 	// Preserve report-only workflows; explicit inputs receive only their wired files.
 	// A conflict answer's check never reads the answer's narrative report.
