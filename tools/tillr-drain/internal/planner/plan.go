@@ -599,7 +599,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if err != nil {
 				return storelog.ReadFailure(err)
 			}
-			if abandoned {
+			if abandoned || unleasedKeptWithoutWorktree(tick, work, leasedLanes[work.Decision.LaneID]) {
 				continue
 			}
 			lanes[work.Decision.LaneID] = true
@@ -5452,6 +5452,17 @@ func (p *planner) recordPlannedStart(itemID string, exclusive bool, runKey strin
 	if exclusive {
 		p.activeExclusiveList = append(p.activeExclusiveList, entry)
 	}
+}
+
+// unleasedKeptWithoutWorktree reports a kept candidate that holds no live lease and whose
+// item worktree is gone. Under item worktrees such a reservation protects no checkout, so it
+// does not hold its lane for dispatch. Without a snapshot the lane stays held.
+func unleasedKeptWithoutWorktree(tick Pass, work *PendingWork, leased bool) bool {
+	if !tick.ItemWorktrees || tick.WorktreeSnapshot == nil || work.Candidate == nil || work.LaneKeepReason == "" || leased {
+		return false
+	}
+	u, ok := tick.WorktreeSnapshot.Items[work.Decision.ItemID]
+	return !ok || !u.HasWorktree
 }
 
 func (p *planner) needsNewWorktree(itemID string) bool {

@@ -356,6 +356,22 @@ func pendingOccupiesLane(tick Pass, w *pendingWork) bool {
 	return ok && u.HasWorktree
 }
 
+// reservationHolders names the items whose unfinished work holds lane's reservation, so a
+// reserved count can be traced without reading why --json. A busy lane with no unfinished
+// work is named by the lane itself, since item-worktree lanes are named for their item.
+func reservationHolders(works map[string]*pendingWork, tick Pass, lane string) []string {
+	var ids []string
+	for id, w := range works {
+		if !w.Done && !w.LaneReleased && w.Decision.LaneID == lane && pendingOccupiesLane(tick, w) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return []string{lane}
+	}
+	return ids
+}
+
 func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
 	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
 	head, err := r.EventHeadSeq()
@@ -731,6 +747,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 					answer.Summary.LanesExamining++
 				} else {
 					answer.Summary.LanesReserved++
+					answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
 				}
 			}
 			seen[lane] = true
@@ -748,8 +765,10 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			answer.Summary.LanesExamining++
 		} else {
 			answer.Summary.LanesReserved++
+			answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
 		}
 	}
+	sort.Strings(answer.Summary.ReservedHolders)
 	places := precomputedPlaces
 	if places == nil {
 		// The planner promotes repair work independently of the owner's order.
