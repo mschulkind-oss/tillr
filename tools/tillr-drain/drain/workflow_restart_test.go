@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
-	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -217,31 +215,10 @@ func TestWorkflowBetweenNodesShowsCurrentNode(t *testing.T) {
 }
 
 func TestWorkflowRestartMissingGitWorktreeRestagesFresh(t *testing.T) {
-	for _, mode := range []string{"dangling-pool-symlink", "dir-without-git"} {
+	for _, mode := range []string{"dir-without-git"} {
 		for _, index := range []int{0, 1} {
 			t.Run(fmt.Sprintf("%s/node%d", mode, index), func(t *testing.T) {
 				f, l, steps := restartGraphFixture(t)
-				var pool *lanepool.WarmPool
-				if mode == "dangling-pool-symlink" {
-					writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[pool]\nenabled = true\n")
-					runGit(t, f.root, "add", ".tillr.toml")
-					runGit(t, f.root, "commit", "-qm", "enable warm pool")
-					tier2 := t.TempDir()
-					pool = lanepool.NewWarmPool(lanepool.WarmPoolConfig{
-						RepoRoot: f.root,
-						LaneRoot: f.laneRoot,
-						MaxSlots: lanepool.DefaultMaxSlots(1, 0),
-						Getenv: func(key string) string {
-							if key == detachedpool.ScratchDirEnv {
-								return tier2
-							}
-							return os.Getenv(key)
-						},
-					})
-					t.Cleanup(func() { pool.DestroyIdle(context.Background()) })
-					l.cfg.Stage.(*LaneStager).WarmPool = pool
-				}
-
 				result := &LoopResult{}
 				for i := 0; i < index*2; i++ {
 					graphPass(t, l, result)
@@ -256,28 +233,13 @@ func TestWorkflowRestartMissingGitWorktreeRestagesFresh(t *testing.T) {
 				target := l.laneTarget("lane-1")
 				wantHead := runGit(t, target, "rev-parse", "HEAD")
 
-				// Simulate the lane worktree losing its .git after a timeout or relaunch:
-				// either a reclaimed/dangling .pool-lanes symlink or a directory without .git.
-				if mode == "dangling-pool-symlink" {
-					slot, err := filepath.EvalSymlinks(target)
-					if err != nil {
-						t.Fatalf("EvalSymlinks(%s): %v", target, err)
-					}
-					runGit(t, f.root, "worktree", "remove", "--force", slot)
-					if err := os.RemoveAll(slot); err != nil {
-						t.Fatalf("remove slot %s: %v", slot, err)
-					}
-					if _, err := os.Stat(filepath.Join(target, ".git")); !os.IsNotExist(err) {
-						t.Fatalf("expected dangling symlink without .git, got %v", err)
-					}
-				} else {
-					runGit(t, f.root, "worktree", "remove", "--force", target)
-					if err := os.MkdirAll(target, 0o755); err != nil {
-						t.Fatalf("mkdir %s: %v", target, err)
-					}
-					if _, err := os.Stat(filepath.Join(target, ".git")); !os.IsNotExist(err) {
-						t.Fatalf("expected directory without .git, got %v", err)
-					}
+				// Simulate the lane worktree losing its .git after a timeout or relaunch: a directory without .git.
+				runGit(t, f.root, "worktree", "remove", "--force", target)
+				if err := os.MkdirAll(target, 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", target, err)
+				}
+				if _, err := os.Stat(filepath.Join(target, ".git")); !os.IsNotExist(err) {
+					t.Fatalf("expected directory without .git, got %v", err)
 				}
 
 				next := replaceGraphLoop(t, f, l, steps)

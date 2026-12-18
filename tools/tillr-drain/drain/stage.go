@@ -199,12 +199,6 @@ type LaneStager struct {
 	Questions func(context.Context) QuestionSource
 	// GitEnv is extra NAME=value entries for git subprocesses; nil uses the process environment.
 	GitEnv []string
-	// WarmPool optionally supplies durable Tier-2 warm lane worktree slots (slot-0..slot-N)
-	// with selective clean and lockfile-hash-gated dependency sync.
-	WarmPool *lanepool.WarmPool
-	// WarmAcquireTimeout bounds how long ensureWorktree waits for a free warm slot
-	// before falling back to a dedicated worktree. Zero defaults to 30s.
-	WarmAcquireTimeout time.Duration
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
@@ -243,18 +237,6 @@ func (s *LaneStager) trunkRef() string {
 // without leaving a worktree behind, and a lane whose tree is somebody's unlanded work is
 // refused before the brief is written over the evidence.
 func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
-	var acquiredWarmSlot, acquiredWarmWorktree string
-	var acquiredWarmRelease func()
-	defer func() {
-		if retErr != nil && acquiredWarmRelease != nil {
-			if acquiredWarmWorktree != "" {
-				if target := resolveWarmSymlinkTarget(acquiredWarmWorktree); target != "" && samePath(target, acquiredWarmSlot) {
-					_ = os.Remove(acquiredWarmWorktree)
-				}
-			}
-			acquiredWarmRelease()
-		}
-	}()
 	endRead := timeHandoffPhase(ctx, "stage_read")
 	if err := checkItemID(spec.ItemID); err != nil {
 		endRead()
@@ -348,15 +330,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	if !isPoolLaneName(spec.LaneID) {
 		if _, statErr := os.Stat(primaryWorktree); os.IsNotExist(statErr) {
 			if spec.Continue {
-				_, slotPath, release, rErr := s.restoreCollectedWorktree(ctx, spec, laneDir, primaryWorktree)
-				if rErr != nil {
+				if rErr := s.restoreCollectedWorktree(ctx, spec, laneDir, primaryWorktree); rErr != nil {
 					endRead()
 					return Externalf("restoring collected worktree for %s: %v", spec.ItemID, rErr)
-				}
-				if release != nil {
-					acquiredWarmSlot = slotPath
-					acquiredWarmWorktree = primaryWorktree
-					acquiredWarmRelease = release
 				}
 			} else if spec.KeptHeadSHA == "" &&
 				((spec.Returned != nil && spec.Returned.Cause != RefusalConflict && spec.Returned.Cause != RefusalReverted && spec.Returned.Cause != RefusalLiveRun) ||
@@ -976,15 +952,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	endBrief()
 	if !spec.Continue && !spec.WorktreePrepared {
 		endWT := timeHandoffPhase(ctx, "ensure_worktree")
-		slotPath, release, err := s.ensureWorktreeWithWarmRelease(ctx, worktreeSpec, laneDir, primaryWorktree)
+		err := s.ensureWorktree(ctx, worktreeSpec, laneDir, primaryWorktree)
 		endWT()
 		if err != nil {
 			return err
-		}
-		if release != nil {
-			acquiredWarmSlot = slotPath
-			acquiredWarmWorktree = primaryWorktree
-			acquiredWarmRelease = release
 		}
 		if restoredFromPin != "" {
 			s.replayPinOntoBase(ctx, primaryWorktree, restoredFromPin, spec.BaseSHA)
@@ -1336,50 +1307,27 @@ func (s *LaneStager) readItem(ctx context.Context, itemID string) (stagedItem, e
 // the next run's tree. It also refuses a branch a live worktree has checked out, which the
 // branch scoping leaves as this lane's own directory moved aside; that one is refused by
 // name rather than left to git's `fatal:` line (refuseBranchHeld).
-func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) (bool, string, func(), error) {
+func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) error {
 	if isPoolLaneName(spec.LaneID) || spec.ItemID == "" {
-		return false, "", nil, nil
+		return nil
 	}
 	if _, err := os.Stat(worktree); err == nil {
-		return false, "", nil, nil
+		return nil
 	} else if !os.IsNotExist(err) {
-		return false, "", nil, err
+		return err
 	}
 	pinned, err := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}")
 	if err != nil {
-		return false, "", nil, fmt.Errorf("missing item branch pin %s: %w", itemPinRef(spec.ItemID), err)
+		return fmt.Errorf("missing item branch pin %s: %w", itemPinRef(spec.ItemID), err)
 	}
 	pinnedSHA := strings.TrimSpace(pinned)
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
-		return false, "", nil, err
+		return err
 	}
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
-		return false, "", nil, err
+		return err
 	}
 	branch := LaneBranch(s.LaneRoot, spec.LaneID)
-	poolCfg, _ := settings.ReadPool(s.Root)
-	if s.WarmPool != nil && poolCfg.EffectiveEnabled() {
-		if info, lerr := os.Lstat(worktree); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-			danglingTarget := resolveWarmSymlinkTarget(worktree)
-			if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
-				return false, "", nil, Externalf("removing dangling worktree symlink %s: %v", worktree, rmErr)
-			}
-			if danglingTarget != "" && s.WarmPool.Owns(danglingTarget) {
-				s.WarmPool.Release(ctx, danglingTarget)
-			}
-		}
-		slotPath, release, err := s.WarmPool.Acquire(ctx, branch, pinnedSHA)
-		if err != nil {
-			return false, "", nil, Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)
-		}
-		if err := os.Symlink(slotPath, worktree); err != nil {
-			release()
-			return false, "", nil, Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
-		}
-		s.WarmPool.NoteLinked(slotPath)
-		s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
-		return true, slotPath, release, nil
-	}
 	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
 		if err := s.clearWorktree(ctx, worktree); err != nil {
 			return err
@@ -1391,9 +1339,9 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 		s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
 		return nil
 	}); err != nil {
-		return false, "", nil, err
+		return err
 	}
-	return true, "", nil, nil
+	return nil
 }
 
 // replayPinOntoBase moves a worktree rebuilt from the item pin onto the attempt's recorded
@@ -1444,11 +1392,6 @@ func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, wor
 		return Externalf("staging node worktree %s at %s: %v", worktree, baseSHA, err)
 	}
 	return nil
-}
-
-func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) error {
-	_, _, err := s.ensureWorktreeWithWarmRelease(ctx, spec, laneDir, worktree)
-	return err
 }
 
 // recoverableInterruptedDirtyWorktree reports whether an uncovered dirty worktree
@@ -1520,104 +1463,49 @@ func (s *LaneStager) recoverableInterruptedDirtyWorktree(ctx context.Context, sp
 	return recoverable, err
 }
 
-func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec StageSpec, laneDir, worktree string) (string, func(), error) {
+func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) error {
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
-		return "", nil, err
+		return err
 	}
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
-		return "", nil, Externalf("creating the lane directory %s: %v", laneDir, err)
+		return Externalf("creating the lane directory %s: %v", laneDir, err)
 	}
 	// Any existing worktree is checked, whatever its head: reuse and clearing both delete
 	// untracked and modified files, so uncovered ones are refused before either runs.
 	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
 		status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 		if err != nil {
-			return "", nil, err
+			return err
 		}
 		if strings.TrimSpace(status) != "" {
 			covered, err := s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree)
 			if err != nil {
-				return "", nil, err
+				return err
 			}
 			if !covered {
 				recoverable, err := s.recoverableInterruptedDirtyWorktree(ctx, spec, laneDir, worktree)
 				if err != nil {
-					return "", nil, err
+					return err
 				}
 				if !recoverable {
 					first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
-					return "", nil, laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "commit or remove the files, or reset the lane deliberately", "lane %s holds uncommitted work (%s)", spec.LaneID, first)
+					return laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "commit or remove the files, or reset the lane deliberately", "lane %s holds uncommitted work (%s)", spec.LaneID, first)
 				}
 			}
 		}
 	} else if !os.IsNotExist(err) {
-		return "", nil, err
+		return err
 	}
 	endRefuse := timeHandoffPhase(ctx, "refuse_unlanded_commit")
 	if err := s.refuseUnlandedCommit(ctx, spec, worktree); err != nil {
 		endRefuse()
-		return "", nil, err
+		return err
 	}
 	endRefuse()
 	if err := s.refuseStaleBlockedByBase(ctx, spec); err != nil {
-		return "", nil, err
+		return err
 	}
-	poolCfg, _ := settings.ReadPool(s.Root)
 	branch := LaneBranch(s.LaneRoot, spec.LaneID)
-	if s.WarmPool != nil && poolCfg.EffectiveEnabled() {
-		linfo, lerr := os.Lstat(worktree)
-		if lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
-			if target, rerr := filepath.EvalSymlinks(worktree); rerr == nil && s.WarmPool.Owns(target) {
-				if err := s.WarmPool.ReuseSlot(ctx, target, branch, spec.BaseSHA); err != nil {
-					if !lanepool.IsSlotReferenced(err) {
-						return "", nil, Externalf("reusing warm lane slot %s: %v", target, err)
-					}
-					// Another live item still links this slot, so it must stay intact: detach only
-					// this item's symlink and acquire a fresh slot below.
-					if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
-						return "", nil, Externalf("removing colliding worktree symlink %s: %v", worktree, rmErr)
-					}
-					lerr = os.ErrNotExist
-				} else {
-					return "", nil, nil
-				}
-			} else if os.IsNotExist(rerr) {
-				danglingTarget := resolveWarmSymlinkTarget(worktree)
-				if rmErr := os.Remove(worktree); rmErr != nil && !os.IsNotExist(rmErr) {
-					return "", nil, Externalf("removing dangling worktree symlink %s: %v", worktree, rmErr)
-				}
-				if danglingTarget != "" && s.WarmPool.Owns(danglingTarget) {
-					s.WarmPool.Release(ctx, danglingTarget)
-				}
-				lerr = os.ErrNotExist
-			}
-		}
-		if os.IsNotExist(lerr) {
-			warmTimeout := s.WarmAcquireTimeout
-			if warmTimeout <= 0 {
-				warmTimeout = 30 * time.Second
-			}
-			acquireCtx, cancel := context.WithTimeout(ctx, warmTimeout)
-			slotPath, release, err := s.WarmPool.Acquire(acquireCtx, branch, spec.BaseSHA)
-			timedOut := (err != nil) && (errors.Is(err, context.DeadlineExceeded) || errors.Is(acquireCtx.Err(), context.DeadlineExceeded)) && ctx.Err() == nil
-			cancel()
-			if err != nil {
-				if timedOut {
-					// Warm pool is full or deadlocked; fall back to a dedicated worktree
-					// instead of blocking indefinitely under <worktree>.stage.lock.
-				} else {
-					return "", nil, Externalf("acquiring warm lane slot for %s: %v", spec.LaneID, err)
-				}
-			} else {
-				if err := os.Symlink(slotPath, worktree); err != nil {
-					release()
-					return "", nil, Externalf("linking warm lane slot %s to %s: %v", slotPath, worktree, err)
-				}
-				s.WarmPool.NoteLinked(slotPath)
-				return slotPath, release, nil
-			}
-		}
-	}
 	// The branch is scoped by the lane root, so the holder of it is never a lane in another
 	// root — but it can be this lane's own directory moved aside, and `worktree add -B`
 	// answers that with a `fatal:` line that names no lane. The check runs before the
@@ -1628,13 +1516,13 @@ func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec Sta
 	worktrees, err := listWorktrees(ctx, s.Root)
 	endList()
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	var existing *Worktree
 	for i := range worktrees {
 		wt := &worktrees[i]
 		if wt.Branch == "refs/heads/"+branch && !samePath(wt.Path, worktree) {
-			return "", nil, refuseBranchHeld(spec.LaneID, s.LaneRoot, branch, wt.Path)
+			return refuseBranchHeld(spec.LaneID, s.LaneRoot, branch, wt.Path)
 		}
 		if samePath(wt.Path, worktree) && !wt.Prunable {
 			existing = wt
@@ -1645,7 +1533,7 @@ func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec Sta
 		reused := s.tryReuseWorktree(ctx, worktree, branch, spec.BaseSHA, *existing)
 		endReuse()
 		if reused {
-			return "", nil, nil
+			return nil
 		}
 	}
 	err = withWorktreeRegistryLock(ctx, s.Root, func() error {
@@ -1660,7 +1548,7 @@ func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec Sta
 		endAdd()
 		return s.clearFailedAdd(ctx, worktree, err)
 	})
-	return "", nil, err
+	return err
 }
 
 // clearFailedAdd runs under the worktree registry lock after a `git worktree add` answered
@@ -1940,20 +1828,8 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 		return err
 	}
 	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		target, _ := filepath.EvalSymlinks(worktree)
-		if target == "" {
-			if raw, rerr := os.Readlink(worktree); rerr == nil && raw != "" {
-				if !filepath.IsAbs(raw) {
-					raw = filepath.Join(filepath.Dir(worktree), raw)
-				}
-				target = filepath.Clean(raw)
-			}
-		}
 		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
-			return Externalf("clearing warm lane symlink %s: %v", worktree, err)
-		}
-		if s.WarmPool != nil && target != "" && s.WarmPool.Owns(target) {
-			s.WarmPool.Release(ctx, target)
+			return Externalf("clearing symlink %s: %v", worktree, err)
 		}
 		return nil
 	}

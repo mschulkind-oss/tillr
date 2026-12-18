@@ -2627,7 +2627,6 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 	timeout := l.stageTimeout()
 	stageCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_ = l.warmLanePool()
 	err := stagelaunch.RetryGitConfigLock(stageCtx, waitFor, func() error {
 		return l.cfg.Stage.Stage(stageCtx, spec)
 	})

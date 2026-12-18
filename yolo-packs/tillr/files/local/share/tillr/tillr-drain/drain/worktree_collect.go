@@ -1740,7 +1740,6 @@ func (l *Loop) runWorktreeCollection(ctx context.Context) {
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		l.reportf("loop: ended-item lane cleanup failed: %v\n", err)
 	}
-	l.reconcileWarmLaneSlots(ctx)
 	if l.cfg.ItemWorktrees {
 		if snap, err := l.collectIdleWorktrees(ctx); err == nil {
 			l.actors.SetCachedWorktreeSnapshot(snap)
@@ -2131,9 +2130,6 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			}
 		}
 	}
-	if reapedAny {
-		l.reconcileWarmLaneSlots(ctx)
-	}
 	return reapedAny, nil
 }
 
@@ -2391,7 +2387,7 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
 				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
 			} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
-				// Dangling warm-pool symlink still needs cleanup.
+				// A dangling symlink still needs cleanup.
 				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
 			}
 		}
@@ -2682,20 +2678,8 @@ func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error
 		}
 	}
 	if info, err := os.Lstat(worktree); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		target, _ := filepath.EvalSymlinks(worktree)
-		if target == "" {
-			if raw, rerr := os.Readlink(worktree); rerr == nil && raw != "" {
-				if !filepath.IsAbs(raw) {
-					raw = filepath.Join(filepath.Dir(worktree), raw)
-				}
-				target = filepath.Clean(raw)
-			}
-		}
 		if err := os.Remove(worktree); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("removing warm lane symlink %s: %w", worktree, err)
-		}
-		if wp := l.warmLanePool(); wp != nil && target != "" && wp.Owns(target) {
-			wp.Release(ctx, target)
+			return fmt.Errorf("removing symlink %s: %w", worktree, err)
 		}
 		return nil
 	}

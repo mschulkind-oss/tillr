@@ -145,50 +145,6 @@ type ProcessSteps struct {
 	selfExe          string
 	detachedPoolMu   sync.Mutex
 	detachedPool     *detachedpool.Pool
-	warmLanePoolMu   sync.Mutex
-	warmLanePool     *lanepool.WarmPool
-}
-
-// WarmLanePool returns the shared Tier-2 warm lane worktree pool for this ProcessSteps,
-// creating it lazily on first use and updating its slot bound to ordinary + express + 2.
-func (s *ProcessSteps) WarmLanePool(poolCfg settings.Pool, ordinary, express int) *lanepool.WarmPool {
-	if s == nil {
-		return nil
-	}
-	s.warmLanePoolMu.Lock()
-	defer s.warmLanePoolMu.Unlock()
-	if s.warmLanePool == nil {
-		s.warmLanePool = lanepool.NewWarmPool(lanepool.WarmPoolConfig{
-			RepoRoot:         s.Root,
-			LaneRoot:         s.LaneRoot,
-			Tier2Dir:         poolCfg.Tier2Dir,
-			MaxSlots:         lanepool.DefaultMaxSlots(ordinary, express),
-			PreservePaths:    poolCfg.PreservePaths,
-			Lockfiles:        poolCfg.Lockfiles,
-			DepsSyncCmd:      poolCfg.DepsSyncCmd,
-			Getenv:           s.childEnvValue,
-			WithRegistryLock: withWorktreeRegistryLock,
-			AuthorizeRoot:    authorizeWorktreeRoot,
-			UnlockWorktree:   unlockRegisteredWorktree,
-		})
-	} else {
-		s.warmLanePool.SetMaxSlots(ordinary, express)
-	}
-	return s.warmLanePool
-}
-
-// CloseWarmLanePool marks the Tier-2 warm lane pool closed while leaving Tier-2
-// slots intact on disk across restarts.
-func (s *ProcessSteps) CloseWarmLanePool() {
-	if s == nil {
-		return
-	}
-	s.warmLanePoolMu.Lock()
-	pool := s.warmLanePool
-	s.warmLanePoolMu.Unlock()
-	if pool != nil {
-		pool.Close()
-	}
 }
 
 func (s *ProcessSteps) detachedWorktreePool() *detachedpool.Pool {
