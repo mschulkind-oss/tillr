@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/setupcheck"
 	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
@@ -687,9 +688,10 @@ func LoadWorkflowWith(root, ref string, policy *SeatPolicy, args map[string]any)
 var ErrInstallRootUnavailable = errors.New("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
 
 // resolveWorkflowPath returns the configured/built-in charter workflow file when it exists,
-// then root's config/tillr/workflows file, else the installed one. A workflow found in none
-// of those places returns its repository path, so the load reports the missing file. Only an
-// unlocatable installation root is an error of its own.
+// then root's config/tillr/workflows file, then the embedded git-lean charter workflow,
+// else the installed one. A workflow found in none of those places returns its repository
+// path, so the load reports the missing file. Only an unlocatable installation root is an
+// error of its own.
 func resolveWorkflowPath(root, ref string) (string, error) {
 	if charterPath, _, found, err := setupcheck.ResolveCharterWorkflowFile(root, ref); err != nil {
 		return "", err
@@ -703,6 +705,11 @@ func resolveWorkflowPath(root, ref string) (string, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
+	}
+	if builtinPath, ok, err := definition.BuiltinWorkflowFile(definition.GitLeanName, ref); err != nil {
+		return "", err
+	} else if ok {
+		return builtinPath, nil
 	}
 	dir, err := installedWorkflowsDir()
 	if err != nil {

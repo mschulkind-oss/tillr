@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -75,6 +77,31 @@ func invokeInDir(t *testing.T, dir, installRoot string, args ...string) (int, st
 
 func TestBriefTemplateInstallDefaults(t *testing.T) {
 	root, storePath, policyPath := setupConsumerRepo(t)
+	// Declare a non-builtin charter without a bundled brief_template so resolution
+	// exercises the installed tillr-run template fallback instead of git-lean's default.
+	s, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customDef, err := definition.GitLean()
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	customDef.Name = "custom-consumer"
+	customDef.BriefTemplate = ""
+	rawDef, err := json.Marshal(customDef)
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(context.Background(), s, rawDef); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	// Place a decoy tools/tillr-run/backends/brief-template.md in the consumer repo.
 	decoy := filepath.Join(root, "tools", "tillr-run", "backends", "brief-template.md")
 	if err := os.MkdirAll(filepath.Dir(decoy), 0o755); err != nil {
