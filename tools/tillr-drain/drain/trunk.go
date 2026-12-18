@@ -526,6 +526,11 @@ func (l *Loop) redOnTip(ctx context.Context, replay ReplayStep, candidate Candid
 	return out.Red, out.CheckLogs, out.Known, err
 }
 
+// goAffectedProofCheckID is the full check ID a green trunk proof covers. The bare
+// goAffectedCheckID names only the check's family, so comparing a judged check list against
+// it never matches.
+const goAffectedProofCheckID = "go-affected/affected-tillr-go-test-packages-pass"
+
 // judgeTrunkChecks uses only passes for the exact commit and exact check ID, plus
 // green-<rev>.json whole-module coverage for go-affected/affected-tillr-go-test-packages-pass
 // (which runs only at landing tier). Missing, unreadable, or red records cannot replace a replay.
@@ -548,15 +553,15 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 						greenPassed[id] = true
 					}
 				}
-				if !passed[goAffectedCheckID] && slices.Contains(checks, goAffectedCheckID) &&
+				if !passed[goAffectedProofCheckID] && slices.Contains(checks, goAffectedProofCheckID) &&
 					l.goAffectedCoveredByGreenProof(ctx, rev, candidate, greenPassed) &&
 					classifyCheckFromContext(ctx, checkresult.Observation{
-						Check:  goAffectedCheckID,
+						Check:  goAffectedProofCheckID,
 						Commit: rev,
 						Source: checkresult.CachedRecord,
 						Word:   string(checkresult.Pass),
 					}).Outcome == checkresult.Pass {
-					passed[goAffectedCheckID] = true
+					passed[goAffectedProofCheckID] = true
 				}
 			}
 			if progress, err := readProgressCheckProof(dir, rev); err == nil {
