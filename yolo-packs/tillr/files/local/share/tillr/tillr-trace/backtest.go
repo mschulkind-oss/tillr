@@ -603,7 +603,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	if bin == "" {
 		bin = "pi"
 	}
-	args := piPrintArgs(job.Candidate, piBedrockExtension(os.Environ()))
+	args := piPrintArgs(job.Candidate, piAgentExtensions(os.Environ()))
 	if backtestReadOnlySeat(job.Case.Seat) {
 		args = append(args, "--tools", backtestReadOnlyTools)
 	}
@@ -656,15 +656,15 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 }
 
 // piPrintArgs are the non-interactive pi flags for one candidate: JSON stream,
-// no session, no extensions, skills, context files, templates or MCP. A
-// non-empty bedrockExt is loaded explicitly, because custom providers such as
-// github-copilot/gemini-helium are registered by that extension.
-func piPrintArgs(c BacktestCandidate, bedrockExt string) []string {
+// no session, no extensions, skills, context files, templates or MCP. Each
+// path in extensions is loaded explicitly with -e, because custom providers
+// such as github-copilot/gemini-helium are registered by those extensions.
+func piPrintArgs(c BacktestCandidate, extensions []string) []string {
 	args := []string{"--print", "--mode", "json", "--model", c.Model,
 		"--no-session", "--no-extensions", "--no-skills", "--no-context-files",
 		"--no-prompt-templates", "--no-mcp"}
-	if bedrockExt != "" {
-		args = append(args, "-e", bedrockExt)
+	for _, ext := range extensions {
+		args = append(args, "-e", ext)
 	}
 	if c.Thinking != "" {
 		args = append(args, "--thinking", c.Thinking)
@@ -672,11 +672,13 @@ func piPrintArgs(c BacktestCandidate, bedrockExt string) []string {
 	return args
 }
 
-// piBedrockExtension is the path of the bedrock-context.ts extension in the
-// agent directory: PI_CODING_AGENT_DIR, or $HOME/.pi/agent when that is unset.
-// It returns "" when the file is absent. environ is the ambient environment,
-// not a staged run home, because the extension lives in the real agent dir.
-func piBedrockExtension(environ []string) string {
+// piAgentExtensions are the single-file extensions run-pi loads for a pi run:
+// every regular *.ts or *.js file directly in the agent directory's extensions
+// folder, sorted by name, except steering-timer.ts. The agent directory is
+// PI_CODING_AGENT_DIR, or $HOME/.pi/agent when that is unset. It returns nil
+// when the folder is absent. environ is the ambient environment, not a staged
+// run home, because the extensions live in the real agent dir.
+func piAgentExtensions(environ []string) []string {
 	agentDir := ""
 	home := ""
 	for _, kv := range environ {
@@ -689,15 +691,28 @@ func piBedrockExtension(environ []string) string {
 	}
 	if agentDir == "" {
 		if home == "" {
-			return ""
+			return nil
 		}
 		agentDir = filepath.Join(home, ".pi", "agent")
 	}
-	path := filepath.Join(agentDir, "extensions", "bedrock-context.ts")
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return ""
+	dir := filepath.Join(agentDir, "extensions")
+	entries, err := os.ReadDir(dir) // ReadDir returns entries sorted by filename
+	if err != nil {
+		return nil
 	}
-	return path
+	var paths []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "steering-timer.ts" || !(strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".js")) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 // piRunnerEnv is the child environment for a candidate run. It drops an ambient

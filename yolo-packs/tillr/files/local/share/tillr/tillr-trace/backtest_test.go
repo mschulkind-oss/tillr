@@ -193,29 +193,65 @@ func TestBacktestPiRunnerEnvDropsCacheRetention(t *testing.T) {
 	}
 }
 
-func TestPiPrintArgsLoadsBedrockExtensionWhenPresent(t *testing.T) {
+func TestPiPrintArgsLoadsSortedAgentExtensions(t *testing.T) {
 	agent := t.TempDir()
-	ext := filepath.Join(agent, "extensions", "bedrock-context.ts")
-	if err := os.MkdirAll(filepath.Dir(ext), 0o755); err != nil {
+	dir := filepath.Join(agent, "extensions")
+	if err := os.MkdirAll(filepath.Join(dir, "nested.ts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"zeta.js", "bedrock-multi-provider.ts", "steering-timer.ts", "notes.md", "alpha.ts"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("export default {};\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	got := piAgentExtensions(os.Environ())
+	want := []string{
+		filepath.Join(dir, "alpha.ts"),
+		filepath.Join(dir, "bedrock-multi-provider.ts"),
+		filepath.Join(dir, "zeta.js"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("extensions %q, want %q", got, want)
+	}
+	args := piPrintArgs(BacktestCandidate{Model: "github-copilot/gemini-helium"}, got)
+	if !slices.Contains(args, "--no-extensions") {
+		t.Fatalf("args %q lost --no-extensions", args)
+	}
+	var loaded []string
+	for i, arg := range args {
+		if arg == "-e" && i+1 < len(args) {
+			loaded = append(loaded, args[i+1])
+		}
+	}
+	if !slices.Equal(loaded, want) {
+		t.Fatalf("-e arguments %q, want %q", loaded, want)
+	}
+}
+
+func TestPiPrintArgsAgentExtensionsFallBackToHomeAgentDir(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ext := filepath.Join(dir, "provider.ts")
 	if err := os.WriteFile(ext, []byte("export default {};\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PI_CODING_AGENT_DIR", agent)
-	c := BacktestCandidate{Model: "github-copilot/gemini-helium"}
-	got := piPrintArgs(c, piBedrockExtension(os.Environ()))
-	if !slices.Contains(got, "--no-extensions") {
-		t.Fatalf("args %q lost --no-extensions", got)
+	got := piAgentExtensions([]string{"HOME=" + home})
+	if !slices.Equal(got, []string{ext}) {
+		t.Fatalf("extensions %q, want %q", got, []string{ext})
 	}
-	idx := slices.Index(got, "-e")
-	if idx < 0 || idx+1 >= len(got) || got[idx+1] != ext {
-		t.Fatalf("args %q, want -e %s", got, ext)
-	}
+}
 
-	missing := piPrintArgs(c, piBedrockExtension([]string{"PI_CODING_AGENT_DIR=" + t.TempDir()}))
-	if slices.Contains(missing, "-e") {
-		t.Fatalf("args %q load an extension although bedrock-context.ts is absent", missing)
+func TestPiPrintArgsMissingExtensionsDirOmitsExtensionFlag(t *testing.T) {
+	missing := piAgentExtensions([]string{"PI_CODING_AGENT_DIR=" + t.TempDir()})
+	if len(missing) != 0 {
+		t.Fatalf("extensions %q load although the extensions dir is absent", missing)
+	}
+	if args := piPrintArgs(BacktestCandidate{Model: "m"}, missing); slices.Contains(args, "-e") {
+		t.Fatalf("args %q carry -e with no extensions", args)
 	}
 }
 
