@@ -89,7 +89,7 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 	if in.ExitCode != nil && *in.ExitCode == 2 {
 		return &StatedEnding{Cause: "refused-by-check", Source: "check"}
 	}
-	if in.Capability == EndingFooter && in.ReportBody != "" {
+	if in.ReportBody != "" && (in.Capability == EndingFooter || hasLandingCallCapability(in.Capability)) && reportHasResultFooter(in.ReportBody) {
 		return statedEndingFromFooterReport(in.ReportBody)
 	}
 	if in.State == StateExited {
@@ -282,6 +282,22 @@ func statedEndingFromFooterReport(reportBody string) *StatedEnding {
 	default:
 		return &StatedEnding{Cause: "missing-output", Source: "silent-exit"}
 	}
+}
+
+// hasLandingCallCapability reports whether the harness ends a run through a landing
+// call. Non-landing nodes under these capabilities still end with a RESULT footer.
+func hasLandingCallCapability(capability string) bool {
+	return capability == EndingCallSuspends || capability == EndingCallBlocks
+}
+
+// reportHasResultFooter reports whether reportBody carries a RESULT: line.
+func reportHasResultFooter(reportBody string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(reportBody, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(line)), "RESULT:") {
+			return true
+		}
+	}
+	return false
 }
 
 // HasChangesRequestedVerdict reports whether reportBody declares a

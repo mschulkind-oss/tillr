@@ -125,6 +125,50 @@ func TestResolveStatedEnding(t *testing.T) {
 		}
 	})
 
+	t.Run("call-blocks and call-suspends footer without landing offer", func(t *testing.T) {
+		for _, capability := range []string{EndingCallSuspends, EndingCallBlocks} {
+			done := ResolveStatedEnding(StatedEndingInput{
+				Capability: capability,
+				DurableDir: t.TempDir(),
+				State:      StateExited,
+				EndCause:   EndNormalExit,
+				ExitCode:   &exit0,
+				ReportBody: "Amendment statement written.\nRESULT: done\n",
+			})
+			if done == nil || done.Cause != "submitted" || done.Source != "footer" {
+				t.Fatalf("%s done footer: got %+v, want submitted from footer", capability, done)
+			}
+
+			silent := ResolveStatedEnding(StatedEndingInput{
+				Capability: capability,
+				DurableDir: t.TempDir(),
+				State:      StateExited,
+				EndCause:   EndNormalExit,
+				ExitCode:   &exit0,
+				ReportBody: "no footer at all\n",
+			})
+			if silent == nil || silent.Cause != "missing-output" || silent.Source != "silent-exit" {
+				t.Fatalf("%s silent footer: got %+v, want missing-output from silent-exit", capability, silent)
+			}
+		}
+
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(`{"tool":"obstacle","call_id":"c4","obstacle":{"kind":"owner","fields":{"QUESTION":"docs/d.md#OQ-2"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		offer := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallBlocks,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: "RESULT: done\n",
+		})
+		if offer == nil || offer.Cause != "objection" || offer.NextActor != "owner" {
+			t.Fatalf("landing offer precedence: got %+v, want objection(owner)", offer)
+		}
+	})
+
 	t.Run("backend-closed and refused-by-check and silent exit", func(t *testing.T) {
 		bc := ResolveStatedEnding(StatedEndingInput{
 			State:         StateExited,
