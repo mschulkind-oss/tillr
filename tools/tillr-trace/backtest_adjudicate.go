@@ -155,7 +155,7 @@ func (a PiAdjudicator) Adjudicate(ctx context.Context, job AdjudicationJob) (Adj
 	if bin == "" {
 		bin = "pi"
 	}
-	cmd := exec.CommandContext(ctx, bin, piPrintArgs(a.Model)...)
+	cmd := exec.CommandContext(ctx, bin, piPrintArgs(a.Model, "")...)
 	cmd.Dir = a.Repo
 	cmd.Env = piRunnerEnv(os.Environ())
 	cmd.Stdin = strings.NewReader(adjudicationPrompt(job))

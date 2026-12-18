@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -189,6 +190,32 @@ func TestBacktestPiRunnerEnvDropsCacheRetention(t *testing.T) {
 	env := piRunnerEnv([]string{"HOME=/h", "PI_CACHE_RETENTION=long", "PI_CODING_AGENT_DIR=/d"})
 	if strings.Join(env, " ") != "HOME=/h PI_CODING_AGENT_DIR=/d" {
 		t.Fatalf("env = %q, want PI_CACHE_RETENTION removed", env)
+	}
+}
+
+func TestPiPrintArgsLoadsBedrockExtensionWhenPresent(t *testing.T) {
+	agent := t.TempDir()
+	ext := filepath.Join(agent, "extensions", "bedrock-context.ts")
+	if err := os.MkdirAll(filepath.Dir(ext), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ext, []byte("export default {};\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	c := BacktestCandidate{Model: "github-copilot/gemini-helium"}
+	got := piPrintArgs(c, piBedrockExtension(os.Environ()))
+	if !slices.Contains(got, "--no-extensions") {
+		t.Fatalf("args %q lost --no-extensions", got)
+	}
+	idx := slices.Index(got, "-e")
+	if idx < 0 || idx+1 >= len(got) || got[idx+1] != ext {
+		t.Fatalf("args %q, want -e %s", got, ext)
+	}
+
+	missing := piPrintArgs(c, piBedrockExtension([]string{"PI_CODING_AGENT_DIR=" + t.TempDir()}))
+	if slices.Contains(missing, "-e") {
+		t.Fatalf("args %q load an extension although bedrock-context.ts is absent", missing)
 	}
 }
 

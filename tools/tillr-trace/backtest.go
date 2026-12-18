@@ -603,7 +603,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	if bin == "" {
 		bin = "pi"
 	}
-	args := piPrintArgs(job.Candidate)
+	args := piPrintArgs(job.Candidate, piBedrockExtension(os.Environ()))
 	if backtestReadOnlySeat(job.Case.Seat) {
 		args = append(args, "--tools", backtestReadOnlyTools)
 	}
@@ -656,15 +656,48 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 }
 
 // piPrintArgs are the non-interactive pi flags for one candidate: JSON stream,
-// no session, no extensions, skills, context files, templates or MCP.
-func piPrintArgs(c BacktestCandidate) []string {
+// no session, no extensions, skills, context files, templates or MCP. A
+// non-empty bedrockExt is loaded explicitly, because custom providers such as
+// github-copilot/gemini-helium are registered by that extension.
+func piPrintArgs(c BacktestCandidate, bedrockExt string) []string {
 	args := []string{"--print", "--mode", "json", "--model", c.Model,
 		"--no-session", "--no-extensions", "--no-skills", "--no-context-files",
 		"--no-prompt-templates", "--no-mcp"}
+	if bedrockExt != "" {
+		args = append(args, "-e", bedrockExt)
+	}
 	if c.Thinking != "" {
 		args = append(args, "--thinking", c.Thinking)
 	}
 	return args
+}
+
+// piBedrockExtension is the path of the bedrock-context.ts extension in the
+// agent directory: PI_CODING_AGENT_DIR, or $HOME/.pi/agent when that is unset.
+// It returns "" when the file is absent. environ is the ambient environment,
+// not a staged run home, because the extension lives in the real agent dir.
+func piBedrockExtension(environ []string) string {
+	agentDir := ""
+	home := ""
+	for _, kv := range environ {
+		switch {
+		case strings.HasPrefix(kv, "PI_CODING_AGENT_DIR="):
+			agentDir = strings.TrimPrefix(kv, "PI_CODING_AGENT_DIR=")
+		case strings.HasPrefix(kv, "HOME="):
+			home = strings.TrimPrefix(kv, "HOME=")
+		}
+	}
+	if agentDir == "" {
+		if home == "" {
+			return ""
+		}
+		agentDir = filepath.Join(home, ".pi", "agent")
+	}
+	path := filepath.Join(agentDir, "extensions", "bedrock-context.ts")
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
 }
 
 // piRunnerEnv is the child environment for a candidate run. It drops an ambient
