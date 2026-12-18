@@ -34,10 +34,27 @@ func backtestFixtureDir(t *testing.T) string {
 	return dir
 }
 
-const backtestStreamDone = `{"type":"turn_end","message":{"provider":"github-copilot","model":"claude-haiku-5.5","usage":{"totalTokens":100,"cost":{"total":0.25}}}}
-{"type":"turn_end","message":{"provider":"github-copilot","model":"claude-haiku-5.5","usage":{"totalTokens":50,"cost":{"total":0.5}}}}
-RESULT: done
-`
+// backtestTurnLine is one turn_end line of `pi --mode json` whose message has a
+// single text block: the shape a model's final answer takes in the stream.
+func backtestTurnLine(role, text string) string {
+	raw, err := json.Marshal(map[string]any{
+		"type": "turn_end",
+		"message": map[string]any{
+			"role":     role,
+			"provider": "github-copilot",
+			"model":    "claude-haiku-5.5",
+			"content":  []map[string]any{{"type": "text", "text": text}},
+			"usage":    map[string]any{"totalTokens": 50, "cost": map[string]any{"total": 0.5}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+var backtestStreamDone = `{"type":"turn_end","message":{"role":"assistant","provider":"github-copilot","model":"claude-haiku-5.5","content":[{"type":"toolCall","name":"bash"}],"usage":{"totalTokens":100,"cost":{"total":0.25}}}}
+` + backtestTurnLine("assistant", "RESULT: done") + "\n"
 
 func TestBacktestStreamVerdictAndTotals(t *testing.T) {
 	s := parseBacktestStream([]byte(backtestStreamDone))
@@ -47,7 +64,7 @@ func TestBacktestStreamVerdictAndTotals(t *testing.T) {
 	if s.Tokens != 150 || s.CostUSD != 0.75 {
 		t.Fatalf("tokens/cost = %d %v, want 150 0.75", s.Tokens, s.CostUSD)
 	}
-	if got := parseBacktestStream([]byte(`{"type":"turn_end"}` + "\n" + "RESULT: blocked\n")).Verdict; got != "FAIL" {
+	if got := parseBacktestStream([]byte(backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "FAIL" {
 		t.Fatalf("blocked footer verdict = %q, want FAIL", got)
 	}
 	if got := parseBacktestStream([]byte("no footer here\n")).Verdict; got != "" {
@@ -61,6 +78,74 @@ const backtestStreamAPIError = `{"type":"message_end","message":{"role":"assista
 {"type":"turn_end","message":{"role":"assistant","provider":"github-copilot","model":"mai-code-2","stopReason":"error","errorMessage":"400 cache_control: ttl 24h is not supported for this model","usage":{"totalTokens":0,"cost":{"total":0}}}}
 RESULT: done
 `
+
+// A RESULT line in the prompt, a tool result or a thinking block is not a
+// verdict: only the final assistant text block counts.
+func TestBacktestStreamReadsVerdictOnlyFromFinalAssistantText(t *testing.T) {
+	echoed := strings.Join([]string{
+		`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"End with RESULT: done or RESULT: blocked."}]}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolName":"bash","content":[{"type":"text","text":"RESULT: done"}]}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"I will reply RESULT: done"}]}}`,
+	}, "\n") + "\n"
+	if got := parseBacktestStream([]byte(echoed + backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "FAIL" {
+		t.Fatalf("verdict = %q, want FAIL from the final assistant text", got)
+	}
+	if got := parseBacktestStream([]byte(echoed)).Verdict; got != "" {
+		t.Fatalf("verdict without a final assistant text = %q, want empty", got)
+	}
+}
+
+// A timed-out run has no verdict, even when the stream echoed a footer before the
+// timeout killed the process.
+func TestBacktestPiRunnerTimeoutHasNoVerdict(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	stub := filepath.Join(dir, "pi")
+	stream := filepath.Join(dir, "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(backtestTurnLine("assistant", "RESULT: done")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ncat "+stream+"\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	out := PiRunner{Bin: stub}.RunCase(ctx, BacktestJob{
+		Candidate:    BacktestCandidate{Label: "m", Model: "github-copilot/claude-haiku-5.5"},
+		Worktree:     dir,
+		PromptFile:   prompt,
+		ArtifactFile: filepath.Join(dir, "artifact.jsonl"),
+	})
+	if out.Status != "timeout" || out.Verdict != "" {
+		t.Fatalf("status/verdict = %q/%q, want timeout/empty", out.Status, out.Verdict)
+	}
+}
+
+// Timed-out and errored cells are counted as such and never as agree, false-pass
+// or false-reject, even when their outcome carries a verdict.
+func TestBacktestSummaryExcludesTimeoutsAndErrorsFromScoring(t *testing.T) {
+	cell := func(baseline, status, verdict string) BacktestCell {
+		return BacktestCell{
+			Case:      BacktestCase{BaselineVerdict: baseline},
+			Candidate: BacktestCandidate{Label: "m"},
+			Outcome:   BacktestOutcome{Status: status, Verdict: verdict},
+		}
+	}
+	cells := []BacktestCell{
+		cell("FAIL", "timeout", "PASS"),
+		cell("PASS", "timeout", "FAIL"),
+		cell("FAIL", "error", "PASS"),
+		cell("PASS", "ok", "PASS"),
+		cell("FAIL", "ok", "PASS"),
+	}
+	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, cells)[0]
+	if got.Cases != 5 || got.Timeouts != 2 || got.Agree != 1 || got.FalsePass != 1 || got.FalseReject != 0 {
+		t.Fatalf("scoring = %+v, want cases 5 timeouts 2 agree 1 false-pass 1 false-reject 0", got)
+	}
+}
 
 func TestBacktestStreamAPIErrorIsNotPass(t *testing.T) {
 	s := parseBacktestStream([]byte(backtestStreamAPIError))
@@ -146,7 +231,7 @@ func backtestFixture(t *testing.T, dir string) (store, loop, base string) {
 		t.Fatal(err)
 	}
 	pass := backtestStreamDone
-	fail := "RESULT: blocked\n"
+	fail := backtestTurnLine("assistant", "RESULT: blocked") + "\n"
 	rows := []struct {
 		id, item, seat, node, stream string
 		started, wall                int64

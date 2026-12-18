@@ -29,31 +29,50 @@ const (
 
 var backtestFooter = regexp.MustCompile(`RESULT: (done|blocked|failed|trunk-broken)`)
 
-// backtestVerdictFromFooter maps the last RESULT footer to PASS (done) or FAIL
-// (any other footer). No footer is "", which is no verdict at all.
-func backtestVerdictFromFooter(raw []byte) string {
-	m := backtestFooter.FindAllSubmatch(raw, -1)
+// backtestVerdictFromText maps the last RESULT footer in a final assistant text
+// to PASS (done) or FAIL (any other footer). No footer is "", which is no verdict.
+func backtestVerdictFromText(text string) string {
+	m := backtestFooter.FindAllStringSubmatch(text, -1)
 	if len(m) == 0 {
 		return ""
 	}
-	if string(m[len(m)-1][1]) == "done" {
+	if m[len(m)-1][1] == "done" {
 		return "PASS"
 	}
 	return "FAIL"
 }
 
+// backtestStreamTurn is a message_end or turn_end line of `pi --mode json`. Only
+// its assistant text blocks can carry a verdict; prompts, tool results and
+// thinking blocks never do.
 type backtestStreamTurn struct {
 	Type    string `json:"type"`
 	Message struct {
+		Role     string `json:"role"`
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
-		Usage    struct {
+		Content  []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		Usage struct {
 			TotalTokens int64 `json:"totalTokens"`
 			Cost        struct {
 				Total float64 `json:"total"`
 			} `json:"cost"`
 		} `json:"usage"`
 	} `json:"message"`
+}
+
+// finalText is the text of the message, its text blocks joined in order.
+func (t backtestStreamTurn) finalText() string {
+	var parts []string
+	for _, block := range t.Message.Content {
+		if block.Type == "text" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // backtestStream is what a `pi --mode json` stream says: the verdict footer,
@@ -63,6 +82,8 @@ type backtestStream struct {
 	Model   string
 	Tokens  int64
 	CostUSD float64
+	// finalText is the text of the last assistant message; the verdict reads it.
+	finalText string
 	// Error is the errorMessage of an assistant message that stopped with
 	// stopReason "error". An errored stream has no verdict.
 	Error string
@@ -78,8 +99,10 @@ type backtestStreamError struct {
 	} `json:"message"`
 }
 
+// parseBacktestStream reads the verdict from the final assistant text block
+// only. A RESULT line anywhere else in the stream is not a verdict.
 func parseBacktestStream(raw []byte) backtestStream {
-	s := backtestStream{Verdict: backtestVerdictFromFooter(raw)}
+	var s backtestStream
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		if bytes.Contains(line, []byte(`"stopReason"`)) || bytes.Contains(line, []byte(`"errorMessage"`)) {
 			var e backtestStreamError
@@ -89,14 +112,19 @@ func parseBacktestStream(raw []byte) backtestStream {
 				if s.Error == "" {
 					s.Error = "assistant stopped with stopReason error"
 				}
-				s.Verdict = ""
 			}
 		}
-		if !bytes.Contains(line, []byte(`"turn_end"`)) {
+		if !bytes.Contains(line, []byte(`"message_end"`)) && !bytes.Contains(line, []byte(`"turn_end"`)) {
 			continue
 		}
 		var t backtestStreamTurn
-		if json.Unmarshal(line, &t) != nil || t.Type != "turn_end" {
+		if json.Unmarshal(line, &t) != nil || (t.Type != "turn_end" && t.Type != "message_end") {
+			continue
+		}
+		if t.Message.Role == "assistant" {
+			s.finalText = t.finalText()
+		}
+		if t.Type != "turn_end" {
 			continue
 		}
 		if s.Model == "" && t.Message.Model != "" {
@@ -107,6 +135,10 @@ func parseBacktestStream(raw []byte) backtestStream {
 		}
 		s.Tokens += t.Message.Usage.TotalTokens
 		s.CostUSD += t.Message.Usage.Cost.Total
+	}
+	s.Verdict = backtestVerdictFromText(s.finalText)
+	if s.Error != "" {
+		s.Verdict = ""
 	}
 	return s
 }
@@ -413,6 +445,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		out.Status = "timeout"
+		out.Verdict = ""
 	case stream.Error != "":
 		out.Status = "error"
 	case stream.Verdict == "":
@@ -570,15 +603,19 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 			s.TotalCostUSD += cell.Outcome.CostUSD
 			s.TotalTokens += cell.Outcome.Tokens
 			wall += cell.Outcome.WallMS
-			base := cell.Case.BaselineVerdict
-			v := cell.Outcome.Verdict
-			switch {
-			case cell.Outcome.Status == "timeout":
+			switch cell.Outcome.Status {
+			case "timeout":
 				s.Timeouts++
-			case cell.Outcome.Status == "no-footer":
+			case "no-footer":
 				s.NoFooter++
 			}
-			if v != "" && v == base {
+			// Only an ok cell carries a scored verdict; timeouts and errors never do.
+			if cell.Outcome.Status != "ok" {
+				continue
+			}
+			base := cell.Case.BaselineVerdict
+			v := cell.Outcome.Verdict
+			if v == base {
 				s.Agree++
 			}
 			if base == "FAIL" && v == "PASS" {
