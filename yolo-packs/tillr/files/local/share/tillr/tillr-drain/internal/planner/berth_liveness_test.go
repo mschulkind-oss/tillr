@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -158,5 +159,60 @@ func TestDeadPositivePIDWithoutStartMarkerFreesBerth(t *testing.T) {
 	snap := berthSnapshot(t, s, now, specs, map[string]bool{})
 	if len(snap.Ordinary) != 0 {
 		t.Fatalf("dead positive PID without start marker holds an ordinary berth: %v", snap.Ordinary)
+	}
+}
+
+// TestConditionParkedLiveWorkerFreesBerths pins that a condition-parked item's
+// run frees both an ordinary and an express berth while its worker is live,
+// whether the live worker shows as a recorded PID, as a run-ID process, or with
+// liveness unknown. A non-parked row with the same live worker keeps its berth.
+func TestConditionParkedLiveWorkerFreesBerths(t *testing.T) {
+	t.Parallel()
+	livePID := os.Getpid()
+	cases := []struct {
+		name      string
+		parked    bool
+		pid       int
+		runIDLive bool
+		unknown   bool // liveRuns is nil: liveness unknown
+		wantHold  bool
+	}{
+		{name: "parked live PID frees berth", parked: true, pid: livePID, wantHold: false},
+		{name: "parked live run-ID process frees berth", parked: true, runIDLive: true, wantHold: false},
+		{name: "parked unknown liveness frees berth", parked: true, pid: livePID, unknown: true, wantHold: false},
+		{name: "non-parked live PID keeps berth", parked: false, pid: livePID, wantHold: true},
+		{name: "non-parked live run-ID process keeps berth", parked: false, runIDLive: true, wantHold: true},
+	}
+	for _, tc := range cases {
+		for _, express := range []int{0, 1} {
+			pool := map[int]string{0: "ordinary", 1: "express"}[express]
+			t.Run(tc.name+" "+pool, func(t *testing.T) {
+				t.Parallel()
+				s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"), true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+				itemID := "item-live-park"
+				specs := []berthRunSpec{{itemID: itemID, express: express, runnerID: tc.pid, parked: tc.parked}}
+				var live map[string]bool
+				if !tc.unknown {
+					live = map[string]bool{}
+					if tc.runIDLive {
+						live["run-"+itemID] = true
+					}
+				}
+				seedBerthRuns(t, s, now, specs)
+				snap := berthSnapshot(t, s, now, specs, live)
+				held := len(snap.Ordinary) != 0
+				if express != 0 {
+					held = len(snap.Express) != 0
+				}
+				if held != tc.wantHold {
+					t.Fatalf("%s berth held = %v, want %v (ordinary %v, express %v)", pool, held, tc.wantHold, snap.Ordinary, snap.Express)
+				}
+			})
+		}
 	}
 }

@@ -464,12 +464,15 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 // runHoldsNoPoolBerth reports whether a leased run must not count against an
 // ordinary or express pool cap. A run that has already ended (exited, failed
 // to start, timed out, or interrupted) has finished and holds no berth. A run
-// still marked running keeps its berth while its recorded runner PID is live,
-// or while liveRuns (the run IDs live processes carry, read by the caller)
-// names it. Otherwise it gives up its berth when its runner is provably gone:
-// a recorded PID with a start marker that is dead, or a row with no PID (or a
-// positive PID without a start marker) whose PID no longer exists, in the same
-// loop domain. A nil liveRuns means liveness is unknown: the berth is kept.
+// whose item is condition-parked holds no berth either, whatever its worker's
+// liveness: a parked item is waiting on an outside condition, not doing work,
+// so its row never counts against the pool cap. A run still marked running and
+// not parked keeps its berth while its recorded runner PID is live, or while
+// liveRuns (the run IDs live processes carry, read by the caller) names it.
+// Otherwise it gives up its berth when its runner is provably gone: a recorded
+// PID with a start marker that is dead, or a row with no PID (or a positive PID
+// without a start marker) whose PID no longer exists, in the same loop domain.
+// A nil liveRuns means liveness is unknown: the berth is kept.
 func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveRuns map[string]bool) (bool, error) {
 	if runID == "" {
 		return false, nil
@@ -488,6 +491,13 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveR
 	case run.StateExited, run.StateFailedToStart, run.StateTimedOut, run.StateInterrupted:
 		return true, nil
 	case run.StateRunning:
+		parked, err := runItemConditionParked(r, runID)
+		if err != nil {
+			return false, err
+		}
+		if parked {
+			return true, nil
+		}
 		if liveRuns[runID] {
 			return false, nil
 		}
@@ -505,15 +515,7 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveR
 			// marker to verify its identity: keep the berth.
 			return false, nil
 		}
-		// No live worker backs this row. A condition-parked item is not doing work,
-		// so its dangling run frees the berth whether or not the runner row is marked.
-		parked, err := runItemConditionParked(r, runID)
-		if err != nil {
-			return false, err
-		}
-		if parked {
-			return true, nil
-		}
+		// No live worker backs this row.
 		otherDomain, err := runOwnedByOtherDomain(r, runID, work)
 		if err != nil {
 			return false, err
