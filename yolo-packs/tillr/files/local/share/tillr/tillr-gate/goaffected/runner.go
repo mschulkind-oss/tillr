@@ -929,6 +929,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	byMod := make(map[string][]SelectedPackage)
 	maxShards := MaxShards(0)
 
+	priorityUnitsAll := loadPriorityUnitsEnv()
 	for _, item := range activeSelected {
 		tests, _ := ScanPackageTests(resolvedRoot, item.DirRel, item.TestFiles)
 		listedTop, listedSubs := opts.Disabled.Split(item.Module, item.ImportPath)
@@ -1166,6 +1167,47 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 					})
 				}
 			} else {
+				if top, wide := priorityTopTests(priorityUnitsAll, item.DirRel, item.ImportPath, nonEdge); len(top) > 0 && !wide {
+					// Named priority tests run in a front invocation; the rest of the package
+					// runs after it with those tests skipped.
+					disabled := opts.Disabled.For(item.Module, item.ImportPath)
+					runNames := append([]string(nil), top...)
+					pattern := "^("
+					for i, t := range runNames {
+						if i > 0 {
+							pattern += "|"
+						}
+						pattern += regexp.QuoteMeta(t)
+					}
+					pattern += ")$"
+					invocations = append(invocations, invocation{
+						module:     item.Module,
+						items:      []SelectedPackage{item},
+						digest:     invocationDigest(item, runNames),
+						runPattern: pattern,
+						hasPattern: true,
+						skip:       fullSkip(disabled),
+						scratchKey: item.ImportPath + "#priority",
+						shardTests: runNames,
+					})
+					var restNames []string
+					for _, t := range tests {
+						if !slices.Contains(runNames, t) {
+							restNames = append(restNames, t)
+						}
+					}
+					if len(restNames) > 0 {
+						invocations = append(invocations, invocation{
+							module:     item.Module,
+							items:      []SelectedPackage{item},
+							digest:     invocationDigest(item, restNames),
+							skip:       fullSkip(append(append([]string(nil), disabled...), runNames...)),
+							scratchKey: item.ImportPath + "#rest",
+							shardTests: restNames,
+						})
+					}
+					continue
+				}
 				invocations = append(invocations, invocation{
 					module:     item.Module,
 					items:      []SelectedPackage{item},
@@ -1190,6 +1232,33 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			items:      byMod[mod],
 			scratchKey: "module:" + mod,
 		})
+	}
+
+	priorityCount := 0
+	// TILLR_GATE_PRIORITY_UNITS: invocations covering a priority unit run first. Stable, so
+	// the rest keep their order; with the variable unset nothing moves.
+	if priorityUnits := loadPriorityUnitsEnv(); len(priorityUnits) > 0 {
+		var front, rest []invocation
+		for _, inv := range invocations {
+			var tests []string
+			if len(inv.items) == 1 {
+				tests = inv.shardTests
+			}
+			prioritized := false
+			for _, item := range inv.items {
+				if invocationHasPriority(priorityUnits, item.DirRel, item.ImportPath, tests) {
+					prioritized = true
+					break
+				}
+			}
+			if prioritized {
+				front = append(front, inv)
+			} else {
+				rest = append(rest, inv)
+			}
+		}
+		invocations = append(front, rest...)
+		priorityCount = len(front)
 	}
 
 	stream := opts.ProgressStream
@@ -1220,6 +1289,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		contradictedDisabled bool
 		contradictionNotes   []string
 		err                  error
+		cancelled            bool
 	}
 
 	runCmd := opts.RunCommand
@@ -1691,12 +1761,59 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 	}
 
+	invocationFailed := func(res invResult) bool {
+		if res.contradictedDisabled {
+			return false
+		}
+		if res.err != nil || res.rc != 0 {
+			return true
+		}
+		for _, rec := range res.parsed {
+			if (rec.Passed != nil && !*rec.Passed) || len(rec.FailedTests) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+
 	results := make([]invResult, len(invocations))
-	runAffectedJobs(len(invocations), func(idx int) {
+	// runInvocation runs one invocation and reports whether it failed.
+	runInvocation := func(idx int) bool {
 		results[idx] = runOne(invocations[idx])
 		releasePkgLinkCache(invocations[idx])
 		flushInvocation(invocations[idx], results[idx])
-	})
+		return invocationFailed(results[idx])
+	}
+	// The priority invocations (the first priorityCount) form a first round that finishes before
+	// the ordinary round starts. Under TILLR_GATE_FAIL_FAST a failure cancels every invocation
+	// not yet started, in the same round and in the later one. With both variables unset there
+	// is one round, run as before.
+	failFast := failFastFromEnv()
+	stopped := false
+	for _, round := range [][2]int{{0, priorityCount}, {priorityCount, len(invocations)}} {
+		lo, hi := round[0], round[1]
+		if hi <= lo {
+			continue
+		}
+		if stopped {
+			for idx := lo; idx < hi; idx++ {
+				results[idx].cancelled = true
+			}
+			continue
+		}
+		if !failFast {
+			runAffectedJobs(hi-lo, func(i int) { runInvocation(lo + i) })
+			continue
+		}
+		started := runAffectedJobsFailFast(hi-lo, func(i int) bool { return runInvocation(lo + i) })
+		for i, ok := range started {
+			if !ok {
+				results[lo+i].cancelled = true
+			} else if invocationFailed(results[lo+i]) {
+				stopped = true
+			}
+		}
+	}
 
 	var outputs []string
 	pkgShards := make(map[string][]PackageTestResult)
@@ -1750,8 +1867,23 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		pkgFailedTests[pkgName] = bucket
 	}
 
+	// incompletePkgs names packages with an invocation that TILLR_GATE_FAIL_FAST cancelled. Such a
+	// package never ran every shard, so its reported shards must not record a reusable pass.
+	incompletePkgs := map[string]bool{}
+	for i, inv := range invocations {
+		if results[i].cancelled {
+			for _, item := range inv.items {
+				incompletePkgs[item.ImportPath] = true
+			}
+		}
+	}
+
 	for i, inv := range invocations {
 		res := results[i]
+		if res.cancelled {
+			// TILLR_GATE_FAIL_FAST cancelled this invocation before it started: it neither passed nor failed.
+			continue
+		}
 		for _, note := range res.contradictionNotes {
 			outputs = append(outputs, note)
 		}
@@ -1848,7 +1980,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 		for _, item := range selected {
 			ip := item.ImportPath
-			if ip == "./..." || failedPkgsSet[ip] {
+			if ip == "./..." || failedPkgsSet[ip] || incompletePkgs[ip] {
 				continue
 			}
 			if !reusedIPs[ip] {
