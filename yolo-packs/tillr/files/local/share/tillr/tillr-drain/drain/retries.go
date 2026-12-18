@@ -264,9 +264,15 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 			}
 		}
 	}
+	// A stale raised conflict from an earlier attempt, under an owner hold, is superseded
+	// below rather than refused as a design wait the design seat never reaches.
+	staleConflict, err := staleOwnerConflict(tx.Reader(), req.ItemID, req.RunID, state == lc.Blocked)
+	if err != nil {
+		return Retry{}, readFailure(err)
+	}
 	// A recovered verifier hold can name a later design run. The command
 	// answers the triage hold, not that run's design disposition or answer.
-	if triage.Reason != reasonVerifyTriage {
+	if triage.Reason != reasonVerifyTriage && staleConflict == nil {
 		if design, err := authorizeDesignRetry(ctx, tx, req, at); err != nil || design != nil {
 			if design == nil {
 				return Retry{}, err
@@ -451,7 +457,17 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		if err != nil {
 			return Retry{}, readFailure(err)
 		}
-		if c, ok := conflicts[req.ItemID]; ok {
+		if staleConflict != nil {
+			// The owner hold is cleared with the stale conflict superseded: it is closed
+			// and the item returns to the queue, so the planner dispatches it fresh.
+			c := *staleConflict
+			c.Text += "\n\n" + req.By + " superseded this conflict by retry " + req.RunID + " (tillr drain retry): " + req.Why + ". Its owner hold is cleared and the item is dispatched fresh."
+			c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
+			if err := item.RecordConflict(tx, c, at); err != nil {
+				return Retry{}, Internalf("superseding stale conflict %q for %q: %v", c.ConflictID, req.ItemID, err)
+			}
+			releaseBlocked = true
+		} else if c, ok := conflicts[req.ItemID]; ok {
 			if triage.Reason == reasonVerifyTriage && triage.RepeatConflictID == c.ConflictID && legacyVerifyRepeat(c) {
 				// Only retire the old route this hold superseded. An answered
 				// or unrelated conflict is not part of the triage release.
@@ -492,6 +508,33 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	}
 	return retry, nil
+}
+
+// staleOwnerConflict answers the item's raised conflict when the item is blocked on the
+// owner and the owner hold does not name that conflict as its source (waiting_on.source):
+// the conflict is left over from an earlier attempt or a different wait. It answers nil when
+// there is no such conflict. The retry's own run is not exempt: its conflict is stale too
+// unless the owner hold is that conflict's wait.
+func staleOwnerConflict(r *store.Reader, itemID, runID string, blocked bool) (*item.Conflict, error) {
+	if !blocked {
+		return nil, nil
+	}
+	wait, _, err := item.ReadWaitingOn(r, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if wait == nil || wait.Waiter != "owner" {
+		return nil, nil
+	}
+	conflicts, err := item.ReadConflicts(r)
+	if err != nil {
+		return nil, err
+	}
+	c, ok := conflicts[itemID]
+	if !ok || c.Status != "raised" || c.TriageVersion != "" || !c.HasIndependentWait(wait) {
+		return nil, nil
+	}
+	return &c, nil
 }
 
 // RegateRequest describes an operator's request to gate a refused candidate's
