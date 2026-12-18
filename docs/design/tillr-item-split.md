@@ -389,6 +389,8 @@ The verifier decides a finding's kind by the test in its definition, and gives t
 | A regression sits in code the rest depends on | No split. The findings go back to the build step |
 | Some paths were not examined | Those paths go to a part that takes nothing from the donor for them, or to no split, at the design seat's judgment |
 
+**When the judge accepts part of the candidate itself (designed, not built).** On a filed request on the build seat, the judge can reach the first row's result without the design seat. It ends with `accept-partial` and a remaining list ([judge reference §2.3](../reference/tillr-judge-and-lifecycle.md#23-accepting-part-of-a-candidate-accept-partial-d-jl42), `D-JL42`, on the owner's 2026-12-18 ruling). The candidate is gated and landed once as the item's one squash, and the remaining cases are filed as one follow-up request on the build seat. A not-done verdict that does not meet that outcome's conditions still follows this table.
+
 ### 8.3 Why nothing is inherited, and why a part still lands
 
 A verdict binds one criterion text to one exact tree. A part has different words and, unless it takes the donor whole, a different tree. So an acceptance stated about the donor is evidence shown to the part's verifier and never a verdict for the part.
