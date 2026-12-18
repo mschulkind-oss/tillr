@@ -220,18 +220,19 @@ func TestSiteD20HeavyStepsJudgeAndLogsUseClassifier(t *testing.T) {
 	// Also exercise JudgeHeavy reporting via HeavyCheckWord.
 	ctx := context.WithValue(context.Background(), heavyUnownedKey{}, true)
 	f, _ := oqgp7Fixture(t, "item-d20")
-	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+	checksDir := filepath.Join(f.root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := executable(t, `printf '%s\n' '{"check_spans":[{"check_id":"leg-chk","status":"PASS","attributes_json":"{}"}]}' > "$TILLR_GATE_SPANS_OUT"
-exit 0`)
+	writeForkFile(t, filepath.Join(checksDir, "leg-chk.json"), `{"id":"leg-chk","label":"leg-chk","scope":"tree","tier":"heavy","timeout_ms":30000,"command":["true"],"reads":["tools/"],"remember":false}`)
+	gate := executable(t, `echo '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"leg-chk","result":"pass","log_ref":""}]}}'`)
 	steps := &ProcessSteps{
-		Root:           f.root,
-		LaneRoot:       f.laneRoot,
-		Store:          f.storePath,
-		RollingProgram: script,
-		Now:            time.Now,
-		ClassifyCheck:  classify,
+		Root:          f.root,
+		LaneRoot:      f.laneRoot,
+		Store:         f.storePath,
+		HeavyGateBin:  gate,
+		Now:           time.Now,
+		ClassifyCheck: classify,
 	}
 	var reportBuf bytes.Buffer
 	ctx = context.WithValue(ctx, heavyProgressReportKey{}, func(line string) {
