@@ -571,6 +571,9 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 		bin = "pi"
 	}
 	args := piPrintArgs(job.Candidate)
+	if backtestReadOnlySeat(job.Case.Seat) {
+		args = append(args, "--tools", backtestReadOnlyTools)
+	}
 	prompt, err := os.Open(job.PromptFile)
 	if err != nil {
 		return BacktestOutcome{Status: "failed"}

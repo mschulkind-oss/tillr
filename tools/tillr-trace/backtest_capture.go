@@ -33,6 +33,18 @@ var backtestLoopArtifacts = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/lo
 // with RESULT: done scores as an approval.
 const backtestReviewProtocolNote = "Benchmark protocol: end with `RESULT: done` only to APPROVE the candidate, `RESULT: failed` to REQUEST CHANGES or REJECT it, and `RESULT: blocked` only if the review cannot be completed."
 
+// backtestPlanSeatNote is appended to a replayed plan brief. Historical plan briefs
+// carry build-seat report shapes, so the read-only contract is restated last.
+const backtestPlanSeatNote = "## Benchmark plan-seat reminder\n\nThis is a read-only `plan` seat. Do NOT edit or commit repository code. Inspect the tree, write the concise plan or report a real `OBSTACLE: definition` or `OBSTACLE: trunk`, and end with `RESULT: done` or `RESULT: blocked`."
+
+// backtestReadOnlyTools is the pi --tools allowlist for read-only seats: no edit or write.
+const backtestReadOnlyTools = "read,grep,find,ls,bash"
+
+// backtestReadOnlySeat reports whether a seat is read-only in production (review or plan).
+func backtestReadOnlySeat(seat string) bool {
+	return strings.EqualFold(seat, "review") || strings.EqualFold(seat, "plan")
+}
+
 // backtestCheckCommand names the commands whose exit codes count as objective
 // verification in a replayed stream.
 var backtestCheckCommand = regexp.MustCompile(`\b(go test|go vet|just|vantage-check|pytest|npm test|cargo test|make test|repo-gate)\b`)
@@ -65,6 +77,9 @@ func frameBacktestBrief(c BacktestCase, worktree, scratch string) string {
 	brief := backtestLoopArtifacts.ReplaceAllLiteralString(rewriteBacktestPrompt(c.Prompt, worktree), scratch)
 	if c.Seat == "review" {
 		brief += "\n\n" + backtestReviewProtocolNote + "\n"
+	}
+	if strings.EqualFold(c.Seat, "plan") {
+		brief += "\n\n" + backtestPlanSeatNote + "\n"
 	}
 	return brief
 }

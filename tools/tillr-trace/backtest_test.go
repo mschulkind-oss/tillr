@@ -878,3 +878,84 @@ func TestBacktestRejectedDoneLeavesOtherFootersAlone(t *testing.T) {
 		}
 	}
 }
+
+// review and plan cells run pi with an allowlist that has no edit or write tool;
+// build and design cells keep pi's default tools.
+func TestBacktestPiRunnerRestrictsReadOnlySeatTools(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	stub := filepath.Join(dir, "pi")
+	argv := filepath.Join(dir, "argv.txt")
+	stream := filepath.Join(dir, "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(backtestTurnLine("assistant", "RESULT: done")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argv + "\ncat " + stream + "\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job := BacktestJob{
+		Candidate:    BacktestCandidate{Label: "m", Model: "github-copilot/claude-haiku-5.5"},
+		Worktree:     dir,
+		PromptFile:   prompt,
+		ArtifactFile: filepath.Join(dir, "artifact.jsonl"),
+	}
+	toolsArg := func(seat string) string {
+		t.Helper()
+		job.Case.Seat = seat
+		if out := (PiRunner{Bin: stub}).RunCase(t.Context(), job); out.Status != "ok" {
+			t.Fatalf("%s status = %q, want ok", seat, out.Status)
+		}
+		raw, err := os.ReadFile(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		for i, a := range args {
+			if a == "--tools" {
+				if i+1 >= len(args) {
+					t.Fatalf("%s: --tools has no value in %q", seat, args)
+				}
+				return args[i+1]
+			}
+		}
+		return ""
+	}
+	for _, seat := range []string{"review", "plan", "Review", "PLAN"} {
+		got := toolsArg(seat)
+		if got != "read,grep,find,ls,bash" {
+			t.Fatalf("%s --tools = %q, want read,grep,find,ls,bash", seat, got)
+		}
+		for _, banned := range []string{"edit", "write"} {
+			if strings.Contains(","+got+",", ","+banned+",") {
+				t.Fatalf("%s --tools %q enables %s", seat, got, banned)
+			}
+		}
+	}
+	for _, seat := range []string{"build", "design"} {
+		if got := toolsArg(seat); got != "" {
+			t.Fatalf("%s --tools = %q, want no restriction", seat, got)
+		}
+	}
+}
+
+// A replayed plan brief ends with the read-only plan-seat reminder; other seats
+// get no reminder.
+func TestBacktestPlanBriefCarriesReadOnlyReminder(t *testing.T) {
+	plan := frameBacktestBrief(BacktestCase{Seat: "plan", Prompt: "## Report shape\nbuild it"}, "/w", "/s")
+	if !strings.HasSuffix(plan, backtestPlanSeatNote+"\n") {
+		t.Fatalf("plan brief lacks the reminder: %q", plan)
+	}
+	for _, want := range []string{"read-only `plan` seat", "Do NOT edit or commit", "RESULT: blocked"} {
+		if !strings.Contains(backtestPlanSeatNote, want) {
+			t.Fatalf("plan reminder does not contain %q: %q", want, backtestPlanSeatNote)
+		}
+	}
+	build := frameBacktestBrief(BacktestCase{Seat: "build", Prompt: "build it"}, "/w", "/s")
+	if build != "build it" {
+		t.Fatalf("build brief = %q, want unchanged", build)
+	}
+}
