@@ -386,6 +386,9 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 			continue
 		}
 		c, reason := resolveBacktestCase(o.LoopDir, r)
+		if reason == "" && backtestMissingConflictInput(o.Repo, c.Prompt) {
+			reason = "referenced conflict.json unavailable"
+		}
 		if reason != "" {
 			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: reason})
 			continue
@@ -423,6 +426,33 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		chosen[i].Index = i + 1
 	}
 	return chosen, skipped, nil
+}
+
+// backtestLaneScratchPath matches a lane scratch path a brief names, absolute or
+// repo-relative. The leading group takes the directory above `.tillr`, so an
+// absolute path keeps its root. A character a brief quotes or closes a path with
+// ends the match.
+var backtestLaneScratchPath = regexp.MustCompile("[^\\s\x60\"'<>)]*\\.tillr/lanes/[^\\s\x60\"'<>)]+/scratch/[^\\s\x60\"'<>)]+")
+
+// backtestMissingConflictInput reports whether a brief names a lane scratch
+// conflict.json that is absent on disk. Only conflict.json counts: it is the
+// read input conflict-answer briefs name. Other scratch paths, such as report.md
+// or proposal.json, are outputs the run creates and are not checked. A relative
+// path resolves against repo.
+func backtestMissingConflictInput(repo, brief string) bool {
+	for _, m := range backtestLaneScratchPath.FindAllString(brief, -1) {
+		if filepath.Base(m) != "conflict.json" {
+			continue
+		}
+		path := m
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(repo, path)
+		}
+		if _, err := os.Stat(path); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func stringSet(values []string) map[string]bool {

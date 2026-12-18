@@ -77,6 +77,59 @@ func TestBacktestCohortKeepsReviewWithCandidateDiff(t *testing.T) {
 	}
 }
 
+// A build brief that names a lane scratch conflict.json absent from the repo is
+// skipped before checkout. Once that conflict.json exists the case is kept.
+func TestBacktestCohortSkipsMissingConflictInput(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, _ := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	brief := "Read .tillr/lanes/item-1/scratch/run-a/conflict.json first.\n"
+	if err := os.WriteFile(filepath.Join(loop, "run-a", "brief.md"), []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases, skipped, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 1 || cases[0].RunID != "run-b" || len(skipped) != 2 ||
+		skipped[1].RunID != "run-a" || skipped[1].Reason != "referenced conflict.json unavailable" {
+		t.Fatalf("cases = %+v skipped = %+v, want run-a skipped for its missing conflict.json", cases, skipped)
+	}
+	conflict := filepath.Join(repo, ".tillr", "lanes", "item-1", "scratch", "run-a", "conflict.json")
+	if err := os.MkdirAll(filepath.Dir(conflict), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conflict, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases, skipped, err = selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 2 || len(skipped) != 1 || skipped[0].RunID != "run-d" {
+		t.Fatalf("cases = %d skipped = %+v, want run-a kept once its conflict.json exists", len(cases), skipped)
+	}
+}
+
+// A brief that names only an output scratch file, such as report.md, is not
+// skipped: the run creates that file itself.
+func TestBacktestCohortKeepsOutputScratchPath(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, _ := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	brief := "Write .tillr/lanes/item-1/scratch/run-a/report.md when done.\n"
+	if err := os.WriteFile(filepath.Join(loop, "run-a", "brief.md"), []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases, skipped, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 2 || len(skipped) != 1 || skipped[0].RunID != "run-d" {
+		t.Fatalf("cases = %d skipped = %+v, want run-a kept for an output path", len(cases), skipped)
+	}
+}
+
 // commitBacktestFile adds one file to the repo's HEAD and returns the new commit.
 func commitBacktestFile(t *testing.T, repo, name string) string {
 	t.Helper()
