@@ -41,7 +41,7 @@ func TestNodeScopeLoader(t *testing.T) {
 			}
 		})
 	}
-	w, err := loadWorkflow("../../..", "scout-then-build@v1", &Policy{Seats: map[string]string{"scout": "fixture", "build": "fixture"}})
+	w, err := loadWorkflow("../../..", "planned-build@v1", &Policy{Seats: map[string]string{"plan": "fixture", "build": "fixture", "verify": "fixture"}})
 	if err != nil {
 		t.Fatal(err)
 	}

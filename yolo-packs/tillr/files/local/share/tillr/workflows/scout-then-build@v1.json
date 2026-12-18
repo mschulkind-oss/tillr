@@ -1,9 +1,0 @@
-{
-  "name": "scout-then-build",
-  "version": 1,
-  "stages": [
-    { "id": "scout", "kind": "agent", "seat": "scout", "access": "read_only", "ending": "report" },
-    { "id": "work", "kind": "agent", "seat": "build", "access": "write", "ending": "land", "prompt": "Before calling land, commit your change and run the targeted checks for your change. When running go test, pass an explicit -timeout (for example -timeout 60s) to every `go test` and run named tests with -run in small batches rather than broad patterns or whole suites. On Claude Code, the shell tool is `Bash` (never lowercase `bash`) with a 120s default foreground limit; pass `timeout` (in ms, up to `600000`) on `Bash` when needed, and if a command is moved to the background, wait for the completion notification or use `Read` on its output file rather than `sleep N; cat`, `until [ -s ... ]` loops, or calling `Monitor` without loading its schema via `ToolSearch`. On Pi, pass `timeout` (in seconds) on `bash` or use `background_task` (`action=start`, `completionPolicy=wake`, `logs`) rather than polling loops." }
-  ],
-  "edges": [{ "from_node": "scout", "to_node": "work" }]
-}

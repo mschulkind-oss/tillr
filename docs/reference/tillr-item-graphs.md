@@ -121,12 +121,11 @@ Each tracked workflow is a regular `.json` file (symlinks and non-`.json` paths 
 
 ### Shipped workflows and command registry
 
-Seven workflows and one command ship in `config/tillr/`:
+Six workflows and one command ship in `config/tillr/`:
 
 | File | Stages and behavior |
 | :--- | :--- |
 | [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) | `answer` (`design`, `write`) -> `check` (`review`, `read_only`, `outputs: {"verdict": "json"}`); attached to committing `conflict-design` dispatches without overwriting `workflow_selections`. |
-| [`scout-then-build@v1.json`](../../config/tillr/workflows/scout-then-build@v1.json) | `scout` (`scout`, `read_only`) -> `work` (`build`, `write`). |
 | [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) | `open` (`design`, `read_only`, `may_replace: {"write": ["design-from-scouts@v1"]}`) -> `write` (`design`, `write`); retained for explicit opt-in and in-flight graphs, no longer the `design` request default. |
 | [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) | Parameterized (`prompts`: `strings`, `most: 8`); repeats `scout` (`findings: markdown`) into `join` (`design`, `write`). |
 | [`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json) | `plan` (`plan`, `read_only`, `may_replace: {"work": ["build-pieces@v1"]}`) -> `work` (`build`, `write`) -> `verify` (`verify`, `read_only`, `evaluator_slot`); installed for `item-design-*` planning, no longer the `build` request default. Injects [`config/tillr/plan-guidance.md`](../../config/tillr/plan-guidance.md) into `plan`'s brief when present. |

@@ -1193,8 +1193,6 @@ func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
 	planned := load("planned-build@v1.json")
 	work := stageByID(planned, "work")
 	verify := stageByID(planned, "verify")
-	scoutBuild := load("scout-then-build@v1.json")
-	scoutWork := stageByID(scoutBuild, "work")
 
 	for _, tc := range []struct {
 		name   string
@@ -1219,20 +1217,6 @@ func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
 			name:   "planned-build verify",
 			prompt: verify.Prompt,
 			wants:  []string{"go test", "-timeout", "small batches", "tests the criteria name", "already red on the base commit"},
-		},
-		{
-			name:   "scout-then-build work",
-			prompt: scoutWork.Prompt,
-			wants: []string{
-				"go test",
-				"-timeout",
-				"small batches",
-				"Bash",
-				"120s",
-				"Read",
-				"background_task",
-				"ToolSearch",
-			},
 		},
 	} {
 		for _, want := range tc.wants {
