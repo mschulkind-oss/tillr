@@ -480,65 +480,55 @@ type BacktestCell struct {
 	Outcome   BacktestOutcome
 	Artifact  string
 	Error     string
-}
-
-// backtestWorktreeAdd makes a detached worktree at sha under work, and returns
-// the cleanup that removes it. The checkout itself is never modified.
-func backtestWorktreeAdd(repo, sha, work string) (func(), error) {
-	gitEnv, hooks, cleanupGitEnv, err := evalGitEnv()
-	if err != nil {
-		return nil, err
-	}
-	gitArgs := []string{"-C", repo, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks}
-	add := exec.Command("git", append(gitArgs, "worktree", "add", "--detach", work, sha)...)
-	add.Env = gitEnv
-	if out, err := add.CombinedOutput(); err != nil {
-		cleanupGitEnv()
-		return nil, fmt.Errorf("worktree: %s", strings.TrimSpace(string(out)))
-	}
-	return func() {
-		remove := exec.Command("git", append(gitArgs, "worktree", "remove", "--force", work)...)
-		remove.Env = gitEnv
-		_ = remove.Run()
-		cleanupGitEnv()
-	}, nil
+	// Committed is whether the checkout's HEAD moved past the case's base_sha.
+	Committed bool `json:"committed"`
+	// GitDiff is the diff from base_sha, bounded to backtestInlineDiffLimit.
+	GitDiff string `json:"git_diff"`
+	// GitDiffFile is the full diff, written beside the artifact; empty when there is no diff.
+	GitDiffFile  string                `json:"git_diff_file"`
+	CheckOutputs []BacktestCheckOutput `json:"check_outputs"`
 }
 
 func backtestSafeName(label string) string {
 	return regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(label, "_")
 }
 
-// runBacktestCell materializes the worktree, runs the candidate under the
-// timeout, and removes the worktree afterwards.
+// backtestCellPair is one (case, candidate) cell to run.
+type backtestCellPair struct {
+	Case      BacktestCase
+	Candidate BacktestCandidate
+}
+
+// runBacktestCell materializes the isolated checkout, runs the candidate under
+// the timeout, records what the checkout and stream show, and removes the
+// checkout afterwards.
 func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand BacktestCandidate) BacktestCell {
 	cell := BacktestCell{Case: c, Candidate: cand}
 	stem := fmt.Sprintf("%03d-%s-%s", c.Index, c.RunID, backtestSafeName(cand.Label))
 	work := filepath.Join(o.WorkRoot, "worktrees", stem)
-	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
+	fail := func(err error) BacktestCell {
 		cell.Error = err.Error()
 		cell.Outcome.Status = "failed"
 		return cell
 	}
-	cleanup, err := backtestWorktreeAdd(o.Repo, c.BaseSHA, work)
+	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
+		return fail(err)
+	}
+	cleanup, err := backtestCheckoutAdd(o.Repo, c.BaseSHA, work)
 	if err != nil {
-		cell.Error = err.Error()
-		cell.Outcome.Status = "failed"
-		return cell
+		return fail(err)
 	}
 	defer cleanup()
-	promptFile := filepath.Join(o.WorkRoot, "prompts", c.RunID+".md")
+	promptFile := filepath.Join(o.WorkRoot, "prompts", stem+".md")
 	artifact := filepath.Join(o.WorkRoot, "artifacts", stem+".jsonl")
+	diffFile := filepath.Join(o.WorkRoot, "artifacts", stem+".diff")
 	for _, dir := range []string{filepath.Dir(promptFile), filepath.Dir(artifact)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			cell.Error = err.Error()
-			cell.Outcome.Status = "failed"
-			return cell
+			return fail(err)
 		}
 	}
-	if err := os.WriteFile(promptFile, []byte(c.Prompt), 0o644); err != nil {
-		cell.Error = err.Error()
-		cell.Outcome.Status = "failed"
-		return cell
+	if err := os.WriteFile(promptFile, []byte(rewriteBacktestPrompt(c.Prompt, work)), 0o644); err != nil {
+		return fail(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
@@ -546,30 +536,46 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	cell.Outcome = runner.RunCase(ctx, BacktestJob{
 		Case: c, Candidate: cand, Worktree: work, PromptFile: promptFile, ArtifactFile: artifact,
 	})
+	committed, diff, diffPath, err := backtestCaptureGit(work, c.BaseSHA, diffFile)
+	if err != nil {
+		cell.Error = err.Error()
+	}
+	cell.Committed, cell.GitDiff, cell.GitDiffFile = committed, diff, diffPath
+	raw, _ := os.ReadFile(artifact)
+	cell.CheckOutputs = parseBacktestChecks(raw)
 	return cell
 }
 
 // runBacktestCells runs every (case, candidate) pair with at most Concurrency
 // in flight. Cells come back in case-then-candidate order.
 func runBacktestCells(o BacktestOpts, runner BacktestRunner, cases []BacktestCase) []BacktestCell {
-	cells := make([]BacktestCell, len(cases)*len(o.Candidates))
+	var pairs []backtestCellPair
+	for _, c := range cases {
+		for _, cand := range o.Candidates {
+			pairs = append(pairs, backtestCellPair{Case: c, Candidate: cand})
+		}
+	}
+	return runBacktestPairs(o, runner, pairs)
+}
+
+// runBacktestPairs runs the given cells with at most Concurrency in flight. The
+// result has one cell per pair, in pair order.
+func runBacktestPairs(o BacktestOpts, runner BacktestRunner, pairs []backtestCellPair) []BacktestCell {
+	cells := make([]BacktestCell, len(pairs))
 	conc := o.Concurrency
 	if conc < 1 {
 		conc = 1
 	}
 	sem := make(chan struct{}, conc)
 	var wg sync.WaitGroup
-	for ci, c := range cases {
-		for ki, cand := range o.Candidates {
-			idx := ci*len(o.Candidates) + ki
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(idx int, c BacktestCase, cand BacktestCandidate) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				cells[idx] = runBacktestCell(o, runner, c, cand)
-			}(idx, c, cand)
-		}
+	for idx, p := range pairs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, p backtestCellPair) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			cells[idx] = runBacktestCell(o, runner, p.Case, p.Candidate)
+		}(idx, p)
 	}
 	wg.Wait()
 	return cells

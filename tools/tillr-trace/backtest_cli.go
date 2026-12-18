@@ -27,8 +27,9 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		since                   string
 		timeout                 string
 		out, jsonOut, sumOut    string
+		rerunDir                string
 	)
-	fs.Var(&candidates, "candidate", "candidate model as [label=]provider/model[:thinking] (repeatable, required)")
+	fs.Var(&candidates, "candidate", "candidate model as [label=]provider/model[:thinking] (repeatable, required unless --rerun-timeouts)")
 	fs.StringVar(&o.Seat, "seat", "", "seat whose completed nodes are replayed")
 	fs.StringVar(&o.Node, "node", "", "workflow node to replay (default: any node of the seat)")
 	fs.Var(&runs, "run", "replay only this run id (repeatable)")
@@ -36,22 +37,27 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	fs.IntVar(&o.Limit, "limit", 0, "keep at most N cases (0 keeps all)")
 	fs.BoolVar(&o.Balanced, "balanced", false, "interleave baseline-PASS and baseline-FAIL cases under --limit")
 	fs.StringVar(&since, "since", "", "only runs started at or after this UTC time (RFC 3339)")
-	fs.StringVar(&o.Repo, "repo", ".", "repository whose base_sha commits are checked out as detached worktrees")
+	fs.StringVar(&o.Repo, "repo", ".", "repository whose base_sha commits are checked out as shallow isolated checkouts")
 	fs.IntVar(&o.Concurrency, "concurrency", 1, "candidate cells run at once")
 	fs.StringVar(&timeout, "timeout", "10m", "per-cell timeout (Go duration)")
-	fs.StringVar(&o.WorkRoot, "work-root", "", "directory for worktrees, prompts and artifacts (default: under $YOLO_DURABLE_DIR, else a temp dir)")
+	fs.StringVar(&o.WorkRoot, "work-root", "", "directory for checkouts, prompts, artifacts and report.json (default: under $YOLO_DURABLE_DIR, else a temp dir)")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "select the cohort and print it; run no candidate")
 	fs.StringVar(&o.RepoTag, "repo-tag", "", "opaque label for this repository in --summary-out (required with --summary-out)")
 	fs.StringVar(&sumOut, "summary-out", "", "write the sanitized summary JSON here")
 	fs.StringVar(&out, "out", "", "write the Markdown report here instead of stdout")
 	fs.StringVar(&jsonOut, "json-out", "", "write the JSON report here")
+	fs.StringVar(&rerunDir, "rerun-timeouts", "", "cohort directory from an earlier run: replay only its timeout and error cells and splice them back")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
 		return dieUsage(fmt.Sprintf("unrecognized arguments: %s", strings.Join(fs.Args(), " ")))
 	}
-	if len(candidates) == 0 {
+	if rerunDir != "" && (len(candidates) > 0 || len(runs) > 0 || len(items) > 0 || o.Seat != "" ||
+		o.Node != "" || o.Limit > 0 || o.Balanced || since != "" || o.DryRun) {
+		return dieUsage("--rerun-timeouts takes its cohort and candidates from the directory; drop the selection flags")
+	}
+	if rerunDir == "" && len(candidates) == 0 {
 		return dieUsage("backtest requires at least one --candidate")
 	}
 	if sumOut != "" && o.RepoTag == "" {
@@ -79,13 +85,23 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		}
 		o.Candidates = append(o.Candidates, c)
 	}
+	o.Now = time.Now()
+	runner := PiRunner{Bin: os.Getenv("PI_HARNESS_BIN")}
+	if rerunDir != "" {
+		report, err := loadBacktestReport(rerunDir)
+		if err != nil {
+			return fail(err)
+		}
+		o.WorkRoot = rerunDir
+		report = rerunBacktestReport(o, runner, report)
+		return emitBacktestReport(o, report, jsonOut, sumOut, out, fail)
+	}
 	o.Runs, o.Items = runs, items
 	o.StorePath = storePath
 	o.LoopDir = loopDir
 	if o.LoopDir == "" {
 		o.LoopDir = filepath.Join(filepath.Dir(storePath), "loop")
 	}
-	o.Now = time.Now()
 	if o.WorkRoot == "" {
 		base := os.Getenv("YOLO_DURABLE_DIR")
 		if base != "" {
@@ -107,14 +123,23 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	}
 	var cells []BacktestCell
 	if !o.DryRun {
-		cells = runBacktestCells(o, PiRunner{Bin: os.Getenv("PI_HARNESS_BIN")}, cases)
+		cells = runBacktestCells(o, runner, cases)
 	}
 	report := buildBacktestReport(o, cases, skipped, cells)
+	return emitBacktestReport(o, report, jsonOut, sumOut, out, fail)
+}
+
+// emitBacktestReport writes the cohort report into the work root, then the
+// optional JSON, summary and Markdown outputs.
+func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, out string, fail func(error) int) int {
+	body, err := marshalBacktest(report)
+	if err != nil {
+		return fail(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.WorkRoot, backtestReportFile), body, 0o644); err != nil {
+		return fail(err)
+	}
 	if jsonOut != "" {
-		body, err := marshalBacktest(report)
-		if err != nil {
-			return fail(err)
-		}
 		if err := os.WriteFile(jsonOut, body, 0o644); err != nil {
 			return fail(err)
 		}

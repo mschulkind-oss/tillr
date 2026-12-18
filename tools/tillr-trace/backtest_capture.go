@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Backtest isolation and capture (TILLR-300). A replayed case must not see the
+// live repository's run refs or its .tillr/ state, and must not be pointed at a
+// live lane worktree. Each cell therefore gets a standalone shallow checkout of
+// its base_sha, and the prompt names that checkout instead of the lane path.
+// After the cell, the checkout's commit state, its diff against base_sha and the
+// objective check commands in its tool stream are recorded on the cell.
+
+// backtestLanePath matches a historical live lane or item worktree path, with
+// any absolute prefix, such as /repo/.tillr/lanes/<id>/worktree.
+var backtestLanePath = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/(?:lanes|items)/[^/\\s`'\"()<>]+/worktree")
+
+// backtestCheckCommand names the commands whose exit codes count as objective
+// verification in a replayed stream.
+var backtestCheckCommand = regexp.MustCompile(`\b(go test|go vet|just|vantage-check|pytest|npm test|cargo test|make test|repo-gate)\b`)
+
+const (
+	backtestCheckOutputLimit = 1024
+	backtestInlineDiffLimit  = 64 << 10
+	backtestCheckCommandMax  = 200
+)
+
+// BacktestCheckOutput is one objective check command the candidate ran. Output
+// is the tail of its text result, bounded to backtestCheckOutputLimit bytes.
+type BacktestCheckOutput struct {
+	Command  string `json:"command"`
+	ExitCode *int   `json:"exit_code"`
+	IsError  bool   `json:"is_error"`
+	Output   string `json:"output"`
+}
+
+// rewriteBacktestPrompt points every historical lane or item worktree path in a
+// replayed prompt at the isolated checkout.
+func rewriteBacktestPrompt(prompt, worktree string) string {
+	return backtestLanePath.ReplaceAllLiteralString(prompt, worktree)
+}
+
+// backtestGit runs git in dir with the hermetic environment of evalGitEnv, and
+// returns its stdout. The stderr is part of the error.
+func backtestGit(dir string, args ...string) ([]byte, error) {
+	env, hooks, cleanup, err := evalGitEnv()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	full := append([]string{"-C", dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks}, args...)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command("git", full...)
+	cmd.Env = env
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// backtestCheckoutAdd makes work a standalone shallow checkout of sha. The
+// checkout has its own object store and ref namespace, so refs/tillr/runs/* and
+// the repository's branches are not visible from it, and .tillr/ is removed if
+// sha tracks it. The returned cleanup removes work.
+func backtestCheckoutAdd(repo, sha, work string) (func(), error) {
+	abs, err := filepath.Abs(repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(work) }
+	steps := [][]string{
+		{"init", "--quiet"},
+		{"fetch", "--quiet", "--no-tags", "--depth=1", "file://" + abs, sha},
+		{"-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", sha},
+	}
+	for _, step := range steps {
+		if _, err := backtestGit(work, step...); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(work, ".tillr")); err != nil {
+		cleanup()
+		return nil, err
+	}
+	return cleanup, nil
+}
+
+// backtestCaptureGit reports whether the checkout's HEAD moved past base, and
+// writes the diff from base to the working tree (uncommitted edits and new
+// files included) to diffFile. An empty diff writes no file.
+func backtestCaptureGit(work, base, diffFile string) (committed bool, diff string, file string, err error) {
+	head, err := backtestGit(work, "rev-parse", "HEAD")
+	if err != nil {
+		return false, "", "", err
+	}
+	committed = strings.TrimSpace(string(head)) != base
+	if _, err := backtestGit(work, "add", "--intent-to-add", "--all"); err != nil {
+		return committed, "", "", err
+	}
+	raw, err := backtestGit(work, "diff", "--no-ext-diff", "--no-textconv", base)
+	if err != nil {
+		return committed, "", "", err
+	}
+	if len(raw) == 0 {
+		return committed, "", "", nil
+	}
+	if err := os.WriteFile(diffFile, raw, 0o644); err != nil {
+		return committed, "", "", err
+	}
+	inline := string(raw)
+	if len(inline) > backtestInlineDiffLimit {
+		inline = inline[:backtestInlineDiffLimit] + "\n[diff truncated; full diff in git_diff_file]\n"
+	}
+	return committed, inline, diffFile, nil
+}
+
+// backtestStreamLine is the part of a pi tool event the check capture reads.
+type backtestStreamLine struct {
+	Type       string `json:"type"`
+	ToolCallID string `json:"toolCallId"`
+	ToolName   string `json:"toolName"`
+	Args       struct {
+		Command string `json:"command"`
+	} `json:"args"`
+	Result struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		StructuredContent struct {
+			ExitCode *int `json:"exit_code"`
+		} `json:"structuredContent"`
+	} `json:"result"`
+	IsError bool `json:"isError"`
+}
+
+// parseBacktestChecks lists the objective check commands in a pi stream, in the
+// order they finished. A bash call is a check when its command matches
+// backtestCheckCommand; its command comes from the matching tool_execution_start.
+func parseBacktestChecks(raw []byte) []BacktestCheckOutput {
+	commands := map[string]string{}
+	var out []BacktestCheckOutput
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64<<10), 64<<20)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if !bytes.Contains(line, []byte(`"tool_execution_`)) {
+			continue
+		}
+		var ev backtestStreamLine
+		if json.Unmarshal(line, &ev) != nil || ev.ToolName != "bash" {
+			continue
+		}
+		switch ev.Type {
+		case "tool_execution_start":
+			commands[ev.ToolCallID] = ev.Args.Command
+		case "tool_execution_end":
+			command := commands[ev.ToolCallID]
+			if command == "" {
+				command = ev.Args.Command
+			}
+			if !backtestCheckCommand.MatchString(command) {
+				continue
+			}
+			var text strings.Builder
+			for _, block := range ev.Result.Content {
+				if block.Type == "text" {
+					text.WriteString(block.Text)
+				}
+			}
+			out = append(out, BacktestCheckOutput{
+				Command:  truncateBacktestText(command, backtestCheckCommandMax),
+				ExitCode: ev.Result.StructuredContent.ExitCode,
+				IsError:  ev.IsError,
+				Output:   tailBacktestText(text.String(), backtestCheckOutputLimit),
+			})
+		}
+	}
+	return out
+}
+
+func truncateBacktestText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return s[:limit] + "..."
+}
+
+func tailBacktestText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return "..." + s[len(s)-limit:]
+}

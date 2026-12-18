@@ -576,3 +576,172 @@ func TestBacktestAggregateRefusesMismatchedSummaries(t *testing.T) {
 		t.Fatal("a repeated repo tag must be refused")
 	}
 }
+
+// backtestTestGit runs git in dir with a fixed identity, for fixtures that need
+// commits beyond the base.
+func backtestTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestBacktestPromptRewritesLanePaths(t *testing.T) {
+	prompt := "edit /srv/repo/.tillr/lanes/lane-1/worktree/main.go, then .tillr/items/item-9/worktree/x.md"
+	got := rewriteBacktestPrompt(prompt, "/isolated")
+	want := "edit /isolated/main.go, then /isolated/x.md"
+	if got != want {
+		t.Fatalf("rewritten prompt = %q, want %q", got, want)
+	}
+	if strings.Contains(got, ".tillr/") {
+		t.Fatalf("a historical .tillr path survived: %q", got)
+	}
+}
+
+func TestBacktestCheckoutIsolatedFromRunRefsAndTillr(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	repo := filepath.Join(dir, "repo")
+	base := initBacktestRepo(t, repo)
+	if err := os.MkdirAll(filepath.Join(repo, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".tillr", "state.txt"), []byte("live"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	backtestTestGit(t, repo, "add", "-f", ".tillr/state.txt")
+	backtestTestGit(t, repo, "commit", "-q", "-m", "track state")
+	backtestTestGit(t, repo, "update-ref", "refs/tillr/runs/run-x", "HEAD")
+	base = backtestTestGit(t, repo, "rev-parse", "HEAD~1")
+	work := filepath.Join(dir, "checkout")
+	cleanup, err := backtestCheckoutAdd(repo, base, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if head := backtestTestGit(t, work, "rev-parse", "HEAD"); head != base {
+		t.Fatalf("checkout HEAD = %s, want base %s", head, base)
+	}
+	if _, err := os.Stat(filepath.Join(work, ".tillr")); !os.IsNotExist(err) {
+		t.Fatalf(".tillr visible in checkout: %v", err)
+	}
+	if refs := backtestTestGit(t, work, "for-each-ref", "refs/tillr"); refs != "" {
+		t.Fatalf("run refs visible in checkout:\n%s", refs)
+	}
+}
+
+func TestBacktestCaptureRecordsCommitDiffAndChecks(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	repo := filepath.Join(dir, "repo")
+	base := initBacktestRepo(t, repo)
+	work := filepath.Join(dir, "checkout")
+	cleanup, err := backtestCheckoutAdd(repo, base, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diffFile := filepath.Join(dir, "cell.diff")
+	committed, diff, file, err := backtestCaptureGit(work, base, diffFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if committed {
+		t.Fatal("uncommitted edits reported as committed")
+	}
+	if !strings.Contains(diff, "+changed") || !strings.Contains(diff, "new.txt") || file != diffFile {
+		t.Fatalf("diff capture missed uncommitted work: file=%q diff=%q", file, diff)
+	}
+	if _, err := os.Stat(diffFile); err != nil {
+		t.Fatalf("companion diff not written: %v", err)
+	}
+	backtestTestGit(t, work, "add", "-A")
+	backtestTestGit(t, work, "commit", "-q", "-m", "work")
+	committed, _, _, err = backtestCaptureGit(work, base, filepath.Join(dir, "second.diff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !committed {
+		t.Fatal("a moved HEAD was not reported as committed")
+	}
+
+	stream := strings.Join([]string{
+		`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"go test ./..."}}`,
+		`{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{"content":[{"type":"text","text":"FAIL pkg"}],"structuredContent":{"exit_code":1}},"isError":true}`,
+		`{"type":"tool_execution_start","toolCallId":"c2","toolName":"bash","args":{"command":"ls"}}`,
+		`{"type":"tool_execution_end","toolCallId":"c2","toolName":"bash","result":{"content":[{"type":"text","text":"README.md"}],"structuredContent":{"exit_code":0}},"isError":false}`,
+	}, "\n")
+	checks := parseBacktestChecks([]byte(stream))
+	if len(checks) != 1 {
+		t.Fatalf("checks = %+v, want only the go test call", checks)
+	}
+	if checks[0].Command != "go test ./..." || checks[0].ExitCode == nil || *checks[0].ExitCode != 1 ||
+		!checks[0].IsError || checks[0].Output != "FAIL pkg" {
+		t.Fatalf("check output wrong: %+v", checks[0])
+	}
+}
+
+func TestBacktestRerunSplicesOnlyTimeoutAndErrorCells(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, _ := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	work := filepath.Join(dir, "work")
+	cand, err := parseBacktestCandidate("m=github-copilot/claude-haiku-5.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo, WorkRoot: work,
+		Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0), Candidates: []BacktestCandidate{cand}}
+	cases, skipped, err := selectBacktestCohort(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := &fakeBacktestRunner{outcomes: map[string]BacktestOutcome{
+		"m/run-b": {Status: "ok", Verdict: "PASS", Tokens: 10, WallMS: 100},
+		"m/run-a": {Status: "timeout", WallMS: 300},
+	}}
+	report := buildBacktestReport(o, cases, skipped, runBacktestCells(o, first, cases))
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body, err := marshalBacktest(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, backtestReportFile), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadBacktestReport(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := backtestRerunIndexes(loaded.Cells); len(got) != 1 || loaded.Cells[got[0]].Case.RunID != "run-a" {
+		t.Fatalf("rerun indexes = %v, want only the run-a timeout", got)
+	}
+	second := &fakeBacktestRunner{outcomes: map[string]BacktestOutcome{
+		"m/run-a": {Status: "ok", Verdict: "FAIL", Tokens: 20, WallMS: 200},
+	}}
+	rerun := rerunBacktestReport(o, second, loaded)
+	if second.calls != 1 {
+		t.Fatalf("rerun calls = %d, want 1 (the timeout only)", second.calls)
+	}
+	if rerun.Cells[0].Case.RunID != "run-b" || rerun.Cells[0].Outcome != report.Cells[0].Outcome {
+		t.Fatalf("completed cell changed: %+v", rerun.Cells[0].Outcome)
+	}
+	if rerun.Cells[1].Case.RunID != "run-a" || rerun.Cells[1].Outcome.Status != "ok" || rerun.Cells[1].Outcome.Verdict != "FAIL" {
+		t.Fatalf("timeout cell not spliced: %+v", rerun.Cells[1].Outcome)
+	}
+	if rerun.CreatedAt != report.CreatedAt || len(rerun.Cells) != len(report.Cells) {
+		t.Fatalf("rerun changed the cohort header or cell count")
+	}
+}
