@@ -51,7 +51,7 @@ func TestBackendWaitLane(t *testing.T) {
 				writeForkFile(t, filepath.Join(nodeOutputsDir(f.root, d.RunRequest.RunID), "piece"), "staged output\n")
 			}
 			at := l.cfg.Now().UTC().Truncate(time.Second)
-			reset := at.Add(time.Hour)
+			reset := at.Add(10 * time.Minute)
 			report := filepath.Join(f.root, "quota-report.md")
 			log := fmt.Sprintf("# run report\nrate limit kind: five-hour\nstatus: rejected\nfraction: 1\nreset: %d\n---\nquota exhausted\n", reset.Unix())
 			writeForkFile(t, report, log)
