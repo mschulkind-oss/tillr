@@ -97,7 +97,7 @@ func whyFace(args []string) int {
 	} else {
 		questions = docquestions.NewTreeQuestions(*root)
 	}
-	questionsIndexLine := ""
+	var questionsIndexStatus *drain.QuestionsIndexStatus
 	if *questionsIndex != "" {
 		if *questionsCmd != "" {
 			return fail(drain.Usagef("why takes --questions-index or --questions-cmd, not both: the index document is the command's answer"))
@@ -116,9 +116,7 @@ func whyFace(args []string) int {
 		if sha, ok := revParseTrunk(ctx, *root, repositorySettings.TrunkBranch()); ok {
 			if preloaded, savedSHA, _, ok := drain.LoadSavedQuestionsIndexAny(*root, nil, false); ok {
 				questions = preloaded
-				if savedSHA != sha {
-					questionsIndexLine = fmt.Sprintf("question holds: read from an index saved at an older trunk commit %s (trunk is %s)", savedSHA, sha)
-				}
+				questionsIndexStatus = &drain.QuestionsIndexStatus{SavedTrunk: savedSHA, Trunk: sha, Stale: savedSHA != sha}
 			}
 		}
 	}
@@ -196,7 +194,10 @@ func whyFace(args []string) int {
 		return fail(err)
 	}
 	answer.Trunk, answer.TrunkLine = whyTrunk(ctx, *root, *path, answer.Definition, tick.Now)
-	answer.QuestionsIndexLine = questionsIndexLine
+	if questionsIndexStatus != nil {
+		answer.QuestionsIndex = questionsIndexStatus
+		answer.QuestionsIndexLine = questionsIndexStatus.Line()
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
@@ -215,10 +216,11 @@ func whyFace(args []string) int {
 						Alarms             []alarms.Alarm                `json:"alarms,omitempty"`
 						LoopRestartLine    string                        `json:"loop_restart_line,omitempty"`
 						QuestionsIndexLine string                        `json:"questions_index_line,omitempty"`
+						QuestionsIndex     *drain.QuestionsIndexStatus   `json:"questions_index,omitempty"`
 						ProcessPriority    *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
 						ReleaseMode        *heavy.ReleaseModeState       `json:"release_mode,omitempty"`
 						drain.WhyRow
-					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.ProcessPriority, answer.ReleaseMode, row}
+					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.ProcessPriority, answer.ReleaseMode, row}
 				}
 				if err := enc.Encode(report); err != nil {
 					return fail(drain.Externalf("writing why: %v", err))
@@ -298,8 +300,12 @@ func whyFace(args []string) int {
 			Build drain.BuildStamp `json:"build"`
 		}{answer, drain.ReadBuildStamp()})
 	} else {
+		retryTemplateUsed := false
 		for _, row := range answer.Rows {
-			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, whyTableReason(row), row.Mover); err != nil {
+			reason, reasonHasTemplate := whyTableRetry(whyTableReason(row))
+			mover, moverHasTemplate := whyTableRetry(row.Mover)
+			retryTemplateUsed = retryTemplateUsed || reasonHasTemplate || moverHasTemplate
+			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, reason, mover); err != nil {
 				break
 			}
 			if line := row.CauseLine(); line != "" {
@@ -307,6 +313,9 @@ func whyFace(args []string) int {
 					break
 				}
 			}
+		}
+		if err == nil && retryTemplateUsed {
+			_, err = fmt.Fprintf(os.Stdout, "retry template: %s\n", whyRetryTemplate)
 		}
 		if err == nil && len(answer.Conditions) > 0 {
 			err = printWhyConditions(os.Stdout, answer.Conditions)
@@ -612,6 +621,21 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 		)
 	}
 	return line
+}
+
+// whyRetryTemplate is the one retry command every table row shares. Rows name only their item
+// and run; the operator fills in the actor and the reason once, from this line.
+const whyRetryTemplate = "tillr drain retry --item <item> --run <run> --by <who> --why <reason>"
+
+// whyRetryTail is the part of whyRetryTemplate that the table rows leave out.
+const whyRetryTail = " --by <who> --why <reason>"
+
+// whyTableRetry drops the shared retry tail from one table cell, reporting whether it did.
+func whyTableRetry(cell string) (string, bool) {
+	if !strings.Contains(cell, whyRetryTail) {
+		return cell, false
+	}
+	return strings.ReplaceAll(cell, whyRetryTail, ""), true
 }
 
 func whyTableReason(row drain.WhyRow) string {

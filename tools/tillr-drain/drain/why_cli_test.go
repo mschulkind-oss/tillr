@@ -584,14 +584,18 @@ func TestWhyCLIPrintsRunAndRetryCommandOnRunLinkMissing(t *testing.T) {
 	path := fixture(t, itemRecord("item_041", "in-queue"), runEnv)
 	ref := policy(t, "true")
 	wantCmd := "tillr drain retry --item item_041 --run run-item_041-a1-n1 --by <who> --why <reason>"
+	wantRowCmd := "tillr drain retry --item item_041 --run run-item_041-a1-n1"
 
 	code, out := invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1", "--now", "2026-11-16T01:00:00Z")
 	if code != 0 {
 		t.Fatalf("why table: %d %s", code, out)
 	}
 	table := string(out)
-	if strings.Contains(table, "cause not recorded") || !strings.Contains(table, "run-item_041-a1-n1") || !strings.Contains(table, wantCmd) {
+	if strings.Contains(table, "cause not recorded") || !strings.Contains(table, "run-item_041-a1-n1") || !strings.Contains(table, wantRowCmd) {
 		t.Fatalf("why table output missing run or command:\n%s", table)
+	}
+	if !strings.Contains(table, "retry template: tillr drain retry --item <item> --run <run> --by <who> --why <reason>") {
+		t.Fatalf("why table output missing the shared retry template line:\n%s", table)
 	}
 
 	code, out = invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1", "--now", "2026-11-16T01:00:00Z", "item_041")

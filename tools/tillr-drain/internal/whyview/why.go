@@ -200,6 +200,28 @@ type WhySummary struct {
 	// are nil when no cutoff is active, so the summary keeps its existing shape.
 	AboveCutoff *cutoffsplit.AboveCounts `json:"above_cutoff,omitempty"`
 	BelowCutoff *cutoffsplit.BelowCounts `json:"below_cutoff,omitempty"`
+	// Goal states the active release cutoff in one line: whether the drain progresses toward it
+	// and, while nothing is ready above it, the blocker. It is nil when no cutoff is active.
+	Goal *WhyGoal `json:"goal,omitempty"`
+}
+
+// WhyGoal is the release cutoff the drain is working toward. State is "progressing" while an
+// item runs or is ready above the cutoff, "stalled" while only stuck holds remain there, and
+// "reached" when nothing is left above it. PrimaryBlocker is set only when stalled.
+type WhyGoal struct {
+	Cutoff           string `json:"cutoff"`
+	State            string `json:"state"`
+	ReadyAboveCutoff int    `json:"ready_above_cutoff"`
+	PrimaryBlocker   string `json:"primary_blocker,omitempty"`
+}
+
+// Line is the one-line goal banner for the human summary.
+func (g WhyGoal) Line() string {
+	line := fmt.Sprintf("goal: release cutoff %s is %s; ready above cutoff %d", g.Cutoff, g.State, g.ReadyAboveCutoff)
+	if g.PrimaryBlocker != "" {
+		line += "; primary blocker: " + g.PrimaryBlocker
+	}
+	return line
 }
 
 // String prints a deterministic single-line summary, including every held reason.
@@ -222,6 +244,9 @@ func (s WhySummary) String() string {
 		reserved += " (held by " + strings.Join(s.ReservedHolders, ", ") + ")"
 	}
 	line := fmt.Sprintf("summary: lanes %d/%d busy; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
+	if s.Goal != nil {
+		line = s.Goal.Line() + "\n" + line
+	}
 	if s.AboveCutoff != nil && s.BelowCutoff != nil {
 		line += fmt.Sprintf("\ncutoff split: above cutoff [running %d, ready %d, stuck %d, blocked %d]; below cutoff [held %d]", s.AboveCutoff.Running, s.AboveCutoff.Ready, s.AboveCutoff.StuckHeld, s.AboveCutoff.Blocked, s.BelowCutoff.Held)
 		if banner := s.AboveCutoff.Banner(); banner != "" {
@@ -269,6 +294,9 @@ type WhyAnswer struct {
 	// QuestionsIndexLine is set when question holds were read from an index saved at an
 	// older trunk commit rather than the current trunk tip.
 	QuestionsIndexLine string `json:"questions_index_line,omitempty"`
+	// QuestionsIndex is set exactly when question holds were read from an index saved at an older
+	// trunk commit; its Stale flag is the machine form of QuestionsIndexLine.
+	QuestionsIndex *QuestionsIndexStatus `json:"questions_index,omitempty"`
 	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
 	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
 	NoOrderedWork     *noorderedwork.Status       `json:"no_ordered_work,omitempty"`
@@ -278,6 +306,22 @@ type WhyAnswer struct {
 	// and active probe error, read-only; absent when no [ci] target is configured and no
 	// CI event exists.
 	HostedCI []hostedci.Target `json:"hosted_ci,omitempty"`
+}
+
+// QuestionsIndexStatus names the trunk commit a saved questions index was read at, and the
+// current trunk. Stale is true when the two differ.
+type QuestionsIndexStatus struct {
+	SavedTrunk string `json:"saved_trunk"`
+	Trunk      string `json:"trunk"`
+	Stale      bool   `json:"stale"`
+}
+
+// Line is the staleness warning for the human output, or "" when the index is current.
+func (q QuestionsIndexStatus) Line() string {
+	if !q.Stale {
+		return ""
+	}
+	return fmt.Sprintf("warning: question holds are stale: read from an index saved at an older trunk commit %s (trunk is %s)", q.SavedTrunk, q.Trunk)
 }
 
 func EvaluateNoOrderedWork(summary WhySummary, rows []WhyRow) *noorderedwork.Status {
