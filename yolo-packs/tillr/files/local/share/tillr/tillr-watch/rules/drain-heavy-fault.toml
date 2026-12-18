@@ -1,18 +1,21 @@
 # The 2026-11-21 request called for notice when a heavy runner attempt faults
 # before producing a verdict. Read drain.heavy-fault events from the last hour,
-# grouped by tip commit.
+# grouped by tip commit. A green ended proof of the live trunk tip clears every open tip episode.
 [[rule]]
 id = "drain-heavy-fault"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-fault"]
+events = ["drain.heavy-fault", "drain.heavy-progress"]
 
 [rule.when]
 group_by = "tip_sha"
 pattern = "predicate_match"
 window = "1h"
+match = 'event.kind == "drain.heavy-fault"'
+broadcast_events = ["drain.heavy-progress"]
+clear_when = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green" and not empty(event.trunk_sha) and event.tip_sha == event.trunk_sha'
 
 [rule.guidance]
 summary = "The heavy runner faulted on tip commit {{subject}}."

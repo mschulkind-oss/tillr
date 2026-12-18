@@ -1559,7 +1559,8 @@ func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 
 // isLivenessRule reports whether r watches loop liveness (absence of
 // drain.loop-pass or drain.loop-ended as a trigger), store availability
-// (drain.store-busy), or trunk-proof stall events (drain.heavy-progress).
+// (drain.store-busy), or trunk-proof stall events (drain.heavy-progress). A
+// broadcast-only read of those events is not a liveness signal.
 func isLivenessRule(r Rule) bool {
 	if r.When.Pattern == DurationWithoutEvent && slices.Contains(r.Reads.Events, "drain.loop-pass") {
 		if (r.When.After != nil && exprAllowsKind(r.When.After, "drain.loop-pass")) ||
@@ -1585,7 +1586,8 @@ func isLivenessRule(r Rule) bool {
 		}
 	}
 	for _, ev := range []string{"drain.store-busy", "drain.heavy-progress"} {
-		if slices.Contains(r.Reads.Events, ev) {
+		// A broadcast read only clears open episodes; it does not open a stall.
+		if slices.Contains(r.Reads.Events, ev) && !slices.Contains(r.When.BroadcastEvents, ev) {
 			return true
 		}
 	}

@@ -39,6 +39,9 @@ type HeavyProgressFact struct {
 	CPUTimeMS      *int64 `json:"cpu_time_ms,omitempty"`
 	CPUSource      string `json:"cpu_source,omitempty"`
 	TotalCPUMS     *int64 `json:"total_cpu_ms,omitempty"`
+	// TrunkSHA is the trunk tip read inside the append's transaction, set only
+	// on the ended phase. It is empty when that read fails.
+	TrunkSHA string `json:"trunk_sha,omitempty"`
 }
 
 type heavyStoreProgressKey struct{}
@@ -235,13 +238,20 @@ func readActiveTrunkFixers(ctx context.Context, storePath string) string {
 	return strings.Join(ids, ", ")
 }
 
+// readTrunkSHA returns the trunk tip now, or "" when it cannot be read.
+func (p *heavyStoreProgress) readTrunkSHA(ctx context.Context) string {
+	if p.runner.Root == "" || p.runner.Trunk == "" {
+		return ""
+	}
+	tip, err := heavy.GitOutput(ctx, p.runner.Root, "rev-parse", p.runner.Trunk+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(tip)
+}
+
 func (p *heavyStoreProgress) writeLocked(ctx context.Context, fact HeavyProgressFact) {
 	if p.runner.Store == "" {
-		return
-	}
-	body, err := json.Marshal(fact)
-	if err != nil {
-		p.runner.progressf("loop: heavy progress was not marshaled: %v\n", err)
 		return
 	}
 	at := time.Now().UTC()
@@ -257,7 +267,14 @@ func (p *heavyStoreProgress) writeLocked(ctx context.Context, fact HeavyProgress
 	}
 	trunkID := p.trunkID
 	writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{
+		if fact.Phase == "ended" {
+			fact.TrunkSHA = p.readTrunkSHA(ctx)
+		}
+		body, err := json.Marshal(fact)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{
 			Kind:       HeavyProgressKind,
 			ObjectType: "trunk",
 			ObjectID:   &trunkID,
