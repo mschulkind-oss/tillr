@@ -1,8 +1,8 @@
 ---
-title: "Operating rulings — standing owner policy for running the drain"
+title: "Operating rulings: standing owner policy for running the drain"
 status: accepted
 stage: CURRENT
-verified: 2026-12-03
+verified: 2026-12-18
 tags: [tillr, operating, rulings, whale, policy, reference]
 summary: "Standing owner rulings that govern how the whale operates tillr, prioritizes the queue, manages capacity and alerts, and keeps tillr core language-agnostic. Each entry states the ruling, when it was settled, and what enforces it today."
 ---
@@ -19,13 +19,35 @@ states a standing rule in chat, record it here (or in the owning design doc) and
 
 ---
 
+## 0. Core architecture and decision principles
+
+### 0.1 Correctness vs. efficiency seat routing
+*Settled 2026-12-18.* Classify every decision and workflow step in `tillr` by whether it affects correctness or only efficiency. Heuristics for efficiency (such as item splits, `split-call`, and routine triage) do not need expensive seats; route them to cheap seats such as `plan` or fast budget models. Decisions that govern correctness need expensive seats and strong proof.
+
+### 0.2 Speed and ceremony parity with isolated subagents
+*Settled 2026-12-09.* Work done inside `tillr` should feel no slower or more ceremonial than work done directly by an isolated subagent. Keep durable tracking and real efficiencies; strip unnecessary ceremony such as redundant scout passes on already-scoped work, sticky freezes after trunk recovers, and overly heavy pre-merge gates.
+
+### 0.3 Pooling, file churn, and CPU oversubscription
+*Settled 2026-12-09, updated 2026-12-10.* Eliminate file churn first and I/O second by pooling and reusing worktrees, dependency trees, and caches rather than throttling CPU. Err toward CPU oversubscription: 2x to 10x oversubscription affects single-task latency, not total throughput. Never back off AIMD lanes on moderate CPU PSI when memory PSI, I/O PSI, and throughput are healthy. Measure and report gate speed strictly in load-invariant CPU time.
+
+### 0.4 No arbitrary short timeouts
+*Settled 2026-12-18.* Keep worker wall timeouts at least 45 minutes. Never lower worker defaults back to 15 minutes: short timeouts waste finished work. Use generous hang-only timeouts (15 to 20 minutes) for benchmarks and report actual wall time.
+
+### 0.5 Benchmarking rigor
+*Settled 2026-12-18.* Refer to `tillr-trace` backtesting as "benchmarking". Pre-filter unreplayable cases before running, audit every transcript directly to verify rubrics, and report real USD cost alongside subscription-amortized USD where applicable. Describe GitHub Copilot as pay-per-token only, never request-billed.
+
+### 0.6 Prompt-cache-aware pause compaction
+*Settled 2026-12-09.* Before a lane pauses for longer than the 5-minute prompt-cache TTL, prefer running a cheap warm-cache compaction or writing a concise resume brief while the cache is still hot, so resumption avoids a cold cache-write.
+
+---
+
 ## 1. Operating the whale
 
-### 1.1 The whale is optional — abolish `operator_next`
+### 1.1 The whale is optional: abolish `operator_next`
 *Settled 2026-12-02, strengthened 2026-12-03.* **The whale is optional.** Steady-state drain
-activity — including automatic `tillr-roll` upgrades, routine full-lane dispatch declines, and
-resolved transient noise — must not wake or involve the whale. The whale is for exceptions, not
-the common path — and whale-for-exceptions is itself only a stopgap until `tillr` hits stability,
+activity, including automatic `tillr-roll` upgrades, routine full-lane dispatch declines, and
+resolved transient noise, must not wake or involve the whale. The whale is for exceptions, not
+the common path. Whale-for-exceptions is itself only a stopgap until `tillr` hits stability,
 after which the whale is **only the interlocutor** between the owner and `tillr`.
 
 - **No `operator_next` category:** Remove `operator_next` entirely. Every routine lifecycle or
@@ -116,8 +138,8 @@ paused roadmap parents, and `slow-check-*` drift items remain `parked` under `in
 unless `generated` is explicitly added.
 
 - **Idle berths with paused roadmap work are healthy:** While `dispatch_intake_sources` excludes
-  roadmap doors, zero active workers with zero in-scope ready items is the intended steady state —
-  not an idle-berth defect — and the whale waits on `flapboard watch` and `tillr-watch wait`
+  roadmap doors, zero active workers with zero in-scope ready items is the intended steady state,
+  not an idle-berth defect, and the whale waits on `flapboard watch` and `tillr-watch wait`
   for external tickets or harbor faults rather than unpausing or draining the general roadmap.
 - **Triage stays mediated until enabled:** Inbound external tickets are triaged by the whale into
   `tillr-item request` / `tillr-item idea` items and updated upstream upon landing (until an
@@ -125,6 +147,9 @@ unless `generated` is explicitly added.
 
 *Enforced by:* `tillr-drain dispatch-scope`, `dispatch_intake_sources` in `drain_runtime_config`,
 the `intake-source-paused` hold rule (`parked`), and whale operating convention.
+
+### 1.8 Hard three-attempt ceiling and idle timer spin-down
+*Settled 2026-12-07, updated 2026-12-18.* Never let any item spin past roughly three attempts without intervention: stop, diagnose the root cause, then fix the blocker or finish and land cleanly. Spin down recurring 30-minute check-in timers whenever the queue is empty and no lanes are active, keeping only event-driven watchers.
 
 ---
 
@@ -181,9 +206,9 @@ the design.
 
 *Enforced by:* `tools/tillr-drain` publish-green path and `tillr item apply` / amendment machinery.
 
-### 2.4 Companion plans are general advice — no design-blob restamping
+### 2.4 Companion plans are general advice: no design-blob restamping
 *Settled 2026-12-03.* Companion implementation plans (`docs/design/<topic>-plan.md`) are
-**general advice** where agents record implementation ideas and details as they design — **not**
+**general advice** where agents record implementation ideas and details as they design, **not**
 a strict audited chain of evidence. Implementers can fill in details as they go.
 
 - **No restamping machinery:** Do not track design-doc git blob SHAs (`Design stamped at`) or
@@ -209,6 +234,9 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   `defect-*`) remain freely rankable above (`< "r-"`), below (`> "r-"`), or anchored before a
   roadmap item (recomputed alongside that roadmap item on `sync`).
 
+### 2.6 Consumer ticket priority and typed owner waits
+*Settled 2026-12-18.* High and critical consumer tickets jump strictly above internal roadmap work, with normal consumer fixes right behind them. Design and policy questions route to tracked design-doc open questions (`OQ-*`). External resource or access waits route to named outside-condition holds that identify the resource (see [Outside-condition holds](../design/tillr-outside-condition-holds.md)). Never use an opaque `obstacle-owner` hold as a catch-all. See [Authority, not approval](./authority-not-approval.md).
+
 ---
 
 ## 3. Verification, trunk health, and alerts
@@ -224,7 +252,7 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   items (and may pause ordinary work on that package) until they fit back under the pre-gate line.
 - **Flakes are identified by judgment (pre-gate, post-gate, and by workers):** Do not
   unconditionally disable failing tests on trunk proof. A test is quarantined as a flake only when
-  judgment — inspecting the failing test against the change at hand — finds it reasonable that the
+  judgment, inspecting the failing test against the change at hand, finds it reasonable that the
   change could not have caused the failure, just as a human engineer would. This judgment applies
   both **pre-gate** and **post-gate**, and **implementation workers** may raise a flake claim with
   evidence when an unrelated test fails during their run. Quarantine remains bounded by a
@@ -242,13 +270,13 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   pre-gates vs. post-gates so we can compare their cost directly, and track CPU time spent by each
   lane broken down by rough activity category (builds, pre-gate, post-gate, agent, staging/git).
 - **Release mode (v1: stop-at-priority cutoff + hold trunk merges while stabilizing):**
-  - **Stage 1 — Release cutoff (`--stop-after <item-id|rank>`):** Support naming a priority cutoff
+  - **Stage 1: Release cutoff (`--stop-after <item-id|rank>`):** Support naming a priority cutoff
     (via CLI/store setting, and structured to accept an optional roadmap release marker once
     releases are added to the roadmap format). Ordinary feature work at or ahead of the cutoff
     builds and lands normally; ordinary feature work past the cutoff is held from dispatch (`why` /
     `tillr-view` shows *"held behind release cutoff"*), while ad-hoc requests ranked ahead of the
     cutoff, fixers (`fixer-*`), and defects (`defect-*`) continue through normally.
-  - **Stage 2 — Stabilization:** Hold new ordinary merges to trunk while running the heavy gate and
+  - **Stage 2: Stabilization:** Hold new ordinary merges to trunk while running the heavy gate and
     landing only stabilization fixes until the heavy gate passes cleanly (v1 holds merges rather
     than landing to a separate branch).
 
@@ -353,10 +381,10 @@ accounting for 100% of lane wall time across productive landed work, queue/conte
   cold cache-write.
 
 *Enforced by:* `tools/tillr-drain` gate semaphore and adaptive lane controller, `tillr-view`
-Time Goodput telemetry (coordinated with `dotfiles` footer on `DOTFILES-16`).
+Time Goodput telemetry (coordinated with the `dotfiles` footer).
 
 ### 3.9 No tillr leakage into repository documents
-*Settled 2026-12-13.* **Tillr must not leak in any way into a repository's tracked documents.** No `<!-- tillr:... -->` HTML comment markers, no tillr-specific directives, no tillr item IDs, and no external tracker IDs (e.g., `TILLR-123`) may be written into or required inside a repo's Markdown files. Tillr is optional tooling; the only reason `tillr` appears in documents in this repository is that this repository *is* `tillr`.
+*Settled 2026-12-13.* **Tillr must not leak in any way into a repository's tracked documents.** No `<!-- tillr:... -->` HTML comment markers, no tillr-specific directives, no tillr item IDs, and no external tracker IDs may be written into or required inside a repo's Markdown files. Tillr is optional tooling; the only reason `tillr` appears in documents in this repository is that this repository *is* `tillr`.
 
 Inbound roadmap edits are made directly by the whale after judgment (never via blind external-ticket automation), and external coordination uses `origin-watch` without embedding any tillr markers or tracker IDs in repository documents.
 

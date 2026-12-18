@@ -9,6 +9,10 @@ The **whale** is the coordinating session that tends a repository's `tillr` drai
 
 This skill is the generic method. Repository-specific lane targets, seat profiles, watch rules, scopes, and helper scripts belong in the repository guide, `.tillr.toml`, or queue. Read those first. Read or write `.tillr/state.db` only through `tillr` commands, never SQLite directly.
 
+## Operating-rulings pointer
+
+Standing owner rulings and core decision principles live in the repository file `docs/reference/operating-rulings.md`; read them before changing queue priority, holds, dispatch, or escalation.
+
 ## Operating rules
 
 1. **Keep priority moving.** Top-priority defects, trunk/CI blockers, and highest-ranked queue items must be running or have a diagnosed, concrete blocker. Routine operational repairs happen now; reserve owner questions for real product, priority, or architecture decisions.

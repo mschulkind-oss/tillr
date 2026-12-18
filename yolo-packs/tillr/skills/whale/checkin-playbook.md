@@ -10,6 +10,7 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
 - Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every tide, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.
 - Return evidence that distinguishes observed facts, actions taken, and unchecked work. Never claim a repair, fresh-subagent completion, ticket transition, or consumer confirmation that was not observed.
+- Decision principles and standing owner rulings live in `docs/reference/operating-rulings.md`; check it before any dispatch, hold, priority, or escalation decision.
 
 ## Mandatory 6-Step Check-In
 
@@ -49,6 +50,7 @@ Queue runway is the number of currently eligible queued items, not the total ope
 - **Completed split parents** whose required parts have all landed → close with `tillr-item close --by whale`.
 - **False `waiting_on = "owner"` holds** (internal conflicts, `OBSTACLE: seat`, identical repeats, or stale generated `slow-check-*` items) → inspect the last run report, then unblock via `tillr-drain retry --by whale` or close stale generated items via `tillr-item close --by whale`, and file the root-cause fix if not already tracked.
 - **Dead-end holds or transient faults** (`preserve-failed`, `decision-collision`, `settle-failed`, `node-output-missing`) → clear via `tillr-drain clear-fault --by whale` or `tillr-drain retry --by whale` and file the root-cause drain defect.
+- **Above-cutoff holds (mandatory every tide):** Count `held` items above the release cutoff and report them separately from other holds, by hold type. When `held > 0` above the cutoff, diagnose and clear or retry at least the top 5 stuck holds in this turn (`tillr-drain why --json`, then `tillr-drain retry --by whale` or `tillr-drain clear-fault --by whale`). A check-in never ends as a passive report while above-cutoff holds remain; list any hold you could not clear with its blocking evidence.
 
 ### 4. Wheel-Spin and Multi-Attempt Audit
 
@@ -74,6 +76,7 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 - 🧭 **Harbor:** `tillr-drain` loop + keeper live; Observatory `:4318`
 - 📈 **Pulse (30m / 2h):** `<n>` landed in 30m (`<m>` in 2h, last `<dur>` ago) · `<k>` lanes advancing · holds: `<by-type on open items, e.g. 1 item-fault, 0 owner>` (plus any stale holds on closed items flagged as bugs)
 - 🔧 **Berths:** `<busy>/<target>` ordinary, `<busy>/<target>` express; idle reasons: `<reason=count>`
+- 🧱 **Held above cutoff:** `<n>` held (`<by-type>`); top stuck holds diagnosed or cleared: `<item-id: action>`; uncleared: `<item-id: blocking evidence>`
 - 🧺 **Runway:** `<eligible>/<blocked>` ordinary, `<eligible>/<blocked>` express (`empty/thin/covered`)
 - 🚢 **Trunk:** `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`)
 - 🔔 **Watches:** `tillr-watch` armed · configured consumer watch status · check-in timer armed
