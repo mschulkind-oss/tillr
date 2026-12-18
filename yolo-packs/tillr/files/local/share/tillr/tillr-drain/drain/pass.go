@@ -4167,6 +4167,11 @@ plans:
 		if l.planStillActive(p) {
 			// The completion owns the next decision for this item. This snapshot
 			// has nothing to decline: even a sent completion may still be queued.
+			// Set the plan aside like an inert judge: it offers nothing for a lane, so a
+			// pass with only such plans waits for a trigger rather than re-planning at once.
+			if d.Action != ActionHold {
+				inertJudge[i] = true
+			}
 			continue
 		}
 		if d.Action == ActionHold {

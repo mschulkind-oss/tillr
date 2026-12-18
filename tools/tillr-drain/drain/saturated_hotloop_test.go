@@ -219,3 +219,48 @@ func TestHoldOnlyPassHasNoDispatchableWork(t *testing.T) {
 		t.Fatal("a judge the coordinator would take is dispatchable work")
 	}
 }
+
+// A judge whose item is already under examination is set aside by the pass: the
+// completion owns its next decision. It must not count as dispatchable work, or the pass
+// returns at once and re-plans the same judge on every turn. The pass must wait for one
+// trigger instead.
+func TestInFlightExaminationPassWaitsForTrigger(t *testing.T) {
+	_, l, c := judgeFixtureWithIDs(t, "item-a", "item-b", "item-c")
+	l.cfg.NoNotify = true
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	gate := make(chan struct{}, 64)
+	l.mu.Lock()
+	l.gateLand.Gate.Active = true
+	l.gateLand.Gate.Wake = gate
+	l.active["run-a1"] = true
+	l.ensureExamineStateLocked()
+	l.examiningRuns["run-examining"] = true
+	l.examiningItems[c.ItemID] = 1
+	l.mu.Unlock()
+
+	var judgePlanned bool
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == c.ItemID && p.decision.Action == ActionJudge {
+			judgePlanned = true
+		}
+	}
+	if !judgePlanned {
+		t.Fatalf("%s was not planned as a judge beside its in-flight examination", c.ItemID)
+	}
+
+	waits := 0
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		waits++
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now()
+		return ch, func() {}
+	}
+	var result LoopResult
+	stop, err := l.passMode(context.Background(), &result)
+	if err != nil || stop != "" {
+		t.Fatalf("stop=%q err=%v", stop, err)
+	}
+	if waits != 1 {
+		t.Fatalf("pass waited %d times, want exactly 1 trigger beside an in-flight examination; a pass that returns at once spins", waits)
+	}
+}
