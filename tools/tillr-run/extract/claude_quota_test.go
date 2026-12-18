@@ -149,18 +149,25 @@ func TestClaudeDialectRejectedFiveHourWindowWithoutUtilizationIsSpent(t *testing
 	}
 }
 
-// Unrelated windows keep their unknown utilization when none is reported: a rejected
-// seven_day window and a rejected native-agent window are not spent by this rule.
-func TestRejectedWindowWithoutUtilizationStaysUnknownOutsideClaudeFiveHour(t *testing.T) {
+// A Claude 7-day refusal arrives the same way: a rejected rate_limit_event with no utilization
+// figure reads as spent, so an HTTP 429 usage_limit_reached judge run routes to the backend
+// window instead of judge-unreadable.
+func TestClaudeDialectRejectedSevenDayWindowWithoutUtilizationIsSpent(t *testing.T) {
 	t.Parallel()
 	stream := strings.Join([]string{
 		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`,
 		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"seven_day"}}`,
 	}, "\n")
 	res := ClaudeDialect(stream)
-	if res.Window == nil || res.Window.Utilization != nil {
-		t.Fatalf("seven_day window = %+v, want unknown utilization", res.Window)
+	if res.Window == nil || res.Window.Utilization == nil || *res.Window.Utilization != 1 {
+		t.Fatalf("window = %+v, want rejected seven_day with utilization 1", res.Window)
 	}
+}
+
+// A rejected native-agent window with no utilization figure stays unknown: the spent rule
+// is Claude's subscription-window rule only.
+func TestRejectedNativeWindowWithoutUtilizationStaysUnknown(t *testing.T) {
+	t.Parallel()
 	native := normalizeWindow(map[string]any{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1796449800.0})
 	if native == nil || native.Utilization != nil {
 		t.Fatalf("native five_hour window = %+v, want unknown utilization", native)
