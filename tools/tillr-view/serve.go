@@ -116,7 +116,9 @@ type server struct {
 	// client is told which condition it is looking at instead of seeing an empty board.
 	problem *storeVerdict
 	obs     *observations
-	root    string
+	// benchmarksDirs are the --benchmarks-dir roots; empty means default discovery (benchmarks.go).
+	benchmarksDirs []string
+	root           string
 	// questionsCmd is the program that answers Vantage's index. The document route reads
 	// the index through a fresh reader per request, so an answer written while the board
 	// runs is seen on the next read rather than after a restart.
@@ -235,6 +237,8 @@ func serveFace(args []string) (record.Envelope, int) {
 	uiAt := fs.String("ui-at", "", "this process serves the API only and another one has the UI; a short name for it, so the board can say where its own interface is (e.g. vite)")
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	policyRef := fs.String("policy", "", "the loop's policy file for /why; absent means no-policy")
+	var benchDirs repeatedFlag
+	fs.Var(&benchDirs, "benchmarks-dir", "a directory of benchmark runs to explore, repeatable (default: tillr-backtest and tillr-benchmark under $YOLO_DURABLE_DIR)")
 	lanesArg := fs.String("lanes", "", "comma-separated lanes offered by the loop for /why (default: all store lanes)")
 	perfDir := fs.String("perf-log", os.Getenv("TILLR_VIEW_PERF_LOG"), "a directory for the performance log: a JSON line per request, WebSocket window and browser report, a startup record and a periodic summary (`off` or empty: no log; default $TILLR_VIEW_PERF_LOG). `just observatory` names one under the checkout; `tillr-view perf-log` reads it")
 	perfStartup := fs.String("perf-startup", os.Getenv("TILLR_VIEW_PERF_STARTUP"), "the recipe's startup phases for the log's startup record, as name=milliseconds pairs separated by commas; `recipe_start_ms=<unix ms>` dates the recipe's start, so the record can say how long the recipe took to listen")
@@ -261,6 +265,7 @@ func serveFace(args []string) (record.Envelope, int) {
 	defer srv.close()
 	srv.policyRef = *policyRef
 	srv.offeredLanes = *lanesArg
+	srv.benchmarksDirs = benchDirs
 	srv.plannerFlag = *plannerFlag
 	srv.writeEnabled = *writeEnabled
 	srv.itemFlag = *itemFlag
@@ -467,6 +472,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/landings", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/disabled-tests", s.getPost(s.disabledTestsRead, s.disabledTestsPost))
 	mux.HandleFunc("GET /api/v1/lanes", arrival(s.get(s.lanesPayload)))
+	mux.HandleFunc("GET /api/v1/benchmarks", arrival(s.getOutsideTx(s.benchListing)))
+	mux.HandleFunc("GET /api/v1/benchmarks/{id}", arrival(s.getOutsideTx(s.benchDetail)))
 	mux.HandleFunc("GET /api/v1/running-work", arrival(s.getPost(s.runningWorkRouteRead, s.runningWorkRoutePost)))
 	mux.HandleFunc("GET /api/v1/landings/{id}", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/perf/checks", s.get(s.performanceChecksPayload))

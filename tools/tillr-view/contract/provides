@@ -25,6 +25,8 @@ route GET /api/v1/admin/tables/{table}/rows/{rowid}
 route GET /api/v1/alerts
 route GET /api/v1/alerts/{id}
 route GET /api/v1/audits
+route GET /api/v1/benchmarks
+route GET /api/v1/benchmarks/{id}
 route GET /api/v1/checks/{id}
 route GET /api/v1/control-room
 route GET /api/v1/designs
