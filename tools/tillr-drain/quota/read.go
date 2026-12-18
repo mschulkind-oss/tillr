@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const ProbeInterval = time.Minute
+const ProbeInterval = 3 * time.Minute
 
 const DDL = ddl.QuotaDDL
 

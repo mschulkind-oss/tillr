@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
+	"net/http"
 	"os/exec"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +31,24 @@ import (
 const QuotaProbeInterval = quota.ProbeInterval
 const quotaCommandTimeout = 15 * time.Second
 const quotaBodyLimit = 64 * 1024
+
+// Consecutive probe failures back off from quotaBackoffBase, doubling to quotaBackoffCap.
+// quotaBackoffHistory bounds how many recent readings a failure streak is counted over.
+const (
+	quotaBackoffBase    = time.Minute
+	quotaBackoffCap     = 15 * time.Minute
+	quotaBackoffHistory = 16
+)
+
+// quotaBackoffJitter spreads one backoff step over [0, span); tests replace it.
+var quotaBackoffJitter = func(span time.Duration) time.Duration {
+	if span <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int63n(int64(span)))
+}
+
+var retryAfterProbeText = regexp.MustCompile(`(?i)retry-after:\s*([^;]+)`)
 
 const BackendQuotaDDL = quota.DDL
 
@@ -81,7 +103,7 @@ func (b *quotaBuffer) Write(p []byte) (int, error) {
 func ReadQuotaStatuses(r *store.Reader) ([]QuotaStatus, error) { return quota.ReadStatuses(r) }
 
 func QuotaFresh(q QuotaStatus, command string, at time.Time) bool {
-	if q.Command != command || at.Before(q.ObservedAt.Truncate(time.Second)) || at.Sub(q.ObservedAt) > QuotaProbeInterval {
+	if q.Command != command || q.Error != "" || at.Before(q.ObservedAt.Truncate(time.Second)) || at.Sub(q.ObservedAt) > QuotaProbeInterval {
 		return false
 	}
 	for _, w := range q.Windows {
@@ -90,6 +112,87 @@ func QuotaFresh(q QuotaStatus, command string, at time.Time) bool {
 		}
 	}
 	return true
+}
+
+// retryAfterFromProbeError returns the Retry-After cooldown named in a probe failure
+// message, given as integer seconds or an HTTP-date relative to now. It is zero when
+// the message names none.
+func retryAfterFromProbeError(msg string, now time.Time) time.Duration {
+	m := retryAfterProbeText.FindStringSubmatch(msg)
+	if m == nil {
+		return 0
+	}
+	value := strings.TrimSpace(m[1])
+	if secs, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	at, err := http.ParseTime(value)
+	if err != nil {
+		return 0
+	}
+	if remaining := at.Sub(now); remaining > 0 {
+		return remaining
+	}
+	return 0
+}
+
+// quotaBackoff is how long a pool waits after streak consecutive failed probes before
+// probing again: one doubling step per failure, capped at quotaBackoffCap, plus jitter
+// inside that cap. A longer retryAfter from the server replaces the step.
+func quotaBackoff(streak int, retryAfter time.Duration, jitter func(time.Duration) time.Duration) time.Duration {
+	if streak < 1 {
+		return 0
+	}
+	delay := quotaBackoffCap
+	if streak-1 < 4 {
+		delay = quotaBackoffBase << (streak - 1)
+	}
+	delay += jitter(delay / 4)
+	if delay > quotaBackoffCap {
+		delay = quotaBackoffCap
+	}
+	if retryAfter > delay {
+		delay = retryAfter
+	}
+	return delay
+}
+
+// probeFailure is the run of failed readings at the newest end of one backend's history.
+type probeFailure struct {
+	streak     int
+	observedAt time.Time
+	retryAfter time.Duration
+}
+
+func readProbeFailure(r *store.Reader, backend, command string) (probeFailure, error) {
+	rows, err := r.Query(`SELECT observed_at,error FROM backend_quota_readings WHERE backend=? AND command=? ORDER BY seq DESC LIMIT ?`, backend, command, quotaBackoffHistory)
+	if err != nil && strings.Contains(err.Error(), "no such table: backend_quota_readings") {
+		return probeFailure{}, nil
+	}
+	if err != nil {
+		return probeFailure{}, err
+	}
+	defer rows.Close()
+	var f probeFailure
+	for rows.Next() {
+		var at int64
+		var msg string
+		if err := rows.Scan(&at, &msg); err != nil {
+			return probeFailure{}, err
+		}
+		if msg == "" {
+			break
+		}
+		if f.streak == 0 {
+			f.observedAt = time.UnixMilli(at).UTC()
+			f.retryAfter = retryAfterFromProbeError(msg, f.observedAt)
+		}
+		f.streak++
+	}
+	return f, rows.Err()
 }
 
 // Quota tables are not event folds, but their writes must advance the start
@@ -137,7 +240,23 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 		return err
 	}
 	var previous []QuotaStatus
-	err = reader.ReadTx(ctx, func(r *store.Reader) error { var e error; previous, e = ReadQuotaStatuses(r); return e })
+	failures := map[string]probeFailure{}
+	err = reader.ReadTx(ctx, func(r *store.Reader) error {
+		var e error
+		previous, e = ReadQuotaStatuses(r)
+		if e != nil {
+			return e
+		}
+		for name, b := range backends {
+			if len(b.Quota) == 0 {
+				continue
+			}
+			if failures[name], e = readProbeFailure(r, name, QuotaCommandKey(b.Quota)); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
 	reader.Close()
 	if err != nil {
 		return err
@@ -195,6 +314,10 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 					reserves[name] = backends[name].Reserve
 				}
 			}
+			continue
+		}
+		// Members share one command and are written together, so the first member's streak is the pool's.
+		if f := failures[pool.members[0]]; f.streak > 0 && at.Before(f.observedAt.Add(quotaBackoff(f.streak, f.retryAfter, quotaBackoffJitter))) {
 			continue
 		}
 		pending = append(pending, pool)

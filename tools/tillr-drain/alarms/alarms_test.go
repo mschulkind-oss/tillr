@@ -71,7 +71,7 @@ func TestQuotaAlarmTracksReadingAtObservationTime(t *testing.T) {
 	read(at.Add(30*time.Second), "predates the provider reset")
 	reading(`[{"kind":"day","fraction":0.1}]`, "")
 	read(at, "")
-	read(at.Add(2*time.Minute), "quota reading is stale")
+	read(at.Add(quota.ProbeInterval+time.Second), "quota reading is stale")
 }
 
 func TestPostGateReviewQuotaWindowCreatesReviewSeatAttribution(t *testing.T) {
