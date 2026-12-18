@@ -2,7 +2,7 @@
 title: "statemap liveness, bounded-retry, and non-retryable-error checks: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-16
+updated: 2026-12-18
 planning-actions: none
 depends-on:
   - statemap-liveness.md
@@ -15,7 +15,7 @@ summary: "Reconciled at commit da0075b28e9f (2026-12-16): sml-1 through sml-5, i
 **Design:** [`statemap-liveness.md`](./statemap-liveness.md)
 **Tree surveyed at:** `da0075b28e9f` (2026-12-16)
 
-All decisions in [`statemap-liveness.md`](./statemap-liveness.md#6-decision-ledger) (`D-SML1`–`D-SML7`) are designer's decisions open to owner overturn. Tasks `sml-7` and `sml-8` wait on zero open questions and build sequentially. Once both land, [`statemap-liveness.md`](./statemap-liveness.md) and this plan are ready to advance to `stage: BUILT`.
+All decisions in [`statemap-liveness.md`](./statemap-liveness.md#6-decision-ledger) (`D-SML1`–`D-SML8`) are designer's decisions open to owner overturn. Task `sml-6` is closed by [`D-SML8`](./statemap-liveness.md#D-SML8) and is not re-queued. Tasks `sml-7` and `sml-8` wait on zero open questions and build sequentially. Once both land, [`statemap-liveness.md`](./statemap-liveness.md) and this plan are ready to advance to `stage: BUILT`.
 
 ## Ground truth on HEAD
 
@@ -26,14 +26,14 @@ All decisions in [`statemap-liveness.md`](./statemap-liveness.md#6-decision-ledg
 
 ## Landed baseline
 
-The original six plan slices (`sml-1`–`sml-5` plus partial `sml-6`) are already on `main` and are not re-queued:
+The original six plan slices (`sml-1`–`sml-6`) are already on `main` or closed, and are not re-queued:
 
 - **`sml-1` (`68e92c94`):** `.sm` AST and parser extensions in `tools/statemap/spec/`.
 - **`sml-2` (`ece59498`):** Static rules `SM006`–`SM010` and `CheckWithOptions` in `tools/statemap/check/`.
 - **`sml-3` (`bf86d475`):** Go router codegen (`IsHeld()`, `HeldLocks()`, `ErrorClass`, non-retryable `on_error` precedence, runtime `bounded` escalation) in `tools/statemap/codegen/codegen.go`.
 - **`sml-4` (`ac51bdf2`):** Opt-in SQLite `retry_column` and `error_column` trigger codegen in `tools/statemap/codegen/sql.go`.
 - **`sml-5` (`c466e49d`, `dea0b38d`):** Markdown/Mermaid annotation export, `verify.Options.Liveness`, and `--liveness` CLI flags.
-- **Partial `sml-6` (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `TILLR-34` non-retryable trunk-refusal routing (`trunk_rewritten`, `trunk_worktree_uncommitted`), terminal conflict handoff, and structured split witnesses (`PartCount > prev`, `RefusalSeq > prev`) in `candidate-landing.sm`; unsupported cycle cleanup in `heavy-proof.sm`; and `--liveness` activation in `tools/gate/checks/statemap.json`.
+- **`sml-6`, closed by [`D-SML8`](./statemap-liveness.md#D-SML8) (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `TILLR-34` non-retryable trunk-refusal routing (`trunk_rewritten`, `trunk_worktree_uncommitted`), terminal conflict handoff, and structured split witnesses (`PartCount > prev`, `RefusalSeq > prev`) in `candidate-landing.sm`; unsupported cycle cleanup in `heavy-proof.sm`; and `--liveness` activation in `tools/gate/checks/statemap.json`. Its criteria `c1` and `c3` are met by this work. Its criterion `c2` asked for `locks=lane_lock` and typed `bounded` retry counters in `candidate-landing.sm`; both are withdrawn because `SM007` allows `locks=` only on timed `wait` states and the landing router has neither a wait state nor a retry counter. `lane_lock` ownership is built in `sml-8` on `lane-lease.sm`.
 
 ## Map and traps
 
