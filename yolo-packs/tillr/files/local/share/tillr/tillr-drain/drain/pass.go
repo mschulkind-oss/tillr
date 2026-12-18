@@ -1137,6 +1137,17 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 	return l.passPlansModeWithHousekeeping(ctx, at, generation, true)
 }
 
+// reportActorPlanningPass writes the planning-pass end marker that the restart test
+// counts. The actor branch reads the store without a write transaction, so no
+// tillr-sqlite span names it; with TILLR_SQLITE_TRACE=1 this line stands in for one.
+func reportActorPlanningPass() {
+	if os.Getenv("TILLR_SQLITE_TRACE") != "1" {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "tillr-sqlite at=%s pid=%d operation=%q phase=end\n",
+		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "(*Loop).passPlansModeWithHousekeeping.func1")
+}
+
 func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool) ([]plannedApplication, []LaneLease, error) {
 	if len(l.cfg.ChildEnv) > 0 {
 		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
@@ -1161,6 +1172,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
 			return nil, nil, err
 		}
+		reportActorPlanningPass()
 		return plans, leases, nil
 	}
 
