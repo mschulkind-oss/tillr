@@ -87,6 +87,7 @@ Accepted milestone above the release cutoff. Holds the currently admitted Stage 
 6. **An item names a tracked checklist, and each required step becomes a criterion at filing** ([design](../design/tillr-item-checklists.md), [build plan](../design/tillr-item-checklists-plan.md)). Tasks `ic1` (`ba9b8cd4`) and `ic2` (`08eb9f5b`) landed on `main`; remaining tasks `ic3`–`ic5` are unblocked after [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
 7. **[`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md): finish runtime enforcement.** The [strict liveness checks](../design/statemap-liveness-plan.md) now run in the gate, and task `sml-6` is closed ([`D-SML8`](../design/statemap-liveness.md#D-SML8)). Remaining tasks `sml-7` and `sml-8` add the `locks=`, `held`, `on_error` and structured monotonic witness annotations; `sml-8` declares `lane-lease.sm` with `locks=lane_lock` and a `LeaseEpoch > prev` witness. Verify retry counters, terminal error routing and lock ownership in production paths. Static checks alone cannot establish that every execution terminates.
 8. **Observatory Benchmark Explorer:** Add a read-only `/benchmarks` explorer ([design](../design/observatory-benchmark-explorer.md), [companion plan](../design/observatory-benchmark-explorer-plan.md)) with priceless backend discovery, leaderboard and Latency/Tokens Pareto scatter chart, disagreement-filtered case-by-model matrix, and path-confined diff and JSONL reasoning drill-down built by Tasks `be1` and `be2`. [`OQ-BE1`](../design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under the standing owner ruling [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), so the requested USD cost axis and list-price vs subscription-amortized toggle are not built here; they wait on the Icebox entry [Prices on the observatory](#icebox).
+9. **Several items hold on one named outside condition and leave it on one answer or probe** ([design](../design/tillr-outside-condition-holds.md), [build plan](../design/tillr-outside-condition-holds-plan.md)). Task `oc1` is built on `main` (`9d5e39bf`, `f2f9ebe9`, `5b56884f`, `82546d6a`); remaining slices `oc2`–`oc4` are unblocked after [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3) were pruned under the open-question gate.
 
 ## Milestone 4: Remaining Consumer Bugs and Ergonomics (Below Cutoff)
 
@@ -1216,12 +1217,6 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     only on the owner's rulings on between-round checkpoints
     ([`OQ-CW3`](../design/tillr-competition-workflow.md#OQ-CW3)) and default deliverable
     presentation ([`OQ-CW5`](../design/tillr-competition-workflow.md#OQ-CW5)).
-
-- **Several items hold on one named outside condition and leave it on one answer or probe**
-  ([design](../design/tillr-outside-condition-holds.md),
-  [build plan](../design/tillr-outside-condition-holds-plan.md)). All slices are unblocked after
-  [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3)
-  were pruned under the open-question gate.
 
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([reference](../reference/tillr-document-dependencies-and-question-blockers.md)). Tasks `ddq1`
