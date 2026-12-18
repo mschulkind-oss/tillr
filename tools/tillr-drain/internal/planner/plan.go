@@ -2954,6 +2954,31 @@ func HeldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error)
 	return "", nil
 }
 
+// BelowReleaseCutoffIDs returns the IDs of the items the active release cutoff holds behind it,
+// by the same predicate the planner uses. active is false when no cutoff is set. Membership is
+// decided here, not by the hold reason the planner reports, so the why summary and the
+// cutoff-stalled telemetry split items the same way.
+func BelowReleaseCutoffIDs(r *store.Reader) (below map[string]bool, active bool, err error) {
+	var state heavy.ReleaseModeState
+	if err := heavy.ReadReleaseModeFromReader(r, &state); err != nil {
+		return nil, false, storelog.ReadFailure(err)
+	}
+	if state.Cutoff == nil || state.Cutoff.Rank == "" {
+		return nil, false, nil
+	}
+	items, err := readItems(r)
+	if err != nil {
+		return nil, false, err
+	}
+	below = map[string]bool{}
+	for _, it := range items {
+		if releaseCutoffHold(state.Cutoff, it) != "" {
+			below[it.ItemID] = true
+		}
+	}
+	return below, true, nil
+}
+
 func effectiveItemIntakeSource(item ItemRow) string {
 	if item.IntakeSource != "" {
 		return item.IntakeSource

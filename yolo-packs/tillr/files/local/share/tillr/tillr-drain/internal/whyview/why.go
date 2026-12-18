@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/hostedci"
 	"github.com/mschulkind-oss/tillr-drain/internal/amendment"
 	"github.com/mschulkind-oss/tillr-drain/internal/conditionhold"
+	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
@@ -195,6 +196,10 @@ type WhySummary struct {
 	// kind number "1" to "7"; a kind with none is absent.
 	HandActions  map[string]int `json:"hand_actions"`
 	BucketCounts map[string]int `json:"bucket_counts,omitempty"`
+	// AboveCutoff and BelowCutoff split the planned items around an active release cutoff. They
+	// are nil when no cutoff is active, so the summary keeps its existing shape.
+	AboveCutoff *cutoffsplit.AboveCounts `json:"above_cutoff,omitempty"`
+	BelowCutoff *cutoffsplit.BelowCounts `json:"below_cutoff,omitempty"`
 }
 
 // String prints a deterministic single-line summary, including every held reason.
@@ -216,7 +221,14 @@ func (s WhySummary) String() string {
 	if s.LanesReserved > 0 && len(s.ReservedHolders) > 0 {
 		reserved += " (held by " + strings.Join(s.ReservedHolders, ", ") + ")"
 	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
+	line := fmt.Sprintf("summary: lanes %d/%d busy; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
+	if s.AboveCutoff != nil && s.BelowCutoff != nil {
+		line += fmt.Sprintf("\ncutoff split: above cutoff [running %d, ready %d, stuck %d, blocked %d]; below cutoff [held %d]", s.AboveCutoff.Running, s.AboveCutoff.Ready, s.AboveCutoff.StuckHeld, s.AboveCutoff.Blocked, s.BelowCutoff.Held)
+		if banner := s.AboveCutoff.Banner(); banner != "" {
+			line += "\n" + banner
+		}
+	}
+	return line
 }
 
 // handActionsLine names each kind with a recorded hand action today, or "none".

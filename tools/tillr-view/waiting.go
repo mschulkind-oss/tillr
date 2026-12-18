@@ -172,6 +172,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	var rows []waitingRow
 	var active []alarms.Alarm
 	var conditions []conditionHoldGroup
+	var split *cutoffSplit
 	var err error
 	if *history {
 		rows, err = readWaitingAt(ctx, *path, questions, now)
@@ -186,6 +187,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 			err = json.Unmarshal(raw, &answer)
 			active = answer.Alarms
 			conditions = answer.Conditions
+			split = cutoffSplitOf(raw)
 		}
 	}
 	if err == nil && !*history {
@@ -282,13 +284,19 @@ func waitingFace(args []string) (record.Envelope, int) {
 	}
 	sortWaitingDocuments(rows)
 	if *asJSON {
-		err = json.NewEncoder(os.Stdout).Encode(alarmWaitingRows(active, rows))
+		err = encodeWaitingJSON(os.Stdout, split, alarmWaitingRows(active, rows))
 	} else {
 		window, readErr := spend.Read(ctx, *path, now)
 		if readErr != nil {
 			return record.Envelope{}, exitFor(readErr)
 		}
 		err = alarms.Print(os.Stdout, active)
+		if err == nil && split != nil {
+			_, err = fmt.Fprintln(os.Stdout, split.line())
+		}
+		if err == nil && split != nil && split.banner() != "" {
+			_, err = fmt.Fprintln(os.Stdout, split.banner())
+		}
 		if err == nil {
 			_, err = fmt.Fprintf(os.Stdout, "definition: %s\n%s\n", declared.Name, window)
 		}

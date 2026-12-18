@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr/handaction"
@@ -385,6 +386,14 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	}
 	if rm.Enabled || rm.Cutoff != nil {
 		answer.ReleaseMode = &rm
+	}
+	belowCutoff, cutoffActive, err := BelowReleaseCutoffIDs(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	if cutoffActive {
+		answer.Summary.AboveCutoff = &cutoffsplit.AboveCounts{}
+		answer.Summary.BelowCutoff = &cutoffsplit.BelowCounts{}
 	}
 	declared, err := definition.ForReader(r)
 	if err != nil {
@@ -1838,6 +1847,10 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		declined, err := decline.AppliesTo(r, d.Action, d.DecisionID, d.LaneID, declinedRunID)
 		if err != nil {
 			return answer, readFailure(err)
+		}
+		if cutoffActive {
+			cutoffsplit.Add(answer.Summary.AboveCutoff, answer.Summary.BelowCutoff, it.ItemID,
+				cutoffsplit.Classify(belowCutoff[it.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", declined))
 		}
 		if declined {
 			row.SetTableReason("")

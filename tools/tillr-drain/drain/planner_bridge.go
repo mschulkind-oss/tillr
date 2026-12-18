@@ -479,3 +479,9 @@ func heldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 func heldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error) {
 	return internalplanner.HeldBehindReleaseCutoffByID(r, itemID)
 }
+
+// BelowReleaseCutoffIDs names the items the active release cutoff holds behind it (see
+// internal/planner.BelowReleaseCutoffIDs).
+func BelowReleaseCutoffIDs(r *store.Reader) (map[string]bool, bool, error) {
+	return internalplanner.BelowReleaseCutoffIDs(r)
+}

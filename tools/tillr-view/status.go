@@ -30,6 +30,9 @@ import (
 // holds, and the subject components stay null because no single item was asked about.
 type statusPayload struct {
 	Alarms []alarms.Alarm `json:"alarms,omitempty"`
+	// CutoffSplit is the planner's above- and below-cutoff split, present only while a release
+	// cutoff is active and the planner answers.
+	CutoffSplit *cutoffSplit `json:"cutoff_split,omitempty"`
 
 	Heavy         *heavy.HeavyStatus  `json:"heavy,omitempty"`
 	HeavyFault    string              `json:"heavy_fault,omitempty"`
