@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 type stubHandlers struct {
@@ -170,18 +172,18 @@ func TestValidLifecycleTransitions(t *testing.T) {
 		input any
 		want  State
 	}{
-		{StateFree, EventLease, LeaseInput{LaneID: "l1", RunID: "r1", HasExpiry: true}, StateLeased},
-		{StateLeased, EventRetainCandidate, RetainCandidateInput{LaneID: "l1", RunID: "r1"}, StateRetainingCandidate},
-		{StateRetainingCandidate, EventClaimExamination, ClaimExaminationInput{LaneID: "l1", RunID: "r1", OwnerID: "o1"}, StateExamining},
-		{StateExamining, EventHandoffReadOnlyGroup, HandoffReadOnlyGroupInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1"}, StateReadOnlyGroup},
-		{StateReadOnlyGroup, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1"}, StateExamining},
-		{StateExamining, EventPreserve, PreserveInput{LaneID: "l1", RunID: "r1", Reason: "inspect"}, StatePreserved},
-		{StatePreserved, EventRelease, ReleaseInput{LaneID: "l1", RunID: "r1"}, StateFree},
-		{StateFree, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1"}, StateExamining},
-		{StateExamining, EventRelease, ReleaseInput{LaneID: "l1", RunID: "r1"}, StateFree},
-		{StateFree, EventBeginReclaim, BeginReclaimInput{LaneID: "l1"}, StateReclaiming},
-		{StateReclaiming, EventAbortReclaim, AbortReclaimInput{LaneID: "l1"}, StateFree},
-		{StateFree, EventBeginReclaim, BeginReclaimInput{LaneID: "l1"}, StateReclaiming},
+		{StateFree, EventLease, LeaseInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1", HasExpiry: true}, StateLeased},
+		{StateLeased, EventRetainCandidate, RetainCandidateInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1"}, StateRetainingCandidate},
+		{StateRetainingCandidate, EventClaimExamination, ClaimExaminationInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1", OwnerID: "o1"}, StateExamining},
+		{StateExamining, EventHandoffReadOnlyGroup, HandoffReadOnlyGroupInput{LaneID: "l1", LeaseEpoch: 1, CandidateRunID: "r1", GroupID: "g1"}, StateReadOnlyGroup},
+		{StateReadOnlyGroup, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", LeaseEpoch: 1, CandidateRunID: "r1", GroupID: "g1"}, StateExamining},
+		{StateExamining, EventPreserve, PreserveInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1", Reason: "inspect"}, StatePreserved},
+		{StatePreserved, EventRelease, ReleaseInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1"}, StateFree},
+		{StateFree, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", LeaseEpoch: 1, CandidateRunID: "r1", GroupID: "g1"}, StateExamining},
+		{StateExamining, EventRelease, ReleaseInput{LaneID: "l1", LeaseEpoch: 1, RunID: "r1"}, StateFree},
+		{StateFree, EventBeginReclaim, BeginReclaimInput{LaneID: "l1", LeaseEpoch: 1}, StateReclaiming},
+		{StateReclaiming, EventAbortReclaim, AbortReclaimInput{LaneID: "l1", LeaseEpoch: 1}, StateFree},
+		{StateFree, EventBeginReclaim, BeginReclaimInput{LaneID: "l1", LeaseEpoch: 1}, StateReclaiming},
 		{StateReclaiming, EventCompleteReclaim, CompleteReclaimInput{LaneID: "l1"}, StateReclaimed},
 	}
 
@@ -292,11 +294,11 @@ func TestStepConcurrentRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 20; i++ {
-				if _, err := Step(ctx, StateExamining, EventHandoffReadOnlyGroup, HandoffReadOnlyGroupInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1"}, h); err != nil {
+				if _, err := Step(ctx, StateExamining, EventHandoffReadOnlyGroup, HandoffReadOnlyGroupInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1", LeaseEpoch: 1}, h); err != nil {
 					t.Errorf("handoff failed: %v", err)
 					return
 				}
-				if _, err := Step(ctx, StateReadOnlyGroup, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1"}, h); err != nil {
+				if _, err := Step(ctx, StateReadOnlyGroup, EventRestoreExamination, RestoreExaminationInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1", LeaseEpoch: 1}, h); err != nil {
 					t.Errorf("restore failed: %v", err)
 					return
 				}
@@ -310,4 +312,101 @@ func TestStepConcurrentRace(t *testing.T) {
 	if got := h.count("RestoreCandidateExaminationLease"); got != 320 {
 		t.Fatalf("RestoreCandidateExaminationLease count = %d, want 320", got)
 	}
+}
+
+func TestLeasedHoldsLaneLock(t *testing.T) {
+	t.Parallel()
+	if got := StateLeased.HeldLocks(); len(got) != 1 || got[0] != "lane_lock" {
+		t.Fatalf("StateLeased.HeldLocks() = %v, want [lane_lock]", got)
+	}
+	for _, st := range []State{StateFree, StateRetainingCandidate, StateExamining, StateReadOnlyGroup, StatePreserved, StateReclaiming, StateReclaimed} {
+		if got := st.HeldLocks(); got != nil {
+			t.Fatalf("%s.HeldLocks() = %v, want nil", st, got)
+		}
+	}
+}
+
+func TestCyclicStepRefusesNonIncreasingLeaseEpoch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const epoch = 5
+	cases := []struct {
+		name     string
+		from     State
+		retState string
+		event    Event
+		input    func(e int64) any
+	}{
+		{"lease", StateFree, run.LaneRetentionFree, EventLease, func(e int64) any { return LeaseInput{LaneID: "l1", RunID: "r1", LeaseEpoch: e} }},
+		{"retain_candidate", StateLeased, run.LaneRetentionLeased, EventRetainCandidate, func(e int64) any { return RetainCandidateInput{LaneID: "l1", RunID: "r1", LeaseEpoch: e} }},
+		{"claim_examination", StateRetainingCandidate, run.LaneRetentionRetainingCandidate, EventClaimExamination, func(e int64) any {
+			return ClaimExaminationInput{LaneID: "l1", RunID: "r1", OwnerID: "o1", LeaseEpoch: e}
+		}},
+		{"handoff_read_only_group", StateExamining, run.LaneRetentionLeased, EventHandoffReadOnlyGroup, func(e int64) any {
+			return HandoffReadOnlyGroupInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1", LeaseEpoch: e}
+		}},
+		{"restore_examination", StateReadOnlyGroup, run.LaneRetentionLeased, EventRestoreExamination, func(e int64) any {
+			return RestoreExaminationInput{LaneID: "l1", CandidateRunID: "r1", GroupID: "g1", LeaseEpoch: e}
+		}},
+		{"preserve", StateExamining, run.LaneRetentionExamining, EventPreserve, func(e int64) any { return PreserveInput{LaneID: "l1", RunID: "r1", Reason: "inspect", LeaseEpoch: e} }},
+		{"release", StatePreserved, run.LaneRetentionPreserved, EventRelease, func(e int64) any { return ReleaseInput{LaneID: "l1", RunID: "r1", LeaseEpoch: e} }},
+		{"begin_reclaim", StateFree, run.LaneRetentionFree, EventBeginReclaim, func(e int64) any { return BeginReclaimInput{LaneID: "l1", LeaseEpoch: e} }},
+		{"abort_reclaim", StateReclaiming, run.LaneRetentionReclaiming, EventAbortReclaim, func(e int64) any { return AbortReclaimInput{LaneID: "l1", LeaseEpoch: e} }},
+	}
+	for _, tc := range cases {
+		r1 := "r1"
+		for _, stale := range []int64{epoch - 1, epoch} {
+			h := &TxHandlers{Found: true, Epoch: epoch, RetState: tc.retState, CurRunID: &r1}
+			if tc.name == "restore_examination" {
+				h.CurRunID = ptrString("g1")
+			}
+			if _, err := Step(ctx, tc.from, tc.event, tc.input(stale), h); !errors.Is(err, ErrUndeclaredTransition) {
+				t.Fatalf("%s with LeaseEpoch %d: err = %v, want ErrUndeclaredTransition", tc.name, stale, err)
+			}
+		}
+		// A strictly increasing epoch passes the guard; the guard is the only check exercised here.
+		h := &TxHandlers{Found: true, Epoch: epoch, RetState: tc.retState, CurRunID: &r1}
+		if tc.name == "restore_examination" {
+			h.CurRunID = ptrString("g1")
+		}
+		in := tc.input(epoch + 1)
+		if ok := guardFor(t, h, tc.name, in); !ok {
+			t.Fatalf("%s with LeaseEpoch %d: guard refused, want accepted", tc.name, epoch+1)
+		}
+	}
+}
+
+func ptrString(s string) *string { return &s }
+
+func guardFor(t *testing.T, h *TxHandlers, name string, in any) bool {
+	t.Helper()
+	ctx := context.Background()
+	var ok bool
+	var err error
+	switch v := in.(type) {
+	case LeaseInput:
+		ok, err = h.CanAcquireLease(ctx, v)
+	case RetainCandidateInput:
+		ok, err = h.HasPendingCandidate(ctx, v)
+	case ClaimExaminationInput:
+		ok, err = h.CanClaimExamination(ctx, v)
+	case HandoffReadOnlyGroupInput:
+		ok, err = h.LeaseHeldByCandidateRun(ctx, v)
+	case RestoreExaminationInput:
+		ok, err = h.LeaseHeldByReadOnlyGroup(ctx, v)
+	case PreserveInput:
+		ok, err = h.ShouldPreserveLane(ctx, v)
+	case ReleaseInput:
+		ok, err = h.LeaseMatchesHolder(ctx, v)
+	case BeginReclaimInput:
+		ok, err = h.LaneEligibleForReclaim(ctx, v)
+	case AbortReclaimInput:
+		ok, err = h.ReclaimAborted(ctx, v)
+	default:
+		t.Fatalf("%s: unexpected input %T", name, in)
+	}
+	if err != nil {
+		t.Fatalf("%s guard error: %v", name, err)
+	}
+	return ok
 }

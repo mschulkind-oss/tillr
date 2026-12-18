@@ -48,6 +48,8 @@ func (s State) IsHeld() bool {
 
 func (s State) HeldLocks() []string {
 	switch s {
+	case StateLeased:
+		return []string{"lane_lock"}
 	}
 	return nil
 }
@@ -79,9 +81,10 @@ func (e Event) Valid() bool {
 }
 
 type LeaseInput struct {
-	LaneID    string
-	RunID     string
-	HasExpiry bool
+	LaneID     string
+	RunID      string
+	HasExpiry  bool
+	LeaseEpoch int64
 }
 
 type LeaseOutput struct {
@@ -89,8 +92,9 @@ type LeaseOutput struct {
 }
 
 type RetainCandidateInput struct {
-	LaneID string
-	RunID  string
+	LaneID     string
+	RunID      string
+	LeaseEpoch int64
 }
 
 type RetainCandidateOutput struct {
@@ -98,9 +102,10 @@ type RetainCandidateOutput struct {
 }
 
 type ClaimExaminationInput struct {
-	LaneID  string
-	RunID   string
-	OwnerID string
+	LaneID     string
+	RunID      string
+	OwnerID    string
+	LeaseEpoch int64
 }
 
 type ClaimExaminationOutput struct {
@@ -111,6 +116,7 @@ type HandoffReadOnlyGroupInput struct {
 	LaneID         string
 	CandidateRunID string
 	GroupID        string
+	LeaseEpoch     int64
 }
 
 type HandoffReadOnlyGroupOutput struct {
@@ -122,6 +128,7 @@ type RestoreExaminationInput struct {
 	LaneID         string
 	CandidateRunID string
 	GroupID        string
+	LeaseEpoch     int64
 }
 
 type RestoreExaminationOutput struct {
@@ -130,9 +137,10 @@ type RestoreExaminationOutput struct {
 }
 
 type PreserveInput struct {
-	LaneID string
-	RunID  string
-	Reason string
+	LaneID     string
+	RunID      string
+	Reason     string
+	LeaseEpoch int64
 }
 
 type PreserveOutput struct {
@@ -140,9 +148,10 @@ type PreserveOutput struct {
 }
 
 type ReleaseInput struct {
-	LaneID  string
-	RunID   string
-	GroupID string
+	LaneID     string
+	RunID      string
+	GroupID    string
+	LeaseEpoch int64
 }
 
 type ReleaseOutput struct {
@@ -151,7 +160,8 @@ type ReleaseOutput struct {
 }
 
 type BeginReclaimInput struct {
-	LaneID string
+	LaneID     string
+	LeaseEpoch int64
 }
 
 type BeginReclaimOutput struct {
@@ -167,7 +177,8 @@ type CompleteReclaimOutput struct {
 }
 
 type AbortReclaimInput struct {
-	LaneID string
+	LaneID     string
+	LeaseEpoch int64
 }
 
 type AbortReclaimOutput struct {

@@ -1527,6 +1527,7 @@ func (l *Loop) handoffPostGateLaneLease(ctx context.Context, c Candidate, group 
 			LaneID:         c.LaneID,
 			CandidateRunID: c.RunID,
 			GroupID:        group,
+			LeaseEpoch:     h.Epoch + 1,
 		}, h)
 		if errors.Is(err, lanelease.ErrUndeclaredTransition) {
 			return nil
@@ -1568,6 +1569,7 @@ func (l *Loop) restorePostGateLaneLease(ctx context.Context, c Candidate, group 
 			LaneID:         c.LaneID,
 			CandidateRunID: c.RunID,
 			GroupID:        group,
+			LeaseEpoch:     h.Epoch + 1,
 		}, h)
 		if errors.Is(err, lanelease.ErrUndeclaredTransition) {
 			return nil

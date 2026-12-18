@@ -98,9 +98,10 @@ func (l *Loop) claimCandidateRelease(ctx context.Context, work *pendingWork, rea
 				return appendEffect(tx, examinationOwnerKind, runID, owner, at)
 			}
 			if _, err := lanelease.Step(ctx, curState, lanelease.EventClaimExamination, lanelease.ClaimExaminationInput{
-				LaneID:  c.LaneID,
-				RunID:   c.RunID,
-				OwnerID: fmt.Sprintf("%d:%s", owner.PID, owner.Start),
+				LaneID:     c.LaneID,
+				RunID:      c.RunID,
+				OwnerID:    fmt.Sprintf("%d:%s", owner.PID, owner.Start),
+				LeaseEpoch: h.Epoch + 1,
 			}, h); errors.Is(err, lanelease.ErrUndeclaredTransition) {
 				return nil
 			} else if err != nil {
@@ -188,8 +189,9 @@ func clearCandidateRelease(tx *store.Tx, c Candidate, at time.Time) error {
 			return appendEffect(tx, examinationOwnerKind, runID, (*LoopOwner)(nil), at)
 		}
 		_, err = lanelease.Step(context.Background(), curState, lanelease.EventRelease, lanelease.ReleaseInput{
-			LaneID: c.LaneID,
-			RunID:  c.RunID,
+			LaneID:     c.LaneID,
+			RunID:      c.RunID,
+			LeaseEpoch: h.Epoch + 1,
 		}, h)
 		if err == nil {
 			return nil

@@ -53,6 +53,9 @@ func ReadTxSnapshot(tx *store.Tx, laneID, groupID string) (State, *TxHandlers, e
 }
 
 func (h *TxHandlers) CanAcquireLease(_ context.Context, in LeaseInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return in.LaneID != "" && in.RunID != "", nil
 }
 
@@ -70,6 +73,9 @@ func (h *TxHandlers) AcquireWorkerLease(_ context.Context, in LeaseInput) (Lease
 }
 
 func (h *TxHandlers) HasPendingCandidate(_ context.Context, in RetainCandidateInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && in.LaneID != "" && in.RunID != "", nil
 }
 
@@ -83,6 +89,9 @@ func (h *TxHandlers) RetainCandidateLease(_ context.Context, in RetainCandidateI
 }
 
 func (h *TxHandlers) ShouldPreserveLane(_ context.Context, in PreserveInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && in.LaneID != "", nil
 }
 
@@ -100,6 +109,9 @@ func (h *TxHandlers) PreserveLaneCheckout(_ context.Context, in PreserveInput) (
 }
 
 func (h *TxHandlers) LeaseMatchesHolder(_ context.Context, in ReleaseInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	if !h.Found || h.CurRunID == nil {
 		return false, nil
 	}
@@ -133,6 +145,9 @@ func (h *TxHandlers) ReleaseLaneToFree(_ context.Context, in ReleaseInput) (Rele
 }
 
 func (h *TxHandlers) CanClaimExamination(_ context.Context, in ClaimExaminationInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && in.LaneID != "" && in.RunID != "", nil
 }
 
@@ -150,6 +165,9 @@ func (h *TxHandlers) AcquireExaminationLease(_ context.Context, in ClaimExaminat
 }
 
 func (h *TxHandlers) LeaseHeldByCandidateRun(_ context.Context, in HandoffReadOnlyGroupInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && h.RetState == run.LaneRetentionLeased && h.CurRunID != nil && *h.CurRunID == in.CandidateRunID && in.GroupID != "", nil
 }
 
@@ -162,10 +180,16 @@ func (h *TxHandlers) TransferLeaseToReadOnlyGroup(_ context.Context, in HandoffR
 }
 
 func (h *TxHandlers) LeaseHeldByReadOnlyGroup(_ context.Context, in RestoreExaminationInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && h.RetState == run.LaneRetentionLeased && h.CurRunID != nil && *h.CurRunID == in.GroupID && in.CandidateRunID != "", nil
 }
 
 func (h *TxHandlers) LaneFreedAfterReadOnlyGroup(_ context.Context, in RestoreExaminationInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && h.RetState == run.LaneRetentionFree && in.CandidateRunID != "", nil
 }
 
@@ -178,6 +202,9 @@ func (h *TxHandlers) RestoreCandidateExaminationLease(_ context.Context, in Rest
 }
 
 func (h *TxHandlers) LaneEligibleForReclaim(_ context.Context, in BeginReclaimInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && h.RetState == run.LaneRetentionFree && in.LaneID != "", nil
 }
 
@@ -207,6 +234,9 @@ func (h *TxHandlers) DeleteReclaimedLane(_ context.Context, in CompleteReclaimIn
 }
 
 func (h *TxHandlers) ReclaimAborted(_ context.Context, in AbortReclaimInput) (bool, error) {
+	if in.LeaseEpoch <= h.Epoch {
+		return false, nil
+	}
 	return h.Found && h.RetState == run.LaneRetentionReclaiming && in.LaneID != "", nil
 }
 

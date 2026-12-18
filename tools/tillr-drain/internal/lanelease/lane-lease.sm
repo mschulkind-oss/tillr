@@ -11,7 +11,7 @@ machine lane_lease
 state free initial
   rationale: Lane checkout is idle, unleased, and available for a new worker lease, examination claim, or idle reclamation.
 
-state leased
+state leased wait owner=drain timeout=30m escalate=free locks=lane_lock
   rationale: Lane checkout is held by an active writer run under a live lease.
 
 state retaining-candidate
@@ -33,35 +33,35 @@ state reclaimed terminal
   rationale: Ended-item lane row has been deleted from the lanes table; no outgoing transitions are permitted.
 
 event lease
-  input  { LaneID string, RunID string, HasExpiry bool }
+  input  { LaneID string, RunID string, HasExpiry bool, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 event retain_candidate
-  input  { LaneID string, RunID string }
+  input  { LaneID string, RunID string, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 event claim_examination
-  input  { LaneID string, RunID string, OwnerID string }
+  input  { LaneID string, RunID string, OwnerID string, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 event handoff_read_only_group
-  input  { LaneID string, CandidateRunID string, GroupID string }
+  input  { LaneID string, CandidateRunID string, GroupID string, LeaseEpoch int64 }
   output { Transferred bool, LeaseEpoch int64 }
 
 event restore_examination
-  input  { LaneID string, CandidateRunID string, GroupID string }
+  input  { LaneID string, CandidateRunID string, GroupID string, LeaseEpoch int64 }
   output { Restored bool, LeaseEpoch int64 }
 
 event preserve
-  input  { LaneID string, RunID string, Reason string }
+  input  { LaneID string, RunID string, Reason string, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 event release
-  input  { LaneID string, RunID string, GroupID string }
+  input  { LaneID string, RunID string, GroupID string, LeaseEpoch int64 }
   output { Released bool, LeaseEpoch int64 }
 
 event begin_reclaim
-  input  { LaneID string }
+  input  { LaneID string, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 event complete_reclaim
@@ -69,7 +69,7 @@ event complete_reclaim
   output { Deleted bool }
 
 event abort_reclaim
-  input  { LaneID string }
+  input  { LaneID string, LeaseEpoch int64 }
   output { LeaseEpoch int64 }
 
 subsystem lease_acquisition_and_retention
@@ -82,98 +82,98 @@ subsystem lease_acquisition_and_retention
     guard   CanAcquireLease
     effect  AcquireWorkerLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "LeaseLane in tools/tillr-run/run/machines.go"
 
   from retaining-candidate on lease -> leased
     guard   CanAcquireLease
     effect  AcquireWorkerLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "LeaseLane in tools/tillr-run/run/machines.go"
 
   from examining on lease -> leased
     guard   CanAcquireLease
     effect  AcquireWorkerLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "LeaseLane in tools/tillr-run/run/machines.go"
 
   from preserved on lease -> leased
     guard   CanAcquireLease
     effect  AcquireWorkerLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "LeaseLane in tools/tillr-run/run/machines.go"
 
   from leased on retain_candidate -> retaining-candidate
     guard   HasPendingCandidate
     effect  RetainCandidateLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ensureLaneRetainingCandidate in tools/tillr-drain/internal/candland/candland.go"
 
   from examining on retain_candidate -> retaining-candidate
     guard   HasPendingCandidate
     effect  RetainCandidateLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ensureLaneRetainingCandidate in tools/tillr-drain/internal/candland/candland.go"
 
   from leased on preserve -> preserved
     guard   ShouldPreserveLane
     effect  PreserveLaneCheckout
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "TransitionLane in tools/tillr-run/run/machines.go"
 
   from retaining-candidate on preserve -> preserved
     guard   ShouldPreserveLane
     effect  PreserveLaneCheckout
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "TransitionLane in tools/tillr-run/run/machines.go"
 
   from examining on preserve -> preserved
     guard   ShouldPreserveLane
     effect  PreserveLaneCheckout
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "TransitionLane in tools/tillr-run/run/machines.go"
 
   from leased on release -> free
     guard   LeaseMatchesHolder
     effect  ReleaseLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
 
   from retaining-candidate on release -> free
     guard   LeaseMatchesHolder
     effect  ReleaseLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
 
   from examining on release -> free
     guard   LeaseMatchesHolder
     effect  ReleaseLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "clearCandidateRelease in tools/tillr-drain/drain/held_lane.go"
 
   from read-only-group on release -> free
     guard   LeaseMatchesHolder
     effect  ReleaseLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReleaseLaneAnyRun in tools/tillr-run/run/machines.go"
 
   from preserved on release -> free
     guard   LeaseMatchesHolder
     effect  ReleaseLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
 
 subsystem examination_and_post_gate_review
@@ -188,56 +188,56 @@ subsystem examination_and_post_gate_review
     guard   CanClaimExamination
     effect  AcquireExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).claimCandidateRelease in tools/tillr-drain/drain/held_lane.go"
 
   from leased on claim_examination -> examining
     guard   CanClaimExamination
     effect  AcquireExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "TransitionLane in tools/tillr-run/run/machines.go"
 
   from retaining-candidate on claim_examination -> examining
     guard   CanClaimExamination
     effect  AcquireExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).claimCandidateRelease in tools/tillr-drain/drain/held_lane.go"
 
   from preserved on claim_examination -> examining
     guard   CanClaimExamination
     effect  AcquireExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "TransitionLane in tools/tillr-run/run/machines.go"
 
   from leased on handoff_read_only_group -> read-only-group
     guard   LeaseHeldByCandidateRun
     effect  TransferLeaseToReadOnlyGroup
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).handoffPostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
 
   from examining on handoff_read_only_group -> read-only-group
     guard   LeaseHeldByCandidateRun
     effect  TransferLeaseToReadOnlyGroup
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).handoffPostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
 
   from read-only-group on restore_examination -> examining
     guard   LeaseHeldByReadOnlyGroup
     effect  RestoreCandidateExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).restorePostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
 
   from free on restore_examination -> examining
     guard   LaneFreedAfterReadOnlyGroup
     effect  RestoreCandidateExaminationLease
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "(*Loop).restorePostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
 
 subsystem idle_lane_reclamation
@@ -249,7 +249,7 @@ subsystem idle_lane_reclamation
     guard   LaneEligibleForReclaim
     effect  MarkLaneReclaiming
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"
 
   from reclaiming on complete_reclaim -> reclaimed
@@ -262,5 +262,5 @@ subsystem idle_lane_reclamation
     guard   ReclaimAborted
     effect  RestoreReclaimingLaneToFree
     actor   drain
-    witness "lease_epoch_incremented"
+    witness "LeaseEpoch > prev"
     code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"
