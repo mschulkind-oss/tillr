@@ -6,7 +6,7 @@ updated: 2026-12-18
 planning-actions: none
 depends-on:
   - observatory-benchmark-explorer.md
-summary: "Three-task implementation plan for observatory-benchmark-explorer.md: unheld Tasks be1 (priceless read-only /api/v1/benchmarks/* backend) and be2 (priceless /benchmarks Observatory frontend, local web/dist rebuild and pack mirror sync), plus Task be3 (USD cost axis and list-price vs subscription-amortized toggle), which waits on owner question OQ-BE1."
+summary: "Two-task implementation plan for observatory-benchmark-explorer.md: Tasks be1 (priceless read-only /api/v1/benchmarks/* backend) and be2 (priceless /benchmarks Observatory frontend, local web/dist rebuild and pack mirror sync). The former Task be3 (USD cost axis and pricing toggle) is cancelled under OQ-BE1."
 vantage:
   status-chip: true
 ---
@@ -17,7 +17,7 @@ vantage:
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut, item identifier, seat, dependency edge, verification command and acceptance criterion in this plan is a designer decision translating [`D-BE1`](./observatory-benchmark-explorer.md#D-BE1) to [`D-BE6`](./observatory-benchmark-explorer.md#D-BE6), which are themselves designer decisions synthesized from the filed operator request. The only owner ruling relied on is [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) (2026-11-15): *"Show tokens by kind, model, backend and latency; show no dollar price anywhere."*
 
-Tasks `be1` and `be2` build the priceless core, which [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) already permits, so they wait on no open question. Task `be3` is the only work whose shape depends on [`OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1), and it alone waits on that question.
+Tasks `be1` and `be2` build the priceless explorer, which [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) permits, so they wait on no open question. The former Task `be3` (USD cost axis and list-price vs subscription-amortized toggle) is cancelled: [`OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under that ruling, and any dollar display waits on the Icebox entry [`Prices on the observatory`](../tillr/roadmap.md#icebox), whose own design would file its own build task.
 
 ## Tasks
 
@@ -52,19 +52,6 @@ Tasks `be1` and `be2` build the priceless core, which [`OQ-OR1`](../reference/ob
   - **c4:** The case-by-model matrix (cases as rows, candidates as columns) encodes `PASS`, `FAIL`, `BLOCKED`, `TIMEOUT`, `NO-FOOTER` and `ERROR` by colour, word and symbol, offers a disagreements-only filter, and opens the drill-down on a cell click.
   - **c5:** The side-by-side drill-down, styled after the `/trace` inspector, shows the candidate diff, check outputs, verdict and extracted reasoning, the Track 2 evaluation, the token breakdown by kind, and calibration status, with explicit `unrecorded` badges where data is absent.
   - **c6:** Vitest component tests cover the selector, chart, matrix filter and drill-down. `npm --prefix tools/tillr-view/web run build` and `go -C tools/tillr-view build -tags observatory .` succeed, the commit carries what `just pack-sync` writes into the tracked `yolo-packs/tillr` mirror and nothing under the ignored `tools/tillr-view/web/dist/`, and `just pack-sync-test` passes.
-
-### Task be3: Add the USD cost axis and list-price vs subscription-amortized toggle
-
-- **Seat:** build
-- **Workflow:** planned-build@v1
-- **After:** be2
-- **Waits on questions:**
-  - [`docs/design/observatory-benchmark-explorer.md#OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) — decides whether any dollar amount may appear on `/benchmarks`, and if so the pricing source and subscription-amortization formula
-- **Verify:** `go -C tools/tillr-view test . -run 'Benchmark|NeverExposePrices' && npm --prefix tools/tillr-view/web test && npm --prefix tools/tillr-view/web run build && go -C tools/tillr-view build -tags observatory . && just pack-sync && just pack-sync-test`
-- **Criteria:**
-  - **c1:** The benchmark API and drill-down expose only the USD fields and amortization formula that the answer to [`OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) names, and every Observatory route outside that answer stays priceless under `TestUsageRoutesNeverExposePrices`.
-  - **c2:** The Pareto chart offers a USD X-axis with a list-price vs subscription-amortized toggle, and the drill-down shows the cost breakdown, both in the form that answer names.
-  - **c3:** Go and Vitest tests cover the priced fields and the toggle. The bundle and the `observatory` build succeed, the commit carries what `just pack-sync` writes into the tracked `yolo-packs/tillr` mirror and nothing under the ignored `tools/tillr-view/web/dist/`, and `just pack-sync-test` passes.
 
 ## Standing repository traps for the builder
 
