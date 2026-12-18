@@ -4,6 +4,7 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +26,15 @@ import (
 const (
 	quotaURL       = "https://api.anthropic.com/api/oauth/usage"
 	quotaBodyLimit = 64 * 1024
+	// brokerEndpointEnv names the jail's Claude OAuth broker endpoint file; when it is set
+	// and yolo is on PATH, quota reads go through `yolo internal claude-usage`.
+	brokerEndpointEnv  = "YOLO_SERVICE_CLAUDE_OAUTH_BROKER_ENDPOINT"
+	brokerUsageTimeout = 15 * time.Second
+)
+
+var (
+	rateLimitedStderr = regexp.MustCompile(`\b429\b`)
+	retryAfterStderr  = regexp.MustCompile(`(?i)retry-after:\s*([^\r\n;]+)`)
 )
 
 var errRedirectRefused = errors.New("quota endpoint redirect refused")
@@ -74,11 +87,37 @@ type QuotaResult struct {
 }
 
 type httpStatusError struct {
-	code int
+	code          int
+	retryAfterSec int64
+	hasRetryAfter bool
 }
 
 func (e *httpStatusError) Error() string {
+	if e.hasRetryAfter {
+		return fmt.Sprintf("HTTP %d; Retry-After: %d; no reading recorded as open", e.code, e.retryAfterSec)
+	}
 	return fmt.Sprintf("HTTP %d; no reading recorded as open", e.code)
+}
+
+// retryAfterSeconds normalizes a Retry-After value, either integer seconds or an
+// HTTP-date (RFC1123, RFC850 or ANSIC), to whole seconds from now; a past date is 0.
+func retryAfterSeconds(value string, now time.Time) (int64, bool) {
+	v := strings.TrimSpace(value)
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return secs, true
+	}
+	at, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	remaining := at.Sub(now)
+	if remaining <= 0 {
+		return 0, true
+	}
+	return int64(math.Ceil(remaining.Seconds())), true
 }
 
 func noRedirect(_ *http.Request, _ []*http.Request) error {
@@ -213,8 +252,53 @@ func NormalizeQuota(payload any) (QuotaResult, error) {
 	return QuotaResult{Windows: windows}, nil
 }
 
+// readBrokerUsage asks the yolo host broker for the raw usage document. ok is false
+// when the broker is not configured or unavailable, so the caller falls back to direct
+// HTTP. A broker that propagated HTTP 429 returns that error and must not be bypassed.
+func readBrokerUsage(ctx context.Context, now time.Time) (raw []byte, ok bool, err error) {
+	if strings.TrimSpace(os.Getenv(brokerEndpointEnv)) == "" {
+		return nil, false, nil
+	}
+	if _, lookErr := exec.LookPath("yolo"); lookErr != nil {
+		return nil, false, nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, brokerUsageTimeout)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(runCtx, "yolo", "internal", "claude-usage")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if runErr := cmd.Run(); runErr != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		if rateLimitedStderr.Match(stderr.Bytes()) {
+			statusErr := &httpStatusError{code: http.StatusTooManyRequests}
+			if m := retryAfterStderr.FindSubmatch(stderr.Bytes()); m != nil {
+				statusErr.retryAfterSec, statusErr.hasRetryAfter = retryAfterSeconds(string(m[1]), now)
+			}
+			return nil, true, statusErr
+		}
+		return nil, false, nil
+	}
+	return stdout.Bytes(), true, nil
+}
+
+// decodeUsage normalizes one raw /api/oauth/usage JSON document.
+func decodeUsage(raw []byte) (QuotaResult, error) {
+	if len(raw) > quotaBodyLimit {
+		return QuotaResult{}, errors.New("quota response exceeds 64 KiB")
+	}
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return QuotaResult{}, err
+	}
+	return NormalizeQuota(payload)
+}
+
 // ReadQuota fetches and normalizes the subscription usage windows with one
-// authenticated GET. Never follows redirects or prints response bodies.
+// authenticated GET, or through the yolo broker when TILLR_CLAUDE_QUOTA_URL is unset
+// and the broker is available. Never follows redirects or prints response bodies.
 func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (QuotaResult, error) {
 	if endpoint == "" {
 		if mock := strings.TrimSpace(os.Getenv("TILLR_CLAUDE_QUOTA_URL")); mock != "" {
@@ -224,6 +308,13 @@ func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (Quota
 			}
 			endpoint = validated
 		} else {
+			raw, viaBroker, err := readBrokerUsage(ctx, time.Now())
+			if err != nil {
+				return QuotaResult{}, err
+			}
+			if viaBroker {
+				return decodeUsage(raw)
+			}
 			endpoint = quotaURL
 		}
 	}
@@ -252,6 +343,11 @@ func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (Quota
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusTooManyRequests {
+		statusErr := &httpStatusError{code: resp.StatusCode}
+		statusErr.retryAfterSec, statusErr.hasRetryAfter = retryAfterSeconds(resp.Header.Get("Retry-After"), time.Now())
+		return QuotaResult{}, statusErr
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QuotaResult{}, &httpStatusError{code: resp.StatusCode}
 	}
@@ -259,14 +355,7 @@ func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (Quota
 	if err != nil {
 		return QuotaResult{}, err
 	}
-	if len(raw) > quotaBodyLimit {
-		return QuotaResult{}, errors.New("quota response exceeds 64 KiB")
-	}
-	var payload any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return QuotaResult{}, err
-	}
-	return NormalizeQuota(payload)
+	return decodeUsage(raw)
 }
 
 // RunQuota is the CLI entry point for `tillr-run claude-quota`.
@@ -288,7 +377,7 @@ func RunQuota(args []string, stdout, stderr io.Writer) int {
 		}
 		var statusErr *httpStatusError
 		if errors.As(err, &statusErr) {
-			fmt.Fprintf(stderr, "claude quota: HTTP %d; no reading recorded as open\n", statusErr.code)
+			fmt.Fprintf(stderr, "claude quota: %v\n", statusErr)
 			return 1
 		}
 		fmt.Fprintf(stderr, "claude quota: %v\n", err)
