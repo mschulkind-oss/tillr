@@ -23,10 +23,11 @@ import (
 
 // hangGuard bounds every wait on the product: a hung drain fails the test
 // rather than stalling the suite. No scenario here asserts elapsed time.
-// 15m provides headroom under concurrent sharded gate load (where idle runs
-// take ~85s) while still catching a genuinely hung drain within the 60m gate
-// check budget.
-const hangGuard = 15 * time.Minute
+// It must sit below the default `go test` timeout (10m): when it is longer,
+// a hang panics the whole binary before the waiting helper reports the drain
+// log, and the hang is left undiagnosable. 9m still leaves headroom over the
+// slowest recorded run under concurrent load (about 391s).
+const hangGuard = 9 * time.Minute
 
 // liveDrain is a running `tillr drain loop` in a throwaway world, so a test
 // can rendezvous with scripted workers through barrier files and inspect the
