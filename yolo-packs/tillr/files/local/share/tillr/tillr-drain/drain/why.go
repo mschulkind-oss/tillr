@@ -2019,21 +2019,18 @@ func releaseGoal(rm heavy.ReleaseModeState, above *cutoffsplit.AboveCounts, rows
 		g.State = "progressing"
 	case above.StuckHeld > 0 || above.Blocked > 0:
 		g.State = "stalled"
-	}
-	if g.State != "stalled" {
-		return &g
-	}
-	if top := above.TopStuck(1); len(top) > 0 {
-		reason := ""
-		for _, row := range rows {
-			if row.ItemID == top[0] {
-				reason = row.Reason
-				break
+		if top := above.TopStuck(1); len(top) > 0 {
+			reason := ""
+			for _, row := range rows {
+				if row.ItemID == top[0] {
+					reason = row.Reason
+					break
+				}
 			}
+			g.PrimaryBlocker = top[0] + " held by " + reason
+		} else {
+			g.PrimaryBlocker = fmt.Sprintf("%d blocked above cutoff", above.Blocked)
 		}
-		g.PrimaryBlocker = top[0] + " held by " + reason
-	} else {
-		g.PrimaryBlocker = fmt.Sprintf("%d blocked above cutoff", above.Blocked)
 	}
 	return &g
 }
