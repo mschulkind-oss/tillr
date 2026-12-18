@@ -210,7 +210,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 				continue
 			}
 			laneDir := filepath.Join(laneRoot, laneName)
-			scanLaneScratchSubdirs(laneDir, laneName, opts, &rep, byLane)
+			if err := scanLaneScratchSubdirs(ctx, laneDir, laneName, opts, &rep, byLane); err != nil {
+				return rep, err
+			}
 		}
 	}
 
@@ -320,7 +322,11 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 	return rep, nil
 }
 
-func scanLaneScratchSubdirs(laneDir, laneName string, opts ScratchSweepOptions, rep *ScratchSweepReport, byLane map[string][]scratchCandidate) {
+// scanLaneScratchSubdirs collects candidates under one lane directory. It checks
+// ctx before every base and run entry, and again after the live-process probe
+// and inside the size walk, so a canceled loop stops the scan without walking
+// the remaining scratch trees. It returns the cancellation error when stopped.
+func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts ScratchSweepOptions, rep *ScratchSweepReport, byLane map[string][]scratchCandidate) error {
 	var bases []string
 	for _, sub := range []string{"scratch", "durable"} {
 		bases = append(bases, filepath.Join(laneDir, sub))
@@ -337,6 +343,9 @@ func scanLaneScratchSubdirs(laneDir, laneName string, opts ScratchSweepOptions, 
 	}
 
 	for _, base := range bases {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		binfo, err := os.Lstat(base)
 		if err != nil || binfo.Mode()&os.ModeSymlink != 0 || !binfo.IsDir() {
 			continue
@@ -347,6 +356,9 @@ func scanLaneScratchSubdirs(laneDir, laneName string, opts ScratchSweepOptions, 
 			continue
 		}
 		for _, ent := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			runID := ent.Name()
 			if strings.HasPrefix(runID, ".") {
 				continue
@@ -363,7 +375,13 @@ func scanLaneScratchSubdirs(laneDir, laneName string, opts ScratchSweepOptions, 
 				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "active-run"})
 				continue
 			}
-			if opts.HasLiveProcess != nil && opts.HasLiveProcess(fullPath) {
+			live := opts.HasLiveProcess != nil && opts.HasLiveProcess(fullPath)
+			// The probe may cancel the loop on any result, so check here before
+			// either skipping this run or collecting it.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if live {
 				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "live-process"})
 				continue
 			}
@@ -371,16 +389,21 @@ func scanLaneScratchSubdirs(laneDir, laneName string, opts ScratchSweepOptions, 
 			if fi, err := ent.Info(); err == nil {
 				modTime = fi.ModTime().UTC()
 			}
+			size, err := dirBytesCtx(ctx, fullPath)
+			if err != nil {
+				return err
+			}
 			byLane[laneDir] = append(byLane[laneDir], scratchCandidate{
 				laneKey: laneDir,
 				lane:    laneName,
 				runID:   runID,
 				path:    fullPath,
 				modTime: modTime,
-				bytes:   dirBytes(fullPath),
+				bytes:   size,
 			})
 		}
 	}
+	return nil
 }
 
 func preserveRunScratchFiles(root, scratchRunDir, runID string, scratchFiles []string) error {

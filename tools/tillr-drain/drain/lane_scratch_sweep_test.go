@@ -63,3 +63,42 @@ func TestSweepLaneScratchForAttemptAndLandingProtectsActive(t *testing.T) {
 		t.Errorf("landing sweep must not touch other lanes")
 	}
 }
+
+// TestSweepLaneScratchCanceledLoopIsNotReportedAsFailure ensures a sweep cut
+// short by a stopping loop (SIGTERM / canceled context) is quiet rather than a
+// reported sweep failure.
+func TestSweepLaneScratchCanceledLoopIsNotReportedAsFailure(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var report bytes.Buffer
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   &report,
+		Now:      func() time.Time { return now },
+	}, active: map[string]bool{}}
+
+	dir := filepath.Join(f.laneRoot, "lane-1", "scratch", "run-old")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "blob"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mt := now.Add(-9 * time.Hour)
+	if err := os.Chtimes(dir, mt, mt); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	l.sweepLaneScratchFor(ctx, 1, "lane-1")
+	if strings.Contains(report.String(), "sweep failed") {
+		t.Fatalf("canceled sweep reported as failure: %q", report.String())
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("canceled sweep must not remove scratch: %v", err)
+	}
+}

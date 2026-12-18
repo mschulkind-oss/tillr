@@ -1381,8 +1381,19 @@ func runGit(ctx context.Context, dir string, gitEnv []string, args ...string) er
 }
 
 func dirBytes(root string) int64 {
+	total, _ := dirBytesCtx(context.Background(), root)
+	return total
+}
+
+// dirBytesCtx sums regular file sizes under root like dirBytes, but stops as
+// soon as ctx is canceled and returns the cancellation error instead of a
+// partial total.
+func dirBytesCtx(ctx context.Context, root string) (int64, error) {
 	var total int64
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		if err != nil {
 			return nil
 		}
@@ -1400,5 +1411,5 @@ func dirBytes(root string) int64 {
 		}
 		return nil
 	})
-	return total
+	return total, err
 }

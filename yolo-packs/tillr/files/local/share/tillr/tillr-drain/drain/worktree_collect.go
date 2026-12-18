@@ -1859,6 +1859,10 @@ func (l *Loop) sweepLaneScratch(ctx context.Context, lanes map[string]bool, maxR
 		RemoveDir:       l.removeEndedDir,
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			// The loop is stopping: a canceled sweep is expected, not a failure.
+			return
+		}
 		l.reportf("loop: lane scratch sweep failed: %v\n", err)
 		return
 	}
