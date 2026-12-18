@@ -93,6 +93,10 @@ func OpenSQLite(ctx context.Context, path string, policy Policy) (*SQLite, error
 	}
 	s := &SQLite{st: st, policy: policy, wake: make(chan struct{})}
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		// Schema creation and the seed row carry no queue state: a reopen re-runs
+		// IF NOT EXISTS and INSERT OR IGNORE and changes nothing, so it must not wake
+		// queue subscribers.
+		tx.SuppressNotify()
 		_, err := tx.Exec(sqliteSchema)
 		return err
 	}); err != nil {
