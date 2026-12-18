@@ -147,26 +147,42 @@ func parseBacktestStream(raw []byte) backtestStream {
 	return s
 }
 
-// BacktestCandidate is one model to replay against: `label=provider/model[:thinking]`.
+// BacktestCandidate is one model to replay against:
+// `[label=][harness:]provider/model[:thinking]` (or `[label=]harness:model[:effort]`).
 type BacktestCandidate struct {
 	Label    string
-	Model    string // provider/model
+	Harness  string // pi (default), claude, codex, agy
+	Model    string // provider/model or harness-native model
 	Thinking string
+	Effort   string
 }
 
 func parseBacktestCandidate(spec string) (BacktestCandidate, error) {
-	var c BacktestCandidate
+	c := BacktestCandidate{Harness: "pi"}
 	rest := spec
 	if label, val, ok := strings.Cut(spec, "="); ok {
 		c.Label, rest = label, val
 	}
-	c.Model = rest
-	if i := strings.LastIndex(rest, ":"); i >= 0 && !strings.Contains(rest[i+1:], "/") {
-		c.Model, c.Thinking = rest[:i], rest[i+1:]
+	modelSpec := rest
+	if h, after, ok := strings.Cut(rest, ":"); ok {
+		switch strings.ToLower(strings.TrimSpace(h)) {
+		case "pi", "claude", "codex", "agy":
+			c.Harness = strings.ToLower(strings.TrimSpace(h))
+			modelSpec = after
+		}
 	}
-	provider, name, ok := strings.Cut(c.Model, "/")
-	if !ok || provider == "" || name == "" {
-		return c, fmt.Errorf("candidate %q: expected provider/model[:thinking]", spec)
+	c.Model = modelSpec
+	if i := strings.LastIndex(modelSpec, ":"); i >= 0 && !strings.Contains(modelSpec[i+1:], "/") {
+		c.Model, c.Thinking = modelSpec[:i], modelSpec[i+1:]
+		c.Effort = c.Thinking
+	}
+	if c.Harness == "pi" {
+		provider, name, ok := strings.Cut(c.Model, "/")
+		if !ok || provider == "" || name == "" {
+			return c, fmt.Errorf("candidate %q: expected provider/model[:thinking]", spec)
+		}
+	} else if strings.TrimSpace(c.Model) == "" {
+		return c, fmt.Errorf("candidate %q: model must be non-empty", spec)
 	}
 	if c.Label == "" {
 		c.Label = rest
@@ -201,23 +217,26 @@ type BacktestSkip struct {
 
 // BacktestOpts is the parsed `backtest` command.
 type BacktestOpts struct {
-	StorePath   string
-	LoopDir     string
-	Repo        string
-	Seat        string
-	Node        string
-	Runs        []string
-	Items       []string
-	Limit       int
-	Balanced    bool
-	Since       time.Time
-	Candidates  []BacktestCandidate
-	Concurrency int
-	Timeout     time.Duration
-	WorkRoot    string
-	DryRun      bool
-	RepoTag     string
-	Now         time.Time
+	StorePath      string
+	LoopDir        string
+	Repo           string
+	Seat           string
+	Node           string
+	Runs           []string
+	Items          []string
+	Limit          int
+	Balanced       bool
+	Since          time.Time
+	Candidates     []BacktestCandidate
+	Concurrency    int
+	Timeout        time.Duration
+	WorkRoot       string
+	DryRun         bool
+	RepoTag        string
+	AccountingMode string
+	MPIProfile     string
+	SourceHome     string
+	Now            time.Time
 }
 
 type backtestRunRow struct {
@@ -441,13 +460,16 @@ type BacktestOutcome struct {
 }
 
 // BacktestJob is what a runner receives: the case, the candidate, a detached
-// worktree at the case's base_sha, the prompt file, and the artifact path.
+// worktree at the case's base_sha, the prompt file, the artifact path, and the
+// isolated temp-HOME + environment.
 type BacktestJob struct {
 	Case         BacktestCase
 	Candidate    BacktestCandidate
 	Worktree     string
 	PromptFile   string
 	ArtifactFile string
+	HomeDir      string
+	Env          []string
 }
 
 // BacktestRunner runs one candidate on one case. The default is PiRunner; tests
@@ -481,7 +503,11 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	defer artifact.Close()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = job.Worktree
-	cmd.Env = piRunnerEnv(os.Environ())
+	baseEnv := job.Env
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	cmd.Env = piRunnerEnv(baseEnv)
 	cmd.Stdin = prompt
 	cmd.Stdout = artifact
 	start := time.Now()
@@ -549,6 +575,7 @@ type BacktestCell struct {
 	// GitDiffFile is the full diff, written beside the artifact; empty when there is no diff.
 	GitDiffFile  string                `json:"git_diff_file"`
 	CheckOutputs []BacktestCheckOutput `json:"check_outputs"`
+	Telemetry    *BacktestTelemetry    `json:"telemetry,omitempty"`
 }
 
 func backtestSafeName(label string) string {
@@ -592,12 +619,44 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	if err := os.WriteFile(promptFile, []byte(rewriteBacktestPrompt(c.Prompt, work)), 0o644); err != nil {
 		return fail(err)
 	}
+	runHome := filepath.Join(o.WorkRoot, "homes", stem)
+	srcHome := o.SourceHome
+	if srcHome == "" {
+		srcHome, _ = os.UserHomeDir()
+	}
+	stagedCreds, homeEnv, err := stageTempHome(runHome, srcHome, harnessCredentialFiles(cand.Harness))
+	if err != nil {
+		return fail(err)
+	}
+	defer func() {
+		if scrubErr := scrubTempHome(runHome, stagedCreds); scrubErr != nil && cell.Error == "" {
+			cell.Error = scrubErr.Error()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
 	cell.Artifact = artifact
 	cell.Outcome = runner.RunCase(ctx, BacktestJob{
 		Case: c, Candidate: cand, Worktree: work, PromptFile: promptFile, ArtifactFile: artifact,
+		HomeDir: runHome, Env: homeEnv,
 	})
+	if acctProvider, err := resolveAccountingProvider(o.AccountingMode, nil); err == nil {
+		tel, telErr := acctProvider.SummarizeRun(ctx, accountingRequest{
+			RunHome:    runHome,
+			Harness:    cand.Harness,
+			Seat:       c.Seat,
+			WallMs:     cell.Outcome.WallMS,
+			Tokens:     cell.Outcome.Tokens,
+			CostUSD:    cell.Outcome.CostUSD,
+			MPIProfile: o.MPIProfile,
+		})
+		cell.Telemetry = &tel
+		if telErr != nil && cell.Error == "" {
+			cell.Error = telErr.Error()
+		}
+	} else if cell.Error == "" {
+		cell.Error = err.Error()
+	}
 	committed, diff, diffPath, err := backtestCaptureGit(work, c.BaseSHA, diffFile)
 	if err != nil {
 		cell.Error = err.Error()

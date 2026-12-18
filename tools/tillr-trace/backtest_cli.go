@@ -44,6 +44,8 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	fs.StringVar(&o.WorkRoot, "work-root", "", "directory for checkouts, prompts, artifacts and report.json (default: under $YOLO_DURABLE_DIR, else a temp dir)")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "select the cohort and print it; run no candidate")
 	fs.StringVar(&o.RepoTag, "repo-tag", "", "opaque label for this repository in --summary-out (required with --summary-out)")
+	fs.StringVar(&o.AccountingMode, "accounting", "auto", "telemetry accounting mode: auto, tokenbadger, or basic")
+	fs.StringVar(&o.MPIProfile, "mpi-profile", "", "tokenbadger --mpi-profile override (default: designer for design/review, workhorse otherwise)")
 	fs.StringVar(&sumOut, "summary-out", "", "write the sanitized summary JSON here")
 	fs.StringVar(&out, "out", "", "write the Markdown report here instead of stdout")
 	fs.StringVar(&jsonOut, "json-out", "", "write the JSON report here")
@@ -98,8 +100,11 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		o.Candidates = append(o.Candidates, c)
 	}
 	o.Now = time.Now()
+	if _, err := resolveAccountingProvider(o.AccountingMode, nil); err != nil {
+		return dieUsage(err.Error())
+	}
 	bin := os.Getenv("PI_HARNESS_BIN")
-	runner := PiRunner{Bin: bin}
+	runner := MultiHarnessRunner{Bins: map[string]string{"pi": bin}}
 	if adjudicateDir != "" {
 		return runBacktestAdjudicate(o, adjudicateDir, adjudicatorSpec, bin, jsonOut, sumOut, track2Out, out, fail)
 	}
