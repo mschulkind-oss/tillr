@@ -3757,6 +3757,17 @@ func laneSaturated(plans []plannedApplication) bool {
 	return laneSaturatedExcept(plans, nil)
 }
 
+// hasDispatchablePlan reports whether a plan other than a hold or a set-aside inert judge
+// exists. Only such a plan can change on a re-plan; a pass of holds re-plans to the same holds.
+func hasDispatchablePlan(plans []plannedApplication, inert map[int]bool) bool {
+	for i, p := range plans {
+		if !inert[i] && p.decision.Action != ActionHold {
+			return true
+		}
+	}
+	return false
+}
+
 // laneSaturatedExcept is laneSaturated with the plans at the inert indexes set aside:
 // they offer nothing for a lane, so they neither count as work nor as a berth wait.
 func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
@@ -4335,7 +4346,7 @@ plans:
 	// A saturated pass (every ready item waits on a busy berth, nothing can take one)
 	// re-plans to the same answer, so it waits for a trigger instead of re-planning at once.
 	saturated := laneSaturatedExcept(plans, inertJudge)
-	if timing.Applied > 0 || (timing.TickID != "" && !saturated) {
+	if timing.Applied > 0 || (timing.TickID != "" && !saturated && hasDispatchablePlan(plans, inertJudge)) {
 		l.idleWait.detail = ""
 		l.idleWait.nextExpiry = time.Time{}
 		return "", nil

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 )
 
 // A stale-base fault holds its item, and a faulted coordinator judge is set aside by
@@ -139,5 +141,81 @@ func TestPassBookkeepingWriteDoesNotSelfWakeTrigger(t *testing.T) {
 	case err := <-quiet:
 		t.Fatalf("pass bookkeeping self-woke the trigger (err=%v)", err)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+// Recording a pass's timing row is telemetry: it must not self-wake the trigger, or a
+// pass that waits on a trigger wakes itself on every pass it records. The control proves
+// an ordinary store event would wake the same listener.
+func TestPassTimingRecordDoesNotSelfWakeTrigger(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+	f, l := passFixture(t, "item-a")
+	l.cfg.StorePollInterval = DefaultFallbackPollInterval
+	startInProcessRelay(t, f.storePath)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopNotify := l.startTriggerNotify(ctx)
+	defer stopNotify()
+
+	waitWoke := func() <-chan error {
+		woke := make(chan error, 1)
+		go func() {
+			var result LoopResult
+			stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &result)
+			if err == nil && stop != "" {
+				err = errors.New("unexpected stop: " + stop)
+			}
+			woke <- err
+		}()
+		return woke
+	}
+
+	control := waitWoke()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, "drain.heavy-progress", "item", "item-a", map[string]any{"item_id": "item-a", "phase": "ended"}, l.cfg.Now().UTC())
+	})
+	select {
+	case err := <-control:
+		if err != nil {
+			t.Fatalf("control waitForTrigger: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("control: an unsuppressed store event did not wake waitForTrigger; the timing check is not meaningful")
+	}
+
+	quiet := waitWoke()
+	timing := drainmodel.PassTiming{
+		TickID:         "gen-timing-probe",
+		AtMS:           l.cfg.Now().UnixMilli(),
+		EndMS:          l.cfg.Now().UnixMilli(),
+		DecisionCounts: map[string]int{ActionHold: 1},
+	}
+	if err := drainmodel.RecordAccumulatedPassTiming(ctx, f.storePath, &timing); err != nil {
+		t.Fatalf("RecordAccumulatedPassTiming: %v", err)
+	}
+	select {
+	case err := <-quiet:
+		t.Fatalf("pass timing record self-woke the trigger (err=%v)", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+// A pass whose only plans are holds, such as a backend-window hold beside a live worker,
+// re-plans to the same holds. It has nothing to dispatch, so it must wait for a trigger
+// rather than return at once. An inert judge set aside does not count as dispatchable.
+func TestHoldOnlyPassHasNoDispatchableWork(t *testing.T) {
+	hold := func(reason string) plannedApplication {
+		return plannedApplication{decision: Decision{Action: ActionHold, Reason: reason}}
+	}
+	judge := plannedApplication{decision: Decision{Action: ActionJudge, ItemID: "item-faulted", LaneID: "lane-1"}}
+	plans := []plannedApplication{hold(ReasonBackendWindow), hold(ReasonBlocked)}
+	if hasDispatchablePlan(plans, nil) {
+		t.Fatal("holds only: a re-plan has nothing to act on, so the pass must wait for a trigger")
+	}
+	if hasDispatchablePlan([]plannedApplication{hold(ReasonRunLive), judge}, map[int]bool{1: true}) {
+		t.Fatal("an inert judge set aside is not dispatchable work")
+	}
+	if !hasDispatchablePlan([]plannedApplication{hold(ReasonBackendWindow), judge}, nil) {
+		t.Fatal("a judge the coordinator would take is dispatchable work")
 	}
 }

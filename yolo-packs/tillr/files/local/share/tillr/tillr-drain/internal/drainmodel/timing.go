@@ -158,6 +158,9 @@ func RecordAccumulatedPassTiming(ctx context.Context, storePath string, timing *
 	}
 	claimVal := claimMSValue(timing)
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		// Timing rows are introspection; publishing them wakes the trigger that the
+		// recording pass is about to wait on, so each pass would wake the next.
+		tx.SuppressNotify()
 		if timing.DecisionCounts == nil {
 			// Asynchronous examinations add measurements to their originating pass,
 			// never replace its decision counts or create a second pass row.
