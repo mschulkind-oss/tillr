@@ -63,14 +63,20 @@ type VerdictFinding struct {
 type VerdictFindings []VerdictFinding
 
 func (f *VerdictFindings) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return fmt.Errorf("supplied findings must be an array, not null")
+	}
 	var entries []VerdictFinding
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&entries); err != nil {
 		return fmt.Errorf("reading findings: %w", err)
 	}
-	if len(entries) == 0 {
-		return fmt.Errorf("supplied findings must be a non-empty array")
+	// An empty array is well-formed here: whether it may stand depends on the verdict,
+	// which decodeVerdict and the judge check (a passing verdict may carry none; a refusal
+	// must carry some when it supplies the array).
+	if entries == nil {
+		entries = []VerdictFinding{}
 	}
 	for i, entry := range entries {
 		switch entry.Kind {
@@ -338,6 +344,9 @@ func decodeVerdict(env record.Envelope) (verdictPayload, error) {
 	}
 	if !verdictValues[payload.Verdict] {
 		return verdictPayload{}, Usagef("%q is not a verdict: want one of done, not-done, blocked, defective", payload.Verdict)
+	}
+	if payload.Findings != nil && len(payload.Findings) == 0 && payload.Verdict != VerdictDone {
+		return verdictPayload{}, Usagef("supplied findings must be a non-empty array for a %s verdict on criterion %q", payload.Verdict, payload.CriterionID)
 	}
 	if payload.ActorKind == "autoqa" {
 		return verdictPayload{}, Rejectionf("actor-retired", payload.ItemID,

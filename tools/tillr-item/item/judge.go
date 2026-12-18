@@ -266,6 +266,11 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 		if output.Outcome == "pass" && entry.Verdict != VerdictDone {
 			return reject("outcome-pass", "pass requires every criterion to be done")
 		}
+		// A supplied empty findings array means "zero defects", which only a passing verdict may
+		// say; an omitted array is the historical shape and stays accepted.
+		if entry.Verdict != VerdictDone && entry.Findings != nil && len(entry.Findings) == 0 {
+			return reject("judge-output", "supplied findings must be a non-empty array for "+entry.CriterionID)
+		}
 		switch entry.Verdict {
 		case VerdictDefective:
 			result.Outcome = VerdictDefective

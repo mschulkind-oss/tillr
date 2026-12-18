@@ -589,3 +589,43 @@ func TestJudgeRefusesMalformedEarlierFindingFatesAndExamined(t *testing.T) {
 		}
 	})
 }
+
+// TestJudgeEmptyFindingsFollowTheVerdict pins the findings rule on closing-check
+// verdicts: a passing (done) verdict may carry findings: [] (zero defects found), while
+// null is refused on any verdict and a refusing verdict must not carry an empty array.
+// Refusals write nothing, so they run first on the shared store; the passing case,
+// which writes, runs last.
+func TestJudgeEmptyFindingsFollowTheVerdict(t *testing.T) {
+	db, fresh := judgeSharedFixture(t)
+	setFindings := func(file map[string]any, index int, raw string, verdict string) {
+		entry := file["verdicts"].([]any)[index].(map[string]any)
+		entry["findings"] = json.RawMessage(raw)
+		if verdict != "" {
+			entry["verdict"] = verdict
+			file["outcome"] = "fail"
+		}
+	}
+	for _, tc := range []struct{ name, raw, verdict string }{
+		{"null-on-done", `null`, ""},
+		{"empty-on-not-done", `[]`, "not-done"},
+		{"empty-on-blocked", `[]`, "blocked"},
+		{"empty-on-defective", `[]`, "defective"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := fresh()
+			setFindings(file, 1, tc.raw, tc.verdict)
+			code, out := judgeRun(t, db, file)
+			assertRefused(t, code, out, "judge-output")
+			if n := eventsOfKind(t, db, "item.verdict"); n != 0 {
+				t.Fatalf("refusal wrote %d verdicts", n)
+			}
+		})
+	}
+	file := fresh()
+	setFindings(file, 0, `[]`, "")
+	setFindings(file, 1, `[]`, "")
+	code, out := judgeRun(t, db, file)
+	if code != 0 || strings.TrimSpace(string(out)) != "pass" {
+		t.Fatalf("passing verdicts with findings [] were refused: %d %s", code, out)
+	}
+}
