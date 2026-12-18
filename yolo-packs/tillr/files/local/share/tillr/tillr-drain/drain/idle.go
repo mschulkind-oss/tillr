@@ -48,6 +48,10 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "session"
 	case CgroupPidsKind:
 		return objectType == "cgroup"
+	case HeavyFaultKind:
+		// A heavy fault records one failed attempt and changes no plan input, so it must not
+		// wake an idle loop; the next real change still does.
+		return objectType == "commit"
 	case capacity.EventKind:
 		return objectType == "drain"
 	case ReadFaceTimingKind:

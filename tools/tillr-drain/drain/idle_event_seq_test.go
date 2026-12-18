@@ -63,3 +63,34 @@ func TestIdleEventSeqSharedWithFallback(t *testing.T) {
 		t.Fatal("idle checks must wake without advancing past an item update")
 	}
 }
+
+// A heavy fault is telemetry for idle wakes: it records one failed attempt and
+// changes no plan input, so an idle loop stays asleep, while an item update still wakes it.
+func TestIdleEventSeqIgnoresHeavyFaultButWakesOnItemUpdate(t *testing.T) {
+	f, l := passFixture(t, "held-a")
+	l.cfg.ExitWhenDrained = false
+	ctx := t.Context()
+	now := l.cfg.Now().UTC()
+	l.setIdleState(l.captureIdleState(ctx, nil, now))
+	if l.idleState == nil {
+		t.Fatal("could not capture idle state")
+	}
+	appendEvent := func(kind, objectType, id string) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind: kind, ObjectType: objectType, ObjectID: &id, Payload: []byte(`{}`), At: now,
+			})
+			return err
+		})
+	}
+
+	appendEvent(HeavyFaultKind, "commit", "tip-1")
+	if !l.idleFallbackUnchanged(ctx, false) || !l.idleUnchanged(ctx, now) {
+		t.Fatal("a heavy fault woke an idle loop")
+	}
+	appendEvent("item.update", "item", "held-a")
+	if l.idleUnchanged(ctx, now) || l.idleFallbackUnchanged(ctx, false) {
+		t.Fatal("an item update did not wake the idle loop after a heavy fault")
+	}
+}
