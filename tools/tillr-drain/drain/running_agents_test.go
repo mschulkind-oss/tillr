@@ -585,7 +585,12 @@ func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T
 		}, resumeAt); err != nil {
 			return err
 		}
-		_, err := run.ClaimLease(context.Background(), tx, *reqA, "item-a", resumeAt)
+		if _, err := run.ClaimLease(context.Background(), tx, *reqA, "item-a", resumeAt); err != nil {
+			return err
+		}
+		// The resume's claim also writes the run row back to running (claimLaneWithExec), so the
+		// terminal row the first segment left behind no longer hides the run's berth.
+		_, err := tx.Exec(`UPDATE runs SET state = ?, exit_code = NULL, end_cause = NULL, finished_at = 0 WHERE run_id = ?`, run.StateRunning, reqA.RunID)
 		return err
 	})
 
