@@ -334,8 +334,18 @@ func TestObserveRunCommittedTracksCleanCommitAndSkipsBase(t *testing.T) {
 		t.Fatalf("run-committed emitted %d drain.run-committed events, want 1 (head %s)", got, committedHead)
 	}
 
-	// Dirtying the committed lane clears the open alert on the next pass.
+	// Within the throttle interval, a second call uses the cached commit state.
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-committed"), WorktreeDir, "dirty.txt"), "more wip\n")
+	if err := l.observeRunCommitted(ctx); err != nil {
+		t.Fatalf("throttled observeRunCommitted: %v", err)
+	}
+	if got := countEvents("run-committed", "drain.run-committed-cleared"); got != 0 {
+		t.Fatalf("run-committed emitted %d cleared events within throttle interval, want 0", got)
+	}
+
+	// Advancing past the throttle interval re-probes and clears the open alert.
+	now := l.cfg.Now().Add(defaultRunCommittedPollInterval + time.Second)
+	l.cfg.Now = func() time.Time { return now }
 	if err := l.observeRunCommitted(ctx); err != nil {
 		t.Fatalf("second observeRunCommitted: %v", err)
 	}

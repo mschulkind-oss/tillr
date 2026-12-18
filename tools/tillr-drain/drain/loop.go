@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -752,9 +753,11 @@ type Loop struct {
 	stopQueryObs      func()
 	restartClock      func() heartbeatTicker
 	restartObservers
-	restartPollMu   sync.Mutex
-	lastRestartPoll time.Time
-	restartCache    restartFingerprintCache
+	restartPollMu       sync.Mutex
+	lastRestartPoll     time.Time
+	restartCache        restartFingerprintCache
+	runCommittedChecked map[string]time.Time
+	runCommittedCache   map[string]holdalert.LaneCommitState
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
 	nonLanding       bool
 	syncedSHA        string
