@@ -431,8 +431,11 @@ func TestBacktestFakeRunnerScoringAndCleanup(t *testing.T) {
 	dir := backtestFixtureDir(t)
 	store, loop, base := backtestFixture(t, dir)
 	repo := filepath.Join(dir, "repo")
+	// SourceHome is a fixture path: cell setup must not read the real $HOME,
+	// which a Landlock sandbox denies.
 	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo,
-		WorkRoot: filepath.Join(dir, "work"), Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0)}
+		WorkRoot: filepath.Join(dir, "work"), Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0),
+		SourceHome: filepath.Join(dir, "home")}
 	cand, err := parseBacktestCandidate("m=github-copilot/claude-haiku-5.5")
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +508,7 @@ func TestBacktestSummaryIsSanitized(t *testing.T) {
 	repo := filepath.Join(dir, "repo")
 	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Node: "implement", Repo: repo,
 		WorkRoot: filepath.Join(dir, "work"), Concurrency: 1, Timeout: time.Minute, RepoTag: "repo-x",
-		Now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+		Now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), SourceHome: filepath.Join(dir, "home")}
 	cand, _ := parseBacktestCandidate("m=github-copilot/claude-haiku-5.5")
 	o.Candidates = []BacktestCandidate{cand}
 	cases, skipped, err := selectBacktestCohort(o)
@@ -768,7 +771,8 @@ func TestBacktestRerunSplicesOnlyTimeoutAndErrorCells(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo, WorkRoot: work,
-		Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0), Candidates: []BacktestCandidate{cand}}
+		Concurrency: 2, Timeout: time.Minute, Now: time.Unix(0, 0), Candidates: []BacktestCandidate{cand},
+		SourceHome: filepath.Join(dir, "home")}
 	cases, skipped, err := selectBacktestCohort(o)
 	if err != nil {
 		t.Fatal(err)
