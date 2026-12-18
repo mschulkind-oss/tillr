@@ -2,7 +2,9 @@ package drain
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -150,4 +152,52 @@ func TestReleaseCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
 		t.Fatalf("dispatch applied behind an active cutoff: ok=%v err=%v", ok, err)
 	}
 	assertOnlyDispatchDecline(t, f.storePath, before, plan.decision, wantReason)
+}
+
+// cutoffDesignRetryFixture raises item-a's conflict again through the design retry face, the
+// queued design retry TILLR-306 reports, then sets a release cutoff that holds item-a. The
+// cutoff target item-m2 is inside the cutoff and item-a sits behind it.
+func cutoffDesignRetryFixture(t *testing.T) (refusalLoopFixture, *Loop) {
+	t.Helper()
+	f := newRefusalLoopFixture(t, "item-m2", "item-a")
+	commitBlock(t, f.root, "item-a", "- **c1:** the first criterion of item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{root: f.root, laneRoot: f.laneRoot})
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}}
+	holdWALKeeper(t, f.storePath)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemFenceFile), "")
+	rec := run.Record{RunID: "run-item-a-a1", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	recordItemAConflict(t, f, l, "raised", "design")
+	design := endDesignRun(t, f, l, RefusalNoOp)
+	objectToOwner(t, f, l, design)
+	if _, err := retryDesignRun(t, f, l, design); err != nil {
+		t.Fatalf("the design retry was refused: %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id WHEN 'item-m2' THEN 'am' WHEN 'item-a' THEN 'b' ELSE '' END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m2' THEN 'v0.9: Reliable local storage'
+				WHEN 'item-a' THEN 'v1.0: Offline client'
+				ELSE '' END`)
+		return err
+	})
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	}
+	return f, l
+}
+
+// TestCutoffHoldsQueuedDesignRetryAsHold pins that a queued design retry for an item behind
+// an active release cutoff plans as a hold with the cutoff reason, not as a design dispatch
+// that the claim-time recheck would decline on every pass.
+func TestCutoffHoldsQueuedDesignRetryAsHold(t *testing.T) {
+	_, l := cutoffDesignRetryFixture(t)
+	const wantReason = "held behind release cutoff v0.9"
+	p := decisionFor(t, l, "item-a")
+	if p.decision.Action != ActionHold || p.decision.Reason != wantReason {
+		t.Fatalf("queued design retry behind the cutoff planned as (%s, %q), want (hold, %q): %+v", p.decision.Action, p.decision.Reason, wantReason, p.decision)
+	}
 }

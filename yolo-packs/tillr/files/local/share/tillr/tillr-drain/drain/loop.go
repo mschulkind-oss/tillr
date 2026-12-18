@@ -525,10 +525,13 @@ type restartObservers struct {
 }
 
 type Loop struct {
-	liveLanes   atomic.Pointer[[]string]
-	scale       scaleState   // saved express target and the scale-pause gate
-	laneOfferMu sync.RWMutex // orders target publication against claims
-	passReports struct {
+	liveLanes atomic.Pointer[[]string]
+	// dispatchDeclines counts claim-time dispatch declines recorded by this loop; a pass compares
+	// it across one plan to tell a declined plan from a stale one.
+	dispatchDeclines atomic.Int64
+	scale            scaleState   // saved express target and the scale-pause gate
+	laneOfferMu      sync.RWMutex // orders target publication against claims
+	passReports      struct {
 		alarms           []string        // Previous pass's display, not an availability input.
 		terminalEndSkips map[string]bool // Already-reported endRuns skip lines on terminal items.
 	}

@@ -4260,6 +4260,7 @@ plans:
 			passClaims[d.RunRequest.RunID] = true
 		}
 		endApply := l.startPassPhase("apply_plans")
+		before := l.dispatchDeclines.Load()
 		cancelled, changed, err := l.applyReadyPlan(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result)
 		endApply()
 		if err != nil {
@@ -4271,7 +4272,14 @@ plans:
 			}
 			return "", err
 		}
-		stale = stale || changed
+		if l.dispatchDeclines.Load() > before {
+			// A claim-time decline records its reason and leaves the plan as it was: the same
+			// decline comes back on every re-plan. Set the plan aside like an inert judge so
+			// the pass waits for a trigger rather than spinning. A stale plan still re-plans.
+			inertJudge[i] = true
+		} else {
+			stale = stale || changed
+		}
 		if cancelled {
 			// A claim that could not launch is offered again in this pass, not the next:
 			// the item on whatever lane the fresh plan chooses, and any item that

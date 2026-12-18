@@ -3252,6 +3252,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.Attempt = p.nextAttempt(item.ItemID)
 			return decision
 		}
+		if cutoff := p.heldBehindReleaseCutoff(item); cutoff != "" {
+			decision.Action, decision.Reason, decision.From = drainmodel.ActionHold, cutoff, "held"
+			decision.Attempt = p.nextAttempt(item.ItemID)
+			return decision
+		}
 		return p.conflictDecision(item, conflict)
 	}
 	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
