@@ -1,21 +1,28 @@
 # On 2026-11-21 at 7:50 PM ET, a decision-collision fault went unnoticed
 # for six minutes. Read drain.item-fault events from the last hour.
+#
+# A fault is keyed by its item and its reason (faults.Fold holds one entry per item and
+# reason), so a drain.item-fault-cleared event clears only the fault with the same reason.
+# A settle-failed fault cleared at a newer seq before the watch pass therefore never
+# leaves an open alert, and a clear for a different reason leaves this alert open.
 [[rule]]
 id = "drain-item-fault"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.item-fault"]
+events = ["drain.item-fault", "drain.item-fault-cleared"]
 
 [rule.when]
-group_by = "item_id"
+group_by = ["item_id", "reason"]
 pattern = "predicate_match"
+match = 'event.kind == "drain.item-fault"'
+clear_when = 'event.kind == "drain.item-fault-cleared"'
 window = "1h"
 
 [rule.guidance]
-summary = "The drain recorded a fault for {{subject}}."
-check = ["Run tillr drain why {{subject}} to see why the item is held."]
+summary = "The drain recorded a {{event.reason}} fault for {{event.item_id}}."
+check = ["Run tillr drain why {{event.item_id}} to see why the item is held."]
 do = ["Read the fault detail to understand what stopped the drain from advancing the item."]
 
 [rule.delivery]

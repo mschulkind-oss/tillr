@@ -76,7 +76,7 @@ func TestDrainItemFaultRule(t *testing.T) {
 	}
 	fault("item-a", "first collision")
 	first := pending()
-	if len(first) != 1 || first[0].Bundle.Subject != "item-a" {
+	if len(first) != 1 || first[0].Bundle.Subject != "item-a/decision-collision" {
 		t.Fatalf("want one notice for item-a after its first fault, got %+v", first)
 	}
 	guidance := first[0].Bundle.Guidance
@@ -90,11 +90,11 @@ func TestDrainItemFaultRule(t *testing.T) {
 	counts := map[string]int{}
 	for _, notice := range notices {
 		counts[notice.Bundle.Subject]++
-		if notice.Bundle.Subject == "item-a" && notice.AlertID != first[0].AlertID {
+		if notice.Bundle.Subject == "item-a/decision-collision" && notice.AlertID != first[0].AlertID {
 			t.Fatalf("repeat fault replaced item-a's notice: first %+v, now %+v", first[0], notice)
 		}
 	}
-	if len(notices) != 2 || counts["item-a"] != 1 || counts["item-b"] != 1 {
+	if len(notices) != 2 || counts["item-a/decision-collision"] != 1 || counts["item-b/decision-collision"] != 1 {
 		t.Fatalf("want one notice per item, got %+v", notices)
 	}
 }
@@ -341,5 +341,122 @@ func TestDrainRevertRules(t *testing.T) {
 				t.Fatalf("want only %s for landing %s, got %+v", tc.rule, landing, notices)
 			}
 		})
+	}
+}
+
+// TestDrainItemFaultClearOfOtherReasonKeepsAlert covers a settle-failed fault that is
+// still active when the drain clears a different fault reason on the same item at a newer
+// seq: the clear must not resolve the settle-failed alert.
+func TestDrainItemFaultClearOfOtherReasonKeepsAlert(t *testing.T) {
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "drain-item-fault" })
+	if idx < 0 {
+		t.Fatal("missing drain-item-fault rule")
+	}
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const item = "item-b"
+	appendEvent := func(kind string, payload any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := item
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &id, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent(wire.ItemFaultHeldKind, wire.ItemFaultHold{ItemID: item, Reason: "settle-failed", Detail: "narrowed-sync key gap"})
+	appendEvent("drain.item-fault-cleared", map[string]string{"item_id": item, "reason": "stage-failed"})
+
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_episodes WHERE state <> 'resolved'`).Scan(&open)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if open != 1 {
+		t.Fatalf("clear of a different reason must leave the settle-failed alert open, got %d open", open)
+	}
+}
+
+// TestDrainItemFaultClearedInSamePassLeavesNoOpenAlert covers a settle-failed fault at seq N
+// that the drain clears at seq N+1, with both events evaluated in one watch pass: the alert
+// must not be left open or unsettled.
+func TestDrainItemFaultClearedInSamePassLeavesNoOpenAlert(t *testing.T) {
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "drain-item-fault" })
+	if idx < 0 {
+		t.Fatal("missing drain-item-fault rule")
+	}
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const item = "item-c"
+	appendEvent := func(kind string, payload any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := item
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &id, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent(wire.ItemFaultHeldKind, wire.ItemFaultHold{ItemID: item, Reason: "settle-failed", Detail: "narrowed-sync key gap"})
+	appendEvent("drain.item-fault-cleared", map[string]string{"item_id": item, "reason": "settle-failed"})
+
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_episodes WHERE state <> 'resolved'`).Scan(&open)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if open != 0 {
+		t.Fatalf("fault cleared at a newer seq in the same pass must leave no open alert, got %d open", open)
+	}
+	notices, err := e.Pending(ctx, "tillr-triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 0 {
+		t.Fatalf("cleared fault must not leave a pending notice: %+v", notices)
 	}
 }
