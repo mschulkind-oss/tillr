@@ -1091,6 +1091,9 @@
       "github.com/mschulkind-oss/tillr/proctest"
     ],
     "read_tests": {
+      "config/tillr/charters/": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "tools/tillr-loop/drain-argv.json": [
         "TestEveryArgvDrainSendsIsAccepted"
       ],
@@ -1099,6 +1102,7 @@
       ]
     },
     "reads": [
+      "config/tillr/charters/",
       "tools/tillr-gate/contract/",
       "tools/tillr-item/contract/",
       "tools/tillr-land/contract/",
