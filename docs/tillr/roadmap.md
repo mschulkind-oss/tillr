@@ -410,6 +410,26 @@ are not listed.
 [`OQ-QB5`](../design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07) and is
 not listed. Its build tasks `qb7` and `qb8` wait on no owner question.
 
+## Open Owner Decisions (`OQ-*`)
+
+Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorded as an `OQ-*` in the design that owns it. Each row below names the owning design and the decision to make.
+
+| Work | Conflicts with | Owning design | Question |
+| :--- | :--- | :--- | :--- |
+| Retry circuit breaker for `split-closing-extend` | `D-SP15`, `R-SP2` | [Item split](../design/tillr-item-split.md#OQ-SP3) | [`OQ-SP3`](../design/tillr-item-split.md#OQ-SP3) |
+| Skip `S12` on single-file sync-design items | `D-SP4` | [Item split](../design/tillr-item-split.md#OQ-SP4) | [`OQ-SP4`](../design/tillr-item-split.md#OQ-SP4) |
+| Count only substantive refusals for `S12` | `D-SP11`, `D-SP4` | [Item split](../design/tillr-item-split.md#OQ-SP5) | [`OQ-SP5`](../design/tillr-item-split.md#OQ-SP5) |
+| Route `split-call` to the plan seat | `D-SP2` | [Item split](../design/tillr-item-split.md#OQ-SP6) | [`OQ-SP6`](../design/tillr-item-split.md#OQ-SP6) |
+| Suppress repeat `S1` after `no-split` | `D-SP15` | [Item split](../design/tillr-item-split.md#OQ-SP7) | [`OQ-SP7`](../design/tillr-item-split.md#OQ-SP7) |
+| Missing worktree on a preserved hold | `D-OD8` | [Operator decisions](../design/operator-decisions-inside-tillr.md#OQ-OD4) | [`OQ-OD4`](../design/operator-decisions-inside-tillr.md#OQ-OD4) |
+| Per-user lane defaults and env precedence | `D-LD11` | [Live drain config](../design/tillr-live-drain-config.md#OQ-LD2) | [`OQ-LD2`](../design/tillr-live-drain-config.md#OQ-LD2) |
+| Conflict-answer check artifact across rebase | `OQ-RJ4` | [Review rules](../design/tillr-review-rules.md#OQ-RJ4) | Existing owner ruling; no new question |
+| Pi fork removal path | `OQ-BMLT1` to `OQ-BMLT3` | [Blocking MCP landing tool](../design/blocking-mcp-landing-tool.md#OQ-BMLT1) | Existing questions, still open |
+| Stale donor on trunk update | `D-SP6` | [Invalidate stale donor](../design/invalidate-stale-donor-on-trunk-update.md#R-ISD1) | Narrowed by `R-ISD1`; no new question |
+| Heavy-red attribution and per-SHA fixers | `D-GP11` | [Graph is the path](../design/tillr-graph-is-the-path.md#decision-ledger) | Not yet promoted to an `OQ-*`; see the item |
+
+The trunk-proof lag threshold, the planner read transaction split, the cal3 verification-only commit, and the trunk replay deadline have no owning design `OQ-*` yet. Their options are stated in the queue items themselves.
+
 ## Urgent: Drain quota-burn and scope controls
 
 Top priority per the owner's 2026-12-07 direction after a scoped drain burned 124.1M tokens across two five-hour quota wipes to land 3 items. Issues 1–4 go first for an external agent to plan and build; Issue 5 (`agy` quota-window detection) stays in the local limited queue until Issues 1–4 are working.
