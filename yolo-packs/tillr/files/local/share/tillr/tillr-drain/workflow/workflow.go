@@ -687,24 +687,31 @@ func LoadWorkflowWith(root, ref string, policy *SeatPolicy, args map[string]any)
 // installed workflows cannot be searched. It is distinct from a missing workflow file.
 var ErrInstallRootUnavailable = errors.New("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
 
-// resolveWorkflowPath returns the configured/built-in charter workflow file when it exists,
-// then root's config/tillr/workflows file, then the embedded git-lean charter workflow,
-// else the installed one. A workflow found in none of those places returns its repository
+// resolveWorkflowPath returns a configured charter workflow file when it exists, then root's
+// config/tillr/workflows file (an override of a built-in charter), then the embedded git-lean
+// charter workflow, else the installed one. A workflow found in none of those places returns its repository
 // path, so the load reports the missing file. Only an unlocatable installation root is an
 // error of its own.
 func resolveWorkflowPath(root, ref string) (string, error) {
-	if charterPath, _, found, err := setupcheck.ResolveCharterWorkflowFile(root, ref); err != nil {
+	repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
+	charterPath, origin, found, err := setupcheck.ResolveCharterWorkflowFile(root, ref)
+	if err != nil {
 		return "", err
-	} else if found {
+	}
+	// A configured charter workflows directory is the charter's own choice and wins. An
+	// embedded built-in charter workflow only stands in when no repository override exists.
+	if found && origin != setupcheck.WorkflowOriginBuiltinCharter {
 		return charterPath, nil
 	}
-	repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
 	if root != "" {
 		if _, err := os.Stat(repoPath); err == nil {
 			return repoPath, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
+	}
+	if found {
+		return charterPath, nil
 	}
 	if builtinPath, ok, err := definition.BuiltinWorkflowFile(definition.GitLeanName, ref); err != nil {
 		return "", err
