@@ -232,6 +232,7 @@ describe("Control Room shell & navigation (ocr5)", () => {
       ["Queue", "/queue"],
       ["Trunk", "/trunk"],
       ["Trace & Cost", "/trace"],
+      ["Benchmarks", "/benchmarks"],
     ]);
     expect(links[0].getAttribute("aria-current")).toBe("page");
 

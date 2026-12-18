@@ -336,3 +336,13 @@ export const fetchTraceRun = (
     `/api/v1/trace/runs/${encodeURIComponent(runId)}`,
     signal,
   );
+
+// The benchmark explorer's reads (GET /api/v1/benchmarks/*). Read-only, never a store write.
+export const fetchBenchmarks = (signal?: AbortSignal) => read<import("./benchmarks").BenchListBody>("/api/v1/benchmarks", signal);
+export const fetchBenchmarkRun = (runId: string, signal?: AbortSignal) =>
+  read<import("./benchmarks").BenchRunBody>(`/api/v1/benchmarks/${encodeURIComponent(runId)}`, signal);
+export const fetchBenchmarkCell = (runId: string, caseIndex: number, candidate: number, signal?: AbortSignal) =>
+  read<import("./benchmarks").BenchCellBody>(
+    `/api/v1/benchmarks/${encodeURIComponent(runId)}/cells/${caseIndex}/${candidate}`,
+    signal,
+  );

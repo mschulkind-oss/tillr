@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./tokens.css";
 import "./trace-cost.css";
+import "./benchmarks.css";
 
 import { App } from "./App";
 import { applyColorTheme, watchColorTheme } from "./models/theme";

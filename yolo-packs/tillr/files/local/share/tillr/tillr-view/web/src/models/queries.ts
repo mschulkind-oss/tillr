@@ -31,6 +31,9 @@ import {
   fetchPassHistory,
   fetchWaiting,
   fetchRoadmap,
+  fetchBenchmarks,
+  fetchBenchmarkRun,
+  fetchBenchmarkCell,
 } from "./api";
 import type {
   AlertFilterParams,
@@ -435,3 +438,24 @@ export function useRefreshAll(): { refresh: () => void; refreshing: boolean } {
     refreshing: client.isFetching() > 0,
   };
 }
+
+export const useBenchmarksQuery = (enabled: boolean, paused = false) =>
+  useRead<import("./benchmarks").BenchListBody>(["benchmarks"], signal => fetchBenchmarks(signal), enabled, false, paused);
+
+export const useBenchmarkRunQuery = (runId: string | null, paused = false) =>
+  useRead<import("./benchmarks").BenchRunBody>(
+    ["benchmark-run", runId ?? ""],
+    signal => fetchBenchmarkRun(runId as string, signal),
+    Boolean(runId),
+    false,
+    paused,
+  );
+
+export const useBenchmarkCellQuery = (runId: string | null, caseIndex: number | null, candidate: number | null, paused = false) =>
+  useRead<import("./benchmarks").BenchCellBody>(
+    ["benchmark-cell", runId ?? "", caseIndex ?? -1, candidate ?? -1],
+    signal => fetchBenchmarkCell(runId as string, caseIndex as number, candidate as number, signal),
+    Boolean(runId) && caseIndex != null && candidate != null,
+    false,
+    paused,
+  );

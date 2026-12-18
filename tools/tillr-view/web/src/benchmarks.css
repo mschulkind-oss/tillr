@@ -1,0 +1,31 @@
+/* The /benchmarks explorer. Dense, tabular-numeral, and triple-encoded: colour, word and symbol. */
+.bench-page { padding: 12px 16px; font-variant-numeric: tabular-nums; }
+.bench-header { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.bench-header h1 { margin: 0; font-size: 1.2rem; }
+.bench-provenance-row { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.bench-provenance, .bench-badge, .bench-unrecorded { border: 1px solid currentColor; border-radius: 3px; padding: 0 6px; font-size: 0.8rem; }
+.bench-provenance--unrecorded, .bench-unrecorded { color: #6b6f76; border-style: dashed; }
+.bench-provenance--unreadable { color: #b42318; }
+.bench-provenance--recorded { color: #1b7f3b; }
+.bench-badge--no-footer { color: #8a5a00; }
+.bench-badge--timeout { color: #7a3fb0; }
+.bench-badge--blocked { color: #1d4ed8; }
+.bench-badge--errors { color: #b42318; }
+.bench-leaderboard, .bench-matrix, .bench-tokens { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+.bench-leaderboard th, .bench-leaderboard td, .bench-matrix th, .bench-matrix td, .bench-tokens th, .bench-tokens td { padding: 2px 6px; border-bottom: 1px solid #e3e5e8; text-align: left; }
+.bench-leaderboard .num, .bench-tokens .num { text-align: right; }
+.bench-protocol .bench-badge { margin-right: 4px; }
+.bench-cell { font: inherit; border: 1px solid #c4c8cf; background: #fff; border-radius: 3px; padding: 1px 6px; cursor: pointer; }
+.bench-cell--pass { background: #e6f4ea; color: #1b7f3b; }
+.bench-cell--fail { background: #fde8e7; color: #b42318; }
+.bench-cell--blocked { background: #e8efff; color: #1d4ed8; }
+.bench-cell--timeout { background: #f3e9fb; color: #7a3fb0; }
+.bench-cell--no-footer { background: #fff4df; color: #8a5a00; }
+.bench-cell--error { background: #fde8e7; color: #7a1a12; font-weight: 600; }
+.bench-cell--unrecorded { color: #6b6f76; }
+.bench-cell[aria-pressed="true"] { outline: 2px solid #1d4ed8; }
+.bench-pareto__legend { font-size: 0.8rem; list-style: none; padding: 0; }
+.bench-drilldown { border-top: 1px solid #c4c8cf; margin-top: 12px; padding-top: 8px; }
+.bench-drilldown__split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.bench-code { white-space: pre-wrap; max-height: 360px; overflow: auto; background: #f6f7f9; padding: 6px; font-size: 0.8rem; }
+.bench-note { color: #4b5058; font-size: 0.8rem; }
