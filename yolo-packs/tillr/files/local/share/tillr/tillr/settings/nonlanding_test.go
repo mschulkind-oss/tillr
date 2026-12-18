@@ -15,7 +15,7 @@ func TestReadWithoutLanding(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, ".tillr.toml")
-	body := "roll.command = ''\nroll.paths = []\nroll.pause_timeout_seconds = 120\npush.after_landing = false\npush.remote = ''\npush.ref = ''\n"
+	body := "roll.command = ''\nroll.paths = []\nroll.pause_timeout_seconds = 120\npush.what = 'none'\npush.remote = ''\npush.ref = ''\n"
 	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestReadWithoutLanding(t *testing.T) {
 	if err == nil {
 		t.Fatal("explicit landing settings accepted")
 	}
-	for _, want := range []string{path, "findings", "roll.command", "roll.paths", "roll.pause_timeout_seconds", "push.after_landing", "push.remote", "push.ref"} {
+	for _, want := range []string{path, "findings", "roll.command", "roll.paths", "roll.pause_timeout_seconds", "push.what", "push.remote", "push.ref"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q: %v", want, err)
 		}

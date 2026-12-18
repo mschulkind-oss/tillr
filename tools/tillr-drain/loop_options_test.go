@@ -442,8 +442,8 @@ func TestLoopInvalidEnvOrSettingsRefusesStartup(t *testing.T) {
 		},
 		{
 			name:    "invalid_toml_lanes",
-			toml:    "[drain]\nlanes = -2\n",
-			wantSub: []string{".tillr.toml", "drain.lanes", "-2"},
+			toml:    "[drain]\nlanes = 2\n",
+			wantSub: []string{".tillr.toml", "drain.lanes"},
 		},
 		{
 			name:    "missing_toml_profile",

@@ -110,7 +110,7 @@ func setupOutsideWorkLoopFixture(t *testing.T, lanes []string, steps *outsideWor
 	steps.laneRoot = f.laneRoot
 
 	// Enable [outside_work] limits so filing works without hitting the ow1 0 fallback.
-	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[outside_work]\nmax_per_run = 5\nmax_open = 10\nmax_block_chain_depth = 3\n")
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[outside_work]\nmax_block_chain_depth = 3\n")
 	runGit(t, f.root, "add", ".tillr.toml")
 	runGit(t, f.root, "commit", "-m", "configure outside_work")
 
@@ -122,10 +122,6 @@ func setupOutsideWorkLoopFixture(t *testing.T, lanes []string, steps *outsideWor
 	l.cfg.Report = os.Stderr
 	declareWorkerResumeFixture(t, l)
 	l.cfg.PostLanding.OutsideWork = settings.OutsideWorkSettings{
-		MaxPerRun:             5,
-		MaxPerRunSet:          true,
-		MaxOpen:               10,
-		MaxOpenSet:            true,
 		MaxBlockChainDepth:    3,
 		MaxBlockChainDepthSet: true,
 	}
@@ -655,14 +651,14 @@ func TestOutsideWorkSettingsReloadAndRuntimeConfig(t *testing.T) {
 	steps := &outsideWorkTestSteps{}
 	f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-a")
 
-	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[outside_work]\nmax_per_run = 4\nmax_open = 9\nmax_block_chain_depth = 6\n")
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[outside_work]\nmax_block_chain_depth = 6\n")
 	runGit(t, f.root, "add", ".tillr.toml")
 	runGit(t, f.root, "commit", "-m", "update outside_work settings")
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
 
 	l.reloadSettingsOnLanding(ctx, tip)
 	got := l.outsideWorkSettings()
-	if got.MaxPerRun != 4 || got.MaxOpen != 9 || got.MaxBlockChainDepth != 6 {
+	if got.MaxBlockChainDepth != 6 {
 		t.Fatalf("after reload: %+v, want (4, 9, 6)", got)
 	}
 
@@ -670,14 +666,14 @@ func TestOutsideWorkSettingsReloadAndRuntimeConfig(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES('outside_work', '{"max_per_run":11,"max_block_chain_depth":2}', 'operator', 1000, 'owner')`)
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES('outside_work', '{"max_block_chain_depth":2}', 'operator', 1000, 'owner')`)
 		return err
 	})
 	overridden, err := outsideWorkSettingsForStore(ctx, f.storePath, got)
 	if err != nil {
 		t.Fatalf("outsideWorkSettingsForStore: %v", err)
 	}
-	if overridden.MaxPerRun != 11 || overridden.MaxOpen != 9 || overridden.MaxBlockChainDepth != 2 {
+	if overridden.MaxBlockChainDepth != 2 {
 		t.Fatalf("after runtime override: %+v, want (11, 9, 2)", overridden)
 	}
 }

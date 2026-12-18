@@ -20,7 +20,7 @@ func TestLoopSettingsRefusedBeforeStartingOrChecking(t *testing.T) {
 		{"[sync]\nroadmaps = ['docs/roadmap.md', 1]", "sync.roadmaps", "array of strings"},
 		{"[sync]\nroadmaps = false", "sync.roadmaps", "array of strings"},
 		{"[roll]\ncommmand = 'x'", "roll.commmand", "command"},
-		{"[push]\nafter_landing = 'yes'", "push.after_landing", "boolean"},
+		{"[push]\nafter_landing = 'yes'", "push.after_landing", "a known push key"},
 	}
 	for _, check := range []bool{false, true} {
 		for _, tc := range cases {

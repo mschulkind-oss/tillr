@@ -75,8 +75,6 @@ type OutsideWorkInput struct {
 	SourceRunID  string
 	OriginKind   string
 	Entries      []OutsideWorkEntry
-	MaxPerRun    int64
-	MaxOpen      int64
 	BypassCap    bool
 	DenyList     DenyList
 	At           time.Time

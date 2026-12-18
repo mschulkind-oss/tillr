@@ -89,8 +89,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			resA, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-alpha",
 				SourceRunID:  "run-alpha-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at,
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Parser drops trailing comments",
@@ -115,8 +113,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			resB, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-bravo",
 				SourceRunID:  "run-bravo-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at.Add(time.Second),
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Multi-line block comment EOF bug",
@@ -168,8 +164,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			resA, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-alpha",
 				SourceRunID:  "run-alpha-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at,
 				Entries: []item.OutsideWorkEntry{{
 					Title: "  fix parser trailing   comment BUG ",
@@ -190,8 +184,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			resB, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-bravo",
 				SourceRunID:  "run-bravo-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at.Add(time.Second),
 				Entries: []item.OutsideWorkEntry{{
 					Title: "Completely different title",
@@ -219,8 +211,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			{
 				SourceItemID: "item-alpha",
 				SourceRunID:  "run-alpha-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at,
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Concurrent defect",
@@ -232,8 +222,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			{
 				SourceItemID: "item-bravo",
 				SourceRunID:  "run-bravo-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at,
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Concurrent defect",
@@ -288,8 +276,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 				res, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 					SourceItemID: pair.itemID,
 					SourceRunID:  pair.runID,
-					MaxPerRun:    3,
-					MaxOpen:      2,
 					At:           at,
 					Entries: []item.OutsideWorkEntry{{
 						Title:    "Defect one",
@@ -313,8 +299,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			res, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-charlie",
 				SourceRunID:  "run-charlie-1",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at,
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Defect two",
@@ -350,8 +334,6 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 			resRe, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 				SourceItemID: "item-charlie",
 				SourceRunID:  "run-charlie-2",
-				MaxPerRun:    3,
-				MaxOpen:      2,
 				At:           at.Add(2 * time.Minute),
 				Entries: []item.OutsideWorkEntry{{
 					Title:    "Defect one",
@@ -384,8 +366,6 @@ func TestOutsideWorkPastOwnerLimitKeepsAndShowsReport(t *testing.T) {
 		resA, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 			SourceItemID: "item-alpha",
 			SourceRunID:  "run-alpha-1",
-			MaxPerRun:    3,
-			MaxOpen:      0,
 			At:           at,
 			Entries: []item.OutsideWorkEntry{{
 				Title:    "Held defect",
@@ -408,8 +388,6 @@ func TestOutsideWorkPastOwnerLimitKeepsAndShowsReport(t *testing.T) {
 		resB, err = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 			SourceItemID: "item-bravo",
 			SourceRunID:  "run-bravo-1",
-			MaxPerRun:    3,
-			MaxOpen:      0,
 			At:           at.Add(time.Second),
 			Entries: []item.OutsideWorkEntry{{
 				Title:    "Held defect",

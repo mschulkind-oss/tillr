@@ -366,8 +366,8 @@ passing them on every start or restart command.
    (plus existing aliases `[brief] template`, `[worktrees] max_count`, and
    `[worktrees] disk_budget_bytes`). Ordinary and express lane counts describe one machine;
    use `tillr drain scale` to save their targets in `.tillr/state.db` rather than committing
-   them in `.tillr.toml`. Legacy `[drain] lanes` / `max_agents` and `[lanes] express` values
-   remain accepted for compatibility.
+   them in `.tillr.toml`. `[drain] max_agents` and `[lanes] express` remain accepted; the
+   retired `[drain] lanes` key is refused as an unknown key.
 4. **Environment variable** (`environment variable`), under `TILLR_DRAIN_<UPPER_SNAKE>`.
 5. **Built-in default** (`built-in default`).
 

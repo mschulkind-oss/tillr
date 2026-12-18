@@ -150,10 +150,7 @@ func resolveLaneLimitOptions(explicit map[string]bool, cliMaxAgents, cliLanes in
 		}
 		return val, true, sourceOption, flagName, nil
 	}
-	if s.Drain.MaxAgentsSet || s.Drain.LanesSet {
-		if s.Drain.LanesSet {
-			return int(s.Drain.Lanes), false, sourceSettings, "drain.lanes", nil
-		}
+	if s.Drain.MaxAgentsSet {
 		return int(s.Drain.MaxAgents), false, sourceSettings, "drain.max_agents", nil
 	}
 	rawMax, hasMax := os.LookupEnv("TILLR_DRAIN_MAX_AGENTS")

@@ -115,7 +115,7 @@ func TestConfigFaceReportsEverySettingWithItsPrecedenceSource(t *testing.T) {
 		t.Errorf("env ordinary_lanes = %+v, want 4 from TILLR_DRAIN_LANES", got)
 	}
 
-	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nlanes = 5\n[lanes]\nexpress = 3\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nmax_agents = 5\n[lanes]\nexpress = 3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	by = configJSON(t, root, storePath)
@@ -301,7 +301,7 @@ func TestConfigFaceCommentsMaxRunningFollowsOrdinaryLanesAndExplicitToml(t *test
 	}
 
 	// Follows ordinary_lanes when [comments] omits max_running in .tillr.toml.
-	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nlanes = 5\n[comments]\npaths = [\"docs/design/\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nmax_agents = 5\n[comments]\npaths = [\"docs/design/\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceBuiltinDefault || asInt(got.Value) != 5 {
@@ -317,7 +317,7 @@ func TestConfigFaceCommentsMaxRunningFollowsOrdinaryLanesAndExplicitToml(t *test
 	}
 
 	// Explicit [comments] max_running in .tillr.toml is honored over ordinary_lanes.
-	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nlanes = 5\n[comments]\npaths = [\"docs/design/\"]\nmax_running = 3\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[drain]\nmax_agents = 5\n[comments]\npaths = [\"docs/design/\"]\nmax_running = 3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := configJSON(t, root, storePath)["comments_max_running"]; got.Source != sourceSettings || asInt(got.Value) != 3 {

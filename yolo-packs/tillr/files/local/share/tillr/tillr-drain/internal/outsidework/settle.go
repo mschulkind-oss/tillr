@@ -48,8 +48,6 @@ func (e errBlockRefused) Error() string {
 }
 
 type runtimeOutsideWorkOverride struct {
-	MaxPerRun          *int64 `json:"max_per_run"`
-	MaxOpen            *int64 `json:"max_open"`
 	MaxBlockChainDepth *int64 `json:"max_block_chain_depth"`
 }
 
@@ -87,14 +85,6 @@ func SettingsForStore(ctx context.Context, dbPath string, base settings.OutsideW
 		var ov runtimeOutsideWorkOverride
 		if err := json.Unmarshal([]byte(raw), &ov); err != nil {
 			return fmt.Errorf("parsing drain_runtime_config outside_work: %w", err)
-		}
-		if ov.MaxPerRun != nil && *ov.MaxPerRun >= 0 {
-			out.MaxPerRun = *ov.MaxPerRun
-			out.MaxPerRunSet = true
-		}
-		if ov.MaxOpen != nil && *ov.MaxOpen >= 0 {
-			out.MaxOpen = *ov.MaxOpen
-			out.MaxOpenSet = true
 		}
 		if ov.MaxBlockChainDepth != nil && *ov.MaxBlockChainDepth >= 1 {
 			out.MaxBlockChainDepth = *ov.MaxBlockChainDepth
@@ -209,10 +199,6 @@ func SettleContinueWithPolicy(ctx context.Context, root, dbPath, sourceItemID, s
 	if err := RequestWorkflowCheckForEntries(root, valid); err != nil {
 		return out, err
 	}
-	resolved, err := SettingsForStore(ctx, dbPath, cfg)
-	if err != nil {
-		return out, err
-	}
 	db, err := store.Open(ctx, dbPath, true)
 	if err != nil {
 		return out, err
@@ -224,8 +210,6 @@ func SettleContinueWithPolicy(ctx context.Context, root, dbPath, sourceItemID, s
 			SourceItemID: sourceItemID,
 			SourceRunID:  sourceRunID,
 			Entries:      valid,
-			MaxPerRun:    resolved.MaxPerRun,
-			MaxOpen:      resolved.MaxOpen,
 			At:           at,
 			By:           "tillr-drain",
 			Via:          "outside-work",

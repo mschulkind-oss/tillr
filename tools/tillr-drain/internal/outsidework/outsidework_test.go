@@ -65,10 +65,6 @@ func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
 	dbPath, _ := setupOutsideWorkStore(t, "item-a")
 
 	base := settings.OutsideWorkSettings{
-		MaxPerRun:             2,
-		MaxPerRunSet:          true,
-		MaxOpen:               5,
-		MaxOpenSet:            true,
 		MaxBlockChainDepth:    3,
 		MaxBlockChainDepthSet: true,
 	}
@@ -76,7 +72,7 @@ func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SettingsForStore(no table): %v", err)
 	}
-	if got.MaxPerRun != 2 || got.MaxOpen != 5 || got.MaxBlockChainDepth != 3 {
+	if got.MaxBlockChainDepth != 3 {
 		t.Fatalf("got = %+v, want base settings", got)
 	}
 
@@ -89,7 +85,7 @@ func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES('outside_work', '{"max_per_run":7,"max_open":12,"max_block_chain_depth":4}', 'operator', 1000, 'owner')`)
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES('outside_work', '{"max_block_chain_depth":4}', 'operator', 1000, 'owner')`)
 		return err
 	}); err != nil {
 		t.Fatalf("insert drain_runtime_config: %v", err)
@@ -99,7 +95,7 @@ func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SettingsForStore(with override): %v", err)
 	}
-	if got.MaxPerRun != 7 || got.MaxOpen != 12 || got.MaxBlockChainDepth != 4 {
+	if got.MaxBlockChainDepth != 4 {
 		t.Fatalf("got = %+v, want overridden (7, 12, 4)", got)
 	}
 }
@@ -109,8 +105,6 @@ func TestOutsideWorkConcurrentSettleContinueAndSavedRef(t *testing.T) {
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b")
 	cfg := settings.OutsideWorkSettings{
-		MaxPerRun:          3,
-		MaxOpen:            5,
 		MaxBlockChainDepth: 3,
 	}
 	entry := item.OutsideWorkEntry{
@@ -174,8 +168,6 @@ func TestOutsideWorkCycleAndDepthGuards(t *testing.T) {
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b", "item-c")
 	cfg := settings.OutsideWorkSettings{
-		MaxPerRun:          5,
-		MaxOpen:            5,
 		MaxBlockChainDepth: 2,
 	}
 
@@ -257,8 +249,6 @@ func TestOutsideWorkPolicySeatsAcceptedAndInvalidSeatsRejectedCleanly(t *testing
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b")
 	cfg := settings.OutsideWorkSettings{
-		MaxPerRun:          5,
-		MaxOpen:            10,
 		MaxBlockChainDepth: 3,
 	}
 	seatAllowed := func(seat string) bool {
@@ -352,7 +342,7 @@ func triageSeatFixture(t *testing.T, seat string) (string, string, time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a")
-	cfg := settings.OutsideWorkSettings{MaxPerRun: 5, MaxOpen: 10, MaxBlockChainDepth: 3}
+	cfg := settings.OutsideWorkSettings{MaxBlockChainDepth: 3}
 	res, err := SettleContinue(ctx, "", dbPath, "item-a", "run-a-1", []item.OutsideWorkEntry{{Title: "Handoff", Words: "Do the thing.", Seat: seat}}, cfg, now)
 	if err != nil || res.PendingTriage != 1 {
 		t.Fatalf("SettleContinue = %+v, err=%v", res, err)

@@ -150,8 +150,6 @@ type Drain struct {
 	StoreSet               bool
 	MaxAgents              int64
 	MaxAgentsSet           bool
-	Lanes                  int64
-	LanesSet               bool
 	WorktreeCount          int64
 	WorktreeCountSet       bool
 	WorktreeDiskBudget     int64
@@ -364,20 +362,13 @@ const DefaultOutsideWorkMaxBlockChainDepth int64 = 3
 // OutsideWorkSettings configures worker outside-work filing limits and self-block
 // chain depth bounds ([outside_work] in .tillr.toml).
 type OutsideWorkSettings struct {
-	MaxPerRun             int64
-	MaxPerRunSet          bool
-	MaxOpen               int64
-	MaxOpenSet            bool
 	MaxBlockChainDepth    int64
 	MaxBlockChainDepthSet bool
 }
 
 // DefaultOutsideWorkSettings returns the defaults used when [outside_work] is absent.
-// MaxPerRun and MaxOpen are retired legacy keys kept for config compatibility.
 func DefaultOutsideWorkSettings() OutsideWorkSettings {
 	return OutsideWorkSettings{
-		MaxPerRun:          0,
-		MaxOpen:            0,
 		MaxBlockChainDepth: DefaultOutsideWorkMaxBlockChainDepth,
 	}
 }
@@ -579,7 +570,7 @@ type Roll struct {
 }
 
 // Push modes: what the loop pushes, and so when. "none" pushes nothing; "after-land"
-// (and existing "tip" / legacy after_landing = true) pushes the trunk tip after each
+// (and existing "tip") pushes the trunk tip after each
 // landing; "after-post-gate" pushes the green pointer's commit after a heavy post-gate
 // run passes, so the remote never receives a commit the proof has not passed.
 const (
@@ -590,7 +581,7 @@ const (
 )
 
 // Push names what to push and where. What is one of PushNone, PushAfterLand,
-// PushAfterPostGate, and PushTip. The legacy key after_landing = true reads as PushTip.
+// PushAfterPostGate, and PushTip.
 type Push struct {
 	What   string
 	Remote string
@@ -665,8 +656,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s: definition %q does not complete on landing: remove settings %s", path, nonLandingDefinition, strings.Join(incompatible, ", "))
 		}
 	}
-	var legacyPush *bool
-	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
 		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
@@ -798,20 +787,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, refuseValue(full, value, `"candidate" or "suspect"`)
 				}
 				s.WorkingMethods.FailureDemotion = str
-			case "outside_work.max_per_run":
-				n, ok := value.(int64)
-				if !ok || n < 0 {
-					return Settings{}, refuseValue(full, value, "a nonnegative integer")
-				}
-				s.OutsideWork.MaxPerRun = n
-				s.OutsideWork.MaxPerRunSet = true
-			case "outside_work.max_open":
-				n, ok := value.(int64)
-				if !ok || n < 0 {
-					return Settings{}, refuseValue(full, value, "a nonnegative integer")
-				}
-				s.OutsideWork.MaxOpen = n
-				s.OutsideWork.MaxOpenSet = true
 			case "outside_work.max_block_chain_depth":
 				n, ok := value.(int64)
 				if !ok || n < 1 {
@@ -1080,13 +1055,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				s.Drain.MaxAgents = n
 				s.Drain.MaxAgentsSet = true
-			case "drain.lanes":
-				n, ok := value.(int64)
-				if !ok || n < 0 {
-					return Settings{}, refuseValue(full, value, "a nonnegative integer")
-				}
-				s.Drain.Lanes = n
-				s.Drain.LanesSet = true
 			case "drain.worktree_count":
 				n, ok := value.(int64)
 				if !ok || n < 0 {
@@ -1266,12 +1234,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				s.Drain.QuestionsIndex = str
 				s.Drain.QuestionsIndexSet = true
-			case "push.after_landing":
-				flag, ok := value.(bool)
-				if !ok {
-					return Settings{}, refuse(full, "a boolean")
-				}
-				legacyPush = &flag
 			case "push.hold_while_disabled":
 				flag, ok := value.(bool)
 				if !ok {
@@ -1284,9 +1246,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, refuse(full, `"none", "after-land", "after-post-gate" or "tip"`)
 				}
 				s.Push.What = str
-				whatSet = true
 			default:
-				expected := "a known push key (what, remote, ref or hold_while_disabled; after_landing is the legacy spelling of what = \"tip\")"
+				expected := "a known push key (what, remote, ref or hold_while_disabled)"
 				if table == "trunk" {
 					expected = "a known trunk key (branch)"
 				}
@@ -1300,7 +1261,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					expected = "a known gate key (checks_dir or disabled_tests)"
 				}
 				if table == "drain" {
-					expected = "a known drain key (exit_when_drained, store, max_agents, lanes, worktree_count, worktree_disk_budget, max_concurrent_triage, lane_root, backoff_base, fallback_poll, no_notify, policy, profile, profiles, run_bin, item_bin, brief_template, gate, land, verdict, replay, heavy_gate, rolling, fixer_gate, questions_cmd or questions_index)"
+					expected = "a known drain key (exit_when_drained, store, max_agents, worktree_count, worktree_disk_budget, max_concurrent_triage, lane_root, backoff_base, fallback_poll, no_notify, policy, profile, profiles, run_bin, item_bin, brief_template, gate, land, verdict, replay, heavy_gate, rolling, fixer_gate, questions_cmd or questions_index)"
 				}
 				if table == "candidate_size" {
 					expected = "a known candidate_size key (file_limit or added_line_limit)"
@@ -1315,7 +1276,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					expected = "a known mechanic key (non_converging_refusals, distinct_failing_causes, unproved_trunk_landings, mechanic_refusal_limit or max_concurrent)"
 				}
 				if table == "outside_work" {
-					expected = "a known outside_work key (max_per_run, max_open or max_block_chain_depth)"
+					expected = "a known outside_work key (max_block_chain_depth)"
 				}
 				if table == "working_methods" {
 					expected = "a known working_methods key (file, brief_scope, worker_activation or failure_demotion)"
@@ -1348,14 +1309,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			}
 		}
 	}
-	if legacyPush != nil {
-		if whatSet {
-			return Settings{}, refuse("push.after_landing", "absent when push.what is set; after_landing = true is the old spelling of what = \"tip\"")
-		}
-		if *legacyPush {
-			s.Push.What = PushTip
-		}
-	}
 	pathsToCheck := append([]string{}, s.Intake.Paths...)
 	if s.Intake.Dir != "" {
 		pathsToCheck = append(pathsToCheck, s.Intake.Dir)
@@ -1385,9 +1338,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, refuse("comments.paths", "clean repository-relative paths")
 			}
 		}
-	}
-	if s.Drain.MaxAgentsSet && s.Drain.LanesSet && s.Drain.MaxAgents != s.Drain.Lanes {
-		return Settings{}, fmt.Errorf("%s: drain.max_agents (%d) and drain.lanes (%d) disagree; set one", path, s.Drain.MaxAgents, s.Drain.Lanes)
 	}
 	if s.Drain.ProfileSet && s.Drain.ProfilesSet {
 		return Settings{}, fmt.Errorf("%s: drain.profile and drain.profiles cannot both be set; set one", path)
@@ -1560,9 +1510,6 @@ func (s Settings) StartupLine() string {
 	}
 	if s.Drain.MaxAgentsSet {
 		line += fmt.Sprintf(" drain.max_agents=%d", s.Drain.MaxAgents)
-	}
-	if s.Drain.LanesSet {
-		line += fmt.Sprintf(" drain.lanes=%d", s.Drain.Lanes)
 	}
 	if s.Drain.WorktreeCountSet {
 		line += fmt.Sprintf(" drain.worktree_count=%d", s.Drain.WorktreeCount)

@@ -62,7 +62,7 @@ fi
 
 func TestNonLandingLoopRefusesLandingSettings(t *testing.T) {
 	t.Parallel()
-	for _, setting := range []string{"roll.command = ''", "roll.paths = []", "roll.pause_timeout_seconds = 120", "push.after_landing = false", "push.remote = ''", "push.ref = ''"} {
+	for _, setting := range []string{"roll.command = ''", "roll.paths = []", "roll.pause_timeout_seconds = 120", "push.what = 'none'", "push.remote = ''", "push.ref = ''"} {
 		t.Run(strings.Split(setting, " =")[0], func(t *testing.T) {
 			root := scratch(t, "findings-settings")
 			path := fixture(t)

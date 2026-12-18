@@ -47,8 +47,6 @@ func TestOutsideWorkCLI(t *testing.T) {
 		res, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 			SourceItemID: "item-alpha",
 			SourceRunID:  "run-alpha-1",
-			MaxPerRun:    3,
-			MaxOpen:      0,
 			At:           at,
 			Entries: []item.OutsideWorkEntry{{
 				Title:    "CLI held defect",

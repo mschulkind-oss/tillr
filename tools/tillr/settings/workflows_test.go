@@ -33,7 +33,7 @@ func TestWorkflowDefaultsSettings(t *testing.T) {
 paths = ['tools/']
 command = 'build'
 [push]
-after_landing = true
+what = 'tip'
 [comments]
 vantage_url = 'http://localhost:8919'
 paths = ['docs/']
