@@ -1666,6 +1666,9 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	if err := l.releaseUnlaunchedClaims(ctx); err != nil {
 		return err
 	}
+	if err := l.releaseStaleStageFailedClaims(ctx); err != nil {
+		return err
+	}
 	if err := l.repairStaleRunRecords(ctx); err != nil {
 		return err
 	}

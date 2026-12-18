@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	"syscall"
@@ -212,6 +213,11 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			continue
 		}
 		runID := row.RunID.String
+		if unlaunched, err := unlaunchedStageFailedClaim(r, faults, runID); err != nil {
+			return nil, nil, err
+		} else if unlaunched {
+			continue
+		}
 		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.LaneID, GroupID: runID}]; len(members) > 0 {
 			for _, m := range members {
 				if expressByID[m.ItemID] || settledItems[m.ItemID] {
@@ -885,6 +891,38 @@ func staleDrainingHold(r *store.Reader, faults map[string]runhistory.ItemFault, 
 	return !live, nil
 }
 
+// unlaunchedStageFailedClaim reports whether a lease keyed by leaseID belongs to an unlaunched
+// claim that a stage-failed fault names: the fault's run, or a reader of the read-only group
+// the lease is keyed by, has no runs row, so it never launched and holds no pool berth
+// (D-JL14, D-JL17, D-JL37). A stale lease for it is retracted by the drain's GC step.
+func unlaunchedStageFailedClaim(r *store.Reader, faults map[string]runhistory.ItemFault, leaseID string) (bool, error) {
+	if leaseID == "" {
+		return false, nil
+	}
+	for _, f := range faults {
+		if f.Reason != runhistory.ReasonStageFailed || f.RunID == "" {
+			continue
+		}
+		if f.RunID != leaseID {
+			var member bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM read_only_runs WHERE group_id=? AND run_id=?)`, leaseID, f.RunID).Scan(&member); err != nil {
+				return false, err
+			}
+			if !member {
+				continue
+			}
+		}
+		var recorded bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, f.RunID).Scan(&recorded); err != nil {
+			return false, err
+		}
+		if !recorded {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func EndedRunHeldOnFault(r *store.Reader, faults map[string]runhistory.ItemFault, itemID, runID string, work *PendingWork) (bool, error) {
 	if len(faults) == 0 {
 		return false, nil
@@ -1286,6 +1324,11 @@ func CollectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 		}
 		leasedLanes[row.LaneID] = true
 		runID := row.RunID.String
+		if unlaunched, err := unlaunchedStageFailedClaim(r, faults, runID); err != nil {
+			return nil, nil, err
+		} else if unlaunched {
+			continue
+		}
 		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.LaneID, GroupID: runID}]; len(members) > 0 {
 			for _, m := range members {
 				work := LookupPendingWork(works, byRun, m.ItemID, m.RunID, row.LaneID)
@@ -1743,6 +1786,11 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 		}
 		leasedLanes[row.LaneID] = true
 		runID := row.RunID.String
+		if unlaunched, err := unlaunchedStageFailedClaim(r, faults, runID); err != nil {
+			return nil, err
+		} else if unlaunched {
+			continue
+		}
 		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.LaneID, GroupID: runID}]; len(members) > 0 {
 			hasExpressMember := false
 			for _, m := range members {
@@ -2139,4 +2187,41 @@ func resolveActiveRunMeta(r *store.Reader, works, byRun map[string]*PendingWork,
 		}
 	}
 	return backend, seat, itemID, nil
+}
+
+// unlaunchedStageFailedLanes answers the held lanes whose lease belongs to an unlaunched
+// stage-failed claim (see unlaunchedStageFailedClaim). laneRuns maps each held lane to its
+// leased run.
+func unlaunchedStageFailedLanes(r *store.Reader, laneRuns map[string]string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(laneRuns) == 0 {
+		return out, nil
+	}
+	faults, err := runhistory.ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	for lane, runID := range laneRuns {
+		unlaunched, err := unlaunchedStageFailedClaim(r, faults, runID)
+		if err != nil {
+			return nil, err
+		}
+		if unlaunched {
+			out[lane] = true
+		}
+	}
+	return out, nil
+}
+
+// documentDeskCount counts the document desks occupying a pool berth. A desk whose lease is
+// an unlaunched stage-failed claim holds no agent, so it is not counted (D-JL14, D-JL17).
+func (p *planner) documentDeskCount() int64 {
+	held := p.Held
+	if len(p.unlaunchedLanes) > 0 {
+		held = maps.Clone(p.Held)
+		for lane := range p.unlaunchedLanes {
+			delete(held, lane)
+		}
+	}
+	return countDocumentDesks(held, p.Assigned)
 }

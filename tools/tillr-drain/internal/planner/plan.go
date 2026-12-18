@@ -149,6 +149,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var works, designHistory map[string]*PendingWork
 	var edges map[string][]itemEdge
 	var lanes map[string]bool
+	var unlaunchedLanes map[string]bool
 	var blockedWaits map[string]item.WaitingOn
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -262,7 +263,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return err
 			}
 		}
-		lanes, err = readLanes(r, at)
+		var laneRuns map[string]string
+		lanes, err = readLanesWithRuns(r, at, &laneRuns)
+		if err != nil {
+			return err
+		}
+		unlaunchedLanes, err = unlaunchedStageFailedLanes(r, laneRuns)
 		return err
 	}); err != nil {
 		return nil, err
@@ -1128,7 +1134,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			quotaShut:           quotaShut,
 			reopenSlots:         maps.Clone(tick.ReopenGate),
 			forks:               append([]plannedFork(nil), forks...),
-			Tick:                tick, Policy: policy, Held: lanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
+			Tick:                tick, Policy: policy, Held: lanes, unlaunchedLanes: unlaunchedLanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
 			Priors: attemptPriors, Retries: retries, Classes: classes, Latest: latest, LatestFinished: latestFinished,
 			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits, conditionMeta: conditionMeta, conditionConfigs: conditionConfigs,
 			waits: waits, MaskedWorkers: maskedWorkers,
@@ -2672,11 +2678,14 @@ type Planner struct {
 	Tick                 Pass
 	Policy               *policyPkg.Policy
 	Held                 map[string]bool
-	deskOwners           map[string]string
-	ItemStates           map[string]string
-	itemFindings         map[string]bool
-	History              runHistory
-	Priors               map[string][]policyPkg.PriorRun
+	// unlaunchedLanes are held lanes whose lease is an unlaunched stage-failed claim; they
+	// occupy no pool berth (see documentDeskCount).
+	unlaunchedLanes map[string]bool
+	deskOwners      map[string]string
+	ItemStates      map[string]string
+	itemFindings    map[string]bool
+	History         runHistory
+	Priors          map[string][]policyPkg.PriorRun
 	// retries is each item's latest operator authorization, keyed by item; classes is
 	// every prior run's attempt class, keyed by run id; latest is each item's latest
 	// terminal run id. Together they let decide answer "is this authorization's run one
@@ -3534,7 +3543,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			}
 			// Desks count toward the ordinary pool. Past ordinary_lanes, a desk may only
 			// overflow into an idle express slot (desk + ordinary <= ordinary + express).
-			desks := countDocumentDesks(p.Held, p.Assigned)
+			desks := p.documentDeskCount()
 			overOrdinary := len(p.ActiveOrdinaryAgents)+int(desks) >= p.ordinaryAgentLimit()
 			if desks >= commentsMaxRunning(p.Tick.Comments, p.RunningAgentLimit) || (overOrdinary && !p.deskExpressOverflowOpen(desk.CommentDesk(doc))) {
 				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonDeskCapacity
@@ -5345,7 +5354,7 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 		return true
 	}
 	limit := p.ordinaryAgentLimit()
-	busy := len(p.ActiveOrdinaryAgents) + int(countDocumentDesks(p.Held, p.Assigned))
+	busy := len(p.ActiveOrdinaryAgents) + int(p.documentDeskCount())
 	if busy < limit {
 		return true
 	}

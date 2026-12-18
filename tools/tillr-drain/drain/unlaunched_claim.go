@@ -335,3 +335,87 @@ func (l *Loop) releaseUnlaunchedClaims(ctx context.Context) error {
 		return nil
 	})
 }
+
+// releaseStaleStageFailedClaims retracts the unlaunched claims a stage-failed fault still
+// names, for claims staged before holdStageFailed retracted them in the fault's own write.
+// A claim is stale when its fault's run has no runs row yet the claim still holds a lane
+// lease, a dispatch row or a running node. Retraction deletes all three, so the step is
+// idempotent and writes nothing for a claim already released.
+func (l *Loop) releaseStaleStageFailedClaims(ctx context.Context) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	var found []Decision
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		found, err = staleStageFailedClaims(r)
+		return err
+	})
+	if err != nil || len(found) == 0 {
+		return err
+	}
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		stale, err := staleStageFailedClaims(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, d := range stale {
+			if err := retractClaim(tx, d, at, true); err != nil {
+				return err
+			}
+			l.reportf("loop: %s run %s faulted stage-failed before launch; its claim is retracted and its lane released\n", d.ItemID, d.RunRequest.RunID)
+		}
+		return nil
+	})
+}
+
+// staleStageFailedClaims answers the decisions of stage-failed faults whose unlaunched claim
+// still holds a lane, a dispatch row or a running node while no runs row exists for the run.
+func staleStageFailedClaims(r *store.Reader) ([]Decision, error) {
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	works, err := readPending(r)
+	if err != nil {
+		return nil, err
+	}
+	hasNodes, err := tableExists(r, "node_runs")
+	if err != nil {
+		return nil, err
+	}
+	var found []Decision
+	for itemID, f := range faults {
+		if f.Reason != ReasonStageFailed || f.RunID == "" {
+			continue
+		}
+		w := works[itemID]
+		if w == nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != f.RunID {
+			continue
+		}
+		// A read-only group's lease is keyed by the group, not by the faulted reader's run.
+		group := w.Decision.RunRequest.ReadOnlyGroup
+		var recorded, held bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, f.RunID).Scan(&recorded); err != nil {
+			return nil, err
+		}
+		if recorded {
+			continue
+		}
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM lanes WHERE state='leased' AND run_id IN (?, ?)) OR EXISTS(SELECT 1 FROM dispatches WHERE run_id=?)`, f.RunID, group, f.RunID).Scan(&held); err != nil {
+			return nil, err
+		}
+		if !held && hasNodes {
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE run_id=? AND outcome='running')`, f.RunID).Scan(&held); err != nil {
+				return nil, err
+			}
+		}
+		if held {
+			found = append(found, w.Decision)
+		}
+	}
+	return found, nil
+}

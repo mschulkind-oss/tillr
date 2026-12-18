@@ -55,6 +55,12 @@ func isStoreReadFailure(err error) bool {
 }
 
 func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail string) error {
+	return l.holdItemFaultClaim(ctx, c, reason, detail, false)
+}
+
+// holdItemFaultClaim records the fault. When retractStaged is set, the unlaunched claim of
+// the run is retracted in the same write (see retractStageFailedClaim).
+func (l *Loop) holdItemFaultClaim(ctx context.Context, c Candidate, reason, detail string, retractStaged bool) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
@@ -71,7 +77,13 @@ func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail st
 		if err != nil {
 			return err
 		}
-		return retractRefusedRunClaim(tx, f, l.cfg.Now().UTC())
+		if err := retractRefusedRunClaim(tx, f, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		if retractStaged {
+			return retractStageFailedClaim(tx, f, l.cfg.Now().UTC())
+		}
+		return nil
 	})
 	if err == nil {
 		if reason == ReasonPreserveFailed || reason == ReasonDecisionCollision || reason == ReasonStaleBase {
@@ -444,6 +456,30 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	return f, nil
 }
 
+// retractStageFailedClaim retracts the unlaunched claim of a stage-failed fault in the
+// same write that records it, so the claimed lane returns to idle and no pool cap berth
+// stays occupied. A claim with no runs row is not an attempt (D-JL14, D-JL17, D-JL37):
+// nothing is written to runs, and the lane's worktree on disk is left as it is.
+func retractStageFailedClaim(tx *store.Tx, f ItemFault, at time.Time) error {
+	if f.Reason != ReasonStageFailed || f.RunID == "" {
+		return nil
+	}
+	r := tx.Reader()
+	var recorded bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, f.RunID).Scan(&recorded); err != nil || recorded {
+		return err
+	}
+	works, err := readPending(r)
+	if err != nil {
+		return err
+	}
+	w := works[f.ItemID]
+	if w == nil || w.Done || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != f.RunID {
+		return nil
+	}
+	return retractClaim(tx, w.Decision, at, true)
+}
+
 func retractRefusedRunClaim(tx *store.Tx, f ItemFault, at time.Time) error {
 	if !execSetupRefused(f) {
 		return nil
@@ -621,7 +657,7 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if isStoreReadFailure(stageErr) {
 		reason = ReasonStoreReadFailed
 	}
-	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, reason, detail); err != nil {
+	if err := l.holdItemFaultClaim(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, reason, detail, true); err != nil {
 		var termErr *itemTerminalError
 		if errors.As(err, &termErr) {
 			return nil
