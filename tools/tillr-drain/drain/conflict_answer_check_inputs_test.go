@@ -70,6 +70,10 @@ func TestConflictCheckInputsStageAmendment(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(durable, amendmentStatementFile), []byte(amendment), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	const split = `{"split":[{"title":"part"}]}`
+	if err := os.WriteFile(filepath.Join(durable, splitStatementFile), []byte(split), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	s := &LaneStager{LaneRoot: laneRoot}
 	spec := StageSpec{LaneID: lane, AnswerRunID: answerRun}
 	inputs, err := s.conflictCheckInputs(context.Background(), spec, stagedItem{}, nil)
@@ -84,6 +88,15 @@ func TestConflictCheckInputsStageAmendment(t *testing.T) {
 	}
 	if got != amendment {
 		t.Fatalf("staged %s = %q, want %q (inputs %v)", amendmentStatementFile, got, amendment, inputs)
+	}
+	got = ""
+	for _, in := range inputs {
+		if in[0] == splitStatementFile {
+			got = in[1]
+		}
+	}
+	if got != split {
+		t.Fatalf("staged %s = %q, want %q (inputs %v)", splitStatementFile, got, split, inputs)
 	}
 
 	// Without an answer run there is nothing to stage beyond the statement.

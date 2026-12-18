@@ -40,11 +40,13 @@ func (s *LaneStager) conflictCheckInputs(ctx context.Context, spec StageSpec, re
 	}
 	inputs := [][2]string{{"statement.md", statement + "\n"}}
 	if spec.AnswerRunID != "" {
-		// The answer's amendment is the criterion the docs/ diff is judged against; without it the
-		// check rejects a valid amendment as a ledger-or-conflict mismatch.
+		// The answer's amendment (or split statement) is the criterion the docs/ diff is judged against;
+		// without it the check rejects a valid answer as a ledger-or-conflict mismatch.
 		durable := run.DurableDir(filepath.Join(s.LaneRoot, spec.LaneID), spec.AnswerRunID)
-		if b, err := os.ReadFile(filepath.Join(durable, amendmentStatementFile)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-			inputs = append(inputs, [2]string{amendmentStatementFile, string(b)})
+		for _, name := range []string{amendmentStatementFile, splitStatementFile} {
+			if b, err := os.ReadFile(filepath.Join(durable, name)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+				inputs = append(inputs, [2]string{name, string(b)})
+			}
 		}
 	}
 	if s.Store == "" {
