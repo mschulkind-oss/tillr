@@ -144,3 +144,9 @@ Designer's decisions [`D-SCR1`](#D-SCR1)–[`D-SCR5`](#D-SCR5) (from an operator
 | <a id="D-SCR3"></a>`D-SCR3` | Run `l.checkpointIfDue` ahead of `l.recordProcessCPUIfDue` in `(*Loop).keepSessionAlive` while keeping `drain.process-cpu` and `drain.checkpoint-not-restarted` notifications intact for `tillr-watch` and `tillr-view`. |
 | <a id="D-SCR4"></a>`D-SCR4` | Capture raw `runtime.Callers` PCs during owner cycles and symbolize only on missed restarts (`!Restarted && !WriterBusy && !PinBusy`) into `fence_timed_out`, `read_starts_total`, `read_starts`, and `open_reads`. |
 | <a id="D-SCR5"></a>`D-SCR5` | Verify loop behavior with `TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart` and `TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint` asserting recorded state rather than elapsed time. |
+
+## Open owner decision: planner read transaction split
+
+| ID | Decision | Date | Section | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-SCR1"></a>[`OQ-SCR1`](#OQ-SCR1) | **Open owner decision.** Whether `readPassPlansWith` keeps one read transaction for the planner snapshot. A: split it into short independent reads (lanes, pending work, leases, quota, per-item waits), accepting that the planner no longer sees one consistent snapshot. B: keep one snapshot and shrink its work by measuring each read and moving heavy probes out, accepting that the 250ms fence budget may still be exceeded under drain load. | 2026-12-18 | [Section 1](#1-invariants-and-sqlite-wal-restart-conditions) | No |

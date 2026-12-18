@@ -241,3 +241,9 @@ The [companion implementation plan](../design/composable-audit-loops-plan.md) st
 3. **`cal3`:** Built-in `periodic-checkin` and `watch-alert-response` loop configs plus Pi extension and Claude Code hook adapters.
 4. **`cal4`:** `deep-dive-audit` loop config and runner (code-vs-reference + `statemap` transition audit + deduplicated finding filing).
 5. **`cal5`:** Observatory (`tillr-view audits`) and `tillr-watch` integration for cycle health and owner Brainstorm Briefs.
+
+## Open owner decision: cal3 verification-only commit and hook-enforced check-in
+
+| ID | Decision | Date | Section | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-CAL1"></a>[`OQ-CAL1`](#OQ-CAL1) | **Open owner decision.** Whether the `cal3` check-in hooks block a check-in when `tillr-audit verify` fails (enforced, as the Claude Code and Pi adapters describe above), or only report the result and let the commit proceed (verification-only). | 2026-12-18 | [Cross-harness adapters](#cross-harness-adapters) | No |

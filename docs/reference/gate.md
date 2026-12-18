@@ -1281,3 +1281,9 @@ Full 2026-11-05 rulings and kept-or-overturned readings live in [owner-rulings.m
 | <a id="D-LV-1"></a>`D-LV-1` | Trunk may move before behavior suites pass; watermark (`refs/tillr/green`) | [owner-rulings.md](./gate/owner-rulings.md#D-LV-1) |
 | <a id="D-LV-3"></a>`D-LV-3` | Gate-code exemption and separate counting | [owner-rulings.md](./gate/owner-rulings.md#D-LV-3) |
 | <a id="I3"></a>`I3` | Gate code never lands on deferred proof | [owner-rulings.md](./gate/owner-rulings.md#I3) |
+
+## Open owner decision: trunk replay deadline
+
+| ID | Decision | Date | Section | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-GT1"></a>[`OQ-GT1`](#OQ-GT1) | **Open owner decision.** What a trunk replay that exceeds its deadline does. A: give the replay a deadline that fits the gate on a busy host. B: route a deadline miss to a retry instead of raising `trunk-replay-unknown`. | 2026-12-18 | [Budgets and the stall watchdog](#budgets-and-the-stall-watchdog) | No |
