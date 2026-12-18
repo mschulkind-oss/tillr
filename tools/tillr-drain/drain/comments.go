@@ -123,6 +123,7 @@ func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable, inv
 		fmt.Fprintf(&b, "Previous session transcript (optional reading): %s\n", transcript)
 	}
 	fmt.Fprintf(&b, "Write one commit for a revision, and exactly one JSON line per comment to %s. Each line carries id, round (the turn count above), and summary. If the document already answers the comment, write the replies without a commit and end RESULT: done.\n", filepath.Join(durable, commentRepliesFile))
+	b.WriteString("A reply-only comment run may finish without a commit.\n")
 	b.WriteString("This turn edits only the document, its companion plan and linking roadmaps; it never edits code or builds a feature. Every summary states both what changed in the saved document and the build status of any implied implementation work, in one of four cases:\n")
 	b.WriteString("1. Answer only (no edit): answer from verified tree evidence and state that the document was not modified.\n")
 	b.WriteString("2. Document-only or already live: name the updated section or ledger row and state that no code build is owed.\n")

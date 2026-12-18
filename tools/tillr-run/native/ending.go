@@ -37,6 +37,7 @@ type endingConfig struct {
 	NonLanding          bool
 	AllowNoChange       bool
 	AllowUnchangedPiece bool
+	AllowReplyOnly      bool
 	ArtifactsDir        string
 }
 
@@ -84,6 +85,7 @@ func resolveEndingConfig(cfg Config) endingConfig {
 		NonLanding:          cfg.NonLanding,
 		AllowNoChange:       allowNoChange,
 		AllowUnchangedPiece: allowUnchanged,
+		AllowReplyOnly:      claude.AllowsReplyOnly(cfg.BriefPath),
 		ArtifactsDir:        artifactsDir,
 	}
 }
