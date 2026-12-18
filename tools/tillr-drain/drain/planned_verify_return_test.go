@@ -425,6 +425,13 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 	if _, ok := readEscalation(); ok {
 		t.Fatal("design settlement did not clear Signal A escalation")
 	}
+	// Attempt 4 reaches the S12 attempt signal before verify: its split call waits on the design
+	// seat. A no-split answer holds later S12 calls, so the candidate then reaches verify.
+	runVerifyReturn(t, f, l, s, func() bool { return pendingSplitCallFor(t, f, "item-a") })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.AnswerSplitNoSplit(context.Background(), tx, "item-a", "design-s12-1", "one invariant spans the repair", l.cfg.Now())
+		return err
+	})
 	runVerifyReturn(t, f, l, s, func() bool { return s.verifies == 4 })
 	if _, ok := readEscalation(); ok {
 		t.Fatal("first refusal after design settlement escalated immediately")
@@ -433,9 +440,21 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 	if _, ok := readEscalation(); !ok || s.verifies <= 4 {
 		t.Fatalf("after design settlement ok=%v, verifies=%d, want escalation only after a repeat in the new cycle", ok, s.verifies)
 	}
-	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies {
-		t.Fatalf("refusal history has %d events, want %d", n, s.verifies)
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies+1 {
+		t.Fatalf("refusal history has %d events, want %d verifier refusals and the attempt-4 S12 refusal", n, s.verifies)
 	}
+}
+
+// pendingSplitCallFor reports whether the item has a split call waiting on the design seat.
+func pendingSplitCallFor(t *testing.T, f refusalLoopFixture, itemID string) bool {
+	t.Helper()
+	var call *item.SplitCall
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		call, err = item.PendingSplitCall(r, itemID)
+		return err
+	})
+	return call != nil
 }
 
 // A finding that says the plan was wrong starts the plan step again, as today.
