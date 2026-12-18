@@ -25,7 +25,6 @@
             "kind": "agent",
             "seat": "build",
             "access": "write",
-            "ending": "land",
             "timeout_ms": 2700000
           }
         ],
@@ -36,9 +35,9 @@
           ],
           "requires_candidate": "commit_required"
         },
-        "sha256": "d6e72bd3429c4e49bcca1e2c1b14bffdeda91185b20c85627100c000e628c1e8",
+        "sha256": "24ab56c1cde9da417a7c86fecd23d1f0ca76249150864669453593a41dc2886b",
         "sources": {
-          "single-worker@v1": "d6e72bd3429c4e49bcca1e2c1b14bffdeda91185b20c85627100c000e628c1e8"
+          "single-worker@v1": "24ab56c1cde9da417a7c86fecd23d1f0ca76249150864669453593a41dc2886b"
         }
       },
       "selected_workflow": "single-worker@v1",
@@ -69,7 +68,6 @@
         "post_landing_attempt": 1,
         "node_id": "work",
         "seat": "build",
-        "ending_contract": "{\"kind\":\"land\",\"required_tools\":[\"land\",\"obstacle\"],\"max_nudges\":2}",
         "workflow": "single-worker@v1",
         "node": "work",
         "lane_id": "ready",
