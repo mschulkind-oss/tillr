@@ -665,6 +665,13 @@ func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) 
 		if err := copyTemplateFile(filepath.Join(root, "base.txt"), filepath.Join(wtPath, "base.txt"), 0o644); err != nil {
 			t.Fatalf("copying worktree base.txt failed: %v", err)
 		}
+		// The template index tracks the default single-worker workflow, so the lane must hold it on disk too.
+		if err := os.MkdirAll(filepath.Join(wtPath, "config", "tillr", "workflows"), 0o755); err != nil {
+			t.Fatalf("creating worktree workflow dir failed: %v", err)
+		}
+		if err := copyTemplateFile(filepath.Join(root, "config", "tillr", "workflows", "single-worker@v1.json"), filepath.Join(wtPath, "config", "tillr", "workflows", "single-worker@v1.json"), 0o644); err != nil {
+			t.Fatalf("copying worktree single-worker workflow failed: %v", err)
+		}
 		wtName := lane + "-" + WorktreeDir
 		wtMeta := filepath.Join(root, ".git", "worktrees", wtName)
 		if err := os.MkdirAll(wtMeta, 0o755); err != nil {

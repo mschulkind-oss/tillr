@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -174,6 +175,8 @@ func TestRestartLockWaitDuringConcurrentSlowStageAndRestartCheck(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "item-a", "item-b")
+	// PathCandidateWith resolves tillr-drain through PATH; the harness binary must be the one found.
+	t.Setenv("PATH", filepath.Dir(h.l.cfg.Restart.Executable)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	h.l.cfg.Lanes = []string{"lane-1", "lane-2"}
 	h.l.cfg.Now = time.Now
 

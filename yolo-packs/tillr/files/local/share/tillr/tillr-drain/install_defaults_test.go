@@ -75,10 +75,10 @@ func invokeInDir(t *testing.T, dir, installRoot string, args ...string) (int, st
 	return 0, string(out)
 }
 
-func TestBriefTemplateInstallDefaults(t *testing.T) {
-	root, storePath, policyPath := setupConsumerRepo(t)
-	// Declare a non-builtin charter without a bundled brief_template so resolution
-	// exercises the installed tillr-run template fallback instead of git-lean's default.
+// declareInstalledBriefCharter stores a non-builtin charter without a bundled brief_template,
+// so brief resolution takes the installed tillr-run template fallback instead of git-lean's default.
+func declareInstalledBriefCharter(t *testing.T, storePath string) {
+	t.Helper()
 	s, err := store.Open(context.Background(), storePath, false)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +102,11 @@ func TestBriefTemplateInstallDefaults(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestBriefTemplateInstallDefaults(t *testing.T) {
+	root, storePath, policyPath := setupConsumerRepo(t)
+	declareInstalledBriefCharter(t, storePath)
 	// Place a decoy tools/tillr-run/backends/brief-template.md in the consumer repo.
 	decoy := filepath.Join(root, "tools", "tillr-run", "backends", "brief-template.md")
 	if err := os.MkdirAll(filepath.Dir(decoy), 0o755); err != nil {

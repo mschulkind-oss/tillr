@@ -30,6 +30,15 @@ func makeCompleteInstallRoot(t *testing.T, rev string) string {
 	return installRoot
 }
 
+// setupSupportConsumerRepo is setupConsumerRepo with the brief template taken from the install
+// root, so the loop's support-revision check consults the install.
+func setupSupportConsumerRepo(t *testing.T) (root, storePath, policyPath string) {
+	t.Helper()
+	root, storePath, policyPath = setupConsumerRepo(t)
+	declareInstalledBriefCharter(t, storePath)
+	return root, storePath, policyPath
+}
+
 func TestLoopSupportFileAndRevisionVerification(t *testing.T) {
 	wantRev := buildstamp.Read().SupportRevision
 
@@ -57,7 +66,7 @@ func TestLoopSupportFileAndRevisionVerification(t *testing.T) {
 	})
 
 	t.Run("mismatched-support-revision-refused-naming-both", func(t *testing.T) {
-		root, storePath, policyPath := setupConsumerRepo(t)
+		root, storePath, policyPath := setupSupportConsumerRepo(t)
 		otherRev := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		installRoot := makeCompleteInstallRoot(t, otherRev)
 
@@ -83,7 +92,7 @@ func TestLoopSupportFileAndRevisionVerification(t *testing.T) {
 	})
 
 	t.Run("unrecorded-support-revision-refused-naming-missing-file", func(t *testing.T) {
-		root, storePath, policyPath := setupConsumerRepo(t)
+		root, storePath, policyPath := setupSupportConsumerRepo(t)
 		installRoot := makeCompleteInstallRoot(t, "")
 		revPath := filepath.Join(installRoot, "tillr", "buildstamp", "support-revision")
 
@@ -101,7 +110,7 @@ func TestLoopSupportFileAndRevisionVerification(t *testing.T) {
 	})
 
 	t.Run("matching-install-root-passes", func(t *testing.T) {
-		root, storePath, policyPath := setupConsumerRepo(t)
+		root, storePath, policyPath := setupSupportConsumerRepo(t)
 		installRoot := makeCompleteInstallRoot(t, wantRev)
 
 		code, out := invokeInDir(t, root, installRoot,
