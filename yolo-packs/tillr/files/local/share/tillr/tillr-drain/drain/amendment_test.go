@@ -1271,6 +1271,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 
 	t.Run("single-worker clean filing read proceeds to build and surfaces being read", func(t *testing.T) {
 		f, l := generatedFixture(t)
+		installWorkflowDefinition(t, f)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
@@ -1346,6 +1347,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 
 	t.Run("single-worker flawed filing read routes to design seat", func(t *testing.T) {
 		f, l := generatedFixture(t)
+		installWorkflowDefinition(t, f)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		id := fileFixtureRequestWith(t, f, "Update slice table to mark Slice 9 built.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
 
@@ -1390,6 +1392,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 
 	t.Run("failed filing read without row retries filing read", func(t *testing.T) {
 		f, l := generatedFixture(t)
+		installWorkflowDefinition(t, f)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		id := fileFixtureRequestWith(t, f, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 
@@ -1412,6 +1415,7 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 
 		// Once the backend is open again (or after a non-closing failure), filing-read dispatches again rather than leaking into build.
 		f2, l2 := generatedFixture(t)
+		installWorkflowDefinition(t, f2)
 		l2.cfg.Policy.Seats["scout"] = "fixture"
 		id2 := fileFixtureRequestWith(t, f2, "Update the notes cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
 		d2 := planFor(t, l2, id2)
@@ -1732,6 +1736,7 @@ func TestFilingReadPreservesNodeIDAndStagesReadOnly(t *testing.T) {
 
 	t.Run("classify-wrapped request keeps Workflow nil and NodeID filing-read", func(t *testing.T) {
 		f, l := generatedFixture(t)
+		installWorkflowDefinition(t, f)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		l.cfg.Policy.Seats["classify"] = "fixture"
 		l.cfg.Policy.ReadOnlySeats = []string{"scout", "classify", "verify", "review", "test-run"}
