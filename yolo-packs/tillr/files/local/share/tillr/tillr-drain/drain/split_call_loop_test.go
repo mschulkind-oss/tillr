@@ -571,6 +571,9 @@ func TestSplitCallSettleNoSplitReturnsItemToBuildOrPlanWithoutReRaisingSameS1(t 
 func TestSplitCallUnansweredAndRepeatRoutesToOwnerWithDonorPinned(t *testing.T) {
 	f, l, parent := splitFixture(t)
 	wfJSON := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"plan","to_node":"work"},{"from_node":"work","to_node":"verify"}],"exit":{"requires_nodes":["plan","work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), wfJSON)
 	_, head, _ := recordTestSplitCallFromRefusal(t, f, l, parent, "run-unans-1", 3, 2, false, nil)
 	l.cfg.Policy = splitTestDesignPolicy(t, "designer")

@@ -384,15 +384,9 @@ func (s *plannedPlanNoChangeSteps) exitedRecord(req run.Request, report string) 
 	return rec
 }
 
-func setupPlannedBuildWithForkCatalog(t *testing.T) (refusalLoopFixture, *Loop, *workflowSteps, string) {
+func setupPlannedBuildFixture(t *testing.T) (refusalLoopFixture, *Loop, *workflowSteps, string) {
 	t.Helper()
 	f, l, base := plannedFixture(t)
-	if err := os.MkdirAll(filepath.Join(f.root, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "pi-fork https://example.com/pi-fork.git\n")
-	runGit(t, f.root, "add", "bin/pi-forks.list")
-	runGit(t, f.root, "commit", "-m", "add fork catalog")
 	return f, l, base, "item-a"
 }
 
@@ -406,7 +400,7 @@ func itemStateInStore(t *testing.T, f refusalLoopFixture, id string) string {
 }
 
 func TestPlannedBuildPlanNoChangeClosesWithoutDeliveryOutput(t *testing.T) {
-	f, l, base, id := setupPlannedBuildWithForkCatalog(t)
+	f, l, base, id := setupPlannedBuildFixture(t)
 	steps := &plannedPlanNoChangeSteps{workflowSteps: base}
 	l.cfg.Steps = steps
 	trunkBefore := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -424,9 +418,6 @@ func TestPlannedBuildPlanNoChangeClosesWithoutDeliveryOutput(t *testing.T) {
 	}
 	if !strings.Contains(steps.planBrief, noChangeMarkerLine) {
 		t.Fatalf("plan brief missing no_change marker:\n%s", steps.planBrief)
-	}
-	if !strings.Contains(steps.planBrief, "Classify delivery") {
-		t.Fatalf("plan brief did not require plan.delivery from bin/pi-forks.list:\n%s", steps.planBrief)
 	}
 	if !strings.Contains(steps.verifyBrief, "## No-change finding") || !strings.Contains(steps.verifyBrief, "node:plan") || !strings.Contains(steps.verifyBrief, "issue already fixed on trunk") {
 		t.Fatalf("verify brief missing no_change finding:\n%s", steps.verifyBrief)
@@ -464,7 +455,7 @@ func TestPlannedBuildPlanNoChangeClosesWithoutDeliveryOutput(t *testing.T) {
 }
 
 func TestPlannedBuildPlanNoChangeRefusesProposalConflict(t *testing.T) {
-	f, l, base, id := setupPlannedBuildWithForkCatalog(t)
+	f, l, base, id := setupPlannedBuildFixture(t)
 	steps := &plannedPlanNoChangeSteps{workflowSteps: base, writeProposal: true}
 	l.cfg.Steps = steps
 

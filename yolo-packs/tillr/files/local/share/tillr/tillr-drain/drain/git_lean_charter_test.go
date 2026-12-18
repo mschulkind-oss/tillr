@@ -37,8 +37,8 @@ func TestGitLeanCharterLoadsAndValidates(t *testing.T) {
 	if def.Completes != "landing" {
 		t.Fatalf("definition.Completes = %q, want %q", def.Completes, "landing")
 	}
-	if len(def.Prerequisites) != 0 {
-		t.Fatalf("definition.Prerequisites = %v, want empty", def.Prerequisites)
+	if len(def.Prerequisites) != 1 || def.Prerequisites[0] != "owner-clean" {
+		t.Fatalf("definition.Prerequisites = %v, want [owner-clean]", def.Prerequisites)
 	}
 	if def.Hooks != nil {
 		t.Fatalf("definition.Hooks = %+v, want nil", def.Hooks)

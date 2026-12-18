@@ -614,6 +614,9 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 			if err := json.Unmarshal([]byte(wfJSON), &wf); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), wfJSON)
 			s, err := store.Open(ctx, l.cfg.Store, true)
 			if err != nil {
