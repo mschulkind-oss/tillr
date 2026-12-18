@@ -215,9 +215,10 @@ func replayToStop(t *testing.T, advance time.Duration, pollOnly bool) []string {
 	if pollOnly {
 		l.cfg.StorePollInterval = time.Millisecond
 	}
-	// Each item's run commits nothing, goes back to its worker once, and its identical
-	// second ending waits on the owner (the owner's ruling of 2026-11-17): two starts each.
-	steps := &triggerSteps{started: make(chan string, 4), release: make(chan struct{}), store: f.storePath}
+	// Each item's run commits nothing and leaves no RESULT footer. Its unread-report restart
+	// ends the same way and goes back to the worker once; the second attempt's restart is an
+	// identical repeat and waits on the owner (the owner's ruling of 2026-11-17): four starts each.
+	steps := &triggerSteps{started: make(chan string, 8), release: make(chan struct{}), store: f.storePath}
 	close(steps.release)
 	l.cfg.Steps = steps
 	var mu sync.Mutex
@@ -265,8 +266,8 @@ func replayToStop(t *testing.T, advance time.Duration, pollOnly bool) []string {
 	if counts["drain_generations"] != result.Ticks || counts["drain_passes"] != result.Ticks {
 		t.Fatalf("applied passes lack generation/timing rows: %v, passes %d", counts, result.Ticks)
 	}
-	// Two dispatches and two settles per item: the run and its return.
-	if result.Dispatched != 4 || result.Ticks != 8 {
+	// Two dispatches and two settles per item, each attempt with its unread-report restart.
+	if result.Dispatched != 8 || result.Ticks != 16 {
 		t.Fatalf("replay did not dispatch and settle both items: %+v", result)
 	}
 	return identities

@@ -2174,6 +2174,17 @@ func TestALaneHeldByAFiniteLeaseIsWaitedOnNotStopped(t *testing.T) {
 	var offset atomic.Int64
 	now := func() time.Time { return base.Add(time.Duration(offset.Load())) }
 	seedLease(t, f.store, "lane-1", "run-1", base.Add(2*time.Second).UnixMilli())
+	// A finite lease whose run has no row, no process and no open output stream is stale and
+	// reclaimed at once; the held run keeps its stderr stream open for writing so it is live.
+	runDir := drain.RunDir(f.root, "run-1")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatalf("creating run dir failed: %v", err)
+	}
+	holder, err := os.OpenFile(filepath.Join(runDir, drain.RunStderrFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatalf("opening live lease holder stream failed: %v", err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
 	report := &leaseExpiryReport{expire: func() { offset.Store(int64(2 * time.Second)) }}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	loop, err := drain.NewLoop(drain.LoopConfig{
