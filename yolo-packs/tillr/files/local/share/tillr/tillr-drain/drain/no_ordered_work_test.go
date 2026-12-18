@@ -61,6 +61,7 @@ func TestNoOrderedWorkWaitingOnOpenQuestionsWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	storePath := fixture(t, itemRecordWithDoc("item-d-t1", "in-queue", "docs/d.md"))
+	setPlannerDefinition(t, storePath, questionGatedDefinition(t))
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatal(err)

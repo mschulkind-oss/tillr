@@ -135,6 +135,7 @@ func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("first", "in-queue", "a"), itemRecordRanked("second", "in-queue", "b"))
+	setPlannerDefinition(t, path, questionGatedDefinition(t))
 	index := indexStub(t, map[string]any{"path": "docs/design/open.md", "questions": []map[string]any{{"id": "OQ-1", "state": "open"}}})
 	code, out := invoke(t, "why", "--store", path, "--root", root, "--questions-cmd", index, "--policy", policy(t, "true"), "--lanes", "lane-1", "--json")
 	if code != 0 {
@@ -203,6 +204,7 @@ func TestWhyReadsAPreloadedQuestionsIndex(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("first", "in-queue", "a"), itemRecordRanked("second", "in-queue", "b"))
+	setPlannerDefinition(t, path, questionGatedDefinition(t))
 	command := indexStub(t, map[string]any{"path": "docs/design/open.md", "questions": []map[string]any{{"id": "OQ-1", "state": "open"}}})
 	file := strings.TrimPrefix(command, "cat ")
 	common := []string{"--store", path, "--root", root, "--policy", policy(t, "true"), "--lanes", "lane-1", "--json"}
@@ -405,6 +407,7 @@ func TestWhyReusesFreshSavedQuestionsIndex(t *testing.T) {
 	sha1 := git("rev-parse", "main")
 
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"))
+	setPlannerDefinition(t, path, questionGatedDefinition(t))
 	ref := policy(t, "true")
 
 	// Save a valid question index for sha1, as the loop does.
@@ -483,6 +486,7 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 	sha1 := git("rev-parse", "main")
 
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("ready", "in-queue", "a"))
+	setPlannerDefinition(t, path, questionGatedDefinition(t))
 	ref := policy(t, "true")
 
 	rawIndex := []byte(`{"index":{"documents":[{"path":"docs/design/open.md","questions":[{"id":"OQ-1","state":"open"}]}]}}`)
