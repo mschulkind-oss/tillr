@@ -94,6 +94,7 @@ Held below the release cutoff until Milestones 1 through 3 drain. Holds the rema
 - **Fault re-derivation on `candidate-record-mismatch`:** Prevent `clear-fault` from immediately re-deriving identical `candidate-record-mismatch` faults without superseding the run.
 - **Refusal detail accumulation:** Stop `drain.refusal` from concatenating already-fixed findings from earlier attempts into later refusal details and watch alerts.
 - **Trunk-obstacle return base freshness:** Refresh the staged base SHA on trunk-obstacle returns so preserved worktrees do not keep colliding with stale bases.
+- **Fresh execution for `OBSTACLE: trunk` replay:** Bypass gate fingerprint memory during `OBSTACLE: trunk` base replays so `scope: "tree"` checks with undeclared reads execute fresh on `base_sha` instead of reusing a stale remembered pass.
 - **Watch wake `triage-failed` and stale sequence recovery:** Prevent `triage-failed` alerts from lingering open across stale sequence numbers.
 - **Provider quota failover and probe auth:** Handle Claude managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
 - **Scout empty final turn and dirty-trunk overdue alerts:** Guard against empty final turns on flash scout models and suppress false `gate-verdict-overdue` alerts on candidates held for dirty trunk.
