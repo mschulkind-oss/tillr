@@ -32,6 +32,17 @@ repository on your behalf, and no binary does it implicitly.
   automatically detected and promoted by the Principle-Zero gator onto the roadmap-backed
   design path.
 
+**Rich foreground context goes to the design seat first (happy path):** when the owner asks to
+build a feature through the drain after a rich foreground discussion, do not short-circuit to
+`stage: DECIDED` plus build tasks. Dump everything gathered into a design handoff: settled owner
+rulings and hard constraints, gap analysis, live measurements, rejected options, and open
+questions, with settled rulings kept separate from open questions. The handoff is either
+`tillr item idea` (when `[intake]` is configured in `.tillr.toml`), or a design doc with
+`status: draft` and `stage: DESIGN` (the tree's stage for a draft that still owes owner
+rulings), or a `docs/brainstorming/<topic>-seed.md`. Either design doc must be linked from your
+repository's roadmap. The `design`, `review`, and `plan` seats then build on that foreground work
+instead of re-deriving or bypassing it.
+
 `tillr drain loop` is a daemon by default: it keeps running when nothing is
 dispatchable, waiting for a new item, a changed hold, or a trunk move. Its waiting
 line names the held count and the first five items with their reasons, then stays
@@ -322,7 +333,7 @@ with a notice. A request enters the express
 pool by default unless marked ordinary, carries four fixed criteria plus optional additions,
 and refuses any candidate diff that touches item blocks. `tillr item dep` adds or removes
 dependencies on an existing item without rewriting the rest of its record or changing its
-place in the queue. `tillr item idea` saves an owner idea,
+place in the queue. `tillr item idea` saves an owner idea (the happy path for rich foreground context),
 `tillr item doc-triage` files a one-document reconciliation run, `tillr item stamp-audit`
 writes or clears in-doc `design-audit` frontmatter stamps for open-question backfill and
 forced re-audits, and `tillr item` also

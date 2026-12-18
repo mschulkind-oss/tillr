@@ -1746,6 +1746,7 @@ Manage work items and their decision, mail, and verdict ledgers.
 Daily commands (in task order):
   sync      Import item blocks from tracked documents
   request   File a work request from stdin
+  idea      Save rich foreground context for the design seat (happy path for features)
   list      List items in the queue
   show      Show one item record
   place     Move an item in the queue order

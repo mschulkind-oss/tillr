@@ -46,7 +46,7 @@ Keep the watcher armed according to its mode, then spawn a fresh asynchronous al
 
 Use `tillr-drain dispatch-scope` to narrow or resume dispatch; do not close or manually hold unrelated roadmap items to simulate scope. Verify active configuration and preserve an owner-set intake filter before launching.
 
-- Tactical fixes and operational defects use `tillr-item request`; features and multi-part work use the roadmap-backed `idea`/design path. Check `HEAD`, open items, and configured external trackers before filing duplicates.
+- Tactical fixes and operational defects use `tillr-item request`; features and multi-part work use the roadmap-backed `idea`/design path. When the owner asks to build a feature after a rich foreground discussion, hand off the whole gathered context (settled owner rulings and constraints, gap analysis, live measurements, rejected options, open questions, kept apart) to a design handoff, either `tillr item idea` (when `[intake]` is configured) or a `status: draft` / `stage: DESIGN` design doc or `docs/brainstorming/<topic>-seed.md` linked from your repository's roadmap. Do not short-circuit to `stage: DECIDED` build tasks. Check `HEAD`, open items, and configured external trackers before filing duplicates.
 - Defects are express unless explicitly ordinary; planned slices and watch rules are ordinary. Keep each item to one behavior, concrete evidence, explicit exclusions, and no more than four testable criteria.
 - For a new fault, file the fix and a `tillr-watch` rule when an event/projection already exposes it. If not, file the event/design work first.
 - Before closing an item, inspect its dependents. Close only after resolving dependency edges.

@@ -195,3 +195,19 @@ func TestIdeaStoreFailurePreservesFileAndRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestIdeaHelpNamesForegroundDesignHandoff(t *testing.T) {
+	code, out := ideaRun(t, nil, "--help")
+	if code != 0 {
+		t.Fatalf("idea --help exit=%d: %s", code, out)
+	}
+	for _, want := range []string{"Happy path for rich foreground context", "design seat", "settled owner rulings", "open questions", "stage: DECIDED", "status: draft", "stage: DESIGN", "docs/brainstorming/<topic>-seed.md", "linked from your repository's roadmap", "design, review, and plan seats each build on them"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("idea --help missing %q:\n%s", want, out)
+		}
+	}
+	code, out = run(t, "--help")
+	if code != 0 || !strings.Contains(string(out), "idea      Save rich foreground context for the design seat") {
+		t.Fatalf("top-level --help exit=%d does not name the foreground handoff:\n%s", code, out)
+	}
+}
