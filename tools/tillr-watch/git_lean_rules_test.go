@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,6 +78,20 @@ func TestShippedRulesLintCleanAgainstGitLeanCharter(t *testing.T) {
 	}
 }
 
+// emptyGitRoot is a fresh repository with its own gate ledger, so the result
+// does not depend on the live checkout's check-watermarks.json.
+func emptyGitRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return root
+}
+
 func TestShippedRulesEvaluateCleanOnEmptyGitLeanStore(t *testing.T) {
 	ctx := context.Background()
 	rules, err := watch.LoadRules("rules")
@@ -86,7 +101,7 @@ func TestShippedRulesEvaluateCleanOnEmptyGitLeanStore(t *testing.T) {
 	s := gitLeanStore(t)
 
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	e := watch.Evaluator{Store: s, Rules: rules, Root: filepath.Join("..", ".."), Clock: func() time.Time { return now }}
+	e := watch.Evaluator{Store: s, Rules: rules, Root: emptyGitRoot(t), Clock: func() time.Time { return now }}
 	results, err := e.EvaluateRules(ctx)
 	if err != nil {
 		t.Fatalf("evaluate shipped rules on git-lean store: %v", err)

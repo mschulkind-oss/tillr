@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -293,11 +294,41 @@ func TestShowIntakeSourceStampedAndBackfilled(t *testing.T) {
 	}
 }
 
+// setIntakeSources stores the git-lean charter with the given intake_sources allowlist.
+func setIntakeSources(t *testing.T, db string, sources []string) {
+	t.Helper()
+	ctx := context.Background()
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatalf("GitLean: %v", err)
+	}
+	d.IntakeSources = sources
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatalf("marshal charter: %v", err)
+	}
+	s, err := store.Open(ctx, db, true)
+	if err != nil {
+		t.Fatalf("open store for charter: %v", err)
+	}
+	defer s.Close()
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatalf("set charter: %v", err)
+	}
+}
+
 func TestApplyFaceCharterIntakeSourcesAllowlist(t *testing.T) {
 	dir := scratch(t, "apply-charter-allowlist")
 	storePath := filepath.Join(dir, "state.db")
 
-	// 1. Default embedded charter refuses creating a new item via bare CLI apply.
+	// 1. A charter whose intake_sources omit "apply" refuses creating a new item via bare CLI apply.
+	var doors []string
+	for _, src := range item.IntakeSources() {
+		if src != item.IntakeSourceApply {
+			doors = append(doors, src)
+		}
+	}
+	setIntakeSources(t, storePath, doors)
 	newPath := writeApplyRecordFile(t, dir, "new-apply", map[string]any{
 		"item_id":  "item-cli-blocked",
 		"title":    "Blocked bare apply",
@@ -355,7 +386,7 @@ func TestApplyFaceCharterIntakeSourcesAllowlist(t *testing.T) {
 	}
 
 	// 3. Charter omitting intake_sources accepts bare CLI apply.
-	allowApplyInCharterIfUnset(t, storePath)
+	setIntakeSources(t, storePath, nil)
 	code, out = run(t, "apply", "--store", storePath, "--input", newPath, "--now", "2026-12-02T00:02:00Z")
 	if code != 0 {
 		t.Fatalf("apply with omitted intake_sources failed (%d): %s", code, out)
