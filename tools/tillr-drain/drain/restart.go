@@ -52,7 +52,7 @@ func (l *Loop) restarter() *restart.Restarter {
 	rs, err := restart.NewRestarter(restart.Restarter{Store: l.cfg.Store, Role: restart.RoleDrain,
 		Running:    restart.Build{Line: l.build.String(), Digest: l.build.Digest},
 		Executable: rc.Executable, Disk: DiskDigest, Check: check,
-		Candidate: restart.LauncherCandidateWith(rc.Executable, l.cfg.GetEnv), Now: l.cfg.Now,
+		Candidate: restart.PathCandidateWith(rc.Executable, nil, l.cfg.GetEnv), Now: l.cfg.Now,
 		GetEnv: l.cfg.GetEnv})
 	if err != nil {
 		panic(err)

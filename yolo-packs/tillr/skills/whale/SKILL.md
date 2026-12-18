@@ -130,6 +130,28 @@ Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main r
 - Inspect `tillr-view status --store .tillr/state.db`, `tillr-view waiting --store .tillr/state.db`, and `tillr-drain why --json` to count judge refusals (`judge-blocked`, `judge-defective`, `judge-unreadable`, `eval-failed`) and multi-attempt retries.
 - When judge rejections or retries repeat on the same refusal reason, read the worker and judge run reports under `.tillr/lanes/<item>/` (or via `tillr-trace`) and fix the root cause in the item criteria, brief template, or gate instead of retrying blindly.
 
+## Autonomous roll protocol
+
+When a `tillr` fix relevant to this repository lands upstream, the whale rolls it without asking the owner. Do not wait for permission; routine upgrades are operational repairs under rule 1.
+
+1. Confirm the fix is relevant: the landed upstream commit touches a behavior this repository runs or depends on (drain, gate, store, restart, or a pack this repository consumes).
+2. Upgrade the installed pack from the upstream source:
+
+   ```sh
+   yolo pack upgrade mschulkind-oss/tillr
+   ```
+
+3. Restart the live drain onto the newly installed binary and wait for the answer:
+
+   ```sh
+   tillr-drain restart --root <repo> --wait
+   ```
+
+   `tillr-drain restart` resolves the target with `exec.LookPath("tillr-drain")` (falling back to the running executable) and re-execs that PATH binary when its digest differs from the running one, so a newer build installed under `~/.yolo/bin/live/` is adopted. A `tillr-drain` found on PATH is authoritative even when `TILLR_LAUNCHER` names the running build; the launcher is consulted only when PATH has none. An `already-current` answer means nothing changed.
+4. Verify the answer names the new build and that `tillr-drain` on PATH reports it, then note the roll in the next owner report (readable title, short SHA, delivery status `rolled`).
+
+If the upgrade or restart fails, leave the running loop as it is, record the exact failing command and output, and file a durable fix rather than retrying blindly.
+
 ## Further reading
 
 - [`checkin-playbook.md`](./checkin-playbook.md): mandatory check-in, idle reasons, queue runway, linked-ticket reporting, and report limits.

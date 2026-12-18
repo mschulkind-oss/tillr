@@ -765,6 +765,27 @@ func LauncherCandidateWith(fallback string, getEnv func(string) string) func(ctx
 	}
 }
 
+// PathCandidateWith is the candidate a drain restart runs when it is settled: the
+// tillr-drain that lookPath finds on PATH at that moment. A successful PATH lookup is
+// authoritative, so a build installed ahead on PATH after this process started (for example
+// ~/.yolo/bin/live/tillr-drain after a yolo pack upgrade) is the one adopted, even when
+// TILLR_LAUNCHER names the running build. Only when PATH has no tillr-drain does the restart
+// fall back to the launcher (LauncherCandidateWith) and then to fallback, the running
+// executable. A nil lookPath uses exec.LookPath.
+func PathCandidateWith(fallback string, lookPath func(string) (string, error), getEnv func(string) string) func(ctx context.Context) (string, error) {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	return func(ctx context.Context) (string, error) {
+		if found, err := lookPath("tillr-drain"); err == nil && found != "" {
+			if abs, err := filepath.Abs(found); err == nil {
+				return abs, nil
+			}
+		}
+		return LauncherCandidateWith(fallback, getEnv)(ctx)
+	}
+}
+
 // BuildKind is the event a long-running process writes when it starts or adopts a restart:
 // the build it is running, keyed by role. It is what the observatory's header reads for the
 // running build of a role, because a terminal loop result exists only after the process
