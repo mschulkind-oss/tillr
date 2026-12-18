@@ -37,6 +37,10 @@ type State struct {
 	Wanted, Attempted string
 	// FaultRetried is the tip whose open heavy-fault already earned its one cadence-free re-proof.
 	FaultRetried string
+	// DeferredRetried is the set of tips that already earned their one cadence-free re-proof
+	// for a red proof whose repair was deferred to them. It is guarded by Mu and kept for the
+	// process lifetime, so a tip bypasses cadence at most once however trunk moves.
+	DeferredRetried map[string]bool
 	// LastStatus is the pass-owned status; cap zero still reports distance from green.
 	LastStatus string
 	// RevertTipPoll optionally shortens the revert gate's trunk poll interval (tests).

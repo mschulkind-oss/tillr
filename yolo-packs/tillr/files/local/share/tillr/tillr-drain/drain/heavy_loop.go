@@ -163,6 +163,79 @@ func (l *Loop) heavyFaultCeilingReached(ctx context.Context, tip string) bool {
 	return moving
 }
 
+// deferredRepairOwed reports whether tip owes one cadence-free heavy proof: the newest
+// completed heavy run ended red with a repair deferred to proof of tip itself, and this
+// process has not already bypassed cadence for tip. Each tip gets one such bypass per process,
+// so refs/tillr/green advances promptly without re-proving the same tip.
+func (l *Loop) deferredRepairOwed(ctx context.Context, tip string) bool {
+	if l == nil || tip == "" {
+		return false
+	}
+	l.heavyState.Mu.Lock()
+	bypassed := l.heavyState.DeferredRetried[tip]
+	l.heavyState.Mu.Unlock()
+	return !bypassed && l.heavyRunDeferredPastTip(ctx, tip)
+}
+
+// claimDeferredBypass spends tip's one deferred-repair bypass when the caller is about to
+// start a proof of tip only because of it. It reports true exactly once per tip per process.
+func (l *Loop) claimDeferredBypass(ctx context.Context, tip string) bool {
+	if l == nil || tip == "" {
+		return false
+	}
+	l.heavyState.Mu.Lock()
+	bypassed := l.heavyState.DeferredRetried[tip]
+	l.heavyState.Mu.Unlock()
+	if bypassed || !l.heavyRunDeferredPastTip(ctx, tip) {
+		return false
+	}
+	l.heavyState.Mu.Lock()
+	defer l.heavyState.Mu.Unlock()
+	if l.heavyState.DeferredRetried[tip] {
+		return false
+	}
+	if l.heavyState.DeferredRetried == nil {
+		l.heavyState.DeferredRetried = map[string]bool{}
+	}
+	l.heavyState.DeferredRetried[tip] = true
+	return true
+}
+
+// heavyRunDeferredPastTip reports whether the newest heavy run is red and records a repair
+// deferred to proof of exactly tip (the advanced trunk tip). A later tip that the same red
+// result does not name earns no bypass. Only the focused-check-passed-on-advanced-trunk note
+// counts (see fixer.DeferredRepairPrefixes); a commit the red run proved is not an advance,
+// so it never qualifies.
+func (l *Loop) heavyRunDeferredPastTip(ctx context.Context, tip string) bool {
+	if l == nil || l.cfg.Root == "" || tip == "" {
+		return false
+	}
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "heavy.json"))
+	if err != nil {
+		return false
+	}
+	var run heavy.HeavyRun
+	if json.Unmarshal(raw, &run) != nil || run.Result != "red" {
+		return false
+	}
+	for _, check := range run.Checks {
+		for _, prefix := range deferredRepairPrefixes(check.Detail) {
+			named, err := heavy.GitOutput(ctx, l.cfg.Root, "rev-parse", "--verify", prefix+"^{commit}")
+			if err != nil || named == run.TipSHA || named == run.BaseSHA {
+				continue
+			}
+			if named == tip {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // heavyFaultOpen reports whether the heavy-fault alarm is open.
 func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
 	if l == nil || l.cfg.Store == "" {
@@ -217,6 +290,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	}
 	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
 	faultRetry := false
+	deferredRetry := false
 	if !alreadyRunningDetached && tip != "" {
 		if l.heavyFaultCeilingReached(ctx, tip) {
 			l.reportf("loop: heavy proof circuit breaker: tip %s exhausted its one automatic retry; whale escalation remains active\n", shortSHA(tip))
@@ -228,7 +302,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			return nil
 		}
 		faultRetry = l.faultRetryOwed(ctx, tip)
-		if due, _ := l.heavyCadenceDue(ctx, tip); !due && !faultRetry {
+		deferredRetry = l.deferredRepairOwed(ctx, tip)
+		if due, _ := l.heavyCadenceDue(ctx, tip); !due && !faultRetry && !deferredRetry {
 			return nil
 		}
 	}
@@ -243,6 +318,12 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	l.heavyState.Running = true
 	if faultRetry {
 		l.heavyState.FaultRetried = tip
+	}
+	if deferredRetry {
+		if l.heavyState.DeferredRetried == nil {
+			l.heavyState.DeferredRetried = map[string]bool{}
+		}
+		l.heavyState.DeferredRetried[tip] = true
 	}
 	// Detach from a per-examination context so finishing the landing's examination
 	// does not cancel the proof, while still stopping when the loop itself stops.
@@ -360,7 +441,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			if heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
 				newest := l.heavyState.Wanted
 				l.heavyState.Mu.Unlock()
-				if due, _ := l.heavyCadenceDue(heavyCtx, newest); !due {
+				if due, _ := l.heavyCadenceDue(heavyCtx, newest); !due && !l.claimDeferredBypass(heavyCtx, newest) {
 					l.heavyState.Mu.Lock()
 					if l.heavyState.Wanted == newest {
 						l.heavyState.Running = false
@@ -369,7 +450,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					}
 					newest = l.heavyState.Wanted
 					l.heavyState.Mu.Unlock()
-					if due, _ = l.heavyCadenceDue(heavyCtx, newest); !due {
+					if due, _ = l.heavyCadenceDue(heavyCtx, newest); !due && !l.claimDeferredBypass(heavyCtx, newest) {
 						l.heavyState.Mu.Lock()
 						l.heavyState.Running = false
 						l.heavyState.Mu.Unlock()
@@ -1012,7 +1093,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 				}
 				l.heavyState.Mu.Unlock()
 				if !superseded {
-					if due, _ := l.heavyCadenceDue(heavyCtx, checkTip); !due {
+					if due, _ := l.heavyCadenceDue(heavyCtx, checkTip); !due && !l.claimDeferredBypass(heavyCtx, checkTip) {
 						l.heavyState.Mu.Lock()
 						l.heavyState.Running = false
 						l.heavyState.Mu.Unlock()
