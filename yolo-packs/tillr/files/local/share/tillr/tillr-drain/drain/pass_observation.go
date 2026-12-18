@@ -379,6 +379,7 @@ func (l *Loop) endSession() {
 	if err == nil {
 		defer s.Close()
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			tx.SuppressNotify()
 			_, err := tx.Exec(`UPDATE drain_sessions SET ended_at = ? WHERE session_id = ?`, l.cfg.Now().UnixMilli(), l.sessionID)
 			return err
 		})

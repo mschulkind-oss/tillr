@@ -34,6 +34,8 @@ func RecordSettlementSpend(ctx context.Context, storePath, sessionID, passID, or
 	}
 	carried := origin == "" || origin != sessionID
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		// Spend accounting is telemetry; recording it must not wake queue subscribers.
+		tx.SuppressNotify()
 		// A retried reader settles alongside finished siblings. Their original
 		// accounting belongs to its first pass, not every subsequent group pass.
 		var prior int
