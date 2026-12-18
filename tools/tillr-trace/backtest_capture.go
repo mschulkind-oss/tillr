@@ -68,11 +68,16 @@ func backtestGit(dir string, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// backtestCheckoutAdd makes work a standalone shallow checkout of sha. The
-// checkout has its own object store and ref namespace, so refs/tillr/runs/* and
-// the repository's branches are not visible from it, and .tillr/ is removed if
-// sha tracks it. The returned cleanup removes work.
-func backtestCheckoutAdd(repo, sha, work string) (func(), error) {
+// backtestCheckoutAdd makes work a standalone full checkout of shas[0], detached.
+// The first commit is the case's base_sha; the rest are commits the brief cites.
+// Every listed commit is fetched with its history, so each one resolves inside
+// the checkout. The checkout has its own object store and ref namespace, so
+// refs/tillr/runs/* and the repository's branches are not visible from it, and
+// .tillr/ is removed if shas[0] tracks it. The returned cleanup removes work.
+func backtestCheckoutAdd(repo, work string, shas ...string) (func(), error) {
+	if len(shas) == 0 {
+		return nil, fmt.Errorf("backtest checkout needs a base commit")
+	}
 	abs, err := filepath.Abs(repo)
 	if err != nil {
 		return nil, err
@@ -81,10 +86,11 @@ func backtestCheckoutAdd(repo, sha, work string) (func(), error) {
 		return nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(work) }
+	fetch := append([]string{"fetch", "--quiet", "--no-tags", "file://" + abs}, shas...)
 	steps := [][]string{
 		{"init", "--quiet"},
-		{"fetch", "--quiet", "--no-tags", "--depth=1", "file://" + abs, sha},
-		{"-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", sha},
+		fetch,
+		{"-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", shas[0]},
 	}
 	for _, step := range steps {
 		if _, err := backtestGit(work, step...); err != nil {

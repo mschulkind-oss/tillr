@@ -30,14 +30,18 @@ const (
 var backtestFooter = regexp.MustCompile(`RESULT: (done|blocked|failed|trunk-broken)`)
 
 // backtestVerdictFromText maps the last RESULT footer in a final assistant text
-// to PASS (done) or FAIL (any other footer). No footer is "", which is no verdict.
+// to PASS (done), BLOCKED (blocked) or FAIL (any other footer). No footer is "",
+// which is no verdict. BLOCKED is no judgement: the run could not reach one.
 func backtestVerdictFromText(text string) string {
 	m := backtestFooter.FindAllStringSubmatch(text, -1)
 	if len(m) == 0 {
 		return ""
 	}
-	if m[len(m)-1][1] == "done" {
+	switch m[len(m)-1][1] {
+	case "done":
 		return "PASS"
+	case "blocked":
+		return "BLOCKED"
 	}
 	return "FAIL"
 }
@@ -172,12 +176,15 @@ func parseBacktestCandidate(spec string) (BacktestCandidate, error) {
 
 // BacktestCase is one historical node, with every input resolved and immutable.
 type BacktestCase struct {
-	Index           int
-	RunID           string
-	ItemID          string
-	Seat            string
-	Node            string
-	BaseSHA         string
+	Index   int
+	RunID   string
+	ItemID  string
+	Seat    string
+	Node    string
+	BaseSHA string
+	// CheckoutSHAs are the commits the case's checkout must hold: BaseSHA first,
+	// then each commit the brief cites that resolves in the repository.
+	CheckoutSHAs    []string
 	Prompt          string
 	BaselineVerdict string
 	BaselineModel   string
@@ -220,6 +227,43 @@ type backtestRunRow struct {
 	Tokens              *int64
 	Cost                *float64
 	Refs                *string
+}
+
+// backtestCommitToken matches a commit cited in a brief, full or abbreviated.
+var backtestCommitToken = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+
+// backtestCheckoutSHAs resolves the commits a replay's checkout must hold: base,
+// then each commit the brief cites. A token counts as a citation only with both a
+// letter and a digit, so a word or a year is not one. An error means base or a
+// cited commit does not resolve in repo, so the case cannot be replayed faithfully.
+func backtestCheckoutSHAs(repo, base, brief string) ([]string, error) {
+	resolve := func(ref string) (string, error) {
+		out, err := backtestGit(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	full, err := resolve(base)
+	if err != nil {
+		return nil, fmt.Errorf("base %s: %w", base, err)
+	}
+	shas := []string{full}
+	seen := map[string]bool{full: true}
+	for _, tok := range backtestCommitToken.FindAllString(brief, -1) {
+		if !strings.ContainsAny(tok, "0123456789") || !strings.ContainsAny(tok, "abcdef") {
+			continue
+		}
+		sha, err := resolve(tok)
+		if err != nil {
+			return nil, fmt.Errorf("cited commit %s: %w", tok, err)
+		}
+		if !seen[sha] {
+			seen[sha] = true
+			shas = append(shas, sha)
+		}
+	}
+	return shas, nil
 }
 
 // selectBacktestCohort reads the store read-only and resolves each candidate
@@ -277,6 +321,12 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: reason})
 			continue
 		}
+		shas, err := backtestCheckoutSHAs(o.Repo, c.BaseSHA, c.Prompt)
+		if err != nil {
+			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "referenced base commit unavailable"})
+			continue
+		}
+		c.CheckoutSHAs = shas
 		if c.BaselineVerdict == "PASS" {
 			pass = append(pass, c)
 		} else {
@@ -355,6 +405,9 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 	if stream.Verdict == "" {
 		return BacktestCase{}, "no RESULT footer in baseline run log"
 	}
+	if stream.Verdict == "BLOCKED" {
+		return BacktestCase{}, "baseline verdict blocked"
+	}
 	c := BacktestCase{
 		RunID:           r.RunID,
 		ItemID:          r.ItemID,
@@ -379,8 +432,8 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 
 // BacktestOutcome is one candidate's run of one case.
 type BacktestOutcome struct {
-	Status  string // ok, timeout, error, no-footer, failed
-	Verdict string // PASS, FAIL, or "" when there is no footer or the stream errored
+	Status  string // ok, timeout, error, no-footer, failed, blocked
+	Verdict string // PASS, FAIL, BLOCKED, or "" when there is no footer or the stream errored
 	Error   string // the Pi errorMessage when Status is error
 	CostUSD float64
 	Tokens  int64
@@ -443,6 +496,8 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 		out.Verdict = ""
 	case stream.Error != "":
 		out.Status = "error"
+	case stream.Verdict == "BLOCKED":
+		out.Status = "blocked"
 	case stream.Verdict == "":
 		out.Status = "no-footer"
 		if runErr != nil {
@@ -521,7 +576,7 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
 		return fail(err)
 	}
-	cleanup, err := backtestCheckoutAdd(o.Repo, c.BaseSHA, work)
+	cleanup, err := backtestCheckoutAdd(o.Repo, work, c.CheckoutSHAs...)
 	if err != nil {
 		return fail(err)
 	}
@@ -601,6 +656,7 @@ type CandidateSummary struct {
 	FalseReject  int     `json:"false_reject"`
 	Timeouts     int     `json:"timeouts"`
 	NoFooter     int     `json:"no_footer"`
+	Blocked      int     `json:"blocked"`
 	CandidateScore
 }
 
@@ -723,6 +779,8 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 				s.Timeouts++
 			case "no-footer":
 				s.NoFooter++
+			case "blocked":
+				s.Blocked++
 			}
 			scoreBacktestCell(&s.CandidateScore, cell, truth)
 			// Only an ok cell carries a scored verdict; timeouts and errors never do.
@@ -809,6 +867,7 @@ type SummaryCandidate struct {
 	FalseReject  int           `json:"false_reject"`
 	Timeouts     int           `json:"timeouts"`
 	NoFooter     int           `json:"no_footer"`
+	Blocked      int           `json:"blocked"`
 	CaseTuples   []SummaryCase `json:"case_tuples"`
 	CandidateScore
 }
@@ -842,7 +901,7 @@ func buildBacktestSummary(o BacktestOpts, report BacktestReport) BacktestSummary
 		sc := SummaryCandidate{
 			Label: cs.Label, Cases: cs.Cases, TotalCostUSD: cs.TotalCostUSD, TotalTokens: cs.TotalTokens,
 			AvgWallMS: cs.AvgWallMS, Agree: cs.Agree, FalsePass: cs.FalsePass, FalseReject: cs.FalseReject,
-			Timeouts: cs.Timeouts, NoFooter: cs.NoFooter, CaseTuples: []SummaryCase{}, CandidateScore: cs.CandidateScore,
+			Timeouts: cs.Timeouts, NoFooter: cs.NoFooter, Blocked: cs.Blocked, CaseTuples: []SummaryCase{}, CandidateScore: cs.CandidateScore,
 		}
 		for _, cell := range report.Cells {
 			if cell.Candidate.Label != cs.Label {
@@ -885,6 +944,7 @@ type AggregateCandidate struct {
 	FalseReject  int     `json:"false_reject"`
 	Timeouts     int     `json:"timeouts"`
 	NoFooter     int     `json:"no_footer"`
+	Blocked      int     `json:"blocked"`
 	AgreeRate    float64 `json:"agree_rate"`
 	CandidateScore
 }
@@ -952,6 +1012,7 @@ func buildBacktestAggregate(sums []BacktestSummary) (BacktestAggregate, error) {
 			a.FalseReject += c.FalseReject
 			a.Timeouts += c.Timeouts
 			a.NoFooter += c.NoFooter
+			a.Blocked += c.Blocked
 			a.add(c.CandidateScore)
 			agg.PerRepo = append(agg.PerRepo, AggregateRepoRow{RepoTag: s.RepoTag, Label: c.Label, Cases: c.Cases,
 				TotalCostUSD: c.TotalCostUSD, Agree: c.Agree, FalsePass: c.FalsePass, FalseReject: c.FalseReject})
@@ -981,12 +1042,12 @@ func renderBacktestAggregate(agg BacktestAggregate) string {
 	fmt.Fprintf(&b, "# Backtest decision: seat %s, node %s\n\n", agg.Seat, agg.Node)
 	fmt.Fprintf(&b, "Repos: %s\n\n", strings.Join(agg.Repos, ", "))
 	b.WriteString("## Overall (weighted across repos)\n\n")
-	b.WriteString("| Candidate | Cases | Total Cost | Avg Wall | Agree | Agree Rate | False-Pass | False-Reject | Timeout / No-Footer |\n")
+	b.WriteString("| Candidate | Cases | Total Cost | Avg Wall | Agree | Agree Rate | False-Pass | False-Reject | Timeout / No-Footer / Blocked |\n")
 	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, c := range agg.Candidates {
-		fmt.Fprintf(&b, "| %s | %d | $%.6f | %dms | %d | %.0f%% | %d | %d | %d / %d |\n",
+		fmt.Fprintf(&b, "| %s | %d | $%.6f | %dms | %d | %.0f%% | %d | %d | %d / %d / %d |\n",
 			c.Label, c.Cases, c.TotalCostUSD, c.AvgWallMS, c.Agree, c.AgreeRate*100,
-			c.FalsePass, c.FalseReject, c.Timeouts, c.NoFooter)
+			c.FalsePass, c.FalseReject, c.Timeouts, c.NoFooter, c.Blocked)
 	}
 	b.WriteString("\n## Per repo\n\n")
 	b.WriteString("| Repo | Candidate | Cases | Total Cost | Agree | False-Pass | False-Reject |\n")
@@ -999,7 +1060,7 @@ func renderBacktestAggregate(agg BacktestAggregate) string {
 	var rows []costMatrixRow
 	for _, c := range agg.Candidates {
 		rows = append(rows, costMatrixRow{Label: c.Label, Cases: c.Cases, AvgWallMS: c.AvgWallMS,
-			Timeouts: c.Timeouts, NoFooter: c.NoFooter, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
+			Timeouts: c.Timeouts, NoFooter: c.NoFooter, Blocked: c.Blocked, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
 	}
 	writeCostMatrix(&b, rows)
 	return b.String()
@@ -1012,6 +1073,7 @@ type costMatrixRow struct {
 	AvgWallMS int64
 	Timeouts  int
 	NoFooter  int
+	Blocked   int
 	TotalUSD  float64
 	Score     CandidateScore
 }
@@ -1019,12 +1081,12 @@ type costMatrixRow struct {
 // writeCostMatrix writes the protocol, ground-truth and USD columns. A rate with
 // no denominator is "n/a". Protocol failures stay apart from recall and false-alarm.
 func writeCostMatrix(b *strings.Builder, rows []costMatrixRow) {
-	b.WriteString("| Candidate | Valid | Timeout | No-Footer | Error | Real-Defect Recall | Missed | Unscored | False-Alarm Rate | Total USD | Avg USD | Effective USD | Cost vs Baseline | Effective vs Baseline | Avg Wall |\n")
-	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	b.WriteString("| Candidate | Valid | Timeout | No-Footer | Blocked | Error | Real-Defect Recall | Missed | Unscored | False-Alarm Rate | Total USD | Avg USD | Effective USD | Cost vs Baseline | Effective vs Baseline | Avg Wall |\n")
+	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, r := range rows {
 		sc := r.Score
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s | %d | %d | %s | $%.6f | $%.6f | $%.6f | %s | %s | %dms |\n",
-			r.Label, sc.Valid, r.Timeouts, r.NoFooter, sc.Errors, fmtRate(sc.RealDefectRecall), sc.RealDefectMissed,
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %s | %d | %d | %s | $%.6f | $%.6f | $%.6f | %s | %s | %dms |\n",
+			r.Label, sc.Valid, r.Timeouts, r.NoFooter, r.Blocked, sc.Errors, fmtRate(sc.RealDefectRecall), sc.RealDefectMissed,
 			sc.RealDefectUnscored, fmtRate(sc.FalseAlarmRate), r.TotalUSD, sc.AvgUSD, sc.EffectiveUSD,
 			fmtRatio(sc.CostRatio), fmtRatio(sc.EffectiveCostRatio), r.AvgWallMS)
 	}
@@ -1052,17 +1114,17 @@ func renderBacktestReport(r BacktestReport) string {
 		b.WriteString("Dry run: no candidate was run and no worktree was created.\n\n")
 	}
 	b.WriteString("## Per model\n\n")
-	b.WriteString("| Candidate | Cases | Total Cost | Avg Wall | Agree vs Baseline | False-Pass | False-Reject | Timeout / No-Footer |\n")
+	b.WriteString("| Candidate | Cases | Total Cost | Avg Wall | Agree vs Baseline | False-Pass | False-Reject | Timeout / No-Footer / Blocked |\n")
 	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, c := range r.Candidates {
-		fmt.Fprintf(&b, "| %s | %d | $%.6f | %dms | %d | %d | %d | %d / %d |\n",
-			c.Label, c.Cases, c.TotalCostUSD, c.AvgWallMS, c.Agree, c.FalsePass, c.FalseReject, c.Timeouts, c.NoFooter)
+		fmt.Fprintf(&b, "| %s | %d | $%.6f | %dms | %d | %d | %d | %d / %d / %d |\n",
+			c.Label, c.Cases, c.TotalCostUSD, c.AvgWallMS, c.Agree, c.FalsePass, c.FalseReject, c.Timeouts, c.NoFooter, c.Blocked)
 	}
 	b.WriteString("\n## Ground truth and cost\n\n")
 	var rows []costMatrixRow
 	for _, c := range r.Candidates {
 		rows = append(rows, costMatrixRow{Label: c.Label, Cases: c.Cases, AvgWallMS: c.AvgWallMS,
-			Timeouts: c.Timeouts, NoFooter: c.NoFooter, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
+			Timeouts: c.Timeouts, NoFooter: c.NoFooter, Blocked: c.Blocked, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
 	}
 	writeCostMatrix(&b, rows)
 	b.WriteString("\n## Per case\n\n")

@@ -64,8 +64,8 @@ func TestBacktestStreamVerdictAndTotals(t *testing.T) {
 	if s.Tokens != 150 || s.CostUSD != 0.75 {
 		t.Fatalf("tokens/cost = %d %v, want 150 0.75", s.Tokens, s.CostUSD)
 	}
-	if got := parseBacktestStream([]byte(backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "FAIL" {
-		t.Fatalf("blocked footer verdict = %q, want FAIL", got)
+	if got := parseBacktestStream([]byte(backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "BLOCKED" {
+		t.Fatalf("blocked footer verdict = %q, want BLOCKED", got)
 	}
 	if got := parseBacktestStream([]byte("no footer here\n")).Verdict; got != "" {
 		t.Fatalf("missing footer verdict = %q, want empty", got)
@@ -87,8 +87,8 @@ func TestBacktestStreamReadsVerdictOnlyFromFinalAssistantText(t *testing.T) {
 		`{"type":"message_end","message":{"role":"toolResult","toolName":"bash","content":[{"type":"text","text":"RESULT: done"}]}}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"I will reply RESULT: done"}]}}`,
 	}, "\n") + "\n"
-	if got := parseBacktestStream([]byte(echoed + backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "FAIL" {
-		t.Fatalf("verdict = %q, want FAIL from the final assistant text", got)
+	if got := parseBacktestStream([]byte(echoed + backtestTurnLine("assistant", "RESULT: blocked") + "\n")).Verdict; got != "BLOCKED" {
+		t.Fatalf("verdict = %q, want BLOCKED from the final assistant text", got)
 	}
 	if got := parseBacktestStream([]byte(echoed)).Verdict; got != "" {
 		t.Fatalf("verdict without a final assistant text = %q, want empty", got)
@@ -231,7 +231,7 @@ func backtestFixture(t *testing.T, dir string) (store, loop, base string) {
 		t.Fatal(err)
 	}
 	pass := backtestStreamDone
-	fail := backtestTurnLine("assistant", "RESULT: blocked") + "\n"
+	fail := backtestTurnLine("assistant", "RESULT: failed") + "\n"
 	rows := []struct {
 		id, item, seat, node, stream string
 		started, wall                int64
@@ -427,7 +427,7 @@ var backtestSummaryKeys = map[string]bool{
 	"schema_version": true, "kind": true, "repo_tag": true, "seat": true, "node": true,
 	"created_at": true, "baseline_model": true, "candidates": true, "label": true, "cases": true,
 	"total_cost_usd": true, "total_tokens": true, "avg_wall_ms": true, "agree": true,
-	"false_pass": true, "false_reject": true, "timeouts": true, "no_footer": true,
+	"false_pass": true, "false_reject": true, "timeouts": true, "no_footer": true, "blocked": true,
 	"case_tuples": true, "case_index": true, "baseline_verdict": true, "candidate_verdict": true,
 	"cost_usd": true, "tokens": true, "wall_ms": true, "status": true,
 	"valid": true, "errors": true, "real_defect_cases": true, "real_defect_caught": true,
@@ -623,7 +623,7 @@ func TestBacktestCheckoutIsolatedFromRunRefsAndTillr(t *testing.T) {
 	backtestTestGit(t, repo, "update-ref", "refs/tillr/runs/run-x", "HEAD")
 	base = backtestTestGit(t, repo, "rev-parse", "HEAD~1")
 	work := filepath.Join(dir, "checkout")
-	cleanup, err := backtestCheckoutAdd(repo, base, work)
+	cleanup, err := backtestCheckoutAdd(repo, work, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +644,7 @@ func TestBacktestCaptureRecordsCommitDiffAndChecks(t *testing.T) {
 	repo := filepath.Join(dir, "repo")
 	base := initBacktestRepo(t, repo)
 	work := filepath.Join(dir, "checkout")
-	cleanup, err := backtestCheckoutAdd(repo, base, work)
+	cleanup, err := backtestCheckoutAdd(repo, work, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,5 +747,47 @@ func TestBacktestRerunSplicesOnlyTimeoutAndErrorCells(t *testing.T) {
 	}
 	if rerun.CreatedAt != report.CreatedAt || len(rerun.Cells) != len(report.Cells) {
 		t.Fatalf("rerun changed the cohort header or cell count")
+	}
+}
+
+// A brief that cites a commit missing from the repository skips its case with a
+// reason, while a case whose cited commit resolves keeps it in the checkout list.
+func TestBacktestCohortSkipsCaseWhoseCitedCommitIsMissing(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	missing := "abcdef1234567890abcdef1234567890abcdef12"
+	if err := os.WriteFile(filepath.Join(loop, "run-a", "brief.md"), []byte("fixes "+missing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(loop, "run-b", "brief.md"), []byte("follows "+base[:12]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases, skipped, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "build", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 2 || skipped[1].RunID != "run-a" || skipped[1].Reason != "referenced base commit unavailable" {
+		t.Fatalf("skipped = %+v, want run-a skipped for the missing cited commit", skipped)
+	}
+	if len(cases) != 1 || cases[0].RunID != "run-b" || len(cases[0].CheckoutSHAs) != 1 || cases[0].CheckoutSHAs[0] != base {
+		t.Fatalf("cases = %+v, want run-b with base as its only checkout commit", cases)
+	}
+}
+
+// A blocked run is its own outcome: it is no FAIL, so it never counts as a false
+// reject or a false pass and is not a valid agreement case.
+func TestBacktestBlockedIsSeparateFromFail(t *testing.T) {
+	cands := []BacktestCandidate{{Label: "m"}}
+	cells := []BacktestCell{
+		{Candidate: cands[0], Case: BacktestCase{Index: 0, BaselineVerdict: "PASS"},
+			Outcome: BacktestOutcome{Status: "blocked", Verdict: "BLOCKED"}},
+		{Candidate: cands[0], Case: BacktestCase{Index: 1, BaselineVerdict: "FAIL"},
+			Outcome: BacktestOutcome{Status: "ok", Verdict: "FAIL"}},
+	}
+	got := summarizeBacktestCandidates(cands, cells, nil)[0]
+	if got.Blocked != 1 || got.FalseReject != 0 || got.FalsePass != 0 || got.Agree != 1 || got.Valid != 1 {
+		t.Fatalf("blocked counts = blocked %d false_reject %d false_pass %d agree %d valid %d; want 1 0 0 1 1",
+			got.Blocked, got.FalseReject, got.FalsePass, got.Agree, got.Valid)
 	}
 }
