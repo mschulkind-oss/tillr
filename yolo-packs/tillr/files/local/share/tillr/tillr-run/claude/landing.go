@@ -84,6 +84,7 @@ var (
 	unchangedRe         = regexp.MustCompile(`(?m)^## Workflow node\n\nRun only node .+ on the .+ seat; access: write\.\nAn unchanged piece may finish without a commit\.$`)
 	nodeNoChgRe         = regexp.MustCompile(`(?m)^\nRun only node .+ on the .+ seat; access: (?:read_only|write)\.\nA reproduced no-change finding may finish with no_change\.$`)
 	plainNoChgRe        = regexp.MustCompile(`(?m)^A reproduced no-change finding may finish with no_change\.$`)
+	replyOnlyRe         = regexp.MustCompile(`(?m)^A reply-only comment run may finish without a commit\.$`)
 	shSafeRe            = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 )
 
@@ -1912,6 +1913,16 @@ func AllowsUnchangedPiece(briefPath string) bool {
 		return false
 	}
 	return unchangedRe.MatchString(text)
+}
+
+// AllowsReplyOnly reports whether briefPath authorizes a comment run to finish
+// with RESULT: done after writing its replies file and no commit.
+func AllowsReplyOnly(briefPath string) bool {
+	text, ok := readBriefBeforeSavedWordsPath(briefPath)
+	if !ok {
+		return false
+	}
+	return replyOnlyRe.MatchString(text)
 }
 
 // AllowsNoChange reports whether briefPath authorizes a no_change ending.

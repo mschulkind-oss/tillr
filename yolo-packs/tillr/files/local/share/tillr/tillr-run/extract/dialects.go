@@ -455,13 +455,13 @@ func normalizeWindow(info map[string]any) *WindowInfo {
 	return w
 }
 
-// claudeWindow reads a Claude rate_limit_event window. A rejected 5-hour window with no
-// utilization figure is spent: Claude rejects a request only once that limit is reached, so
-// the report must read fraction 1, or the post-gate reader misclassifies the refusal. Other
-// windows and native-agent windows keep their reported utilization, unknown when absent.
+// claudeWindow reads a Claude rate_limit_event window. A rejected subscription window (5-hour
+// or 7-day) with no utilization figure is spent: Claude rejects a request only once that limit
+// is reached, so the report must read fraction 1, or the post-gate reader misclassifies the
+// refusal. Native-agent windows keep their reported utilization, unknown when absent.
 func claudeWindow(info map[string]any) *WindowInfo {
 	w := normalizeWindow(info)
-	if w != nil && w.Utilization == nil && w.Status == "rejected" && w.RateLimitType == "five_hour" {
+	if w != nil && w.Utilization == nil && w.Status == "rejected" && (w.RateLimitType == "five_hour" || w.RateLimitType == "seven_day") {
 		u := 1.0
 		w.Utilization = &u
 	}

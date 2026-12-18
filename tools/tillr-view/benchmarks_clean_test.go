@@ -71,6 +71,7 @@ func TestCleanBenchCopiedTextCases(t *testing.T) {
 		{name: "plain escape text left and listed", in: `schema \u0024`, want: `schema \u0024`, currency: true},
 		{name: "json actual_usd member", in: `{"actual_usd":1.25,"ok":true}`, want: `{"ok":true}`, price: true},
 		{name: "nested shadow_usd and mpi_profile", in: `{"note":"{\"shadow_usd\":2}","mpi_profile":"list"}`, want: `{"note":"{}"}`, price: true},
+		{name: "ppi_anchor, ppi_shape_source, and ppi_index", in: `{"ppi_anchor":"claude-sonnet-4-6","ppi_shape_source":"run","ppi_index":1.25,"ok":true}`, want: `{"ok":true}`, price: true},
 		{name: "array key avg_usd element", in: `[{"key":"avg_usd","value":3}]`, want: `[]`, price: true},
 		{name: "diff baseline_usd line", in: `+  "baseline_usd": 4,`, want: `+  "price_omitted":null,`, price: true},
 		{name: "diff blended_usd json line", in: `+{"blended_usd":3}`, want: `+{"price_omitted":null}`, price: true},

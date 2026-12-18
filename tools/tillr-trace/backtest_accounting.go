@@ -19,15 +19,19 @@ const (
 
 // BacktestByModelTelemetry holds per-model usage breakdown from tokenbadger run-summary.
 type BacktestByModelTelemetry struct {
-	Model            string   `json:"model"`
-	Turns            *int     `json:"turns,omitempty"`
-	InputTokens      *int64   `json:"input_tokens,omitempty"`
-	CacheReadTokens  *int64   `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
-	OutputTokens     *int64   `json:"output_tokens,omitempty"`
-	ReasoningTokens  *int64   `json:"reasoning_tokens,omitempty"`
-	ActualUSD        *float64 `json:"actual_usd,omitempty"`
-	ShadowUSD        *float64 `json:"shadow_usd,omitempty"`
+	Model                  string   `json:"model"`
+	Turns                  *int     `json:"turns,omitempty"`
+	InputTokens            *int64   `json:"input_tokens,omitempty"`
+	CacheReadTokens        *int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens       *int64   `json:"cache_write_tokens,omitempty"`
+	OutputTokens           *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens        *int64   `json:"reasoning_tokens,omitempty"`
+	ActualUSD              *float64 `json:"actual_usd,omitempty"`
+	ShadowUSD              *float64 `json:"shadow_usd,omitempty"`
+	BlendedUSD             *float64 `json:"blended_usd,omitempty"`
+	PPICostUSD             *float64 `json:"ppi_cost_usd,omitempty"`
+	PPIIndex               *float64 `json:"ppi_index,omitempty"`
+	PPIEffectiveUSDPerMTok *float64 `json:"ppi_effective_usd_per_mtok,omitempty"`
 }
 
 // BacktestTelemetry records per-cell token, cache, timing, and cost telemetry
@@ -46,6 +50,8 @@ type BacktestTelemetry struct {
 	CacheHitPct            *float64                   `json:"cache_hit_pct,omitempty"`
 	ColdDrops              *int                       `json:"cold_drops,omitempty"`
 	ColdDropWindowSec      int                        `json:"cold_drop_window_sec,omitempty"`
+	EligiblePairsUnder5m   *int                       `json:"eligible_pairs_under_5m,omitempty"`
+	TTFTGrain              string                     `json:"ttft_grain,omitempty"`
 	TTFTMsP50              *float64                   `json:"ttft_ms_p50,omitempty"`
 	TTFTMsP90              *float64                   `json:"ttft_ms_p90,omitempty"`
 	TTFTProvenance         string                     `json:"ttft_provenance,omitempty"`
@@ -54,10 +60,11 @@ type BacktestTelemetry struct {
 	ShadowUSD              *float64                   `json:"shadow_usd,omitempty"`
 	ShadowBasis            string                     `json:"shadow_basis,omitempty"`
 	BlendedUSD             *float64                   `json:"blended_usd,omitempty"`
-	MPIProfile             string                     `json:"mpi_profile,omitempty"`
-	MPIIndex               *float64                   `json:"mpi_index,omitempty"`
-	MPIEffectiveUSDPerMTok *float64                   `json:"mpi_effective_usd_per_mtok,omitempty"`
-	MPICostUSD             *float64                   `json:"mpi_cost_usd,omitempty"`
+	PPIAnchor              string                     `json:"ppi_anchor,omitempty"`
+	PPIShapeSource         string                     `json:"ppi_shape_source,omitempty"`
+	PPIIndex               *float64                   `json:"ppi_index,omitempty"`
+	PPIEffectiveUSDPerMTok *float64                   `json:"ppi_effective_usd_per_mtok,omitempty"`
+	PPICostUSD             *float64                   `json:"ppi_cost_usd,omitempty"`
 	ByModel                []BacktestByModelTelemetry `json:"by_model,omitempty"`
 	NullReasons            map[string]string          `json:"null_reasons,omitempty"`
 	Warnings               []string                   `json:"warnings,omitempty"`
@@ -65,15 +72,18 @@ type BacktestTelemetry struct {
 
 // accountingRequest carries the isolated run context needed to summarize telemetry.
 type accountingRequest struct {
-	RunHome    string
-	Harness    string
-	Seat       string
-	WallMs     int64
-	Tokens     int64
-	CostUSD    float64
-	Since      *time.Time
-	AsOf       *time.Time
-	MPIProfile string
+	RunHome      string
+	Harness      string
+	Seat         string
+	WallMs       int64
+	Tokens       int64
+	CostUSD      float64
+	Since        *time.Time
+	AsOf         *time.Time
+	PPIShape     string
+	PPIShapeFile string
+	PPIAnchor    string
+	CardVersion  string
 }
 
 type accountingProvider interface {
@@ -153,8 +163,17 @@ func (p *tokenBadgerProvider) SummarizeRun(ctx context.Context, req accountingRe
 		"--home", req.RunHome,
 		"--no-default-homes",
 		"--agent", mapRunSummaryAgent(req.Harness),
-		"--mpi-profile", selectMPIProfile(req.Seat, req.MPIProfile),
+		"--ppi-shape", selectPPIShape(req.PPIShape),
 		"--format", "json",
+	}
+	if v := strings.TrimSpace(req.PPIShapeFile); v != "" {
+		args = append(args, "--ppi-shape-file", v)
+	}
+	if v := strings.TrimSpace(req.PPIAnchor); v != "" {
+		args = append(args, "--ppi-anchor", v)
+	}
+	if v := strings.TrimSpace(req.CardVersion); v != "" {
+		args = append(args, "--card-version", v)
 	}
 	if req.Since != nil {
 		args = append(args, "--since", req.Since.UTC().Format(time.RFC3339))
@@ -171,8 +190,15 @@ func (p *tokenBadgerProvider) SummarizeRun(ctx context.Context, req accountingRe
 			return p.errorTelemetry(parseErr.Error()), parseErr
 		}
 		return tel, nil
-	case 2:
-		return p.noObservationsTelemetry(), nil
+	case 1:
+		tel := p.noObservationsTelemetry()
+		if trimmed := bytes.TrimSpace(stdout); len(trimmed) > 0 {
+			var out runSummaryOutput
+			if json.Unmarshal(trimmed, &out) == nil && len(out.Warnings) > 0 {
+				tel.Warnings = out.Warnings
+			}
+		}
+		return tel, nil
 	default:
 		msg := fmt.Sprintf("tokenbadger run-summary failed (exit %d): %s", exitCode, strings.TrimSpace(stderr))
 		if err != nil && strings.TrimSpace(stderr) == "" {
@@ -230,21 +256,34 @@ func mapRunSummaryAgent(harness string) string {
 	}
 }
 
-func selectMPIProfile(seat, override string) string {
-	if strings.TrimSpace(override) != "" {
-		return strings.TrimSpace(override)
+func selectPPIShape(override string) string {
+	if v := strings.TrimSpace(override); v != "" {
+		return v
 	}
-	switch strings.ToLower(strings.TrimSpace(seat)) {
-	case "design", "brainstormer", "review":
-		return "designer"
-	default:
-		return "workhorse"
-	}
+	return "run"
+}
+
+type runSummaryByModel struct {
+	Model  string `json:"model"`
+	Turns  *int   `json:"turns"`
+	Tokens struct {
+		Input      *int64 `json:"input"`
+		CacheRead  *int64 `json:"cache_read"`
+		CacheWrite *int64 `json:"cache_write"`
+		Output     *int64 `json:"output"`
+		Reasoning  *int64 `json:"reasoning"`
+	} `json:"tokens"`
+	ActualUSD              *float64 `json:"actual_usd"`
+	ShadowUSD              *float64 `json:"shadow_usd"`
+	BlendedUSD             *float64 `json:"blended_usd"`
+	PPICostUSD             *float64 `json:"ppi_cost_usd"`
+	PPIIndex               *float64 `json:"ppi_index"`
+	PPIEffectiveUSDPerMTok *float64 `json:"ppi_effective_usd_per_mtok"`
 }
 
 type runSummaryOutput struct {
-	SchemaVersion int                        `json:"schema_version"`
-	ByModel       []BacktestByModelTelemetry `json:"by_model"`
+	SchemaVersion int                 `json:"schema_version"`
+	ByModel       []runSummaryByModel `json:"by_model"`
 	Tokens        struct {
 		Input      *int64 `json:"input"`
 		CacheRead  *int64 `json:"cache_read"`
@@ -253,31 +292,32 @@ type runSummaryOutput struct {
 		Reasoning  *int64 `json:"reasoning"`
 	} `json:"tokens"`
 	Cache struct {
-		CacheHitPct       *float64 `json:"cache_hit_pct"`
-		ColdDrops         *int     `json:"cold_drops"`
-		ColdDropWindowSec int      `json:"cold_drop_window_sec"`
+		CacheHitPct          *float64 `json:"cache_hit_pct"`
+		ColdDrops            *int     `json:"cold_drops"`
+		ColdDropWindowSec    int      `json:"cold_drop_window_sec"`
+		EligiblePairsUnder5m *int     `json:"eligible_pairs_under_5m"`
 	} `json:"cache"`
 	Activity struct {
-		Turns     *int `json:"turns"`
-		ToolCalls *int `json:"tool_calls"`
-	} `json:"activity"`
-	Timing struct {
+		Turns          *int     `json:"turns"`
+		ToolCalls      *int     `json:"tool_calls"`
+		WallMs         *int64   `json:"wall_ms"`
+		TTFTGrain      string   `json:"ttft_grain"`
 		TTFTMsP50      *float64 `json:"ttft_ms_p50"`
 		TTFTMsP90      *float64 `json:"ttft_ms_p90"`
 		TTFTProvenance string   `json:"ttft_provenance"`
-		WallMs         *int64   `json:"wall_ms"`
-	} `json:"timing"`
-	Cost struct {
+	} `json:"activity"`
+	Pricing struct {
 		ActualUSD              *float64 `json:"actual_usd"`
 		ActualBasis            string   `json:"actual_basis"`
 		ShadowUSD              *float64 `json:"shadow_usd"`
 		ShadowBasis            string   `json:"shadow_basis"`
 		BlendedUSD             *float64 `json:"blended_usd"`
-		MPIProfile             string   `json:"mpi_profile"`
-		MPIIndex               *float64 `json:"mpi_index"`
-		MPIEffectiveUSDPerMTok *float64 `json:"mpi_effective_usd_per_mtok"`
-		MPICostUSD             *float64 `json:"mpi_cost_usd"`
-	} `json:"cost"`
+		PPIAnchor              string   `json:"ppi_anchor"`
+		PPIShapeSource         string   `json:"ppi_shape_source"`
+		PPICostUSD             *float64 `json:"ppi_cost_usd"`
+		PPIEffectiveUSDPerMTok *float64 `json:"ppi_effective_usd_per_mtok"`
+		PPIIndex               *float64 `json:"ppi_index"`
+	} `json:"pricing"`
 	NullReasons map[string]string `json:"null_reasons"`
 	Warnings    []string          `json:"warnings"`
 }
@@ -287,10 +327,31 @@ func decodeRunSummaryJSON(data []byte, providerName string) (BacktestTelemetry, 
 	if err := json.Unmarshal(bytes.TrimSpace(data), &out); err != nil {
 		return BacktestTelemetry{}, fmt.Errorf("parse tokenbadger run-summary JSON: %w", err)
 	}
+	var byModel []BacktestByModelTelemetry
+	if len(out.ByModel) > 0 {
+		byModel = make([]BacktestByModelTelemetry, 0, len(out.ByModel))
+		for _, m := range out.ByModel {
+			byModel = append(byModel, BacktestByModelTelemetry{
+				Model:                  m.Model,
+				Turns:                  m.Turns,
+				InputTokens:            m.Tokens.Input,
+				CacheReadTokens:        m.Tokens.CacheRead,
+				CacheWriteTokens:       m.Tokens.CacheWrite,
+				OutputTokens:           m.Tokens.Output,
+				ReasoningTokens:        m.Tokens.Reasoning,
+				ActualUSD:              m.ActualUSD,
+				ShadowUSD:              m.ShadowUSD,
+				BlendedUSD:             m.BlendedUSD,
+				PPICostUSD:             m.PPICostUSD,
+				PPIIndex:               m.PPIIndex,
+				PPIEffectiveUSDPerMTok: m.PPIEffectiveUSDPerMTok,
+			})
+		}
+	}
 	tel := BacktestTelemetry{
 		AccountingProvider:     providerName,
 		AccountingStatus:       "ok",
-		WallMs:                 out.Timing.WallMs,
+		WallMs:                 out.Activity.WallMs,
 		Turns:                  out.Activity.Turns,
 		ToolCalls:              out.Activity.ToolCalls,
 		InputTokens:            out.Tokens.Input,
@@ -301,19 +362,22 @@ func decodeRunSummaryJSON(data []byte, providerName string) (BacktestTelemetry, 
 		CacheHitPct:            out.Cache.CacheHitPct,
 		ColdDrops:              out.Cache.ColdDrops,
 		ColdDropWindowSec:      out.Cache.ColdDropWindowSec,
-		TTFTMsP50:              out.Timing.TTFTMsP50,
-		TTFTMsP90:              out.Timing.TTFTMsP90,
-		TTFTProvenance:         out.Timing.TTFTProvenance,
-		ActualUSD:              out.Cost.ActualUSD,
-		ActualBasis:            out.Cost.ActualBasis,
-		ShadowUSD:              out.Cost.ShadowUSD,
-		ShadowBasis:            out.Cost.ShadowBasis,
-		BlendedUSD:             out.Cost.BlendedUSD,
-		MPIProfile:             out.Cost.MPIProfile,
-		MPIIndex:               out.Cost.MPIIndex,
-		MPIEffectiveUSDPerMTok: out.Cost.MPIEffectiveUSDPerMTok,
-		MPICostUSD:             out.Cost.MPICostUSD,
-		ByModel:                out.ByModel,
+		EligiblePairsUnder5m:   out.Cache.EligiblePairsUnder5m,
+		TTFTGrain:              out.Activity.TTFTGrain,
+		TTFTMsP50:              out.Activity.TTFTMsP50,
+		TTFTMsP90:              out.Activity.TTFTMsP90,
+		TTFTProvenance:         out.Activity.TTFTProvenance,
+		ActualUSD:              out.Pricing.ActualUSD,
+		ActualBasis:            out.Pricing.ActualBasis,
+		ShadowUSD:              out.Pricing.ShadowUSD,
+		ShadowBasis:            out.Pricing.ShadowBasis,
+		BlendedUSD:             out.Pricing.BlendedUSD,
+		PPIAnchor:              out.Pricing.PPIAnchor,
+		PPIShapeSource:         out.Pricing.PPIShapeSource,
+		PPIIndex:               out.Pricing.PPIIndex,
+		PPIEffectiveUSDPerMTok: out.Pricing.PPIEffectiveUSDPerMTok,
+		PPICostUSD:             out.Pricing.PPICostUSD,
+		ByModel:                byModel,
 		NullReasons:            out.NullReasons,
 		Warnings:               out.Warnings,
 	}
@@ -350,7 +414,7 @@ func fillTelemetryNullReasons(tel *BacktestTelemetry, reason string) {
 	setIfNil(tel.ActualUSD == nil, "actual_usd")
 	setIfNil(tel.ShadowUSD == nil, "shadow_usd")
 	setIfNil(tel.BlendedUSD == nil, "blended_usd")
-	setIfNil(tel.MPIIndex == nil, "mpi_index")
-	setIfNil(tel.MPIEffectiveUSDPerMTok == nil, "mpi_effective_usd_per_mtok")
-	setIfNil(tel.MPICostUSD == nil, "mpi_cost_usd")
+	setIfNil(tel.PPIIndex == nil, "ppi_index")
+	setIfNil(tel.PPIEffectiveUSDPerMTok == nil, "ppi_effective_usd_per_mtok")
+	setIfNil(tel.PPICostUSD == nil, "ppi_cost_usd")
 }

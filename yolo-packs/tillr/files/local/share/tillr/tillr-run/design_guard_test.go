@@ -36,7 +36,10 @@ const stagedDesignGuardPolicy = `{
       "git merge",
       "git rebase",
       "git rev-parse",
-      "git cherry-pick"
+      "git cherry-pick",
+      "git log",
+      "go test",
+      "just test"
     ],
     "shell_warn_at": 6,
     "shell_cap": 10,
@@ -145,6 +148,12 @@ assert.equal(isUncappedCommand("git rev-parse HEAD", uncapped), true);
 assert.equal(isUncappedCommand("git cherry-pick abc123", uncapped), true);
 assert.equal(isUncappedCommand("git status | rg foo", uncapped), false);
 assert.equal(isUncappedCommand("rg foo docs/", uncapped), false);
+assert.equal(isUncappedCommand("GOMAXPROCS=2 go test -run '^TestX$' ./...", uncapped), true);
+assert.equal(isUncappedCommand("just test", uncapped), true);
+assert.equal(isUncappedCommand("git log --oneline -3", uncapped), true);
+assert.equal(isUncappedCommand("git status && echo foo", uncapped), false);
+assert.equal(isUncappedCommand("GIT_SSH_COMMAND='touch x' git status", uncapped), false);
+assert.equal(isUncappedCommand("PATH=/tmp/evil go test ./...", uncapped), false);
 assert.equal(isScoutFailureOrEmpty({ content: [{ type: "text", text: "result" }], details: { results: [{ exitCode: 0 }] } }), false);
 assert.equal(isScoutFailureOrEmpty({ content: [{ type: "text", text: "result" }], details: { results: [{ timedOut: true }] } }), true);
 assert.equal(isScoutFailureOrEmpty({ content: [{ type: "text", text: "result" }], details: { results: [{ error: "failed" }] } }), true);

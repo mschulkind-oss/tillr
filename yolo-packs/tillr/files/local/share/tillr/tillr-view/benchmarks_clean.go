@@ -69,7 +69,7 @@ var priceFragment = regexp.MustCompile(`"?([A-Za-z0-9_-]+)"?\s*[:=]\s*(-?[0-9]+(
 // isPriceKey names a key that carries a dollar figure or its provenance.
 func isPriceKey(key string) bool {
 	switch strings.ToLower(key) {
-	case "actual_basis", "shadow_basis", "mpi_profile", "mpi_index":
+	case "actual_basis", "shadow_basis", "mpi_profile", "mpi_index", "ppi_anchor", "ppi_shape_source", "ppi_index":
 		return true
 	}
 	return priceKeyWords.MatchString(key)
