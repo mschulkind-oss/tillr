@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"syscall"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -158,7 +160,7 @@ func (l *Loop) workHasDetachedGate(w *pendingWork) bool {
 		return false
 	}
 	dir := detachedGateDir(l.cfg.Root, l.cfg.Store, w.Candidate.Worktree, w.Decision.RunRequest.RunID)
-	live, done := hasDetachedGateInDir(dir, *w.Candidate, false)
+	live, done := hasDetachedGateInDir(dir, *w.Candidate, true)
 	return live || done
 }
 
@@ -240,6 +242,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		deadExaminer *LoopOwner
 		staleLease   bool // an unbounded lease of this run or an earlier ended run of the item
 		reclaimJudge bool
+		readySeq     int64
 	}
 	here, err := currentLoopOwner()
 	if err != nil {
@@ -323,11 +326,36 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				targets = append(targets, t)
 			}
 		}
+		if len(targets) > 1 {
+			readySeqs, err := gateland.ReadCandidateReadySeqs(r, candidateReadyKind, candidatePreparedKind, candidateRetirementKind, candidateCarriedKind)
+			if err != nil {
+				return err
+			}
+			for i := range targets {
+				targets[i].readySeq = readySeqs[targets[i].w.Decision.RunRequest.RunID]
+			}
+		}
 		return nil
 	})
 	if err != nil || len(targets) == 0 {
 		return err
 	}
+	sort.Slice(targets, func(i, j int) bool {
+		a, b := targets[i], targets[j]
+		if a.readySeq != b.readySeq {
+			if a.readySeq > 0 && b.readySeq > 0 {
+				return a.readySeq < b.readySeq
+			}
+			if a.readySeq > 0 || b.readySeq > 0 {
+				return a.readySeq > 0
+			}
+		}
+		da, db := a.w.Decision, b.w.Decision
+		if da.ItemID != db.ItemID {
+			return da.ItemID < db.ItemID
+		}
+		return da.RunRequest.RunID < db.RunRequest.RunID
+	})
 
 	var ws *store.Store
 	defer func() {
@@ -335,6 +363,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			ws.Close()
 		}
 	}()
+	releasedAny := false
 	for _, tg := range targets {
 		if tg.examOwner != nil {
 			dead, err := ownerDead(tg.examOwner, here)
@@ -528,6 +557,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					if err := appendEffect(tx, examinationOwnerKind, id, (*LoopOwner)(nil), now); err != nil {
 						return err
 					}
+					releasedAny = true
 				}
 				if !laneLeased {
 					return nil
@@ -535,12 +565,16 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				if _, err := run.ReleaseLaneByRun(tx, w2.Decision.LaneID, lane.runID, true, now); err != nil {
 					return err
 				}
+				releasedAny = true
 				return appendEffect(tx, laneReleasedKind, lane.runID, laneReleased{LaneID: w2.Decision.LaneID, Cause: laneReleaseReap}, now)
 			})
 			if err != nil {
 				return err
 			}
 		}
+	}
+	if releasedAny {
+		l.signalGateWake()
 	}
 	return nil
 }

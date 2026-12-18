@@ -7868,7 +7868,8 @@ func (l *Loop) gatePriority(ctx context.Context, c Candidate, forceTrunkRepair, 
 	} else {
 		var rank string
 		var express int
-		if l.cfg.Store != "" && (c.ItemID != "" || (c.RunID != "" && pri.LastLLMTurnAt.IsZero())) {
+		var readySeq int64
+		if l.cfg.Store != "" && (c.ItemID != "" || c.RunID != "") {
 			_ = l.readStore(ctx, func(r *store.Reader) error {
 				if c.ItemID != "" {
 					_ = r.QueryRow(
@@ -7876,13 +7877,22 @@ func (l *Loop) gatePriority(ctx context.Context, c Candidate, forceTrunkRepair, 
 						c.ItemID,
 					).Scan(&rank, &express)
 				}
-				if c.RunID != "" && pri.LastLLMTurnAt.IsZero() {
-					pri.LastLLMTurnAt = lastLLMTurnAtFromStore(r, c.RunID)
+				if c.RunID != "" {
+					if pri.LastLLMTurnAt.IsZero() {
+						pri.LastLLMTurnAt = lastLLMTurnAtFromStore(r, c.RunID)
+					}
+					_ = r.QueryRow(
+						`SELECT COALESCE(MIN(seq), 0) FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?)`,
+						c.RunID, candidateReadyKind, candidatePreparedKind, candidateRetirementKind, candidateCarriedKind,
+					).Scan(&readySeq)
 				}
 				return nil
 			})
 		}
 		pri.Rank = rank
+		if readySeq > 0 {
+			pri.Place = int(readySeq)
+		}
 		if express != 0 || isExpressLane(c.LaneID) {
 			pri.Tier = GateTierExpress
 		}

@@ -243,17 +243,28 @@ func LandEligible(e Eligibility, wantRunID string) bool {
 
 // GateCandidate identifies a candidate ready for Step 4 gating.
 type GateCandidate struct {
-	ItemID string
-	RunID  string
+	ItemID   string
+	RunID    string
+	ReadySeq int64
 }
 
-// SortGateCandidates sorts candidates deterministically by ItemID then RunID.
+// SortGateCandidates sorts candidates in FIFO order by ReadySeq (when > 0),
+// then deterministically by ItemID and RunID.
 func SortGateCandidates(candidates []GateCandidate) {
 	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].ItemID != candidates[j].ItemID {
-			return candidates[i].ItemID < candidates[j].ItemID
+		a, b := candidates[i], candidates[j]
+		if a.ReadySeq != b.ReadySeq {
+			if a.ReadySeq > 0 && b.ReadySeq > 0 {
+				return a.ReadySeq < b.ReadySeq
+			}
+			if a.ReadySeq > 0 || b.ReadySeq > 0 {
+				return a.ReadySeq > 0
+			}
 		}
-		return candidates[i].RunID < candidates[j].RunID
+		if a.ItemID != b.ItemID {
+			return a.ItemID < b.ItemID
+		}
+		return a.RunID < b.RunID
 	})
 }
 
@@ -310,6 +321,26 @@ func ReadGatedSeqs(r *store.Reader, kind string) (map[string]int64, error) {
 	for _, e := range events {
 		if e.Kind == kind && e.ObjectType == "run" && e.ObjectID != nil {
 			seqs[*e.ObjectID] = e.Seq
+		}
+	}
+	return seqs, nil
+}
+
+// ReadCandidateReadySeqs returns the earliest event sequence number for each
+// run across the given candidate-readiness event kinds, used for FIFO gate order.
+func ReadCandidateReadySeqs(r *store.Reader, kinds ...string) (map[string]int64, error) {
+	seqs := make(map[string]int64)
+	for _, kind := range kinds {
+		events, err := r.EventsOfKind(0, kind)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for _, e := range events {
+			if e.Kind == kind && e.ObjectType == "run" && e.ObjectID != nil {
+				if prev, ok := seqs[*e.ObjectID]; !ok || e.Seq < prev {
+					seqs[*e.ObjectID] = e.Seq
+				}
+			}
 		}
 	}
 	return seqs, nil

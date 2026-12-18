@@ -633,6 +633,15 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 			}
 			found = append(found, gateland.GateCandidate{ItemID: itemID, RunID: runID})
 		}
+		if len(found) > 0 {
+			readySeqs, err := gateland.ReadCandidateReadySeqs(r, candidateReadyKind, candidatePreparedKind, candidateRetirementKind, candidateCarriedKind)
+			if err != nil {
+				return err
+			}
+			for i := range found {
+				found[i].ReadySeq = readySeqs[found[i].RunID]
+			}
+		}
 		return nil
 	})
 	if err != nil {

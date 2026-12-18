@@ -214,3 +214,59 @@ func TestReadGatedSeqs(t *testing.T) {
 		t.Fatalf("ReadGatedSeqs = %v, want %s:%d and %s:%d", got, run1, seq1, run2, seq2)
 	}
 }
+
+func TestSortGateCandidatesFIFOAndReadCandidateReadySeqs(t *testing.T) {
+	t.Parallel()
+	gates := []GateCandidate{
+		{ItemID: "item-a", RunID: "run-2", ReadySeq: 20},
+		{ItemID: "item-z", RunID: "run-1", ReadySeq: 10},
+		{ItemID: "item-m", RunID: "run-3", ReadySeq: 0},
+		{ItemID: "item-b", RunID: "run-4", ReadySeq: 20},
+	}
+	SortGateCandidates(gates)
+	if gates[0].RunID != "run-1" || gates[1].RunID != "run-2" || gates[2].RunID != "run-4" || gates[3].RunID != "run-3" {
+		t.Fatalf("unexpected FIFO gate order: %+v", gates)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	run1, run2 := "run-1", "run-2"
+	const (
+		readyKind    = "drain.ready"
+		preparedKind = "drain.prepared"
+	)
+	_ = event.Register(readyKind, "tillr-drain")
+	_ = event.Register(preparedKind, "tillr-drain")
+	var seq1, seq2 int64
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		if seq1, err = tx.Append(event.Event{Kind: readyKind, ObjectType: "run", ObjectID: &run1, Payload: []byte(`{}`)}); err != nil {
+			return err
+		}
+		if seq2, err = tx.Append(event.Event{Kind: readyKind, ObjectType: "run", ObjectID: &run2, Payload: []byte(`{}`)}); err != nil {
+			return err
+		}
+		// A later prepared event for run1 must not move run1 behind run2.
+		_, err = tx.Append(event.Event{Kind: preparedKind, ObjectType: "run", ObjectID: &run1, Payload: []byte(`{}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]int64
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCandidateReadySeqs(r, readyKind, preparedKind)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[run1] != seq1 || got[run2] != seq2 || got[run1] >= got[run2] {
+		t.Fatalf("ReadCandidateReadySeqs = %v, want %s:%d < %s:%d", got, run1, seq1, run2, seq2)
+	}
+}
