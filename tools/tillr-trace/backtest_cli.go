@@ -22,12 +22,12 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		return runBacktestAggregateCommand(fs, args, fail)
 	}
 	var (
-		candidates, runs, items multiFlag
-		o                       BacktestOpts
-		since                   string
-		timeout                 string
-		out, jsonOut, sumOut    string
-		rerunDir                string
+		candidates, runs, items         multiFlag
+		o                               BacktestOpts
+		since                           string
+		timeout                         string
+		out, jsonOut, sumOut, track2Out string
+		rerunDir                        string
 	)
 	fs.Var(&candidates, "candidate", "candidate model as [label=]provider/model[:thinking] (repeatable, required unless --rerun-timeouts)")
 	fs.StringVar(&o.Seat, "seat", "", "seat whose completed nodes are replayed")
@@ -46,6 +46,7 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	fs.StringVar(&sumOut, "summary-out", "", "write the sanitized summary JSON here")
 	fs.StringVar(&out, "out", "", "write the Markdown report here instead of stdout")
 	fs.StringVar(&jsonOut, "json-out", "", "write the JSON report here")
+	fs.StringVar(&track2Out, "track2-out", "", "write the Track 2 (plan) blind dossiers, deterministic guardrails and scores here as JSON")
 	fs.StringVar(&rerunDir, "rerun-timeouts", "", "cohort directory from an earlier run: replay only its timeout and error cells and splice them back")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -94,7 +95,7 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		}
 		o.WorkRoot = rerunDir
 		report = rerunBacktestReport(o, runner, report)
-		return emitBacktestReport(o, report, jsonOut, sumOut, out, fail)
+		return emitBacktestReport(o, report, jsonOut, sumOut, track2Out, out, fail)
 	}
 	o.Runs, o.Items = runs, items
 	o.StorePath = storePath
@@ -126,12 +127,12 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		cells = runBacktestCells(o, runner, cases)
 	}
 	report := buildBacktestReport(o, cases, skipped, cells)
-	return emitBacktestReport(o, report, jsonOut, sumOut, out, fail)
+	return emitBacktestReport(o, report, jsonOut, sumOut, track2Out, out, fail)
 }
 
 // emitBacktestReport writes the cohort report into the work root, then the
-// optional JSON, summary and Markdown outputs.
-func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, out string, fail func(error) int) int {
+// optional JSON, summary, Track 2 and Markdown outputs.
+func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, track2Out, out string, fail func(error) int) int {
 	body, err := marshalBacktest(report)
 	if err != nil {
 		return fail(err)
@@ -150,6 +151,19 @@ func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, 
 			return fail(err)
 		}
 		if err := os.WriteFile(sumOut, body, 0o644); err != nil {
+			return fail(err)
+		}
+	}
+	if track2Out != "" {
+		rep, err := buildTrack2Report(o.Repo, report.Cells)
+		if err != nil {
+			return fail(err)
+		}
+		body, err := marshalBacktest(rep)
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(track2Out, body, 0o644); err != nil {
 			return fail(err)
 		}
 	}
