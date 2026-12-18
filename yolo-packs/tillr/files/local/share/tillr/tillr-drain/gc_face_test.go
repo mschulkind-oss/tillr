@@ -105,6 +105,9 @@ func gcChildFixture(t *testing.T) (root, storePath, lane, scratch string) {
 	if runtime.GOOS != "linux" {
 		t.Skip("marked process detection uses Linux /proc")
 	}
+	// Clear the durable root so gc neither sweeps real durable worktrees nor scans
+	// the host's roll dirs when this test runs inside a YOLO jail.
+	t.Setenv("YOLO_DURABLE_DIR", "")
 	root = t.TempDir()
 	storePath = filepath.Join(root, ".tillr", "state.db")
 	lane = filepath.Join(root, ".tillr", "items", "item-child")
