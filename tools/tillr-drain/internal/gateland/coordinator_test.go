@@ -270,3 +270,24 @@ func TestSortGateCandidatesFIFOAndReadCandidateReadySeqs(t *testing.T) {
 		t.Fatalf("ReadCandidateReadySeqs = %v, want %s:%d < %s:%d", got, run1, seq1, run2, seq2)
 	}
 }
+
+// TestUnclaimedExitClearsTrackingWithoutCompletion pins that a coordinator which
+// exits before claiming its candidate clears Runs and Items but leaves Completions
+// unchanged, so a pass does not treat the no-op exit as finished work.
+func TestUnclaimedExitClearsTrackingWithoutCompletion(t *testing.T) {
+	var s LaneState
+	s.Ensure()
+	s.MarkStart("item-a", "run-a")
+	s.MarkUnclaimed("item-a", "run-a")
+	if s.Runs["run-a"] || s.Items["item-a"] != 0 {
+		t.Fatalf("tracking not cleared: runs=%v items=%v", s.Runs, s.Items)
+	}
+	if s.Completions != 0 {
+		t.Fatalf("Completions=%d after unclaimed exit, want 0", s.Completions)
+	}
+	s.MarkStart("item-a", "run-a")
+	s.MarkDone("item-a", "run-a")
+	if s.Completions != 1 {
+		t.Fatalf("Completions=%d after claimed completion, want 1", s.Completions)
+	}
+}

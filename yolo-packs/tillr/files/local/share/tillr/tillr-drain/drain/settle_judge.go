@@ -822,15 +822,23 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *LoopResult) {
 	defer l.examinations.Done()
 	cleared := false
+	// claimed is set only once this coordinator owns the candidate's gate (or sends a
+	// real error completion). An unclaimed exit did no work: it must not bump the
+	// completion epoch or wake the land coordinator, or the pass re-plans in a loop.
+	claimed := false
 	clearGate := func() {
 		if cleared {
 			return
 		}
 		cleared = true
 		l.mu.Lock()
-		l.gateLand.Gate.MarkDone(itemID, runID)
+		if claimed {
+			l.gateLand.Gate.MarkDone(itemID, runID)
+		} else {
+			l.gateLand.Gate.MarkUnclaimed(itemID, runID)
+		}
 		l.mu.Unlock()
-		if l.isLandCoordinatorActive() {
+		if claimed && l.isLandCoordinatorActive() {
 			l.signalLandWake()
 		}
 	}
@@ -843,6 +851,7 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 		if errors.Is(err, errRestartPending) || ctx.Err() != nil {
 			return
 		}
+		claimed = true
 		clearGate()
 		l.sendCompletion(ctx, runCompletion{
 			id:                  runID,
@@ -856,6 +865,7 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 	if !claim.claimed {
 		return
 	}
+	claimed = true
 
 	timing := &PassTiming{TickID: claim.tickID, AtMS: at.UnixMilli(), GateBudgetMS: l.gateBudget.Milliseconds()}
 	preSpans := []handoffSpan{

@@ -9,6 +9,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 )
 
 // A stale-base fault holds its item, and a faulted coordinator judge is set aside by
@@ -394,4 +395,57 @@ func TestRestartHeldJudgePassWaitsForTrigger(t *testing.T) {
 	if waits != 1 {
 		t.Fatalf("pass waited %d times, want exactly 1 trigger while a restart holds the judge; a pass that returns at once spins", waits)
 	}
+}
+
+// A gate or land coordinator that exits before claiming its candidate did no work. It
+// must clear its tracking without advancing the completion epoch or waking the other
+// coordinator; otherwise a pass that snapshotted the epoch sees a completion, skips its
+// trigger wait, and re-wakes the gate forever (the 2-core ping-pong).
+func TestUnclaimedCoordinatorExitDoesNotBumpEpoch(t *testing.T) {
+	newUnclaimedLoop := func(t *testing.T) *Loop {
+		t.Helper()
+		l := &Loop{nonLanding: true}
+		l.cfg.Now = time.Now
+		l.gateLand = gateland.NewState()
+		l.gateLand.Gate.Active = true
+		l.gateLand.Gate.Wake = make(chan struct{}, 1)
+		l.gateLand.Land.Active = true
+		l.gateLand.Land.Wake = make(chan struct{}, 1)
+		return l
+	}
+
+	t.Run("gate", func(t *testing.T) {
+		l := newUnclaimedLoop(t)
+		l.mu.Lock()
+		l.gateLand.Gate.MarkStart("item-a", "run-a")
+		l.mu.Unlock()
+		l.examinations.Add(1)
+		l.runCoordinatedGate(context.Background(), "item-a", "run-a", &LoopResult{})
+		if got := l.coordinatorCompletionEpochLocked(); got != 0 {
+			t.Fatalf("completion epoch=%d after unclaimed gate exit, want 0", got)
+		}
+		if l.gateLand.Gate.Items["item-a"] > 0 || l.gateLand.Gate.Runs["run-a"] {
+			t.Fatalf("gate still tracks the unclaimed candidate")
+		}
+		if len(l.gateLand.Land.Wake) != 0 {
+			t.Fatalf("unclaimed gate exit woke the land coordinator")
+		}
+	})
+
+	t.Run("land", func(t *testing.T) {
+		l := newUnclaimedLoop(t)
+		l.mu.Lock()
+		l.gateLand.Land.MarkStart("item-a", "run-a")
+		l.mu.Unlock()
+		l.examinations.Add(1)
+		if l.runCoordinatedLand(context.Background(), "item-a", "run-a", &LoopResult{}) {
+			t.Fatalf("unclaimed land reported landing work")
+		}
+		if got := l.coordinatorCompletionEpochLocked(); got != 0 {
+			t.Fatalf("completion epoch=%d after unclaimed land exit, want 0", got)
+		}
+		if l.gateLand.Land.Items["item-a"] > 0 || l.gateLand.Land.Runs["run-a"] {
+			t.Fatalf("land still tracks the unclaimed candidate")
+		}
+	})
 }

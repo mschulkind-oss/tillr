@@ -591,13 +591,20 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *LoopResult) bool {
 	defer l.examinations.Done()
 	cleared := false
+	// claimed is set only once this coordinator owns the candidate's land (or sends a
+	// real error completion); an unclaimed exit must not bump the completion epoch.
+	claimed := false
 	clearLand := func() {
 		if cleared {
 			return
 		}
 		cleared = true
 		l.mu.Lock()
-		l.gateLand.Land.MarkDone(itemID, runID)
+		if claimed {
+			l.gateLand.Land.MarkDone(itemID, runID)
+		} else {
+			l.gateLand.Land.MarkUnclaimed(itemID, runID)
+		}
 		l.mu.Unlock()
 	}
 	defer clearLand()
@@ -609,6 +616,7 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 		if errors.Is(err, errRestartPending) || ctx.Err() != nil {
 			return false
 		}
+		claimed = true
 		clearLand()
 		l.sendCompletion(ctx, runCompletion{
 			id:                  runID,
@@ -622,6 +630,7 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 	if !claim.claimed {
 		return false
 	}
+	claimed = true
 
 	timing := &PassTiming{TickID: claim.tickID, AtMS: at.UnixMilli(), GateBudgetMS: l.gateBudget.Milliseconds()}
 	preSpans := []handoffSpan{

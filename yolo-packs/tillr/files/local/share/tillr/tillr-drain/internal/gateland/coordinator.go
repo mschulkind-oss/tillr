@@ -46,13 +46,20 @@ func (s *LaneState) MarkStart(itemID, runID string) {
 // and advances Completions so a pass can detect snapshots taken before the
 // coordinator finished.
 func (s *LaneState) MarkDone(itemID, runID string) {
+	s.MarkUnclaimed(itemID, runID)
+	s.Completions++
+}
+
+// MarkUnclaimed clears (itemID, runID) from in-flight tracking without advancing
+// Completions. A coordinator that exits before claiming its candidate did no work,
+// so a pass must not treat its exit as a completion to re-plan against.
+func (s *LaneState) MarkUnclaimed(itemID, runID string) {
 	delete(s.Runs, runID)
 	if n := s.Items[itemID]; n <= 1 {
 		delete(s.Items, itemID)
 	} else {
 		s.Items[itemID] = n - 1
 	}
-	s.Completions++
 }
 
 // State groups both Step 4 (Gate) and Step 5 (Land) coordinator states so
