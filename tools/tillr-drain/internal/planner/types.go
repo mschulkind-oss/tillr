@@ -314,6 +314,9 @@ type Decision struct {
 
 	DesignContinuationFrom string `json:"design_continuation_from,omitempty"`
 	DesignContinuationHead string `json:"design_continuation_head,omitempty"`
+	// AnswerRunID is the conflict-answer run whose staged outputs (amendment-statement.json)
+	// the check node that follows it is staged with.
+	AnswerRunID string `json:"answer_run_id,omitempty"`
 
 	// DispatchBuild is the loop build that planned a dispatch whose decision carries no
 	// Inputs (a design-seat or owner-question dispatch). The dispatch fact records it as

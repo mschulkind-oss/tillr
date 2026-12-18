@@ -111,6 +111,9 @@ type StageSpec struct {
 	checkInputs [][2]string
 	// checkHeadSHA is the candidate HEAD a conflict answer's check audits (the answer's commits).
 	checkHeadSHA string
+	// AnswerRunID is the conflict-answer run a check stage audits; its amendment-statement.json
+	// is staged beside the check's inputs.
+	AnswerRunID string
 	// checkObjectorOnHead is true when the conflict's objector_head_sha is an ancestor of
 	// checkHeadSHA, so the check may judge objector_head_sha..HEAD rather than the item base.
 	checkObjectorOnHead bool

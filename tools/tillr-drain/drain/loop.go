@@ -2756,6 +2756,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.KeptHeadSHA = decision.LeftUndoneCandidate.HeadSHA
 			spec.KeptItemBaseSHA = decision.LeftUndoneCandidate.BaseSHA
 		}
+		spec.AnswerRunID = decision.AnswerRunID
 		if decision.DesignContinuationFrom != "" {
 			spec.SessionID = decision.DesignerSessionID
 			spec.DesignContinuationHead = decision.DesignContinuationHead

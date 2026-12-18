@@ -344,6 +344,13 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	if d.BlockConflict == nil {
 		next.ConflictID = ""
 	}
+	if isConflictAnswerNode(d, "answer") && d.RunRequest != nil {
+		// The answer's committed head is the check's candidate, so the answer's continuation
+		// head must not reset the checkout before the check inspects HEAD (stage.go).
+		next.DesignContinuationFrom = ""
+		next.DesignContinuationHead = ""
+		next.AnswerRunID = d.RunRequest.RunID
+	}
 	if classificationNode(d.Workflow.Stages[d.NodeIndex]) {
 		delivery, err := l.recordedDelivery(ctx, d.ItemID)
 		if err != nil {

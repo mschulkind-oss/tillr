@@ -380,6 +380,11 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 		}
 		if c.TriageVersion == "" {
+			if obs := parseObstacle(text); obs.Kind == ObstacleTooling && obs.Problem == "" && designNextActor(text) == "" && !IsGeneratedRepair(c.ItemID) {
+				// A design run that names a complete tooling obstacle reports a defective tool,
+				// not a missing actor: the loop files or joins its defect item and holds the item.
+				return l.holdToolingDefect(ctx, d, obs)
+			}
 			nextActor := designNextActor(text)
 			if nextActor == "" {
 				if obs := parseObstacle(text); obs.Kind == ObstacleOwner && obs.Problem == "" {
