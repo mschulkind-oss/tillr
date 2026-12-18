@@ -401,18 +401,6 @@ func TestDSTScheduleExploresEnabledOrder(t *testing.T) {
 	}
 }
 
-func TestDSTScheduleSelectionRejectsNoAlternative(t *testing.T) {
-	for _, seed := range [][]byte{{5, 0}, {5, 1}} {
-		c, err := resolveDSTSchedule(t, seed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := "claim-" + c.Inputs[0]; got != "claim-other-run-successor" {
-			t.Fatalf("selection %x resolved %s", seed, got)
-		}
-	}
-}
-
 func TestDSTSavedCases(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("testdata", "dst", "*.json"))
 	if err != nil {

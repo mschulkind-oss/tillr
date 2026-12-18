@@ -241,6 +241,17 @@ func failedBackendFor(p *planner, itemID, runID string) string {
 	return ""
 }
 
+// leadWithObstacleFinding puts the obstacle's finding, the field that names why it
+// blocks, ahead of the report, so the first line of the stored reason says why.
+func leadWithObstacleFinding(text string, obstacle Obstacle) string {
+	for _, field := range []string{"QUESTION", "EVIDENCE", "MISSING", "CHECKS"} {
+		if finding := obstacle.Field(field); finding != "" {
+			return finding + "\n\n" + text
+		}
+	}
+	return text
+}
+
 func (l *Loop) saveBlockConflict(ctx context.Context, c item.Conflict) error {
 	return l.saveBlockConflictWithQuota(ctx, c, "")
 }
@@ -593,17 +604,15 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		c.Text += "\n\n" + instruction
 	}
 	// Legacy conflict holds use the first line as their reason. For an
-	// extracted report, lead with the finding, not the adapter's heading.
+	// extracted report, or a formatted obstacle report, lead with the finding, not the
+	// adapter's heading or the obstacle's kind line.
 	if strings.HasPrefix(c.Text, "# run report\n") {
 		if _, body, wrapped := strings.Cut(c.Text, "\n---\n"); wrapped {
 			c.Text = strings.TrimSpace(body)
-			for _, field := range []string{"QUESTION", "EVIDENCE", "MISSING", "CHECKS"} {
-				if finding := obstacle.Field(field); finding != "" {
-					c.Text = finding + "\n\n" + c.Text
-					break
-				}
-			}
+			c.Text = leadWithObstacleFinding(c.Text, obstacle)
 		}
+	} else if strings.HasPrefix(c.Text, ObstacleField+": ") {
+		c.Text = leadWithObstacleFinding(c.Text, obstacle)
 	}
 	if c.WaitingOn == "design" && c.Status == "raised" && !IsGeneratedItem(c.ItemID) {
 		l.pinConflictObjectorLineage(ctx, d, &c)
