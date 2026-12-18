@@ -1,13 +1,13 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "bc0ab690eb527f7769ad1a17f8083b8a192e1999",
+  "commit": "e244d681d4c699872aa94d10b6432976d047319c",
   "date": "2026-12-17",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
   "documents": [
     {
       "source": "docs/tillr/design-status.md",
-      "blob": "aa16b3b6e932638d8e18bface2625ca1f1d8cb54",
+      "blob": "bf46a504fd53a95cdcd3f04b9421b412d421c713",
       "delivered": "docs/tillr/design-status.md"
     },
     {
@@ -27,7 +27,7 @@
     },
     {
       "source": "docs/reference/tillr-item-graphs.md",
-      "blob": "d38e0299c366dffd253ab845a3c057048db9324e",
+      "blob": "3cf54397ebe3412e99d7b74adba9dd3141afd259",
       "delivered": "docs/reference/tillr-item-graphs.md"
     },
     {
@@ -82,7 +82,7 @@
     },
     {
       "source": "docs/reference/tillr-conflict-answer-check.md",
-      "blob": "e7ddf243024e65bc35198b3c5cf8c9b54c16737a",
+      "blob": "dfe33add109e9142bdf0efc040f499eed86931ed",
       "delivered": "docs/reference/tillr-conflict-answer-check.md"
     },
     {
@@ -141,8 +141,53 @@
       "delivered": "docs/reference/whale-operating-model-and-alert-escalation.md"
     },
     {
+      "source": "docs/reference/composable-audit-loops.md",
+      "blob": "7e4db539cf2e7f35f6b0947a75fb297037ef3278",
+      "delivered": "docs/reference/composable-audit-loops.md"
+    },
+    {
+      "source": "docs/reference/skip-gate-on-objection-ending.md",
+      "blob": "1ab32abbfe2936091bcf9c5a54a0ce2e2cb04d9b",
+      "delivered": "docs/reference/skip-gate-on-objection-ending.md"
+    },
+    {
+      "source": "docs/reference/fast-gate-same-tool-proof-misses.md",
+      "blob": "25c2938cf0568104b43ce7dae64dced8d36158a5",
+      "delivered": "docs/reference/fast-gate-same-tool-proof-misses.md"
+    },
+    {
+      "source": "docs/reference/gate-test-caching.md",
+      "blob": "01e46f220aa4ccbf14f18f314a7795e2e2ad631d",
+      "delivered": "docs/reference/gate-test-caching.md"
+    },
+    {
+      "source": "docs/reference/statemap.md",
+      "blob": "3b5eadd3ccdc8bee000c427ce830a98430488153",
+      "delivered": "docs/reference/statemap.md"
+    },
+    {
+      "source": "docs/reference/tillr-drain-package-decomposition.md",
+      "blob": "922257d234f0806c2390ecdaa9321e440c42db97",
+      "delivered": "docs/reference/tillr-drain-package-decomposition.md"
+    },
+    {
+      "source": "docs/reference/tillr-trunk-conflict-cost.md",
+      "blob": "e9d8360d71fe7e6ab6a87206af68acd2e3be4dc6",
+      "delivered": "docs/reference/tillr-trunk-conflict-cost.md"
+    },
+    {
+      "source": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md",
+      "blob": "83ac8a9445f41163223a8f71e324383fb33aa57e",
+      "delivered": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md"
+    },
+    {
+      "source": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md",
+      "blob": "7626d93ba3bf0fb7167aca65f89a3431a83a7042",
+      "delivered": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md"
+    },
+    {
       "source": "docs/design/tillr-core-and-git-landing.md",
-      "blob": "a55f853efb65ba44d0dc2546917803ba0e0e61dd",
+      "blob": "3a483b774e60b58c39e085406cbccf53fec174f7",
       "delivered": "docs/design/tillr-core-and-git-landing.md"
     },
     {
@@ -176,9 +221,19 @@
       "delivered": "docs/design/tillr-planning-node-model-tiering.md"
     },
     {
+      "source": "docs/reference/tillr-lane-shims.md",
+      "blob": "2f45b6e5b4a5f1cab6282315bdda758ec6352e88",
+      "delivered": "docs/reference/tillr-lane-shims.md"
+    },
+    {
       "source": "docs/design/tillr-selfhosted-build.md",
       "blob": "280375a912077ff4e3d8bd3129c9ecea927d5821",
       "delivered": "docs/design/tillr-selfhosted-build.md"
+    },
+    {
+      "source": "docs/reference/tillr-read-face-timing.md",
+      "blob": "63f1c5ee2b5b36ec586f7df1a9e01dfeef728843",
+      "delivered": "docs/reference/tillr-read-face-timing.md"
     },
     {
       "source": "docs/design/session-recording.md",
@@ -197,7 +252,7 @@
     },
     {
       "source": "docs/tillr/roadmap.md",
-      "blob": "301173c611f4547f9e500df83e401acbc3e97bda",
+      "blob": "a261c8e5952863a7bf726bf71acff39a8bbace21",
       "delivered": "docs/tillr/roadmap.md"
     }
   ],

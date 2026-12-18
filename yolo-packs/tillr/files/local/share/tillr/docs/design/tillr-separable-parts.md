@@ -19,7 +19,7 @@ depends-on:
 
 # What tillr promises a consumer, and what it will not change
 
-> **Delivered copy.** This is `docs/design/tillr-separable-parts.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-separable-parts.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Built for all unheld consumer work, verified on `HEAD` (`3e35c17dc7d5`, 2026-12-03).
 MEASURED: `go -C tools/tillr test ./tillrdocs -run 'TestExplicitStore|TestConsumerContract'` passed

@@ -57,7 +57,7 @@ vantage:
 
 # A landing is a suspended tool call
 
-> **Delivered copy.** This is `docs/reference/tillr-landing-call.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-landing-call.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-04 against `ac9560678d9cfe79581a5b15ca76fc521e0d5aa1` (completed across `6079c019`, `c9455679`, `10302089`, and `2bd05bd3`). Owner rulings [`D-LC12`](#D-LC12) (2026-11-20) and [`OQ-LC1`](#OQ-LC1) (2026-11-30) and designer decisions [`D-LC1`](#D-LC1)–[`D-LC11`](#D-LC11) and [`D-LC13`](#D-LC13) (open to owner overturn) are preserved in [Why it's this way](#9-why-its-this-way).
 
