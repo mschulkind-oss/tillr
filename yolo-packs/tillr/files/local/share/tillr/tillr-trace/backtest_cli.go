@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -31,10 +32,14 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	}
 	var (
 		candidates, runs, items         multiFlag
+		testGlobs, e2eGlobs             multiFlag
 		o                               BacktestOpts
 		since                           string
 		timeout                         string
 		out, jsonOut, sumOut, track2Out string
+		crossGradeOut, loopCostOut      string
+		crossGrade                      bool
+		testCmd, compileCheckCmd        string
 		rerunDir                        string
 		adjudicateDir, adjudicatorSpec  string
 	)
@@ -52,6 +57,16 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	fs.StringVar(&o.WorkRoot, "work-root", "", "directory for checkouts, prompts, artifacts and report.json (default: under $YOLO_DURABLE_DIR, else a temp dir)")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "select the cohort and print it; run no candidate")
 	fs.StringVar(&o.RepoTag, "repo-tag", "", "opaque label for this repository in --summary-out (required with --summary-out)")
+	fs.StringVar(&o.AccountingMode, "accounting", "auto", "telemetry accounting mode: auto, tokenbadger, or basic")
+	fs.StringVar(&o.MPIProfile, "mpi-profile", "", "tokenbadger --mpi-profile override (default: designer for design/review, workhorse otherwise)")
+	fs.StringVar(&o.Gate, "gate", "none", "per-cell primary gate: none or tillr-gate")
+	fs.BoolVar(&crossGrade, "cross-grade", false, "run Union-of-Tests Tier 1 + Tier 2 cross-grading over candidate diffs")
+	fs.StringVar(&testCmd, "test-cmd", "", "test command for --cross-grade")
+	fs.StringVar(&compileCheckCmd, "compile-check-cmd", "", "optional compile check command for --cross-grade")
+	fs.Var(&testGlobs, "test-glob", "test file glob for --cross-grade (repeatable)")
+	fs.Var(&e2eGlobs, "e2e-glob", "strict_e2e file glob for --cross-grade (repeatable)")
+	fs.StringVar(&crossGradeOut, "cross-grade-out", "", "write Union-of-Tests cross-grade JSON here")
+	fs.StringVar(&loopCostOut, "loop-cost-out", "", "write paired loop-cost JSON here")
 	fs.StringVar(&sumOut, "summary-out", "", "write the sanitized summary JSON here")
 	fs.StringVar(&out, "out", "", "write the Markdown report here instead of stdout")
 	fs.StringVar(&jsonOut, "json-out", "", "write the JSON report here")
@@ -106,8 +121,17 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		o.Candidates = append(o.Candidates, c)
 	}
 	o.Now = time.Now()
+	if _, err := resolveAccountingProvider(o.AccountingMode, nil); err != nil {
+		return dieUsage(err.Error())
+	}
+	if err := resolveGateFlag(o.Gate); err != nil {
+		return dieUsage(err.Error())
+	}
+	if crossGrade && strings.TrimSpace(testCmd) == "" {
+		return dieUsage("--cross-grade requires --test-cmd")
+	}
 	bin := os.Getenv("PI_HARNESS_BIN")
-	runner := PiRunner{Bin: bin}
+	runner := MultiHarnessRunner{Bins: map[string]string{"pi": bin}}
 	if adjudicateDir != "" {
 		return runBacktestAdjudicate(o, adjudicateDir, adjudicatorSpec, bin, jsonOut, sumOut, track2Out, out, fail)
 	}
@@ -150,6 +174,20 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		cells = runBacktestCells(o, runner, cases)
 	}
 	report := buildBacktestReport(o, cases, skipped, cells)
+	if crossGrade && !o.DryRun {
+		if err := writeBacktestCrossGrade(o, report, testCmd, compileCheckCmd, testGlobs, e2eGlobs, crossGradeOut); err != nil {
+			return fail(err)
+		}
+	}
+	if loopCostOut != "" && !o.DryRun {
+		body, err := marshalBacktest(summarizePairedLoopCost(pairedEntriesFromCells(report.Cells)))
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(loopCostOut, body, 0o644); err != nil {
+			return fail(err)
+		}
+	}
 	return emitBacktestReport(o, report, jsonOut, sumOut, track2Out, out, fail)
 }
 
@@ -267,4 +305,65 @@ func runBacktestAggregateCommand(fs *flag.FlagSet, args []string, fail func(erro
 		return fail(err)
 	}
 	return 0
+}
+
+func resolveGateFlag(gate string) error {
+	switch strings.ToLower(strings.TrimSpace(gate)) {
+	case "", "none", "tillr-gate":
+		return nil
+	default:
+		return fmt.Errorf("unsupported --gate %q (want none or tillr-gate)", gate)
+	}
+}
+
+func writeBacktestCrossGrade(o BacktestOpts, report BacktestReport, testCmd, compileCheckCmd string, testGlobs, e2eGlobs []string, outPath string) error {
+	spec := CrossGradeTestSpec{
+		TestGlobs:           testGlobs,
+		E2EGlobs:            e2eGlobs,
+		CompileCheckCommand: compileCheckCmd,
+	}
+	byCase := map[string][]CandidateDiffInput{}
+	baseByCase := map[string]string{}
+	for _, cell := range report.Cells {
+		gatePassed := cell.Outcome.Status == "ok" && cell.Outcome.Verdict == "PASS"
+		if cell.Gate != nil {
+			gatePassed = gatePassed && cell.Gate.Passed
+		}
+		diffText := cell.GitDiff
+		if cell.GitDiffFile != "" {
+			if full, err := os.ReadFile(cell.GitDiffFile); err == nil {
+				diffText = string(full)
+			}
+		}
+		byCase[cell.Case.RunID] = append(byCase[cell.Case.RunID], CandidateDiffInput{
+			CandidateID: cell.Candidate.Label,
+			GatePassed:  gatePassed,
+			DiffText:    diffText,
+		})
+		baseByCase[cell.Case.RunID] = cell.Case.BaseSHA
+	}
+	var results []CrossGradeResult
+	for runID, inputs := range byCase {
+		p := planCrossGrade(runID, spec, inputs)
+		res, err := runCrossGrade(context.Background(), CrossGradeConfig{
+			Repo:        o.Repo,
+			BaseSHA:     baseByCase[runID],
+			TestCommand: testCmd,
+			Tests:       spec,
+			WorkDir:     filepath.Join(o.WorkRoot, "crossgrade", runID),
+			Timeout:     o.Timeout,
+		}, p, nil)
+		if err != nil {
+			return err
+		}
+		results = append(results, res)
+	}
+	if outPath == "" {
+		outPath = filepath.Join(o.WorkRoot, "cross-grade.json")
+	}
+	body, err := marshalBacktest(results)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(outPath, body, 0o644)
 }

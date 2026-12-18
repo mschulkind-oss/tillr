@@ -1,0 +1,34 @@
+{
+  "version": "1",
+  "case_id": "partial",
+  "revision": "demo-v1",
+  "pair_id": "current",
+  "units": "synthetic",
+  "status": "incomplete",
+  "baseline": {
+    "selected_id": "b1",
+    "correct": true,
+    "selected": {
+      "tokens": 7,
+      "searches": null,
+      "cost_micros": null
+    },
+    "total": {
+      "tokens": 7,
+      "searches": null,
+      "cost_micros": null
+    }
+  },
+  "treatment": {
+    "selected_id": null,
+    "correct": null,
+    "selected": null,
+    "total": {
+      "tokens": 5,
+      "searches": null,
+      "cost_micros": null
+    }
+  },
+  "same_input": null,
+  "change": null
+}

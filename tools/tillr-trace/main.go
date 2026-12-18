@@ -12,13 +12,13 @@ import (
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
-                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate} ...
+                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate,yardstick} ...
 
 Answers over recorded run artifacts, read on demand. Never a source of truth,
 and keeps nothing: every command reads the artifacts it needs and writes no file.
 
 positional arguments:
-  {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate}
+  {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate,yardstick}
     tick                one tick, in order
     audit               one run: asked, ran, changed, cost
     run                 one run's row, events and claims, as JSON (what tillr-view reads)
@@ -32,6 +32,7 @@ positional arguments:
     eval-diff           compare two evaluation manifests
     benchmark           replay recorded nodes against candidate models, read-only over the store
     benchmark-aggregate combine sanitized benchmark summaries from several repos into one decision report
+    yardstick           validate and score a Yardstick v1 paired-comparison case JSON
 
 options:
   -h, --help            show this help message and exit
@@ -73,9 +74,11 @@ func subHelp(cmd string) string {
 	case "eval-diff":
 		return "usage: tillr-trace eval-diff MANIFEST_A MANIFEST_B\n\nPrints provenance differences, per-task and aggregate deltas (b minus a) of turns, search/bash calls, wall time, tokens, cost and outcome. A directory argument means its manifest.json.\n"
 	case "benchmark", "backtest":
-		return "usage: tillr-trace benchmark [-h] --candidate SPEC... [--seat SEAT] [--node NODE] [--run RUN]... [--item ITEM]... [--limit N] [--balanced] [--since RFC3339] [--repo DIR] [--concurrency N] [--timeout D] [--work-root DIR] [--dry-run] [--repo-tag TAG] [--summary-out FILE] [--out FILE] [--json-out FILE] [--track2-out FILE]\n\nReplays the recorded brief of each completed node of the seat against every candidate, in detached worktrees at the run's base_sha, and scores each candidate against the recorded RESULT footer. Opens the store read-only and never writes the checkout or the store. Default work root is under $YOLO_DURABLE_DIR, else a temp dir; each worktree is removed after its cell. --summary-out writes the sanitized summary (no paths, SHAs, ids or brief text) for benchmark-aggregate.\n"
+		return "usage: tillr-trace benchmark [-h] --candidate SPEC... [--seat SEAT] [--node NODE] [--run RUN]... [--item ITEM]... [--limit N] [--balanced] [--since RFC3339] [--repo DIR] [--concurrency N] [--timeout D] [--work-root DIR] [--dry-run] [--repo-tag TAG] [--accounting MODE] [--mpi-profile PROFILE] [--gate MODE] [--cross-grade] [--test-cmd CMD] [--compile-check-cmd CMD] [--test-glob GLOB]... [--e2e-glob GLOB]... [--cross-grade-out FILE] [--loop-cost-out FILE] [--summary-out FILE] [--out FILE] [--json-out FILE] [--track2-out FILE]\n\nReplays the recorded brief of each completed node of the seat against every candidate, in detached worktrees at the run's base_sha, and scores each candidate against the recorded RESULT footer. Opens the store read-only and never writes the checkout or the store. Default work root is under $YOLO_DURABLE_DIR, else a temp dir; each worktree is removed after its cell. --summary-out writes the sanitized summary (no paths, SHAs, ids or brief text) for benchmark-aggregate.\n"
 	case "benchmark-aggregate", "backtest-aggregate":
 		return "usage: tillr-trace benchmark-aggregate [-h] [--json] [--out FILE] SUMMARY...\n\nCombines one or more summary JSON files from benchmark --summary-out, one per repo, for the same seat and node. Prints weighted overall totals per candidate and a per-repo breakdown, as Markdown, or as JSON with --json. Refuses summaries of a different seat or node and repeated repo tags.\n"
+	case "yardstick":
+		return "usage: tillr-trace yardstick [-h] [--out FILE] CASE_JSON\n\nValidates one Yardstick v1 paired-comparison case JSON (or '-' for stdin) and emits canonical v1 comparison result JSON.\n"
 	default:
 		return mainUsage
 	}
@@ -157,7 +160,7 @@ func runCLI(args []string) int {
 	rest := args[i+1:]
 
 	switch cmd {
-	case "eval-mine", "eval-run", "eval-diff", "benchmark", "benchmark-aggregate", "backtest", "backtest-aggregate":
+	case "eval-mine", "eval-run", "eval-diff", "benchmark", "benchmark-aggregate", "backtest", "backtest-aggregate", "yardstick":
 		for _, a := range rest {
 			if a == "-h" || a == "--help" {
 				fmt.Print(subHelp(cmd))
@@ -167,10 +170,13 @@ func runCLI(args []string) int {
 		if cmd == "eval-mine" || cmd == "eval-run" || cmd == "eval-diff" {
 			return runEvalCommand(cmd, rest, storePath, loopDir)
 		}
+		if cmd == "yardstick" {
+			return runYardstickCommand(rest)
+		}
 		return runBacktestCommand(cmd, rest, storePath, loopDir)
 	case "tick", "audit", "run", "cost", "discrepancies", "refusals", "slow", "cpu":
 	default:
-		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu', 'eval-mine', 'eval-run', 'eval-diff', 'benchmark', 'benchmark-aggregate')", cmd))
+		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu', 'eval-mine', 'eval-run', 'eval-diff', 'benchmark', 'benchmark-aggregate', 'yardstick')", cmd))
 	}
 
 	// Parse subcommand arguments.

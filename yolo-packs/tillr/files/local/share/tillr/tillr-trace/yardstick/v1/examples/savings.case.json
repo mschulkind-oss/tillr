@@ -1,0 +1,41 @@
+{
+  "version": "1",
+  "case_id": "savings",
+  "revision": "demo-v1",
+  "pair_id": "current",
+  "units": "synthetic",
+  "settings": {
+    "model": "demo",
+    "backend": "script",
+    "effort": "fixed",
+    "tools": "read",
+    "policy": "v1"
+  },
+  "expected": "alpha",
+  "attempts": [
+    {
+      "arm": "baseline",
+      "id": "b1",
+      "pair_id": "current",
+      "input_sha256": "eaf10b5f2908aeec5cc386dd7af313a024205bae595305658c3adc20125a5431",
+      "decision": "alpha",
+      "usage": {
+        "tokens": 100,
+        "searches": 2,
+        "cost_micros": 10
+      }
+    },
+    {
+      "arm": "treatment",
+      "id": "t1",
+      "pair_id": "current",
+      "input_sha256": "135287f68533b67286e44fdbc32dd5d7316c4f8df48d80218bad2215dd2cdd53",
+      "decision": "alpha",
+      "usage": {
+        "tokens": 60,
+        "searches": 0,
+        "cost_micros": 6
+      }
+    }
+  ]
+}
