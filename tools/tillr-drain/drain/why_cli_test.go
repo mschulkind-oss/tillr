@@ -135,6 +135,7 @@ func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("first", "in-queue", "a"), itemRecordRanked("second", "in-queue", "b"))
+	setPlannerDefinition(t, path, questionGatedDefinition(t))
 	index := indexStub(t, map[string]any{"path": "docs/design/open.md", "questions": []map[string]any{{"id": "OQ-1", "state": "open"}}})
 	code, out := invoke(t, "why", "--store", path, "--root", root, "--questions-cmd", index, "--policy", policy(t, "true"), "--lanes", "lane-1", "--json")
 	if code != 0 {

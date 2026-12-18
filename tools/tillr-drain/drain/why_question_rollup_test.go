@@ -10,8 +10,21 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// questionGatedDefinition is git-lean with the design-document and design-questions
+// prerequisites the question holds need; git-lean itself declares only owner-clean.
+func questionGatedDefinition(t *testing.T) definition.Definition {
+	t.Helper()
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Prerequisites = []string{definition.PrerequisiteDesignDocument, definition.PrerequisiteDesignQuestions, definition.PrerequisiteOwnerClean}
+	return d
+}
 
 const rollupDesign = "# D\n\n## Open questions\n\nShould it refresh?\n"
 
@@ -35,6 +48,7 @@ func rollupWhy(t *testing.T, itemID string, tasks map[string]string, states map[
 		records = append(records, itemRecordWithDoc(id, state, "docs/d.md"))
 	}
 	storePath := fixture(t, records...)
+	setPlannerDefinition(t, storePath, questionGatedDefinition(t))
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +160,7 @@ func TestWhyNamesTargetChainExternalBlockerCycleAndMissingTarget(t *testing.T) {
 		itemRecordWithDoc("item-missing", "in-queue", "docs/design/miss.md"),
 		itemRecordWithDoc("item-ready", "in-queue", "docs/design/ready.md"),
 	)
+	setPlannerDefinition(t, storePath, questionGatedDefinition(t))
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatal(err)
