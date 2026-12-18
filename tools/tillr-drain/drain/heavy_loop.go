@@ -97,6 +97,33 @@ func (l *Loop) closeDetachedPool() {
 
 // startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
 // The shared flock excludes replacement loops; this mutex coalesces local triggers.
+// heavyFaultOpen reports whether the heavy-fault alarm is open. A faulted proof gave its
+// tip no verdict, so heavy_cadence must not hold that tip back until the interval elapses.
+func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
+	if l == nil || l.cfg.Store == "" {
+		return false
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	open := false
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := alarms.Read(r, l.nowTimeUTC(), nil)
+		if err != nil {
+			return err
+		}
+		for _, a := range got {
+			if a.Kind == alarms.HeavyFault {
+				open = true
+			}
+		}
+		return nil
+	})
+	return err == nil && open
+}
+
 // A pending loop restart holds back new trunk proofs until the restart is answered
 // so new proofs do not starve exec behind already-running work.
 func (l *Loop) startHeavy(ctx context.Context, tip string) error {
@@ -119,7 +146,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 	}
 	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
-	if !alreadyRunningDetached && tip != "" {
+	if !alreadyRunningDetached && tip != "" && !l.heavyFaultOpen(ctx) {
 		if due, _ := l.heavyCadenceDue(ctx, tip); !due {
 			return nil
 		}
