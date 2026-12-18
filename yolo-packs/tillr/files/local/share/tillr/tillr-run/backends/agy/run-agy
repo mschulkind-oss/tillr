@@ -84,6 +84,10 @@ target=$(resolve_target "$target")
 if [ "$probe" -eq 1 ]; then
     YOLO_NO_LAUNCH_FLAGS=1
     export YOLO_NO_LAUNCH_FLAGS
+    if [ -z "${YOLO_AGENT_HOME:-}" ] && [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+        YOLO_AGENT_HOME=tillr
+        export YOLO_AGENT_HOME
+    fi
     # Pass --input-format text --output-format json without bare --print: on agy 1.5.25,
     # --print requires a string prompt argument (consuming a following flag or exiting 2 at
     # the end), whereas --input-format text --output-format json reads the prompt from stdin.
@@ -108,6 +112,17 @@ prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 
 YOLO_NO_LAUNCH_FLAGS=1
 export YOLO_NO_LAUNCH_FLAGS
+if [ -z "${YOLO_AGENT_HOME:-}" ] && [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+    YOLO_AGENT_HOME=tillr
+    export YOLO_AGENT_HOME
+fi
+if [ "${YOLO_AGENT_HOME:-}" = "tillr" ] && [ -n "${YOLO_DURABLE_DIR:-}" ] && [ ! -e "$YOLO_DURABLE_DIR/agent-homes/tillr/.migrate-v1.done" ]; then
+    _migrate_bin=${TILLR_RUN_BIN:-tillr-run}
+    if command -v "$_migrate_bin" >/dev/null 2>&1; then
+        "$_migrate_bin" migrate-agy-home >/dev/null 2>&1 || true
+    fi
+    unset _migrate_bin
+fi
 
 # The lane markers, matching run-native, run-pi, and run-claude so hooks and tools inside
 # a pooled or symlinked worktree always see the staged brief's absolute path.

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/agyhome"
 	"github.com/mschulkind-oss/tillr-run/claude"
 	"github.com/mschulkind-oss/tillr-run/extract"
 	"github.com/mschulkind-oss/tillr-run/native"
@@ -114,6 +115,8 @@ func dispatch(args []string) int {
 		return offerCheckFace(rest)
 	case "native-agent":
 		return native.RunCLI(rest, os.Stdout, os.Stderr)
+	case "migrate-agy-home":
+		return agyhome.RunCLI(rest, os.Stdout, os.Stderr)
 	default:
 		return fail(run.Usagef("unknown face %q: want %s", face, faceList))
 	}
@@ -551,7 +554,7 @@ func printRecord(env record.Envelope) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check, offer-check or native-agent"
+const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check, offer-check, native-agent or migrate-agy-home"
 
 func offerCheckFace(args []string) int {
 	fs := newFlagSet("offer-check")

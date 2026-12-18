@@ -119,6 +119,13 @@ func tillrRunSchema() discovery.Schema {
 				Example: "tillr-run pi-landing-call-held --help",
 			},
 			{
+				Name:    "migrate-agy-home",
+				Group:   "Backends",
+				Short:   "Idempotently migrate tillr agy worker sessions out of unified-home",
+				Usage:   "tillr-run migrate-agy-home [--source DIR] [--dest DIR] [--dry-run] [--force] [--json]",
+				Example: "tillr-run migrate-agy-home --dry-run --json",
+			},
+			{
 				Name:    "extract-report",
 				Group:   "Backends",
 				Short:   "Extract a normalized run report from backend output",
