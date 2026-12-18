@@ -160,7 +160,7 @@ const Version = "0.1.0"
 // would claim a transition that does not exist. item.rejection is registered as
 // neither: a rejection asserts no state transition and writes no row.
 func init() {
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		panic(err)
 	}

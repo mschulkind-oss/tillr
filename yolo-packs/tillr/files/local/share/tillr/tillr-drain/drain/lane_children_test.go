@@ -74,7 +74,7 @@ func TestHookDefinitionPassHoldsEndedRunChildren(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{RunID: id, LaneID: lane, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: at, FinishedAt: at, EndCause: run.EndNormalExit})
 	})
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

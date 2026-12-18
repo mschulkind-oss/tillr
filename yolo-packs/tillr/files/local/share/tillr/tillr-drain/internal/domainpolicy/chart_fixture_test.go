@@ -116,8 +116,8 @@ func TestDefaultGitLandingFallbackPolicy(t *testing.T) {
 	if snap.RecordVersion != tillrpolicy.RecordVersion {
 		t.Fatalf("record_version = %d, want %d", snap.RecordVersion, tillrpolicy.RecordVersion)
 	}
-	if snap.PackGraph.Root != definition.GitLandingName || snap.PackGraph.Origin != "builtin" {
-		t.Fatalf("pack_graph = %+v, want root=%s origin=builtin", snap.PackGraph, definition.GitLandingName)
+	if snap.PackGraph.Root != definition.GitLeanName || snap.PackGraph.Origin != "builtin" {
+		t.Fatalf("pack_graph = %+v, want root=%s origin=builtin", snap.PackGraph, definition.GitLeanName)
 	}
 	if len(snap.Loops) == 0 || len(snap.EscalationHandlers) == 0 || len(snap.StateMachineChecks) == 0 {
 		t.Fatalf("expected non-empty builtin loops/handlers/sm_checks, got loops=%d handlers=%d sm=%d", len(snap.Loops), len(snap.EscalationHandlers), len(snap.StateMachineChecks))

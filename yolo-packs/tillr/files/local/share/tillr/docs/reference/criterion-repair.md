@@ -45,7 +45,7 @@ vantage:
 
 # Repairing a frozen criterion
 
-> **Delivered copy.** This is `docs/reference/criterion-repair.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/criterion-repair.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/criterion-repair.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/criterion-repair.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-04 against `3eff27ed36a962c4b1dd227fdb25816d8da4da81` (built across `154bb082`, `c9d4e323`, `50999f3c`, and `d55be1cf`). Owner ruling [`OQ-CR7`](#OQ-CR7) and designer decisions / pre-`D-PR1` paraphrases [`OQ-CR1`](#OQ-CR1)–[`OQ-CR6`](#OQ-CR6) (open to owner overturn) are preserved in [Why it's this way](#5-why-its-this-way).
 

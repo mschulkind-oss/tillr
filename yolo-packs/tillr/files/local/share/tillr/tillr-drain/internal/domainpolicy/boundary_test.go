@@ -52,8 +52,8 @@ func TestBoundaryDrainGuardCatchesViolations(t *testing.T) {
 func f(name string) bool {
 	return name == %q
 }
-`, definition.GitLandingName),
-			want: definition.GitLandingName,
+`, definition.GitLeanName),
+			want: definition.GitLeanName,
 		},
 		{
 			name: "invoke exec.Command git fetch",
@@ -153,7 +153,7 @@ func checkDrainBoundaryFile(fset *token.FileSet, file *ast.File, path string) []
 				if err != nil {
 					return true
 				}
-				if val == definition.GitLandingName {
+				if val == definition.GitLeanName {
 					pos := fset.Position(node.Pos())
 					violations = append(violations, fmt.Sprintf("%s:%d: forbidden pack-name literal %q", path, pos.Line, val))
 				}

@@ -271,6 +271,37 @@ func TestResolveWorkflowFile(t *testing.T) {
 	}
 }
 
+// TestResolveWorkflowGitLeanEmbeddedFallback pins that the git-lean charter's
+// single-worker and work-then-judge workflows resolve with no repository workflow
+// files, both when no charter is configured and when .tillr.toml names git-lean.
+func TestResolveWorkflowGitLeanEmbeddedFallback(t *testing.T) {
+	t.Setenv("TILLR_INSTALL_ROOT", t.TempDir())
+	for _, ref := range []string{"single-worker@v1", "work-then-judge@v1"} {
+		got, origin, err := ResolveWorkflow(t.TempDir(), ref)
+		if err != nil {
+			t.Fatalf("ResolveWorkflow(%s) without charter: %v", ref, err)
+		}
+		if origin != WorkflowOriginBuiltinCharter || filepath.Base(got) != ref+".json" {
+			t.Fatalf("ResolveWorkflow(%s) without charter = (%q, %q), want builtin-charter %s.json", ref, got, origin, ref)
+		}
+		if _, err := os.Stat(got); err != nil {
+			t.Fatalf("ResolveWorkflow(%s) returned unreadable %q: %v", ref, got, err)
+		}
+
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("charter = \"git-lean\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, origin, err = ResolveWorkflow(root, ref)
+		if err != nil {
+			t.Fatalf("ResolveWorkflow(%s) with git-lean charter: %v", ref, err)
+		}
+		if origin != WorkflowOriginBuiltinCharter || filepath.Base(got) != ref+".json" {
+			t.Fatalf("ResolveWorkflow(%s) with git-lean charter = (%q, %q), want builtin-charter", ref, got, origin)
+		}
+	}
+}
+
 func TestResolveWorkflowsDirCheckoutToolsInstallRoot(t *testing.T) {
 	checkout := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(checkout, "tools", "tillr-item"), 0o755); err != nil {

@@ -31,7 +31,7 @@ func TestDrainTrunkFixerProvedQueuedRule(t *testing.T) {
 		t.Fatalf("missing %s rule in config/tillr/watch", ruleID)
 	}
 	rule := rules[idx]
-	if rule.Scope != "charter:"+definition.GitLandingName || rule.Severity != "warning" || !rule.Enabled ||
+	if rule.Scope != "charter:"+definition.GitLeanName || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Reads.Projections, []string{"items", "fixer_checks", "green_proof:refs/tillr/green"}) ||
 		len(rule.Reads.Events) != 0 ||

@@ -62,7 +62,7 @@ func TestWhyChangesWithPlannerHoldRule(t *testing.T) {
 	}
 	read(ReasonBlocked)
 	// Change the planner's rule for which states satisfy an edge. No why rule changes.
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

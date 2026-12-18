@@ -19,7 +19,7 @@ func TestLoadRepoBugClassAuditConfig(t *testing.T) {
 	if cfg.ID != "bug-class-audit" {
 		t.Fatalf("id = %q, want bug-class-audit", cfg.ID)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || !cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || !cfg.MatchesCharter("compliance") {
 		t.Fatalf("expected charters [\"*\"] to match any charter, got %v", cfg.Charters)
 	}
 	if cfg.BugClassAudit == nil || len(cfg.BugClassAudit.FailureShapes) != 5 {
@@ -33,7 +33,7 @@ func TestConfigValidation(t *testing.T) {
 		"version": 1,
 		"id": "periodic-checkin",
 		"kind": "meta-loop",
-		"charters": ["` + definition.GitLandingName + `"],
+		"charters": ["` + definition.GitLeanName + `"],
 		"trigger": {"type": "schedule", "interval": "30m"},
 		"prose": {"playbook_file": "yolo-packs/tillr/skills/whale/checkin-playbook.md"},
 		"mechanical": {
@@ -47,8 +47,8 @@ func TestConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfigBytes(valid): %v", err)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) {
-		t.Fatalf("expected %s charter match", definition.GitLandingName)
+	if !cfg.MatchesCharter(definition.GitLeanName) {
+		t.Fatalf("expected %s charter match", definition.GitLeanName)
 	}
 	if cfg.MatchesCharter("triage") {
 		t.Fatal("did not expect triage charter match")
@@ -76,7 +76,7 @@ func TestConfigValidation(t *testing.T) {
 		},
 		{
 			name:    "empty charters",
-			json:    strings.Replace(valid, `["`+definition.GitLandingName+`"]`, `[]`, 1),
+			json:    strings.Replace(valid, `["`+definition.GitLeanName+`"]`, `[]`, 1),
 			wantErr: "charters must be non-empty",
 		},
 		{
@@ -160,10 +160,10 @@ func TestLoadDirAndCharterFilter(t *testing.T) {
 		}
 	}
 	writeLoop("alpha", "*")
-	writeLoop("beta", definition.GitLandingName)
+	writeLoop("beta", definition.GitLeanName)
 	writeLoop("gamma", "compliance")
 
-	matched, err := LoadForCharter(dir, definition.GitLandingName)
+	matched, err := LoadForCharter(dir, definition.GitLeanName)
 	if err != nil {
 		t.Fatalf("LoadForCharter: %v", err)
 	}

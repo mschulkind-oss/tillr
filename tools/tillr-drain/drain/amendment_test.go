@@ -48,7 +48,7 @@ func planDecisionForTestItem(t *testing.T, l *Loop, itemID string, policy *Polic
 		t.Fatal(err)
 	}
 	defer s.Close()
-	def, defErr := definition.GitLanding()
+	def, defErr := definition.GitLean()
 	if defErr != nil {
 		t.Fatal(defErr)
 	}

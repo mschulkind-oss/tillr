@@ -21,7 +21,7 @@ func TestPlannerPrerequisitesAreSelectedIndependently(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := fixtureRepo(t, "docs/open.md")
 			path := fixture(t, itemRecordWithDoc("ready", "in-queue", tc.doc))
-			d, err := definition.GitLanding()
+			d, err := definition.GitLean()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,7 +52,7 @@ func TestPlannerPrerequisitesAreSelectedIndependently(t *testing.T) {
 func TestPlannerFenceCheckIsOptionalUnderLanding(t *testing.T) {
 	t.Parallel()
 	path := fixture(t, itemRecordFenced("ready", "in-queue", "a", nil))
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

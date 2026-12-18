@@ -10,7 +10,7 @@ summary: "What a tillr charter is, what the default git-landing charter declares
 
 A **charter** is the layer that turns `tillr`'s core queue and workflow engine into one specific use. The core handles SQLite storage, items, criteria, dependency edges, lane leases, workflow graphs, and event logging. A charter supplies the rules that vary from one use to another: what states an item can have, which state means ready for dispatch, which states count as finished, which state transitions are allowed, what prerequisites an item needs before it starts, and whether an item ends by landing a Git commit or by calling a hook program.
 
-In the vocabulary, this layer is called a **charter**; in the Go code (`tools/tillr/definition/`) and CLI flags (`--definition`), it is called a **definition**. When you initialize a store with `tillr store init --store .tillr/state.db` and omit `--definition`, `tillr` uses the embedded **`git-landing`** charter (`tools/tillr/definition/landing.json`).
+In the vocabulary, this layer is called a **charter**; in the Go code (`tools/tillr/definition/`) and CLI flags (`--definition`), it is called a **definition**. When you initialize a store with `tillr store init --store .tillr/state.db` and omit `--definition`, `tillr` uses the embedded **`git-lean`** charter (`tools/tillr/definition/builtin/git-lean/definition.json`).
 
 ---
 

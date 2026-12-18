@@ -5,7 +5,7 @@
 # failing check(s), failure summary, and active fixer ID (if any).
 [[rule]]
 id = "trunk-proof-never-green"
-scope = "charter:git-landing"
+scope = "charter:git-lean"
 severity = "warning"
 
 [rule.reads]

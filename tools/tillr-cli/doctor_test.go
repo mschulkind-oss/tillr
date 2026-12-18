@@ -3,6 +3,7 @@ package main_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1062,7 +1063,7 @@ func TestDoctorGitLeanCharterEndToEnd(t *testing.T) {
 func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 	t.Parallel()
 
-	t.Run("git-lean store with built-in config warns without failing", func(t *testing.T) {
+	t.Run("git-lean store with built-in config stays silent", func(t *testing.T) {
 		root := buildDoctorFixture(t)
 		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
 		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
@@ -1089,9 +1090,8 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
 		}
-		want := "WARN charter-store: store .tillr/state.db uses charter git-lean, but .tillr.toml uses the built-in " + definition.GitLandingName + " charter — re-initialize or migrate the store"
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
+		if strings.Contains(stdout, "WARN charter-store:") {
+			t.Fatalf("unexpected charter-store warning: git-lean is the built-in default:\n%s", stdout)
 		}
 	})
 
@@ -1144,11 +1144,33 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		}
 	})
 
-	t.Run("default store vs git-lean config warns without failing", func(t *testing.T) {
+	t.Run("custom-charter store vs git-lean config warns without failing", func(t *testing.T) {
 		root := buildDoctorFixture(t)
 		charterSrc := filepath.Join("..", "..", "config", "tillr", "charters", "git-lean")
 		charterDst := filepath.Join(root, "config", "tillr", "charters", "git-lean")
 		copyDoctorDir(t, charterSrc, charterDst)
+
+		custom, err := definition.GitLean()
+		if err != nil {
+			t.Fatal(err)
+		}
+		custom.Name = "custom"
+		customBytes, err := json.Marshal(custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePath := filepath.Join(root, ".tillr", "state.db")
+		s, err := store.Open(context.Background(), storePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := definition.Set(context.Background(), s, customBytes); err != nil {
+			_ = s.Close()
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
 
 		tomlBody := "[charter]\ndefinition = \"config/tillr/charters/git-lean/definition.json\"\n"
 		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
@@ -1159,7 +1181,7 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", code, stdout, stderr)
 		}
-		want := "WARN charter-store: store .tillr/state.db uses charter " + definition.GitLandingName + ", but .tillr.toml configures git-lean — re-initialize or migrate the store"
+		want := "WARN charter-store: store .tillr/state.db uses charter custom, but .tillr.toml configures git-lean — re-initialize or migrate the store"
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("missing expected warning %q in:\n%s", want, stdout)
 		}

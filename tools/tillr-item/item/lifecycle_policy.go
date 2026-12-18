@@ -81,7 +81,7 @@ func checkMove(d definition.Definition, lc definition.Lifecycle, id, from, to st
 	if !lc.Allows(from, to) {
 		// Keep the established Git-landing terminal refusal (including malformed targets).
 		// Its policy still comes from the declaration's absence of outgoing moves.
-		if d.Name == definition.GitLandingName && lc.IsFinished(from) && from != lc.Closed {
+		if d.Name == definition.GitLeanName && lc.IsFinished(from) && from != lc.Closed {
 			return terminalRejection(id, from)
 		}
 		return Rejectionf("transition-not-allowed", id, "item %q cannot move from %q to %q: definition %q does not list that transition", id, from, to, d.Name)

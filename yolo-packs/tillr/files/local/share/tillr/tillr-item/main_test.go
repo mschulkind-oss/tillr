@@ -185,9 +185,9 @@ func allowApplyInCharterIfUnset(t *testing.T, db string) {
 	if count > 0 {
 		return
 	}
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
-		t.Fatalf("GitLanding: %v", err)
+		t.Fatalf("GitLean: %v", err)
 	}
 	d.IntakeSources = nil
 	raw, err := json.Marshal(d)
@@ -244,7 +244,7 @@ func buildCharterTemplate(path string) error {
 		return err
 	}
 	defer s.Close()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		return err
 	}

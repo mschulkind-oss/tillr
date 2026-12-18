@@ -81,8 +81,8 @@ func TestGitLeanDefinitionValidationRejectsUndeclaredTransitionTarget(t *testing
 func TestGitLeanEmbeddedMatchesConfig(t *testing.T) {
 	configDir := filepath.Join("..", "..", "..", "config", "tillr", "charters", "git-lean")
 
-	if !definition.IsBuiltin(definition.GitLeanName) || !definition.IsBuiltin(definition.GitLandingName) {
-		t.Fatalf("expected %q and %q to be built-in charters", definition.GitLandingName, definition.GitLeanName)
+	if !definition.IsBuiltin(definition.GitLeanName) || !definition.IsBuiltin(definition.GitLeanName) {
+		t.Fatalf("expected %q and %q to be built-in charters", definition.GitLeanName, definition.GitLeanName)
 	}
 	if definition.IsBuiltin("unknown-charter") {
 		t.Fatalf("unexpected built-in match for unknown-charter")

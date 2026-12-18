@@ -68,7 +68,7 @@ func loadAndLintCharter(absRoot, charterPath string, fc *findingCollector) chart
 		}
 	}
 
-	return loadBuiltinCharterData(definition.GitLandingName, fc)
+	return loadBuiltinCharterData(definition.GitLeanName, fc)
 }
 
 func loadBuiltinCharterData(name string, fc *findingCollector) charterData {

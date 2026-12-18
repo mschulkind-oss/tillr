@@ -682,9 +682,9 @@ receiver = "foreground"
 		t.Fatalf("LintFinding.String() = %q, want %q", got, want)
 	}
 
-	// Built-in charter source label uses definition.GitLandingName without literal.
+	// Built-in charter source label uses definition.GitLeanName without literal.
 	c := loadAndLintCharter(t.TempDir(), "", newFindingCollector(t.TempDir()))
-	if c.source != "builtin:"+definition.GitLandingName {
+	if c.source != "builtin:"+definition.GitLeanName {
 		t.Fatalf("unexpected builtin charter source: %q", c.source)
 	}
 }

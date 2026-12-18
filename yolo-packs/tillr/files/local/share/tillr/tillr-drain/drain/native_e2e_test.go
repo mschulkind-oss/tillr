@@ -224,7 +224,7 @@ func (f nativeE2EFixture) applyItem(t *testing.T, itemID, title string, allowedP
 	})
 	recPath := filepath.Join(t.TempDir(), itemID+".json")
 	writeFile(t, recPath, rec)
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

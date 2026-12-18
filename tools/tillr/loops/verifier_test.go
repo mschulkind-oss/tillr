@@ -29,7 +29,7 @@ func periodicCheckinTestConfig() Config {
 		Version:  1,
 		ID:       "periodic-checkin",
 		Kind:     KindMetaLoop,
-		Charters: []string{definition.GitLandingName},
+		Charters: []string{definition.GitLeanName},
 		Trigger:  TriggerConfig{Type: "schedule", Interval: "30m", TimerName: "attended-drain-checkin-30m"},
 		Prose:    ProseConfig{PlaybookFile: "yolo-packs/tillr/skills/whale/checkin-playbook.md"},
 		Mechanical: MechanicalConfig{

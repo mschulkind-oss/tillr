@@ -1,7 +1,7 @@
 [[rule]]
 id = "unproved-trunk-lag"
 enabled = true
-scope = "charter:git-landing"
+scope = "charter:git-lean"
 severity = "high"
 
 [rule.reads]

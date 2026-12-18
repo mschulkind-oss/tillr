@@ -1,4 +1,4 @@
 [pack]
-name = "git-landing"
+name = "git-lean"
 schema = 1
-description = "Embedded default domain pack for Git-landing repositories."
+description = "Embedded default domain pack for Git-lean repositories."

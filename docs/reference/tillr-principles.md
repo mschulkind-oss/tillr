@@ -25,7 +25,7 @@ work-item graphs, leases, run records, independent verdicts, and event streams �
 Git, Go, or pull requests.
 
 **`git-landing` is one charter plugged into the loop engine**, defined by a data file
-([`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json)) and a hook
+([`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json)) and a hook
 program ([`tools/tillr-loop`](../../tools/tillr-loop/)). Any non-software or cross-functional
 agentic workflow — incident triage, research synthesis, security/compliance audits, release
 coordination, or design convergence — plugs in its own charter (`version: 1` definition plus

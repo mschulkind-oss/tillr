@@ -30,7 +30,7 @@ func seedAuditTestStore(t *testing.T, now time.Time) string {
 		Version:  1,
 		ID:       "periodic-checkin",
 		Kind:     loops.KindMetaLoop,
-		Charters: []string{definition.GitLandingName},
+		Charters: []string{definition.GitLeanName},
 		Trigger:  loops.TriggerConfig{Type: "schedule", Interval: "30m"},
 		Prose:    loops.ProseConfig{Instructions: "run periodic check-in"},
 		Mechanical: loops.MechanicalConfig{

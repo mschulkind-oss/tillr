@@ -50,7 +50,7 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 	if cfg.ID != "periodic-checkin" {
 		t.Fatalf("id = %q, want periodic-checkin", cfg.ID)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.Prose.PlaybookFile != "yolo-packs/tillr/skills/whale/checkin-playbook.md" {
@@ -252,7 +252,7 @@ func TestWatchAlertResponseConfigAndCheckpoints(t *testing.T) {
 	if cfg.ID != "watch-alert-response" {
 		t.Fatalf("id = %q, want watch-alert-response", cfg.ID)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || !cfg.MatchesCharter("triage") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || !cfg.MatchesCharter("triage") {
 		t.Fatalf("expected [\"*\"] charter match, got %v", cfg.Charters)
 	}
 	if cfg.Prose.PlaybookFile != "yolo-packs/tillr/skills/whale/alert-playbook.md" {
@@ -482,7 +482,7 @@ func TestSlowCheckAuditConfigAndCheckpoints(t *testing.T) {
 	if cfg.ID != "slow-check-audit" {
 		t.Fatalf("id = %q, want slow-check-audit", cfg.ID)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.SlowCheckAudit == nil {

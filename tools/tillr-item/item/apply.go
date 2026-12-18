@@ -483,7 +483,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if d.Name == definition.GitLandingName && lc.IsFinished(from) && from != lc.Closed && from != payload.State {
+	if d.Name == definition.GitLeanName && lc.IsFinished(from) && from != lc.Closed && from != payload.State {
 		// A record carries no receipt, so it never moves a finished item: the one listed
 		// move out of landed (a reverted landing's return) goes through the state face.
 		return record.Envelope{}, terminalRejection(payload.ItemID, from)
@@ -491,7 +491,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err := checkState(d, lc, payload.ItemID, payload.State); err != nil {
 		return record.Envelope{}, err
 	}
-	if d.Name != definition.GitLandingName {
+	if d.Name != definition.GitLeanName {
 		if err := checkMove(d, lc, payload.ItemID, from, payload.State, receipt); err != nil {
 			return record.Envelope{}, err
 		}
@@ -502,7 +502,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err := checkMove(d, lc, payload.ItemID, from, payload.State, receipt); err != nil {
 		return record.Envelope{}, err
 	}
-	if d.Name == definition.GitLandingName && existing && from != payload.State && payload.State == "landed" {
+	if d.Name == definition.GitLeanName && existing && from != payload.State && payload.State == "landed" {
 		if err := checkLandedCriteria(payload.ItemID, payload.Criteria); err != nil {
 			return record.Envelope{}, err
 		}

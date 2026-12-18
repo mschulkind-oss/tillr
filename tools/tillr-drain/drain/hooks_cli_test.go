@@ -54,7 +54,7 @@ elif len(args) > 0 and args[0] == 'land':
 
 func setStoreHooks(t *testing.T, path string, hooks *definition.Hooks) {
 	t.Helper()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

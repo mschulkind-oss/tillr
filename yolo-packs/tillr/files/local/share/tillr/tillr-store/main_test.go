@@ -322,8 +322,8 @@ func TestCheckReportsEveryContractField(t *testing.T) {
 	if p.Action != "check" {
 		t.Fatalf("action is %q, want %q", p.Action, "check")
 	}
-	if p.Charter != definition.GitLandingName {
-		t.Fatalf("charter is %q, want %s", p.Charter, definition.GitLandingName)
+	if p.Charter != definition.GitLeanName {
+		t.Fatalf("charter is %q, want %s", p.Charter, definition.GitLeanName)
 	}
 	if p.SchemaVersion != store.SchemaVersion {
 		t.Fatalf("schema_version is %d, want %d", p.SchemaVersion, store.SchemaVersion)

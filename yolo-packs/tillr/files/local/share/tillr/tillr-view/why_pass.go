@@ -495,7 +495,7 @@ func passNoOrderedWork(summary map[string]any, rows []whyPassRow) *noOrderedWork
 
 // whyTrunkStatus answers the trunk's proof when the trunk is unproved, as the planner face does.
 func whyTrunkStatus(ctx context.Context, root, storePath, def string, now time.Time) (*heavy.HeavyStatus, string) {
-	if def != definition.GitLandingName {
+	if def != definition.GitLeanName {
 		return nil, ""
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {

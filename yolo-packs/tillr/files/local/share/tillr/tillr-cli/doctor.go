@@ -617,7 +617,7 @@ func doctorCharterStoreWarning(root, storePath string, cfg settings.Settings, se
 	if err != nil {
 		return ""
 	}
-	cfgCharter := definition.GitLandingName
+	cfgCharter := definition.GitLeanName
 	if resolved.Configured {
 		if resolved.Builtin {
 			cfgDef, ok, readErr := definition.BuiltinDefinition(resolved.Name)

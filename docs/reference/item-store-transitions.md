@@ -1,7 +1,7 @@
 # item
 
 Default item lifecycle store machine (parity-checked against
-DeclaredItemMachine(definition.GitLanding()) in
+DeclaredItemMachine(definition.GitLean()) in
 tools/tillr-item/item/machine.go; runtime Go declarations remain
 dynamically derived from definition.Definition per
 [D3](../design/tillr-state-machines.md#D3)).
@@ -56,7 +56,7 @@ stateDiagram-v2
 ### item_store_lifecycle
 
 Matches the default lifecycle transitions in
-tools/tillr/definition/landing.json, including receipt-guarded reopen
+the embedded git-lean definition (tools/tillr/definition/builtin/git-lean/definition.json), including receipt-guarded reopen
 edges out of finished states.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |

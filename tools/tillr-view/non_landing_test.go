@@ -292,8 +292,8 @@ func TestStatusCharterGitLeanAndDefault(t *testing.T) {
 	if err := json.Unmarshal(envDefault.Payload, &rawDefault); err != nil {
 		t.Fatalf("unmarshal default payload: %v", err)
 	}
-	if rawDefault["charter"] != definition.GitLandingName {
-		t.Fatalf("default status --json charter = %v, want %q", rawDefault["charter"], definition.GitLandingName)
+	if rawDefault["charter"] != definition.GitLeanName {
+		t.Fatalf("default status --json charter = %v, want %q", rawDefault["charter"], definition.GitLeanName)
 	}
 	var pDefault statusPayload
 	if err := json.Unmarshal(envDefault.Payload, &pDefault); err != nil {
@@ -377,8 +377,8 @@ func TestSnapshotCharterGitLeanAndDefault(t *testing.T) {
 	if err := json.Unmarshal(rawDefault, &respDefault); err != nil {
 		t.Fatalf("unmarshal default snapshot: %v", err)
 	}
-	if respDefault.Data.Charter != definition.GitLandingName {
-		t.Fatalf("default snapshot charter = %q, want %q", respDefault.Data.Charter, definition.GitLandingName)
+	if respDefault.Data.Charter != definition.GitLeanName {
+		t.Fatalf("default snapshot charter = %q, want %q", respDefault.Data.Charter, definition.GitLeanName)
 	}
 
 	// 2. git-lean store initialized with config/tillr/charters/git-lean/definition.json returns HTTP 200 with "charter": "git-lean".

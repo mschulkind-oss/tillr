@@ -64,7 +64,7 @@ func checkLandedCriteria(id string, criteria []criterion) error {
 }
 
 func checkTerminalEvidence(r *store.Reader, d definition.Definition, id, from, to string, receipt MoveReceipt) error {
-	if d.Name != definition.GitLandingName || from == "" || from == to || (to != "landed" && to != "resolved-elsewhere") {
+	if d.Name != definition.GitLeanName || from == "" || from == to || (to != "landed" && to != "resolved-elsewhere") {
 		return nil
 	}
 	if to == "landed" {

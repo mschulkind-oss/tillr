@@ -2,7 +2,7 @@
   "version": 1,
   "id": "periodic-checkin",
   "kind": "meta-loop",
-  "charters": ["git-landing"],
+  "charters": ["git-lean"],
   "trigger": {
     "type": "schedule",
     "interval": "30m",

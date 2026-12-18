@@ -24,7 +24,7 @@ func TestDocDriftAuditConfigLoadingAndValidation(t *testing.T) {
 	if cfg.Kind != KindMetaLoop {
 		t.Fatalf("kind = %q, want %q", cfg.Kind, KindMetaLoop)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.DocDriftAudit == nil {

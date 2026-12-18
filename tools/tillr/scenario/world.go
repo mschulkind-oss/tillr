@@ -741,7 +741,7 @@ func (w *World) writeCheckFile(c CheckSpec, tier string) error {
 }
 
 func (w *World) initStore(ctx context.Context) error {
-	defSrc := filepath.Join(w.SourceRoot, "tools", "tillr", "definition", "landing.json")
+	defSrc := filepath.Join(w.SourceRoot, "tools", "tillr", "definition", "builtin", "git-lean", "definition.json")
 	raw, err := os.ReadFile(defSrc)
 	if err != nil {
 		return err

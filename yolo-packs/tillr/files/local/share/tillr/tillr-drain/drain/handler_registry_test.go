@@ -56,7 +56,7 @@ func TestLoopHandlerRegistry(t *testing.T) {
 
 // The item-state and conflict-state registries cover every non-terminal state.
 func TestStateHandlerRegistriesCoverNonTerminalStates(t *testing.T) {
-	def, err := definition.GitLanding()
+	def, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

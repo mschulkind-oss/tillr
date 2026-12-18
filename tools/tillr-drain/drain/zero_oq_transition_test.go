@@ -158,7 +158,7 @@ func TestZeroOQWaitsOnPieces(t *testing.T) {
 	designText := "---\ntitle: D\nstage: DECIDED\nstatus: accepted\n---\n# D\n"
 	writeZeroOQFile(t, filepath.Join(root, "docs/design/d.md"), designText)
 
-	def, _ := definition.GitLanding()
+	def, _ := definition.GitLean()
 	p := &planner{
 		DocumentRoot: root,
 		Definition:   &def,

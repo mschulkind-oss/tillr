@@ -29,7 +29,7 @@ func TestOverBudgetThrottleHoldsOrdinaryItemsOnSlowPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	def, _ := definition.GitLanding()
+	def, _ := definition.GitLean()
 	slowItem := itemRow{
 		ItemID:  "slow-check-tillr-drain-drain",
 		State:   StateInQueue,

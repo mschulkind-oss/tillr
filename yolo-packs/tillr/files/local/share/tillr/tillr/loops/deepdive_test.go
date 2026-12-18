@@ -53,7 +53,7 @@ func TestDeepDiveAuditConfigAndPrecondition(t *testing.T) {
 	if cfg.ID != "deep-dive-audit" {
 		t.Fatalf("id = %q, want deep-dive-audit", cfg.ID)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.DeepDiveAudit == nil || len(cfg.DeepDiveAudit.SMSpecs) == 0 {
@@ -400,7 +400,7 @@ func TestStatemapDriftAuditConfigAndEvidence(t *testing.T) {
 	if cfg.Trigger.Type != "schedule" {
 		t.Fatalf("trigger.type = %q, want schedule", cfg.Trigger.Type)
 	}
-	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLeanName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.DeepDiveAudit == nil || len(cfg.DeepDiveAudit.SMSpecs) != 4 {

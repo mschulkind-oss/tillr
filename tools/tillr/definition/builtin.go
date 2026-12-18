@@ -16,7 +16,9 @@ import (
 	"sync"
 )
 
-// GitLeanName is the canonical name of the built-in lean Git landing charter.
+// GitLeanName is the canonical name of the built-in lean Git landing charter, the sole
+// embedded Git charter. It is also the declaration a store with none, or a retired
+// retired Git-landing one, resolves to.
 const GitLeanName = "git-lean"
 
 //go:embed builtin/git-lean/definition.json builtin/git-lean/brief-template.md builtin/git-lean/workflows/*.json
@@ -49,16 +51,16 @@ func computeEmbeddedDirHash(fsys embed.FS, root string) string {
 
 // BuiltinNames returns the names of all built-in charters in canonical order.
 func BuiltinNames() []string {
-	return []string{GitLandingName, GitLeanName}
+	return []string{GitLeanName}
 }
 
 // IsBuiltin reports whether name identifies a built-in charter.
 func IsBuiltin(name string) bool {
-	return name == GitLandingName || name == GitLeanName
+	return name == GitLeanName
 }
 
 // GitLean reads the embedded git-lean charter definition anew, so callers cannot
-// mutate later reads.
+// mutate later reads. It is the fallback definition of a store with no declaration.
 func GitLean() (Definition, error) {
 	raw, err := builtinGitLeanFS.ReadFile("builtin/git-lean/definition.json")
 	if err != nil {
@@ -71,8 +73,6 @@ func GitLean() (Definition, error) {
 // for a built-in charter name.
 func BuiltinDefinitionBytes(name string) ([]byte, bool) {
 	switch name {
-	case GitLandingName:
-		return slices.Clone(gitLandingJSON), true
 	case GitLeanName:
 		raw, err := builtinGitLeanFS.ReadFile("builtin/git-lean/definition.json")
 		if err != nil {

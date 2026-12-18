@@ -235,7 +235,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			return err
 		}
 		name := strings.TrimSpace(declared.Name)
-		if !declared.Default && name != "" && name != "default" && name != definition.GitLandingName {
+		if !declared.Default && name != "" && name != "default" {
 			out.Charter = name
 		}
 

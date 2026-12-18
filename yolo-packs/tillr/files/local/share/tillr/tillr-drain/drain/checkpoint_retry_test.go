@@ -1452,7 +1452,7 @@ func TestEvaluateAIMDWithDoesNotHoldReadTxAcrossPSIObservation(t *testing.T) {
 
 func TestReadAndPopulateWhyDocPrereqs(t *testing.T) {
 	f, l := passFixture(t, "item-doc", "item-unshared")
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

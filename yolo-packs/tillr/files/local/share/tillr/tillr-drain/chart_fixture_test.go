@@ -176,8 +176,8 @@ func TestDefaultGitLandingFallbackDrainCheck(t *testing.T) {
 	if snap.RecordVersion != domainpolicy.RecordVersion {
 		t.Fatalf("record_version = %d, want %d", snap.RecordVersion, domainpolicy.RecordVersion)
 	}
-	if snap.PackGraph.Root != definition.GitLandingName || snap.PackGraph.Origin != "builtin" {
-		t.Fatalf("pack_graph = %+v, want root=%s origin=builtin", snap.PackGraph, definition.GitLandingName)
+	if snap.PackGraph.Root != definition.GitLeanName || snap.PackGraph.Origin != "builtin" {
+		t.Fatalf("pack_graph = %+v, want root=%s origin=builtin", snap.PackGraph, definition.GitLeanName)
 	}
 
 	// 2. tillr-drain loop --check exits 0 with zero migration required.

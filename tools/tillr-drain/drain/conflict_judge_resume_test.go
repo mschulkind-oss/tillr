@@ -23,7 +23,7 @@ func TestConflictAnswerOnAJudgeObstacleResumesTheProducingWorkNode(t *testing.T)
 	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wfJSON, err := os.ReadFile(filepath.Join("..", "..", "..", "config/tillr/workflows/work-then-judge@v1.json"))
+	wfJSON, err := os.ReadFile(filepath.Join("..", "..", "..", "config/tillr/charters/git-lean/workflows/work-then-judge@v1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

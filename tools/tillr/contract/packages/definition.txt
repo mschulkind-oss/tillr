@@ -10,8 +10,6 @@ BuiltinWorkflowNames
 Definition
 ForReader
 ForStore
-GitLanding
-GitLandingName
 GitLean
 GitLeanName
 Hooks

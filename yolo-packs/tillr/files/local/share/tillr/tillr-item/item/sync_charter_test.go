@@ -81,7 +81,7 @@ func TestSyncCharterFromTrunkRef(t *testing.T) {
 		return report
 	}
 
-	// 1. Absent charter.json: store stays on default landing.json.
+	// 1. Absent charter.json: store stays on the embedded git-lean default.
 	rep := runSync()
 	if len(rep.Findings) != 0 {
 		t.Fatalf("expected no findings when charter absent, got %+v", rep.Findings)

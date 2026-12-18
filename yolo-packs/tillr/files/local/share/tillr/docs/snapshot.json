@@ -1,6 +1,6 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "fc76b8bd07db866e8d86ebd59fa79561e336b018",
+  "commit": "bc0ab690eb527f7769ad1a17f8083b8a192e1999",
   "date": "2026-12-17",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
@@ -32,7 +32,7 @@
     },
     {
       "source": "docs/reference/tillr-item-states.md",
-      "blob": "cd5b7869625433b2ecfce24f0262d6c1ab0a32b6",
+      "blob": "6fb724350324c8aa1f3494c0a17e57fe43e663f0",
       "delivered": "docs/reference/tillr-item-states.md"
     },
     {

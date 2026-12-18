@@ -15,7 +15,7 @@ import (
 
 func TestDeclaredItemMachineRejectsUndeclaredSQLMove(t *testing.T) {
 	ctx := context.Background()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestDeclaredItemMachineInstallsTriggersOnFreshStore(t *testing.T) {
 }
 
 func TestDefaultItemMachineMatchesSpecAndSQLiteDDL(t *testing.T) {
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestDefaultItemMachineMatchesSpecAndSQLiteDDL(t *testing.T) {
 		}
 	}
 	if len(specEdges) != len(decl.Edges) {
-		t.Fatalf("item-store.sm has %d edges, DeclaredItemMachine(GitLanding) has %d", len(specEdges), len(decl.Edges))
+		t.Fatalf("item-store.sm has %d edges, DeclaredItemMachine(GitLean) has %d", len(specEdges), len(decl.Edges))
 	}
 	for _, e := range specEdges {
 		if _, ok := decl.Edge(e[0], e[1]); !ok {

@@ -392,10 +392,10 @@ func TestReleaseRunZeroSubprocessesOnGitLanding(t *testing.T) {
 		},
 	}
 	if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: "item-a", RunID: "run-git-1", LaneID: "lane-1"}); err != nil {
-		t.Fatalf("ensureRunReleased on %s: %v", definition.GitLandingName, err)
+		t.Fatalf("ensureRunReleased on %s: %v", definition.GitLeanName, err)
 	}
 	if _, err := l.reapDeadAndExpired(ctx, time.Unix(2100, 0).UTC(), nil); err != nil {
-		t.Fatalf("reapDeadAndExpired on %s: %v", definition.GitLandingName, err)
+		t.Fatalf("reapDeadAndExpired on %s: %v", definition.GitLeanName, err)
 	}
 	_ = record.ExitOK
 }

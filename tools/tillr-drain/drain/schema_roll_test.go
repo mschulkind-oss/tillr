@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations`, 1)
 	if err := os.MkdirAll(filepath.Dir(wfPath), 0755); err != nil {
 		t.Fatal(err)
 	}
-	copyFile(t, "../../../config/tillr/workflows/single-worker@v1.json", wfPath, nil)
+	copyFile(t, "../../../config/tillr/charters/git-lean/workflows/single-worker@v1.json", wfPath, nil)
 	git(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
 	git(t, f.root, "commit", "-qm", "add default single-worker workflow")
 	return fmt.Sprintf(`GO_WANT_SCHEMA_ROLL_HELPER=1 SCHEMA_ROLL_STORE="%s" SCHEMA_ROLL_POLICY="%s" SCHEMA_ROLL_LIVE="%s" TILLR_INSTALL_ROOT="%s" "%s" -test.run=^TestSchemaRollHelperProcess$`, f.store, policyPath, dir, installRoot, exe), installRoot

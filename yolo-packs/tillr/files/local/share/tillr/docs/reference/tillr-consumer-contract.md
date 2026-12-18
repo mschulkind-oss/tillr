@@ -16,7 +16,7 @@ tags: [tillr, contract, consumer, reference]
 
 # tillr consumer contract
 
-> **Delivered copy.** This is `docs/reference/tillr-consumer-contract.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-consumer-contract.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-consumer-contract.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-consumer-contract.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-30 against the code named in `covers` and checked by
 [`tools/tillr/tillrdocs`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/tillrdocs/).

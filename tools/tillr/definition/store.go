@@ -67,7 +67,7 @@ func ForStore(ctx context.Context, s *store.Store) (Record, error) {
 // item helper that reads it again. Writable transactions always reread it.
 func ForReader(r *store.Reader) (Record, error) {
 	if r == nil {
-		return fromContent(gitLandingJSON, true)
+		return fromEmbeddedGitLean()
 	}
 	value, err := r.ReadOnce(readerDefinitionKey{}, func() (any, error) {
 		return readStore(r)
@@ -113,7 +113,7 @@ func readStore(r *store.Reader) (Record, error) {
 	var raw string
 	err := r.QueryRow(`SELECT value FROM meta WHERE key = ?`, storeKey).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fromContent(gitLandingJSON, true)
+		return fromEmbeddedGitLean()
 	}
 	if err != nil {
 		return Record{}, fmt.Errorf("definition: reading store declaration: %w", err)
@@ -121,6 +121,13 @@ func readStore(r *store.Reader) (Record, error) {
 	var recorded Record
 	if err := json.Unmarshal([]byte(raw), &recorded); err != nil {
 		return Record{}, fmt.Errorf("definition: decoding store declaration: %w", err)
+	}
+	if recorded.Name == legacyGitLandingName {
+		// A store declaring the retired charter migrates transparently to git-lean on open.
+		// The store declares it, so the record is not the default.
+		rec, err := fromEmbeddedGitLean()
+		rec.Default = false
+		return rec, err
 	}
 	actual, err := fromContent([]byte(recorded.Content), false)
 	if err != nil {
@@ -257,4 +264,14 @@ func RegisterSetHook(fn func(tx *store.Tx, d Definition) error) {
 	if fn != nil {
 		setHooks = append(setHooks, fn)
 	}
+}
+
+// fromEmbeddedGitLean builds the record of the embedded git-lean charter, the sole
+// fallback declaration.
+func fromEmbeddedGitLean() (Record, error) {
+	raw, ok := BuiltinDefinitionBytes(GitLeanName)
+	if !ok {
+		return Record{}, fmt.Errorf("definition: embedded %s definition is missing", GitLeanName)
+	}
+	return fromContent(raw, true)
 }

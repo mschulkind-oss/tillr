@@ -569,8 +569,20 @@ func TestIntakeSourceCharterAllowlist(t *testing.T) {
 	ctx := context.Background()
 	s := openIntakeTestStore(t)
 
-	// 1. Default embedded charter rejects creating a new item with intake_source "apply".
-	err := applyTestItem(t, s, map[string]any{
+	// 1. A charter that lists intake_sources without "apply" rejects creating a new item with it.
+	restricted, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted.IntakeSources = []string{item.IntakeSourceRequest, item.IntakeSourceIdea}
+	raw, err := json.Marshal(restricted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatal(err)
+	}
+	err = applyTestItem(t, s, map[string]any{
 		"item_id":       "item-allow-1",
 		"title":         "Apply blocked",
 		"state":         "in-queue",
@@ -585,7 +597,7 @@ func TestIntakeSourceCharterAllowlist(t *testing.T) {
 		t.Fatalf("expected accepted commands in error, got %v", err)
 	}
 
-	// 2. Existing row with intake_source "apply" remains updatable under default charter.
+	// 2. Existing row with intake_source "apply" remains updatable under the restricted charter.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, intake_source) VALUES ('item-legacy-apply-row', 'Legacy', 'in-queue', 0, 'apply')`)
 		return err
@@ -605,12 +617,12 @@ func TestIntakeSourceCharterAllowlist(t *testing.T) {
 	}
 
 	// 3. Charter omitting intake_sources allows creating an item with intake_source "apply".
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.IntakeSources = nil
-	raw, err := json.Marshal(d)
+	raw, err = json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)
 	}

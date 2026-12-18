@@ -33,7 +33,7 @@ never a stored state.
 The stored vocabulary and its permitted moves belong to the store's lifecycle
 definition (package `definition` in [`tools/tillr/definition`](../../tools/tillr/definition/)).
 The default definition, `git-landing`
-([`landing.json`](../../tools/tillr/definition/landing.json)), declares six
+([`git-lean`](../../tools/tillr/definition/builtin/git-lean/definition.json)), declares six
 states. The table gives their meaning and what the view shows when no run or
 candidate is live.
 
@@ -157,7 +157,7 @@ other editable fields are not frozen by it.
 | Criterion text, removal and state preservation | [criterion tests](../../tools/tillr-item/criterion_state_test.go), `TestAFrozenCriterionsTextCannotBeRewritten`, `TestAFrozenCriterionCannotBeDropped` |
 | Close and reopen | [lifecycle tests](../../tools/tillr-item/lifecycle_test.go), `TestCloseAndReopenRestoreEveryStartingState` |
 | Waiter metadata and clearing | [blocked-state tests](../../tools/tillr-item/blocked_state_test.go), `TestBlockedStateTransitionsAndClearing` |
-| Working requires a live run | [dispatchable tests](../../tools/tillr-view/dispatchable_test.go), `TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore` |
+| Working requires a live run | [serve internal tests](../../tools/tillr-view/serve_internal_test.go), `TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore` |
 | Seven displayed states | [view tests](../../tools/tillr-view/serve_internal_test.go), `TestProjectItemStateNeverInventsAnEighthState` |
 
 To re-verify, read the lifecycle definition, the writers named above and the

@@ -149,12 +149,12 @@ func TestDefaultsAndIndependentReads(t *testing.T) {
 	if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "retention") {
 		t.Fatalf("Validate must not apply defaults: %v", err)
 	}
-	first, err := GitLanding()
+	first, err := GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
 	first.States[0] = "mutated"
-	second, err := GitLanding()
+	second, err := GitLean()
 	if err != nil || second.States[0] != "not-started" {
 		t.Fatalf("shared embedded data: %+v, %v", second, err)
 	}
@@ -258,7 +258,7 @@ func TestPerKindDefaultCriteria(t *testing.T) {
 }
 
 func TestGitLandingAcceptsTillrLoopHooksWithoutChangingDefault(t *testing.T) {
-	d, err := GitLanding()
+	d, err := GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,19 +274,19 @@ func TestGitLandingAcceptsTillrLoopHooksWithoutChangingDefault(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, d) {
 		t.Fatalf("Git landing with tillr-loop: %+v / %v", got, err)
 	}
-	fresh, err := GitLanding()
+	fresh, err := GitLean()
 	if err != nil || fresh.Hooks != nil {
 		t.Fatalf("hook opt-in changed embedded default: %+v / %v", fresh, err)
 	}
 }
 
-func TestGitLandingLiteralValues(t *testing.T) {
-	got, err := GitLanding()
+func TestGitLeanLiteralValues(t *testing.T) {
+	got, err := GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Definition{
-		Name: GitLandingName, Version: 1,
+		Name: GitLeanName, Version: 1,
 		States: []string{"not-started", "blocked", "in-queue", "landed", "resolved-elsewhere", "closed"},
 		Ready:  "in-queue", Blocked: "blocked", Closed: "closed",
 		Finished: []string{"landed", "resolved-elsewhere", "closed"},
@@ -298,15 +298,8 @@ func TestGitLandingLiteralValues(t *testing.T) {
 			{"resolved-elsewhere", "in-queue"},
 			{"closed", "not-started"}, {"closed", "blocked"}, {"closed", "in-queue"},
 		},
-		Prerequisites: []string{"design-document", "design-questions", "owner-clean"},
-		Completes:     "landing", Retention: "keep", BriefTemplate: "", Hooks: nil,
-		DocumentPaths: []string{"docs/**/*.md"},
-		IntakeSources: []string{
-			IntakeSourceSyncDesign, IntakeSourceSyncPlan, IntakeSourceSyncBlock,
-			IntakeSourceIdea, IntakeSourceComment, IntakeSourceRequest,
-			IntakeSourceDocTriage, IntakeSourceSplit, IntakeSourceGenerated,
-			IntakeSourceAlertTriage,
-		},
+		Prerequisites: []string{"owner-clean"},
+		Completes:     "landing", Retention: "keep", BriefTemplate: "config/tillr/charters/git-lean/brief-template.md", Hooks: nil,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("embedded definition:\n got %+v\nwant %+v", got, want)
@@ -383,19 +376,19 @@ func TestIntakeSources(t *testing.T) {
 		t.Errorf("restricted charter should reject unlisted sources")
 	}
 
-	gl, err := GitLanding()
+	gl, err := GitLean()
 	if err != nil {
 		t.Fatalf("GitLanding: %v", err)
 	}
-	if gl.AllowsIntakeSource(IntakeSourceApply) {
-		t.Errorf("%s must exclude %q", GitLandingName, IntakeSourceApply)
+	if !gl.AllowsIntakeSource(IntakeSourceApply) {
+		t.Errorf("%s ships no intake_sources restriction, so it must allow %q", GitLeanName, IntakeSourceApply)
 	}
 	for _, src := range AllIntakeSources() {
 		if src == IntakeSourceApply {
 			continue
 		}
 		if !gl.AllowsIntakeSource(src) {
-			t.Errorf("%s should allow %q", GitLandingName, src)
+			t.Errorf("%s should allow %q", GitLeanName, src)
 		}
 	}
 }
@@ -448,7 +441,7 @@ func TestNameOnlyInOneConstantAndOnlyLifecycleConsumers(t *testing.T) {
 				}
 				for _, spec := range gen.Specs {
 					v := spec.(*ast.ValueSpec)
-					if len(v.Names) != 1 || v.Names[0].Name != "GitLandingName" || len(v.Values) != 1 {
+					if len(v.Names) != 1 || v.Names[0].Name != "legacyGitLandingName" || len(v.Values) != 1 {
 						continue
 					}
 					lit, ok := v.Values[0].(*ast.BasicLit)
@@ -456,7 +449,7 @@ func TestNameOnlyInOneConstantAndOnlyLifecycleConsumers(t *testing.T) {
 						continue
 					}
 					value, _ := strconv.Unquote(lit.Value)
-					found = value == GitLandingName && filepath.Clean(path) == filepath.Join(defDir, "definition.go")
+					found = value == "git"+"-landing" && filepath.Clean(path) == filepath.Join(defDir, "definition.go")
 				}
 			}
 			if !found || n != 1 {
@@ -486,17 +479,18 @@ func TestDocumentPaths(t *testing.T) {
 			t.Fatalf("document_paths %s accepted", bad)
 		}
 	}
-	landing, err := GitLanding()
-	if err != nil || !reflect.DeepEqual(landing.DocumentPaths, []string{"docs/**/*.md"}) {
+	landing, err := GitLean()
+	if err != nil || len(landing.DocumentPaths) != 0 {
 		t.Fatalf("landing document_paths: %+v, %v", landing.DocumentPaths, err)
 	}
 }
 
 func TestMatchesDocumentPath(t *testing.T) {
-	landing, err := GitLanding()
+	landing, err := GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
+	landing.DocumentPaths = []string{"docs/**/*.md"}
 	for _, p := range []string{"docs/foo.md", "docs/design/bar.md", "docs/a/b/c.md"} {
 		if !landing.MatchesDocumentPath(p) {
 			t.Errorf("%s not matched", p)
@@ -619,7 +613,7 @@ func TestKindsAndLifecycleFor(t *testing.T) {
 	}
 
 	// Single-kind charter still requires kind == "".
-	single, err := GitLanding()
+	single, err := GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

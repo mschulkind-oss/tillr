@@ -240,7 +240,7 @@ func legacyDefaultDefinition(t *testing.T) (string, string, definitionRecord) {
 	createWithOwners(t, dir, path, false)
 	before := schemaColumns(t, path)
 	got := readDefinitionFace(t, path)
-	embedded, err := definition.GitLanding()
+	embedded, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func legacyDefaultDefinition(t *testing.T) (string, string, definitionRecord) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Default || got.Name != definition.GitLandingName || !reflect.DeepEqual(parsed, embedded) {
+	if !got.Default || got.Name != definition.GitLeanName || !reflect.DeepEqual(parsed, embedded) {
 		t.Fatalf("legacy definition = %+v", got)
 	}
 	if !reflect.DeepEqual(before, schemaColumns(t, path)) {

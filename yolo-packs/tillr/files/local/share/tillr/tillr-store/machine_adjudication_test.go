@@ -282,7 +282,7 @@ func TestMachineActivationReplayRollbackAndRaiseAbort(t *testing.T) {
 	}
 	defer s.Close()
 
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

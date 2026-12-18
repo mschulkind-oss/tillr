@@ -15,13 +15,13 @@ func TestWaitingDefinitionHeader(t *testing.T) {
 	h := newServeHarness(t)
 	bin := builtViewBinary(t)
 	for _, custom := range []bool{false, true} {
-		name := definition.GitLandingName
+		name := definition.GitLeanName
 		if custom {
 			s, err := store.Open(context.Background(), h.store, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := definition.GitLanding()
+			d, err := definition.GitLean()
 			if err != nil {
 				t.Fatal(err)
 			}

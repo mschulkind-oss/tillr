@@ -300,7 +300,7 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	const now = "2026-11-10T00:00:00Z"
 	storePath := filepath.Join(scratch(t, "store"), "board.sqlite3")
 	repo := newRepoFixture(t)
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

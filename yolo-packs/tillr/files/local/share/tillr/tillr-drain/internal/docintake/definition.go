@@ -198,7 +198,7 @@ func RequireHold(r *store.Reader, reason string) error {
 // DefaultDefinition is the embedded default landing definition that direct planner fixtures use
 // before a pinned transaction supplies one.
 func DefaultDefinition() definition.Definition {
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		panic(err)
 	} // The embedded declaration is validated by its package tests.

@@ -19,7 +19,7 @@ depends-on:
 
 # tillr is a core of queues and graphs, and landing in Git is one charter on top of it
 
-> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-11-27. Every question in this direction document is settled. The direction is the owner's
 ([Section 1](#1-the-direction-in-the-owners-words)). The charter file, the store that records it,
@@ -74,7 +74,7 @@ the core, and the contract it gets), [charter kinds, moves, and owner handoff](h
   fences were retired in favor of the shared deny-list).
 - **The `git-landing` charter** *("the landing definition" below)*: the charter that lands changes
   in a Git repository, from item blocks in documents through a gate. Its data file is
-  [landing.json](../../tillr/definition/landing.json) and its hook program is
+  [landing.json](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/definition/landing.json) and its hook program is
   [tillr-loop](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/).
 - **Definition file:** the JSON file that states a definition's vocabulary and rules. Not a
   workflow file, which states the steps of one item's graph.
@@ -244,7 +244,7 @@ The places a second use plugs in something other than Git landing.
 | What completes a node | the run ends and passes | Built, with declared outputs |
 | What completes an item | a landing | Built for `completes: "hook"` (`complete-item` with `--artifact-dir` and structured decline vs. `complete-item-fault` in [hook_completion.go](../../tillr-drain/drain/hook_completion.go)); moving `git-landing`'s post-worker steps into item-graph nodes belongs to [tillr-graph-is-the-path.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) |
 | Lifecycle | six states; finished `landed`, `resolved-elsewhere` and `closed`; reopen from `closed`, and one move out of `landed` (to `in-queue`), which a revert uses | Built as data in the definition file; per-kind lifecycles and recorded decision moves belong to [tillr-charter-kinds-moves-and-owner-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md) |
-| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tillr/definition/landing.json), [plan.go](../../tillr-drain/internal/planner/plan.go)) |
+| Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/definition/landing.json), [plan.go](../../tillr-drain/internal/planner/plan.go)) |
 | Graph change and size policy | single-target `may_replace`, declared on a stage ([workflow.go](../../tillr-drain/workflow/workflow.go)) and applied in [graph_proposal.go](../../tillr-drain/drain/graph_proposal.go); uncapped expansion ([workflow_check.go](../../tillr-drain/workflow/workflow_check.go)) | Core rules built; charter `graph_policy` (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) is Unit 3 in [Section 8.5](#85-the-unbuilt-units) |
 | Uncertain outward effect | none needed for an isolated worktree | Built in [tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) (`release-run` hook and `run-release-failed` hold, [OQ-NLW2](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | Spend per step | wall time, model tokens, and `spend_status: "not-applicable"` on commands | Built ([spend.go](../../tillr-run/run/spend.go), [spend.go](../../tillr-drain/internal/drainmodel/spend.go), [usage.go](../../tillr-view/usage.go)) |
@@ -347,7 +347,7 @@ workflows and their nodes, and the views.
 **Built:**
 
 - **The definition file and the store that records it.**
-  [landing.json](../../tillr/definition/landing.json) names the states, the ready state, the
+  [landing.json](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/definition/landing.json) names the states, the ready state, the
   finished states, the valid moves, the prerequisites (`design-document`, `design-questions`,
   `owner-clean`), the completion rule and retention; custom charters may also declare
   `default_criteria` and `observability` ([definition.go](../../tillr/definition/definition.go)).
@@ -508,7 +508,7 @@ planning under [`OQ-PR21`](https://github.com/mschulkind-oss/tillr/blob/main/doc
    neither retried nor alarmed. Expose a `tillr-loop after-completion` subcommand in
    [tools/tillr-loop](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/) wrapping [settings.go](../../tillr/settings/settings.go)
    roll and push so charters naming `"after-completion"` run roll/push through the hook seam while
-   embedded [landing.json](../../tillr/definition/landing.json) (`hooks: null`) keeps
+   embedded [landing.json](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/definition/landing.json) (`hooks: null`) keeps
    existing behavior unchanged under `D-CG3`. Store `retention` remains `"keep"` until a concrete
    owner or consumer request asks to prune store events or run records.
 

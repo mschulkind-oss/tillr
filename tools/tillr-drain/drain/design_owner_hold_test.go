@@ -204,12 +204,12 @@ func TestOwnerQuestionCommitAllowsFencedDesignDocsWithoutDocumentPaths(t *testin
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
 
 		// Install a consumer-repo definition without docs/**/*.md in document_paths.
-		landingDef, err := definition.GitLanding()
+		leanDef, err := definition.GitLean()
 		if err != nil {
 			t.Fatal(err)
 		}
-		landingDef.DocumentPaths = []string{"briefs/*.md"}
-		defBytes, err := json.Marshal(landingDef)
+		leanDef.DocumentPaths = []string{"briefs/*.md"}
+		defBytes, err := json.Marshal(leanDef)
 		if err != nil {
 			t.Fatal(err)
 		}

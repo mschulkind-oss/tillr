@@ -16,7 +16,7 @@ import (
 
 func setGraphPolicy(t *testing.T, f refusalLoopFixture, policy *definition.GraphPolicy) {
 	t.Helper()
-	def, err := definition.GitLanding()
+	def, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

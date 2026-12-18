@@ -332,7 +332,7 @@ func TestNonLandingCharterSkipsGitRuleWithoutRoot(t *testing.T) {
 	shippedFS := fstest.MapFS{
 		"rules/trunk-proof-lag.toml": &fstest.MapFile{Data: []byte(`[[rule]]
 id = "trunk-proof-lag"
-scope = "charter:` + definition.GitLandingName + `"
+scope = "charter:` + definition.GitLeanName + `"
 severity = "warning"
 
 [rule.reads]

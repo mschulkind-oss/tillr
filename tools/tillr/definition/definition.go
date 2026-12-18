@@ -17,8 +17,9 @@ import (
 	"unicode/utf8"
 )
 
-// GitLandingName is a placeholder name, pending the owner's naming decision.
-const GitLandingName = "git-landing"
+// legacyGitLandingName is the retired charter name. A store declaring it is aliased to
+// git-lean when it is read; nothing else names it.
+const legacyGitLandingName = "git-landing"
 
 var kindNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
@@ -392,14 +393,6 @@ type Hooks struct {
 type Observability struct {
 	ProgressEvent string `json:"progress_event,omitempty"`
 	RulePack      string `json:"rule_pack,omitempty"`
-}
-
-//go:embed landing.json
-var gitLandingJSON []byte
-
-// GitLanding reads the embedded file anew, so callers cannot mutate later reads.
-func GitLanding() (Definition, error) {
-	return Read(bytes.NewReader(gitLandingJSON))
 }
 
 // Load reads and validates a definition file. It does not consult a store.

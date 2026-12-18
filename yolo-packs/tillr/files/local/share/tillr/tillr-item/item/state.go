@@ -56,15 +56,15 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if err := checkSplitMove(d, itemID, payload.WaitingOn, state); err != nil {
 		return record.Envelope{}, err
 	}
-	if receipt.FinishExistingLanding && (d.Name != definition.GitLandingName || state != "landed" || receipt.RequireVerdicts) {
+	if receipt.FinishExistingLanding && (d.Name != definition.GitLeanName || state != "landed" || receipt.RequireVerdicts) {
 		return record.Envelope{}, Usagef("--finish-existing-landing requires Git-landing and --state landed, without --require-verdicts")
 	}
 	// A retry of either terminal claim answers the stored item even when the
 	// caller supplies verdict checks or replacement evidence. It writes nothing.
-	if d.Name == definition.GitLandingName && state == payload.State && (state == "landed" || state == "resolved-elsewhere") {
+	if d.Name == definition.GitLeanName && state == payload.State && (state == "landed" || state == "resolved-elsewhere") {
 		return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
 	}
-	if d.Name == definition.GitLandingName && lc.IsFinished(payload.State) && payload.State != lc.Closed && state != payload.State {
+	if d.Name == definition.GitLeanName && lc.IsFinished(payload.State) && payload.State != lc.Closed && state != payload.State {
 		if err := checkMove(d, lc, itemID, payload.State, state, receipt); err != nil {
 			return record.Envelope{}, err
 		}
@@ -72,7 +72,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if err := checkState(d, lc, itemID, state); err != nil {
 		return record.Envelope{}, err
 	}
-	if d.Name != definition.GitLandingName {
+	if d.Name != definition.GitLeanName {
 		if err := checkMove(d, lc, itemID, payload.State, state, receipt); err != nil {
 			return record.Envelope{}, err
 		}
@@ -99,7 +99,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	}
 	var landedBlocker string
 	if payload.State == lc.Blocked && !receipt.conflictRelease &&
-		(state == lc.Ready || (d.Name == definition.GitLandingName && state == "not-started")) {
+		(state == lc.Ready || (d.Name == definition.GitLeanName && state == "not-started")) {
 		if d.Completes == "landing" {
 			landedBlocker, err = LandedBlocker(tx.Reader(), payload.WaitingOn)
 			if err != nil {
@@ -144,7 +144,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		}
 		// Legacy rows may leave their frozen state through this face, but the
 		// Git-landing block command has never admitted them as blocked sources.
-		if d.Name == definition.GitLandingName && payload.State != state && !lc.Allows(payload.State, state) {
+		if d.Name == definition.GitLeanName && payload.State != state && !lc.Allows(payload.State, state) {
 			return record.Envelope{}, Rejectionf("blocked-state-invalid", itemID,
 				"item %q cannot move from %q to blocked", itemID, payload.State)
 		}

@@ -25,7 +25,7 @@ func TestDefinitionReplacementInvalidatesPlannedDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestDocumentOnlyPrerequisiteFailsClosed(t *testing.T) {
 
 func TestLandingHoldsRequireLandingDefinition(t *testing.T) {
 	t.Parallel()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestLandingHoldsRequireLandingDefinition(t *testing.T) {
 
 func TestPendingLandingHoldsAreDefinitionScoped(t *testing.T) {
 	t.Parallel()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestDurableLandingHoldRejectsHookDefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

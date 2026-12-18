@@ -387,7 +387,7 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 			if state != StateInQueue {
 				continue
 			}
-			if declared.Parsed.Name == definition.GitLandingName {
+			if declared.Parsed.Name == definition.GitLeanName {
 				if !isHexSHA(cand.ref.TrunkAfter) {
 					continue
 				}

@@ -81,7 +81,7 @@ func TestSplitCallPlanningRoutesToDesignSeatAndHoldsWhenUnavailable(t *testing.T
 			t.Fatal(err)
 		}
 		defer s.Close()
-		def, defErr := definition.GitLanding()
+		def, defErr := definition.GitLean()
 		if defErr != nil {
 			t.Fatal(defErr)
 		}
@@ -136,7 +136,7 @@ func TestSplitCallPlanningRoutesToDesignSeatAndHoldsWhenUnavailable(t *testing.T
 		}
 		defer s.Close()
 		var out Decision
-		def, defErr := definition.GitLanding()
+		def, defErr := definition.GitLean()
 		if defErr != nil {
 			t.Fatal(defErr)
 		}
@@ -645,7 +645,7 @@ func TestSplitCallDesignDispatchUsesItemDirectoryUnderItemWorktrees(t *testing.T
 		t.Fatal(err)
 	}
 	defer s.Close()
-	def, err := definition.GitLanding()
+	def, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

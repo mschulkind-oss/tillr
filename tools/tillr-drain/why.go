@@ -381,7 +381,7 @@ func whyFace(args []string) int {
 // with no repository, a store that is not the landing definition, and a repository
 // with no proof surface yet all say nothing: record-only fixtures have no trunk to prove.
 func whyTrunk(ctx context.Context, root, storePath, def, now string) (*heavy.HeavyStatus, string) {
-	if def != definition.GitLandingName {
+	if def != definition.GitLeanName {
 		return nil, ""
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {

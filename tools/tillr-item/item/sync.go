@@ -1045,7 +1045,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		// Only Git-landing promises to remove a landed item's block. Another use may
 		// declare that spelling as an unfinished state with ordinary document updates.
 		staleLanding := func(state string) bool {
-			return d.Name == definition.GitLandingName && state == "landed" && d.IsFinished(state)
+			return d.Name == definition.GitLeanName && state == "landed" && d.IsFinished(state)
 		}
 		for _, b := range blocks {
 			if st, ok := held[b.payload.ItemID]; ok && staleLanding(st.state) {
@@ -1055,7 +1055,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		report.StaleDocBlocks = len(report.StaleDocBlockIDs)
 	}
 	staleLanding := func(state string) bool {
-		return d.Name == definition.GitLandingName && state == "landed" && d.IsFinished(state)
+		return d.Name == definition.GitLeanName && state == "landed" && d.IsFinished(state)
 	}
 
 	// Classify every block of a file with no finding.

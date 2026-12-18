@@ -66,7 +66,7 @@ func readNameSet(t *testing.T, rel string) []string {
 }
 
 func TestContractItemStates(t *testing.T) {
-	def, err := definition.GitLanding()
+	def, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

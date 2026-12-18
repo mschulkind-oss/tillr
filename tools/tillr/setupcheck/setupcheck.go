@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/definition"
 )
 
 const relBackendsPrefix = "tools/tillr-run/backends/"
@@ -397,7 +398,8 @@ func resolveWorkflowsDir() (string, error) {
 // ResolveWorkflow resolves ref (<name>@v<N>) in order:
 //  1. Configured or built-in charter workflows directory (from .tillr.toml [charter])
 //  2. <root>/config/tillr/workflows/<ref>.json
-//  3. Installed or checkout workflows fallback
+//  3. Embedded git-lean charter workflows
+//  4. Installed or checkout workflows fallback
 func ResolveWorkflow(root, ref string) (string, WorkflowOrigin, error) {
 	if !workflowRefShape.MatchString(ref) {
 		return "", "", fmt.Errorf("workflow-reference: %q", ref)
@@ -411,6 +413,16 @@ func ResolveWorkflow(root, ref string) (string, WorkflowOrigin, error) {
 		repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
 		if _, err := os.Stat(repoPath); err == nil {
 			return repoPath, WorkflowOriginRepo, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", "", err
+		}
+	}
+	if embeddedDir, ok, err := definition.BuiltinAssetsDir(definition.GitLeanName); err != nil {
+		return "", "", err
+	} else if ok {
+		embeddedPath := filepath.Join(embeddedDir, "workflows", ref+".json")
+		if _, err := os.Stat(embeddedPath); err == nil {
+			return embeddedPath, WorkflowOriginBuiltinCharter, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", "", err
 		}

@@ -87,7 +87,7 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err := checkState(d, lc, id, lc.Closed); err != nil {
 		return record.Envelope{}, err
 	}
-	if p.State == lc.Closed || frozenStates[p.State] || d.Name == definition.GitLandingName && !lc.Allows(p.State, lc.Closed) {
+	if p.State == lc.Closed || frozenStates[p.State] || d.Name == definition.GitLeanName && !lc.Allows(p.State, lc.Closed) {
 		return record.Envelope{}, Rejectionf("close-state-invalid", id, "item %q cannot be closed from %q", id, p.State)
 	}
 	if err := checkMove(d, lc, id, p.State, lc.Closed, MoveReceipt{Reason: reason, By: by}); err != nil {
@@ -223,7 +223,7 @@ func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.De
 			continue
 		}
 		targetState := depLC.Ready
-		if d.Name == definition.GitLandingName && bw.underlying == "not-started" {
+		if d.Name == definition.GitLeanName && bw.underlying == "not-started" {
 			targetState = "not-started"
 		}
 		if !depLC.Allows(bw.state, targetState) {
@@ -413,7 +413,7 @@ func Reopen(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Ti
 	if p.State != lc.Closed {
 		return record.Envelope{}, Rejectionf("item-not-closed", id, "item %q is %q, not closed", id, p.State)
 	}
-	if !lc.HasState(p.ClosedFrom) || frozenStates[p.ClosedFrom] || d.Name == definition.GitLandingName && !lc.Allows(p.State, p.ClosedFrom) {
+	if !lc.HasState(p.ClosedFrom) || frozenStates[p.ClosedFrom] || d.Name == definition.GitLeanName && !lc.Allows(p.State, p.ClosedFrom) {
 		return record.Envelope{}, Rejectionf("closed-from-missing", id, "item %q has no valid closed_from state to restore", id)
 	}
 	if err := checkMove(d, lc, id, p.State, p.ClosedFrom, MoveReceipt{Reason: reason, By: by}); err != nil {

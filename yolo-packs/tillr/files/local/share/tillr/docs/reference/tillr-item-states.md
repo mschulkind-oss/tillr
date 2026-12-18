@@ -15,7 +15,7 @@ tags: [tillr, item, state, reference]
 
 # Tillr item states and frozen criteria
 
-> **Delivered copy.** This is `docs/reference/tillr-item-states.md` from this repository at commit `fc76b8bd07` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-item-states.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-item-states.md` from this repository at commit `bc0ab690eb` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-item-states.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 by reading the code named in `covers`.
 UNMEASURED: this reference does not claim observation of a live drain or view.
@@ -35,7 +35,7 @@ never a stored state.
 The stored vocabulary and its permitted moves belong to the store's lifecycle
 definition (package `definition` in [`tools/tillr/definition`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/definition/)).
 The default definition, `git-landing`
-([`landing.json`](../../tillr/definition/landing.json)), declares six
+([`git-lean`](../../tillr/definition/builtin/git-lean/definition.json)), declares six
 states. The table gives their meaning and what the view shows when no run or
 candidate is live.
 
@@ -159,7 +159,7 @@ other editable fields are not frozen by it.
 | Criterion text, removal and state preservation | [criterion tests](../../tillr-item/criterion_state_test.go), `TestAFrozenCriterionsTextCannotBeRewritten`, `TestAFrozenCriterionCannotBeDropped` |
 | Close and reopen | [lifecycle tests](../../tillr-item/lifecycle_test.go), `TestCloseAndReopenRestoreEveryStartingState` |
 | Waiter metadata and clearing | [blocked-state tests](../../tillr-item/blocked_state_test.go), `TestBlockedStateTransitionsAndClearing` |
-| Working requires a live run | [dispatchable tests](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-view/dispatchable_test.go), `TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore` |
+| Working requires a live run | [serve internal tests](../../tillr-view/serve_internal_test.go), `TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore` |
 | Seven displayed states | [view tests](../../tillr-view/serve_internal_test.go), `TestProjectItemStateNeverInventsAnEighthState` |
 
 To re-verify, read the lifecycle definition, the writers named above and the

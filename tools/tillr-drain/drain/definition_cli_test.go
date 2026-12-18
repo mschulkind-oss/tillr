@@ -31,7 +31,7 @@ func setPlannerDefinition(t *testing.T, path string, d definition.Definition) {
 
 func plannerFixtureDefinition(t *testing.T) definition.Definition {
 	t.Helper()
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestWhyLegacyDefinitionReasonsUnchanged(t *testing.T) {
 		t.Fatalf("why: %d %s", code, out)
 	}
 	rows := string(out)
-	rows = strings.TrimPrefix(rows, "definition: "+definition.GitLandingName+"\n")
+	rows = strings.TrimPrefix(rows, "definition: "+definition.GitLeanName+"\n")
 	want := "1\tready (the item ready)\tqueued\tready\tthe next pass\n2\tblocked (the item blocked)\theld\tblocked\tdrain; ready\n3\tempty (the item empty)\tqueued\tagent-limit: ordinary pool cap (1/1)\tdrain; run-ready-a1-n1\n"
 	if !strings.HasPrefix(rows, want) {
 		t.Fatalf("legacy rows: %q", rows)
@@ -142,7 +142,7 @@ func TestWhyLegacyDefinitionReasonsUnchanged(t *testing.T) {
 			t.Fatalf("pre-change binary rows differ: err=%v before=%q after=%q", err, old, rows)
 		}
 	}
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

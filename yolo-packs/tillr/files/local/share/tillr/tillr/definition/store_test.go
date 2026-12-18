@@ -23,7 +23,7 @@ func TestStoreDefinitionRoundTripAndRollback(t *testing.T) {
 	if err != nil || !initial.Default {
 		t.Fatalf("default = %+v, %v", initial, err)
 	}
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,5 +166,37 @@ func TestStoreDefinitionMetadataMustMatch(t *testing.T) {
 				t.Fatal("mismatched metadata accepted")
 			}
 		})
+	}
+}
+
+// A store that declares the retired legacy charter migrates transparently to git-lean
+// when it is read, and a store with no declaration reads git-lean as its default.
+func TestStoreLegacyGitLandingDeclarationReadsAsGitLean(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	legacy, err := json.Marshal(definition.Record{Name: "git" + "-landing", Version: 1, Content: "{}", SHA256: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('store.definition', ?)`, string(legacy))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := definition.ForStore(ctx, s)
+	if err != nil {
+		t.Fatalf("legacy declaration: %v", err)
+	}
+	if got.Name != definition.GitLeanName || got.Default || !reflect.DeepEqual(got.Parsed.Name, definition.GitLeanName) {
+		t.Fatalf("legacy declaration read as %+v, want git-lean", got)
+	}
+	fresh, err := definition.ForReader(nil)
+	if err != nil || fresh.Name != definition.GitLeanName || !fresh.Default {
+		t.Fatalf("no declaration read as %+v, %v; want default git-lean", fresh, err)
 	}
 }

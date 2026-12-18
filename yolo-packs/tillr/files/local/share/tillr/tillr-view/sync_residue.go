@@ -55,7 +55,7 @@ func statusText(p statusPayload) string {
 		fmt.Fprintln(&b, alarm)
 	}
 	fmt.Fprintf(&b, "status at %s\n", p.GeneratedAt.UTC().Format(time.RFC3339))
-	if p.Charter != "" && p.Charter != definition.GitLandingName {
+	if p.Charter != "" && p.Charter != definition.GitLeanName {
 		fmt.Fprintf(&b, "charter: %s\n", p.Charter)
 	}
 	for _, it := range p.Items {

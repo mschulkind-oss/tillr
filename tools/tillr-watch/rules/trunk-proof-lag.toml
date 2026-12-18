@@ -14,7 +14,7 @@
 # Set threshold_duration = "95m".
 [[rule]]
 id = "trunk-proof-lag"
-scope = "charter:git-landing"
+scope = "charter:git-lean"
 severity = "warning"
 
 [rule.reads]
@@ -71,7 +71,7 @@ receiver = "operator-session"
 # warranted. It never enables red_cap: that stays a manual decision.
 [[rule]]
 id = "trunk-check-red-cap-advisory"
-scope = "charter:git-landing"
+scope = "charter:git-lean"
 severity = "warning"
 thresholds = { red_minutes = 30, overlapping_landings = 5 }
 

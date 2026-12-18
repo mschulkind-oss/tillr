@@ -206,7 +206,7 @@ func TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate(t *testing.T) 
 	}
 
 	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	d, err := definition.GitLanding()
+	d, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

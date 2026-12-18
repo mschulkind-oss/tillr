@@ -571,7 +571,7 @@ func TestNoUnapprovedDirectOwnerWaitingOn(t *testing.T) {
 // "drain;" movers without a registered LoopHandlerRegistry function are refused,
 // and any HandlerHistory reason is AST-verified to have zero live writers.
 func TestContractEveryNonTerminalStateHasExecutableHandler(t *testing.T) {
-	def, err := definition.GitLanding()
+	def, err := definition.GitLean()
 	if err != nil {
 		t.Fatal(err)
 	}

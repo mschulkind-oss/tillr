@@ -68,7 +68,7 @@ func resolveInitCharterFromSettings(storePath string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	if resolved.Builtin {
-		if resolved.Name == definition.GitLandingName {
+		if resolved.Name == definition.GitLeanName {
 			return nil, false, nil
 		}
 		raw, ok := definition.BuiltinDefinitionBytes(resolved.Name)

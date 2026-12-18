@@ -2,7 +2,7 @@
   "version": 1,
   "id": "doc-drift-audit",
   "kind": "meta-loop",
-  "charters": ["git-landing"],
+  "charters": ["git-lean"],
   "trigger": {
     "type": "schedule",
     "interval": "24h",

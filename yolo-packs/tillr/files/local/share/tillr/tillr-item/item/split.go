@@ -682,7 +682,7 @@ func checkSplitParentHolds(r *store.Reader, p itemPayload, blockedState string, 
 // shipped git-lean charter is one (its README names it a minimal Git-landing charter),
 // so splitting keys on the charter, not on the placeholder name alone.
 func isGitLandingCharter(name string) bool {
-	return name == definition.GitLandingName || name == definition.GitLeanName
+	return name == definition.GitLeanName
 }
 
 // FileSplit writes a statement in the caller's transaction. On any error the caller
