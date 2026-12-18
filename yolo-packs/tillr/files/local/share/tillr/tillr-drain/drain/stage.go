@@ -1451,6 +1451,75 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	return err
 }
 
+// recoverableInterruptedDirtyWorktree reports whether an uncovered dirty worktree
+// belongs to a lane whose latest prior run was interrupted (such as exit -1 or an
+// edit-stale cancellation) and has no live worker process, so staging can reset/clean
+// it instead of wedging the item on lane-holds-uncommitted-work.
+func (s *LaneStager) recoverableInterruptedDirtyWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) (bool, error) {
+	if s.Store == "" || spec.LaneID == "" {
+		return false, nil
+	}
+	checker := LiveChildProcessChecker(s.Store, func(error) {})
+	if checker(laneDir) || checker(worktree) {
+		return false, nil
+	}
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var recoverable bool
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		hasRuns, err := tableExists(r, "runs")
+		if err != nil || !hasRuns {
+			return err
+		}
+		var active bool
+		if err := r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM runs WHERE lane_id = ? AND run_id <> ? AND state IN (?, ?))`,
+			spec.LaneID, spec.RunID, run.StateRunning, run.StatePaused,
+		).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+		var priorRunID, state, endCause string
+		var exitCode sql.NullInt64
+		err = r.QueryRow(
+			`SELECT run_id, state, exit_code, COALESCE(end_cause, '')
+			 FROM runs
+			 WHERE lane_id = ? AND run_id <> ?
+			 ORDER BY COALESCE(finished_at, 0) DESC, COALESCE(started_at, 0) DESC, rowid DESC
+			 LIMIT 1`,
+			spec.LaneID, spec.RunID,
+		).Scan(&priorRunID, &state, &exitCode, &endCause)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if (exitCode.Valid && exitCode.Int64 == -1) ||
+			state == run.StateInterrupted ||
+			endCause == run.EndSignal ||
+			endCause == run.EndInterrupted ||
+			endCause == run.EndLeaseReclaimed {
+			recoverable = true
+			return nil
+		}
+		hasEvents, err := tableExists(r, "events")
+		if err != nil || !hasEvents {
+			return err
+		}
+		return r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, 'drain.orphaned'))`,
+			priorRunID, loopOrphanedKind,
+		).Scan(&recoverable)
+	})
+	return recoverable, err
+}
+
 func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec StageSpec, laneDir, worktree string) (string, func(), error) {
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return "", nil, err
@@ -1471,8 +1540,14 @@ func (s *LaneStager) ensureWorktreeWithWarmRelease(ctx context.Context, spec Sta
 				return "", nil, err
 			}
 			if !covered {
-				first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
-				return "", nil, laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "commit or remove the files, or reset the lane deliberately", "lane %s holds uncommitted work (%s)", spec.LaneID, first)
+				recoverable, err := s.recoverableInterruptedDirtyWorktree(ctx, spec, laneDir, worktree)
+				if err != nil {
+					return "", nil, err
+				}
+				if !recoverable {
+					first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
+					return "", nil, laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "commit or remove the files, or reset the lane deliberately", "lane %s holds uncommitted work (%s)", spec.LaneID, first)
+				}
 			}
 		}
 	} else if !os.IsNotExist(err) {
@@ -1828,10 +1903,16 @@ func (s *LaneStager) refuseUnlandedCommit(ctx context.Context, spec StageSpec, w
 				}
 			}
 			if strings.TrimSpace(status) != "" && !covered {
-				first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
-				return laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork,
-					"commit or remove the files, or reset the lane deliberately",
-					"lane %s holds uncommitted work (%s)", spec.LaneID, first)
+				recoverable, err := s.recoverableInterruptedDirtyWorktree(ctx, spec, filepath.Join(s.LaneRoot, spec.LaneID), worktree)
+				if err != nil {
+					return err
+				}
+				if !recoverable {
+					first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
+					return laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork,
+						"commit or remove the files, or reset the lane deliberately",
+						"lane %s holds uncommitted work (%s)", spec.LaneID, first)
+				}
 			}
 		}
 		clearable, err := s.clearableLaneCopy(ctx, spec.LaneID, spec.ItemID, sha, "")

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // fencedItemRecord is a seeded item carrying a fence and one criterion: the minimum an item
@@ -918,4 +920,112 @@ func TestStagingSlowCheckItemStagesItsProfile(t *testing.T) {
 	if got := readAll(t, want); got != `{"checks":[]}` {
 		t.Fatalf("staged profile = %q", got)
 	}
+}
+
+// An idle worktree left dirty by a prior interrupted (exit -1 / signal / lease-reclaimed)
+// run with no live worker is automatically reset/cleaned on the next stage rather than
+// wedging the item on lane-holds-uncommitted-work. Normal-exit and still-running lanes
+// still refuse with lane-holds-uncommitted-work.
+func TestRestagingADirtyLaneAfterInterruptedExitRecoversCleanly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	seedPriorRun := func(t *testing.T, storePath, laneID, runID, state string, exitCode *int, endCause string) {
+		t.Helper()
+		s, err := store.Open(ctx, storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var code any
+			if exitCode != nil {
+				code = *exitCode
+			}
+			_, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, end_cause, started_at, finished_at)
+				 VALUES (?, 'item_041', ?, 'fixture', ?, ?, ?, 100, 200)`,
+				runID, laneID, state, code, endCause,
+			)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("exit_minus_1_recovers_cleanly", func(t *testing.T) {
+		t.Parallel()
+		f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+		stager := f.stager()
+		spec1 := f.spec("item_041")
+		spec1.RunID = "run-item_041-1"
+		if err := stager.Stage(ctx, spec1); err != nil {
+			t.Fatalf("first stage failed: %v", err)
+		}
+		worktree := filepath.Join(f.laneRoot, "item_041", "worktree")
+		writeFile(t, filepath.Join(worktree, "untracked.txt"), "partial edit\n")
+		writeFile(t, filepath.Join(worktree, "README.md"), "modified tracked file\n")
+
+		code := -1
+		seedPriorRun(t, f.store, "item_041", spec1.RunID, run.StateExited, &code, run.EndSignal)
+
+		spec2 := f.spec("item_041")
+		spec2.RunID = "run-item_041-2"
+		if err := stager.Stage(ctx, spec2); err != nil {
+			t.Fatalf("restaging after exit -1 failed: %v", err)
+		}
+		if status := git(t, worktree, "status", "--porcelain", "--untracked-files=all"); status != "" {
+			t.Fatalf("worktree not clean after recovery:\n%s", status)
+		}
+		if _, err := os.Stat(filepath.Join(worktree, "untracked.txt")); !os.IsNotExist(err) {
+			t.Fatalf("untracked.txt still exists after recovery: err=%v", err)
+		}
+	})
+
+	t.Run("normal_exit_still_refuses", func(t *testing.T) {
+		t.Parallel()
+		f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+		stager := f.stager()
+		spec1 := f.spec("item_041")
+		spec1.RunID = "run-item_041-1"
+		if err := stager.Stage(ctx, spec1); err != nil {
+			t.Fatalf("first stage failed: %v", err)
+		}
+		worktree := filepath.Join(f.laneRoot, "item_041", "worktree")
+		writeFile(t, filepath.Join(worktree, "stray.txt"), "leftover\n")
+
+		code := 0
+		seedPriorRun(t, f.store, "item_041", spec1.RunID, run.StateExited, &code, run.EndNormalExit)
+
+		spec2 := f.spec("item_041")
+		spec2.RunID = "run-item_041-2"
+		err := stager.Stage(ctx, spec2)
+		var refusal *drain.LaneRefusalError
+		if !errors.As(err, &refusal) || refusal.Reason != drain.ReasonLaneUncommittedWork {
+			t.Fatalf("staging over normal-exit dirty lane: want %s, got %v", drain.ReasonLaneUncommittedWork, err)
+		}
+	})
+
+	t.Run("running_prior_run_still_refuses", func(t *testing.T) {
+		t.Parallel()
+		f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+		stager := f.stager()
+		spec1 := f.spec("item_041")
+		spec1.RunID = "run-item_041-1"
+		if err := stager.Stage(ctx, spec1); err != nil {
+			t.Fatalf("first stage failed: %v", err)
+		}
+		worktree := filepath.Join(f.laneRoot, "item_041", "worktree")
+		writeFile(t, filepath.Join(worktree, "live.txt"), "in progress\n")
+
+		seedPriorRun(t, f.store, "item_041", spec1.RunID, run.StateRunning, nil, "")
+
+		spec2 := f.spec("item_041")
+		spec2.RunID = "run-item_041-2"
+		err := stager.Stage(ctx, spec2)
+		var refusal *drain.LaneRefusalError
+		if !errors.As(err, &refusal) || refusal.Reason != drain.ReasonLaneUncommittedWork {
+			t.Fatalf("staging over running dirty lane: want %s, got %v", drain.ReasonLaneUncommittedWork, err)
+		}
+	})
 }

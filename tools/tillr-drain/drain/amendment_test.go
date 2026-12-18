@@ -1867,3 +1867,138 @@ func TestRewriteCallRoutingByFlawAndScope(t *testing.T) {
 		})
 	}
 }
+
+func TestEditItemMidRunDirtyWorktreeRecoversWithoutLaneHold(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	f, l, itemID := splitFixture(t)
+	t0 := time.Date(2026, 12, 17, 16, 0, 0, 0, time.UTC)
+	l.cfg.Now = func() time.Time { return t0 }
+
+	var reqID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, itemID); err != nil {
+			return err
+		}
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Initial filed request wording."),
+			Title:       "Initial request",
+			Criteria:    []string{"initial criterion"},
+			Workflow:    "work-then-judge@v1",
+			Destination: item.Destination{To: "last"},
+			At:          t0,
+		})
+		if err != nil {
+			return err
+		}
+		reqID = env.ID
+		return nil
+	})
+
+	firstStarted := make(chan struct{})
+	firstCanceled := make(chan struct{})
+	var runCount int
+	var secondSawDirty bool
+	l.cfg.Steps = &amendmentTestSteps{
+		Steps: l.cfg.Steps,
+		runFn: func(runCtx context.Context, req run.Request) (run.Record, string, error) {
+			runCount++
+			wt := filepath.Join(f.laneRoot, req.LaneID, WorktreeDir)
+			if runCount == 1 {
+				writeForkFile(t, filepath.Join(wt, "dirty-from-run1.txt"), "uncommitted mid-run edit\n")
+				close(firstStarted)
+				<-runCtx.Done()
+				close(firstCanceled)
+				return run.Record{RunID: req.RunID, State: run.StateExited, ExitCode: intPtr(-1), EndCause: run.EndSignal}, "", runCtx.Err()
+			}
+			if _, err := os.Stat(filepath.Join(wt, "dirty-from-run1.txt")); err == nil {
+				secondSawDirty = true
+			}
+			return run.Record{RunID: req.RunID, State: run.StateExited, ExitCode: intPtr(0)}, "RESULT: done\n", nil
+		},
+	}
+
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.Policy.Seats["build"] = "designer"
+	l.cfg.Policy.Seats["review"] = "designer"
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+	}
+
+	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := decisionFor(t, l, reqID)
+	d1 := p1.decision
+	if d1.Action != ActionDispatch || d1.RunRequest == nil {
+		t.Fatalf("expected initial dispatch, got %+v", d1)
+	}
+	if ok, _, err := l.applyPlan(ctx, p1, mainSHA, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan 1 failed: ok=%v err=%v", ok, err)
+	}
+	var res LoopResult
+	staged1, err := l.stageDispatches(ctx, []Decision{d1}, mainSHA, &res)
+	if err != nil || len(staged1) != 1 {
+		t.Fatalf("stageDispatches 1 failed: len=%d err=%v", len(staged1), err)
+	}
+	l.launchRun(ctx, staged1[0], l.cfg.Now(), nil, &res)
+
+	select {
+	case <-firstStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for first run to start")
+	}
+
+	newWords := "Updated filed request wording after mid-run edit."
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.EditItem(ctx, tx, item.EditItemInput{
+			ItemID:       reqID,
+			By:           "operator",
+			Reason:       "clarify scope",
+			RequestWords: &newWords,
+			At:           t0.Add(time.Minute),
+		})
+		return err
+	})
+	if err := l.cancelStaleEditedRuns(ctx); err != nil {
+		t.Fatalf("cancelStaleEditedRuns: %v", err)
+	}
+	select {
+	case <-firstCanceled:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for first run cancellation")
+	}
+	if stop, err := l.drainCompletions(ctx, &res); err != nil || stop != "" {
+		t.Fatalf("drainCompletions after cancel: stop=%q err=%v", stop, err)
+	}
+
+	// Next dispatch must recover the dirty idle worktree instead of wedging on
+	// lane-holds-uncommitted-work / no-lane.
+	p2 := decisionFor(t, l, reqID)
+	d2 := p2.decision
+	if d2.Action != ActionDispatch || d2.RunRequest == nil {
+		t.Fatalf("expected re-dispatch after edit cancel, got %+v", d2)
+	}
+	if ok, _, err := l.applyPlan(ctx, p2, mainSHA, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan 2 failed: ok=%v err=%v", ok, err)
+	}
+	staged2, err := l.stageDispatches(ctx, []Decision{d2}, mainSHA, &res)
+	if err != nil || len(staged2) != 1 {
+		t.Fatalf("stageDispatches 2 failed (wedged on dirty worktree?): len=%d err=%v", len(staged2), err)
+	}
+	if cond := l.laneConditions[d2.LaneID]; cond != nil && cond.out {
+		t.Fatalf("lane %s taken out of rotation: %+v", d2.LaneID, cond)
+	}
+	l.launchRun(ctx, staged2[0], l.cfg.Now(), nil, &res)
+	if stop, err := l.drainCompletions(ctx, &res); err != nil || stop != "" {
+		t.Fatalf("drainCompletions 2: stop=%q err=%v", stop, err)
+	}
+	if secondSawDirty {
+		t.Fatal("second run saw leftover dirty-from-run1.txt; expected clean worktree")
+	}
+}
