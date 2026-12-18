@@ -21,6 +21,7 @@ func TestWhyOrdersDesignDocumentHoldsAheadOfLoopWideHolds(t *testing.T) {
 		"item-design-pieces",
 		"item-pieces-t1",
 	)
+	installQuestionGatedDefinition(t, f)
 	ctx := context.Background()
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/tillr"), 0o755); err != nil {
 		t.Fatal(err)

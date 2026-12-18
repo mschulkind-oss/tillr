@@ -180,7 +180,7 @@ func TestWhySeparatesTwoReservedIdleLanesFromWorkers(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(a.Summary.String(), "reserved 2; workers 0") {
+		if !strings.Contains(a.Summary.String(), "reserved 2 (held by item-a, item-b); workers 0") {
 			t.Errorf("summary hides reservations: %s", a.Summary.String())
 		}
 		return nil
