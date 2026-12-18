@@ -474,6 +474,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/lanes", arrival(s.get(s.lanesPayload)))
 	mux.HandleFunc("GET /api/v1/benchmarks", arrival(s.getOutsideTx(s.benchListing)))
 	mux.HandleFunc("GET /api/v1/benchmarks/{id}", arrival(s.getOutsideTx(s.benchDetail)))
+	mux.HandleFunc("GET /api/v1/benchmarks/{id}/cells/{caseIndex}/{candidate}", arrival(s.getOutsideTx(s.benchCellDetail)))
 	mux.HandleFunc("GET /api/v1/running-work", arrival(s.getPost(s.runningWorkRouteRead, s.runningWorkRoutePost)))
 	mux.HandleFunc("GET /api/v1/landings/{id}", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/perf/checks", s.get(s.performanceChecksPayload))

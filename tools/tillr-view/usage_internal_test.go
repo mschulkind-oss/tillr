@@ -26,6 +26,8 @@ func TestUsageRoutesNeverExposePrices(t *testing.T) {
 		path := registration[1]
 		path = strings.ReplaceAll(path, "{seq}", "0")
 		path = strings.ReplaceAll(path, "{kind}", "turn")
+		path = strings.ReplaceAll(path, "{caseIndex}", "0")
+		path = strings.ReplaceAll(path, "{candidate}", "0")
 		id := "run-1"
 		if strings.Contains(path, "/items/") {
 			id = "item-seed-02"

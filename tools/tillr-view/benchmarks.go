@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +29,9 @@ const (
 	benchTrack2Kind      = "backtest.track2"
 	benchReportLimit     = 64 << 20
 	benchSidecarLimit    = 8 << 20
+	benchDiffLimit       = 64 << 10
+	benchReasonLimit     = 64 << 10
+	benchStreamLimit     = 16 << 20
 )
 
 // repeatedFlag is a string flag that may be given more than once.
@@ -615,3 +619,223 @@ func matrixRow(c benchCase, cands []benchCandidate, cells []benchCell, truth map
 	}
 	return row
 }
+
+type benchText struct {
+	Text           string `json:"text"`
+	Truncated      bool   `json:"truncated"`
+	EpistemicState string `json:"epistemic_state"`
+	Note           string `json:"note,omitempty"`
+}
+
+type benchCheck struct {
+	Command  string `json:"command"`
+	ExitCode *int   `json:"exit_code"`
+	IsError  bool   `json:"is_error"`
+	Output   string `json:"output"`
+}
+
+type benchCellBody struct {
+	RunID        string            `json:"run_id"`
+	Case         benchMatrixRow    `json:"case"`
+	Candidate    benchCandidateRef `json:"candidate"`
+	Status       string            `json:"status"`
+	Verdict      string            `json:"verdict"`
+	VerdictNote  string            `json:"verdict_note,omitempty"`
+	Committed    bool              `json:"committed"`
+	Error        string            `json:"error,omitempty"`
+	WallMS       int64             `json:"wall_ms"`
+	Tokens       int64             `json:"tokens"`
+	Telemetry    *benchTelemetry   `json:"telemetry,omitempty"`
+	Diff         benchText         `json:"diff"`
+	Reasoning    benchText         `json:"reasoning"`
+	CheckOutputs []benchCheck      `json:"check_outputs"`
+	Track2       sidecar           `json:"track2"`
+	Calibration  sidecar           `json:"calibration"`
+}
+
+// benchRoots lists the directories a request searches, in order. Explicit --benchmarks-dir
+
+// benchCellDetail answers GET /api/v1/benchmarks/{id}/cells/{caseIndex}/{candidate}.
+func (s *server) benchCellDetail(r *store.Reader, req *http.Request) (any, *apiFailure) {
+	run, ok := findBenchRun(s, req.PathValue("id"))
+	if !ok || run.Report == nil {
+		return nil, failure(codeUnknownRoute, "no readable benchmark run with that id")
+	}
+	caseIndex, err := strconv.Atoi(req.PathValue("caseIndex"))
+	if err != nil {
+		return nil, failure(codeUnknownRoute, "the case index is not a number")
+	}
+	candIndex, err := strconv.Atoi(req.PathValue("candidate"))
+	rep := run.Report
+	if err != nil || candIndex < 0 || candIndex >= len(rep.Candidates) {
+		return nil, failure(codeUnknownRoute, "the candidate index is out of range")
+	}
+	label := rep.Candidates[candIndex].Label
+	var cell *benchCell
+	for i := range rep.Cells {
+		if rep.Cells[i].Case.Index == caseIndex && rep.Cells[i].Candidate.Label == label {
+			cell = &rep.Cells[i]
+			break
+		}
+	}
+	if cell == nil {
+		return nil, failure(codeUnknownRoute, "no cell for that case and candidate")
+	}
+	_, t2, prov := benchSidecars(run.Dir)
+	// The canonical run root is absolute, so a relative durable directory or work root cannot
+	// make the confinement check compare a relative path with an absolute one.
+	runRoot := run.Dir
+	if abs, err := filepath.Abs(run.Dir); err == nil {
+		runRoot = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(runRoot); err == nil {
+		runRoot = resolved
+	}
+	body := benchCellBody{RunID: run.ID, Status: cell.Outcome.Status, Verdict: cell.Outcome.Verdict,
+		VerdictNote: cell.Outcome.VerdictNote, Committed: cell.Committed, Error: cell.Error,
+		WallMS: cell.Outcome.WallMS, Tokens: cell.Outcome.Tokens, Calibration: prov["calibration"],
+		Track2:    sidecar{EpistemicState: prov["track2"].EpistemicState, Note: prov["track2"].Note},
+		Case:      benchMatrixRow{CaseIndex: cell.Case.Index, RunID: cell.Case.RunID, ItemID: cell.Case.ItemID, BaselineVerdict: cell.Case.BaselineVerdict, BaselineModel: cell.Case.BaselineModel, Cells: []benchMatrixCell{}},
+		Candidate: benchCandidateRef{Index: candIndex, Label: label, Harness: cell.Candidate.Harness, Model: cell.Candidate.Model, Thinking: cell.Candidate.Thinking},
+		Telemetry: cell.Telemetry,
+		Diff:      readDiff(runRoot, cell.GitDiffFile, cell.Error),
+		Reasoning: readReasoning(runRoot, cell.Artifact),
+	}
+	if t2 != nil && prov["track2"].EpistemicState == "recorded" {
+		body.Track2 = sidecar{EpistemicState: "recorded", Note: "no Track 2 row for this cell"}
+		for _, t := range t2.Rows {
+			if t.Candidate == label && t.Case == cell.Case.RunID {
+				body.Track2 = sidecar{EpistemicState: "recorded", Note: fmt.Sprintf("score %d, no_footer %t", t.Score, t.NoFooter)}
+				break
+			}
+		}
+	}
+	for _, c := range cell.CheckOutputs {
+		body.CheckOutputs = append(body.CheckOutputs, benchCheck{Command: c.Command, ExitCode: c.ExitCode, IsError: c.IsError, Output: c.Output})
+	}
+	if body.CheckOutputs == nil {
+		body.CheckOutputs = []benchCheck{}
+	}
+	return cleanBench(body)
+}
+
+// readDiff reads the recorded diff from <run-root>/artifacts/<base>, bounded.
+func readDiff(runRoot, recorded, cellError string) benchText {
+	if recorded == "" {
+		note := "no diff was captured"
+		if cellError != "" {
+			note = "no diff was captured; see the cell's error"
+		}
+		return benchText{EpistemicState: "unrecorded", Note: note}
+	}
+	text, truncated, state, note := readConfined(runRoot, recorded, benchDiffLimit, false)
+	return benchText{Text: text, Truncated: truncated, EpistemicState: state, Note: note}
+}
+
+// readReasoning returns the assistant text of the recorded stream, bounded.
+func readReasoning(runRoot, recorded string) benchText {
+	text, truncated, state, note := readConfined(runRoot, recorded, benchReasonLimit, true)
+	return benchText{Text: text, Truncated: truncated, EpistemicState: state, Note: note}
+}
+
+// readConfined opens <run-root>/artifacts/<base name of recorded>. It keeps only the base
+// name, resolves symlinks, and refuses any file that resolves outside the run root.
+func readConfined(runRoot, recorded string, limit int64, stream bool) (string, bool, string, string) {
+	if recorded == "" {
+		return "", false, "unrecorded", "nothing was recorded"
+	}
+	base := filepath.Base(recorded)
+	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+		return "", false, "unreadable", "the recorded path has no usable name"
+	}
+	path := filepath.Join(runRoot, "artifacts", base)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, "absent", "the artifact is not in the run directory"
+		}
+		return "", false, "unreadable", "the artifact cannot be opened"
+	}
+	rel, err := filepath.Rel(runRoot, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false, "unreadable", "the artifact resolves outside the run directory"
+	}
+	if stream {
+		text, truncated, err := readAssistantText(resolved, limit)
+		if err != nil {
+			return "", false, "unreadable", "the stream cannot be read"
+		}
+		return text, truncated, "recorded", ""
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", false, "unreadable", "the file cannot be read"
+	}
+	if info.Size() > limit {
+		f, err := os.Open(resolved)
+		if err != nil {
+			return "", false, "unreadable", "the file cannot be opened"
+		}
+		defer f.Close()
+		buf := make([]byte, limit)
+		n, _ := io.ReadFull(f, buf)
+		return string(buf[:n]), true, "recorded", ""
+	}
+	raw, err := readBounded(resolved, limit)
+	if err != nil {
+		return "", false, "unreadable", "the file cannot be read"
+	}
+	return string(raw), false, "recorded", ""
+}
+
+// readAssistantText extracts the assistant text blocks of a pi JSON stream: every message_end or
+// turn_end line whose role is assistant. It reads at most benchStreamLimit bytes.
+func readAssistantText(path string, limit int64) (string, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+	var out []string
+	scanner := bufio.NewScanner(io.LimitReader(f, benchStreamLimit))
+	scanner.Buffer(make([]byte, 64<<10), 4<<20)
+	for scanner.Scan() {
+		var line struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &line) != nil {
+			continue
+		}
+		if (line.Type != "message_end" && line.Type != "turn_end") || line.Message.Role != "assistant" {
+			continue
+		}
+		var parts []string
+		for _, block := range line.Message.Content {
+			if block.Type == "text" {
+				parts = append(parts, block.Text)
+			}
+		}
+		if len(parts) > 0 {
+			out = append(out, strings.Join(parts, "\n"))
+		}
+	}
+	text := strings.Join(out, "\n\n")
+	streamClipped := false
+	if st, err := os.Stat(path); err == nil && st.Size() > benchStreamLimit {
+		streamClipped = true
+	}
+	if int64(len(text)) > limit {
+		return text[:limit], true, nil
+	}
+	return text, streamClipped, nil
+}
+
+// cleanBench is the post-guard pass of design section 2.3. It records, before the guard runs,
+// every copied string holding a currency character or an escape spelling of one. Then it runs
