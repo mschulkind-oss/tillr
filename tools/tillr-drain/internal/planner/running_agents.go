@@ -2192,12 +2192,16 @@ func resolveActiveRunMeta(r *store.Reader, works, byRun map[string]*PendingWork,
 // unlaunchedStageFailedLanes answers the held lanes whose lease belongs to an unlaunched
 // stage-failed claim (see unlaunchedStageFailedClaim). laneRuns maps each held lane to its
 // leased run.
-func unlaunchedStageFailedLanes(r *store.Reader, laneRuns map[string]string) (map[string]bool, error) {
+func unlaunchedStageFailedLanes(r *store.Reader, laneRuns map[string]string, works map[string]*PendingWork) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(laneRuns) == 0 {
 		return out, nil
 	}
-	faults, err := runhistory.ReadItemFaults(r)
+	itemIDs, err := leasedLaneItemIDs(r, laneRuns, works)
+	if err != nil {
+		return nil, err
+	}
+	faults, err := runhistory.ReadItemFaultsForItems(r, itemIDs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2211,6 +2215,34 @@ func unlaunchedStageFailedLanes(r *store.Reader, laneRuns map[string]string) (ma
 		}
 	}
 	return out, nil
+}
+
+// leasedLaneItemIDs names the items that the leased lanes' runs belong to: the item
+// each lease run was recorded for, and the pending work bound to each leased lane. A
+// stage-failed fault is recorded against its item, so reading faults for these items
+// alone keeps the read proportional to the active lanes, not to finished history.
+func leasedLaneItemIDs(r *store.Reader, laneRuns map[string]string, works map[string]*PendingWork) ([]string, error) {
+	seen := map[string]bool{}
+	var itemIDs []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			itemIDs = append(itemIDs, id)
+		}
+	}
+	for lane, runID := range laneRuns {
+		itemID, err := RunItemID(r, runID)
+		if err != nil {
+			return nil, err
+		}
+		add(itemID)
+		for itemID, work := range works {
+			if work != nil && work.Decision.LaneID == lane {
+				add(itemID)
+			}
+		}
+	}
+	return itemIDs, nil
 }
 
 // documentDeskCount counts the document desks occupying a pool berth. A desk whose lease is
