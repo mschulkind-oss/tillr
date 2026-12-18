@@ -22,6 +22,7 @@ func proseRewriteFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	bad := strings.Replace(triageBlock, ` prose="2"`, "", 1)
 	writeForkFile(t, filepath.Join(f.root, "docs/request.md"), bad)
 	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[prose]\nrewrite = true\n")
+	installQuestionGatedDefinition(t, f)
 	if err := os.MkdirAll(filepath.Join(f.root, ".agents/skills/tillr-prose-style"), 0755); err != nil {
 		t.Fatal(err)
 	}

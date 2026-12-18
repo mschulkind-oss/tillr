@@ -27,3 +27,29 @@ func installWorkflowDefinition(t *testing.T, f refusalLoopFixture) {
 		return err
 	})
 }
+
+// questionGatedFixtureDefinition is git-lean with the design-document and design-questions
+// prerequisites that the document and question holds need; git-lean declares only owner-clean.
+// It mirrors questionGatedDefinition, which lives in the external drain_test package.
+func questionGatedFixtureDefinition(t *testing.T) definition.Definition {
+	t.Helper()
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Prerequisites = []string{definition.PrerequisiteDesignDocument, definition.PrerequisiteDesignQuestions, definition.PrerequisiteOwnerClean}
+	return d
+}
+
+// installQuestionGatedDefinition makes the question-gated definition the fixture's active one.
+func installQuestionGatedDefinition(t *testing.T, f refusalLoopFixture) {
+	t.Helper()
+	raw, err := json.Marshal(questionGatedFixtureDefinition(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
+}
