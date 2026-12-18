@@ -104,7 +104,10 @@ type statusPayload struct {
 	// from a store: Charter is the definition name (e.g. the built-in default or "git-lean"),
 	// Completes is "landing" or "hook", and FinishedByState seeds 0 for every
 	// charter-declared finished state so zero-count outcomes remain countable.
-	Charter         string         `json:"charter,omitempty"`
+	Charter string `json:"charter,omitempty"`
+	// CharterDeclared is true when the store records a charter definition rather than the
+	// built-in default; the human header names only a declared charter.
+	CharterDeclared bool           `json:"charter_declared,omitempty"`
 	Completes       string         `json:"completes,omitempty"`
 	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
 	// Only a board report from a store carries publication state.

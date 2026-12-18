@@ -227,6 +227,7 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			}
 			lands = declared.Parsed.Completes == "landing"
 			payload.Charter = declared.Name
+			payload.CharterDeclared = !declared.Default
 			payload.Completes = declared.Parsed.Completes
 			if v.domain != nil {
 				payload.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), v.domain.items)
