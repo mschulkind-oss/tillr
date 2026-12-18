@@ -4688,6 +4688,11 @@ func (l *Loop) settleSingleWorkerNoChange(ctx context.Context, decision Decision
 func (l *Loop) verifyNoChange(ctx context.Context, decision Decision, prepared *Candidate, result *LoopResult) (string, bool, error) {
 	candidate := *prepared
 	defer func() { *prepared = candidate }()
+	defer func() {
+		if pre, ok := l.takePreAcquiredGatePermit(candidate.RunID); ok {
+			pre.Release()
+		}
+	}()
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "gate"); err != nil {
 		return "", false, err
 	}
@@ -4896,6 +4901,11 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming, skipLand, rebasedRepaired bool) (string, bool, error) {
 	candidate := *prepared
 	defer func() { *prepared = candidate }()
+	defer func() {
+		if pre, ok := l.takePreAcquiredGatePermit(candidate.RunID); ok {
+			pre.Release()
+		}
+	}()
 	endPreGate := timeHandoffPhase(ctx, "verify_pre_gate")
 	preGateEnded := false
 	finishPreGate := func() {
@@ -5432,6 +5442,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
 		}
 		defer l.unregisterActiveGate(active)
+		if l.cfg.Store != "" && active != nil {
+			go l.watchActiveGateItemTerminal(gateCtx, active)
+		}
 	}
 	if len(candidate.FlakeClaims) == 0 && l.cfg.Store != "" && candidate.RunID != "" {
 		if claims, cerr := l.offeredFlakeClaims(ctx, candidate.RunID); cerr == nil && len(claims) > 0 {
@@ -5450,6 +5463,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			var accepted bool
 			fixerPhase1, accepted, err = l.runFixerPhase1(gateCtx, &candidate, result, nil)
 			if active != nil {
+				if termErr := active.itemTerminal(); termErr != nil && ctx.Err() == nil {
+					return "", false, termErr
+				}
 				if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
 					return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
 				}
@@ -5480,6 +5496,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			if semErr != nil {
 				endGate()
 				l.unregisterActiveGate(active)
+				if termErr := active.itemTerminal(); termErr != nil && ctx.Err() == nil {
+					return "", false, termErr
+				}
 				if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
 					return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
 				}
@@ -5496,6 +5515,24 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		defer gatePermit.Release()
 		waitMS := gatePermit.QueueWait.Milliseconds()
 		candidate.GateQueueWaitMS = &waitMS
+	}
+	if !doneGate {
+		var termErr error
+		if activeTerm := active.itemTerminal(); activeTerm != nil && ctx.Err() == nil {
+			termErr = activeTerm
+		} else if l.cfg.Store != "" {
+			termErr = l.checkItemTerminal(ctx, candidate.ItemID, "gate")
+		}
+		if termErr != nil {
+			if isProc && liveGate {
+				if handle, attachErr := procSteps.startOrAttachDetachedGate(ctx, candidate); attachErr == nil {
+					procSteps.stopDetachedGate(handle)
+					procSteps.recordGateStopped(ctx, candidate, "item-terminal")
+				}
+			}
+			endGate()
+			return "", false, termErr
+		}
 	}
 	l.mu.Lock()
 	l.gatesInFlight++
@@ -5547,7 +5584,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 					procSteps.stopDetachedGate(handle)
 					reason := "aborted"
 					if active != nil {
-						if active.staleBase() != "" && ctx.Err() == nil {
+						if active.itemTerminal() != nil && ctx.Err() == nil {
+							reason = "item-terminal"
+						} else if active.staleBase() != "" && ctx.Err() == nil {
 							reason = "stale-base"
 						} else if conflicts, _ := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 							reason = "conflict"
@@ -5586,6 +5625,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			l.mu.Unlock()
 			gatePermit.Release()
 			endGate()
+			if termErr := active.itemTerminal(); termErr != nil && ctx.Err() == nil {
+				return "", false, termErr
+			}
 			return "", false, lockErr
 		}
 		gate, err = l.cfg.Steps.Gate(gateCtx, candidate)
@@ -5597,6 +5639,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	gatePermit.Release()
 	l.unregisterActiveGate(active)
+	if termErr := active.itemTerminal(); termErr != nil && ctx.Err() == nil {
+		return "", false, termErr
+	}
 	if staleTip := active.staleBase(); staleTip != "" && ctx.Err() == nil {
 		return l.handleStaleBaseGate(ctx, &candidate, staleTip, result, timing, rebasedRepaired)
 	}

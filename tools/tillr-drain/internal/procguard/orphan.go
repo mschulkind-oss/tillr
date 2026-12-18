@@ -306,6 +306,9 @@ type ReapEvidence[W any] struct {
 	OrphanedReadOnlyRuns []OrphanedReadOnlyRun
 	DeadPIDRuns          []DeadPIDRun
 	Reclaimed            *[]string
+	Here                 *LoopOwner
+	TerminalItems        map[string]bool
+	TerminalExamRuns     map[string]bool
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
 	ReapedSingle *[]W
@@ -388,20 +391,22 @@ func DispatchSessionEnded(r *store.Reader, id string) (bool, error) {
 // lock from here through its write, so no run face starts in between.
 func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost[W]) (ReapEvidence[W], error) {
 	ev := ReapEvidence[W]{
-		Dead:            map[LoopOwner]bool{},
-		Prior:           map[string]string{},
-		RestartSessions: map[string]bool{},
-		LostSessions:    map[string]string{},
-		Unlaunched:      map[string]bool{},
-		Live:            map[string]bool{},
-		Faces:           map[string]bool{},
-		Stuck:           map[string]string{},
-		ResumeStuck:     map[string]string{},
-		OffRotation:     map[string]string{},
-		DetachedGates:   map[string]bool{},
-		Reclaimed:       &[]string{},
-		ReapedSingle:    &[]W{},
-		ReapedOrphans:   &[]string{},
+		Dead:             map[LoopOwner]bool{},
+		Prior:            map[string]string{},
+		RestartSessions:  map[string]bool{},
+		LostSessions:     map[string]string{},
+		Unlaunched:       map[string]bool{},
+		Live:             map[string]bool{},
+		Faces:            map[string]bool{},
+		Stuck:            map[string]string{},
+		ResumeStuck:      map[string]string{},
+		OffRotation:      map[string]string{},
+		DetachedGates:    map[string]bool{},
+		TerminalItems:    map[string]bool{},
+		TerminalExamRuns: map[string]bool{},
+		Reclaimed:        &[]string{},
+		ReapedSingle:     &[]W{},
+		ReapedOrphans:    &[]string{},
 	}
 	var owners []LoopOwner
 	stuck := map[string]PendingWorkView[W]{}
@@ -431,6 +436,8 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 	if err != nil {
 		return ev, err
 	}
+	ev.Here = here
+	hasTerminalExam := false
 	// foreignRuns maps each run of a claim whose owner or examiner is this user's loop in
 	// another process domain (a relaunched jail) to that owner's domain: this loop's
 	// process table cannot see those runs, so their liveness is judged from their stream
@@ -527,6 +534,31 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		var hasItems, hasRuns, hasLanes, hasRunnerPIDCols int
 		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='items'`).Scan(&hasItems); err != nil {
 			return err
+		}
+		if hasItems > 0 {
+			tRows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('closed', 'landed', 'resolved-elsewhere')`)
+			if err != nil {
+				return err
+			}
+			for tRows.Next() {
+				var itemID string
+				if err := tRows.Scan(&itemID); err != nil {
+					tRows.Close()
+					return err
+				}
+				ev.TerminalItems[itemID] = true
+			}
+			if err := tRows.Err(); err != nil {
+				tRows.Close()
+				return err
+			}
+			tRows.Close()
+			for _, work := range works {
+				if !work.Done && (work.Examining || work.Examiner != nil) && ev.TerminalItems[work.ItemID] && !h.IsActive(work.RunID) {
+					hasTerminalExam = true
+					ev.TerminalExamRuns[work.RunID] = true
+				}
+			}
 		}
 		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
 			return err
@@ -644,6 +676,14 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				terminal, pid, start, err := terminalItemRunRow(r, runID)
 				if err != nil {
 					return err
+				}
+				if !terminal {
+					for _, w := range worksByRun[runID] {
+						if ev.TerminalItems[w.ItemID] {
+							terminal = true
+							break
+						}
+					}
 				}
 				staleCandidates = append(staleCandidates, staleLeaseCandidate{
 					laneID:       laneID,
@@ -956,7 +996,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		ev.Dead[owner] = dead
 		anyDead = anyDead || dead
 	}
-	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 || len(orphanedTriageCandidates) > 0 || len(orphanedReadOnlyCandidates) > 0 || len(deadPIDCandidates) > 0 {
+	if anyDead || hasTerminalExam || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 || len(orphanedTriageCandidates) > 0 || len(orphanedReadOnlyCandidates) > 0 || len(deadPIDCandidates) > 0 {
 		if ev.Live, ev.Faces, err = liveRunProcessIDs(h.StorePath, h.ProcScans); err != nil {
 			return ev, err
 		}
@@ -1548,6 +1588,43 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		if (work.Done && !work.Examining) || work.RunID == "" {
 			continue
+		}
+		if !work.Done && (work.Examining || work.Examiner != nil) && ev.TerminalExamRuns[work.RunID] && !ev.Live[work.RunID] && !ev.Faces[work.RunID] && !ev.DetachedGates[work.RunID] && !ev.ReleaseFailed[work.RunID] {
+			examinerFree := work.Examiner == nil || ev.OwnerDead(work.Examiner) || (ev.Here != nil && *work.Examiner == *ev.Here)
+			ownerFree := work.Owner == nil || ev.OwnerDead(work.Owner) || (ev.Here != nil && *work.Owner == *ev.Here)
+			if examinerFree && ownerFree {
+				if work.Examiner != nil {
+					if err := h.AppendEffect(tx, ExaminationOwnerKind, work.RunID, (*LoopOwner)(nil), at); err != nil {
+						return err
+					}
+				}
+				if work.Examining {
+					if err := h.AppendEffect(tx, ExaminationReleasedKind, work.RunID, examinationReleasedPayload{
+						Cause:    LaneReleaseReap,
+						Evidence: "terminal-item: item reached terminal state with pending examination lease; releasing examination claim",
+					}, at); err != nil {
+						return err
+					}
+				}
+				released, err := run.ReleaseLaneAnyRun(tx, work.LaneID, []string{work.RunID, work.ParentRunID, work.ReadOnlyGroup}, false, true, at)
+				if err != nil {
+					return err
+				}
+				if released {
+					if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{
+						LaneID:   work.LaneID,
+						RunID:    work.RunID,
+						Cause:    LaneReleaseReap,
+						Evidence: "terminal-item: item reached terminal state with pending examination lease; releasing lane",
+					}, at); err != nil {
+						return err
+					}
+				}
+				if ev.Reclaimed != nil {
+					*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: reclaimed pending examination for terminal item %s (run %s on %s)\n", work.ItemID, work.RunID, work.LaneID))
+				}
+				continue
+			}
 		}
 		if work.Examining && work.HasParallel {
 			live := false

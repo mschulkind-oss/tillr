@@ -519,6 +519,7 @@ func (l *Loop) scanAndGate(ctx context.Context, result *LoopResult) {
 	if ctx.Err() != nil || l.nonLanding || l.ownerMigrationItem != "" {
 		return
 	}
+	l.checkActiveGatesOnItemTerminal(ctx)
 	if stopped, err := l.stopRequested(ctx); stopped || err != nil {
 		return
 	}

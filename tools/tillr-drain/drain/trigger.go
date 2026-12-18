@@ -167,6 +167,9 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 			case notify.TopicDocsChanged:
 				l.signalSyncWake()
 			case notify.TopicItemEnded, notify.TopicAgentSlotFreed:
+				if frame.Topic == notify.TopicItemEnded {
+					l.signalGateWake()
+				}
 				l.signalGCWake()
 				signalWake(tn.wake)
 			case notify.TopicResync:

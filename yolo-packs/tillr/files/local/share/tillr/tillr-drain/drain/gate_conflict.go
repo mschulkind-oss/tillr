@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr/store"
@@ -23,6 +24,7 @@ type activeGate struct {
 	conflicts    []string
 	conflictTip  string
 	staleBaseTip string
+	terminalErr  *itemTerminalError
 }
 
 func (g *activeGate) hasConflict() bool {
@@ -35,6 +37,36 @@ func (g *activeGate) hasStaleBase() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.staleBaseTip != ""
+}
+
+func (g *activeGate) hasItemTerminal() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.terminalErr != nil
+}
+
+func (g *activeGate) itemTerminal() *itemTerminalError {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.terminalErr
+}
+
+func (g *activeGate) setItemTerminal(err *itemTerminalError) {
+	if g == nil || err == nil {
+		return
+	}
+	g.mu.Lock()
+	if g.terminalErr == nil {
+		g.terminalErr = err
+	}
+	cancel := g.cancel
+	g.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (g *activeGate) staleBase() string {
@@ -335,4 +367,51 @@ func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+const activeGateTerminalPollInterval = 250 * time.Millisecond
+
+func (l *Loop) checkActiveGatesOnItemTerminal(ctx context.Context) {
+	if l.cfg.Store == "" {
+		return
+	}
+	l.activeGatesMu.Lock()
+	var toCheck []*activeGate
+	for g := range l.activeGates {
+		if !g.hasConflict() && !g.hasStaleBase() && !g.hasItemTerminal() {
+			toCheck = append(toCheck, g)
+		}
+	}
+	l.activeGatesMu.Unlock()
+	for _, g := range toCheck {
+		if err := l.checkItemTerminal(ctx, g.candidate.ItemID, "gate"); err != nil {
+			if term := asItemTerminal(err); term != nil {
+				g.setItemTerminal(term)
+			}
+		}
+	}
+}
+
+func (l *Loop) watchActiveGateItemTerminal(gateCtx context.Context, g *activeGate) {
+	if l.cfg.Store == "" || g == nil {
+		return
+	}
+	ticker := time.NewTicker(activeGateTerminalPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-gateCtx.Done():
+			return
+		case <-ticker.C:
+			if g.hasConflict() || g.hasStaleBase() || g.hasItemTerminal() {
+				return
+			}
+			if err := l.checkItemTerminal(gateCtx, g.candidate.ItemID, "gate"); err != nil {
+				if term := asItemTerminal(err); term != nil {
+					g.setItemTerminal(term)
+					return
+				}
+			}
+		}
+	}
 }

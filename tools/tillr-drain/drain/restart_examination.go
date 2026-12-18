@@ -243,6 +243,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		staleLease   bool // an unbounded lease of this run or an earlier ended run of the item
 		reclaimJudge bool
 		readySeq     int64
+		terminal     bool
 	}
 	here, err := currentLoopOwner()
 	if err != nil {
@@ -281,14 +282,22 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			return err
 		}
 		for _, w := range works {
-			if w.Done || w.Candidate == nil || w.Decision.RunRequest == nil {
+			if w.Done || w.Decision.RunRequest == nil {
+				continue
+			}
+			termErr := refuseTerminalItem(r, w.Decision.ItemID, "reap")
+			if termErr != nil && asItemTerminal(termErr) == nil {
+				return termErr
+			}
+			terminal := termErr != nil
+			if w.Candidate == nil && !terminal {
 				continue
 			}
 			id := w.Decision.RunRequest.RunID
 			if l.isRunActive(id) || busy[w.Decision.LaneID] {
 				continue
 			}
-			t := target{w: w}
+			t := target{w: w, terminal: terminal}
 			t.lane, t.laneHeld = leased[w.Decision.LaneID]
 			if w.Examining || w.Examiner != nil {
 				t.claimed = ownsExamination(w, here)
@@ -323,7 +332,9 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				}
 			}
 			if t.claimed || t.staleLease || t.reclaimJudge || t.examOwner != nil {
-				targets = append(targets, t)
+				if w.Candidate != nil || t.claimed || t.examOwner != nil || (t.laneHeld && !t.lane.hasDeadline) {
+					targets = append(targets, t)
+				}
 			}
 		}
 		if len(targets) > 1 {
@@ -377,7 +388,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		var live, done bool
 		if reclaimJudge {
 			live = true
-		} else {
+		} else if w.Candidate != nil {
 			c, recErr := l.recoverRetirement(ctx, *w.Candidate)
 			if recErr != nil {
 				if ctx.Err() != nil {
@@ -387,14 +398,26 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			}
 			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, c.Worktree, id)
 			live, done = hasDetachedGateInDir(dir, c, true)
+			if tg.terminal && live {
+				if procSteps, isProc := l.cfg.Steps.(*ProcessSteps); isProc {
+					if handle, attachErr := procSteps.startOrAttachDetachedGate(ctx, c); attachErr == nil {
+						procSteps.stopDetachedGate(handle)
+						procSteps.recordGateStopped(ctx, c, "item-terminal")
+						live = false
+					}
+				}
+			}
 		}
-		if tg.deadExaminer != nil && !(live || done) {
+		if !tg.terminal && tg.deadExaminer != nil && !(live || done) {
 			continue
 		}
-		if (live || done) && !tg.staleLease && !reclaimJudge && tg.deadExaminer == nil {
+		if !tg.terminal && (live || done) && !tg.staleLease && !reclaimJudge && tg.deadExaminer == nil {
 			continue
 		}
-		if !(live || done) {
+		if tg.terminal && live {
+			continue
+		}
+		if !(live || done) || tg.terminal {
 			// Nothing may be released while a process of either run still lives.
 			stop := false
 			for _, rid := range []string{id, lane.runID} {
@@ -424,7 +447,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			}
 		}
 		now := l.cfg.Now().UTC()
-		if live || done {
+		if !tg.terminal && (live || done) {
 			var (
 				claimed       bool
 				judgeDecision Decision
@@ -532,15 +555,26 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					return err
 				}
 				w2 := pending[w.Decision.ItemID]
-				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || ((w2.Examining || w2.Examiner != nil) && !ownsExamination(w2, here)) {
+				var terminal bool
+				if w2 != nil {
+					termErr := refuseTerminalItem(tx.Reader(), w2.Decision.ItemID, "reap")
+					if termErr != nil && asItemTerminal(termErr) == nil {
+						return termErr
+					}
+					terminal = termErr != nil
+				}
+				canReleaseExam := w2 != nil && ((!w2.Examining && w2.Examiner == nil) || ownsExamination(w2, here) || (terminal && tg.deadExaminer != nil && sameExaminationOwner(w2, tg.deadExaminer)))
+				if w2 == nil || w2.Done || (!terminal && w2.Candidate == nil) || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || !canReleaseExam {
 					return nil
 				}
-				faults, err := ReadItemFaults(tx.Reader())
-				if err != nil {
-					return err
-				}
-				if awaits, err := runAwaitsPreservation(tx.Reader(), w2, faults); err != nil || awaits {
-					return err
+				if !terminal {
+					faults, err := ReadItemFaults(tx.Reader())
+					if err != nil {
+						return err
+					}
+					if awaits, err := runAwaitsPreservation(tx.Reader(), w2, faults); err != nil || awaits {
+						return err
+					}
 				}
 				var state string
 				var runID sql.NullString
