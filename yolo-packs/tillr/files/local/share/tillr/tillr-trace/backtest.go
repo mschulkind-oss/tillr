@@ -253,6 +253,35 @@ type backtestRunRow struct {
 // backtestCommitToken matches a commit cited in a brief, full or abbreviated.
 var backtestCommitToken = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
 
+// backtestReviewDiffEmpty reports whether a review brief cites a base commit and
+// a candidate commit that resolve to the same tree, so the review has no diff to
+// read. A brief citing fewer than two resolvable commits names no candidate, and
+// is not judged here; the checkout resolution reports those.
+func backtestReviewDiffEmpty(repo, base, brief string) bool {
+	var cited []string
+	for _, tok := range backtestCommitToken.FindAllString(brief, -1) {
+		if !strings.ContainsAny(tok, "0123456789") || !strings.ContainsAny(tok, "abcdef") {
+			continue
+		}
+		out, err := backtestGit(repo, "rev-parse", "--verify", "--quiet", tok+"^{commit}")
+		if err != nil {
+			continue
+		}
+		cited = append(cited, strings.TrimSpace(string(out)))
+	}
+	if len(cited) < 2 {
+		return false
+	}
+	cand := cited[len(cited)-1]
+	for _, sha := range cited {
+		if sha != base {
+			cand = sha
+		}
+	}
+	out, err := backtestGit(repo, "diff", "--name-only", base, cand)
+	return err == nil && len(bytes.TrimSpace(out)) == 0
+}
+
 // backtestCheckoutSHAs resolves the commits a replay's checkout must hold: base,
 // then each commit the brief cites. A token counts as a citation only with both a
 // letter and a digit, so a word or a year is not one. An error means base or a
@@ -347,6 +376,10 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "referenced base commit unavailable"})
 			continue
 		}
+		if o.Seat == "review" && backtestReviewDiffEmpty(o.Repo, c.BaseSHA, c.Prompt) {
+			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "no candidate diff to review"})
+			continue
+		}
 		c.CheckoutSHAs = shas
 		if c.BaselineVerdict == "PASS" {
 			pass = append(pass, c)
@@ -423,10 +456,14 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 		return BacktestCase{}, "baseline run log unreadable"
 	}
 	stream := parseBacktestStream(logRaw)
-	if stream.Verdict == "" {
+	verdict := stream.Verdict
+	if verdict == "" {
+		verdict = backtestReportVerdict(dir, parseArtifactRefs(r.Refs)["report"])
+	}
+	if verdict == "" {
 		return BacktestCase{}, "no RESULT footer in baseline run log"
 	}
-	if stream.Verdict == "BLOCKED" {
+	if verdict == "BLOCKED" {
 		return BacktestCase{}, "baseline verdict blocked"
 	}
 	c := BacktestCase{
@@ -435,7 +472,7 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 		Seat:            r.Seat,
 		BaseSHA:         strings.TrimSpace(string(base)),
 		Prompt:          string(brief),
-		BaselineVerdict: stream.Verdict,
+		BaselineVerdict: verdict,
 		BaselineModel:   stream.Model,
 		BaselineWallMS:  max(0, r.Finished-r.Started),
 	}
@@ -449,6 +486,26 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 		c.BaselineCostUSD = *r.Cost
 	}
 	return c, ""
+}
+
+// backtestReportVerdict reads the verdict footer from a run's report.md. A
+// modern build run ends with its report rather than a RESULT line in the raw
+// stream, so the report is the fallback. It checks the run-report ref first,
+// then the report.md beside the run's recorded inputs in dir.
+func backtestReportVerdict(dir, reportRef string) string {
+	for _, path := range []string{reportRef, filepath.Join(dir, "report.md")} {
+		if path == "" {
+			continue
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if v := backtestVerdictFromText(string(b)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // BacktestOutcome is one candidate's run of one case.
