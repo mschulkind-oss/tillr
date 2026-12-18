@@ -345,6 +345,33 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 	return items, places, totalOpen, nil
 }
 
+// pendingOccupiesLane reports whether unfinished work still takes its lane for dispatch.
+// Under item worktrees a lane is occupied only while the item's worktree is on disk, so a
+// kept candidate whose checkout is gone holds no capacity. Other modes keep the lane held.
+func pendingOccupiesLane(tick Pass, w *pendingWork) bool {
+	if !tick.ItemWorktrees || tick.WorktreeSnapshot == nil {
+		return true
+	}
+	u, ok := tick.WorktreeSnapshot.Items[w.Decision.ItemID]
+	return ok && u.HasWorktree
+}
+
+// reservationHolders names the items whose unfinished work holds lane's reservation, so a
+// reserved count can be traced without reading why --json. A busy lane with no unfinished
+// work is named by the lane itself, since item-worktree lanes are named for their item.
+func reservationHolders(works map[string]*pendingWork, tick Pass, lane string) []string {
+	var ids []string
+	for id, w := range works {
+		if !w.Done && !w.LaneReleased && w.Decision.LaneID == lane && pendingOccupiesLane(tick, w) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return []string{lane}
+	}
+	return ids
+}
+
 func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
 	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
 	head, err := r.EventHeadSeq()
@@ -604,7 +631,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		return answer, err
 	}
 	for _, work := range works {
-		if !work.Done && !work.LaneReleased {
+		if !work.Done && !work.LaneReleased && pendingOccupiesLane(tick, work) {
 			busy[work.Decision.LaneID] = true
 		}
 	}
@@ -720,6 +747,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 					answer.Summary.LanesExamining++
 				} else {
 					answer.Summary.LanesReserved++
+					answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
 				}
 			}
 			seen[lane] = true
@@ -737,8 +765,10 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			answer.Summary.LanesExamining++
 		} else {
 			answer.Summary.LanesReserved++
+			answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
 		}
 	}
+	sort.Strings(answer.Summary.ReservedHolders)
 	places := precomputedPlaces
 	if places == nil {
 		// The planner promotes repair work independently of the owner's order.
@@ -1433,7 +1463,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				if err != nil {
 					return WhyAnswer{}, readFailure(err)
 				}
-				if err := splitWait(r, &row, it.ItemID, required, states, def); err != nil {
+				if err := splitWait(r, &row, it.ItemID, required, states, closeReasons, findings, def); err != nil {
 					return WhyAnswer{}, readFailure(err)
 				}
 			} else if waiting != nil && waiting.Waiter != "" {
@@ -1909,7 +1939,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		}
 	}
 	answer.Conditions = buildConditionGroupsWithMeta(condInputs, tick.StorePath, condConfigs, conditionMeta)
-	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
+	decorateSplitParents(&answer, splits, states, closeReasons, findings, splitStates, def)
 	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)
 	decoratePathHolds(&answer)

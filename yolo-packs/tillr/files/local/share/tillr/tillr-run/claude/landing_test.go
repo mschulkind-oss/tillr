@@ -1906,3 +1906,19 @@ func TestObstacleToolRefusesAKindSettleRefusesAtCallTime(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowsReplyOnlyReadsCommentBriefMarker(t *testing.T) {
+	brief := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(brief, []byte("Answer the comment.\nA reply-only comment run may finish without a commit.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !AllowsReplyOnly(brief) {
+		t.Fatal("comment brief with reply-only marker: AllowsReplyOnly = false, want true")
+	}
+	if err := os.WriteFile(brief, []byte("Answer the comment.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if AllowsReplyOnly(brief) {
+		t.Fatal("brief without reply-only marker: AllowsReplyOnly = true, want false")
+	}
+}

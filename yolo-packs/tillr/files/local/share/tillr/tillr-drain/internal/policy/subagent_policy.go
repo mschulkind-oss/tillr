@@ -46,6 +46,9 @@ var DesignUncappedCommands = []string{
 	"git rebase",
 	"git rev-parse",
 	"git cherry-pick",
+	"git log",
+	"go test",
+	"just test",
 }
 
 // DesignParentLimitDefaults are the OQ-RD2 Option B parent call budgets for design runs.

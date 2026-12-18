@@ -176,19 +176,21 @@ func (row WhyRow) RawTableReason() string {
 }
 
 type WhySummary struct {
-	Alarms         []alarms.Alarm `json:"alarms,omitempty"`
-	LanesBusy      int            `json:"lanes_busy"`
-	LanesReserved  int            `json:"lanes_reserved"`
-	LanesWorkers   int            `json:"lanes_workers"`
-	LanesExamining int            `json:"lanes_examining"`
-	LanesOffered   int            `json:"lanes_offered"`
-	Running        int            `json:"running"`
-	CouldRun       int            `json:"could_run"`
-	NotDue         int            `json:"not_due"`
-	Held           map[string]int `json:"held"`
-	OwnerWaiting   int            `json:"owner_waiting"`
-	DrainNext      int            `json:"drain_next"`
-	DesignNext     int            `json:"design_next"`
+	Alarms        []alarms.Alarm `json:"alarms,omitempty"`
+	LanesBusy     int            `json:"lanes_busy"`
+	LanesReserved int            `json:"lanes_reserved"`
+	// ReservedHolders names the item behind each reserved lane, sorted.
+	ReservedHolders []string       `json:"reserved_holders,omitempty"`
+	LanesWorkers    int            `json:"lanes_workers"`
+	LanesExamining  int            `json:"lanes_examining"`
+	LanesOffered    int            `json:"lanes_offered"`
+	Running         int            `json:"running"`
+	CouldRun        int            `json:"could_run"`
+	NotDue          int            `json:"not_due"`
+	Held            map[string]int `json:"held"`
+	OwnerWaiting    int            `json:"owner_waiting"`
+	DrainNext       int            `json:"drain_next"`
+	DesignNext      int            `json:"design_next"`
 	// HandActions counts the operator hand actions recorded in the current UTC day, by
 	// kind number "1" to "7"; a kind with none is absent.
 	HandActions  map[string]int `json:"hand_actions"`
@@ -210,7 +212,11 @@ func (s WhySummary) String() string {
 	if s.NotDue > 0 {
 		notDueClause = fmt.Sprintf("; not-due %d", s.NotDue)
 	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
+	reserved := fmt.Sprintf("%d", s.LanesReserved)
+	if s.LanesReserved > 0 && len(s.ReservedHolders) > 0 {
+		reserved += " (held by " + strings.Join(s.ReservedHolders, ", ") + ")"
+	}
+	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
 }
 
 // handActionsLine names each kind with a recorded hand action today, or "none".

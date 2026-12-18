@@ -130,7 +130,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 		committed := head != "" && head != effectiveBase
 		clean := len(dirty) == 0
 
-		if ec.AllowUnchangedPiece && footer == "done" && head == effectiveBase && clean {
+		if (ec.AllowUnchangedPiece || ec.AllowReplyOnly) && footer == "done" && head == effectiveBase && clean {
 			return "", false
 		}
 		if ec.AllowNoChange && footer == "no_change" && head == effectiveBase && clean {
@@ -158,7 +158,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 		}
 
 		var missing []string
-		needsCommit := !ec.AllowUnchangedPiece && !(ec.AllowNoChange && footer == "no_change")
+		needsCommit := !ec.AllowUnchangedPiece && !ec.AllowReplyOnly && !(ec.AllowNoChange && footer == "no_change")
 		if !committed && needsCommit {
 			shortBase := effectiveBase
 			if len(shortBase) > 12 {

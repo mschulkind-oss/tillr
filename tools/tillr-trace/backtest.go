@@ -253,7 +253,10 @@ type BacktestOpts struct {
 	DryRun         bool
 	RepoTag        string
 	AccountingMode string
-	MPIProfile     string
+	PPIShape       string
+	PPIShapeFile   string
+	PPIAnchor      string
+	CardVersion    string
 	SourceHome     string
 	Gate           string
 	PathFence      []string
@@ -761,13 +764,16 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	})
 	if acctProvider, err := resolveAccountingProvider(o.AccountingMode, nil); err == nil {
 		tel, telErr := acctProvider.SummarizeRun(ctx, accountingRequest{
-			RunHome:    runHome,
-			Harness:    cand.Harness,
-			Seat:       c.Seat,
-			WallMs:     cell.Outcome.WallMS,
-			Tokens:     cell.Outcome.Tokens,
-			CostUSD:    cell.Outcome.CostUSD,
-			MPIProfile: o.MPIProfile,
+			RunHome:      runHome,
+			Harness:      cand.Harness,
+			Seat:         c.Seat,
+			WallMs:       cell.Outcome.WallMS,
+			Tokens:       cell.Outcome.Tokens,
+			CostUSD:      cell.Outcome.CostUSD,
+			PPIShape:     o.PPIShape,
+			PPIShapeFile: o.PPIShapeFile,
+			PPIAnchor:    o.PPIAnchor,
+			CardVersion:  o.CardVersion,
 		})
 		cell.Telemetry = &tel
 		if telErr != nil && cell.Error == "" {
