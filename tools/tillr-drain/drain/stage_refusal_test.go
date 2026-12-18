@@ -771,6 +771,26 @@ func getRefusalTemplate(t *testing.T) string {
 			refusalTemplateErr = err
 			return
 		}
+		// The default single-worker graph an item without a workflow selection dispatches on. An
+		// unconfigured fixture root resolves workflows from its own tree, not from the git-lean
+		// charter, so the template carries the charter's copy.
+		wfDir := filepath.Join(repo, "config", "tillr", "workflows")
+		if err := os.MkdirAll(wfDir, 0o755); err != nil {
+			refusalTemplateErr = err
+			return
+		}
+		if err := copyTemplateFile("../../../config/tillr/charters/git-lean/workflows/single-worker@v1.json", filepath.Join(wfDir, "single-worker@v1.json"), 0o644); err != nil {
+			refusalTemplateErr = err
+			return
+		}
+		if err := runGitTpl("add", "config/tillr/workflows/single-worker@v1.json"); err != nil {
+			refusalTemplateErr = err
+			return
+		}
+		if err := runGitTpl("commit", "-qm", "add default single-worker workflow"); err != nil {
+			refusalTemplateErr = err
+			return
+		}
 		tplDB := filepath.Join(dir, "board.sqlite3")
 		s, err := store.InitFixture(context.Background(), tplDB)
 		if err != nil {

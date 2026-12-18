@@ -19,7 +19,7 @@ func TestEditWorkflowReplacesStoredSelectionAtPlan(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "work-then-judge@v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "charters", "git-lean", "workflows", "work-then-judge@v1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -82,7 +82,7 @@ func TestPlanExpressFastPathToBuild(t *testing.T) {
 			selectWF: func(ItemRow) (*flowgraph.Workflow, string, string) {
 				return nil, flowgraph.SingleWorkerWorkflow, "implicit"
 			},
-			wantAction: drainmodel.ActionHold,
+			wantAction: drainmodel.ActionDispatch,
 		},
 		{
 			name:    "express item with dependency does not fast-path",
