@@ -298,6 +298,18 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 			}
 		}
 		if c.WaitingOn == "owner" && c.Status == "owner" {
+			if waiting, _, wErr := item.ReadWaitingOn(tx.Reader(), c.ItemID); wErr != nil {
+				return wErr
+			} else if waiting != nil && waiting.Waiter != "owner" && (waiting.Waiter == "design" || waiting.Waiter == "") {
+				reason, _, _ := strings.Cut(c.Text, "\n")
+				if _, err := item.SetState(ctx, tx, c.ItemID, StateBlocked, now, item.WaitingOn{
+					Waiter: "owner",
+					Reason: strings.TrimSpace(reason),
+					Source: "conflict:" + c.ConflictID,
+				}); err != nil {
+					return err
+				}
+			}
 			if err := ticketbridge.EnqueueNeedsInfo(tx, c.ItemID, c.Text, "conflict-"+c.RunID, now); err != nil {
 				return err
 			}
@@ -387,7 +399,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 			nextActor := designNextActor(text)
 			if nextActor == "" {
-				if obs := parseObstacle(text); obs.Kind == ObstacleOwner && obs.Problem == "" {
+				if obs := parseObstacle(text); obs.Kind == ObstacleOwner {
 					nextActor = DesignNextOwner
 				}
 			}
@@ -423,7 +435,8 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				}
 			}
 		} else {
-			if err := l.routeEscalation(ctx, &c, false); err != nil {
+			ownerOnly := designNextActor(text) == DesignNextOwner || parseObstacle(text).Kind == ObstacleOwner
+			if err := l.routeEscalation(ctx, &c, ownerOnly); err != nil {
 				return err
 			}
 		}
@@ -547,8 +560,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				return err
 			}
 			c.Text += "\n\n" + question
-		} else if designNextActor(text) == DesignNextOwner {
+		} else if designNextActor(text) == DesignNextOwner || (d.Seat == "design" && obstacle.Kind == ObstacleOwner) {
 			if d.Seat == "design" {
+				c.DesignRunID = d.RunRequest.RunID
 				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
 				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 			} else if hasDesignSeat {
@@ -570,6 +584,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			c.WaitingOn, c.Status, c.Mover = "build", "answered", ""
 			c.Text += "\n\n" + GeneratedRepairRule
 		}
+	} else if d.Seat == "design" && (designNextActor(text) == DesignNextOwner || obstacle.Kind == ObstacleOwner) {
+		c.DesignRunID = d.RunRequest.RunID
+		route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
 		ownerOnly := obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess
 		if err := l.routeEscalation(ctx, &c, ownerOnly); err != nil {

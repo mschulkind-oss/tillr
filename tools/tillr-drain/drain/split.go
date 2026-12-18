@@ -1226,7 +1226,7 @@ func (l *Loop) trySettleRewriteCallDraftDesign(ctx context.Context, decision Dec
 	if headSHA == "" || baseSHA == "" || headSHA == baseSHA {
 		return laneOutcome{}, false
 	}
-	def, err := l.readDefinition(ctx)
+	def, err := l.ownerQuestionDefinition(ctx, decision)
 	if err != nil {
 		return laneOutcome{err: err}, true
 	}

@@ -4221,7 +4221,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		if recoveredOwnerQuestion && decision.BlockConflict.QuestionRef != "" {
 			qFile, _, _ = strings.Cut(decision.BlockConflict.QuestionRef, "#")
 		} else if headSHA != "" && nodeBase != "" && headSHA != nodeBase {
-			def, defErr := l.readDefinition(ctx)
+			def, defErr := l.ownerQuestionDefinition(ctx, decision)
 			if defErr != nil {
 				return laneOutcome{err: defErr}
 			}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
+	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -43,6 +45,76 @@ func (l *Loop) readDefinition(ctx context.Context) (definition.Definition, error
 		return err
 	})
 	return d, err
+}
+
+func isDesignDocMarkdownPath(p string) bool {
+	clean := path.Clean(strings.TrimSpace(filepath.ToSlash(p)))
+	return strings.HasPrefix(clean, "docs/design/") && strings.HasSuffix(clean, ".md")
+}
+
+func (l *Loop) ownerQuestionDefinition(ctx context.Context, d Decision) (definition.Definition, error) {
+	def, err := l.readDefinition(ctx)
+	if err != nil {
+		return definition.Definition{}, err
+	}
+	var recorded stager.StagedItem
+	if l.cfg.Store != "" && d.ItemID != "" {
+		if itemRec, readErr := readStagedItem(ctx, l.cfg.Store, l.cfg.Root, d.ItemID); readErr == nil {
+			recorded = itemRec
+		}
+	}
+	if recorded.ItemID == "" {
+		recorded.ItemID = d.ItemID
+	}
+	if recorded.BodyRef == "" && d.BlockConflict != nil {
+		recorded.BodyRef = d.BlockConflict.BodyRef
+	}
+	var candidates []string
+	if d.BlockConflict != nil {
+		candidates = append(candidates, blockConflictPaths(recorded, *d.BlockConflict)...)
+	}
+	if recorded.DesignDoc != "" {
+		candidates = append(candidates, recorded.DesignDoc)
+	}
+	if recorded.BodyRef != "" {
+		file, _, _ := strings.Cut(recorded.BodyRef, "#")
+		if file != "" {
+			candidates = append(candidates, file)
+		}
+	}
+	candidates = append(candidates, recorded.AllowedPaths...)
+	patterns := append([]string(nil), def.DocumentPaths...)
+	addPattern := func(pat string) {
+		for _, have := range patterns {
+			if have == pat {
+				return
+			}
+		}
+		patterns = append(patterns, pat)
+	}
+	for _, raw := range candidates {
+		clean := path.Clean(strings.TrimSpace(filepath.ToSlash(raw)))
+		if clean == "." || clean == "" {
+			continue
+		}
+		if clean == "docs" || clean == "docs/design" {
+			addPattern("docs/design/**/*.md")
+			continue
+		}
+		if isDesignDocMarkdownPath(clean) {
+			if !def.MatchesDocumentPath(clean) {
+				addPattern(clean)
+			}
+			if !strings.HasSuffix(clean, "-plan.md") {
+				plan := strings.TrimSuffix(clean, ".md") + "-plan.md"
+				if !def.MatchesDocumentPath(plan) {
+					addPattern(plan)
+				}
+			}
+		}
+	}
+	def.DocumentPaths = patterns
+	return def, nil
 }
 
 func findVantageQuestionInContent(raw []byte) string {
@@ -298,7 +370,7 @@ func (l *Loop) ensureCommitInRoot(ctx context.Context, target, sha string) error
 
 func (l *Loop) settleOwnerQuestionCut(ctx context.Context, d Decision, request run.Request, lane, tick, mainSHA, nodeBase, branchHead, qFile string, result *LoopResult, timing *PassTiming, deferJudge bool, prepared *bool) laneOutcome {
 	target := l.laneTarget(lane)
-	def, err := l.readDefinition(ctx)
+	def, err := l.ownerQuestionDefinition(ctx, d)
 	if err != nil {
 		return laneOutcome{err: err}
 	}
@@ -636,7 +708,7 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 		(d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
 	qFile := ""
 	if !noNewCommit {
-		def, err := l.readDefinition(ctx)
+		def, err := l.ownerQuestionDefinition(ctx, d)
 		if err != nil {
 			return true, err
 		}
