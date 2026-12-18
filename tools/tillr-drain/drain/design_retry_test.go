@@ -3,10 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -305,5 +308,58 @@ func TestADesignRetryAcknowledgedUnjudgedClearsARunUnjudgedHoldOnARaisedConflict
 	}
 	if p := decisionFor(t, l, "item-a"); p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
 		t.Fatalf("the design seat is not dispatched after the unjudged retry: %+v", p.decision)
+	}
+}
+
+// A conflict held for the whale names its design run, and a later check node run of the same
+// conflict-answer attempt is the item's latest run. The refusal `tillr item state` prints
+// must name that design run, and the command it prints must succeed against this retry face.
+func TestAWhaleHeldDesignRunIsTheRetryTheStateRefusalPrints(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalNoOp)
+	objectToOwner(t, f, l, design)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		cs, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := cs["item-a"]
+		c.Status, c.WaitingOn = "whale", "whale"
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	check := run.Record{RunID: "run-item-a-check", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Add(time.Minute).Format(time.RFC3339), FinishedAt: l.cfg.Now().Add(time.Minute).Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, check) })
+
+	// The refusal `tillr item state --state in-queue` prints for the held item.
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var refusal error
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, refusal = item.SetState(context.Background(), tx, "item-a", "in-queue", l.cfg.Now())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rej, ok := item.RejectionOf(refusal)
+	if !ok || rej.Rule != "blocked-use-retry" {
+		t.Fatalf("state move was not refused under blocked-use-retry: %v", refusal)
+	}
+	m := regexp.MustCompile(`--run (\S+) --by`).FindStringSubmatch(rej.Msg)
+	if m == nil {
+		t.Fatalf("refusal names no --run: %s", rej.Msg)
+	}
+	if m[1] == check.RunID || m[1] != design {
+		t.Fatalf("refusal names --run %q, want the design run %q (not the check node %q): %s", m[1], design, check.RunID, rej.Msg)
+	}
+	// The suggested run is the one the retry face accepts.
+	retry, err := retryDesignRun(t, f, l, m[1])
+	if err != nil {
+		t.Fatalf("the --run the state refusal prints was refused by tillr-drain retry: %v", err)
+	}
+	if retry.SupersedesRunID != design {
+		t.Fatalf("retry.SupersedesRunID = %q, want %q", retry.SupersedesRunID, design)
 	}
 }

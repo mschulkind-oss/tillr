@@ -400,6 +400,44 @@ func TestBlockedStateRefusesDirectQueueMoveWhenRunIsUnanswered(t *testing.T) {
 		}
 	})
 
+	t.Run("whale-held conflict answer prints its design run, not the later check node run", func(t *testing.T) {
+		db := filepath.Join(scratch(t, "blocked-whale-conflict"), "board.sqlite3")
+		if code, out := apply(t, db, envelope(t, "item.record", "rec", base("item_042", "work"))); code != 0 {
+			t.Fatalf("apply: %s", out)
+		}
+		if code, out := blockState(t, db, "owner", "design escalated to whale"); code != 0 {
+			t.Fatalf("block: %d: %s", code, out)
+		}
+		raw := seedBlockedRunTables(t, db)
+		// A multi-node conflict-answer run: the design node ran first, the check node after it.
+		if _, err := raw.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, end_cause, started_at, finished_at)
+			 VALUES ('run-design-a5-n1', 'item_042', 'lane-1', 'pi', 'exited', 0, 'normal-exit', 1000, 1500),
+			        ('run-check-a5-n2', 'item_042', 'lane-1', 'pi', 'exited', 0, 'normal-exit', 2000, 2500)`,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(
+			`INSERT INTO events (ts, kind, object_type, object_id, payload)
+			 VALUES (2600, 'item.conflict', 'item', 'item_042',
+			         '{"conflict_id":"conflict-item_042-1","item_id":"item_042","run_id":"run-design-a5-n1","design_run_id":"run-design-a5-n1","status":"whale","waiting_on":"whale","text":"design escalated to whale"}')`,
+		); err != nil {
+			t.Fatal(err)
+		}
+		wantCmd := "tillr drain retry --item item_042 --run run-design-a5-n1 --by <who> --why <reason>"
+		code, out := run(t, "state", "--store", db, "--item", "item_042", "--state", "in-queue", "--now", "2026-11-16T01:00:00Z")
+		if code != 1 {
+			t.Fatalf("state exited %d, want 1: %s", code, out)
+		}
+		got := decode(t, out)
+		if got.Payload.Rule != "blocked-use-retry" || !strings.Contains(got.Payload.Reason, wantCmd) {
+			t.Fatalf("refusal = %+v, want %q", got.Payload, wantCmd)
+		}
+		if strings.Contains(got.Payload.Reason, "run-check-a5-n2") {
+			t.Fatalf("refusal names the check node run: %s", got.Payload.Reason)
+		}
+	})
+
 	t.Run("acquitted trunk-already-red run releases cleanly without retry", func(t *testing.T) {
 		db := filepath.Join(scratch(t, "blocked-acquitted"), "board.sqlite3")
 		if code, out := apply(t, db, envelope(t, "item.record", "rec", base("item_042", "work"))); code != 0 {

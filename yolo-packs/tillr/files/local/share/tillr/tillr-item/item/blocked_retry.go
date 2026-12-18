@@ -49,7 +49,9 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 	if err != nil {
 		return Internalf("reading conflicts for %q: %v", itemID, err)
 	}
-	if c, ok := conflicts[itemID]; ok && c.Status == "owner" && c.DesignRunID != "" && c.TriageVersion == "" {
+	// A conflict held for the owner or the whale names its design run; `tillr drain retry`
+	// accepts that run (and only that run), so the refusal prints it, not the latest node run.
+	if c, ok := conflicts[itemID]; ok && (c.Status == "owner" || c.Status == "whale") && c.DesignRunID != "" && c.TriageVersion == "" {
 		cmd := formatBlockedRetryCommand(itemID, c.DesignRunID, "")
 		return Rejectionf("blocked-use-retry", itemID,
 			"item %q is blocked with unanswered design run %q; use %s", itemID, c.DesignRunID, cmd)
