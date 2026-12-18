@@ -341,10 +341,14 @@ func TestLandedDesignRecordLogLineDoesNotSayItemLanded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prevBranch := runGit(t, f.root, "rev-parse", "--abbrev-ref", "HEAD")
+	// The design-record candidate sits on its own branch ahead of trunk, so Verify has a non-empty diff.
+	runGit(t, f.root, "checkout", "-q", "-b", "design-candidate", base)
 	writeForkFile(t, path, "# Clarified\n\n"+string(original))
 	runGit(t, f.root, "add", c.BodyRef)
 	runGit(t, f.root, "commit", "-qm", "docs: clarify item-a")
-	head := runGit(t, f.root, "rev-parse", TrunkRef)
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", prevBranch)
 	laneWT := l.laneTarget("lane-1")
 	if err := os.MkdirAll(filepath.Dir(laneWT), 0o755); err != nil {
 		t.Fatal(err)
