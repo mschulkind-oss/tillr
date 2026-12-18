@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -199,5 +200,31 @@ func TestCutoffHoldsQueuedDesignRetryAsHold(t *testing.T) {
 	p := decisionFor(t, l, "item-a")
 	if p.decision.Action != ActionHold || p.decision.Reason != wantReason {
 		t.Fatalf("queued design retry behind the cutoff planned as (%s, %q), want (hold, %q): %+v", p.decision.Action, p.decision.Reason, wantReason, p.decision)
+	}
+}
+
+// TestReleaseCutoffHoldsRewriteCallDesignDispatch pins the fresh-planning path that bypasses
+// the release-cutoff predicate: a pending rewrite call dispatches a design run before the
+// item's cutoff check runs, so the planner emitted a dispatch that the claim-time recheck
+// then declined as "held behind release cutoff", spinning every pass. The planner must hold
+// the item with the reason the claim gate reports.
+func TestReleaseCutoffHoldsRewriteCallDesignDispatch(t *testing.T) {
+	f, l, itemID := splitFixture(t)
+	recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F2"}, "c5 asks for unrecorded cause")
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET rank = CASE item_id WHEN 'queue-before' THEN 'a' ELSE '' END WHERE item_id IN ('queue-before', ?)`, itemID)
+		return err
+	})
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "queue-before"); err != nil {
+		t.Fatalf("SetReleaseCutoff(queue-before): %v", err)
+	}
+	const wantReason = "held behind release cutoff queue-before"
+	d := decisionFor(t, l, itemID).decision
+	if d.Action == ActionDispatch {
+		t.Fatalf("planner dispatched %s (%s) under the cutoff; claimDispatch declines it as %q", itemID, d.Reason, wantReason)
+	}
+	if d.Action != ActionHold || d.Reason != wantReason {
+		t.Fatalf("decision for %s = (%s, %q), want (hold, %q)", itemID, d.Action, d.Reason, wantReason)
 	}
 }

@@ -3259,16 +3259,20 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		return p.conflictDecision(item, conflict)
 	}
-	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
+	// These design and filing runs dispatch before the switch below, so they must honor the
+	// release cutoff here: claimDispatch declines any dispatch the cutoff holds, and a planned
+	// dispatch it declines is replanned every pass.
+	cutoffHeld := p.heldBehindReleaseCutoff(item) != ""
+	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
 		return p.splitCallDecision(item, sc)
 	}
-	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
+	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
 		return p.rewriteCallDecision(item, rc, nil)
 	}
-	if ru, ok := p.repeatedUnfixed[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
+	if ru, ok := p.repeatedUnfixed[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
 		return p.repeatedUnfixedDecision(item, ru)
 	}
-	if p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
+	if !cutoffHeld && p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
 		return p.filingReadDecision(item)
 	}
 	// Resolve the last run's disposition and any operator retry before testing resources.
