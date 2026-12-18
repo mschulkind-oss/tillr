@@ -3757,6 +3757,13 @@ func laneSaturated(plans []plannedApplication) bool {
 	return laneSaturatedExcept(plans, nil)
 }
 
+// planInertAfterApply reports whether a plan that went through applyReadyPlan is set aside
+// for a trigger: a claim-time decline, or a plan that neither applied, cancelled, nor went
+// stale.
+func planInertAfterApply(declined, cancelled, changed bool, beforeApplied, afterApplied int) bool {
+	return declined || (!cancelled && !changed && afterApplied == beforeApplied)
+}
+
 // hasDispatchablePlan reports whether a plan other than a hold or a set-aside inert judge
 // exists. Only such a plan can change on a re-plan; a pass of holds re-plans to the same holds.
 func hasDispatchablePlan(plans []plannedApplication, inert map[int]bool) bool {
@@ -4266,6 +4273,7 @@ plans:
 		}
 		endApply := l.startPassPhase("apply_plans")
 		before := l.dispatchDeclines.Load()
+		beforeApplied := timing.Applied
 		cancelled, changed, err := l.applyReadyPlan(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result)
 		endApply()
 		if err != nil {
@@ -4277,10 +4285,12 @@ plans:
 			}
 			return "", err
 		}
-		if l.dispatchDeclines.Load() > before {
+		if planInertAfterApply(l.dispatchDeclines.Load() > before, cancelled, changed, beforeApplied, timing.Applied) {
 			// A claim-time decline records its reason and leaves the plan as it was: the same
-			// decline comes back on every re-plan. Set the plan aside like an inert judge so
-			// the pass waits for a trigger rather than spinning. A stale plan still re-plans.
+			// decline comes back on every re-plan. A plan that applied nothing and was not
+			// cancelled or staled (a held claim) comes back the same way. Set the plan aside
+			// like an inert judge so the pass waits for a trigger rather than spinning. A
+			// stale plan still re-plans.
 			inertJudge[i] = true
 		} else {
 			stale = stale || changed

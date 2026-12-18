@@ -264,3 +264,36 @@ func TestInFlightExaminationPassWaitsForTrigger(t *testing.T) {
 		t.Fatalf("pass waited %d times, want exactly 1 trigger beside an in-flight examination; a pass that returns at once spins", waits)
 	}
 }
+
+// A plan that applied nothing, was not cancelled, and did not go stale is a held claim:
+// it comes back on every re-plan, so it is set aside. Only an applied, cancelled, or
+// stale plan keeps the pass re-planning, and a claim-time decline is always set aside.
+func TestPlanInertAfterApply(t *testing.T) {
+	cases := []struct {
+		name                         string
+		declined, cancelled, changed bool
+		beforeApplied, afterApplied  int
+		want                         bool
+	}{
+		{"declined", true, false, false, 0, 0, true},
+		{"held", false, false, false, 0, 0, true},
+		{"applied", false, false, false, 0, 1, false},
+		{"stale", false, false, true, 0, 0, false},
+		{"cancelled", false, true, false, 0, 0, false},
+	}
+	for _, c := range cases {
+		if got := planInertAfterApply(c.declined, c.cancelled, c.changed, c.beforeApplied, c.afterApplied); got != c.want {
+			t.Errorf("%s: planInertAfterApply = %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	plans := []plannedApplication{
+		{decision: Decision{Action: ActionJudge, ItemID: "item-held", LaneID: "lane-1"}},
+	}
+	if !hasDispatchablePlan(plans, nil) {
+		t.Fatal("a judge the coordinator would take is dispatchable before it is marked inert")
+	}
+	if hasDispatchablePlan(plans, map[int]bool{0: true}) {
+		t.Fatal("a held plan marked inert must not be dispatchable work")
+	}
+}
