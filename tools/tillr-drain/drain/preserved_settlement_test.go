@@ -272,7 +272,7 @@ func TestObjectionNodeRouteObstacleRecordsTerminalOutcome(t *testing.T) {
 		name, report, want string
 	}{
 		{"blocking-hold", "OBSTACLE: tooling\nCOMMAND: go test ./missing\nPATHS: missing/tool\nEVIDENCE: unavailable\n", "blocked"},
-		{"refusal-no-op", "OBSTACLE: delivery\nFORK: not-a-real-fork\n", "refused"},
+		{"refusal-no-op", "OBSTACLE: trunk\nCHECKS: go-test-tillr\nBASE: 0000000\nEVIDENCE: probe\n", "refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, d, rec := savedFixture(t)
