@@ -4224,9 +4224,8 @@ plans:
 			if err != nil {
 				return "", err
 			}
-			if inert {
-				inertJudge[i] = true
-			} else {
+			inertJudge[i] = true
+			if !inert {
 				coordinatorPending = true
 			}
 			continue
@@ -4238,6 +4237,7 @@ plans:
 			}
 			if held {
 				restartWaiting = append(restartWaiting, d)
+				inertJudge[i] = true
 				continue
 			}
 		}
@@ -4248,6 +4248,7 @@ plans:
 			}
 			if held {
 				restartConflictWaiting = append(restartConflictWaiting, d)
+				inertJudge[i] = true
 				continue
 			}
 		}

@@ -297,3 +297,101 @@ func TestPlanInertAfterApply(t *testing.T) {
 		t.Fatal("a held plan marked inert must not be dispatchable work")
 	}
 }
+
+// reapDeadExaminerTick records a dead examiner on the run, so the next pass reaps it
+// inline. The reap allocates the pass's generation, which makes timing.TickID non-empty:
+// a real pass that reaped something carries a tick, and a pass with a tick is the one that
+// returns at once when a plan looks dispatchable.
+func reapDeadExaminerTick(t *testing.T, f refusalLoopFixture, l *Loop, runID string) {
+	t.Helper()
+	dead := deadOwner(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		works, err := readPending(tx.Reader())
+		if err != nil {
+			return err
+		}
+		work := *works["item-a"]
+		work.Owner = &dead
+		if err := appendEffect(tx, dispatchStartedKind, runID, work, l.cfg.Now()); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationOwnerKind, runID, &dead, l.cfg.Now())
+	})
+}
+
+// A judge the gate coordinator owns is handed to it and set aside: the pass must wait for
+// the coordinator's trigger, not re-plan at once. The pass reaps a dead examiner first, so
+// it carries a tick, the case that returns at once while the judge looks dispatchable.
+func TestCoordinatorOwnedJudgePassWaitsForTrigger(t *testing.T) {
+	f, l, c := judgeFixtureWithIDs(t, "item-a", "item-b", "item-c")
+	l.cfg.NoNotify = true
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	gate := make(chan struct{}, 64)
+	l.mu.Lock()
+	l.gateLand.Gate.Active = true
+	l.gateLand.Gate.Wake = gate
+	l.mu.Unlock()
+
+	var judgePlanned bool
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == c.ItemID && p.decision.Action == ActionJudge {
+			judgePlanned = true
+		}
+	}
+	if !judgePlanned {
+		t.Fatalf("%s was not planned as a judge beside the active writer", c.ItemID)
+	}
+	reapDeadExaminerTick(t, f, l, "run-a1")
+
+	waits := 0
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		waits++
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now()
+		return ch, func() {}
+	}
+	var result LoopResult
+	stop, err := l.passMode(context.Background(), &result)
+	if err != nil || stop != "" {
+		t.Fatalf("stop=%q err=%v", stop, err)
+	}
+	if waits != 1 {
+		t.Fatalf("pass waited %d times, want exactly 1 trigger while the gate coordinator owns the judge; a pass that returns at once spins", waits)
+	}
+}
+
+// A judge that waits on a pending restart is held: the pass must wait for the restart's
+// trigger, not re-plan at once while the held judge looks dispatchable.
+func TestRestartHeldJudgePassWaitsForTrigger(t *testing.T) {
+	f, l, c := judgeFixtureWithIDs(t, "item-a", "item-b", "item-c")
+	l.cfg.NoNotify = true
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	l.restartReplaced.Store(true)
+
+	var judgePlanned bool
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == c.ItemID && p.decision.Action == ActionJudge {
+			judgePlanned = true
+		}
+	}
+	if !judgePlanned {
+		t.Fatalf("%s was not planned as a judge", c.ItemID)
+	}
+	reapDeadExaminerTick(t, f, l, "run-a1")
+
+	waits := 0
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		waits++
+		ch := make(chan time.Time, 1)
+		ch <- l.cfg.Now()
+		return ch, func() {}
+	}
+	var result LoopResult
+	stop, err := l.passMode(context.Background(), &result)
+	if err != nil || stop != "" {
+		t.Fatalf("stop=%q err=%v", stop, err)
+	}
+	if waits != 1 {
+		t.Fatalf("pass waited %d times, want exactly 1 trigger while a restart holds the judge; a pass that returns at once spins", waits)
+	}
+}
