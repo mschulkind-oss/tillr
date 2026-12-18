@@ -28,6 +28,7 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		timeout                         string
 		out, jsonOut, sumOut, track2Out string
 		rerunDir                        string
+		adjudicateDir, adjudicatorSpec  string
 	)
 	fs.Var(&candidates, "candidate", "candidate model as [label=]provider/model[:thinking] (repeatable, required unless --rerun-timeouts)")
 	fs.StringVar(&o.Seat, "seat", "", "seat whose completed nodes are replayed")
@@ -48,17 +49,27 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	fs.StringVar(&jsonOut, "json-out", "", "write the JSON report here")
 	fs.StringVar(&track2Out, "track2-out", "", "write the Track 2 (plan) blind dossiers, deterministic guardrails and scores here as JSON")
 	fs.StringVar(&rerunDir, "rerun-timeouts", "", "cohort directory from an earlier run: replay only its timeout and error cells and splice them back")
+	fs.StringVar(&adjudicateDir, "adjudicate", "", "cohort directory from an earlier run: classify its cases into ground-truth.json once, keep human overrides, and rescore it")
+	fs.StringVar(&adjudicatorSpec, "adjudicator", "", "model that classes contested cases as [label=]provider/model[:thinking]; needed only for cases not yet in ground-truth.json")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
 		return dieUsage(fmt.Sprintf("unrecognized arguments: %s", strings.Join(fs.Args(), " ")))
 	}
+	if adjudicateDir != "" {
+		if rerunDir != "" || len(candidates) > 0 || len(runs) > 0 || len(items) > 0 || o.Seat != "" ||
+			o.Node != "" || o.Limit > 0 || o.Balanced || since != "" || o.DryRun {
+			return dieUsage("--adjudicate takes its cohort and candidates from the directory; drop the selection flags")
+		}
+	} else if adjudicatorSpec != "" {
+		return dieUsage("--adjudicator is only used with --adjudicate")
+	}
 	if rerunDir != "" && (len(candidates) > 0 || len(runs) > 0 || len(items) > 0 || o.Seat != "" ||
 		o.Node != "" || o.Limit > 0 || o.Balanced || since != "" || o.DryRun) {
 		return dieUsage("--rerun-timeouts takes its cohort and candidates from the directory; drop the selection flags")
 	}
-	if rerunDir == "" && len(candidates) == 0 {
+	if rerunDir == "" && adjudicateDir == "" && len(candidates) == 0 {
 		return dieUsage("backtest requires at least one --candidate")
 	}
 	if sumOut != "" && o.RepoTag == "" {
@@ -87,7 +98,11 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		o.Candidates = append(o.Candidates, c)
 	}
 	o.Now = time.Now()
-	runner := PiRunner{Bin: os.Getenv("PI_HARNESS_BIN")}
+	bin := os.Getenv("PI_HARNESS_BIN")
+	runner := PiRunner{Bin: bin}
+	if adjudicateDir != "" {
+		return runBacktestAdjudicate(o, adjudicateDir, adjudicatorSpec, bin, jsonOut, sumOut, track2Out, out, fail)
+	}
 	if rerunDir != "" {
 		report, err := loadBacktestReport(rerunDir)
 		if err != nil {
@@ -130,9 +145,47 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 	return emitBacktestReport(o, report, jsonOut, sumOut, track2Out, out, fail)
 }
 
-// emitBacktestReport writes the cohort report into the work root, then the
-// optional JSON, summary, Track 2 and Markdown outputs.
+// runBacktestAdjudicate classes the cohort in dir into its ground-truth.json and
+// writes the rescored report. The ground truth is saved even when an adjudicator
+// call fails, so a rerun does not classify the finished cases again.
+func runBacktestAdjudicate(o BacktestOpts, dir, spec, bin, jsonOut, sumOut, track2Out, out string, fail func(error) int) int {
+	report, err := loadBacktestReport(dir)
+	if err != nil {
+		return fail(err)
+	}
+	gt, err := loadBacktestGroundTruth(dir)
+	if err != nil {
+		return fail(err)
+	}
+	var adj Adjudicator
+	if spec != "" {
+		c, err := parseBacktestCandidate(spec)
+		if err != nil {
+			return dieUsage(err.Error())
+		}
+		adj = PiAdjudicator{Bin: bin, Model: c, Repo: o.Repo}
+		gt.Adjudicator = spec
+	}
+	o.WorkRoot = dir
+	adjErr := adjudicateBacktestCohort(adj, o.Timeout, report, &gt)
+	if err := writeBacktestGroundTruth(dir, gt); err != nil {
+		return fail(err)
+	}
+	if adjErr != nil {
+		return fail(adjErr)
+	}
+	return emitBacktestReport(o, report, jsonOut, sumOut, track2Out, out, fail)
+}
+
+// emitBacktestReport scores the report against the ground truth in its work root
+// (none, when the file is absent), then writes the cohort report into that root,
+// then the optional JSON, summary, Track 2 and Markdown outputs.
 func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, track2Out, out string, fail func(error) int) int {
+	gt, err := loadBacktestGroundTruth(o.WorkRoot)
+	if err != nil {
+		return fail(err)
+	}
+	report.Candidates = summarizeBacktestCandidates(backtestCandidatesOf(report.Cells), report.Cells, gt.truthByCase())
 	body, err := marshalBacktest(report)
 	if err != nil {
 		return fail(err)

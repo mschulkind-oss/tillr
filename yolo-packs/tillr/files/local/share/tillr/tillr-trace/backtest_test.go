@@ -141,7 +141,7 @@ func TestBacktestSummaryExcludesTimeoutsAndErrorsFromScoring(t *testing.T) {
 		cell("PASS", "ok", "PASS"),
 		cell("FAIL", "ok", "PASS"),
 	}
-	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, cells)[0]
+	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, cells, nil)[0]
 	if got.Cases != 5 || got.Timeouts != 2 || got.Agree != 1 || got.FalsePass != 1 || got.FalseReject != 0 {
 		t.Fatalf("scoring = %+v, want cases 5 timeouts 2 agree 1 false-pass 1 false-reject 0", got)
 	}
@@ -430,6 +430,10 @@ var backtestSummaryKeys = map[string]bool{
 	"false_pass": true, "false_reject": true, "timeouts": true, "no_footer": true,
 	"case_tuples": true, "case_index": true, "baseline_verdict": true, "candidate_verdict": true,
 	"cost_usd": true, "tokens": true, "wall_ms": true, "status": true,
+	"valid": true, "errors": true, "real_defect_cases": true, "real_defect_caught": true,
+	"real_defect_missed": true, "real_defect_unscored": true, "non_defect_cases": true,
+	"false_alarms": true, "baseline_usd": true, "avg_usd": true, "effective_usd": true,
+	"cost_ratio": true, "effective_cost_ratio": true, "real_defect_recall": true, "false_alarm_rate": true,
 }
 
 func TestBacktestSummaryIsSanitized(t *testing.T) {

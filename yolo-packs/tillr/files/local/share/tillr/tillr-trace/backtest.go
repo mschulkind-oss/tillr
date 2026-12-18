@@ -415,12 +415,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	if bin == "" {
 		bin = "pi"
 	}
-	args := []string{"--print", "--mode", "json", "--model", job.Candidate.Model,
-		"--no-session", "--no-extensions", "--no-skills", "--no-context-files",
-		"--no-prompt-templates", "--no-mcp"}
-	if job.Candidate.Thinking != "" {
-		args = append(args, "--thinking", job.Candidate.Thinking)
-	}
+	args := piPrintArgs(job.Candidate)
 	prompt, err := os.Open(job.PromptFile)
 	if err != nil {
 		return BacktestOutcome{Status: "failed"}
@@ -457,6 +452,18 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 		out.Status = "ok"
 	}
 	return out
+}
+
+// piPrintArgs are the non-interactive pi flags for one candidate: JSON stream,
+// no session, no extensions, skills, context files, templates or MCP.
+func piPrintArgs(c BacktestCandidate) []string {
+	args := []string{"--print", "--mode", "json", "--model", c.Model,
+		"--no-session", "--no-extensions", "--no-skills", "--no-context-files",
+		"--no-prompt-templates", "--no-mcp"}
+	if c.Thinking != "" {
+		args = append(args, "--thinking", c.Thinking)
+	}
+	return args
 }
 
 // piRunnerEnv is the child environment for a candidate run. It drops an ambient
@@ -594,9 +601,111 @@ type CandidateSummary struct {
 	FalseReject  int     `json:"false_reject"`
 	Timeouts     int     `json:"timeouts"`
 	NoFooter     int     `json:"no_footer"`
+	CandidateScore
 }
 
-func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell) []CandidateSummary {
+// CandidateScore is the ground-truth scoring and cost matrix of one candidate.
+// Protocol failures (timeout, no footer, error) never count as a recall miss or
+// a false alarm: a real defect with no verdict is RealDefectUnscored. Rates are
+// nil when their denominator is empty.
+type CandidateScore struct {
+	Valid              int      `json:"valid"`
+	Errors             int      `json:"errors"`
+	RealDefectCases    int      `json:"real_defect_cases"`
+	RealDefectCaught   int      `json:"real_defect_caught"`
+	RealDefectMissed   int      `json:"real_defect_missed"`
+	RealDefectUnscored int      `json:"real_defect_unscored"`
+	NonDefectCases     int      `json:"non_defect_cases"`
+	FalseAlarms        int      `json:"false_alarms"`
+	BaselineUSD        float64  `json:"baseline_usd"`
+	AvgUSD             float64  `json:"avg_usd"`
+	EffectiveUSD       float64  `json:"effective_usd"`
+	CostRatio          *float64 `json:"cost_ratio"`
+	EffectiveCostRatio *float64 `json:"effective_cost_ratio"`
+	RealDefectRecall   *float64 `json:"real_defect_recall"`
+	FalseAlarmRate     *float64 `json:"false_alarm_rate"`
+}
+
+// scoreBacktestCell adds one cell to s. truth maps a case index to its effective
+// ground-truth class; a case with no class is counted in cost only.
+func scoreBacktestCell(s *CandidateScore, cell BacktestCell, truth map[int]string) {
+	ok := cell.Outcome.Status == "ok"
+	if ok {
+		s.Valid++
+	}
+	if cell.Outcome.Status == "error" || cell.Outcome.Status == "failed" {
+		s.Errors++
+	}
+	s.BaselineUSD += cell.Case.BaselineCostUSD
+	switch truth[cell.Case.Index] {
+	case truthRealDefect:
+		s.RealDefectCases++
+		switch {
+		case !ok:
+			s.RealDefectUnscored++
+		case cell.Outcome.Verdict == "FAIL":
+			s.RealDefectCaught++
+		default:
+			s.RealDefectMissed++
+		}
+	case truthClean, truthFalseAlarm:
+		if !ok {
+			return
+		}
+		s.NonDefectCases++
+		if cell.Outcome.Verdict == "FAIL" {
+			s.FalseAlarms++
+		}
+	}
+}
+
+// finish derives the rates and USD figures from the counts. totalUSD and cases
+// are the candidate's real spend and its cell count. A false alarm costs one
+// retry at the average case cost, so EffectiveUSD adds that retry per false alarm.
+func (s *CandidateScore) finish(totalUSD float64, cases int) {
+	s.AvgUSD = 0
+	if cases > 0 {
+		s.AvgUSD = totalUSD / float64(cases)
+	}
+	s.EffectiveUSD = totalUSD + float64(s.FalseAlarms)*s.AvgUSD
+	s.CostRatio = ratioOf(totalUSD, s.BaselineUSD)
+	s.EffectiveCostRatio = ratioOf(s.EffectiveUSD, s.BaselineUSD)
+	s.RealDefectRecall = fractionOf(s.RealDefectCaught, s.RealDefectCaught+s.RealDefectMissed)
+	s.FalseAlarmRate = fractionOf(s.FalseAlarms, s.NonDefectCases)
+}
+
+// add sums the counts of o into s. The derived fields are set by finish.
+func (s *CandidateScore) add(o CandidateScore) {
+	s.Valid += o.Valid
+	s.Errors += o.Errors
+	s.RealDefectCases += o.RealDefectCases
+	s.RealDefectCaught += o.RealDefectCaught
+	s.RealDefectMissed += o.RealDefectMissed
+	s.RealDefectUnscored += o.RealDefectUnscored
+	s.NonDefectCases += o.NonDefectCases
+	s.FalseAlarms += o.FalseAlarms
+	s.BaselineUSD += o.BaselineUSD
+}
+
+func ratioOf(num, den float64) *float64 {
+	if den <= 0 {
+		return nil
+	}
+	v := num / den
+	return &v
+}
+
+func fractionOf(num, den int) *float64 {
+	if den <= 0 {
+		return nil
+	}
+	v := float64(num) / float64(den)
+	return &v
+}
+
+// summarizeBacktestCandidates scores each candidate's cells. truth maps case
+// index to effective class; nil scores with no ground truth.
+func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell, truth map[int]string) []CandidateSummary {
 	var out []CandidateSummary
 	for _, cand := range cands {
 		s := CandidateSummary{Label: cand.Label}
@@ -615,6 +724,7 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 			case "no-footer":
 				s.NoFooter++
 			}
+			scoreBacktestCell(&s.CandidateScore, cell, truth)
 			// Only an ok cell carries a scored verdict; timeouts and errors never do.
 			if cell.Outcome.Status != "ok" {
 				continue
@@ -634,6 +744,7 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 		if s.Cases > 0 {
 			s.AvgWallMS = wall / int64(s.Cases)
 		}
+		s.finish(s.TotalCostUSD, s.Cases)
 		out = append(out, s)
 	}
 	return out
@@ -667,7 +778,7 @@ func buildBacktestReport(o BacktestOpts, cases []BacktestCase, skipped []Backtes
 		WorkRoot:      o.WorkRoot,
 		Cohort:        cases,
 		Skipped:       skipped,
-		Candidates:    summarizeBacktestCandidates(o.Candidates, cells),
+		Candidates:    summarizeBacktestCandidates(o.Candidates, cells, nil),
 		Cells:         cells,
 	}
 }
@@ -699,6 +810,7 @@ type SummaryCandidate struct {
 	Timeouts     int           `json:"timeouts"`
 	NoFooter     int           `json:"no_footer"`
 	CaseTuples   []SummaryCase `json:"case_tuples"`
+	CandidateScore
 }
 
 type SummaryCase struct {
@@ -730,7 +842,7 @@ func buildBacktestSummary(o BacktestOpts, report BacktestReport) BacktestSummary
 		sc := SummaryCandidate{
 			Label: cs.Label, Cases: cs.Cases, TotalCostUSD: cs.TotalCostUSD, TotalTokens: cs.TotalTokens,
 			AvgWallMS: cs.AvgWallMS, Agree: cs.Agree, FalsePass: cs.FalsePass, FalseReject: cs.FalseReject,
-			Timeouts: cs.Timeouts, NoFooter: cs.NoFooter, CaseTuples: []SummaryCase{},
+			Timeouts: cs.Timeouts, NoFooter: cs.NoFooter, CaseTuples: []SummaryCase{}, CandidateScore: cs.CandidateScore,
 		}
 		for _, cell := range report.Cells {
 			if cell.Candidate.Label != cs.Label {
@@ -774,6 +886,7 @@ type AggregateCandidate struct {
 	Timeouts     int     `json:"timeouts"`
 	NoFooter     int     `json:"no_footer"`
 	AgreeRate    float64 `json:"agree_rate"`
+	CandidateScore
 }
 
 type AggregateRepoRow struct {
@@ -839,6 +952,7 @@ func buildBacktestAggregate(sums []BacktestSummary) (BacktestAggregate, error) {
 			a.FalseReject += c.FalseReject
 			a.Timeouts += c.Timeouts
 			a.NoFooter += c.NoFooter
+			a.add(c.CandidateScore)
 			agg.PerRepo = append(agg.PerRepo, AggregateRepoRow{RepoTag: s.RepoTag, Label: c.Label, Cases: c.Cases,
 				TotalCostUSD: c.TotalCostUSD, Agree: c.Agree, FalsePass: c.FalsePass, FalseReject: c.FalseReject})
 		}
@@ -848,6 +962,7 @@ func buildBacktestAggregate(sums []BacktestSummary) (BacktestAggregate, error) {
 			a.AvgWallMS = wallSum[label] / int64(a.Cases)
 			a.AgreeRate = float64(a.Agree) / float64(a.Cases)
 		}
+		a.finish(a.TotalCostUSD, a.Cases)
 		agg.Candidates = append(agg.Candidates, *a)
 	}
 	sort.Slice(agg.Candidates, func(i, j int) bool { return agg.Candidates[i].Label < agg.Candidates[j].Label })
@@ -880,7 +995,53 @@ func renderBacktestAggregate(agg BacktestAggregate) string {
 		fmt.Fprintf(&b, "| %s | %s | %d | $%.6f | %d | %d | %d |\n",
 			r.RepoTag, r.Label, r.Cases, r.TotalCostUSD, r.Agree, r.FalsePass, r.FalseReject)
 	}
+	b.WriteString("\n## Ground truth and cost (weighted across repos)\n\n")
+	var rows []costMatrixRow
+	for _, c := range agg.Candidates {
+		rows = append(rows, costMatrixRow{Label: c.Label, Cases: c.Cases, AvgWallMS: c.AvgWallMS,
+			Timeouts: c.Timeouts, NoFooter: c.NoFooter, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
+	}
+	writeCostMatrix(&b, rows)
 	return b.String()
+}
+
+// costMatrixRow is one candidate's line in the ground-truth and cost table.
+type costMatrixRow struct {
+	Label     string
+	Cases     int
+	AvgWallMS int64
+	Timeouts  int
+	NoFooter  int
+	TotalUSD  float64
+	Score     CandidateScore
+}
+
+// writeCostMatrix writes the protocol, ground-truth and USD columns. A rate with
+// no denominator is "n/a". Protocol failures stay apart from recall and false-alarm.
+func writeCostMatrix(b *strings.Builder, rows []costMatrixRow) {
+	b.WriteString("| Candidate | Valid | Timeout | No-Footer | Error | Real-Defect Recall | Missed | Unscored | False-Alarm Rate | Total USD | Avg USD | Effective USD | Cost vs Baseline | Effective vs Baseline | Avg Wall |\n")
+	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	for _, r := range rows {
+		sc := r.Score
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %s | %d | %d | %s | $%.6f | $%.6f | $%.6f | %s | %s | %dms |\n",
+			r.Label, sc.Valid, r.Timeouts, r.NoFooter, sc.Errors, fmtRate(sc.RealDefectRecall), sc.RealDefectMissed,
+			sc.RealDefectUnscored, fmtRate(sc.FalseAlarmRate), r.TotalUSD, sc.AvgUSD, sc.EffectiveUSD,
+			fmtRatio(sc.CostRatio), fmtRatio(sc.EffectiveCostRatio), r.AvgWallMS)
+	}
+}
+
+func fmtRate(p *float64) string {
+	if p == nil {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.0f%%", *p*100)
+}
+
+func fmtRatio(p *float64) string {
+	if p == nil {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.2fx", *p)
 }
 
 func renderBacktestReport(r BacktestReport) string {
@@ -897,6 +1058,13 @@ func renderBacktestReport(r BacktestReport) string {
 		fmt.Fprintf(&b, "| %s | %d | $%.6f | %dms | %d | %d | %d | %d / %d |\n",
 			c.Label, c.Cases, c.TotalCostUSD, c.AvgWallMS, c.Agree, c.FalsePass, c.FalseReject, c.Timeouts, c.NoFooter)
 	}
+	b.WriteString("\n## Ground truth and cost\n\n")
+	var rows []costMatrixRow
+	for _, c := range r.Candidates {
+		rows = append(rows, costMatrixRow{Label: c.Label, Cases: c.Cases, AvgWallMS: c.AvgWallMS,
+			Timeouts: c.Timeouts, NoFooter: c.NoFooter, TotalUSD: c.TotalCostUSD, Score: c.CandidateScore})
+	}
+	writeCostMatrix(&b, rows)
 	b.WriteString("\n## Per case\n\n")
 	b.WriteString("| # | Run | Item | Baseline | Candidate | Verdict | Status | Cost | Wall | Artifact |\n")
 	b.WriteString("| ---: | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |\n")
