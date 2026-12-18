@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,5 +176,210 @@ func TestRequestDefaultBlockedByFromEnv(t *testing.T) {
 	}
 	if got, want := parseBlockedBy(t, out), []string{parentID}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("(d) blocked_by = %v, want %v", got, want)
+	}
+}
+
+func TestReadRequestBody(t *testing.T) {
+	dir := t.TempDir()
+	bodyPath := filepath.Join(dir, "body.txt")
+	if err := os.WriteFile(bodyPath, []byte("Body from file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	makeStdinFile := func(t *testing.T, content string) *os.File {
+		t.Helper()
+		f, err := os.CreateTemp(dir, "stdin-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		if _, err := f.WriteString(content); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	t.Run("body flag skips stdin even when TTY", func(t *testing.T) {
+		got, err := readRequestBody(nil, "Body from flag.\n", true, "", false, func(*os.File) bool { return true })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != "Body from flag.\n" {
+			t.Fatalf("got %q, want %q", string(got), "Body from flag.\n")
+		}
+	})
+
+	t.Run("body-file reads file even when TTY", func(t *testing.T) {
+		got, err := readRequestBody(nil, "", false, bodyPath, true, func(*os.File) bool { return true })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != "Body from file.\n" {
+			t.Fatalf("got %q, want %q", string(got), "Body from file.\n")
+		}
+	})
+
+	t.Run("body-file dash reads stdin", func(t *testing.T) {
+		stdin := makeStdinFile(t, "Body from dash stdin.\n")
+		got, err := readRequestBody(stdin, "", false, "-", true, func(*os.File) bool { return false })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != "Body from dash stdin.\n" {
+			t.Fatalf("got %q, want %q", string(got), "Body from dash stdin.\n")
+		}
+	})
+
+	t.Run("combining body and body-file returns usage error", func(t *testing.T) {
+		_, err := readRequestBody(nil, "inline", true, bodyPath, true, nil)
+		if err == nil {
+			t.Fatal("expected error combining --body and --body-file")
+		}
+		if !strings.Contains(err.Error(), "cannot combine --body and --body-file") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("TTY stdin without flags refuses immediately", func(t *testing.T) {
+		_, err := readRequestBody(nil, "", false, "", false, func(*os.File) bool { return true })
+		if err == nil {
+			t.Fatal("expected TTY refusal error")
+		}
+		for _, want := range []string{"--body", "--body-file", "stdin"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q missing %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("non-TTY stdin reads normally", func(t *testing.T) {
+		stdin := makeStdinFile(t, "Piped stdin body.\n")
+		got, err := readRequestBody(stdin, "", false, "", false, func(*os.File) bool { return false })
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != "Piped stdin body.\n" {
+			t.Fatalf("got %q, want %q", string(got), "Piped stdin body.\n")
+		}
+	})
+}
+
+func TestRequestBodyFlagsAndHelpAndTTYRefusal(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	root := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// 1. --body files the request with exact body words.
+	code, out := RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "Inline body request", "--body", "Exact inline body.\n", "--now", "2026-11-18T11:00:00Z"},
+		"",
+		nil,
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("--body exit=%d out=%s", code, out)
+	}
+	var bodyEnv struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(out, &bodyEnv); err != nil {
+		t.Fatalf("unmarshal --body output: %v\n%s", err, out)
+	}
+	s, err = store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []byte
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		words, rErr = item.RequestWords(r, bodyEnv.ID)
+		return rErr
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(words) != "Exact inline body.\n" {
+		t.Fatalf("--body stored %q, want %q", string(words), "Exact inline body.\n")
+	}
+
+	// 2. --body-file files the request with the file's contents.
+	bodyFile := filepath.Join(dir, "req-body.md")
+	if err := os.WriteFile(bodyFile, []byte("Body loaded from file.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out = RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "File body request", "--body-file", bodyFile, "--now", "2026-11-18T11:01:00Z"},
+		"",
+		nil,
+		false,
+	)
+	if code != 0 {
+		t.Fatalf("--body-file exit=%d out=%s", code, out)
+	}
+	var fileEnv struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(out, &fileEnv); err != nil {
+		t.Fatalf("unmarshal --body-file output: %v\n%s", err, out)
+	}
+	s, err = store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		words, rErr = item.RequestWords(r, fileEnv.ID)
+		return rErr
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(words) != "Body loaded from file.\n" {
+		t.Fatalf("--body-file stored %q, want %q", string(words), "Body loaded from file.\n")
+	}
+
+	// 3. --help documents --body, --body-file, and standard input.
+	code, out = RunInProcessWithIO([]string{"request", "--help"}, "", nil, true)
+	if code != 0 {
+		t.Fatalf("--help exit=%d out=%s", code, out)
+	}
+	helpText := string(out)
+	for _, want := range []string{"--body", "--body-file", "standard input"} {
+		if !strings.Contains(helpText, want) {
+			t.Fatalf("--help output missing %q:\n%s", want, helpText)
+		}
+	}
+
+	// 4. TTY stdin without --body / --body-file refuses immediately.
+	orig := stdinIsTerminal
+	stdinIsTerminal = func(*os.File) bool { return true }
+	t.Cleanup(func() { stdinIsTerminal = orig })
+
+	code, out = RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "TTY hang check", "--now", "2026-11-18T11:02:00Z"},
+		"",
+		nil,
+		true,
+	)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit on TTY stdin refusal, got 0: %s", out)
+	}
+	if !strings.Contains(string(out), "--body") {
+		t.Fatalf("expected TTY refusal hint mentioning --body, got: %s", out)
 	}
 }

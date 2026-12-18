@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
@@ -17,8 +18,42 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// requestFace files one request: the words on standard input become an item that runs an
-// existing workflow with no document block.
+var stdinIsTerminal = isTerminalFile
+
+func isTerminalFile(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	fd := f.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
+}
+
+func readRequestBody(stdin *os.File, body string, bodyExplicit bool, bodyFile string, bodyFileExplicit bool, isTTY func(*os.File) bool) ([]byte, error) {
+	if bodyExplicit && bodyFileExplicit {
+		return nil, item.Usagef("cannot combine --body and --body-file")
+	}
+	if bodyExplicit {
+		return []byte(body), nil
+	}
+	if bodyFileExplicit {
+		if bodyFile == "-" {
+			return io.ReadAll(io.LimitReader(stdin, item.MaxIdeaWords+1))
+		}
+		f, err := os.Open(bodyFile)
+		if err != nil {
+			return nil, item.Usagef("open --body-file %q: %v", bodyFile, err)
+		}
+		defer f.Close()
+		return io.ReadAll(io.LimitReader(f, item.MaxIdeaWords+1))
+	}
+	if isTTY != nil && isTTY(stdin) {
+		return nil, item.Usagef("request body is required: stdin is an interactive terminal; pass --body \"...\", pass --body-file PATH, or pipe the body on stdin")
+	}
+	return io.ReadAll(io.LimitReader(stdin, item.MaxIdeaWords+1))
+}
+
+// requestFace files one request: the words on standard input (or --body / --body-file) become an
+// item that runs an existing workflow with no document block.
 func runIDOrEnv(v string) string {
 	if v = strings.TrimSpace(v); v != "" {
 		return v
@@ -58,7 +93,15 @@ func requestFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("request")
 	fs.Usage = func() {
 		out := fs.Output()
-		fmt.Fprintf(out, "Usage: tillr item request --store <db> --title <title> [flags]\n\n")
+		fmt.Fprintf(out, "Usage: tillr item request --store <db> --title <title> [--body <text> | --body-file <path>] [flags]\n\n")
+		fmt.Fprintf(out, "Reads the request body from --body, --body-file (use - for standard input), or standard input.\n")
+		fmt.Fprintf(out, "When neither --body nor --body-file is given and stdin is an interactive terminal, request\n")
+		fmt.Fprintf(out, "refuses immediately instead of waiting on stdin.\n\n")
+		fmt.Fprintf(out, "Examples:\n")
+		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix bug\" --body \"Details...\"\n")
+		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix bug\" <<'EOF'\n")
+		fmt.Fprintf(out, "  Details...\n")
+		fmt.Fprintf(out, "  EOF\n\n")
 		fmt.Fprintf(out, "Two-doors intake standard (Principle Zero):\n")
 		fmt.Fprintf(out, "  - Quick/tactical work (bug fixes, test flakes, small doc/config chores,\n")
 		fmt.Fprintf(out, "    single-scope operational repairs) stays fast on `tillr item request` (classify -> build).\n")
@@ -72,6 +115,8 @@ func requestFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
+	body := fs.String("body", "", "request body text (avoids reading standard input)")
+	bodyFile := fs.String("body-file", "", "path to a file containing the request body (use - for standard input)")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run the [workflows.default] entry for the seat or single-worker@v1")
 	var paths, sharedPaths, checklists, criteria, blockedBy, alerts, topics []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
@@ -136,9 +181,16 @@ func requestFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, fail(item.Usagef("tillr item request does not accept --question; use `tillr item comment` to relay owner comments or question rulings"))
 	}
 	byExplicit := false
+	bodyExplicit := false
+	bodyFileExplicit := false
 	fs.Visit(func(fl *flag.Flag) {
-		if fl.Name == "by" {
+		switch fl.Name {
+		case "by":
 			byExplicit = true
+		case "body":
+			bodyExplicit = true
+		case "body-file":
+			bodyFileExplicit = true
 		}
 	})
 	actor := *by
@@ -150,7 +202,7 @@ func requestFace(args []string) (record.Envelope, int) {
 		dest.To = "last"
 	}
 	if *path == "" || !dest.Valid() || fs.NArg() != 0 {
-		return record.Envelope{}, fail(item.Usagef("request needs --store, --title, and at most one of --to first|last, --before <item>, --after <item>; the words come from standard input"))
+		return record.Envelope{}, fail(item.Usagef("request needs --store, --title, and at most one of --to first|last, --before <item>, --after <item>; pass --body, --body-file, or pipe the body on standard input"))
 	}
 	at := time.Now()
 	if *now != "" {
@@ -175,7 +227,7 @@ func requestFace(args []string) (record.Envelope, int) {
 		}
 		recurMs = &ms
 	}
-	words, err := io.ReadAll(io.LimitReader(os.Stdin, item.MaxIdeaWords+1))
+	words, err := readRequestBody(os.Stdin, *body, bodyExplicit, *bodyFile, bodyFileExplicit, stdinIsTerminal)
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}

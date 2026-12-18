@@ -33,7 +33,7 @@ func tillrItemSchema() discovery.Schema {
 			{Name: "place", Group: "Items", Short: "Run the place face", Usage: "tillr-item place [<id>] --store PATH [flags]", Example: "tillr-item place --help"},
 			{Name: "idea", Group: "Items", Short: "Run the idea face", Usage: "tillr-item idea --store PATH [flags]", Example: "tillr-item idea --help"},
 			{Name: "doc-triage", Group: "Items", Short: "Run the doc-triage face", Usage: "tillr-item doc-triage --store PATH [flags]", Example: "tillr-item doc-triage --help"},
-			{Name: "request", Group: "Items", Short: "Run the request face", Usage: "tillr-item request --store PATH [flags]", Example: "tillr-item request --help"},
+			{Name: "request", Group: "Items", Short: "Run the request face", Usage: "tillr-item request --store PATH --title TITLE [--body TEXT | --body-file PATH] [flags]", Example: "tillr-item request --help"},
 			{Name: "edit", Group: "Items", Short: "Run the edit face", Usage: "tillr-item edit --store PATH [flags]", Example: "tillr-item edit --help"},
 			{Name: "close", Group: "Items", Short: "Run the close face", Usage: "tillr-item close [<id>] --store PATH [flags]", Example: "tillr-item close --help"},
 			{Name: "reopen", Group: "Items", Short: "Run the reopen face", Usage: "tillr-item reopen [<id>] --store PATH [flags]", Example: "tillr-item reopen --help"},
