@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -61,10 +62,16 @@ func infrastructureWords(rec run.Record, log string) string {
 		return words
 	}
 	log = strings.TrimSpace(log)
-	if i := strings.LastIndexByte(log, '\n'); i >= 0 {
-		log = strings.TrimSpace(log[i+1:])
+	// Take the last line that carries a letter or digit. A separator such as "---"
+	// is not an ending's words, and two endings must not match on it.
+	lines := strings.Split(log, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+			return line
+		}
 	}
-	return log
+	return ""
 }
 
 func stderrSummary(tail string) string {
