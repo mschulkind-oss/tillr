@@ -392,8 +392,12 @@ func gitLeanCharterFixture(t *testing.T, workflowFile string) (refusalLoopFixtur
 	if err := os.WriteFile(filepath.Join(workflowDir, workflowFile), workflowBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, f.root, "add", filepath.ToSlash(filepath.Join("config/tillr/workflows", workflowFile)))
-	runGit(t, f.root, "commit", "-qm", "load git-lean "+workflowFile+" workflow")
+	// The fixture template already tracks the default workflow with these bytes; commit only a real change.
+	workflowRel := filepath.ToSlash(filepath.Join("config/tillr/workflows", workflowFile))
+	runGit(t, f.root, "add", workflowRel)
+	if pending := runGit(t, f.root, "diff", "--cached", "--name-only", "--", workflowRel); pending != "" {
+		runGit(t, f.root, "commit", "-qm", "load git-lean "+workflowFile+" workflow")
+	}
 
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(charterDir, "brief-template.md")}
 	steps := &gitLeanSteps{&defaultWorkflowSteps{&workflowSteps{t: t, f: f}}}
