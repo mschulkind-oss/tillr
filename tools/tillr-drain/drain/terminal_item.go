@@ -372,6 +372,10 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 		if err != nil {
 			return err
 		}
+		heldFaults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
 		for _, cand := range candidates {
 			var state string
 			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, cand.itemID).Scan(&state); err != nil {
@@ -408,6 +412,13 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 			}
 			if err := endItemUnfinishedRunsInTx(ctx, tx, cand.itemID, "", at); err != nil {
 				return err
+			}
+			// A lost lander answer left this hold behind; the final receipt is proof the candidate
+			// was delivered, so the hold no longer describes the item and must not outlive it.
+			if f, held := heldFaults[cand.itemID]; held && f.Reason == ReasonLandHarnessError {
+				if err := clearItemFault(tx, f, at); err != nil {
+					return err
+				}
 			}
 			healed = append(healed, cand)
 		}
