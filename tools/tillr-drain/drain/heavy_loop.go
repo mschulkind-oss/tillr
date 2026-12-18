@@ -95,10 +95,17 @@ func (l *Loop) closeDetachedPool() {
 	}
 }
 
-// startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
-// The shared flock excludes replacement loops; this mutex coalesces local triggers.
-// heavyFaultOpen reports whether the heavy-fault alarm is open. A faulted proof gave its
-// tip no verdict, so heavy_cadence must not hold that tip back until the interval elapses.
+// faultRetryOwed reports whether tip owes one cadence-free re-proof: an open heavy-fault
+// gave it no verdict, and this loop has not already re-proved it. Each tip gets one such
+// retry, so a faulting proof does not restart on every pass while the alarm stays open.
+func (l *Loop) faultRetryOwed(ctx context.Context, tip string) bool {
+	l.heavyState.Mu.Lock()
+	retried := l.heavyState.FaultRetried == tip
+	l.heavyState.Mu.Unlock()
+	return !retried && l.heavyFaultOpen(ctx)
+}
+
+// heavyFaultOpen reports whether the heavy-fault alarm is open.
 func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
 	if l == nil || l.cfg.Store == "" {
 		return false
@@ -124,6 +131,8 @@ func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
 	return err == nil && open
 }
 
+// startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
+// The shared flock excludes replacement loops; this mutex coalesces local triggers.
 // A pending loop restart holds back new trunk proofs until the restart is answered
 // so new proofs do not starve exec behind already-running work.
 func (l *Loop) startHeavy(ctx context.Context, tip string) error {
@@ -146,8 +155,10 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 	}
 	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
-	if !alreadyRunningDetached && tip != "" && !l.heavyFaultOpen(ctx) {
-		if due, _ := l.heavyCadenceDue(ctx, tip); !due {
+	faultRetry := false
+	if !alreadyRunningDetached && tip != "" {
+		faultRetry = l.faultRetryOwed(ctx, tip)
+		if due, _ := l.heavyCadenceDue(ctx, tip); !due && !faultRetry {
 			return nil
 		}
 	}
@@ -171,6 +182,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		return nil
 	}
 	l.heavyState.Running = true
+	if faultRetry {
+		l.heavyState.FaultRetried = tip
+	}
 	// Detach from a per-examination context so finishing the landing's examination
 	// does not cancel the proof, while still stopping when the loop itself stops.
 	heavyCtx := ctx

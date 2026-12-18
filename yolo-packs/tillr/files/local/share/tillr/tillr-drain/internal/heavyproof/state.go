@@ -35,6 +35,8 @@ type State struct {
 	LandingCounts []int
 	// Wanted and Attempted are the newest tip a trigger asked to prove and the tip last tried.
 	Wanted, Attempted string
+	// FaultRetried is the tip whose open heavy-fault already earned its one cadence-free re-proof.
+	FaultRetried string
 	// LastStatus is the pass-owned status; cap zero still reports distance from green.
 	LastStatus string
 	// RevertTipPoll optionally shortens the revert gate's trunk poll interval (tests).
