@@ -236,6 +236,8 @@ type BacktestOpts struct {
 	AccountingMode string
 	MPIProfile     string
 	SourceHome     string
+	Gate           string
+	PathFence      []string
 	Now            time.Time
 }
 
@@ -576,6 +578,7 @@ type BacktestCell struct {
 	GitDiffFile  string                `json:"git_diff_file"`
 	CheckOutputs []BacktestCheckOutput `json:"check_outputs"`
 	Telemetry    *BacktestTelemetry    `json:"telemetry,omitempty"`
+	Gate         *BacktestGateResult   `json:"gate,omitempty"`
 }
 
 func backtestSafeName(label string) string {
@@ -662,6 +665,19 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 		cell.Error = err.Error()
 	}
 	cell.Committed, cell.GitDiff, cell.GitDiffFile = committed, diff, diffPath
+	if strings.EqualFold(strings.TrimSpace(o.Gate), "tillr-gate") {
+		gateRes, gateErr := runBacktestTillrGate(ctx, BacktestGateRequest{
+			WorktreeDir: work,
+			BaseSHA:     c.BaseSHA,
+			RunID:       stem,
+			PathFence:   o.PathFence,
+			Timeout:     o.Timeout,
+		})
+		cell.Gate = &gateRes
+		if gateErr != nil && cell.Error == "" {
+			cell.Error = gateErr.Error()
+		}
+	}
 	raw, _ := os.ReadFile(artifact)
 	cell.CheckOutputs = parseBacktestChecks(raw)
 	return cell
