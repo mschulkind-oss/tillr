@@ -85,14 +85,24 @@ func TestKeptCandidateFixerAttachedAfterGateVerdict(t *testing.T) {
 				},
 			}, nil
 		}
+		// A candidate with head == base is an empty diff, refused before the judge, so the
+		// lane commits one change on top of the red base.
+		lanePath := l.lanePath(laneID)
+		runGit(t, lanePath, "reset", "--hard", sha)
+		if err := os.WriteFile(filepath.Join(lanePath, itemID+".txt"), []byte("candidate "+itemID+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, lanePath, "add", itemID+".txt")
+		runGit(t, lanePath, "commit", "-qm", "candidate commit "+itemID)
+		head := runGit(t, lanePath, "rev-parse", "HEAD")
 		cand := Candidate{
 			ItemID:   itemID,
 			RunID:    runID,
 			LaneID:   laneID,
-			Worktree: l.lanePath(laneID),
+			Worktree: lanePath,
 			TickID:   "tick-1",
 			BaseSHA:  sha,
-			HeadSHA:  sha,
+			HeadSHA:  head,
 		}
 		if _, _, err := l.verify(ctx, &cand, &LoopResult{}, nil); err != nil {
 			t.Fatalf("verify(%s): %v\nreport:\n%s", itemID, err, reportBuf.String())
