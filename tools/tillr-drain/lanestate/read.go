@@ -443,17 +443,18 @@ func HeldByLane(r *store.Reader) (map[string]HeldLane, error) {
 		if w.done || w.LaneReleased || lane == "" {
 			continue
 		}
-		if stale, err := abandonedPendingWork(r, w); err != nil {
+		runID := ""
+		if w.Decision.RunRequest != nil {
+			runID = w.Decision.RunRequest.RunID
+		}
+		staleBase := holds[id].Reason == staleBaseReason
+		if abandoned, err := AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, staleBase); err != nil {
 			return nil, err
-		} else if stale {
+		} else if abandoned {
 			continue
 		}
 		if prev, ok := out[lane]; ok && (w.seq < bestSeq[lane] || (w.seq == bestSeq[lane] && id > prev.ItemID)) {
 			continue
-		}
-		runID := ""
-		if w.Decision.RunRequest != nil {
-			runID = w.Decision.RunRequest.RunID
 		}
 		bestSeq[lane] = w.seq
 		out[lane] = HeldLane{
@@ -466,13 +467,26 @@ func HeldByLane(r *store.Reader) (map[string]HeldLane, error) {
 	return out, nil
 }
 
-// abandonedPendingWork reports whether unfinished pending work holds its lane for nothing:
-// its item is already terminal, or its run ended with no recorded candidate awaiting
-// examination. Such a lane is not draining old work; a candidate awaiting gate or landing
-// keeps its lane.
-func abandonedPendingWork(r *store.Reader, w *pending) (bool, error) {
+// staleBaseReason is the item fault reason for a candidate whose base is out of date.
+const staleBaseReason = "stale-base"
+
+// nonLandingSeats are run seats whose exit never leaves a candidate awaiting gate or land.
+var nonLandingSeats = map[string]bool{"review": true, "plan": true, "design": true, "scout": true, "triage": true, "docs": true}
+
+// settledRunEvents are store events that close a run's pending reservation.
+var settledRunEvents = []string{"drain.refusal", "drain.settled", "drain.examined", "land.landing"}
+
+// AbandonedPendingWork reports whether unfinished pending work for itemID, dispatched as
+// runID, holds its lane for nothing. Such work is abandoned when its item is terminal, its
+// run failed or timed out or was gate-failed, its candidate was refused as stale-base while
+// no runner is live, its run exited with no candidate, its run was superseded by a newer run
+// for the same item, or its exited run was a non-landing seat or was already settled or
+// refused. A run that exited with a candidate awaiting examination still holds its lane, and
+// so does any staged, running, or stopping run. hasCandidate and staleBase describe the work's
+// recorded candidate and its item's fault.
+func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate, staleBase bool) (bool, error) {
 	var itemState string
-	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, w.Decision.ItemID).Scan(&itemState)
+	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState)
 	if err != nil && err != sql.ErrNoRows && !strings.Contains(err.Error(), "no such table:") {
 		return false, err
 	}
@@ -480,11 +494,12 @@ func abandonedPendingWork(r *store.Reader, w *pending) (bool, error) {
 	case "closed", "landed", "resolved-elsewhere", "abandoned", "deleted":
 		return true, nil
 	}
-	if w.Candidate != nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID == "" {
+	if runID == "" {
 		return false, nil
 	}
-	var runState string
-	err = r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, w.Decision.RunRequest.RunID).Scan(&runState)
+	var runState, seat string
+	var rowID int64
+	err = r.QueryRow(`SELECT state, rowid, COALESCE(seat, '') FROM runs WHERE run_id = ?`, runID).Scan(&runState, &rowID, &seat)
 	if err == sql.ErrNoRows || (err != nil && strings.Contains(err.Error(), "no such table:")) {
 		return false, nil
 	}
@@ -492,8 +507,41 @@ func abandonedPendingWork(r *store.Reader, w *pending) (bool, error) {
 		return false, err
 	}
 	switch runState {
-	case "exited", "failed-to-start", "timed-out":
+	case "gate-failed", "failed-to-start", "timed-out", "interrupted", "failed", "canceled":
+		return true, nil
+	case "staged", "running", "stopping":
+		return false, nil
+	}
+	if staleBase {
 		return true, nil
 	}
-	return false, nil
+	if runState != "exited" {
+		return false, nil
+	}
+	if !hasCandidate {
+		return true, nil
+	}
+	if nonLandingSeats[seat] {
+		return true, nil
+	}
+	var newer int
+	err = r.QueryRow(`SELECT COUNT(*) FROM runs WHERE item_id = ? AND rowid > ?`, itemID, rowID).Scan(&newer)
+	if err != nil && !strings.Contains(err.Error(), "no such table:") {
+		return false, err
+	}
+	if newer > 0 {
+		return true, nil
+	}
+	return runSettled(r, runID)
+}
+
+// runSettled reports whether store events already settled, refused, or landed runID.
+func runSettled(r *store.Reader, runID string) (bool, error) {
+	var settled int
+	err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?)`,
+		runID, settledRunEvents[0], settledRunEvents[1], settledRunEvents[2], settledRunEvents[3]).Scan(&settled)
+	if err != nil && !strings.Contains(err.Error(), "no such table:") {
+		return false, err
+	}
+	return settled > 0, nil
 }

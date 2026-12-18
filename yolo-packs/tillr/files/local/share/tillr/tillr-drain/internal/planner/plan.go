@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	faultsPkg "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/amendment"
@@ -45,6 +46,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -581,11 +583,27 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		// A terminal run released its lease, but its candidate still occupies the
 		// worktree until settlement and judgment have accounted for it.
+		holds, err := faultsPkg.Read(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
 		for _, work := range works {
-			if !work.Done && !work.LaneReleased && !work.LaneBusyByOther {
-				lanes[work.Decision.LaneID] = true
-				deskOwners[work.Decision.LaneID] = work.Decision.ItemID
+			if work.Done || work.LaneReleased || work.LaneBusyByOther {
+				continue
 			}
+			runID := ""
+			if work.Decision.RunRequest != nil {
+				runID = work.Decision.RunRequest.RunID
+			}
+			abandoned, err := lanestate.AbandonedPendingWork(r, work.Decision.ItemID, runID, work.Candidate != nil, holds[work.Decision.ItemID].Reason == "stale-base")
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
+			if abandoned {
+				continue
+			}
+			lanes[work.Decision.LaneID] = true
+			deskOwners[work.Decision.LaneID] = work.Decision.ItemID
 		}
 		if details != nil && details.Conflicts != nil {
 			conflicts = details.Conflicts

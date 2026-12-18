@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -238,7 +239,7 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL)`); err != nil {
+		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, seat TEXT, state TEXT NOT NULL)`); err != nil {
 			return err
 		}
 		for _, row := range []struct{ item, state, run, runState string }{
@@ -298,6 +299,94 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 		}
 		if got := held["lane-item-candidate"]; got.ItemID != "item-candidate" {
 			t.Errorf("exited run with candidate lost its lane: %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AbandonedPendingWork releases a lane whose run ended in a failure, gate refusal, or
+// stale-base refusal, and keeps a lane whose run is live or exited with a candidate awaiting
+// examination.
+func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	cases := []struct {
+		name         string
+		runState     string
+		hasCandidate bool
+		staleBase    bool
+		seat         string
+		newerRun     bool
+		settledKind  string
+		wantAbandon  bool
+	}{
+		{name: "gate-failed", runState: "gate-failed", hasCandidate: true, wantAbandon: true},
+		{name: "failed-to-start", runState: "failed-to-start", hasCandidate: true, wantAbandon: true},
+		{name: "exited build candidate awaiting land", runState: "exited", hasCandidate: true, seat: "build", wantAbandon: false},
+		{name: "exited review candidate", runState: "exited", hasCandidate: true, seat: "review", wantAbandon: true},
+		{name: "exited plan candidate", runState: "exited", hasCandidate: true, seat: "plan", wantAbandon: true},
+		{name: "exited design candidate", runState: "exited", hasCandidate: true, seat: "design", wantAbandon: true},
+		{name: "exited scout candidate", runState: "exited", hasCandidate: true, seat: "scout", wantAbandon: true},
+		{name: "exited triage candidate", runState: "exited", hasCandidate: true, seat: "triage", wantAbandon: true},
+		{name: "exited docs candidate", runState: "exited", hasCandidate: true, seat: "docs", wantAbandon: true},
+		{name: "superseded by newer run", runState: "exited", hasCandidate: true, seat: "build", newerRun: true, wantAbandon: true},
+		{name: "exited candidate already refused", runState: "exited", hasCandidate: true, seat: "build", settledKind: "drain.refusal", wantAbandon: true},
+		{name: "exited candidate already settled", runState: "exited", hasCandidate: true, seat: "build", settledKind: "drain.settled", wantAbandon: true},
+		{name: "running build superseded stays held", runState: "running", hasCandidate: true, seat: "build", newerRun: true, wantAbandon: false},
+		{name: "timed-out with candidate", runState: "timed-out", hasCandidate: true, wantAbandon: true},
+		{name: "stale-base refused exited candidate", runState: "exited", hasCandidate: true, staleBase: true, wantAbandon: true},
+		{name: "exited without candidate", runState: "exited", wantAbandon: true},
+		{name: "exited with candidate awaiting examination", runState: "exited", hasCandidate: true, wantAbandon: false},
+		{name: "running stays held", runState: "running", hasCandidate: true, wantAbandon: false},
+		{name: "running stale-base stays held", runState: "running", staleBase: true, wantAbandon: false},
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, seat TEXT, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		for _, c := range cases {
+			item := "item-" + strings.ReplaceAll(c.name, " ", "-")
+			if _, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES(?, 'in-progress')`, item); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, seat, state) VALUES(?, ?, 'lane', ?, ?)`, "run-"+item, item, c.seat, c.runState); err != nil {
+				return err
+			}
+			if c.newerRun {
+				if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, seat, state) VALUES(?, ?, 'lane', 'build', 'staged')`, "newer-"+item, item); err != nil {
+					return err
+				}
+			}
+			if c.settledKind != "" {
+				if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(1, ?, 'run', ?, '{}')`, c.settledKind, "run-"+item); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		for _, c := range cases {
+			item := "item-" + strings.ReplaceAll(c.name, " ", "-")
+			got, err := AbandonedPendingWork(r, item, "run-"+item, c.hasCandidate, c.staleBase)
+			if err != nil {
+				return err
+			}
+			if got != c.wantAbandon {
+				t.Errorf("%s: AbandonedPendingWork = %v, want %v", c.name, got, c.wantAbandon)
+			}
 		}
 		return nil
 	}); err != nil {
