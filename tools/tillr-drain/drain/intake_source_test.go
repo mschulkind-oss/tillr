@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 func TestDrainCreationStampsIntakeSourceGenerated(t *testing.T) {
@@ -101,6 +102,8 @@ func TestDrainCreationStampsIntakeSourceAlertTriage(t *testing.T) {
 		Store:  storePath,
 		Report: io.Discard,
 		Now:    func() time.Time { return now },
+		// A consumer repo routes only the rules it loaded: custom-rule is a local rule.
+		WatchRules: []watch.Rule{{ID: "custom-rule"}},
 	}}
 
 	// 1. alert_triage.go: fileTriageDefect stamps intake_source = "alert-triage".
