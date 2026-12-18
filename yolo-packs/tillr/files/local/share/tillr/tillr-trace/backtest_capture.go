@@ -87,12 +87,15 @@ func frameBacktestBrief(c BacktestCase, worktree, scratch string) string {
 // backtestGit runs git in dir with the hermetic environment of evalGitEnv, and
 // returns its stdout. The stderr is part of the error.
 func backtestGit(dir string, args ...string) ([]byte, error) {
-	env, hooks, cleanup, err := evalGitEnv()
+	env, _, cleanup, err := evalGitEnv()
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	full := append([]string{"-C", dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + hooks}, args...)
+	// No core.hooksPath override: a lane's git shim refuses it. The env from
+	// evalGitEnv already isolates config (no global/system config, empty template),
+	// and a fresh `git init` has no hooks to run.
+	full := append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command("git", full...)
 	cmd.Env = env
