@@ -1994,6 +1994,9 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	for kind, n := range hand {
 		answer.Summary.HandActions[strconv.Itoa(int(kind))] = n
 	}
+	if cutoffActive {
+		answer.Summary.Goal = releaseGoal(rm, answer.Summary.AboveCutoff, answer.Rows)
+	}
 	answer.NoOrderedWork = evaluateNoOrderedWork(answer.Summary, answer.Rows)
 	hosted, err := ReadHostedCIStatus(context.Background(), r, tick.Root)
 	if err != nil {
@@ -2001,6 +2004,38 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	}
 	answer.HostedCI = hosted
 	return answer, nil
+}
+
+// releaseGoal states the active release cutoff for the summary banner. The drain is stalled
+// above the cutoff when nothing runs or is ready there and holds or blocks remain; the primary
+// blocker is then the first stuck item by ID with the reason it is held, or the blocked count.
+func releaseGoal(rm heavy.ReleaseModeState, above *cutoffsplit.AboveCounts, rows []WhyRow) *WhyGoal {
+	if rm.Cutoff == nil || above == nil {
+		return nil
+	}
+	g := WhyGoal{Cutoff: rm.Cutoff.Target, State: "reached", ReadyAboveCutoff: above.Ready}
+	switch {
+	case above.Running > 0 || above.Ready > 0:
+		g.State = "progressing"
+	case above.StuckHeld > 0 || above.Blocked > 0:
+		g.State = "stalled"
+	}
+	if g.State != "stalled" {
+		return &g
+	}
+	if top := above.TopStuck(1); len(top) > 0 {
+		reason := ""
+		for _, row := range rows {
+			if row.ItemID == top[0] {
+				reason = row.Reason
+				break
+			}
+		}
+		g.PrimaryBlocker = top[0] + " held by " + reason
+	} else {
+		g.PrimaryBlocker = fmt.Sprintf("%d blocked above cutoff", above.Blocked)
+	}
+	return &g
 }
 
 type workerObservation struct {

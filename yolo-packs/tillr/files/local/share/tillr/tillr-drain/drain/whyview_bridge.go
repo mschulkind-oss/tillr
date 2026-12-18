@@ -16,6 +16,8 @@ type (
 	WhyReadyStepHold     = whyview.WhyReadyStepHold
 	WhyRow               = whyview.WhyRow
 	WhySummary           = whyview.WhySummary
+	WhyGoal              = whyview.WhyGoal
+	QuestionsIndexStatus = whyview.QuestionsIndexStatus
 	WhyAnswer            = whyview.WhyAnswer
 	liveLoopSession      = whyview.LiveLoopSession
 	activeRestartBlocker = whyview.ActiveRestartBlocker
