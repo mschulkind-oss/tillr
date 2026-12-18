@@ -24,6 +24,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 func strPtr(s string) *string { return &s }
 
 func TestDirectRequestNormalizesBothWindowsWithoutModelCall(t *testing.T) {
+	t.Setenv("YOLO_SERVICE_CLAUDE_OAUTH_BROKER_ENDPOINT", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "fixture-secret")
 	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")

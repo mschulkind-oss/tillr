@@ -270,7 +270,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return err
 		}
-		unlaunchedLanes, err = unlaunchedStageFailedLanes(r, laneRuns)
+		unlaunchedLanes, err = unlaunchedStageFailedLanes(r, laneRuns, works)
 		return err
 	}); err != nil {
 		return nil, err
@@ -583,7 +583,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		// A terminal run released its lease, but its candidate still occupies the
 		// worktree until settlement and judgment have accounted for it.
-		holds, err := faultsPkg.Read(r)
+		var workItemIDs []string
+		for _, work := range works {
+			if !work.Done && !work.LaneReleased && !work.LaneBusyByOther {
+				workItemIDs = append(workItemIDs, work.Decision.ItemID)
+			}
+		}
+		holds, err := faultsPkg.ReadForItems(r, workItemIDs, nil)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
