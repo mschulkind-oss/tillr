@@ -84,7 +84,9 @@ Accepted milestone above the release cutoff. Holds the currently admitted Stage 
 3. **Stage 2: lean charter as sole Git implementation and cheap split decisions:** Complete consolidation on `git-lean` as the sole Git landing charter (with zero work on legacy `git-landing` paths), move `split-call` to the cheap `plan` seat, and add worker-initiated early `split` endings on `work` nodes.
 4. **Stage 3: shared blind pooling and live drain precision/recall ledger:** Encode shared blind-pooling union-of-findings adjudication and ground-truth scoring in `tillr-trace backtest`, then reuse them for opt-in parallel multi-model judging and the live precision/recall ledger in `tillr-drain`.
 5. **Stage 4: composable audit loops and Pi fork removal:** Build `cal1` (audit-loop engine) and `cal3` (uniform Pi, Claude Code, and AGY check-in hooks) from [composable audit loops](../reference/composable-audit-loops.md), and complete Pi fork removal once the open owner rulings on Pi fork flags and retirement preconditions clear.
-6. **Observatory Benchmark Explorer:** Add a read-only `/benchmarks` explorer ([design](../design/observatory-benchmark-explorer.md), [companion plan](../design/observatory-benchmark-explorer-plan.md)) with priceless backend discovery, leaderboard and Latency/Tokens Pareto scatter chart, disagreement-filtered case-by-model matrix, and path-confined diff and JSONL reasoning drill-down built by Tasks `be1` and `be2`. [`OQ-BE1`](../design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under the standing owner ruling [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), so the requested USD cost axis and list-price vs subscription-amortized toggle are not built here; they wait on the Icebox entry [Prices on the observatory](#icebox).
+6. **An item names a tracked checklist, and each required step becomes a criterion at filing** ([design](../design/tillr-item-checklists.md), [build plan](../design/tillr-item-checklists-plan.md)). Tasks `ic1` (`ba9b8cd4`) and `ic2` (`08eb9f5b`) landed on `main`; remaining tasks `ic3`–`ic5` are unblocked after [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
+7. **[`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md): finish runtime enforcement.** The [strict liveness checks](../design/statemap-liveness-plan.md) now run in the gate, and task `sml-6` is closed ([`D-SML8`](../design/statemap-liveness.md#D-SML8)). Remaining tasks `sml-7` and `sml-8` add the `locks=`, `held`, `on_error` and structured monotonic witness annotations; `sml-8` declares `lane-lease.sm` with `locks=lane_lock` and a `LeaseEpoch > prev` witness. Verify retry counters, terminal error routing and lock ownership in production paths. Static checks alone cannot establish that every execution terminates.
+8. **Observatory Benchmark Explorer:** Add a read-only `/benchmarks` explorer ([design](../design/observatory-benchmark-explorer.md), [companion plan](../design/observatory-benchmark-explorer-plan.md)) with priceless backend discovery, leaderboard and Latency/Tokens Pareto scatter chart, disagreement-filtered case-by-model matrix, and path-confined diff and JSONL reasoning drill-down built by Tasks `be1` and `be2`. [`OQ-BE1`](../design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under the standing owner ruling [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), so the requested USD cost axis and list-price vs subscription-amortized toggle are not built here; they wait on the Icebox entry [Prices on the observatory](#icebox).
 
 ## Milestone 4: Remaining Consumer Bugs and Ergonomics (Below Cutoff)
 
@@ -344,7 +346,6 @@ model. Keep single-choice policies unchanged.
 6. **P4a: Expand replay, fuzzing and protocol verification after the campaign foundation.** Extend deterministic simulation and generated schedules across multi-lane rebase/revert/bridge/watcher interactions. The first bounded [Quint recovery model](../design/drain-quint-protocols.md) belongs to the current campaign; broader protocol models, Go model-based tooling and production event-trace validation follow it. This later expansion does not defer B5/B6 or the current restart checks.
 
 7. **P4b: [`statemap` liveness, bounded-retry, and lock checks](../design/statemap-liveness.md) plus [core lifecycle migrations](#milestone-statemap-core-drain-migrations).** Continue independently of simulation and Quint:
-   - Finish runtime enforcement in `sml-6`. The [strict liveness checks](../design/statemap-liveness-plan.md) now run in the gate. Verify retry counters, terminal error routing and lock ownership in production paths. Static checks alone cannot establish that every execution terminates.
    - Migrate remaining hand-rolled lifecycles onto `tools/statemap`: unified `lanes` and `runs` tables, `tillr-bridge` outbox delivery, `tillr-item` conflict and rewrite-call lifecycles, `tillr-audit` cycle lifecycle, and `tillr-drain` post-gate review router, plus expanded `statemap-drift-audit` switch coverage.
 
 ## Wave 5: General Optimization, Release & Advanced Workflow Backlog
@@ -1201,12 +1202,6 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [build plan](../design/tillr-outside-condition-holds-plan.md)). All slices are unblocked after
   [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3)
   were pruned under the open-question gate.
-
-- **An item names a tracked checklist, and each required step becomes a criterion at filing**
-  ([design](../design/tillr-item-checklists.md),
-  [build plan](../design/tillr-item-checklists-plan.md)). Tasks `ic1` (`ba9b8cd4`) and `ic2`
-  (`08eb9f5b`) landed on `main`; remaining tasks `ic3`–`ic5` are unblocked after
-  [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
 
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([reference](../reference/tillr-document-dependencies-and-question-blockers.md)). Tasks `ddq1`
