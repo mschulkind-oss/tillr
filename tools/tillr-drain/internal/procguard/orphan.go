@@ -887,6 +887,41 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 					return err
 				}
 				dpRows.Close()
+				// A running row with no recorded worker process, or a recorded PID with no start marker,
+				// has no worker to wait on. It is a dangling record to reap whether or not its item is
+				// parked; the reap pass closes it only while no live process carries its run id.
+				wlRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,''), COALESCE(r.runner_pid,0), COALESCE(r.runner_start,'')
+					FROM runs r
+					WHERE r.state = ?
+					  AND (r.runner_pid IS NULL OR r.runner_pid <= 0
+					       OR r.runner_start IS NULL OR r.runner_start = '')`, run.StateRunning)
+				if err != nil {
+					return err
+				}
+				for wlRows.Next() {
+					var cand DeadPIDRun
+					if err := wlRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID, &cand.NodeID, &cand.RunnerPID, &cand.RunnerStart); err != nil {
+						wlRows.Close()
+						return err
+					}
+					if cand.RunID == "" || h.IsActive(cand.RunID) || foreignRuns[cand.RunID] != "" {
+						continue
+					}
+					if w, ok := worksByRunID[cand.RunID]; ok {
+						if w.AwaitsPreservation || w.Examining {
+							continue
+						}
+						if _, exists := detachedCandidates[cand.RunID]; !exists {
+							detachedCandidates[cand.RunID] = w
+						}
+					}
+					deadPIDCandidates = append(deadPIDCandidates, cand)
+				}
+				if err := wlRows.Err(); err != nil {
+					wlRows.Close()
+					return err
+				}
+				wlRows.Close()
 			}
 		}
 		return nil
@@ -1067,6 +1102,9 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				continue
 			}
 			if alive, err := run.RunnerProcessLive(cand.RunnerPID, cand.RunnerStart); err != nil || alive {
+				continue
+			}
+			if cand.RunnerPID > 0 && cand.RunnerStart == "" && processExists(cand.RunnerPID) {
 				continue
 			}
 			if h.RunOutputFiles != nil {
@@ -2149,7 +2187,19 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			if err != nil {
 				return err
 			}
-			if !runnerPID.Valid || int(runnerPID.Int64) != cand.RunnerPID || !runnerStart.Valid || runnerStart.String != cand.RunnerStart {
+			if cand.RunnerPID == 0 {
+				// A workerless candidate must still record no worker process, and no live process may
+				// carry its run id. A recorded PID with unknown liveness is never proof of a dead worker.
+				if (runnerPID.Valid && runnerPID.Int64 > 0) || ev.Live[cand.RunID] {
+					continue
+				}
+			} else if cand.RunnerStart == "" {
+				// A positive PID with no start marker is dead only when that PID has no process entry
+				// and no live process carries its run id. A PID that still exists is unverifiable.
+				if !runnerPID.Valid || int(runnerPID.Int64) != cand.RunnerPID || (runnerStart.Valid && runnerStart.String != "") || ev.Live[cand.RunID] || processExists(cand.RunnerPID) {
+					continue
+				}
+			} else if !runnerPID.Valid || int(runnerPID.Int64) != cand.RunnerPID || !runnerStart.Valid || runnerStart.String != cand.RunnerStart {
 				continue
 			}
 			w, hasWork := worksByRunID[cand.RunID]
@@ -2178,7 +2228,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			releasedAnyLane := false
 			if !ev.ReleaseFailed[cand.RunID] {
 				var rErr error
-				releasedAnyLane, rErr = releaseRunOrGroupLanes(tx, hasReadOnlyRunsDP > 0, cand.RunID, at, h, fmt.Sprintf("runner process pid=%d is dead", cand.RunnerPID))
+				releasedAnyLane, rErr = releaseRunOrGroupLanes(tx, hasReadOnlyRunsDP > 0, cand.RunID, at, h, deadRunReason(cand.RunnerPID))
 				if rErr != nil {
 					return rErr
 				}
@@ -2203,6 +2253,23 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 	}
 	return nil
+}
+
+// processExists answers whether a PID still has a process entry. Any error other than a
+// vanished entry counts as existing, so a PID that cannot be judged is never proof of death.
+// A zombie still has an entry and so still counts as existing.
+func processExists(pid int) bool {
+	_, err := ProcessStart(pid)
+	return !ProcessGone(err)
+}
+
+// deadRunReason names why a reaped running row holds no berth: a dead runner process, or,
+// for a workerless row, no recorded worker process at all.
+func deadRunReason(pid int) string {
+	if pid == 0 {
+		return "run has no recorded worker process"
+	}
+	return fmt.Sprintf("runner process pid=%d is dead", pid)
 }
 
 // ResumeRecordedAt reads when the run's latest resume was recorded, as an RFC 3339 time.
