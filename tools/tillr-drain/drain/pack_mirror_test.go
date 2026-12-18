@@ -707,7 +707,7 @@ func TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision(t *te
 	// Lane 1: updates supportFile1 and regenerates support-revision.
 	lane1 := l.lanePath("lane-1")
 	runGit(t, lane1, "reset", "--hard", baseSHA)
-	writePackFixture(t, lane1, supportFile1, `{"id":"first","v":2}`+"\n")
+	writePackFixture(t, lane1, supportFile1, `{"name":"first","version":2,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"}],"edges":[]}`+"\n")
 	syncOut.Reset()
 	if rc := packmirror.Sync(lane1, []string{"tillr", packmirror.WorkflowsMount}, &syncOut, &syncOut); rc != 0 {
 		t.Fatalf("lane-1 packmirror.Sync failed (%d): %s", rc, syncOut.String())
