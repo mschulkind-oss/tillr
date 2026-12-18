@@ -30,7 +30,10 @@ const testDesignPolicy = `{
       "git merge",
       "git rebase",
       "git rev-parse",
-      "git cherry-pick"
+      "git cherry-pick",
+      "git log",
+      "go test",
+      "just test"
     ],
     "shell_warn_at": 6,
     "shell_cap": 10,
@@ -208,6 +211,56 @@ func TestClaudeDesignGuardPrepareIsIdempotentOnSameDurableDir(t *testing.T) {
 		}
 		if len(counts) == 0 {
 			t.Fatalf("%s: no hooks found in settings", name)
+		}
+	}
+}
+
+// Verification and commit commands stay exempt after the non-check shell cap is reached, so a
+// build worker can test and commit its edit; chained non-exempt parts still count against the cap.
+func TestClaudeDesignGuardExemptsVerificationAfterShellCap(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "subagent-policy.json")
+	if err := os.WriteFile(policyPath, []byte(testDesignPolicy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	markerPath := filepath.Join(dir, "scout-fallback")
+	statePath := filepath.Join(dir, "design-guard-state.json")
+	for i := 0; i < 10; i++ {
+		callGuardHook(t, "post-tool-use", policyPath, statePath, markerPath, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "rg foo"}})
+	}
+	shell := func(cmd string) string {
+		_, pre := callGuardHook(t, "pre-tool-use", policyPath, statePath, markerPath, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+		return pre
+	}
+	if pre := shell("rg bar"); !strings.Contains(pre, `"permissionDecision":"deny"`) {
+		t.Fatalf("ordinary shell at cap must be denied, got %q", pre)
+	}
+	for _, cmd := range []string{
+		"git commit -m 'x'",
+		"git add .",
+		"git status",
+		"git diff --stat",
+		"git log --oneline -3",
+		"go test -run '^TestX$' ./...",
+		"GOMAXPROCS=2 go test -run '^TestX$' -timeout 120s ./tools/tillr-run/...",
+		"just test",
+		"uvx vantage-check docs/a.md",
+	} {
+		if pre := shell(cmd); pre != "" {
+			t.Fatalf("exempt command %q denied at cap: %s", cmd, pre)
+		}
+	}
+	for _, cmd := range []string{
+		"git status && echo foo",
+		"git status && rm -rf x",
+		"go test ./... ; rg foo",
+		"GIT_SSH_COMMAND='touch x' git status",
+		"PATH=/tmp/evil go test ./...",
+		"GOMAXPROCS=2",
+	} {
+		if pre := shell(cmd); !strings.Contains(pre, `"permissionDecision":"deny"`) {
+			t.Fatalf("non-exempt command %q not denied at cap, got %q", cmd, pre)
 		}
 	}
 }

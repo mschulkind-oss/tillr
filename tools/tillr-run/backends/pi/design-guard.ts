@@ -71,10 +71,26 @@ export function splitShellSegments(command: string): string[] {
 	return segments;
 }
 
+// Environment assignments allowed before an uncapped command; others (PATH, GIT_SSH_COMMAND,
+// GOFLAGS) can run a different program, so they keep the command capped.
+const UNCAPPED_ENV_NAMES = new Set(["GOMAXPROCS", "CGO_ENABLED", "CI"]);
+
+function stripUncappedEnvPrefix(part: string): string {
+	let rest = part;
+	for (;;) {
+		const space = rest.indexOf(" ");
+		if (space < 0) return rest;
+		const word = rest.slice(0, space);
+		const eq = word.indexOf("=");
+		if (eq < 0 || !UNCAPPED_ENV_NAMES.has(word.slice(0, eq))) return rest;
+		rest = rest.slice(space + 1).trimStart();
+	}
+}
+
 export function isUncappedCommand(command: string, uncappedPrefixes: string[]): boolean {
 	const segments = splitShellSegments(command);
 	for (const raw of segments) {
-		const part = raw.trim();
+		const part = stripUncappedEnvPrefix(raw.trim());
 		if (!part || part === "cd" || part.startsWith("cd ")) {
 			continue;
 		}

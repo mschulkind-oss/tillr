@@ -99,11 +99,28 @@ func SplitShellSegments(command string) []string {
 	return segments
 }
 
+// uncappedEnvNames are the environment assignments that may precede an uncapped command
+// (`GOMAXPROCS=2 go test ...`). Any other leading assignment (PATH, GIT_SSH_COMMAND,
+// GOFLAGS) can run a different program, so it keeps the command capped.
+var uncappedEnvNames = map[string]bool{"GOMAXPROCS": true, "CGO_ENABLED": true, "CI": true}
+
+// stripUncappedEnvPrefix removes leading allowed `NAME=value` assignments from one segment.
+func stripUncappedEnvPrefix(part string) string {
+	for {
+		word, rest, found := strings.Cut(part, " ")
+		name, _, isAssign := strings.Cut(word, "=")
+		if !found || !isAssign || !uncappedEnvNames[name] {
+			return part
+		}
+		part = strings.TrimLeft(rest, " ")
+	}
+}
+
 // IsUncappedShellCommand reports whether every non-empty, non-cd segment in command
-// starts with one of the uncapped prefixes.
+// starts with one of the uncapped prefixes, after any allowed leading env assignments.
 func IsUncappedShellCommand(command string, uncappedPrefixes []string) bool {
 	for _, raw := range SplitShellSegments(command) {
-		part := strings.TrimSpace(raw)
+		part := stripUncappedEnvPrefix(strings.TrimSpace(raw))
 		if part == "" || part == "cd" || strings.HasPrefix(part, "cd ") {
 			continue
 		}
