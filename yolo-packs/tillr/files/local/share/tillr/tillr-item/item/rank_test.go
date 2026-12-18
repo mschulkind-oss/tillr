@@ -108,17 +108,32 @@ func restorePreRankShape(t *testing.T, path string) {
 		t.Fatalf("opening %s to restore the pre-rank shape failed: %v", path, err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`DROP INDEX IF EXISTS items_active`); err != nil {
+	// One connection, one immediate transaction: the index drop and the column drop must
+	// see the same schema, with no other writer able to recreate items_active between them.
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("beginning the pre-rank restore failed: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS items_active`); err != nil {
+		tx.Rollback()
 		t.Fatalf("dropping items_active index failed: %v", err)
 	}
-	if _, err := db.Exec(`ALTER TABLE items DROP COLUMN rank`); err != nil {
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE items DROP COLUMN rank`); err != nil {
+		tx.Rollback()
 		t.Fatalf("dropping items.rank failed: %v", err)
 	}
-	if _, err := db.Exec(`DELETE FROM schema_migrations`); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM schema_migrations`); err != nil {
+		tx.Rollback()
 		t.Fatalf("clearing the migration rows failed: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (4, 0)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (4, 0)`); err != nil {
+		tx.Rollback()
 		t.Fatalf("recording the pre-rank schema version failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("committing the pre-rank restore failed: %v", err)
 	}
 }
 
