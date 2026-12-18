@@ -443,6 +443,11 @@ func HeldByLane(r *store.Reader) (map[string]HeldLane, error) {
 		if w.done || w.LaneReleased || lane == "" {
 			continue
 		}
+		if stale, err := abandonedPendingWork(r, w); err != nil {
+			return nil, err
+		} else if stale {
+			continue
+		}
 		if prev, ok := out[lane]; ok && (w.seq < bestSeq[lane] || (w.seq == bestSeq[lane] && id > prev.ItemID)) {
 			continue
 		}
@@ -459,4 +464,36 @@ func HeldByLane(r *store.Reader) (map[string]HeldLane, error) {
 		}
 	}
 	return out, nil
+}
+
+// abandonedPendingWork reports whether unfinished pending work holds its lane for nothing:
+// its item is already terminal, or its run ended with no recorded candidate awaiting
+// examination. Such a lane is not draining old work; a candidate awaiting gate or landing
+// keeps its lane.
+func abandonedPendingWork(r *store.Reader, w *pending) (bool, error) {
+	var itemState string
+	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, w.Decision.ItemID).Scan(&itemState)
+	if err != nil && err != sql.ErrNoRows && !strings.Contains(err.Error(), "no such table:") {
+		return false, err
+	}
+	switch itemState {
+	case "closed", "landed", "resolved-elsewhere", "abandoned", "deleted":
+		return true, nil
+	}
+	if w.Candidate != nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID == "" {
+		return false, nil
+	}
+	var runState string
+	err = r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, w.Decision.RunRequest.RunID).Scan(&runState)
+	if err == sql.ErrNoRows || (err != nil && strings.Contains(err.Error(), "no such table:")) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch runState {
+	case "exited", "failed-to-start", "timed-out":
+		return true, nil
+	}
+	return false, nil
 }

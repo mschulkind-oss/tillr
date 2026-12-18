@@ -212,6 +212,99 @@ func TestHeldByLaneMatchesUnfinishedUnreleasedReservations(t *testing.T) {
 	}
 }
 
+// A lane whose run ended with no candidate, or whose item is terminal, is not held; a run
+// that exited with a candidate awaiting examination still holds its lane.
+func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
+	root := os.Getenv("YOLO_DURABLE_DIR")
+	if root == "" {
+		root = filepath.Join("..", "..", "..", ".yolo", "durable")
+	}
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(root, "lane-ended-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		for _, row := range []struct{ item, state, run, runState string }{
+			{"item-stale", "in-progress", "run-stale", "exited"},
+			{"item-live", "in-progress", "run-live", "running"},
+			{"item-closed", "closed", "run-closed", "running"},
+			{"item-candidate", "in-progress", "run-candidate", "exited"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES(?, ?)`, row.item, row.state); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, state) VALUES(?, ?, ?, ?)`, row.run, row.item, "lane-"+row.item, row.runState); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendRunEvent := func(runID, kind string, payload any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1,?,'run',?,?)`, kind, runID, string(raw))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"stale", "live", "closed", "candidate"} {
+		appendRunEvent("run-"+id, "drain.started", map[string]any{
+			"decision": map[string]any{
+				"item_id":     "item-" + id,
+				"lane_id":     "lane-item-" + id,
+				"run_request": map[string]any{"run_id": "run-" + id, "backend": "pi"},
+			},
+		})
+	}
+	appendRunEvent("run-candidate", "drain.red-cap", map[string]any{"candidate": map[string]any{}})
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		held, err := HeldByLane(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := held["lane-item-stale"]; ok {
+			t.Errorf("exited run without candidate holds its lane: %+v", held["lane-item-stale"])
+		}
+		if _, ok := held["lane-item-closed"]; ok {
+			t.Errorf("terminal item holds its lane: %+v", held["lane-item-closed"])
+		}
+		if got := held["lane-item-live"]; got.ItemID != "item-live" {
+			t.Errorf("live run lost its lane: %+v", got)
+		}
+		if got := held["lane-item-candidate"]; got.ItemID != "item-candidate" {
+			t.Errorf("exited run with candidate lost its lane: %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadForItems(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "state.db"))
