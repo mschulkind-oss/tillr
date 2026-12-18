@@ -259,3 +259,28 @@ func TestBackendClosureWindowGenRefusesStaleExpiryAndProbe(t *testing.T) {
 		t.Fatalf("after expiry: got (%d, %q), want (3, %q)", gen, state, BackendClosureOpen)
 	}
 }
+
+// A Claude 5-hour refusal can arrive as a rejected rate_limit_event without a
+// utilization figure. The extracted report must still read as a refused window
+// (fraction 1), or the post-gate reader falls through to judge-unreadable.
+func TestRefusedWindowAcceptsClaudeRejectedWindowWithoutUtilization(t *testing.T) {
+	t.Parallel()
+	streamPath := filepath.Join(t.TempDir(), "stream.jsonl")
+	reportPath := filepath.Join(t.TempDir(), "report.md")
+	stream := "" +
+		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}` + "\n" +
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"five_hour"}}` + "\n" +
+		`{"type":"assistant","message":{"id":"msg_err","model":"<synthetic>","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[{"type":"text","text":"You've hit your 5-hour limit"}]},"error":"rate_limit","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached"}` + "\n" +
+		`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your 5-hour limit","session_id":"sess-1"}` + "\n"
+	if err := os.WriteFile(streamPath, []byte(stream), 0600); err != nil {
+		t.Fatal(err)
+	}
+	extractClaudeRateLimitedReport(t, "claude-build", streamPath, reportPath)
+	exit := 1
+	rec := run.Record{State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
+	kind, fraction, reset, ok := RefusedWindow(rec)
+	wantReset := time.Unix(1796449800, 0).UTC()
+	if !ok || kind != "five_hour" || fraction != 1 || !reset.Equal(wantReset) {
+		t.Fatalf("RefusedWindow = (%q, %v, %v, %v), want (five_hour, 1, %v, true)", kind, fraction, reset, ok, wantReset)
+	}
+}

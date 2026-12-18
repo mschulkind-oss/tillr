@@ -133,3 +133,36 @@ func TestClaudeDialectRateLimitedWithPrecedingBenignStderr(t *testing.T) {
 		})
 	}
 }
+
+// A Claude 5-hour refusal can arrive as a rejected rate_limit_event with no utilization
+// figure. The window must read as spent (fraction 1), or the post-gate reader cannot
+// classify the refusal as a backend window.
+func TestClaudeDialectRejectedFiveHourWindowWithoutUtilizationIsSpent(t *testing.T) {
+	t.Parallel()
+	stream := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"five_hour"}}`,
+	}, "\n")
+	res := ClaudeDialect(stream)
+	if res.Window == nil || res.Window.Utilization == nil || *res.Window.Utilization != 1 {
+		t.Fatalf("window = %+v, want rejected five_hour with utilization 1", res.Window)
+	}
+}
+
+// Unrelated windows keep their unknown utilization when none is reported: a rejected
+// seven_day window and a rejected native-agent window are not spent by this rule.
+func TestRejectedWindowWithoutUtilizationStaysUnknownOutsideClaudeFiveHour(t *testing.T) {
+	t.Parallel()
+	stream := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"seven_day"}}`,
+	}, "\n")
+	res := ClaudeDialect(stream)
+	if res.Window == nil || res.Window.Utilization != nil {
+		t.Fatalf("seven_day window = %+v, want unknown utilization", res.Window)
+	}
+	native := normalizeWindow(map[string]any{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1796449800.0})
+	if native == nil || native.Utilization != nil {
+		t.Fatalf("native five_hour window = %+v, want unknown utilization", native)
+	}
+}
