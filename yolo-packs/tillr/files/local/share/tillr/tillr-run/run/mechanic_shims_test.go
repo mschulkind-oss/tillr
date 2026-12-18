@@ -41,14 +41,15 @@ func stagedMechanicShims(t *testing.T, seat string) (repoRoot, storeDir string, 
 		"TILLR_ITEM_ID=item-mech-1",
 	}
 	env, err := InstallLaneShims(LaneShimSpec{
-		DurableDir: durable,
-		RepoRoot:   repoRoot,
-		LaneRoot:   filepath.Join(storeDir, "lanes"),
-		TargetDir:  repoRoot,
-		StoreDir:   storeDir,
-		ExecID:     "exec-mech-1",
-		LogDir:     logDir,
-		Seat:       seat,
+		DurableDir:  durable,
+		RepoRoot:    repoRoot,
+		LaneRoot:    filepath.Join(storeDir, "lanes"),
+		TargetDir:   repoRoot,
+		StoreDir:    storeDir,
+		ExecID:      "exec-mech-1",
+		LogDir:      logDir,
+		Seat:        seat,
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, baseEnv)
 	if err != nil {
 		t.Fatal(err)

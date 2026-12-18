@@ -124,6 +124,7 @@ func newLaneRigWith(t *testing.T, landing bool) *laneRig {
 		DurableDir: r.scratch, RepoRoot: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"), TargetDir: r.lane1,
 		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
 		WorkDir: r.lane1, LogDir: filepath.Join(base, "loop"), GitLanding: landing,
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, env)
 	if err != nil {
 		t.Fatal(err)
@@ -714,6 +715,7 @@ func TestNestedLaneShimsReachTheRealProgram(t *testing.T) {
 		DurableDir: inner, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
 		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-inner",
 		WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.realBin), "loop"),
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, r.env)
 	if err != nil {
 		t.Fatal(err)
@@ -761,6 +763,7 @@ func TestNestedLaneShimsOrdersAndZeroChildren(t *testing.T) {
 		DurableDir: inner, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
 		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-inner",
 		WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.realBin), "loop"), GitLanding: true,
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, r.env)
 	if err != nil {
 		t.Fatal(err)
@@ -857,17 +860,18 @@ func TestProtectedSharedInstallPathsShimRules(t *testing.T) {
 	mustWrite(t, filepath.Join(r.lane1, "built-tool"), "#!/bin/sh\necho ok\n", 0o755)
 
 	env, err := InstallLaneShims(LaneShimSpec{
-		DurableDir: r.scratch,
-		RepoRoot:   r.root,
-		LaneRoot:   filepath.Join(r.root, ".tillr", "lanes"),
-		TargetDir:  r.lane1,
-		OutputDir:  r.outputs,
-		StoreDir:   r.store,
-		LaneBranch: "tillr/lane-01",
-		ExecID:     "exec-lane-01",
-		WorkDir:    r.lane1,
-		LogDir:     filepath.Dir(r.log),
-		GitLanding: true,
+		DurableDir:  r.scratch,
+		RepoRoot:    r.root,
+		LaneRoot:    filepath.Join(r.root, ".tillr", "lanes"),
+		TargetDir:   r.lane1,
+		OutputDir:   r.outputs,
+		StoreDir:    r.store,
+		LaneBranch:  "tillr/lane-01",
+		ExecID:      "exec-lane-01",
+		WorkDir:     r.lane1,
+		LogDir:      filepath.Dir(r.log),
+		GitLanding:  true,
+		TillrRunBin: internalTillrRunBin.Path(t),
 		ProtectedPaths: []string{
 			"~/.local/bin",
 			absShared,
@@ -1184,19 +1188,20 @@ func TestGitShimRebase(t *testing.T) {
 func TestLaneShimsReadOnlyAccess(t *testing.T) {
 	r := newLaneRig(t)
 	env, err := InstallLaneShims(LaneShimSpec{
-		DurableDir: r.scratch,
-		RepoRoot:   r.root,
-		LaneRoot:   filepath.Join(r.root, ".tillr", "lanes"),
-		TargetDir:  r.lane1,
-		OutputDir:  r.outputs,
-		StoreDir:   filepath.Dir(r.store),
-		LaneBranch: "tillr/lane-01",
-		ExecID:     "exec-ro",
-		WorkDir:    r.lane1,
-		GitLanding: true,
-		Access:     AccessReadOnly,
-		NodeID:     "classify",
-		Seat:       "scout",
+		DurableDir:  r.scratch,
+		RepoRoot:    r.root,
+		LaneRoot:    filepath.Join(r.root, ".tillr", "lanes"),
+		TargetDir:   r.lane1,
+		OutputDir:   r.outputs,
+		StoreDir:    filepath.Dir(r.store),
+		LaneBranch:  "tillr/lane-01",
+		ExecID:      "exec-ro",
+		WorkDir:     r.lane1,
+		GitLanding:  true,
+		Access:      AccessReadOnly,
+		NodeID:      "classify",
+		Seat:        "scout",
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, append(withoutEnv(r.env, "PATH"),
 		"PATH="+filepath.Join(r.scratch, "base-bin")+":"+os.Getenv("PATH"),
 		"TILLR_RUN_ID=run-ro",
@@ -1235,6 +1240,8 @@ func TestLaneShimsReadOnlyAccess(t *testing.T) {
 		{"git branch create refused", "git branch rogue", true, nil},
 		{"git tag create refused", "git tag v-rogue", true, nil},
 		{"git config write refused", "git config user.name rogue", true, nil},
+		{"git -C live init from outside cwd refused", "cd " + r.scratch + " && git -C " + r.lane1 + " init -q", true, nil},
+		{"git --git-dir live init from outside cwd refused", "cd " + r.scratch + " && git --git-dir=" + filepath.Join(r.root, ".git") + " init -q", true, nil},
 		{"fixture git init+commit allowed", `rm -rf "$TMPDIR/ro-fx" && git init -q -b main "$TMPDIR/ro-fx" && git -C "$TMPDIR/ro-fx" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m ok`, false, nil},
 		{"cp into worktree refused", "cp " + filepath.Join(r.scratch, "src.txt") + " " + filepath.Join(r.lane1, "copied.txt"), true, nil},
 		{"cp from worktree to scratch allowed", "cp " + filepath.Join(r.lane1, "README.md") + " " + filepath.Join(r.scratch, "copied.md"), false, nil},
@@ -1363,6 +1370,7 @@ func TestRmAllowsActiveSpillTMPDIRAndRefusesOtherDurablePaths(t *testing.T) {
 		DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
 		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
 		WorkDir: r.lane1, LogDir: filepath.Join(base, "loop"), GitLanding: true,
+		TillrRunBin: internalTillrRunBin.Path(t),
 	}, env)
 	if err != nil {
 		t.Fatal(err)

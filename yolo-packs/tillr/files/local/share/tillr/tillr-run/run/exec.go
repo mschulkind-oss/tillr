@@ -703,7 +703,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			env = append(env, "TILLR_INPUTS_FILE="+inputs)
 		}
 	}
-	if os.Getenv("TILLR_RUN_BIN") == "" {
+	if exe, err := os.Executable(); err == nil && IsTillrRunExecutable(filepath.Base(exe)) {
+		env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+exe)
+	} else if os.Getenv("TILLR_RUN_BIN") == "" {
 		exe, _ := os.Executable()
 		if resolved := ResolveTillrRunBin(exe, lookupEnvValue(env, "PATH")); resolved != "" {
 			env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+resolved)

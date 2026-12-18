@@ -2,16 +2,20 @@ package run
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/shims"
 )
@@ -60,6 +64,7 @@ type LaneShimSpec struct {
 	Access                string // "read_only" or "write"; read_only refuses git/worktree mutations
 	NodeID                string // workflow node id for refusal diagnostics
 	Seat                  string // seat name for refusal diagnostics
+	TillrRunBin           string // optional path to tillr-run binary for multi-call git shim
 }
 
 // InstallLaneShims stages the read-only shim tree (reusing a content-hashed Tier-2 cache
@@ -74,7 +79,8 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	}
 	durable = canonicalPath(durable)
 	cfgDir := filepath.Join(durable, laneShimsDirName)
-	shimDir, err := stageShimTree(cfgDir)
+	tillrRunBin := resolveShimTillrRunBin(spec.TillrRunBin, env)
+	shimDir, err := stageShimTree(cfgDir, tillrRunBin)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +277,88 @@ func readShimDirFromConfig(cfgPath string) string {
 	return ""
 }
 
-func stageShimTree(durableShimDir string) (string, error) {
-	return stageShimTreeFromFS(shims.FS, durableShimDir)
+func isShebangScript(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [2]byte
+	n, err := f.Read(hdr[:])
+	return err == nil && n == 2 && hdr[0] == '#' && hdr[1] == '!'
+}
+
+var verifiedShimTillrRunBins sync.Map
+
+func isVerifiedMulticallTillrRun(cand string, info os.FileInfo) bool {
+	key := fmt.Sprintf("%s\x00%d\x00%d", cand, info.Size(), info.ModTime().UnixNano())
+	if v, ok := verifiedShimTillrRunBins.Load(key); ok {
+		return v.(bool)
+	}
+	ok := probeMulticallTillrRun(cand)
+	verifiedShimTillrRunBins.Store(key, ok)
+	return ok
+}
+
+func probeMulticallTillrRun(cand string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cand)
+	cmd.Args = []string{"git"}
+	cmd.Env = []string{"TILLR_SHIM_GIT_PROBE=1"}
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "tillr-shim-git"
+}
+
+func resolveShimTillrRunBin(explicit string, env []string) string {
+	validate := func(cand string, needProbe bool) string {
+		if cand == "" {
+			return ""
+		}
+		if abs, err := filepath.Abs(cand); err == nil {
+			cand = abs
+		}
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			return ""
+		}
+		if isShebangScript(cand) {
+			return ""
+		}
+		if needProbe && !isVerifiedMulticallTillrRun(cand, info) {
+			return ""
+		}
+		return cand
+	}
+
+	if cand := strings.TrimSpace(explicit); cand != "" {
+		return validate(cand, true)
+	}
+	if exe, err := os.Executable(); err == nil && IsTillrRunExecutable(filepath.Base(exe)) {
+		if v := validate(exe, false); v != "" {
+			return v
+		}
+	}
+	if cand := strings.TrimSpace(lookupEnvValue(env, "TILLR_RUN_BIN")); cand != "" {
+		return validate(cand, true)
+	}
+	if exe, err := os.Executable(); err == nil {
+		if cand := ResolveTillrRunBin(exe, lookupEnvValue(env, "PATH")); cand != "" {
+			return validate(cand, true)
+		}
+	}
+	return ""
+}
+
+func stageShimTree(durableShimDir, tillrRunBin string) (string, error) {
+	return stageShimTreeWithBin(shims.FS, durableShimDir, tillrRunBin)
 }
 
 func shimPayloadHash(fsys fs.FS) (string, error) {
+	return shimPayloadHashWithBin(fsys, "")
+}
+
+func shimPayloadHashWithBin(fsys fs.FS, tillrRunBin string) (string, error) {
 	var names []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -304,6 +387,11 @@ func shimPayloadHash(fsys fs.FS) (string, error) {
 		h.Write(data)
 		h.Write([]byte{0})
 	}
+	if tillrRunBin != "" {
+		if info, err := os.Stat(tillrRunBin); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			fmt.Fprintf(h, "git-symlink\x00%s\x00%d\x00%d\x00", tillrRunBin, info.Size(), info.ModTime().UnixNano())
+		}
+	}
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
@@ -317,7 +405,11 @@ func shimTreeReady(dir, hash string) bool {
 }
 
 func stageShimTreeFromFS(fsys fs.FS, durableShimDir string) (string, error) {
-	hash, err := shimPayloadHash(fsys)
+	return stageShimTreeWithBin(fsys, durableShimDir, "")
+}
+
+func stageShimTreeWithBin(fsys fs.FS, durableShimDir, tillrRunBin string) (string, error) {
+	hash, err := shimPayloadHashWithBin(fsys, tillrRunBin)
 	if err != nil {
 		return "", err
 	}
@@ -339,7 +431,7 @@ func stageShimTreeFromFS(fsys fs.FS, durableShimDir string) (string, error) {
 			_ = os.Chmod(filepath.Join(stagingDir, laneShimsBinName), 0o755)
 			_ = os.RemoveAll(stagingDir)
 		}
-		if err := writeShimTreeFiles(fsys, stagingDir, hash); err != nil {
+		if err := writeShimTreeFiles(fsys, stagingDir, hash, tillrRunBin); err != nil {
 			cleanupStaging()
 			return "", err
 		}
@@ -359,13 +451,13 @@ func stageShimTreeFromFS(fsys fs.FS, durableShimDir string) (string, error) {
 	// A previous staging of the same run left read-only entries; make them replaceable.
 	_ = os.Chmod(durableShimDir, 0o755)
 	_ = os.Chmod(filepath.Join(durableShimDir, laneShimsBinName), 0o755)
-	if err := writeShimTreeFiles(fsys, durableShimDir, hash); err != nil {
+	if err := writeShimTreeFiles(fsys, durableShimDir, hash, tillrRunBin); err != nil {
 		return "", err
 	}
 	return durableShimDir, nil
 }
 
-func writeShimTreeFiles(fsys fs.FS, shimDir, hash string) error {
+func writeShimTreeFiles(fsys fs.FS, shimDir, hash, tillrRunBin string) error {
 	if err := os.MkdirAll(filepath.Join(shimDir, laneShimsBinName), 0o755); err != nil {
 		return Internalf("creating the shim directory %q: %v", shimDir, err)
 	}
@@ -384,6 +476,17 @@ func writeShimTreeFiles(fsys fs.FS, shimDir, hash string) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		dst := filepath.Join(shimDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return Internalf("creating %q: %v", filepath.Dir(dst), err)
+		}
+		if tillrRunBin != "" && name == laneShimsBinName+"/git" {
+			_ = os.Remove(dst)
+			if err := os.Symlink(tillrRunBin, dst); err != nil {
+				return Internalf("symlinking %q -> %q: %v", dst, tillrRunBin, err)
+			}
+			continue
+		}
 		data, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			return Internalf("reading embedded shim %q: %v", name, err)
@@ -391,10 +494,6 @@ func writeShimTreeFiles(fsys fs.FS, shimDir, hash string) error {
 		mode := os.FileMode(0o444)
 		if path.Dir(name) == laneShimsBinName {
 			mode = 0o555
-		}
-		dst := filepath.Join(shimDir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return Internalf("creating %q: %v", filepath.Dir(dst), err)
 		}
 		if err := writeReadOnly(dst, data, mode); err != nil {
 			return err

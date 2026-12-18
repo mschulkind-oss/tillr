@@ -34,9 +34,25 @@ import (
 // goroutine. Tracing off, each flush is one atomic load.
 func main() {
 	defer store.FlushSQLiteTraceAtExit()
-	code := dispatch(os.Args[1:])
+	code := dispatchArgs(os.Args)
 	store.FlushSQLiteTraceAtExit()
 	os.Exit(code)
+}
+
+// dispatchArgs handles multi-call argv[0] dispatch (such as the git lane shim)
+// before falling through to normal tillr-run subcommand dispatch.
+func dispatchArgs(argv []string) int {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "git" {
+		if len(argv) == 1 && os.Getenv("TILLR_SHIM_GIT_PROBE") == "1" {
+			fmt.Println("tillr-shim-git")
+			return 0
+		}
+		return run.ShimGitMain(argv[1:])
+	}
+	if len(argv) == 0 {
+		return dispatch(nil)
+	}
+	return dispatch(argv[1:])
 }
 
 // dispatch runs one face and answers its exit code. It is not named run because the
