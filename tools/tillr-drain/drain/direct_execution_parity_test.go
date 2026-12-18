@@ -130,6 +130,7 @@ func TestFilingReadSkipsAlreadyScopedItemsAndScoutsUnscoped(t *testing.T) {
 
 	t.Run("vague unscoped filed request still runs filing-read on scout", func(t *testing.T) {
 		f, l := generatedFixture(t)
+		installWorkflowDefinition(t, f)
 		l.cfg.Policy.Seats["scout"] = "fixture"
 		id := fileFixtureRequestWith(t, f, "Improve error handling across the queue.\n", "build", item.SingleWorkerWorkflow, []string{"tools/"}, false)
 		d := planFor(t, l, id)
