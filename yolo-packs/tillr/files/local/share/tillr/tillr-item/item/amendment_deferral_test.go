@@ -119,6 +119,18 @@ func TestRecordAmendmentDeferralAndMove(t *testing.T) {
 		if edgeAID == "" {
 			t.Fatal("missing edge-a follow-up")
 		}
+		for _, dc := range sum.Cases {
+			var n int
+			if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, dc.FollowupID, origID).Scan(&n); err != nil {
+				return err
+			}
+			if dc.Existing && n != 0 {
+				t.Fatalf("linked existing %s gained %d blocked_by edges on origin, want 0", dc.FollowupID, n)
+			}
+			if !dc.Existing && n != 1 {
+				t.Fatalf("new follow-up %s (%s) has %d blocked_by edges on origin, want 1", dc.FollowupID, dc.Label, n)
+			}
+		}
 		fw, err := item.RequestWords(r, edgeAID)
 		if err != nil {
 			return err

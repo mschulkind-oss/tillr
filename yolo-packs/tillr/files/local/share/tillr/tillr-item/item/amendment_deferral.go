@@ -206,6 +206,7 @@ func recordDeferrals(ctx context.Context, tx *store.Tx, itemID, amendmentID stri
 				FiledBy:     origFiledBy,
 				Ordinary:    !origExpress && !origExclusive,
 				Exclusive:   origExclusive,
+				BlockedBy:   []string{itemID},
 				Destination: Destination{To: "last"},
 				At:          at,
 				By:          "design",
