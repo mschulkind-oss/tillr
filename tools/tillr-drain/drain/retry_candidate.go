@@ -151,6 +151,42 @@ func retryCandidate(p *planner, itemID, runID string) *RetryCandidate {
 		c.Available = baseErr == nil && headErr == nil
 		c.CommitsLost = !c.Available
 	}
+	if c.Available && held && hold.Kind == ObstacleTrunk && p.DocumentRoot != "" {
+		target := ""
+		if p.Tick.StartRefs != nil && p.Tick.StartRefs.Green != "" {
+			target = p.Tick.StartRefs.Green
+		} else if p.Tick.StartRefs != nil && p.Tick.StartRefs.Tip != "" {
+			target = p.Tick.StartRefs.Tip
+		} else {
+			if raw, err := exec.Command("git", "-C", p.DocumentRoot, "rev-parse", "--verify", "--quiet", trunkBranchFor(p.DocumentRoot)+"^{commit}").Output(); err == nil {
+				target = strings.TrimSpace(string(raw))
+			}
+		}
+		isAncestor := func(anc, desc string) bool {
+			if _, ferr, handled := boundaryPkg.RevParseFast(p.DocumentRoot, "merge-base", "--is-ancestor", anc, desc); handled {
+				return ferr == nil
+			}
+			return exec.Command("git", "-C", p.DocumentRoot, "merge-base", "--is-ancestor", anc, desc).Run() == nil
+		}
+		if target != "" && target != c.BaseSHA && isAncestor(c.BaseSHA, target) {
+			replayedHead, conflict, err := joinmerge.ReplayRange(context.Background(), p.DocumentRoot, c.BaseSHA, c.HeadSHA, target)
+			if err == nil {
+				c.ReplayedFrom, c.KeptBaseSHA = c.HeadSHA, c.BaseSHA
+				if len(conflict) > 0 {
+					c.Available, c.ReplayConflict = false, conflict
+					c.WorkerSession = nil
+				} else {
+					c.BaseSHA, c.HeadSHA = target, replayedHead
+					if c.WorkerSession != nil {
+						c.WorkerSession.BaseSHA, c.WorkerSession.HeadSHA = target, replayedHead
+						if c.WorkerSession.NodeBaseSHA == c.KeptBaseSHA {
+							c.WorkerSession.NodeBaseSHA = target
+						}
+					}
+				}
+			}
+		}
+	}
 	return c
 }
 
