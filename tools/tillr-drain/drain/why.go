@@ -1463,7 +1463,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				if err != nil {
 					return WhyAnswer{}, readFailure(err)
 				}
-				if err := splitWait(r, &row, it.ItemID, required, states, def); err != nil {
+				if err := splitWait(r, &row, it.ItemID, required, states, closeReasons, findings, def); err != nil {
 					return WhyAnswer{}, readFailure(err)
 				}
 			} else if waiting != nil && waiting.Waiter != "" {
@@ -1939,7 +1939,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		}
 	}
 	answer.Conditions = buildConditionGroupsWithMeta(condInputs, tick.StorePath, condConfigs, conditionMeta)
-	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
+	decorateSplitParents(&answer, splits, states, closeReasons, findings, splitStates, def)
 	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)
 	decoratePathHolds(&answer)

@@ -77,11 +77,11 @@ func FileSplit(ctx context.Context, root, path, parent string, input io.Reader, 
 
 // splitWait describes a blocked parent without releasing it, reading the current
 // split-closing state when all required parts have landed.
-func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, states map[string]string, def definition.Definition) error {
+func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, states, closeReasons map[string]string, findings map[string]bool, def definition.Definition) error {
 	row.ClassSource = "store"
 	row.WaitingOn = []string{}
 	for _, id := range blockers {
-		if states[id] != StateLanded {
+		if !splitclosing.RequiredPartSatisfied(states[id], closeReasons[id], findings[id]) {
 			row.WaitingOn = append(row.WaitingOn, id)
 		}
 	}
@@ -147,7 +147,7 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 	return nil
 }
 
-func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStatement, states, closeReasons map[string]string, splitStates map[string]splitclosing.State, def definition.Definition) {
+func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStatement, states, closeReasons map[string]string, findings map[string]bool, splitStates map[string]splitclosing.State, def definition.Definition) {
 	if len(splits) == 0 || len(answer.Rows) == 0 {
 		return
 	}
@@ -185,12 +185,16 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 			case finishedState(def, partState):
 				sp.Closed++
 				if req {
-					if item.IsDefectiveClose(partState, closeReasons[partID]) {
+					switch {
+					case item.IsDefectiveClose(partState, closeReasons[partID]):
 						defectiveRequired = append(defectiveRequired, partID)
-					} else {
+						unlandedRequired = append(unlandedRequired, partID)
+					case splitclosing.RequiredPartSatisfied(partState, closeReasons[partID], findings[partID]):
+						sp.RequiredLanded++
+					default:
 						closedRequired = append(closedRequired, partID)
+						unlandedRequired = append(unlandedRequired, partID)
 					}
-					unlandedRequired = append(unlandedRequired, partID)
 				}
 			default:
 				if req {

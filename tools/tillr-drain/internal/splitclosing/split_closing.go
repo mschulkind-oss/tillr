@@ -825,6 +825,16 @@ func WriteAtomicJSON(path string, v any) error {
 	return nil
 }
 
+// RequiredPartSatisfied reports whether a required split part has met its requirement: it
+// landed, or it closed with a verified no_change finding, which proves the requirement
+// already holds on the trunk. A defective close never satisfies the requirement.
+func RequiredPartSatisfied(state, closeReason string, hasFinding bool) bool {
+	if state == drainmodel.StateLanded {
+		return true
+	}
+	return hasFinding && state == "closed" && !item.IsDefectiveClose(state, closeReason)
+}
+
 func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error) {
 	if env.NonLanding {
 		return AdvanceResult{}, nil
@@ -876,9 +886,10 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			}
 			for _, partID := range required {
 				var partState, closeReason string
-				if err := r.QueryRow(`SELECT state, close_reason FROM items WHERE item_id=?`, partID).Scan(&partState, &closeReason); err != nil {
+				var hasFinding bool
+				if err := r.QueryRow(`SELECT state, close_reason, COALESCE(finding, '') != '' FROM items WHERE item_id=?`, partID).Scan(&partState, &closeReason, &hasFinding); err != nil {
 					if strings.Contains(err.Error(), "no such column: close_reason") {
-						if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, partID).Scan(&partState); err != nil {
+						if err := r.QueryRow(`SELECT state, COALESCE(finding, '') != '' FROM items WHERE item_id=?`, partID).Scan(&partState, &hasFinding); err != nil {
 							return err
 						}
 					} else {
@@ -892,7 +903,7 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 					}
 					defectiveParts = append(defectiveParts, findings)
 				}
-				if partState != drainmodel.StateLanded {
+				if !RequiredPartSatisfied(partState, closeReason, hasFinding) {
 					allLanded = false
 				}
 			}
