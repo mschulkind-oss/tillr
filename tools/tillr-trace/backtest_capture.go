@@ -23,6 +23,16 @@ import (
 // any absolute prefix, such as /repo/.tillr/lanes/<id>/worktree.
 var backtestLanePath = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/(?:lanes|items)/[^/\\s`'\"()<>]+/worktree")
 
+// backtestLoopArtifacts matches a historical live run artifacts directory, such as
+// /repo/.tillr/loop/<run-id>/artifacts. A replayed brief that writes there would
+// write into the live store.
+var backtestLoopArtifacts = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/loop/[^/\\s`'\"()<>]+/artifacts\\b")
+
+// backtestReviewProtocolNote is appended to a replayed review brief. It states
+// which footer each review verdict must end with, because a rejection that ends
+// with RESULT: done scores as an approval.
+const backtestReviewProtocolNote = "Benchmark protocol: end with `RESULT: done` only to APPROVE the candidate, `RESULT: failed` to REQUEST CHANGES or REJECT it, and `RESULT: blocked` only if the review cannot be completed."
+
 // backtestCheckCommand names the commands whose exit codes count as objective
 // verification in a replayed stream.
 var backtestCheckCommand = regexp.MustCompile(`\b(go test|go vet|just|vantage-check|pytest|npm test|cargo test|make test|repo-gate)\b`)
@@ -46,6 +56,17 @@ type BacktestCheckOutput struct {
 // replayed prompt at the isolated checkout.
 func rewriteBacktestPrompt(prompt, worktree string) string {
 	return backtestLanePath.ReplaceAllLiteralString(prompt, worktree)
+}
+
+// frameBacktestBrief prepares the brief a candidate receives for one cell. Live
+// lane paths point at the isolated checkout, live run artifacts directories point
+// at the cell's scratch directory, and a review brief gets the verdict protocol.
+func frameBacktestBrief(c BacktestCase, worktree, scratch string) string {
+	brief := backtestLoopArtifacts.ReplaceAllLiteralString(rewriteBacktestPrompt(c.Prompt, worktree), scratch)
+	if c.Seat == "review" {
+		brief += "\n\n" + backtestReviewProtocolNote + "\n"
+	}
+	return brief
 }
 
 // backtestGit runs git in dir with the hermetic environment of evalGitEnv, and

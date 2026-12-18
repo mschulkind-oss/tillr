@@ -29,6 +29,21 @@ const (
 
 var backtestFooter = regexp.MustCompile(`RESULT: (done|blocked|failed|trunk-broken)`)
 
+// backtestRejectionHeader is an explicit review rejection written in a final
+// message, such as `Verdict: CHANGES REQUESTED` or `REVIEW: candidate rejected.`.
+var backtestRejectionHeader = regexp.MustCompile(`(?im)^[\s*#_>-]*(?:verdict:\s*changes requested|review:\s*candidate rejected)`)
+
+// backtestRejectedDone reports whether a final text rejects the candidate and
+// still ends on a RESULT: done footer, which reads as an approval. The rejection
+// header must come before that footer.
+func backtestRejectedDone(text string) bool {
+	m := backtestFooter.FindAllStringSubmatchIndex(text, -1)
+	if len(m) == 0 || text[m[len(m)-1][2]:m[len(m)-1][3]] != "done" {
+		return false
+	}
+	return backtestRejectionHeader.MatchString(text[:m[len(m)-1][0]])
+}
+
 // backtestVerdictFromText maps the last RESULT footer in a final assistant text
 // to PASS (done), BLOCKED (blocked) or FAIL (any other footer). No footer is "",
 // which is no verdict. BLOCKED is no judgement: the run could not reach one.
@@ -88,6 +103,9 @@ type backtestStream struct {
 	CostUSD float64
 	// finalText is the text of the last assistant message; the verdict reads it.
 	finalText string
+	// RejectedDone is whether the final message rejects the candidate under an
+	// explicit header yet ends with RESULT: done.
+	RejectedDone bool
 	// Error is the errorMessage of an assistant message that stopped with
 	// stopReason "error". An errored stream has no verdict.
 	Error string
@@ -141,6 +159,7 @@ func parseBacktestStream(raw []byte) backtestStream {
 		s.CostUSD += t.Message.Usage.Cost.Total
 	}
 	s.Verdict = backtestVerdictFromText(s.finalText)
+	s.RejectedDone = backtestRejectedDone(s.finalText)
 	if s.Error != "" {
 		s.Verdict = ""
 	}
@@ -512,10 +531,12 @@ func backtestReportVerdict(dir, reportRef string) string {
 type BacktestOutcome struct {
 	Status  string // ok, timeout, error, no-footer, failed, blocked
 	Verdict string // PASS, FAIL, BLOCKED, or "" when there is no footer or the stream errored
-	Error   string // the Pi errorMessage when Status is error
-	CostUSD float64
-	Tokens  int64
-	WallMS  int64
+	// VerdictNote says why Verdict differs from the stream's own footer; empty otherwise.
+	VerdictNote string
+	Error       string // the Pi errorMessage when Status is error
+	CostUSD     float64
+	Tokens      int64
+	WallMS      int64
 }
 
 // BacktestJob is what a runner receives: the case, the candidate, a detached
@@ -575,6 +596,10 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	raw, _ := os.ReadFile(job.ArtifactFile)
 	stream := parseBacktestStream(raw)
 	out := BacktestOutcome{Verdict: stream.Verdict, Error: stream.Error, CostUSD: stream.CostUSD, Tokens: stream.Tokens, WallMS: wall}
+	if job.Case.Seat == "review" && stream.RejectedDone {
+		out.Verdict = "FAIL"
+		out.VerdictNote = "final message rejects the candidate but ends with RESULT: done; scored FAIL"
+	}
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		out.Status = "timeout"
@@ -671,12 +696,13 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	promptFile := filepath.Join(o.WorkRoot, "prompts", stem+".md")
 	artifact := filepath.Join(o.WorkRoot, "artifacts", stem+".jsonl")
 	diffFile := filepath.Join(o.WorkRoot, "artifacts", stem+".diff")
-	for _, dir := range []string{filepath.Dir(promptFile), filepath.Dir(artifact)} {
+	scratch := filepath.Join(o.WorkRoot, "scratch", stem, "artifacts")
+	for _, dir := range []string{filepath.Dir(promptFile), filepath.Dir(artifact), scratch} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fail(err)
 		}
 	}
-	if err := os.WriteFile(promptFile, []byte(rewriteBacktestPrompt(c.Prompt, work)), 0o644); err != nil {
+	if err := os.WriteFile(promptFile, []byte(frameBacktestBrief(c, work, scratch)), 0o644); err != nil {
 		return fail(err)
 	}
 	runHome := filepath.Join(o.WorkRoot, "homes", stem)

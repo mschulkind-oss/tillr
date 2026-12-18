@@ -791,3 +791,90 @@ func TestBacktestBlockedIsSeparateFromFail(t *testing.T) {
 			got.Blocked, got.FalseReject, got.FalsePass, got.Agree, got.Valid)
 	}
 }
+
+// A replayed brief that writes into a live .tillr/loop run artifacts directory is
+// pointed at the cell's scratch directory, so the live store is never written.
+func TestBacktestBriefRedirectsLoopArtifactsToScratch(t *testing.T) {
+	brief := "mkdir -p /workspace/.tillr/loop/run-7/artifacts and write /workspace/.tillr/loop/run-7/artifacts/review.md; lane /srv/repo/.tillr/lanes/lane-1/worktree/main.go"
+	c := BacktestCase{Seat: "build", Prompt: brief}
+	got := frameBacktestBrief(c, "/isolated", "/scratch/cell/artifacts")
+	want := "mkdir -p /scratch/cell/artifacts and write /scratch/cell/artifacts/review.md; lane /isolated/main.go"
+	if got != want {
+		t.Fatalf("framed brief = %q, want %q", got, want)
+	}
+	if strings.Contains(got, ".tillr/") {
+		t.Fatalf("a live .tillr path survived: %q", got)
+	}
+}
+
+// A review brief ends with the one-line verdict protocol; other seats get none.
+func TestBacktestReviewBriefCarriesVerdictProtocol(t *testing.T) {
+	review := frameBacktestBrief(BacktestCase{Seat: "review", Prompt: "review the diff"}, "/w", "/s")
+	if !strings.HasSuffix(review, backtestReviewProtocolNote+"\n") {
+		t.Fatalf("review brief lacks the protocol note: %q", review)
+	}
+	for _, want := range []string{"RESULT: done", "RESULT: failed", "RESULT: blocked"} {
+		if !strings.Contains(backtestReviewProtocolNote, want) {
+			t.Fatalf("protocol note does not name %q: %q", want, backtestReviewProtocolNote)
+		}
+	}
+	build := frameBacktestBrief(BacktestCase{Seat: "build", Prompt: "build it"}, "/w", "/s")
+	if build != "build it" {
+		t.Fatalf("build brief = %q, want unchanged", build)
+	}
+}
+
+// A final message that rejects the candidate under an explicit header and still
+// ends with RESULT: done is a rejection, not an approval.
+func TestBacktestRejectedDoneScoresFailOnReview(t *testing.T) {
+	rejected := backtestTurnLine("assistant", "REVIEW: candidate rejected.\nUnmet: criterion 2.\nRESULT: done")
+	if s := parseBacktestStream([]byte(rejected + "\n")); !s.RejectedDone || s.Verdict != "PASS" {
+		t.Fatalf("stream rejected/verdict = %v/%q, want true/PASS as the raw footer", s.RejectedDone, s.Verdict)
+	}
+	dir := backtestFixtureDir(t)
+	stub := filepath.Join(dir, "pi")
+	stream := filepath.Join(dir, "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(rejected+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ncat "+stream+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(prompt, []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job := BacktestJob{
+		Candidate:    BacktestCandidate{Label: "mai", Model: "github-copilot/mai-code-2"},
+		Worktree:     dir,
+		PromptFile:   prompt,
+		ArtifactFile: filepath.Join(dir, "artifact.jsonl"),
+	}
+	job.Case.Seat = "review"
+	out := PiRunner{Bin: stub}.RunCase(t.Context(), job)
+	if out.Verdict != "FAIL" || out.VerdictNote == "" || out.Status != "ok" {
+		t.Fatalf("review verdict/note/status = %q/%q/%q, want FAIL with note, ok", out.Verdict, out.VerdictNote, out.Status)
+	}
+	job.Case.Seat = "build"
+	if out := (PiRunner{Bin: stub}).RunCase(t.Context(), job); out.Verdict != "PASS" || out.VerdictNote != "" {
+		t.Fatalf("build verdict/note = %q/%q, want PASS with no note", out.Verdict, out.VerdictNote)
+	}
+}
+
+// A plain RESULT: done, and a rejection that already ends RESULT: failed, keep
+// their verdicts; the guardrail only changes rejected-then-done.
+func TestBacktestRejectedDoneLeavesOtherFootersAlone(t *testing.T) {
+	cases := map[string]bool{
+		"all good\nRESULT: done":                               false,
+		"REVIEW: candidate rejected.\nRESULT: failed":          false,
+		"Verdict: CHANGES REQUESTED\nRESULT: failed":           false,
+		"RESULT: done\nREVIEW: candidate rejected.":            false,
+		"**Verdict: CHANGES REQUESTED**\nfix it\nRESULT: done": true,
+		"review: Candidate Rejected\nRESULT: done":             true,
+	}
+	for text, want := range cases {
+		if got := backtestRejectedDone(text); got != want {
+			t.Fatalf("backtestRejectedDone(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
