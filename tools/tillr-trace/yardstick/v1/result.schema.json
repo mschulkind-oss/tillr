@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "case_id", "revision", "pair_id", "units", "status", "baseline", "treatment", "same_input", "change"],
+  "properties": {
+    "version": {"const": "1"},
+    "case_id": {"$ref": "#/$defs/text"},
+    "revision": {"$ref": "#/$defs/text"},
+    "pair_id": {"$ref": "#/$defs/text"},
+    "units": {"enum": ["synthetic", "measured"]},
+    "status": {"enum": ["compared", "incomplete", "fault", "inconclusive"]},
+    "baseline": {"$ref": "#/$defs/arm"},
+    "treatment": {"$ref": "#/$defs/arm"},
+    "same_input": {"type": ["boolean", "null"]},
+    "change": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["correct", "tokens", "searches", "cost_micros"],
+      "properties": {
+        "correct": {"type": "integer", "minimum": -1, "maximum": 1},
+        "tokens": {"type": ["integer", "null"]},
+        "searches": {"type": ["integer", "null"]},
+        "cost_micros": {"type": ["integer", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "arm": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["selected_id", "correct", "selected", "total"],
+      "properties": {
+        "selected_id": {"type": ["string", "null"], "minLength": 1},
+        "correct": {"type": ["boolean", "null"]},
+        "selected": {},
+        "total": {"$ref": "#/$defs/usage"}
+      },
+      "if": {"properties": {"selected_id": {"type": "null"}}},
+      "then": {
+        "properties": {
+          "correct": {"type": "null"},
+          "selected": {"type": "null"}
+        }
+      },
+      "else": {
+        "properties": {
+          "selected": {
+            "$ref": "#/$defs/usage",
+            "properties": {
+              "tokens": {"maximum": 2147483647},
+              "searches": {"maximum": 2147483647},
+              "cost_micros": {"maximum": 2147483647}
+            }
+          }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tokens", "searches", "cost_micros"],
+      "properties": {
+        "tokens": {"type": ["integer", "null"], "minimum": 0},
+        "searches": {"type": ["integer", "null"], "minimum": 0},
+        "cost_micros": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "version": "1",
+  "case_id": "regression",
+  "revision": "demo-v1",
+  "pair_id": "current",
+  "units": "synthetic",
+  "status": "compared",
+  "baseline": {
+    "selected_id": "b1",
+    "correct": true,
+    "selected": {
+      "tokens": 100,
+      "searches": 2,
+      "cost_micros": 10
+    },
+    "total": {
+      "tokens": 100,
+      "searches": 2,
+      "cost_micros": 10
+    }
+  },
+  "treatment": {
+    "selected_id": "t1",
+    "correct": false,
+    "selected": {
+      "tokens": 60,
+      "searches": 0,
+      "cost_micros": 6
+    },
+    "total": {
+      "tokens": 60,
+      "searches": 0,
+      "cost_micros": 6
+    }
+  },
+  "same_input": false,
+  "change": {
+    "correct": -1,
+    "tokens": -40,
+    "searches": -2,
+    "cost_micros": -4
+  }
+}

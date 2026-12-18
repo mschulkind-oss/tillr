@@ -104,6 +104,13 @@ func tillrTraceSchema() discovery.Schema {
 				Usage:   "tillr-trace backtest-aggregate [--json] [--out FILE] SUMMARY...",
 				Example: "tillr-trace backtest-aggregate --json repo-a.json repo-b.json",
 			},
+			{
+				Name:    "yardstick",
+				Group:   "Evaluate",
+				Short:   "Validate and score a Yardstick v1 paired-comparison case JSON",
+				Usage:   "tillr-trace yardstick [--out FILE] CASE_JSON",
+				Example: "tillr-trace yardstick tools/tillr-trace/yardstick/v1/examples/savings.case.json",
+			},
 		},
 	}
 }

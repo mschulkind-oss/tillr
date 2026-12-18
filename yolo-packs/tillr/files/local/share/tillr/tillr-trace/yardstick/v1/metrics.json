@@ -1,0 +1,12 @@
+{
+  "version": "1",
+  "direction": "treatment minus baseline",
+  "metrics": {
+    "correct": {"unit": "decision", "scope": "selected", "rule": "1 for exact match to expected, 0 for mismatch, unknown on fault"},
+    "tokens": {"unit": "token", "scope": "total", "rule": "Input plus output across all model calls, counting cached input once per call"},
+    "searches": {"unit": "call", "scope": "total", "rule": "Search tool invocations including failed calls; not evidence retrieved"},
+    "cost_micros": {"unit": "millionth of USD", "scope": "total", "rule": "Attributed attempt cost under one fixed pricing policy; unknown if attribution is unavailable"}
+  },
+  "synthetic": "Numbers in synthetic cases are illustrative units only, never observations or prices.",
+  "missing": "Omit unavailable usage fields. An unknown component makes its total and change unknown."
+}

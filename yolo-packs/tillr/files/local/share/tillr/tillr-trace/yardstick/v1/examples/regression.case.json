@@ -1,0 +1,41 @@
+{
+  "version": "1",
+  "case_id": "regression",
+  "revision": "demo-v1",
+  "pair_id": "current",
+  "units": "synthetic",
+  "settings": {
+    "model": "demo",
+    "backend": "script",
+    "effort": "fixed",
+    "tools": "read",
+    "policy": "v1"
+  },
+  "expected": "no-decision",
+  "attempts": [
+    {
+      "arm": "baseline",
+      "id": "b1",
+      "pair_id": "current",
+      "input_sha256": "0ab54cef1f4ce7b3c5dad4e1217c609124f29fc17cd08fe0989e42794aa8a904",
+      "decision": "no-decision",
+      "usage": {
+        "tokens": 100,
+        "searches": 2,
+        "cost_micros": 10
+      }
+    },
+    {
+      "arm": "treatment",
+      "id": "t1",
+      "pair_id": "current",
+      "input_sha256": "d738cce6c0bf7a2f68d630f4e57ba138f4cdc27ff7170e378eef0f68d76b497a",
+      "decision": "alpha",
+      "usage": {
+        "tokens": 60,
+        "searches": 0,
+        "cost_micros": 6
+      }
+    }
+  ]
+}

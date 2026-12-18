@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "case_id", "revision", "pair_id", "settings", "units", "expected", "attempts"],
+  "properties": {
+    "version": {"const": "1"},
+    "case_id": {"$ref": "#/$defs/text"},
+    "revision": {"$ref": "#/$defs/text"},
+    "pair_id": {"$ref": "#/$defs/text"},
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "backend", "effort", "tools", "policy"],
+      "properties": {
+        "model": {"$ref": "#/$defs/text"},
+        "backend": {"$ref": "#/$defs/text"},
+        "effort": {"$ref": "#/$defs/text"},
+        "tools": {"$ref": "#/$defs/text"},
+        "policy": {"$ref": "#/$defs/text"}
+      }
+    },
+    "units": {"enum": ["synthetic", "measured"]},
+    "expected": {"$ref": "#/$defs/text"},
+    "attempts": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/attempt"}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "count": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arm", "id", "pair_id", "input_sha256", "decision", "usage"],
+      "properties": {
+        "arm": {"enum": ["baseline", "treatment"]},
+        "id": {"$ref": "#/$defs/text"},
+        "pair_id": {"$ref": "#/$defs/text"},
+        "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64},
+        "decision": {"type": ["string", "null"], "minLength": 1},
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tokens": {"$ref": "#/$defs/count"},
+            "searches": {"$ref": "#/$defs/count"},
+            "cost_micros": {"$ref": "#/$defs/count"}
+          }
+        }
+      }
+    }
+  }
+}
