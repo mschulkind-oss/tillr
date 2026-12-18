@@ -58,13 +58,14 @@ func TestGoldfishCLIAntiRot(t *testing.T) {
 	for _, bin := range m.Binaries {
 		bin := bin
 		t.Run(bin.Name, func(t *testing.T) {
+			t.Parallel()
 			buildDir := t.TempDir()
 			binPath := filepath.Join(buildDir, bin.Name)
 			modDir := filepath.Join(repoRoot, filepath.FromSlash(bin.Module))
 
 			buildCtx, buildCancel := context.WithTimeout(context.Background(), hangGuard)
 			defer buildCancel()
-			buildCmd := exec.CommandContext(buildCtx, "go", "-C", modDir, "build", "-o", binPath, bin.Pkg)
+			buildCmd := exec.CommandContext(buildCtx, "go", "-C", modDir, "build", "-buildvcs=false", "-ldflags=-s -w", "-o", binPath, bin.Pkg)
 			buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 			if out, err := buildCmd.CombinedOutput(); err != nil {
 				t.Fatalf("build %s (%s %s): %v\n%s", bin.Name, bin.Module, bin.Pkg, err, string(out))
@@ -74,6 +75,7 @@ func TestGoldfishCLIAntiRot(t *testing.T) {
 			for _, probe := range bin.Probes {
 				probe := probe
 				t.Run("probe/"+probe.Name, func(t *testing.T) {
+					t.Parallel()
 					cwd := t.TempDir()
 					home := t.TempDir()
 
