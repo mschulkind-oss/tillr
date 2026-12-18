@@ -12,13 +12,13 @@ import (
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
-                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,backtest,backtest-aggregate} ...
+                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate} ...
 
 Answers over recorded run artifacts, read on demand. Never a source of truth,
 and keeps nothing: every command reads the artifacts it needs and writes no file.
 
 positional arguments:
-  {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,backtest,backtest-aggregate}
+  {tick,audit,run,cost,discrepancies,refusals,slow,cpu,eval-mine,eval-run,eval-diff,benchmark,benchmark-aggregate}
     tick                one tick, in order
     audit               one run: asked, ran, changed, cost
     run                 one run's row, events and claims, as JSON (what tillr-view reads)
@@ -30,8 +30,8 @@ positional arguments:
     eval-mine           mine a replayable task corpus from the store (read-only)
     eval-run            replay a corpus in isolated worktrees and write a provenance manifest
     eval-diff           compare two evaluation manifests
-    backtest            replay recorded nodes against candidate models, read-only over the store
-    backtest-aggregate  combine sanitized backtest summaries from several repos into one decision report
+    benchmark           replay recorded nodes against candidate models, read-only over the store
+    benchmark-aggregate combine sanitized benchmark summaries from several repos into one decision report
 
 options:
   -h, --help            show this help message and exit
@@ -72,10 +72,10 @@ func subHelp(cmd string) string {
 		return "usage: tillr-trace eval-run --corpus FILE --config NAME --out DIR --agent-cmd CMD [--repo DIR] [--provider P] [--model M] [--effort E] [--policy FILE] [--context-dag SHA] [--compaction-mode MODE] [--brief-template FILE] [--briefing FILE]... [--skill-dir DIR]... [--cache-state S] [--timeout D]\n\nOperator-invoked. Replays each task in a detached git worktree at its base_sha, runs CMD there (env EVAL_PROMPT_FILE, EVAL_WORKTREE, EVAL_METRICS_FILE, EVAL_TASK_ID, EVAL_SEAT, EVAL_CONFIG, EVAL_MODEL, EVAL_PROVIDER, EVAL_EFFORT, EVAL_CONTEXT_DAG, EVAL_COMPACTION_MODE), and writes DIR/manifest.json with the provenance. CMD may write EVAL_METRICS_FILE as JSON (turns, search_calls, bash_calls, tokens, cost_usd, outcome); wall time is always measured.\n"
 	case "eval-diff":
 		return "usage: tillr-trace eval-diff MANIFEST_A MANIFEST_B\n\nPrints provenance differences, per-task and aggregate deltas (b minus a) of turns, search/bash calls, wall time, tokens, cost and outcome. A directory argument means its manifest.json.\n"
-	case "backtest":
-		return "usage: tillr-trace backtest [-h] --candidate SPEC... [--seat SEAT] [--node NODE] [--run RUN]... [--item ITEM]... [--limit N] [--balanced] [--since RFC3339] [--repo DIR] [--concurrency N] [--timeout D] [--work-root DIR] [--dry-run] [--repo-tag TAG] [--summary-out FILE] [--out FILE] [--json-out FILE] [--track2-out FILE]\n\nReplays the recorded brief of each completed node of the seat against every candidate, in detached worktrees at the run's base_sha, and scores each candidate against the recorded RESULT footer. Opens the store read-only and never writes the checkout or the store. Default work root is under $YOLO_DURABLE_DIR, else a temp dir; each worktree is removed after its cell. --summary-out writes the sanitized summary (no paths, SHAs, ids or brief text) for backtest-aggregate.\n"
-	case "backtest-aggregate":
-		return "usage: tillr-trace backtest-aggregate [-h] [--json] [--out FILE] SUMMARY...\n\nCombines one or more summary JSON files from backtest --summary-out, one per repo, for the same seat and node. Prints weighted overall totals per candidate and a per-repo breakdown, as Markdown, or as JSON with --json. Refuses summaries of a different seat or node and repeated repo tags.\n"
+	case "benchmark", "backtest":
+		return "usage: tillr-trace benchmark [-h] --candidate SPEC... [--seat SEAT] [--node NODE] [--run RUN]... [--item ITEM]... [--limit N] [--balanced] [--since RFC3339] [--repo DIR] [--concurrency N] [--timeout D] [--work-root DIR] [--dry-run] [--repo-tag TAG] [--summary-out FILE] [--out FILE] [--json-out FILE] [--track2-out FILE]\n\nReplays the recorded brief of each completed node of the seat against every candidate, in detached worktrees at the run's base_sha, and scores each candidate against the recorded RESULT footer. Opens the store read-only and never writes the checkout or the store. Default work root is under $YOLO_DURABLE_DIR, else a temp dir; each worktree is removed after its cell. --summary-out writes the sanitized summary (no paths, SHAs, ids or brief text) for benchmark-aggregate.\n"
+	case "benchmark-aggregate", "backtest-aggregate":
+		return "usage: tillr-trace benchmark-aggregate [-h] [--json] [--out FILE] SUMMARY...\n\nCombines one or more summary JSON files from benchmark --summary-out, one per repo, for the same seat and node. Prints weighted overall totals per candidate and a per-repo breakdown, as Markdown, or as JSON with --json. Refuses summaries of a different seat or node and repeated repo tags.\n"
 	default:
 		return mainUsage
 	}
@@ -157,7 +157,7 @@ func runCLI(args []string) int {
 	rest := args[i+1:]
 
 	switch cmd {
-	case "eval-mine", "eval-run", "eval-diff", "backtest", "backtest-aggregate":
+	case "eval-mine", "eval-run", "eval-diff", "benchmark", "benchmark-aggregate", "backtest", "backtest-aggregate":
 		for _, a := range rest {
 			if a == "-h" || a == "--help" {
 				fmt.Print(subHelp(cmd))
@@ -170,7 +170,7 @@ func runCLI(args []string) int {
 		return runBacktestCommand(cmd, rest, storePath, loopDir)
 	case "tick", "audit", "run", "cost", "discrepancies", "refusals", "slow", "cpu":
 	default:
-		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu', 'eval-mine', 'eval-run', 'eval-diff', 'backtest', 'backtest-aggregate')", cmd))
+		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu', 'eval-mine', 'eval-run', 'eval-diff', 'benchmark', 'benchmark-aggregate')", cmd))
 	}
 
 	// Parse subcommand arguments.

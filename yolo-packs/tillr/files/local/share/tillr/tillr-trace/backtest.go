@@ -1039,7 +1039,7 @@ func buildBacktestAggregate(sums []BacktestSummary) (BacktestAggregate, error) {
 
 func renderBacktestAggregate(agg BacktestAggregate) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Backtest decision: seat %s, node %s\n\n", agg.Seat, agg.Node)
+	fmt.Fprintf(&b, "# Benchmark decision: seat %s, node %s\n\n", agg.Seat, agg.Node)
 	fmt.Fprintf(&b, "Repos: %s\n\n", strings.Join(agg.Repos, ", "))
 	b.WriteString("## Overall (weighted across repos)\n\n")
 	b.WriteString("| Candidate | Cases | Total Cost | Avg Wall | Agree | Agree Rate | False-Pass | False-Reject | Timeout / No-Footer / Blocked |\n")
@@ -1108,7 +1108,7 @@ func fmtRatio(p *float64) string {
 
 func renderBacktestReport(r BacktestReport) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Backtest: seat %s, node %s\n\n", r.Seat, r.Node)
+	fmt.Fprintf(&b, "# Benchmark: seat %s, node %s\n\n", r.Seat, r.Node)
 	fmt.Fprintf(&b, "Cohort: %d cases, %d skipped.\n\n", len(r.Cohort), len(r.Skipped))
 	if r.DryRun {
 		b.WriteString("Dry run: no candidate was run and no worktree was created.\n\n")

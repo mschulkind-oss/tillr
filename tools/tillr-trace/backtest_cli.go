@@ -9,16 +9,24 @@ import (
 	"time"
 )
 
-// runBacktestCommand parses `backtest` and `backtest-aggregate`. Exit codes
+// runBacktestCommand parses `benchmark` and `benchmark-aggregate`, and their
+// silent compatibility aliases `backtest` and `backtest-aggregate`. Exit codes
 // match the other trace commands: 2 for usage, 1 for runtime failures.
 func runBacktestCommand(cmd string, args []string, storePath, loopDir string) int {
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	primary := cmd
+	switch cmd {
+	case "backtest":
+		primary = "benchmark"
+	case "backtest-aggregate":
+		primary = "benchmark-aggregate"
+	}
+	fs := flag.NewFlagSet(primary, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fail := func(err error) int {
 		fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
 		return 1
 	}
-	if cmd == "backtest-aggregate" {
+	if cmd == "benchmark-aggregate" || cmd == "backtest-aggregate" {
 		return runBacktestAggregateCommand(fs, args, fail)
 	}
 	var (
@@ -70,7 +78,7 @@ func runBacktestCommand(cmd string, args []string, storePath, loopDir string) in
 		return dieUsage("--rerun-timeouts takes its cohort and candidates from the directory; drop the selection flags")
 	}
 	if rerunDir == "" && adjudicateDir == "" && len(candidates) == 0 {
-		return dieUsage("backtest requires at least one --candidate")
+		return dieUsage("benchmark requires at least one --candidate")
 	}
 	if sumOut != "" && o.RepoTag == "" {
 		return dieUsage("--summary-out requires --repo-tag")
@@ -234,7 +242,7 @@ func runBacktestAggregateCommand(fs *flag.FlagSet, args []string, fail func(erro
 		return 2
 	}
 	if fs.NArg() == 0 {
-		return dieUsage("backtest-aggregate requires one or more summary JSON paths")
+		return dieUsage("benchmark-aggregate requires one or more summary JSON paths")
 	}
 	var sums []BacktestSummary
 	for _, path := range fs.Args() {

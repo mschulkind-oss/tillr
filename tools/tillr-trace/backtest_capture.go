@@ -76,7 +76,7 @@ func backtestGit(dir string, args ...string) ([]byte, error) {
 // .tillr/ is removed if shas[0] tracks it. The returned cleanup removes work.
 func backtestCheckoutAdd(repo, work string, shas ...string) (func(), error) {
 	if len(shas) == 0 {
-		return nil, fmt.Errorf("backtest checkout needs a base commit")
+		return nil, fmt.Errorf("benchmark checkout needs a base commit")
 	}
 	abs, err := filepath.Abs(repo)
 	if err != nil {
