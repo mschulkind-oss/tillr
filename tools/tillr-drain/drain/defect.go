@@ -181,7 +181,7 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 		"seat":          TrunkFixerSeat,
 		"criteria": []map[string]string{{
 			"criterion_id": DefectCriterion,
-			"text":         defectCriterion(command, o.Field("EVIDENCE"), reporter),
+			"text":         defectCriterionIn(l.cfg.Root, command, o.Field("EVIDENCE"), reporter),
 			"state":        "not-done",
 		}},
 	})

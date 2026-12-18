@@ -113,6 +113,22 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 	return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s:\n\n%s", command, sourceItem, Clip(evidence, DefectEvidenceLimit))
 }
 
+// DefectCriterionTextIn is DefectCriterionText for a repository checked out at root. When
+// the command is a whole-suite go test (or a just recipe that may reach one, see
+// NeedsShimCompatibleReproduction) and the evidence names failing packages that resolve to
+// modules under root, the criterion names the targeted `go -C <module> test` reproduction
+// the lane shim accepts. The command and evidence stay extractable by
+// ExtractDefectCommandAndEvidence. With no resolvable failing package it is the
+// pre-change criterion text.
+func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
+	if NeedsShimCompatibleReproduction(command) {
+		if repro := ShimCompatibleReproduction(root, evidence); repro != "" {
+			return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s. The lane shim refuses this whole-suite run, so run the shim-compatible reproduction instead: %s:\n\n%s", command, sourceItem, repro, Clip(evidence, DefectEvidenceLimit))
+		}
+	}
+	return DefectCriterionText(command, evidence, sourceItem)
+}
+
 var (
 	laneScratchPathRe  = regexp.MustCompile(`/lanes/[^/\s]+/scratch/[^/\s]+`)
 	laneWorktreePathRe = regexp.MustCompile(`/lanes/[^/\s]+/worktree`)

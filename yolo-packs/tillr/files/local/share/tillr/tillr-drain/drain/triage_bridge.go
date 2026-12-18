@@ -97,8 +97,9 @@ var (
 	headingForLine          = triage.HeadingForLine
 	mustJSON                = triage.MustJSON
 
-	clip            = triage.Clip
-	defectCriterion = triage.DefectCriterionText
+	clip              = triage.Clip
+	defectCriterion   = triage.DefectCriterionText
+	defectCriterionIn = triage.DefectCriterionTextIn
 
 	accessMissingEntries        = triage.AccessMissingEntries
 	existingInDir               = triage.ExistingInDir
