@@ -1419,12 +1419,17 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			tick.FullProofPending = pending
 		}
 	}
-	if needLiveProcs && l.cfg.Store != "" {
-		_, faces, err := liveRunProcessIDs(l.cfg.Store)
+	if l.cfg.Store != "" {
+		// The live run-ID set frees berths held by dead or condition-parked runs; the
+		// planner takes it as an input and does not read the process table itself.
+		live, faces, err := liveRunProcessIDs(l.cfg.Store)
 		if err != nil {
 			return readFailure(err)
 		}
-		tick.RunFaces = faces
+		tick.LiveRunIDs = live
+		if needLiveProcs {
+			tick.RunFaces = faces
+		}
 	}
 	if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 		tick.BriefTemplate = &stager.Template

@@ -445,6 +445,13 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		return answer, err
 	}
 	tick.RunFaces = runFaces
+	if tick.StorePath != "" {
+		live, _, lErr := liveRunProcessIDs(tick.StorePath)
+		if lErr != nil {
+			return answer, readFailure(lErr)
+		}
+		tick.LiveRunIDs = live
+	}
 	answerCounts, err := answeredObstacleCountsForItems(r, openItemIDs)
 	if err != nil {
 		return WhyAnswer{}, err

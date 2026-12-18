@@ -302,11 +302,24 @@ func ProbeBackendDerived(ctx context.Context, path, root, backend, route string,
 func readRawLanes(r *store.Reader) ([]rawLaneRow, error) {
 	return internalplanner.ReadRawLanes(r)
 }
+
+// plannerLiveRunIDs reads the live run-ID set for the store behind r. A failed scan
+// returns nil, which the planner reads as liveness unknown, so every row keeps its berth.
+func plannerLiveRunIDs(r *store.Reader) map[string]bool {
+	if r == nil || r.StorePath() == "" {
+		return nil
+	}
+	live, err := liveRunIDs(r.StorePath())
+	if err != nil {
+		return nil
+	}
+	return live
+}
 func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
-	return internalplanner.CollectActiveOrdinaryAgents(r, at, works, byRun, expressByID)
+	return internalplanner.CollectActiveOrdinaryAgents(r, at, works, byRun, expressByID, plannerLiveRunIDs(r))
 }
 func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, map[string]string, error) {
-	return internalplanner.CollectActiveAgentPools(r, at, works, byRun, expressByID)
+	return internalplanner.CollectActiveAgentPools(r, at, works, byRun, expressByID, plannerLiveRunIDs(r))
 }
 func readExclusiveByID(r *store.Reader) (map[string]bool, error) {
 	return internalplanner.ReadExclusiveByID(r)
@@ -328,10 +341,10 @@ func exclusiveByIDFromRows(items []itemRow) map[string]bool {
 	return internalplanner.ExclusiveByIDFromRows(items)
 }
 func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
-	return internalplanner.CollectActiveExpressAgents(r, at, works, byRun, expressByID)
+	return internalplanner.CollectActiveExpressAgents(r, at, works, byRun, expressByID, plannerLiveRunIDs(r))
 }
 func collectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool, includeExpress bool, extraActive []internalplanner.ActiveRun) (internalplanner.OccupancySnapshot, error) {
-	return internalplanner.CollectOccupancySnapshot(r, at, works, byRun, expressByID, includeExpress, extraActive)
+	return internalplanner.CollectOccupancySnapshot(r, at, works, byRun, expressByID, includeExpress, extraActive, plannerLiveRunIDs(r))
 }
 func exclusiveRunLabel(runID, itemID, fallbackPrefix, fallbackID string) string {
 	return internalplanner.ExclusiveRunLabel(runID, itemID, fallbackPrefix, fallbackID)

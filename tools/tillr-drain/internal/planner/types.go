@@ -185,7 +185,10 @@ type Pass struct {
 	StorePath     string  `json:"-"`
 	// RunFaces is a fixed process observation supplied by the live loop.
 	// The planner does not consult the process table, even with StorePath set.
-	RunFaces         map[string]bool          `json:"-"`
+	RunFaces map[string]bool `json:"-"`
+	// LiveRunIDs is the set of run IDs a live process carries, read by the caller
+	// (procguard). Nil means liveness is unknown: a row with no live PID keeps its berth.
+	LiveRunIDs       map[string]bool          `json:"-"`
 	Now              string                   `json:"now"`
 	AvailableLanes   *[]string                `json:"available_lanes"`
 	WorktreeSnapshot *worktreebudget.Snapshot `json:"worktrees,omitempty"`

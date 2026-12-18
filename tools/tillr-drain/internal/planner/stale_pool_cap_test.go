@@ -75,7 +75,7 @@ func TestCollectOccupancyExcludesFinishedAndDeadPIDRunsFromPoolCaps(t *testing.T
 	var snap OccupancySnapshot
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var rErr error
-		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, map[string]bool{"item-exp-fin": true, "item-exp-stale": true}, true, nil)
+		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, map[string]bool{"item-exp-fin": true, "item-exp-stale": true}, true, nil, map[string]bool{})
 		return rErr
 	}); err != nil {
 		t.Fatal(err)

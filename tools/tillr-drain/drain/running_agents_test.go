@@ -535,6 +535,7 @@ func TestFinishedCandidatesInGateDoNotConsumeRunningAgentLimit(t *testing.T) {
 }
 
 func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T) {
+	stubLiveRuns(t, "run-item-a-a1")
 	f, l := passFixture(t, "item-a", "item-b")
 	at := l.cfg.Now().UTC()
 
@@ -758,6 +759,7 @@ func TestExpressUncappedWhenLimitZeroOrNotItemWorktrees(t *testing.T) {
 }
 
 func TestBlockedItemRunConsumesAgentLimitWhileSettledDoesNot(t *testing.T) {
+	stubLiveRuns(t, "run-item-blocked-a10-n2")
 	f, l := passFixture(t, "item-blocked", "item-closed", "item-landed", "item-resolved", "item-queued")
 	at := l.cfg.Now().UTC()
 
@@ -854,6 +856,7 @@ func TestBlockedItemRunConsumesAgentLimitWhileSettledDoesNot(t *testing.T) {
 }
 
 func TestSettleFailedItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
+	stubLiveRuns(t, "run-item-wedged-a7-n1", "run-item-blocked-a1-n1")
 	f, l := passFixture(t, "item-wedged", "item-blocked", "item-queued")
 	at := l.cfg.Now().UTC()
 
@@ -909,6 +912,7 @@ func TestSettleFailedItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 }
 
 func TestPlannerSettleFailedHoldDecisionRunDoesNotConsumeAgentLimit(t *testing.T) {
+	stubLiveRuns(t, "run-item-wedged-a7-n1")
 	f, l := passFixture(t, "item-wedged")
 	at := l.cfg.Now().UTC()
 	req := &run.Request{RunID: "run-item-wedged-a7-n1", ItemID: "item-wedged", LaneID: "item-wedged", Backend: "fixture"}
@@ -1609,4 +1613,17 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		}
 		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonAgentLimit)
 	})
+}
+
+// stubLiveRuns makes the process table report ids as carried by live workers for
+// the rest of t, so a running row with no recorded PID keeps its pool berth.
+func stubLiveRuns(t *testing.T, ids ...string) {
+	t.Helper()
+	orig := liveRunIDs
+	t.Cleanup(func() { liveRunIDs = orig })
+	live := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		live[id] = true
+	}
+	liveRunIDs = func(string) (map[string]bool, error) { return live, nil }
 }

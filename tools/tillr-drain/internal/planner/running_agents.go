@@ -6,10 +6,12 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/conditionhold"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -95,12 +97,12 @@ func IsJudgeRunForItem(r *store.Reader, runID, itemID, laneID string) (bool, err
 // workflow continuing between two nodes keeps its place in the count across the
 // settle pass and the ready-for-next-node pass so another item cannot take its
 // slot during the handoff.
-func CollectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool) (map[string]string, error) {
-	ordinary, _, err := CollectActiveAgentPools(r, at, works, byRun, expressByID)
+func CollectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, liveRuns map[string]bool) (map[string]string, error) {
+	ordinary, _, err := CollectActiveAgentPools(r, at, works, byRun, expressByID, liveRuns)
 	return ordinary, err
 }
 
-func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool) (map[string]string, map[string]string, error) {
+func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, liveRuns map[string]bool) (map[string]string, map[string]string, error) {
 	active := map[string]string{}
 	mechanic := map[string]string{}
 	mechanicItems, err := ReadMechanicItemIDs(r)
@@ -219,7 +221,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work, liveRuns); err != nil {
 					return nil, nil, err
 				} else if noBerth {
 					continue
@@ -267,7 +269,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		} else if stale {
 			continue
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID, work); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, runID, work, liveRuns); err != nil {
 			return nil, nil, err
 		} else if noBerth {
 			continue
@@ -461,11 +463,14 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 
 // runHoldsNoPoolBerth reports whether a leased run must not count against an
 // ordinary or express pool cap. A run that has already ended (exited, failed
-// to start, timed out, or interrupted) has finished and holds no berth, and a
-// run still marked running whose runner process is provably dead in the same
-// loop domain is stale. A staged, stopping, paused, foreign-domain, or
-// unknown-liveness run keeps its berth.
-func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork) (bool, error) {
+// to start, timed out, or interrupted) has finished and holds no berth. A run
+// still marked running keeps its berth while its recorded runner PID is live,
+// or while liveRuns (the run IDs live processes carry, read by the caller)
+// names it. Otherwise it gives up its berth when its runner is provably gone:
+// a recorded PID with a start marker that is dead, or a row with no PID (or a
+// positive PID without a start marker) whose PID no longer exists, in the same
+// loop domain. A nil liveRuns means liveness is unknown: the berth is kept.
+func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveRuns map[string]bool) (bool, error) {
 	if runID == "" {
 		return false, nil
 	}
@@ -483,16 +488,31 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork) (bool
 	case run.StateExited, run.StateFailedToStart, run.StateTimedOut, run.StateInterrupted:
 		return true, nil
 	case run.StateRunning:
-		if runnerPID <= 0 || runnerStart.String == "" {
+		if liveRuns[runID] {
 			return false, nil
 		}
-		live, err := run.RunnerProcessLive(int(runnerPID), runnerStart.String)
+		if runnerPID > 0 && runnerStart.String != "" {
+			live, err := run.RunnerProcessLive(int(runnerPID), runnerStart.String)
+			if err != nil {
+				// Liveness is unknown: keep the berth rather than free a live worker's slot.
+				return false, nil
+			}
+			if live {
+				return false, nil
+			}
+		} else if liveRuns == nil || (runnerPID > 0 && pidExists(int(runnerPID))) {
+			// Process liveness is unknown, or the recorded PID exists without a start
+			// marker to verify its identity: keep the berth.
+			return false, nil
+		}
+		// No live worker backs this row. A condition-parked item is not doing work,
+		// so its dangling run frees the berth whether or not the runner row is marked.
+		parked, err := runItemConditionParked(r, runID)
 		if err != nil {
-			// Liveness is unknown: keep the berth rather than free a live worker's slot.
-			return false, nil
+			return false, err
 		}
-		if live {
-			return false, nil
+		if parked {
+			return true, nil
 		}
 		otherDomain, err := runOwnedByOtherDomain(r, runID, work)
 		if err != nil {
@@ -501,6 +521,32 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork) (bool
 		return !otherDomain, nil
 	}
 	return false, nil
+}
+
+// runItemConditionParked reports whether the item a run belongs to is held by an
+// active outside condition wait.
+func runItemConditionParked(r *store.Reader, runID string) (bool, error) {
+	var itemID string
+	if err := r.QueryRow(`SELECT item_id FROM runs WHERE run_id = ?`, runID).Scan(&itemID); err != nil {
+		return false, err
+	}
+	if itemID == "" {
+		return false, nil
+	}
+	waits, err := conditionhold.Load(r)
+	if err != nil {
+		return false, err
+	}
+	return len(waits[itemID]) > 0, nil
+}
+
+// pidExists reports whether a process with pid exists (EPERM means it exists but is not ours).
+func pidExists(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func runHasProvablyLiveRunner(r *store.Reader, runID string, work *PendingWork) (bool, error) {
@@ -1627,7 +1673,7 @@ func CollectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun ma
 // collectActiveExpressAgents returns the express agent runs in progress in item-worktree
 // mode (run key to lane id): leased, unexpired item lanes of express items, and running/ready
 // node runs of express items, less command runs and candidates that are in the gate rather than an agent.
-func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool) (map[string]string, error) {
+func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, liveRuns map[string]bool) (map[string]string, error) {
 	rawLanes, err := ReadRawLanes(r)
 	if err != nil {
 		return nil, err
@@ -1705,7 +1751,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work, liveRuns); err != nil {
 					return nil, err
 				} else if noBerth {
 					continue
@@ -1736,7 +1782,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				continue
 			}
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID, work); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, runID, work, liveRuns); err != nil {
 			return nil, err
 		} else if noBerth {
 			continue
@@ -1883,14 +1929,14 @@ type OccupancySnapshot struct {
 // CollectOccupancySnapshot builds the full concurrency occupancy snapshot across
 // ordinary, mechanic, express, desk, and caller-supplied extra active runs (such as
 // alert triage and post-gate review readers).
-func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, includeExpress bool, extraActive []ActiveRun) (OccupancySnapshot, error) {
-	ordinary, mechanic, err := CollectActiveAgentPools(r, at, works, byRun, expressByID)
+func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[string]*PendingWork, expressByID map[string]bool, includeExpress bool, extraActive []ActiveRun, liveRuns map[string]bool) (OccupancySnapshot, error) {
+	ordinary, mechanic, err := CollectActiveAgentPools(r, at, works, byRun, expressByID, liveRuns)
 	if err != nil {
 		return OccupancySnapshot{}, err
 	}
 	var express map[string]string
 	if includeExpress {
-		express, err = CollectActiveExpressAgents(r, at, works, byRun, expressByID)
+		express, err = CollectActiveExpressAgents(r, at, works, byRun, expressByID, liveRuns)
 		if err != nil {
 			return OccupancySnapshot{}, err
 		}

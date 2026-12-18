@@ -64,9 +64,11 @@ func TestCollectOccupancySnapshotCountsBlockedConflictLeasesOnRestart(t *testing
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var rErr error
 		// Simulate loop restart: works and byRun are nil, so leases are read directly from store.
+		// The blocked conflict workers are live processes (their run IDs are marked live), so they keep their berths.
+		liveRuns := map[string]bool{"run-conflict-1": true, "run-exp-1": true}
 		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, map[string]bool{"item-exp-blocked": true}, true, []ActiveRun{
 			{RunID: "triage-1", LaneID: "triage-1", ItemID: "alrt-1", Backend: "agy-build", Seat: "triage", Pool: "triage"},
-		})
+		}, liveRuns)
 		return rErr
 	}); err != nil {
 		t.Fatal(err)
@@ -121,7 +123,7 @@ func TestCollectOccupancySnapshotIgnoresOwnerWaitingDrainingLaneOnRestart(t *tes
 	var snap OccupancySnapshot
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var rErr error
-		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, nil, true, nil)
+		snap, rErr = CollectOccupancySnapshot(r, now, nil, nil, nil, true, nil, map[string]bool{})
 		return rErr
 	}); err != nil {
 		t.Fatal(err)

@@ -927,7 +927,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				tick.ExpressLimit, tick.ExpressLimitSet = runtimeconfig.ResolveExpressLimit(ordCount, 0, ov, true)
 			}
 		}
-		initialOcc, err = CollectOccupancySnapshot(r, at, works, designHistory, ExpressByIDFromRows(items), tick.ItemWorktrees, tick.ExtraActiveRuns)
+		initialOcc, err = CollectOccupancySnapshot(r, at, works, designHistory, ExpressByIDFromRows(items), tick.ItemWorktrees, tick.ExtraActiveRuns, tick.LiveRunIDs)
 		if err != nil {
 			return err
 		}
