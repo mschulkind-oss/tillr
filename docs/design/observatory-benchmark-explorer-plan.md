@@ -6,7 +6,7 @@ updated: 2026-12-18
 planning-actions: none
 depends-on:
   - observatory-benchmark-explorer.md
-summary: "Two-task implementation plan for observatory-benchmark-explorer.md: Tasks be1 (priceless read-only /api/v1/benchmarks/* backend) and be2 (priceless /benchmarks Observatory frontend, local web/dist rebuild and pack mirror sync). The former Task be3 (USD cost axis and pricing toggle) is cancelled under OQ-BE1."
+summary: "Two-task implementation plan for observatory-benchmark-explorer.md: Tasks be1 (priceless read-only /api/v1/benchmarks/* backend) and be2 (priceless /benchmarks Observatory frontend, local web/dist rebuild and pack mirror sync). Task be3 (USD cost axis and pricing toggle) stays listed only as cancelled by ruling OQ-BE1, so plan sync closes its item."
 vantage:
   status-chip: true
 ---
@@ -17,7 +17,7 @@ vantage:
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut, item identifier, seat, dependency edge, verification command and acceptance criterion in this plan is a designer decision translating [`D-BE1`](./observatory-benchmark-explorer.md#D-BE1) to [`D-BE6`](./observatory-benchmark-explorer.md#D-BE6), which are themselves designer decisions synthesized from the filed operator request. The only owner ruling relied on is [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) (2026-11-15): *"Show tokens by kind, model, backend and latency; show no dollar price anywhere."*
 
-Tasks `be1` and `be2` build the priceless explorer, which [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) permits, so they wait on no open question. The former Task `be3` (USD cost axis and list-price vs subscription-amortized toggle) is cancelled: [`OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under that ruling, and any dollar display waits on the Icebox entry [`Prices on the observatory`](../tillr/roadmap.md#icebox), whose own design would file its own build task.
+Tasks `be1` and `be2` build the priceless explorer, which [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) permits, so they wait on no open question. The former Task `be3` (USD cost axis and list-price vs subscription-amortized toggle) is cancelled: [`OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under that ruling, and any dollar display waits on the Icebox entry [`Prices on the observatory`](../tillr/roadmap.md#icebox), whose own design would file its own build task. Task `be3` stays listed below, marked `Cancelled by ruling`, so that plan sync closes its already-filed item instead of leaving it to be built against a missing section ([plan sync rules](../reference/tillr-per-step-question-holds.md)).
 
 ## Tasks
 
@@ -52,6 +52,14 @@ Tasks `be1` and `be2` build the priceless explorer, which [`OQ-OR1`](../referenc
   - **c4:** The case-by-model matrix (cases as rows, candidates as columns) encodes `PASS`, `FAIL`, `BLOCKED`, `TIMEOUT`, `NO-FOOTER` and `ERROR` by colour, word and symbol, offers a disagreements-only filter, and opens the drill-down on a cell click.
   - **c5:** The side-by-side drill-down, styled after the `/trace` inspector, shows the candidate diff, check outputs, verdict and extracted reasoning, the Track 2 evaluation, the token breakdown by kind, and calibration status, with explicit `unrecorded` badges where data is absent.
   - **c6:** Vitest component tests cover the selector, chart, matrix filter and drill-down. `npm --prefix tools/tillr-view/web run build` and `go -C tools/tillr-view build -tags observatory .` succeed, the commit carries what `just pack-sync` writes into the tracked `yolo-packs/tillr` mirror and nothing under the ignored `tools/tillr-view/web/dist/`, and `just pack-sync-test` passes.
+
+### Task be3: Add the USD cost axis and list-price vs subscription-amortized toggle
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** be2
+- **Cancelled by ruling:** [`docs/design/observatory-benchmark-explorer.md#OQ-BE1`](./observatory-benchmark-explorer.md#OQ-BE1) — designer's application on 2026-12-18 of standing owner ruling [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way) (2026-11-15: *"Show tokens by kind, model, backend and latency; show no dollar price anywhere."*), not a new owner ruling; the owner may overturn it. `/benchmarks` stays priceless, so no USD axis, USD response field or subscription-amortized toggle is built; any dollar display waits on the Icebox entry [`Prices on the observatory`](../tillr/roadmap.md#icebox), whose own design would file its own build task.
+- **Waits on questions:** none
 
 ## Standing repository traps for the builder
 

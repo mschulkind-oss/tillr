@@ -111,7 +111,7 @@ The work splits into two narrow tasks in the [companion plan](./observatory-benc
 1. **Task `be1` (Backend API, priceless core):** Repeatable `--benchmarks-dir` and durable discovery, sidecar loaders (`report.json`, `ground-truth.json`, an optional Track 2 file found by its `kind` among the run directory's top-level `*.json` files, optional `calibration.json`), path-confined diff and JSONL reasoning drill-down, three `GET /api/v1/benchmarks/*` routes, Go unit tests (including `TestUsageRoutesNeverExposePrices` coverage), and `just pack-sync` / `just pack-sync-test`.
 2. **Task `be2` (Frontend view, priceless core, after `be1`):** `/benchmarks` route and `ObservatoryShell` nav, run selector, leaderboard + Recharts Latency/Tokens Pareto scatter chart, disagreement-filtered clickable matrix, side-by-side drill-down pane, Vitest component tests, a rebuilt `tools/tillr-view/web/dist` bundle (ignored by the root `.gitignore`, so never committed), `go -C tools/tillr-view build -tags observatory .`, and `just pack-sync` / `just pack-sync-test`.
 
-The former Task `be3` (USD cost fields `actual_usd`, `shadow_usd` and `mpi_cost_usd`, and a list-price vs subscription-amortized toggle) is cancelled under [`OQ-BE1`](#OQ-BE1).
+The former Task `be3` (USD cost fields `actual_usd`, `shadow_usd` and `mpi_cost_usd`, and a list-price vs subscription-amortized toggle) is cancelled under [`OQ-BE1`](#OQ-BE1). The companion plan keeps it listed only with a `Cancelled by ruling` marker naming [`OQ-BE1`](#OQ-BE1), so plan sync closes the item already filed for it; that marker holds no pricing work.
 
 ---
 
