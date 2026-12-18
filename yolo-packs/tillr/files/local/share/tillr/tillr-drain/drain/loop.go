@@ -7491,7 +7491,13 @@ func (l *Loop) resetLaneToRegistryLocked(ctx context.Context, lane, revision str
 	// behind, they released a lane with a settled run's files in it (2026-11-17, lane-12).
 	// The clean runs before the reset, under the ignore rules the snapshot read: a file
 	// the run's own ignore edit hid from the snapshot stays ignored here, and is not
-	// deleted once the reset restores the trunk's rules. Ignored files stay.
+	// deleted once the reset restores the trunk's rules. Ignored files stay, except those the
+	// lane's committed rules hide: a candidate's new ignore entry (node_modules/, dist/) leaves
+	// them untracked on a base that lacks the entry, so they are removed after the reset.
+	candidateIgnored, err := l.committedIgnoredFiles(ctx, path)
+	if err != nil {
+		return err
+	}
 	if _, err := l.git(ctx, path, "clean", "-fd"); err != nil {
 		return err
 	}
@@ -7501,7 +7507,170 @@ func (l *Loop) resetLaneToRegistryLocked(ctx context.Context, lane, revision str
 	if _, err := l.git(ctx, path, "reset", "--hard", revision); err != nil {
 		return err
 	}
+	return l.cleanNewlyUntrackedIgnored(ctx, path, candidateIgnored)
+}
+
+// ignoreVerdictBatch bounds the paths one check-ignore call names, so a candidate's build
+// output (node_modules/) cannot overflow the argument list.
+const ignoreVerdictBatch = 512
+
+// committedIgnoredFiles lists, one path per file, the untracked files that the lane's
+// committed ignore rules hide. Git answers the verdict itself: check-ignore runs against a
+// temporary work tree holding only the .gitignore files HEAD commits, so the rule order and
+// the quoting of unusual names are git's, not parsed text. The lane's worktree is not touched.
+// A file hidden only by an uncommitted ignore edit is not listed, so the reset keeps it
+// (TestAbandonKeepsAFileTheRunsOwnIgnoreEditHid).
+func (l *Loop) committedIgnoredFiles(ctx context.Context, dir string) (map[string]bool, error) {
+	out, err := l.git(ctx, dir, "ls-files", "--others", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, name := range strings.Split(out, "\x00") {
+		if name != "" {
+			paths = append(paths, name)
+		}
+	}
+	files := map[string]bool{}
+	if len(paths) == 0 {
+		return files, nil
+	}
+	rules, err := l.committedRulesDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(rules)
+	gitDir, err := l.git(ctx, dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	for start := 0; start < len(paths); start += ignoreVerdictBatch {
+		batch := paths[start:min(start+ignoreVerdictBatch, len(paths))]
+		// --stdin takes the paths NUL-terminated, so no name is quoted or split, and -z
+		// prints each ignored path the same way.
+		verdicts, err := l.checkIgnoreVerdicts(ctx, rules, strings.Join(batch, "\x00")+"\x00",
+			"--git-dir="+gitDir, "--work-tree="+rules, "check-ignore", "--no-index", "-z", "--stdin")
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range strings.Split(verdicts, "\x00") {
+			if name != "" {
+				files[name] = true
+			}
+		}
+	}
+	return files, nil
+}
+
+// checkIgnoreVerdicts runs one check-ignore in dir with stdin and answers its stdout. Git
+// exits 1 when no path it was given is ignored; that is an empty answer, not a failure. It
+// takes the environment and the process settings l.git applies, but not its lane checks: dir
+// is a temporary directory, not a lane worktree.
+func (l *Loop) checkIgnoreVerdicts(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	gitBin := "git"
+	if resolved, err := lookPathInEnv("git", l.cfg.ChildEnv); err == nil {
+		gitBin = resolved
+	}
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
+	subprocenv.Git(nil, laneCeilingDir(l.cfg.LaneRoot)).WithMergeRaw(l.cfg.ChildEnv...).Apply(cmd)
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	addLaneCPUToContext(ctx, cmd)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return "", nil
+	}
+	if err != nil {
+		return "", Externalf("git %s in %s: %v: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
+}
+
+// committedRulesDir writes the .gitignore files HEAD commits into a new temporary directory
+// at their own paths, and answers its path. Only regular files are copied: a symlink named
+// .gitignore is not a rule file (git does not read it either), so it is skipped rather than
+// materialized or followed. The directory holds no other file.
+func (l *Loop) committedRulesDir(ctx context.Context, dir string) (string, error) {
+	tmp, err := os.MkdirTemp("", "tillr-committed-rules-")
+	if err != nil {
+		return "", Externalf("make committed-rules directory: %v", err)
+	}
+	fail := func(err error) (string, error) {
+		os.RemoveAll(tmp)
+		return "", err
+	}
+	tree, err := l.git(ctx, dir, "ls-tree", "-r", "-z", "HEAD")
+	if err != nil {
+		return fail(err)
+	}
+	for _, record := range strings.Split(tree, "\x00") {
+		meta, name, ok := strings.Cut(record, "\t")
+		if !ok || filepath.Base(name) != ".gitignore" {
+			continue
+		}
+		// ls-tree prints "<mode> <type> <sha>"; only a regular blob is a rule file.
+		fields := strings.Fields(meta)
+		if len(fields) != 3 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+			continue
+		}
+		if !filepath.IsLocal(name) {
+			return fail(Externalf("committed ignore file %q is not a local path", name))
+		}
+		body, err := l.git(ctx, dir, "cat-file", "blob", fields[2])
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.MkdirAll(filepath.Join(tmp, filepath.Dir(name)), 0755); err != nil {
+			return fail(Externalf("make %s in committed-rules directory: %v", filepath.Dir(name), err))
+		}
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte(body), 0644); err != nil {
+			return fail(Externalf("write committed ignore file %s: %v", name, err))
+		}
+	}
+	return tmp, nil
+}
+
+// cleanNewlyUntrackedIgnored removes the files the committed rules hid before the reset and
+// that the rules after it do not hide: a candidate's new ignore entry otherwise leaves them
+// untracked on a base that lacks the entry, and the next stage refuses the lane as
+// lane-holds-uncommitted-work. The listing is per file, so a file the base still ignores is
+// never removed with its directory. A non-ignored untracked file is not in candidateIgnored,
+// so it is left to the refusal.
+func (l *Loop) cleanNewlyUntrackedIgnored(ctx context.Context, dir string, candidateIgnored map[string]bool) error {
+	if len(candidateIgnored) == 0 {
+		return nil
+	}
+	out, err := l.git(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(out, "\x00") {
+		if name == "" || !candidateIgnored[name] {
+			continue
+		}
+		if !filepath.IsLocal(name) {
+			return Externalf("refusing to clean %q outside lane worktree %s", name, dir)
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return Externalf("removing candidate-ignored %s: %v", name, err)
+		}
+		pruneEmptyParents(dir, name)
+	}
 	return nil
+}
+
+// pruneEmptyParents removes the directories a removed file left empty, up to the worktree
+// root. os.Remove refuses a directory that still holds anything, so a directory with live
+// content is never touched.
+func pruneEmptyParents(dir, name string) {
+	for d := filepath.Dir(filepath.Join(dir, name)); d != filepath.Clean(dir); d = filepath.Dir(d) {
+		if os.Remove(d) != nil {
+			return
+		}
+	}
 }
 
 // revParse answers one revision in one checkout, trimmed.
