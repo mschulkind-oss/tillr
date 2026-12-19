@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -908,6 +909,26 @@ func TestAccessObstacleHoldsForOwnerInSamePassWithNoDesignRun(t *testing.T) {
 					At:     l.cfg.Now().UTC().Add(time.Minute),
 				})
 				return err
+			})
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state string
+				var waiting sql.NullString
+				if err := r.QueryRow(`SELECT state, waiting_on FROM items WHERE item_id = ?`, id).Scan(&state, &waiting); err != nil {
+					return err
+				}
+				if state != "in-queue" || waiting.String != "" {
+					t.Fatalf("after retry: state=%q waiting_on=%q, want in-queue with no waiting_on", state, waiting.String)
+				}
+				answer, err := Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+				if err != nil {
+					return err
+				}
+				for _, row := range answer.Rows {
+					if row.ItemID == id && row.Reason == ReasonObstacleAccess {
+						t.Fatalf("after retry: why row still reports %s: %+v", ReasonObstacleAccess, row)
+					}
+				}
+				return nil
 			})
 			if d := planFor(t, l, id); d.Action != ActionRetry {
 				t.Fatalf("cleared access obstacle did not retry: %+v", d)
