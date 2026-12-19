@@ -3,68 +3,12 @@ package drain
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-type crossLaneWorkflowSteps struct{ *workflowSteps }
-
-func (s *crossLaneWorkflowSteps) Land(_ context.Context, c Candidate) (LandOutcome, error) {
-	if c.Worktree != s.fork {
-		s.t.Errorf("fork target %s", c.Worktree)
-	}
-	return LandOutcome{Result: LandLanded}, nil
-}
-
-func TestWorkflowExpansionForkScopeFollowsSelectedLane(t *testing.T) {
-	f, l, old := workflowLoopFixture(t, "")
-	l.cfg.Lanes = []string{"lane-2"}
-	fork := filepath.Join(f.root, ".forks/lanes/lane-2/pi")
-	if err := os.MkdirAll(fork, 0755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, fork, "init", "-q", "-b", "main")
-	writeForkFile(t, filepath.Join(fork, "base.txt"), "fork base\n")
-	runGit(t, fork, "add", ".")
-	runGit(t, fork, "commit", "-qm", "fork base")
-	writeForkFile(t, filepath.Join(f.root, ".gitignore"), ".forks/\n")
-	runGit(t, f.root, "add", ".gitignore")
-	runGit(t, f.root, "commit", "-qm", "ignore fork")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-b'`); err != nil {
-			return err
-		}
-		return appendEffectOn(tx, deliveryDecisionKind, "item", "item-a", deliveryDecision{Kind: "fork", Fork: "pi"}, l.cfg.Now())
-	})
-	old.fork = fork
-	l.cfg.Steps = &crossLaneWorkflowSteps{old}
-	runGit(t, f.root, "fetch", "--no-tags", fork, "refs/heads/main:refs/heads/patch/pi")
-	result := &LoopResult{}
-	for i := 0; i < 8 && result.Landed == 0; i++ {
-		graphPass(t, l, result)
-	}
-	var outcome string
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='work'`).Scan(&outcome)
-	})
-	if len(old.runs) != 2 || old.gates != 1 || result.Landed != 1 {
-		t.Fatalf("scope refused cross-lane workflow: runs %d gates %d landed %d outcome %s", len(old.runs), old.gates, result.Landed, outcome)
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		var outcome string
-		if err := tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='work'`).Scan(&outcome); err != nil {
-			return err
-		}
-		if outcome != "passed" {
-			t.Fatalf("work %s", outcome)
-		}
-		return nil
-	})
-}
 
 func TestWorkflowExpansionRejectsTrailingJSON(t *testing.T) {
 	for _, tail := range []string{`{}`, `garbage`} {

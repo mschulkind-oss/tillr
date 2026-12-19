@@ -487,6 +487,10 @@
     {
       "test": "TestPatchBranchRetirementDoesNotChangeTheExportedForkHead",
       "reason": "exercised the fork-delivery patch-branch path removed in bd2ffa38 (fork-gate face and .forks lanes)"
+    },
+    {
+      "test": "TestWorkflowExpansionForkScopeFollowsSelectedLane",
+      "reason": "exercised the fork-delivery path (.forks lane fork, deliveryDecision fork) removed in bd2ffa38"
     }
   ]
 }

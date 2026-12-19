@@ -54,7 +54,18 @@ func TestWorkerEndStartsGateWithoutPassOrSiblingLanding(t *testing.T) {
 		landing:         make(chan struct{}), landRelease: make(chan struct{}), gateStarted: make(chan Candidate, 1),
 	}
 	l.cfg.Steps = steps
-	stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	sibling := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	siblingCandidate := Candidate{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    sibling.RunRequest.RunID,
+		Worktree: l.lanePath("lane-1"),
+		BaseSHA:  runGit(t, f.root, "rev-parse", TrunkRef),
+		HeadSHA:  runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"),
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, candidateReadyKind, siblingCandidate.RunID, siblingCandidate, at)
+	})
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]' WHERE item_id = 'item-b'`)
 		return err

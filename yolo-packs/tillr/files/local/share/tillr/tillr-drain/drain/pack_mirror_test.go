@@ -184,7 +184,6 @@ func TestPackMirrorFailureHoldsOnlyThatCandidate(t *testing.T) {
 		}
 	}
 	a := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
-	stageFinishedCandidateOnLane(t, f, l, "item-b", "lane-2")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt","tools/tillr-drain/"]' WHERE item_id = 'item-a'`)
 		return err
@@ -195,6 +194,12 @@ func TestPackMirrorFailureHoldsOnlyThatCandidate(t *testing.T) {
 	runGit(t, lane, "add", "tools/tillr-drain")
 	runGit(t, lane, "commit", "--amend", "--no-edit")
 	worker := runGit(t, lane, "rev-parse", "HEAD")
+	// The amended HEAD is item-a's candidate; record it ready so lane-1 is not released as abandoned.
+	amended := Candidate{ItemID: "item-a", LaneID: "lane-1", RunID: a.RunRequest.RunID, Worktree: lane, BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef), HeadSHA: worker}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, candidateReadyKind, amended.RunID, amended, l.cfg.Now())
+	})
+	stageFinishedCandidateOnLane(t, f, l, "item-b", "lane-2")
 
 	var result LoopResult
 	stop, err := l.pass(ctx, &result)
