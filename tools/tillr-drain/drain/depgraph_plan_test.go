@@ -152,6 +152,7 @@ func TestDetectQuestionDependencyCycleWithoutLoopingDrain(t *testing.T) {
 
 func TestMissingTargetAndMissingFragmentHoldWithDiagnosticDrain(t *testing.T) {
 	f, l := passFixture(t, "item-design-broken", "item-build-broken")
+	installQuestionGatedDefinition(t, f)
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
 		t.Fatal(err)
 	}
