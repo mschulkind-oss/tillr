@@ -607,11 +607,22 @@ func TestSweepStaleTmpDirsPreservesFlockedDirAcrossPIDNamespaces(t *testing.T) {
 	if err := os.Chtimes(flockedDir, time.Now(), time.Now()); err != nil {
 		t.Fatalf("touch flockedDir: %v", err)
 	}
-	if err := SweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID); err != nil {
-		t.Fatalf("SweepStaleTmpDirsWith (after unlock): %v", err)
-	}
-	if _, err := os.Stat(flockedDir); !os.IsNotExist(err) {
-		t.Fatalf("expected %q to be reclaimed after lock release, got err=%v", flockedDir, err)
+	// Closing lockFile drops this process's descriptor, but a sibling parallel test's
+	// fork can hold a copy of it until that child execs, keeping the flock held for a
+	// moment. Sweep again until the last copy is gone.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if err := SweepStaleTmpDirsWith(tmpRoot, procRoot, myUID, ownerUID); err != nil {
+			t.Fatalf("SweepStaleTmpDirsWith (after unlock): %v", err)
+		}
+		_, err := os.Stat(flockedDir)
+		if os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected %q to be reclaimed after lock release, got err=%v", flockedDir, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
