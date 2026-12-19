@@ -3720,6 +3720,9 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 	if err := l.reconcileLandedItems(ctx, at); err != nil {
 		return statepartition.BlastRadius{}, err
 	}
+	if err := l.reconcileOrphanedConflictChecks(ctx, at); err != nil {
+		return statepartition.BlastRadius{}, err
+	}
 	s, err := store.Open(ctx, l.cfg.Store, false)
 	if err != nil {
 		return statepartition.BlastRadius{}, err

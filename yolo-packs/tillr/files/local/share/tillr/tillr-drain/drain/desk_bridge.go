@@ -120,3 +120,7 @@ func authorizeDesignRetry(ctx context.Context, tx *store.Tx, req RetryRequest, a
 func designRunsOf(r *store.Reader, itemID string) (map[string]bool, error) {
 	return desk.DesignRunsOf(r, itemID)
 }
+
+func triageConflictRemedy(r *store.Reader, itemID string) string {
+	return desk.TriageConflictRemedy(r, itemID)
+}

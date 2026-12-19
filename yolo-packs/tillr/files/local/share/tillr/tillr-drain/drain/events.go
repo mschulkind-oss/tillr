@@ -38,10 +38,11 @@ const (
 	earlyCutRepairQueuedKind      = "drain.early-cut-repair-queued"
 	earlyCutRepairClearedKind     = "drain.early-cut-repair-cleared"
 	trunkRepairRemainingTestsKind = "drain.trunk-repair-remaining-tests"
+	conflictCheckRearmedKind      = "drain.conflict-check-rearmed"
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind, PrePauseCompactKind, checkloop.EventPassKind, checkloop.EventFindingsKind, checkloop.EventInfraStalledKind, checkloop.EventConfigHoldKind, checkloop.EventJudgeUnreadableKind, checkloop.EventRepeatedFindingKind, checkloop.EventHardFailKind, checkloop.EventUnlaunchableKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, trunkRepairRemainingTestsKind, conflictCheckRearmedKind, PrePauseCompactKind, checkloop.EventPassKind, checkloop.EventFindingsKind, checkloop.EventInfraStalledKind, checkloop.EventConfigHoldKind, checkloop.EventJudgeUnreadableKind, checkloop.EventRepeatedFindingKind, checkloop.EventHardFailKind, checkloop.EventUnlaunchableKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}

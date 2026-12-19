@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
@@ -936,6 +938,18 @@ func (l *Loop) recordBlockAnswer(ctx context.Context, candidate Candidate) error
 // same transaction (a held answer's fault is cleared with its answer).
 func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, then func(*store.Tx) error) error {
 	c := *candidate.BlockConflict
+	var amendRaw []byte
+	if c.QuestionRef == "" && c.TriageVersion == "" && c.BodyRef == "" && candidate.LaneID != "" && candidate.RunID != "" {
+		amendRaw, _ = l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
+	}
+	return l.recordBlockAnswerWith(ctx, candidate, amendRaw, then)
+}
+
+// recordBlockAnswerWith is recordBlockAnswerThen with a filed request's amendment bytes passed
+// in, so a caller that already read and validated them records those bytes and no second read
+// can swap them for an empty answer.
+func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, amendRaw []byte, then func(*store.Tx) error) error {
+	c := *candidate.BlockConflict
 	blockID := c.ItemID
 	if original := item.ProseRewriteOriginal(c.ItemID); original != "" {
 		blockID = original
@@ -984,10 +998,6 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 			if err := l.syncAnswerBlock(ctx, tx, c, blockID, file, raw); err != nil {
 				return err
 			}
-		}
-		var amendRaw []byte
-		if c.QuestionRef == "" && c.TriageVersion == "" && c.BodyRef == "" && candidate.LaneID != "" && candidate.RunID != "" {
-			amendRaw, _ = l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
 		}
 		if c.QuestionRef != "" {
 			c.QuestionHead, c.AnswerHead, c.AnswerDetail = candidate.HeadSHA, "", ""
@@ -1615,4 +1625,304 @@ func conflictAnswerSkipsObjectorHead(d Decision) bool {
 		return true
 	}
 	return d.ConflictAnswerOnTrunk
+}
+
+// orphanedConflictCheck is a conflict left awaiting on a settled-pass check run whose
+// candidate the lane lost (conflict-check-pass-lost-candidate.md, D-CCPL1).
+type orphanedConflictCheck struct {
+	itemID   string
+	conflict item.Conflict
+	laneID   string
+	receipt  *landedReceipt
+	repeat   bool
+}
+
+type landedReceipt struct{ baseSHA, headSHA string }
+
+// reconcileOrphanedConflictChecks recovers every conflict that waits on a passed
+// conflict-answer check run which no longer has a live pending candidate: it settles the
+// conflict when the run's landed receipt and recorded answer can be replayed, raises it again
+// when they cannot, and holds a repeat (D-CCPL2, D-CCPL3). Each item is handled on its own, so
+// one item's error is reported and does not stop the pass.
+func (l *Loop) reconcileOrphanedConflictChecks(ctx context.Context, at time.Time) error {
+	if l.cfg.Store == "" || l.nonLanding {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var found []orphanedConflictCheck
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		found, err = l.readOrphanedConflictChecks(r)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		return err
+	}
+	for _, o := range found {
+		if err := l.reconcileOrphanedConflictCheck(ctx, o, at); err != nil {
+			l.reportf("loop: %s conflict %s: orphaned check run %s not reconciled: %v\n", o.itemID, o.conflict.ConflictID, o.conflict.DesignRunID, err)
+		}
+	}
+	return nil
+}
+
+// readOrphanedConflictChecks applies the D-CCPL1 predicate to every conflict.
+func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCheck, error) {
+	conflicts, err := item.ReadConflicts(r)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []string
+	for itemID, c := range conflicts {
+		if c.Status == "awaiting" && c.WaitingOn == "design" && c.DesignRunID != "" && c.DesignBranchHeadSHA == "" {
+			candidates = append(candidates, itemID)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	slices.Sort(candidates)
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	works, byRun, err := readPendingHistory(r)
+	if err != nil {
+		return nil, err
+	}
+	hasClaims, err := tableExists(r, "landing_claims")
+	if err != nil {
+		return nil, err
+	}
+	var found []orphanedConflictCheck
+	for _, itemID := range candidates {
+		c := conflicts[itemID]
+		runID := c.DesignRunID
+		if _, held := faults[itemID]; held || l.isActive(runID) {
+			continue
+		}
+		if err := refuseTerminalItem(r, itemID, "conflict-rearm"); err != nil {
+			var terminal *itemTerminalError
+			if errors.As(err, &terminal) {
+				continue
+			}
+			return nil, err
+		}
+		if w := byRun[runID]; w != nil && !w.Done && works[itemID] == w && w.Decision.RunRequest != nil {
+			continue
+		}
+		rec, err := terminalRecord(r, runID)
+		if err != nil {
+			return nil, err
+		}
+		if rec == nil || rec.State == run.StateRunning || rec.ExitCode == nil || *rec.ExitCode != 0 || rec.LaneID == "" {
+			continue
+		}
+		var checkPassed bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE run_id = ? AND node_id = 'check' AND outcome = 'passed')`, runID).Scan(&checkPassed); err != nil {
+			return nil, err
+		}
+		if !checkPassed || !l.checkVerdictIsPass(runID) {
+			continue
+		}
+		if hasClaims {
+			var claimed bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM landing_claims WHERE item_id = ?)`, itemID).Scan(&claimed); err != nil {
+				return nil, err
+			}
+			if claimed {
+				continue
+			}
+		}
+		o := orphanedConflictCheck{itemID: itemID, conflict: c, laneID: rec.LaneID}
+		var base, head string
+		switch err := r.QueryRow(`SELECT base_sha, head_sha FROM landings WHERE item_id = ? AND run_id = ? AND result = 'landed' AND COALESCE(kind,'final') = 'final' ORDER BY event_seq DESC LIMIT 1`, itemID, runID).Scan(&base, &head); {
+		case err == nil:
+			o.receipt = &landedReceipt{baseSHA: base, headSHA: head}
+		case !errors.Is(err, sql.ErrNoRows):
+			return nil, err
+		}
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND json_extract(payload, '$.conflict_id') = ?)`, conflictCheckRearmedKind, itemID, c.ConflictID).Scan(&o.repeat); err != nil {
+			return nil, err
+		}
+		found = append(found, o)
+	}
+	return found, nil
+}
+
+// checkVerdictIsPass reports whether runID's own verdict file strictly decodes as a pass with
+// no contradictions.
+func (l *Loop) checkVerdictIsPass(runID string) bool {
+	raw, err := os.ReadFile(filepath.Join(nodeOutputsDir(l.cfg.Root, runID), "verdict"))
+	if err != nil {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v conflictcheck.Verdict
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return false
+	}
+	return v.Verdict == "pass" && len(v.Contradictions) == 0
+}
+
+func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
+	c, runID := o.conflict, o.conflict.DesignRunID
+	cause, amendRaw := "no-receipt", []byte(nil)
+	switch {
+	case o.receipt == nil:
+	case c.TriageVersion != "" && c.ObjectorHeadSHA != "":
+		cause = "trunk-reading-unknown"
+	case c.QuestionRef != "" || c.TriageVersion != "" || c.BodyRef != "":
+		cause = ""
+	default:
+		cause = "no-statement"
+		raw, split := l.readRewriteAnswerFiles(o.laneID, runID)
+		if ans := parseRewriteDesignAnswer(raw, split, ""); ans.Kind == amendmentSettleAmended {
+			if err := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{ItemID: o.itemID, DesignRunID: runID, Statement: ans.Raw, At: at}); err == nil {
+				cause, amendRaw = "", ans.Raw
+			}
+		}
+	}
+	if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: o.itemID, RunID: runID, NodeID: "check", LaneID: o.laneID}); err != nil {
+		if isRunReleaseFailed(err) {
+			return nil
+		}
+		return err
+	}
+	switch {
+	case cause == "":
+		return l.settleOrphanedConflictCheck(ctx, o, amendRaw, at)
+	case !o.repeat:
+		return l.raiseOrphanedConflictCheck(ctx, o, cause, at)
+	case c.TriageVersion == "":
+		return l.holdOrphanedConflictCheck(ctx, o, at)
+	}
+	return l.routeOrphanedTriageConflictCheck(ctx, o, at)
+}
+
+func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, amendRaw []byte, at time.Time) error {
+	c, runID := o.conflict, o.conflict.DesignRunID
+	candidate := Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID, BaseSHA: o.receipt.baseSHA, HeadSHA: o.receipt.headSHA, BlockConflict: &c, ConflictAnswerOnTrunk: true}
+	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, func(tx *store.Tx) error {
+		return closeStaleExaminationTx(tx, o.laneID, runID, at)
+	})
+	var held *answerDefinitionError
+	if !errors.As(err, &held) {
+		if err == nil {
+			l.reportf("loop: %s conflict %s is settled from the landed answer of check run %s\n", o.itemID, c.ConflictID, runID)
+		}
+		return err
+	}
+	return l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if err := l.holdItemFaultTx(tx, candidate, ReasonDefinitionSyncFailed, held.detail); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, o.laneID, runID, at)
+	})
+}
+
+func (l *Loop) raiseOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, cause string, at time.Time) error {
+	c, runID := o.conflict, o.conflict.DesignRunID
+	why := map[string]string{
+		"no-receipt":            "passed and its candidate was lost, with no landed receipt",
+		"no-statement":          "landed, but no replayable amendment statement was found",
+		"trunk-reading-unknown": "landed, but the block reading of its triage answer is unknown",
+	}[cause]
+	err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), o.itemID, "conflict-rearm"); err != nil {
+			return err
+		}
+		c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
+		c.Text += "\n\nThe conflict-answer check run " + runID + " " + why + ". The design seat is dispatched again."
+		if err := item.RecordConflict(tx, c, at); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, conflictCheckRearmedKind, "item", o.itemID, map[string]string{"conflict_id": c.ConflictID, "check_run_id": runID, "cause": cause}, at); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, o.laneID, runID, at)
+	})
+	if err == nil {
+		l.reportf("loop: %s conflict %s is raised again: check run %s %s\n", o.itemID, c.ConflictID, runID, why)
+	}
+	return err
+}
+
+func (l *Loop) holdOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
+	runID := o.conflict.DesignRunID
+	detail := fmt.Sprintf("conflict-answer check run %s passed again with its candidate lost in lane %s, and an earlier check run of conflict %s was raised again for the same cause. The retry raises the conflict once more: %s", runID, o.laneID, o.conflict.ConflictID, retryCommand(o.itemID, runID, ""))
+	err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if err := l.holdItemFaultTx(tx, Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID}, ReasonSettleFailed, detail); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, o.laneID, runID, at)
+	})
+	if err == nil {
+		l.reportf("loop: %s held: %s\n", o.itemID, detail)
+	}
+	return err
+}
+
+func (l *Loop) routeOrphanedTriageConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
+	c, runID := o.conflict, o.conflict.DesignRunID
+	return l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), o.itemID, "conflict-owner"); err != nil {
+			return err
+		}
+		route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+		c.Text += "\n\nThe conflict-answer check run " + runID + " passed with its candidate lost, and an earlier check run of this conflict was raised again for the same cause. " + triageConflictRemedy(tx.Reader(), o.itemID)
+		if err := item.RecordConflict(tx, c, at); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, o.laneID, runID, at)
+	})
+}
+
+func (l *Loop) writeOrphanedConflictCheck(ctx context.Context, fn func(*store.Tx) error) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, fn)
+}
+
+// closeStaleExaminationTx records the examination of runID done (unless it already is) and
+// releases the examination's no-expiry lease on laneID, inside the caller's transaction. It never
+// calls markExamined, which owns its own transaction and routes repeated endings.
+func closeStaleExaminationTx(tx *store.Tx, laneID, runID string, at time.Time) error {
+	_, byRun, err := readPendingHistory(tx.Reader())
+	if err != nil {
+		return err
+	}
+	var needsDone bool
+	if w := byRun[runID]; w != nil {
+		needsDone = !w.Done
+	} else {
+		var examined bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`, examinationDoneKind, runID).Scan(&examined); err != nil {
+			return err
+		}
+		needsDone = !examined
+	}
+	if needsDone {
+		if err := appendEffect(tx, examinationDoneKind, runID, struct{}{}, at); err != nil {
+			return err
+		}
+	}
+	var hasRunRow bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id = ?)`, runID).Scan(&hasRunRow); err != nil {
+		return err
+	}
+	released, err := run.ReleaseLaneByRun(tx, laneID, runID, hasRunRow, at)
+	if err != nil || !released {
+		return err
+	}
+	return appendEffect(tx, laneReleasedKind, runID, laneReleased{LaneID: laneID, Cause: laneReleaseExamined}, at)
 }

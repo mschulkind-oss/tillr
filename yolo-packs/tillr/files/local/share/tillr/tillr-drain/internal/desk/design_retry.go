@@ -66,6 +66,16 @@ func LatestRunCommand(r *store.Reader, itemID string) string {
 	return fmt.Sprintf("Item %q's latest finished run is %s. A retry names it: %s", itemID, runID, RetryCommand(itemID, runID, ""))
 }
 
+// TriageConflictRemedy states that no retry command clears a triage conflict and names the
+// owner's moves: close is offered only while the item has no final landing.
+func TriageConflictRemedy(r *store.Reader, itemID string) string {
+	remedy := "the owner moves: amend the request (tillr item apply), or release or close the item"
+	if hasLanded, err := obstacles.HasLanded(r, itemID); err == nil && hasLanded {
+		remedy = "the owner moves: amend the request (tillr item apply), or release the item"
+	}
+	return NoRetryCommand(remedy)
+}
+
 // AuthorizeDesignRetry is the retry face's design form. When the named run is a design
 // run of the item's conflict, it answers the authorization (or the refusal), and the
 // caller writes nothing else; it answers nil, nil when the run is no design run, so the
@@ -99,11 +109,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	}
 	switch {
 	case c.TriageVersion != "":
-		remedy := "the owner moves: amend the request (tillr item apply), or release or close the item"
-		if hasLanded, err := obstacles.HasLanded(r, req.ItemID); err == nil && hasLanded {
-			remedy = "the owner moves: amend the request (tillr item apply), or release the item"
-		}
-		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, NoRetryCommand(remedy))
+		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, TriageConflictRemedy(r, req.ItemID))
 	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID == req.RunID:
 	case (c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner") && c.DesignRunID == req.RunID:
 		// The planner holds this conflict for the whale or the owner, never for the design
