@@ -148,6 +148,7 @@ func TestConditionWaitPrimaryPrecedence(t *testing.T) {
 		itemRecordRanked("item-cond", "in-queue", "d"),
 		itemRecordRanked("item-obs", "in-queue", "e"),
 	)
+	selectDesignPrerequisites(t, storePath)
 	conditionWrite(t, storePath, func(ctx context.Context, tx *store.Tx) error {
 		for _, id := range []string{"item-blocked", "item-question", "item-cond"} {
 			if _, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: id, Condition: "models present", Source: item.ConditionSourceHand, By: "owner"}); err != nil {

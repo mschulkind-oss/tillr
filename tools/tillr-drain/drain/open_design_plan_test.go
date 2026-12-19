@@ -45,6 +45,7 @@ func openDesignPlan(t *testing.T, designState, plan string, tasks map[string]str
 		records = append(records, itemRecordWithDoc(id, state, "docs/d.md"))
 	}
 	storePath := fixture(t, records...)
+	selectDesignPrerequisites(t, storePath)
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatal(err)
