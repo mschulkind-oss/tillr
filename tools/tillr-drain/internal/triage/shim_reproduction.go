@@ -41,9 +41,12 @@ var (
 // assignments, `go -C <dir>` and other go flags before `test` do not change that.
 func NeedsShimCompatibleReproduction(command string) bool {
 	for _, seg := range strings.Split(shimSegmentSplitter.Replace(command), "\n") {
-		toks := strings.Fields(seg)
-		for len(toks) > 0 && isEnvAssignment(toks[0]) {
-			toks = toks[1:]
+		toks, script, isScript := unwrapShimCommand(strings.Fields(seg))
+		if isScript {
+			if NeedsShimCompatibleReproduction(script) {
+				return true
+			}
+			continue
 		}
 		if len(toks) == 0 {
 			continue
@@ -58,6 +61,88 @@ func NeedsShimCompatibleReproduction(command string) bool {
 		}
 	}
 	return false
+}
+
+// shimWrapperSpec describes one command wrapper the detector looks through: the short options
+// that take a separate value, and whether a DURATION operand follows its options.
+type shimWrapperSpec struct {
+	valueFlags map[string]bool
+	duration   bool
+}
+
+// shimWrappers are the leading command wrappers removed before a simple command is classified,
+// keyed by base name so that /usr/bin/env and env match alike.
+var shimWrappers = map[string]shimWrapperSpec{
+	"env":     {valueFlags: map[string]bool{"u": true, "C": true}},
+	"command": {},
+	"exec":    {valueFlags: map[string]bool{"a": true}},
+	"nohup":   {},
+	"time":    {valueFlags: map[string]bool{"f": true, "o": true}},
+	"nice":    {valueFlags: map[string]bool{"n": true}},
+	"timeout": {valueFlags: map[string]bool{"s": true, "k": true}, duration: true},
+}
+
+// unwrapShimCommand removes any sequence of leading wrappers, in any order: NAME=value
+// assignments and the shimWrappers. A `sh -c` or `bash -c` command is not classified by its
+// own words: it returns the script string it runs with isScript set.
+func unwrapShimCommand(toks []string) (rest []string, script string, isScript bool) {
+	for len(toks) > 0 {
+		if isEnvAssignment(toks[0]) {
+			toks = toks[1:]
+			continue
+		}
+		name := path.Base(toks[0])
+		if spec, ok := shimWrappers[name]; ok {
+			toks = skipWrapperOptions(toks[1:], spec)
+			continue
+		}
+		if name == "sh" || name == "bash" {
+			if i := shellCommandFlagIndex(toks[1:]); i >= 0 {
+				return nil, strings.Trim(strings.Join(toks[2+i:], " "), "'\""), true
+			}
+		}
+		return toks, "", false
+	}
+	return nil, "", false
+}
+
+// skipWrapperOptions drops a wrapper's options (a valued short flag takes the next word, an
+// attached value or a long flag with `=` is one word) and then, for timeout, its DURATION.
+func skipWrapperOptions(toks []string, spec shimWrapperSpec) []string {
+	for len(toks) > 0 && strings.HasPrefix(toks[0], "-") {
+		tok := toks[0]
+		toks = toks[1:]
+		if tok == "--" {
+			break
+		}
+		if len(tok) == 2 && spec.valueFlags[tok[1:]] && len(toks) > 0 {
+			toks = toks[1:]
+		}
+	}
+	if spec.duration && len(toks) > 0 {
+		toks = toks[1:]
+	}
+	return toks
+}
+
+// shellCommandFlagIndex finds the `-c` of a shell's arguments among its leading option words,
+// answering its index in args or -1 when the shell runs no script string.
+func shellCommandFlagIndex(args []string) int {
+	for i, tok := range args {
+		if tok == "-c" {
+			return i
+		}
+		if len(tok) < 2 || tok[0] != '-' || tok[1] == '-' || !strings.Contains(tok, "c") {
+			return -1
+		}
+		for _, r := range tok[1:] {
+			if r < 'a' || r > 'z' {
+				return -1
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 // goTestSubcommandIsWhole reports whether the go arguments (after `go`) are a `test` whose

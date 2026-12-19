@@ -156,3 +156,70 @@ func TestDefectCriterionTextUnchangedForTargetedCommands(t *testing.T) {
 		t.Fatalf("targeted command criterion changed: %q", got)
 	}
 }
+
+func TestNeedsShimCompatibleReproductionSeesThroughWrappers(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"env CGO_ENABLED=0 go test ./...",
+		"/usr/bin/env -u GOFLAGS go -C tools/tillr-drain test ./...",
+		"env -i -C tools/tillr-drain go test ./...",
+		"env - A=1 go test ./...",
+		"command go test ./...",
+		"exec go test ./...",
+		"nohup go test ./...",
+		"time -p go test ./...",
+		"/usr/bin/time go test ./...",
+		"timeout 600 go test ./...",
+		"timeout -s KILL -k 5 600 go test ./...",
+		"timeout --foreground 600 /usr/bin/go test ./...",
+		"nice -n 5 env A=1 go test ./...",
+		"nice -n5 nohup env A=1 time -p go test ./...",
+		"env A=1 timeout 60 command go test ./...",
+		"env A=1 just check-fast",
+		"nohup /usr/bin/just check",
+		"sh -c 'go test ./...'",
+		"bash -c 'CGO_ENABLED=0 go test ./...'",
+		"sh -c 'env A=1 go test ./internal/... '",
+		"env X=1 sh -c 'go -C tools/tillr-drain test ./...'",
+	} {
+		if !NeedsShimCompatibleReproduction(command) {
+			t.Fatalf("NeedsShimCompatibleReproduction(%q) = false, want true", command)
+		}
+	}
+	for _, command := range []string{
+		"env A=1 go test ./internal/triage -run '^(TestX)$'",
+		"env -u GOFLAGS go -C tools/tillr-drain test ./internal/triage",
+		"timeout 600 go test ./internal/triage",
+		"nice -n 5 env A=1 go test ./internal/triage -run '^TestX$'",
+		"sh -c 'go test ./internal/triage -run ^TestX$'",
+		"env A=1 make",
+		"time ls",
+		"env A=1 make test ./...",
+		"sh -c 'make ./...'",
+		"env",
+		"timeout 600",
+	} {
+		if NeedsShimCompatibleReproduction(command) {
+			t.Fatalf("NeedsShimCompatibleReproduction(%q) = true, want false", command)
+		}
+	}
+}
+
+func TestDefectCriterionTextInNamesReproductionForWrappedWholeSuite(t *testing.T) {
+	t.Parallel()
+	root := repoRootForTest(t)
+	evidence := "--- FAIL: TestA (0.01s)\nFAIL\tgithub.com/mschulkind-oss/tillr-drain/internal/triage\t0.1s"
+	command := "env CGO_ENABLED=0 go test ./..."
+	text := DefectCriterionTextIn(root, command, evidence, "item-a")
+	want := "`go -C tools/tillr-drain test ./internal/triage -run '^(TestA)$'`"
+	if !strings.Contains(text, "refused by the lane shim") || !strings.Contains(text, want) {
+		t.Fatalf("criterion lacks the refused-command wording or the module-selected reproduction %s: %q", want, text)
+	}
+	if strings.Contains(text, "`"+command+"` completes") {
+		t.Fatalf("criterion still commands the wrapped whole-suite run: %q", text)
+	}
+	gotCommand, gotEvidence, ok := ExtractDefectCommandAndEvidence(text)
+	if !ok || gotCommand != command || gotEvidence != evidence {
+		t.Fatalf("extract = (%q, %q, %v), want the wrapped command and evidence back", gotCommand, gotEvidence, ok)
+	}
+}
