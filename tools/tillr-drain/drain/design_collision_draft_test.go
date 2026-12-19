@@ -115,6 +115,7 @@ func TestBlockConflictDraftDesignWithObstacleOwnerLandsVantageOQ(t *testing.T) {
 
 func TestRewriteCallDraftDesignLandsVantageOQInsteadOfRawObstacleWedge(t *testing.T) {
 	f, l, base := earlyQuestionFixture(t, "")
+	installDocumentPathsDefinition(t, f)
 	ctx := context.Background()
 	now := l.cfg.Now()
 

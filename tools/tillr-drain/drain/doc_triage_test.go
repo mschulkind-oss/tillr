@@ -147,6 +147,7 @@ func TestAStoreDeclaredItemIsNotSentForADocumentBlock(t *testing.T) {
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "triage workflow")
 	l.cfg.Policy.Seats["scout"] = "fixture"
+	installDocumentPathsDefinition(t, f)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET seat='design', body_ref='', workflow='doc-triage@v1', workflow_args='' WHERE item_id=?`, id)
 		return err

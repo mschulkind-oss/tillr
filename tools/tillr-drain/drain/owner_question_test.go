@@ -393,8 +393,9 @@ func TestAPublishedQuestionHoldsOnlyItsOwnItem(t *testing.T) {
 	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionDispatch {
 		t.Fatalf("a question published for item-a held item-b: %+v", other)
 	}
-	l.questions = &VantageQuestions{Root: f.root, Command: ownerIndexCommand(file, id, "open")}
-	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionHold || other.Reason != ReasonQuestionOpen || other.QuestionID != id {
+	installQuestionGatedDefinition(t, f)
+	l.questions = &VantageQuestions{Root: f.root, Command: ownerIndexCommand(file, "OQ-1", "open")}
+	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionHold || other.Reason != ReasonQuestionOpen || other.QuestionID != "OQ-1" {
 		t.Fatalf("the document's own question no longer holds item-b: %+v", other)
 	}
 }

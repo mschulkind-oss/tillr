@@ -377,7 +377,6 @@ func TestRequestExpressAndOrdinaryLaneAllocation(t *testing.T) {
 		}
 		_, err = tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq,runner_pid,runner_start) VALUES(?,?,?,'fixture','running',1,0,'[]',0,?,?)`, req.RunID, "item-busy", "express-1", os.Getpid(), start)
 		return err
-		return err
 	})
 	fallbackID := fileFixtureRequestWith(t, f2, "Fallback request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
 	found := false

@@ -53,3 +53,19 @@ func installQuestionGatedDefinition(t *testing.T, f refusalLoopFixture) {
 		return err
 	})
 }
+
+// installDocumentPathsDefinition makes the question-gated definition, with docs/**/*.md
+// as its document paths, the fixture's active one.
+func installDocumentPathsDefinition(t *testing.T, f refusalLoopFixture) {
+	t.Helper()
+	def := questionGatedFixtureDefinition(t)
+	def.DocumentPaths = []string{"docs/**/*.md"}
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
+}
