@@ -55,15 +55,77 @@ func NeedsShimCompatibleReproduction(root, command string) bool {
 }
 
 // ClassifyShimCommand answers the two judgments of a tooling obstacle's COMMAND run at root: whether
-// it runs a whole-suite go test (see NeedsShimCompatibleReproduction), and whether it runs a script
-// the classifier cannot read (see shimRecord). An unread script is a `/` command word naming a
-// regular file the script files do not read, a shell or `.`/`source` file operand that cannot be
-// read, a script interpreter (python, perl, node and the like) whose first operand is a regular
-// file, or a readable script skipped by the depth bound or a cycle.
-func ClassifyShimCommand(root, command string) (whole, unread bool) {
+// it runs a whole-suite go test (see NeedsShimCompatibleReproduction), and whether it is
+// unclassified. A command is unclassified unless every simple command it runs is proven shim-safe
+// (see shimCommandProven), so a shell wrapper, interpreter, unreadable or cyclic script, or depth
+// overrun is unclassified. A whole-suite go test is a known classification, reported by whole.
+func ClassifyShimCommand(root, command string) (whole, unclassified bool) {
 	rec := &shimRecord{}
 	whole = commandRunsWholeSuiteRec(root, root, command, map[string]bool{}, 0, rec)
-	return whole, rec.unread
+	return whole, rec.unclassified
+}
+
+// shimProvenBuiltins are the shell builtins and utilities that run no test or build step and
+// are proven shim-safe when they lead a simple command.
+var shimProvenBuiltins = map[string]bool{
+	":": true, "true": true, "false": true, "echo": true, "printf": true, "ls": true, "cat": true,
+	"pwd": true, "cd": true, "test": true, "[": true, "exit": true, "set": true, "export": true,
+	"head": true, "tail": true, "wc": true, "grep": true, "sort": true, "uniq": true, "cut": true,
+	"tr": true, "basename": true, "dirname": true, "date": true, "sleep": true, "mkdir": true,
+	"touch": true, "find": true, "stat": true, "file": true, "diff": true, "gofmt": true,
+	"tillr-gate": true,
+}
+
+// shimCommandProven reports whether the simple command toks, run from dir under root, is proven
+// shim-safe: a shell builtin or utility in shimProvenBuiltins; a go command other than run,
+// generate, tool or a bare go (a whole-suite go test is classified by whole); a just or make call
+// that resolves to recipes or targets (their bodies are searched by commandRunsWholeSuiteRec, which
+// records any unclassified command in them); or a shell or executable script file that
+// scriptFile reads (its commands are visited in turn). Anything else is unclassified.
+func shimCommandProven(root string, toks []string, dir string) bool {
+	if len(toks) == 0 {
+		return true
+	}
+	switch name := path.Base(toks[0]); {
+	case shimProvenBuiltins[name]:
+		return true
+	case name == "go":
+		sub := goSubcommand(toks[1:])
+		return sub != "" && sub != "run" && sub != "generate" && sub != "tool"
+	case name == "just":
+		return justCallProven(root, dir, toks[1:])
+	case name == "make" || name == "gmake" || name == "bsdmake":
+		_, ok := readMakeInvocation(root, dir, toks[1:])
+		return ok
+	}
+	return false
+}
+
+// goSubcommand answers the go subcommand of args (the words after `go`), skipping flags and the
+// value of -C. It answers "" when there is none.
+func goSubcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch tok := args[i]; {
+		case tok == "-C":
+			i++
+		case strings.HasPrefix(tok, "-"):
+		default:
+			return tok
+		}
+	}
+	return ""
+}
+
+// justCallProven reports whether a just call with args, run from dir, is proven: it names recipes
+// that resolve (their bodies are searched by the caller), or it runs none, which is the case when
+// it lists or inspects recipes or names a recipe that does not exist (just then fails before it
+// runs anything) in a found justfile.
+func justCallProven(root, dir string, args []string) bool {
+	if calls := justCalls(parseJustCall(root, dir, args)); len(calls) > 0 {
+		return true
+	}
+	_, _, ok := findJustfile(root, dir)
+	return ok
 }
 
 // commandRunsWholeSuite reports whether command, run from directory cwd, runs a whole-suite go
@@ -170,26 +232,6 @@ type shimLoop struct {
 // shimMaxLoopPasses bounds how many extra passes over for-loop bodies the scanner makes.
 const shimMaxLoopPasses = 4096
 
-// scriptInterpreters are the interpreters whose first file operand is a script the classifier does
-// not read (see shimRecord).
-var scriptInterpreters = map[string]bool{"python": true, "python3": true, "perl": true, "ruby": true, "node": true, "deno": true, "bun": true, "php": true, "Rscript": true}
-
-// unreadInterpreterScript reports whether the simple command toks, run from dir, runs a script
-// interpreter (named bare or by an absolute path) whose first operand, not an option, names a
-// regular file.
-func unreadInterpreterScript(toks []string, dir string) bool {
-	if len(toks) < 2 || !scriptInterpreters[path.Base(toks[0])] {
-		return false
-	}
-	if strings.Contains(toks[0], "/") && !path.IsAbs(toks[0]) {
-		return false
-	}
-	if strings.HasPrefix(toks[1], "-") {
-		return false
-	}
-	return regularFile(shimJoinDir(dir, toks[1]))
-}
-
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
 // wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn, and so is each
 // command substitution's body. Shell variables set earlier in command are expanded (see
@@ -213,12 +255,12 @@ func shimSimpleCommandsIn(run shimRun, command string, env shimEnv, dir string, 
 		if len(toks) == 0 {
 			continue
 		}
-		if run.rec != nil && unreadInterpreterScript(toks, runDir) {
-			run.rec.unread = true
-		}
 		visit(toks, runDir)
-		if text, next, fileEnv, ok := run.scriptFile(c, toks, runDir); ok {
+		text, next, fileEnv, ok := run.scriptFile(c, toks, runDir)
+		if ok {
 			shimSimpleCommandsIn(next, text, fileEnv, runDir, visit)
+		} else if run.rec != nil && !shimCommandProven(run.root, toks, runDir) {
+			run.rec.unclassified = true
 		}
 	}
 	for _, sub := range s.subs {

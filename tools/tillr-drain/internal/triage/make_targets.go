@@ -577,6 +577,9 @@ func makeRecipeText(s string) string {
 // commandRunsWholeSuiteRec). seen holds the targets already searched, so a cycle ends the search.
 func makeTargetReaches(root string, f *makeFile, target string, seen map[string]bool, depth int, rec *shimRecord) bool {
 	if depth > makeMaxDepth {
+		if rec != nil {
+			rec.unclassified = true
+		}
 		return false
 	}
 	key := "make\x00" + f.id + "\x00" + target

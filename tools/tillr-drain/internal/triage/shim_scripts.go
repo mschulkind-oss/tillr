@@ -23,10 +23,11 @@ type shimRun struct {
 	rec   *shimRecord
 }
 
-// shimRecord is what a classification found besides its verdict: unread reports that a simple
-// command runs a script file the classifier does not read (see shimRun.noteUnread).
+// shimRecord is what a classification found besides its verdict: unclassified reports that some
+// simple command the classification reached is not proven shim-safe (see shimCommandProven), or
+// that a search was cut short by a depth bound or a cycle.
 type shimRecord struct {
-	unread bool
+	unclassified bool
 }
 
 // shimScan is the result of scanning a command: its simple commands and command substitutions
@@ -118,42 +119,20 @@ func (run shimRun) push(file string, executable bool) (shimRun, string, bool) {
 		return shimRun{}, "", false
 	}
 	if len(run.chain) >= shimMaxScriptDepth {
-		run.noteUnread(file)
 		return shimRun{}, "", false
 	}
 	for _, f := range run.chain {
 		if f == file {
-			run.noteUnread(file)
 			return shimRun{}, "", false
 		}
 	}
 	text, ok := shimScriptText(run.root, file, executable)
 	if !ok {
-		run.noteUnread(file)
 		return shimRun{}, "", false
 	}
 	next := run
 	next.chain = append(append([]string(nil), run.chain...), file)
 	return next, text, true
-}
-
-// noteUnread records in the run's record that file, a regular file the classifier was asked to run,
-// is a script it does not read: it lies outside the root, is not a readable script of a shell or
-// executable, or is skipped by the depth bound or a cycle. A missing file is not recorded.
-func (run shimRun) noteUnread(file string) {
-	if run.rec != nil && regularFile(file) {
-		run.rec.unread = true
-	}
-}
-
-// regularFile answers whether file, an absolute or relative path, names a regular file. The
-// shimNoDir directory names none.
-func regularFile(file string) bool {
-	if file == shimNoDir {
-		return false
-	}
-	info, err := os.Stat(file)
-	return err == nil && info.Mode().IsRegular()
 }
 
 // shimScriptText reads the script file at file, an absolute path, under root (see shimRun.push).

@@ -123,32 +123,14 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 // the criterion says so and points at the evidence. The command and evidence stay extractable
 // by ExtractDefectCommandAndEvidence.
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
-	whole, unread := ClassifyShimCommand(root, command)
+	whole, unclassified := ClassifyShimCommand(root, command)
 	if whole {
 		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
-	if unread {
-		if sentence := unreadScriptSentence(root, command, evidence); sentence != "" {
-			return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, sentence, sourceItem, Clip(evidence, DefectEvidenceLimit))
-		}
+	if unclassified {
+		return fmt.Sprintf("The obstacle's command `%s` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
 	return DefectCriterionText(command, evidence, sourceItem)
-}
-
-// unreadScriptSentence names, for a command that runs a script the classifier cannot read, the
-// shim-accepted reproduction: the commands shimReproductions derives for the evidence's failing
-// packages, else the single-check tillr-gate commands GateCheckReproductions derives. It answers ""
-// when neither yields a command.
-func unreadScriptSentence(root, command, evidence string) string {
-	cmds := ShimCompatibleReproduction(root, evidence)
-	if cmds == "" {
-		gates, _ := GateCheckReproductions(root, command, evidence)
-		cmds = strings.Join(gates, ", ")
-	}
-	if cmds == "" {
-		return ""
-	}
-	return fmt.Sprintf("The command `%s` runs an unread script, so reproduce with %s.", command, cmds)
 }
 
 // shimReproductionSentence answers the sentences that name the reproduction of a refused
@@ -248,32 +230,21 @@ func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence st
 		return "", "", false
 	}
 	rest := criterionText[1:]
-	var afterMid string
-	if idx := strings.Index(rest, mid); idx >= 0 {
-		command = rest[:idx]
-		afterMid = rest[idx+len(mid):]
-	} else {
-		// The unread-script form names the command again in its sentence, then the item marker.
-		const unread = "` completes, and the failure below no longer reproduces. The command `"
-		const item = " Evidence from the tooling obstacle on item "
-		idx := strings.Index(rest, unread)
-		at := strings.Index(rest, item)
-		if idx < 0 || at < 0 {
-			return "", "", false
-		}
-		command = rest[:idx]
-		afterMid = rest[at+len(item):]
+	idx := strings.Index(rest, mid)
+	if idx < 0 {
+		return "", "", false
 	}
+	afterMid := rest[idx+len(mid):]
 	sep := strings.Index(afterMid, ":\n\n")
 	if sep < 0 {
 		return "", "", false
 	}
 	evidence = strings.TrimSuffix(afterMid[sep+3:], " [clipped]")
-	return command, evidence, true
+	return rest[:idx], evidence, true
 }
 
 // extractRefusedCommandAndEvidence parses the refused-command form DefectCriterionTextIn writes
-// for a shim-forbidden command: the command is the first backticked span, and the evidence
+// for a shim-forbidden or not proven shim-safe command: the command is the first backticked span, and the evidence
 // follows the first ":\n\n" after the item marker.
 func extractRefusedCommandAndEvidence(criterionText string) (command, evidence string, ok bool) {
 	const lead = "The obstacle's command `"

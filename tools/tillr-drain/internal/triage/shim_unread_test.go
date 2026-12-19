@@ -25,35 +25,41 @@ func unreadScriptFixture(t *testing.T) string {
 // unreadScriptEvidence is go test output naming one failing test in the fixture's small package.
 const unreadScriptEvidence = "--- FAIL: TestX (0.01s)\nFAIL\texample.com/fixmod/small\t0.1s"
 
-// TestClassifyShimCommandReportsUnreadScripts judges which commands run a script the classifier
-// cannot read: a `/` command word naming a regular file the script files do not read, a script
-// interpreter with a file operand, and the recipes that run one. A missing file, a non-path word
-// and an option-led interpreter run report none.
-func TestClassifyShimCommandReportsUnreadScripts(t *testing.T) {
+// TestClassifyShimCommandReportsUnclassified judges which commands are not proven shim-safe: an
+// interpreter or executable script the classifier does not read, a missing or option-led script,
+// a recipe that runs one, a make call with no makefile, and the wrappers that run arbitrary
+// commands. A listed utility, a targeted go test and a just call that runs no recipe are proven.
+func TestClassifyShimCommandReportsUnclassified(t *testing.T) {
 	t.Parallel()
 	root := unreadScriptFixture(t)
 	cases := []struct {
-		command string
-		unread  bool
+		command      string
+		unclassified bool
 	}{
 		{"./scripts/test.py", true},
 		{"python3 scripts/test.py", true},
 		{"/usr/bin/env python3 scripts/test.py", true},
 		{"/usr/bin/python3 scripts/test.py", true},
 		{"just check", true},
-		{"make test", false},
+		{"make test", true},
+		{"task test", true},
+		{"mage test", true},
+		{"eval echo hi", true},
+		{"xargs ls", true},
+		{"go run ./cmd/x", true},
+		{"./scripts/missing.py", true},
+		{"python3 -m pytest", true},
+		{"sh missing.sh", true},
 		{"ls scripts", false},
-		{"./scripts/missing.py", false},
-		{"python3 -m pytest", false},
-		{"sh missing.sh", false},
+		{"go -C tools/fixmod test ./small", false},
 	}
 	for _, c := range cases {
-		whole, unread := ClassifyShimCommand(root, c.command)
+		whole, unclassified := ClassifyShimCommand(root, c.command)
 		if whole {
 			t.Errorf("ClassifyShimCommand(%q) reports a whole-suite run in a fixture with no go test", c.command)
 		}
-		if unread != c.unread {
-			t.Errorf("ClassifyShimCommand(%q) unread = %v, want %v", c.command, unread, c.unread)
+		if unclassified != c.unclassified {
+			t.Errorf("ClassifyShimCommand(%q) unclassified = %v, want %v", c.command, unclassified, c.unclassified)
 		}
 	}
 }
@@ -64,8 +70,8 @@ func TestClassifyShimCommandReportsSkippedScripts(t *testing.T) {
 	t.Parallel()
 	root := scriptFilesFixture(t)
 	cases := []struct {
-		command string
-		unread  bool
+		command      string
+		unclassified bool
 	}{
 		{"sh outer.sh", true},
 		{"sh deep00.sh", true},
@@ -73,26 +79,27 @@ func TestClassifyShimCommandReportsSkippedScripts(t *testing.T) {
 		{"sh targeted.sh", false},
 	}
 	for _, c := range cases {
-		if _, unread := ClassifyShimCommand(root, c.command); unread != c.unread {
-			t.Errorf("ClassifyShimCommand(%q) unread = %v, want %v", c.command, unread, c.unread)
+		if _, unclassified := ClassifyShimCommand(root, c.command); unclassified != c.unclassified {
+			t.Errorf("ClassifyShimCommand(%q) unclassified = %v, want %v", c.command, unclassified, c.unclassified)
 		}
 	}
 }
 
-// TestDefectCriterionTextNamesReproductionForUnreadScript checks the criterion for a command that
-// runs an unread script: the sentence names the shim-accepted targeted command, the evidence still
-// extracts, and the commands with no unread script or no reproduction keep the exact text.
-func TestDefectCriterionTextNamesReproductionForUnreadScript(t *testing.T) {
+// TestDefectCriterionTextNamesReproductionForUnclassifiedCommand checks the criterion for a command
+// that is not proven shim-safe: the sentence does not command it, names the shim-accepted targeted
+// command, and the command and evidence still extract. Proven commands keep the exact text.
+func TestDefectCriterionTextNamesReproductionForUnclassifiedCommand(t *testing.T) {
 	t.Parallel()
 	root := unreadScriptFixture(t)
 	want := "`go -C tools/fixmod test ./small -run '^(TestX)$'`"
 	for _, command := range []string{"./scripts/test.py", "python3 scripts/test.py", "just check"} {
 		text := DefectCriterionTextIn(root, command, unreadScriptEvidence, "item-a")
-		if !strings.Contains(text, "runs an unread script, so reproduce with "+want) {
-			t.Errorf("DefectCriterionTextIn(%q) lacks the targeted reproduction %s: %q", command, want, text)
+		prefix := "The obstacle's command `" + command + "` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. The failure below no longer reproduces. Reproduce with " + want + "."
+		if !strings.HasPrefix(text, prefix) {
+			t.Errorf("DefectCriterionTextIn(%q) lacks the prefix %q: %q", command, prefix, text)
 		}
-		if !strings.Contains(text, "the failure below no longer reproduces. The command `"+command+"` runs an unread script") {
-			t.Errorf("DefectCriterionTextIn(%q) does not place the sentence after the failure sentence: %q", command, text)
+		if strings.Contains(text, "` completes") {
+			t.Errorf("DefectCriterionTextIn(%q) commands the command: %q", command, text)
 		}
 		gotCommand, gotEvidence, ok := ExtractDefectCommandAndEvidence(text)
 		if !ok || gotCommand != command || gotEvidence != unreadScriptEvidence {
@@ -100,10 +107,8 @@ func TestDefectCriterionTextNamesReproductionForUnreadScript(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ command, evidence string }{
-		{"make test", unreadScriptEvidence},
-		{"./scripts/missing.py", unreadScriptEvidence},
-		{"python3 -m pytest", unreadScriptEvidence},
-		{"./scripts/test.py", "--- FAIL: TestX (0.01s)\nFAIL"},
+		{"ls scripts", unreadScriptEvidence},
+		{"go -C tools/fixmod test ./small", unreadScriptEvidence},
 	} {
 		got := DefectCriterionTextIn(root, c.command, c.evidence, "item-a")
 		if want := DefectCriterionText(c.command, c.evidence, "item-a"); got != want {

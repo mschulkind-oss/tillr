@@ -116,7 +116,7 @@ func shimSimpleCommandsDirIn(root, command, dir string, visit func(toks []string
 	shimSimpleCommandsRec(root, command, dir, nil, visit)
 }
 
-// shimSimpleCommandsRec is shimSimpleCommandsDirIn that also records the unread scripts the command
+// shimSimpleCommandsRec is shimSimpleCommandsDirIn that also records the unclassified commands the command
 // runs in rec, when it is not nil (see shimRecord).
 func shimSimpleCommandsRec(root, command, dir string, rec *shimRecord, visit func(toks []string, dir string)) {
 	shimSimpleCommandsIn(shimRun{root: root, rec: rec}, command, newShimEnv(), dir, visit)

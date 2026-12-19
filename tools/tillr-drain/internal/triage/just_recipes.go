@@ -597,6 +597,12 @@ func justDefaultRecipe(recipes map[string]*justRecipe) string {
 	return firstName
 }
 
+// shimJustBodyLine strips the leading `@` and `-` a just recipe line may carry (they echo the line
+// or ignore a failure; neither changes the command run).
+func shimJustBodyLine(line string) string {
+	return strings.TrimLeft(strings.TrimLeft(line, " \t"), "@-")
+}
+
 // justRecipeReaches reports whether the named recipe, run in directory dir and called with args,
 // reaches a whole-suite go test: its body runs one, or one of its dependency recipes or recipes it
 // calls with `just` does, each bound to its own arguments. seen holds the recipe calls (directory,
@@ -606,9 +612,12 @@ func justRecipeReaches(root string, ns *justNamespace, name string, args []strin
 }
 
 // justRecipeReachesRec is justRecipeReaches that also records, in rec when it is not nil, the
-// unread scripts the recipes it searches run (see shimRecord).
+// unclassified commands the recipes it searches run (see shimRecord).
 func justRecipeReachesRec(root string, ns *justNamespace, name string, args []string, dir string, seen map[string]bool, depth int, rec *shimRecord) bool {
 	if depth > justMaxDepth {
+		if rec != nil {
+			rec.unclassified = true
+		}
 		return false
 	}
 	key := strings.Join(append([]string{fmt.Sprintf("%p", ns), dir, name}, args...), "\x00")
@@ -636,7 +645,7 @@ func justRecipeReachesRec(root string, ns *justNamespace, name string, args []st
 		}
 	}
 	for _, line := range r.body {
-		if commandRunsWholeSuiteRec(root, dir, interpolateJust(line, vals), seen, depth+1, rec) {
+		if commandRunsWholeSuiteRec(root, dir, shimJustBodyLine(interpolateJust(line, vals)), seen, depth+1, rec) {
 			return true
 		}
 	}
