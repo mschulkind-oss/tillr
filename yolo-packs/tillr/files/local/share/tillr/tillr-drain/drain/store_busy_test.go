@@ -200,6 +200,7 @@ func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
 	if !strings.Contains(report.String(), "loop: store busy during pass; will retry on a later pass:") {
 		t.Fatalf("expected busy pass retry log, got %q", report.String())
 	}
+	waitUntil(t, func() bool { return len(readStoreBusyEvents(t, f.storePath)) > 0 })
 	got := readStoreBusyEvents(t, f.storePath)
 	if len(got) == 0 || got[0].Operation != "pass" {
 		t.Fatalf("expected pass store-busy event, got %+v", got)
@@ -344,7 +345,7 @@ func TestStartCompletionSQLiteBusyDoesNotAbortPassDispatch(t *testing.T) {
 	})
 
 	var result LoopResult
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
 	defer cancel()
 	_, err = loop.passMode(ctx, &result)
 	if err != nil {
