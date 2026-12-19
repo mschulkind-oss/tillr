@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -168,6 +169,25 @@ func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID s
 	return found, err
 }
 
+// preservedNewestRunOrder reduces saved to the last unpruned record per RunID and returns
+// each survivor's final append index, newest first by that latest save (D-ORPD1). For saves
+// [A1, B1, A2] it returns the index of A2 before the index of B1, so A wins over B.
+func preservedNewestRunOrder(saved []PreservedWork) []int {
+	latest := map[string]int{}
+	for i, p := range saved {
+		if p.Pruned {
+			continue
+		}
+		latest[p.RunID] = i
+	}
+	idx := make([]int, 0, len(latest))
+	for _, i := range latest {
+		idx = append(idx, i)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(idx)))
+	return idx
+}
+
 // latestPreservedDonorForRetry selects the one newest eligible preserved donor for an
 // operator retry of decision.ItemID on the repository targetRepo (D-ORPD1). Records are
 // reduced to the last unpruned record per RunID before filtering, read-only runs are
@@ -188,20 +208,8 @@ func (l *Loop) latestPreservedDonorForRetry(ctx context.Context, decision Decisi
 		if err != nil {
 			return err
 		}
-		// Last unpruned record per RunID, with its final append index.
-		latest := map[string]int{}
-		var order []string
-		for i, p := range saved {
-			if p.Pruned {
-				continue
-			}
-			if _, seen := latest[p.RunID]; !seen {
-				order = append(order, p.RunID)
-			}
-			latest[p.RunID] = i
-		}
-		for k := len(order) - 1; k >= 0; k-- {
-			p := saved[latest[order[k]]]
+		for _, i := range preservedNewestRunOrder(saved) {
+			p := saved[i]
 			if p.ItemID != decision.ItemID || p.Ref == "" || filepath.Clean(p.Repository) != wantRepo {
 				continue
 			}
@@ -290,20 +298,10 @@ func selectProtectedPreservedIndex(r *store.Reader, itemID, wantRepo string, ent
 	if err != nil {
 		return -1, err
 	}
-	latest := map[string]int{}
-	var order []string
-	for i, p := range saved {
-		if p.Pruned {
-			continue
-		}
-		if _, seen := latest[p.RunID]; !seen {
-			order = append(order, p.RunID)
-		}
-		latest[p.RunID] = i
-	}
+	order := preservedNewestRunOrder(saved)
 	find := func(filterRepo bool) (int, bool, error) {
-		for k := len(order) - 1; k >= 0; k-- {
-			p := saved[latest[order[k]]]
+		for _, i := range order {
+			p := saved[i]
 			if p.ItemID != itemID || p.Ref == "" || (filterRepo && filepath.Clean(p.Repository) != wantRepo) {
 				continue
 			}
@@ -388,7 +386,17 @@ func (l *Loop) operatorRetryDonor(ctx context.Context, decision *Decision, spec 
 	if decision.Workflow == nil || decision.RunRequest == nil || decision.ConflictID != "" || evaluatorNode(*decision) {
 		return nil, nil
 	}
+	// Section 2.1: only a primary-worktree build stage qualifies, never a filing, split,
+	// rewrite, design continuation, left-undone, or desk-document dispatch.
+	if decision.BlockConflict != nil || decision.SplitCall != nil || decision.RewriteCall != nil || decision.FilingRead ||
+		decision.DesignContinuationFrom != "" || len(decision.LeftUndone) > 0 || decision.LeftUndoneCandidate != nil || decision.DeskDocument != "" {
+		return nil, nil
+	}
 	if freshCandidateRetry || freshCandidateReturn || revertedSession {
+		return nil, nil
+	}
+	// An explicit D-JL38 replay-conflict restart keeps its recorded ReplayConflict and stays clean.
+	if decision.RetryCandidate != nil && len(decision.RetryCandidate.ReplayConflict) > 0 {
 		return nil, nil
 	}
 	if spec.Node == nil || spec.Node.Access == "read_only" || spec.Node.Access == "read-only" || spec.Node.Kind == "command" {
@@ -401,14 +409,17 @@ func (l *Loop) operatorRetryDonor(ctx context.Context, decision *Decision, spec 
 	if err != nil || donor == nil {
 		return nil, err
 	}
+	// Drop kept commits so LaneStager.Stage cannot revert the base files to an older base.
+	spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
 	if l.laneForkTarget(decision.LaneID) == "" {
 		tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 		if err != nil {
 			return nil, err
 		}
-		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
 		spec.BaseSHA, spec.ItemBaseSHA = tip, tip
+		spec.BaseAdvanceNote = ""
+	} else {
+		spec.ItemBaseSHA = spec.BaseSHA
 	}
-	spec.CarriedPreserved = donor
 	return donor, nil
 }

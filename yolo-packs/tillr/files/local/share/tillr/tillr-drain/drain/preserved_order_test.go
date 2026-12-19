@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr/store"
@@ -93,4 +94,50 @@ func TestPreservedFactsProtectsNewestEligibleLiveDonor(t *testing.T) {
 
 func preservedFactsWithProtectedAt(ctx context.Context, path, item, repo string) ([]lanepool.PreservedFactEntry, int, error) {
 	return preservedFactsWithProtected(ctx, path, StageSpec{ItemID: item}, repo)
+}
+
+// TestPreservedFactsKeepsProtectedDonorWholeWhenFactsTruncate buries the eligible donor
+// below many newer saves from another repository, so the bounded FACTS cut falls on it.
+// The donor's full entry must survive whole and the output must say it was truncated.
+func TestPreservedFactsKeepsProtectedDonorWholeWhenFactsTruncate(t *testing.T) {
+	ctx := context.Background()
+	path := newOrderStore(t)
+	repo := "/repo"
+	donor := livePreserve("item-a", "run-donor", repo, "donor summary that must survive")
+	appendRunEvent(t, path, preserved.Kind, "run-donor", donor)
+	long := strings.Repeat("unrelated other-repo prose ", 12)
+	for i := 0; i < 30; i++ {
+		run := "run-other-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		appendRunEvent(t, path, preserved.Kind, run, livePreserve("item-a", run, "/elsewhere", long))
+	}
+	facts, err := lanepool.PreservedFacts(ctx, path, "item-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, protected, err := preservedFactsWithProtectedAt(ctx, path, "item-a", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protected < 0 || entries[protected].Ref != donor.Ref {
+		t.Fatalf("protected index %d does not name the donor", protected)
+	}
+	if len(facts) <= boundedoutput.MaxBytes {
+		t.Fatalf("fixture listing is %d bytes, must exceed the %d-byte bound", len(facts), boundedoutput.MaxBytes)
+	}
+	prot := entries[protected]
+	start := strings.Index(facts, prot.Text)
+	if start < 0 {
+		t.Fatalf("donor entry text is not in the listing")
+	}
+	bound := filepath.Join(t.TempDir(), "facts.log")
+	got, err := boundedoutput.BoundPreserving(facts, prot.Ref, prot.Text, prot.Compact, start, start+len(prot.Text), bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, prot.Text) {
+		t.Fatalf("truncated FACTS lost the donor's full entry:\n%s", got)
+	}
+	if !strings.Contains(got, "[truncated; full output: ") {
+		t.Fatalf("truncated FACTS does not say so:\n%s", got)
+	}
 }

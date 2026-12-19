@@ -3171,6 +3171,18 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
+		// The blocker advance runs before any preserved-work preparation, so it never
+		// moves spec.BaseSHA after spec.WorktreePrepared is set (D-ORPD2).
+		if handled, rebaseErr := l.advanceStaleWorkflowSpecForLandedBlockers(ctx, &decision, &spec, mainSHA, result); rebaseErr != nil {
+			endPrepare()
+			if holdErr := failStage("advance stale workflow base", rebaseErr); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
+		} else if handled {
+			endPrepare()
+			continue
+		}
 		retryDonor, retryErr := l.operatorRetryDonor(ctx, &decision, &spec, freshCandidateRetry, freshCandidateReturn, revertedSession)
 		if retryErr != nil {
 			if holdErr := failStage("read operator-retry donor", retryErr); holdErr != nil {
@@ -3220,6 +3232,17 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 							}
 							spec.WorktreePrepared = true
 						}
+						if retryDonor != nil && spec.Continue && l.laneForkTarget(decision.LaneID) == "" {
+							// A continued lane was prepared at the pinned base; move it to the
+							// trunk tip the carried donor replays onto (D-ORPD2).
+							if _, err := l.prepareContinuedLane(ctx, decision, request.ItemID, spec.BaseSHA); err != nil {
+								if holdErr := failStage("stage operator-retry donor at trunk tip", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+							spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+						}
 						end := l.beginLaneStaging(decision.LaneID)
 						conflict, applyErr := l.applyPreservedWork(ctx, decision.LaneID, l.laneTarget(decision.LaneID), *p)
 						end()
@@ -3228,6 +3251,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 								return nil, holdErr
 							}
 							continue
+						}
+						if conflict == nil && retryDonor != nil {
+							// Only a clean replay carries the donor forward (D-ORPD2).
+							spec.CarriedPreserved = retryDonor
 						}
 						if conflict != nil {
 							spec.preservedConflict = conflict
@@ -3256,14 +3283,6 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		endPrepare()
-		if handled, rebaseErr := l.advanceStaleWorkflowSpecForLandedBlockers(ctx, &decision, &spec, mainSHA, result); rebaseErr != nil {
-			if holdErr := failStage("advance stale workflow base", rebaseErr); holdErr != nil {
-				return nil, holdErr
-			}
-			continue
-		} else if handled {
-			continue
-		}
 		endStageLane := timeHandoffPhase(ctx, "stage_lane")
 		observation, observeErr := pipelineStart(l.cfg.Root, spec.RunID, "stage")
 		if observeErr != nil {
