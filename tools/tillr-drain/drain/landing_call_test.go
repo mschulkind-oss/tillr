@@ -239,6 +239,7 @@ func TestLandingCallDeliversRefusalsAsToolResults(t *testing.T) {
 	}
 	for _, scenario := range []string{"gate", "judge", "fence", "missing-transcript", "open-refusal"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			stage := scenario
 			if scenario == "missing-transcript" || scenario == "open-refusal" {
 				stage = "gate"
