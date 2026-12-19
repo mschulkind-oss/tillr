@@ -147,6 +147,9 @@ the `intake-source-paused` hold rule (`parked`), and whale operating convention.
 ### 1.8 Hard three-attempt ceiling and idle timer spin-down
 *Settled 2026-12-07, updated 2026-12-18.* Never let any item spin past roughly three attempts without intervention: stop, diagnose the root cause, then fix the blocker or finish and land cleanly. Spin down recurring 30-minute check-in timers whenever the queue is empty and no lanes are active, keeping only event-driven watchers.
 
+### 1.9 Spend circuit breakers route to the whale, not the owner
+*Settled 2026-12-19.* Circuit breakers for unmitigated spend, such as conflict-design answer and check loops, are required. When a circuit breaker or repeat-retry hold trips, it routes to the whale, not the owner. The whale resolves it directly and without waiting: overrule an unreasonable judge, land manually, retry, or split and retry. This supersedes the owner-stop part of [`OQ-DR2`](../design/tillr-diff-review.md#decision-ledger) for tripped breakers. Owner, verbatim, 2026-12-19: "Not sure what decisions you're asking me before, but in general, yes, circuit breakers for unmitigated spend are a great thing, but it doesn't have to go back to me, the owner, to figure out how to proceed. Like, it should be obvious. Either the judge is being crazy and we need to overrule something, we need to land. And manually, we need to retry, or we need to split and retry. One of those is gonna get through it, and I want you to do that without waiting for me. I never add anything useful to these situations."
+
 ---
 
 ## 2. Queue, roadmap, and documents
