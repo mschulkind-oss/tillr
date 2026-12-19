@@ -115,16 +115,23 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 
 // DefectCriterionTextIn is DefectCriterionText for a repository checked out at root. When
 // the command is a whole-suite go test (or a just recipe that may reach one, see
-// NeedsShimCompatibleReproduction) and the evidence names failing packages that resolve to
-// modules under root, the criterion names the targeted `go -C <module> test` reproduction
-// the lane shim accepts. The command and evidence stay extractable by
-// ExtractDefectCommandAndEvidence. With no resolvable failing package it is the
-// pre-change criterion text.
+// NeedsShimCompatibleReproduction) the criterion never commands that run. It names the
+// reproduction the lane shim accepts instead: the `go -C <module> test ./<pkg>` for each
+// failing package the evidence names, else the single tillr-gate check the command names
+// (GateCheckReproduction). With neither derivable it says so and points at the evidence. The
+// command and evidence stay extractable by ExtractDefectCommandAndEvidence.
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
 	if NeedsShimCompatibleReproduction(command) {
-		if repro := ShimCompatibleReproduction(root, evidence); repro != "" {
-			return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s. The lane shim refuses this whole-suite run, so run the shim-compatible reproduction instead: %s:\n\n%s", command, sourceItem, repro, Clip(evidence, DefectEvidenceLimit))
+		repro := ShimCompatibleReproduction(root, evidence)
+		if repro == "" {
+			repro = GateCheckReproduction(root, command)
 		}
+		if repro == "" {
+			repro = "No shim-compatible reproduction could be derived for this command, so this criterion names none. The evidence below names the failing packages and tests to reproduce by hand."
+		} else {
+			repro = "Reproduce with " + repro + "."
+		}
+		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, repro, sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
 	return DefectCriterionText(command, evidence, sourceItem)
 }
@@ -185,6 +192,9 @@ func NormalizeToolingError(evidence string) string {
 // ExtractDefectCommandAndEvidence parses the command and evidence out of a defect
 // criterion formatted by DefectCriterionText.
 func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence string, ok bool) {
+	if strings.HasPrefix(criterionText, "The obstacle's command `") {
+		return extractRefusedCommandAndEvidence(criterionText)
+	}
 	const mid = "` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item "
 	if !strings.HasPrefix(criterionText, "`") {
 		return "", "", false
@@ -196,6 +206,31 @@ func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence st
 	}
 	command = rest[:idx]
 	afterMid := rest[idx+len(mid):]
+	sep := strings.Index(afterMid, ":\n\n")
+	if sep < 0 {
+		return "", "", false
+	}
+	evidence = strings.TrimSuffix(afterMid[sep+3:], " [clipped]")
+	return command, evidence, true
+}
+
+// extractRefusedCommandAndEvidence parses the refused-command form DefectCriterionTextIn writes
+// for a shim-forbidden command: the command is the first backticked span, and the evidence
+// follows the first ":\n\n" after the item marker.
+func extractRefusedCommandAndEvidence(criterionText string) (command, evidence string, ok bool) {
+	const lead = "The obstacle's command `"
+	const item = " Evidence from the tooling obstacle on item "
+	rest := criterionText[len(lead):]
+	end := strings.Index(rest, "`")
+	if end < 0 {
+		return "", "", false
+	}
+	command = rest[:end]
+	idx := strings.Index(rest, item)
+	if idx < 0 {
+		return "", "", false
+	}
+	afterMid := rest[idx+len(item):]
 	sep := strings.Index(afterMid, ":\n\n")
 	if sep < 0 {
 		return "", "", false

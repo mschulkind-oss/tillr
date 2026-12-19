@@ -44,7 +44,7 @@ func TestFileDefectItemWholeSuiteGoTestCriterionIsRunnableAndShimCompatible(t *t
 		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id=?`, id, DefectCriterion).Scan(&criterion)
 	})
 
-	if !strings.Contains(criterion, "The lane shim refuses this whole-suite run") {
+	if !strings.Contains(criterion, "is refused by the lane shim as a whole-suite run") {
 		t.Fatalf("criterion does not say the whole-suite run is refused:\n%s", criterion)
 	}
 	const want = "`go -C tools/tillr-drain test ./internal/triage -run '^(TestSomething)$'`"

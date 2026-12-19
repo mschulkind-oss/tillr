@@ -125,17 +125,23 @@ func TestDefectCriterionTextInNamesUsableTargetedCommand(t *testing.T) {
 	}
 }
 
-func TestDefectCriterionTextInWithoutPackageKeepsPreChangeText(t *testing.T) {
+func TestDefectCriterionTextInWithoutPackageNamesNoReproduction(t *testing.T) {
 	t.Parallel()
 	root := repoRootForTest(t)
 	evidence := "context deadline exceeded after 600s"
 	got := DefectCriterionTextIn(root, "go test ./...", evidence, "item-a")
-	want := DefectCriterionText("go test ./...", evidence, "item-a")
-	if got != want {
-		t.Fatalf("no-package criterion changed:\n%q\nwant\n%q", got, want)
+	if strings.Contains(got, "go test ./...` completes") || strings.Contains(got, "completes") {
+		t.Fatalf("no-package criterion still commands the whole-suite run: %q", got)
 	}
-	if strings.Contains(got, "tree-check") || strings.Contains(got, "shim") {
-		t.Fatalf("no-package criterion gained text: %q", got)
+	if !strings.Contains(got, "No shim-compatible reproduction could be derived") {
+		t.Fatalf("no-package criterion does not say so: %q", got)
+	}
+	if !strings.Contains(got, evidence) {
+		t.Fatalf("no-package criterion lost its evidence: %q", got)
+	}
+	command, gotEvidence, ok := ExtractDefectCommandAndEvidence(got)
+	if !ok || command != "go test ./..." || gotEvidence != evidence {
+		t.Fatalf("extract = (%q, %q, %v), want the command and evidence back", command, gotEvidence, ok)
 	}
 }
 
