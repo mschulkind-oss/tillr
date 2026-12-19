@@ -114,7 +114,7 @@ sys.exit(0)
 
 	t.Run("named passing test ignores unrelated failing package", func(t *testing.T) {
 		runID := "run-named-pass"
-		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected-affected-tillr-go-test-packages-pass.log")
+		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected.log")
 		writeReplayTestFile(t, logPath, "go-affected: failing packages and tests:\n  example.com/sample/pkga: TestPass\n")
 
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -131,7 +131,7 @@ sys.exit(0)
 
 	t.Run("named failing test reports red", func(t *testing.T) {
 		runID := "run-named-fail"
-		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected-affected-tillr-go-test-packages-pass.log")
+		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected.log")
 		writeReplayTestFile(t, logPath, "go-affected: failing packages and tests:\n  example.com/sample/pkga: TestFailOnBase\n")
 
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -148,7 +148,7 @@ sys.exit(0)
 
 	t.Run("unnamed failure falls back to go_affected.py --changed with replay env", func(t *testing.T) {
 		runID := "run-unnamed-fallback"
-		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected-affected-tillr-go-test-packages-pass.log")
+		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected.log")
 		writeReplayTestFile(t, logPath, "go-affected: failing packages and tests:\n  example.com/sample/pkga: (no failing test named)\n")
 
 		out, err := steps.Replay(context.Background(), Candidate{
@@ -220,7 +220,7 @@ func main() {
 		goBaseSHA := runGit(t, root, "rev-parse", "HEAD")
 
 		runID := "run-unnamed-go-fallback"
-		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected-affected-tillr-go-test-packages-pass.log")
+		logPath := filepath.Join(RunDir(root, runID), "logs", "fork-check-1-go-affected.log")
 		writeReplayTestFile(t, logPath, "go-affected: failing packages and tests:\n  example.com/sample/pkga: (no failing test named)\n")
 
 		out, err := steps.Replay(context.Background(), Candidate{
