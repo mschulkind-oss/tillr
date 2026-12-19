@@ -7934,7 +7934,7 @@ func (l *Loop) cachedVantageQuestions() QuestionSource {
 // population at Loop.Run startup before entering the pure scheduling pass loop,
 // so the very first scheduling pass can select assignments with zero subprocesses.
 func (l *Loop) seedActorCaches(ctx context.Context, result *LoopResult) error {
-	if err := l.refreshQuotas(ctx); err != nil {
+	if err := l.refreshQuotasForced(ctx); err != nil {
 		return err
 	}
 	if !l.nonLanding {

@@ -106,6 +106,13 @@ func ProbeBackendWith(ctx context.Context, path, root, backend string, argv []st
 // output is captured up to 64 KiB, redacted, and kept only as a one-line summary
 // and, on failure, an owner-only evidence file.
 func ProbeBackendProvenance(ctx context.Context, path, root, backend string, argv []string, prov ProbeProvenance, recordOutcomes func(context.Context, string) error) error {
+	return probeBackendProvenance(ctx, path, root, backend, argv, prov, recordOutcomes, true)
+}
+
+// probeBackendProvenance runs the smoke check. reopenOnSuccess false records the
+// result but leaves the window row closed, so a quota-configured backend is
+// reopened only by its fresh quota reading (D-QPS4).
+func probeBackendProvenance(ctx context.Context, path, root, backend string, argv []string, prov ProbeProvenance, recordOutcomes func(context.Context, string) error, reopenOnSuccess bool) error {
 	if strings.TrimSpace(backend) == "" || backend == "command" || len(argv) == 0 || argv[0] == "" {
 		return drainmodel.Usagef("probe-backend needs --store, --backend and a smoke-check command after --")
 	}
@@ -178,7 +185,7 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 			return err
 		}
 		seq, err := tx.Append(event.Event{Kind: BackendProbeKind, ObjectType: "run", ObjectID: &backend, Payload: payload, At: at})
-		if err != nil || probeErr != nil {
+		if err != nil || probeErr != nil || !reopenOnSuccess {
 			return err
 		}
 		if observedGen > 0 {

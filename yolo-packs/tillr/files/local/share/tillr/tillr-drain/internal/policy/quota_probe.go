@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,6 +213,27 @@ func init() {
 // every backend in that pool with each backend's own reserve.
 // The mutex serializes pass and examination/failover probes in this process.
 func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, policies []*Policy, activeIndex int, now func() time.Time, reportf func(string, ...any)) error {
+	return refreshQuotaPools(ctx, root, storePath, mu, policies, activeIndex, now, reportf, "", false)
+}
+
+// RefreshQuotasForced is RefreshQuotas without the fresh-reading cache. Loop
+// startup uses it: a reading cached before a later refusal is not evidence that
+// the backend recovered, so startup always re-reads the pools (backoff still applies).
+func RefreshQuotasForced(ctx context.Context, root, storePath string, mu *sync.Mutex, policies []*Policy, activeIndex int, now func() time.Time, reportf func(string, ...any)) error {
+	return refreshQuotaPools(ctx, root, storePath, mu, policies, activeIndex, now, reportf, "", true)
+}
+
+// RefreshBackendQuota re-reads only the quota pool that backendName belongs to
+// in p, leaving every other row and profile untouched. It is the probe-backend
+// face's refresh: a fresh error-free reading reopens closed rows as RefreshQuotas does.
+func RefreshBackendQuota(ctx context.Context, root, storePath string, mu *sync.Mutex, p *Policy, backendName string, now func() time.Time, reportf func(string, ...any)) error {
+	return refreshQuotaPools(ctx, root, storePath, mu, []*Policy{p}, 0, now, reportf, backendName, false)
+}
+
+// refreshQuotaPools is RefreshQuotas. A non-empty scope limits it to the pool
+// holding scope and skips pruning rows of backends outside the given policies.
+// force skips the fresh-reading cache for an unscoped refresh.
+func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mutex, policies []*Policy, activeIndex int, now func() time.Time, reportf func(string, ...any), scope string, force bool) error {
 	mu.Lock()
 	defer mu.Unlock()
 	ordered := make([]*Policy, 0, len(policies))
@@ -265,7 +287,7 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 	remove := []string{}
 	for _, q := range previous {
 		byName[q.Backend] = q
-		if b, ok := backends[q.Backend]; !ok || len(b.Quota) == 0 {
+		if b, ok := backends[q.Backend]; scope == "" && (!ok || len(b.Quota) == 0) {
 			remove = append(remove, q.Backend)
 		}
 	}
@@ -301,6 +323,9 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 	at := now().UTC()
 	for _, key := range poolKeys {
 		pool := poolsByKey[key]
+		if scope != "" && !slices.Contains(pool.members, scope) {
+			continue
+		}
 		allFresh := true
 		for _, name := range pool.members {
 			if old, ok := byName[name]; !ok || !QuotaFresh(old, pool.command, at) {
@@ -308,7 +333,8 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 				break
 			}
 		}
-		if allFresh {
+		// A scoped refresh is an explicit operator re-read, so it skips the cache and backoff.
+		if allFresh && scope == "" && !force {
 			for _, name := range pool.members {
 				if old := byName[name]; old.Reserve != backends[name].Reserve {
 					reserves[name] = backends[name].Reserve
@@ -317,7 +343,7 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 			continue
 		}
 		// Members share one command and are written together, so the first member's streak is the pool's.
-		if f := failures[pool.members[0]]; f.streak > 0 && at.Before(f.observedAt.Add(quotaBackoff(f.streak, f.retryAfter, quotaBackoffJitter))) {
+		if f := failures[pool.members[0]]; scope == "" && f.streak > 0 && at.Before(f.observedAt.Add(quotaBackoff(f.streak, f.retryAfter, quotaBackoffJitter))) {
 			continue
 		}
 		pending = append(pending, pool)
@@ -394,8 +420,15 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 				if _, err := tx.Exec(`INSERT INTO backend_quota(backend,command,observed_at,reserve,windows,error) VALUES(?,?,?,?,?,?) ON CONFLICT(backend) DO UPDATE SET command=excluded.command,observed_at=excluded.observed_at,reserve=excluded.reserve,windows=excluded.windows,error=excluded.error WHERE excluded.observed_at>=backend_quota.observed_at`, args...); err != nil {
 					return err
 				}
-				if err := runhistory.AppendEffectOn(tx, QuotaUpdatedKind, "backend", name, struct{}{}, observedAt); err != nil {
+				seq, err := tx.Append(event.Event{Kind: QuotaUpdatedKind, ObjectType: "backend", ObjectID: &name, Payload: []byte("{}"), At: observedAt})
+				if err != nil {
 					return err
+				}
+				// D-QPS4: a fresh, error-free reading with every window below the reserve line clears a closed row.
+				if errMsg == "" && quotaWindowsOpen(windows, reserve) {
+					if err := ReopenBackendWindow(tx, name, seq, observedAt); err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -404,6 +437,17 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 		}
 	}
 	return nil
+}
+
+// quotaWindowsOpen reports whether every window sits below the reserve line,
+// the same line ReadQuotaOnlyShut enforces.
+func quotaWindowsOpen(windows []QuotaWindow, reserve float64) bool {
+	for _, w := range windows {
+		if w.Fraction >= 1-reserve {
+			return false
+		}
+	}
+	return true
 }
 
 // No quota command means no reading-based hold. Refusal windows hold every backend.

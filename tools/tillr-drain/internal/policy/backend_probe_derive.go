@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -58,7 +60,33 @@ func ProbeBackendDerivedWith(ctx context.Context, storePath, root, backendName, 
 	if err != nil {
 		return err
 	}
-	return ProbeBackendProvenance(ctx, storePath, root, backendName, argv, prov, recordOutcomes)
+	// A quota-configured backend is reopened only by its fresh quota reading, never by the smoke check alone.
+	hasQuota := len(p.Backends[backendName].Quota) > 0
+	probeErr := probeBackendProvenance(ctx, storePath, root, backendName, argv, prov, recordOutcomes, !hasQuota)
+	return finishQuotaProbe(ctx, storePath, root, backendName, p, hasQuota, probeErr)
+}
+
+// ProbeBackendExplicitWith runs a caller-supplied smoke check for backendName.
+// When p is non-nil and backendName has a quota command, the smoke check alone
+// never reopens the backend: the quota reading decides, as for a derived probe.
+func ProbeBackendExplicitWith(ctx context.Context, storePath, root, backendName string, argv []string, p *Policy, recordOutcomes func(context.Context, string) error) error {
+	hasQuota := p != nil && len(p.Backends[backendName].Quota) > 0
+	probeErr := probeBackendProvenance(ctx, storePath, root, backendName, argv, ManualProbeProvenance(argv), recordOutcomes, !hasQuota)
+	return finishQuotaProbe(ctx, storePath, root, backendName, p, hasQuota, probeErr)
+}
+
+// finishQuotaProbe refreshes the quota pool of a quota-configured backend whether
+// or not the smoke check passed, so a recovered reading reopens the row and
+// replaces any stale reading that still shuts the backend. It returns the probe error.
+func finishQuotaProbe(ctx context.Context, storePath, root, backendName string, p *Policy, hasQuota bool, probeErr error) error {
+	if !hasQuota {
+		return probeErr
+	}
+	var mu sync.Mutex
+	if err := RefreshBackendQuota(ctx, root, storePath, &mu, p, backendName, time.Now, func(string, ...any) {}); err != nil && probeErr == nil {
+		return err
+	}
+	return probeErr
 }
 
 func closingRunRoute(ctx context.Context, storePath, backendName string) string {

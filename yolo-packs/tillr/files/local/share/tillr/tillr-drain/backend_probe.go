@@ -46,7 +46,12 @@ func probeBackendFace(args []string) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if fs.NArg() > 0 {
-		if err := drain.ProbeBackend(ctx, *path, workRoot, *backend, fs.Args()); err != nil {
+		// A quota policy, when one resolves, decides reopening even for an explicit smoke check.
+		pol, perr := resolveProbePolicy(workRoot, *path, *backend, fs, *policyPath, *profileName)
+		if perr != nil && (*policyPath != "" || *profileName != "") {
+			return fail(perr)
+		}
+		if err := drain.ProbeBackendExplicit(ctx, *path, workRoot, *backend, fs.Args(), pol); err != nil {
 			return fail(err)
 		}
 		fmt.Printf("backend %s: successful probe recorded\n", *backend)

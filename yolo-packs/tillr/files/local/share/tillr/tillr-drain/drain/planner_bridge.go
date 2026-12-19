@@ -298,6 +298,9 @@ func ProbeBackendAs(ctx context.Context, path, root, backend string, argv []stri
 func ProbeBackendDerived(ctx context.Context, path, root, backend, route string, p *Policy) error {
 	return internalplanner.ProbeBackendDerived(ctx, path, root, backend, route, p)
 }
+func ProbeBackendExplicit(ctx context.Context, path, root, backend string, argv []string, p *Policy) error {
+	return internalplanner.ProbeBackendExplicit(ctx, path, root, backend, argv, p)
+}
 
 func readRawLanes(r *store.Reader) ([]rawLaneRow, error) {
 	return internalplanner.ReadRawLanes(r)

@@ -223,6 +223,15 @@ func (l *Loop) refreshQuotas(ctx context.Context) error {
 	}
 	return l.selectProfile(ctx)
 }
+
+// refreshQuotasForced is refreshQuotas for loop startup, bypassing the fresh-reading cache.
+func (l *Loop) refreshQuotasForced(ctx context.Context) error {
+	policies, activeIdx := l.allPolicies()
+	if err := policy.RefreshQuotasForced(ctx, l.cfg.Root, l.cfg.Store, &l.quotaMu, policies, activeIdx, l.cfg.Now, l.reportf); err != nil {
+		return err
+	}
+	return l.selectProfile(ctx)
+}
 func readQuotaOnlyShut(r *store.Reader, at time.Time, p *Policy) (map[string]bool, error) {
 	return policy.ReadQuotaOnlyShut(r, at, p)
 }

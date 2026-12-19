@@ -308,6 +308,11 @@ func ProbeBackendAs(ctx context.Context, path, root, backend string, argv []stri
 	return policy.ProbeBackendProvenance(ctx, path, root, backend, argv, prov, RecordBackendOutcomes)
 }
 
+// ProbeBackendExplicit runs a caller-supplied smoke check; p (may be nil) decides quota reopening.
+func ProbeBackendExplicit(ctx context.Context, path, root, backend string, argv []string, p *policy.Policy) error {
+	return policy.ProbeBackendExplicitWith(ctx, path, root, backend, argv, p, RecordBackendOutcomes)
+}
+
 // ProbeBackendDerived derives and runs the backend's smoke check from p.
 func ProbeBackendDerived(ctx context.Context, path, root, backend, route string, p *policy.Policy) error {
 	return policy.ProbeBackendDerivedWith(ctx, path, root, backend, route, p, RecordBackendOutcomes)
