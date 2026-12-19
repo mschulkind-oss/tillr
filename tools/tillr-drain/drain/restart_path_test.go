@@ -22,6 +22,8 @@ func TestRestartAdoptsNewerTillrDrainInstalledAheadOnPATH(t *testing.T) {
 	}
 	t.Setenv("PATH", oldDir)
 	h.l.cfg.Restart.Executable = filepath.Join(oldDir, "tillr-drain")
+	// Production lookup: the harness's injected LookPath would hide the PATH this test sets.
+	h.l.cfg.Restart.LookPath = nil
 
 	// The upgrade lands after the drain has started: a different build ahead on PATH.
 	if err := writeForkSafe(filepath.Join(newDir, "tillr-drain"), []byte("a newer build"), 0o755); err != nil {

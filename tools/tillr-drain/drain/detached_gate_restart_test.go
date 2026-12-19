@@ -1116,7 +1116,14 @@ PY
 	execCh := make(chan string, 1)
 	l.cfg.Restart = &RestartConfig{
 		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
+		// The replacement is the tillr-drain on PATH, so the lookup names it rather than the host install.
+		LookPath: func(name string) (string, error) {
+			if name == "tillr-drain" {
+				return exe, nil
+			}
+			return exec.LookPath(name)
+		},
+		Check: func(context.Context, string) error { return nil },
 		Exec: func(path string, argv, env []string) error {
 			select {
 			case execCh <- path:
