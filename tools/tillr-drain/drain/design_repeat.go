@@ -2,9 +2,11 @@ package drain
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -39,6 +41,53 @@ func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *de
 	c.DesignRunID = mark.RunID
 	mark.Reraised, mark.Repeat, mark.RepeatOf = false, true, earlier
 	l.reportf("loop: %s conflict %s goes to %s: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, c.WaitingOn, mark.RunID, earlier)
+}
+
+// itemSpendText answers the item's total reported spend for a circuit-breaker hold. A
+// store that cannot report it says so rather than failing the routing.
+func (l *Loop) itemSpendText(ctx context.Context, itemID string) string {
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "unavailable"
+	}
+	defer r.Close()
+	var out string
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		spends, err := runhistory.ReadItemSpends(tx, []string{itemID})
+		if err != nil {
+			return err
+		}
+		sp := spends[itemID]
+		if sp == nil || (sp.Tokens == nil && sp.CostUSD == nil) {
+			out = "not reported"
+			return nil
+		}
+		out = fmt.Sprintf("%d runs", sp.Runs)
+		if sp.CostUSD != nil {
+			out += fmt.Sprintf(", $%.2f", *sp.CostUSD)
+		}
+		if sp.Tokens != nil {
+			out += fmt.Sprintf(", %d tokens", *sp.Tokens)
+		}
+		return nil
+	})
+	if err != nil {
+		return "unavailable"
+	}
+	return out
+}
+
+// routeDesignCycleCeiling moves a conflict to the whale (if active) else owner when its
+// answer and check loop reaches the cycle ceiling, in place of another design run.
+func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, mark *designUnanswered, cycles int) {
+	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, cycles, l.itemSpendText(ctx, c.ItemID))
+	if err := l.routeEscalation(ctx, c, false); err != nil {
+		route := escalation.RouteEscalation(escalation.Input{})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+	}
+	c.DesignRunID = mark.RunID
+	mark.Reraised = false
+	l.reportf("loop: %s conflict %s goes to %s: circuit breaker after %d answer and check cycles (design run %s)\n", c.ItemID, c.ConflictID, c.WaitingOn, cycles, mark.RunID)
 }
 
 // readItemDesignMarks reads an item's design records in a read transaction, outside the

@@ -2,6 +2,7 @@ package desk
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
@@ -21,6 +22,11 @@ const (
 	// DesignCauseAnswerContradiction is the cause of a design-unanswered record written when
 	// a conflict answer's check found a contradiction.
 	DesignCauseAnswerContradiction = "answer-contradiction"
+	// ContradictionCycleCeiling is the number of consecutive answer-contradiction cycles of
+	// one conflict after which the loop stops dispatching the design seat again and routes
+	// the conflict to the whale (or the owner when no whale is active), whether or not the
+	// contradictions repeat. A cycle is one answer run followed by a check run.
+	ContradictionCycleCeiling = 4
 	// DesignProducer is the producer every design-seat ending is recorded under.
 	DesignProducer = "design"
 )
@@ -127,4 +133,33 @@ func ConflictDesignMarks(marks []DesignUnanswered, conflictID string) []DesignUn
 		}
 	}
 	return out
+}
+
+// ContradictionCycles answers how many consecutive answer-contradiction cycles latest ends,
+// counting latest itself. marks are the conflict's records, oldest first, without latest. A
+// record that went to the whale or owner (not Reraised) or any other cause ends the run of
+// cycles, so a whale's retry starts a new generation.
+func ContradictionCycles(marks []DesignUnanswered, latest DesignUnanswered) int {
+	if latest.Cause != DesignCauseAnswerContradiction {
+		return 0
+	}
+	cycles := 1
+	for i := len(marks) - 1; i >= 0; i-- {
+		if marks[i].Cause != DesignCauseAnswerContradiction || !marks[i].Reraised {
+			break
+		}
+		cycles++
+	}
+	return cycles
+}
+
+// DesignCycleCeilingQuestion is the hold the loop raises when a conflict's answer and
+// check loop reaches ContradictionCycleCeiling. It states the cycle count, the spend, and
+// the last contradictions so the whale can rule without reading the run history.
+func DesignCycleCeilingQuestion(c item.Conflict, latest DesignUnanswered, cycles int, spend string) string {
+	return "Circuit breaker tripped by the loop: the answer and check loop for this conflict ran " + strconv.Itoa(cycles) +
+		" consecutive cycles (ceiling " + strconv.Itoa(ContradictionCycleCeiling) + ") and the check still returns contradictions. Item spend so far: " + spend +
+		". Last check contradictions, found in design run " + latest.RunID + ":\n\n" + conflictcheck.FormatContradictions(latest.Contradictions) +
+		"\nRule on it directly: overrule the check if its objections are minor, land the answer by hand, or split the item and retry. To dispatch the design seat once more, run `tillr drain retry --item " + c.ItemID + " --run " + latest.RunID + " --by <you> --why <what changed>`.\n" +
+		triage.DesignNextActorField + ": owner"
 }
