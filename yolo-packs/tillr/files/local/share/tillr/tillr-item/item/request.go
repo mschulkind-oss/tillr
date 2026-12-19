@@ -52,11 +52,14 @@ var requestCriteria = []string{
 
 // RequestFiling is one request to file. Words are the request's own words, byte for byte.
 type RequestFiling struct {
-	Words        []byte
-	Title        string
-	Seat         string
-	Category     string
-	IntakeSource string
+	// AlertsInSidecar is set when a watch.db sidecar sits beside the store. The alerts are
+	// then checked and linked in watch.db by the caller, so this filing skips the store link.
+	AlertsInSidecar bool
+	Words           []byte
+	Title           string
+	Seat            string
+	Category        string
+	IntakeSource    string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
 	SeatExplicit bool
@@ -366,6 +369,9 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 		}
 		if found {
 			for _, alertID := range f.Alerts {
+				if f.AlertsInSidecar {
+					break
+				}
 				if err := watchlinks.LinkAlertItemInTx(tx, alertID, existingID, watchlinks.LinkRelationFiled, f.By, "", f.At); err != nil {
 					if errors.Is(err, watchlinks.ErrAlertNotFound) {
 						return record.Envelope{}, Rejectionf("alert-not-found", alertID, "no alert %q in this store", alertID)
@@ -622,6 +628,9 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 		}
 	}
 	for _, alertID := range f.Alerts {
+		if f.AlertsInSidecar {
+			break
+		}
 		if err := watchlinks.LinkAlertItemInTx(tx, alertID, id, watchlinks.LinkRelationFiled, f.By, "", f.At); err != nil {
 			if errors.Is(err, watchlinks.ErrAlertNotFound) {
 				return record.Envelope{}, Rejectionf("alert-not-found", alertID, "no alert %q in this store", alertID)

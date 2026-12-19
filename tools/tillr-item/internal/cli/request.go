@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 var stdinIsTerminal = isTerminalFile
@@ -291,6 +293,20 @@ func requestFace(args []string) (record.Envelope, int) {
 		}
 	}
 	ctx := context.Background()
+	// Only a request that names alerts looks at the sidecar: an unrelated request never opens it.
+	sidecar := len(filing.Alerts) > 0 && watch.HasSidecar(abs)
+	if sidecar {
+		// With a sidecar, every alert is checked in watch.db before any write; a missing
+		// id refuses the request with nothing written.
+		filing.AlertsInSidecar = true
+		missing, err := watch.SidecarAlertsMissing(ctx, abs, filing.Alerts)
+		if err != nil {
+			return record.Envelope{}, fail(err)
+		}
+		if len(missing) > 0 {
+			return rejectionOrFailure(item.Rejectionf("alert-not-found", missing[0], "no alert %q in this store", missing[0]), at)
+		}
+	}
 	s, err := store.Open(ctx, abs, true)
 	if err != nil {
 		if store.IsBusy(err) {
@@ -309,6 +325,17 @@ func requestFace(args []string) (record.Envelope, int) {
 			return rejectionOrFailure(item.Rejectionf("store-busy", "", "the store's writer lock did not become available; no request was filed"), at)
 		}
 		return rejectionOrFailure(err, at)
+	}
+	if sidecar && len(filing.Alerts) > 0 {
+		var answer struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(result.Payload, &answer); err != nil {
+			return record.Envelope{}, fail(err)
+		}
+		if err := watch.LinkRequestAlerts(ctx, abs, answer.ItemID, actor, filing.Alerts, at); err != nil {
+			return record.Envelope{}, fail(item.Externalf("filed item %s but could not link alerts %s to it (%v); re-run the same command to link them", answer.ItemID, strings.Join(filing.Alerts, ", "), err))
+		}
 	}
 	if promoteAtFiling {
 		fmt.Fprintf(os.Stderr, "notice: principle-zero: feature request promoted to roadmap-backed design path (%s)\n", result.ID)
