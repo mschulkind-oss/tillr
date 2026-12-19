@@ -85,7 +85,7 @@ symlink_if_missing() {
     _src=$1
     _dst=$2
     if [ -e "$_src" ] && [ ! -e "$_dst" ] && [ ! -L "$_dst" ]; then
-        ln -s "$_src" "$_dst"
+        ln -sfn "$_src" "$_dst" 2>/dev/null || [ -e "$_dst" ] || [ -L "$_dst" ] || ln -sfn "$_src" "$_dst"
     fi
 }
 
@@ -93,6 +93,17 @@ prepare_agy_home() {
     _orig=$1
     _worker=$2
     mkdir -p "$_worker/.gemini/antigravity-cli" "$_worker/.local/state"
+    _lockdir=$_worker/.prepare.lock
+    _locked=0
+    _tries=0
+    while [ "$_tries" -lt 100 ]; do
+        if mkdir "$_lockdir" 2>/dev/null; then
+            _locked=1
+            break
+        fi
+        _tries=$((_tries + 1))
+        sleep 0.05
+    done
     for _entry in .config .cache .gitconfig .ssh .bashrc .profile .zshrc .npm-global .yolo .yolo-ca-bundle.crt .gemini-shared-credentials go ctx; do
         symlink_if_missing "$_orig/$_entry" "$_worker/$_entry"
     done
@@ -111,6 +122,9 @@ prepare_agy_home() {
     for _entry in antigravity-oauth-token settings.json mcp_config.json installation_id; do
         symlink_if_missing "$_orig/.gemini/antigravity-cli/$_entry" "$_worker/.gemini/antigravity-cli/$_entry"
     done
+    if [ "$_locked" -eq 1 ]; then
+        rmdir "$_lockdir" 2>/dev/null || true
+    fi
 }
 
 isolate_agy_home() {

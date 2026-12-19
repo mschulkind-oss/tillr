@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -139,5 +140,74 @@ func TestRunAgyIsolatesHome(t *testing.T) {
 			t.Fatalf("HOME = %q, want %q", gotHome, customHome)
 		}
 		assertIsolatedLayout(t, gotHome)
+	})
+
+	t.Run("concurrent launches on fresh agy-home with read-only ctx symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		origHome := filepath.Join(dir, "orig-home")
+		roCtx := filepath.Join(dir, "ro-ctx")
+		workerHome := filepath.Join(dir, "fresh-agy-home")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(origHome, ".gemini", "antigravity-cli"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(roCtx, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roCtx, 0o755) })
+		if err := os.Symlink(roCtx, filepath.Join(origHome, "ctx")); err != nil {
+			t.Fatal(err)
+		}
+		writeExecutable(t, filepath.Join(binDir, "agy"), "#!/bin/sh\nprintf '{\"status\":\"SUCCESS\"}\\n'\n")
+
+		workDir := filepath.Join(dir, "work")
+		if err := os.MkdirAll(workDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		brief := filepath.Join(dir, "brief.md")
+		if err := os.WriteFile(brief, []byte(filledBrief(t, workDir)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		env := testEnv(
+			[]string{"YOLO_AGENT_HOME", "YOLO_DURABLE_DIR", "XDG_STATE_HOME", "TILLR_AGY_HOME", "TILLR_RUN_ID", "TILLR_TRACE_DIR", "TILLR_NODE_ENDING_CONTRACT"},
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"HOME="+origHome,
+			"TILLR_AGY_HOME="+workerHome,
+		)
+
+		const workers = 6
+		errs := make(chan error, workers)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				cmd := exec.Command(adapter, "--backend", "agy", "--model", "gemini-flash-low", "--brief", brief)
+				cmd.Dir = workDir
+				cmd.Env = env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					errs <- err
+					t.Logf("worker out: %s", out)
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("concurrent run-agy failed: %v", err)
+		}
 	})
 }
