@@ -503,6 +503,8 @@ func TestRetryDefaultsNowToCurrentTime(t *testing.T) {
 
 func TestLoopCheckCommandOnlyWithoutBackendPolicy(t *testing.T) {
 	root := scratch(t, "cmd-only-cli")
+	// Keep the operator's user-default backend policy out of the "no policy" refusal.
+	t.Setenv("TILLR_CONFIG_DIR", filepath.Join(root, "user-config"))
 	if err := os.MkdirAll(filepath.Join(root, "config", "tillr", "workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}

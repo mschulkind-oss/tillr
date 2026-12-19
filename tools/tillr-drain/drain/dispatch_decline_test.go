@@ -78,6 +78,9 @@ func TestDispatchApplicationErrorLogsAndRecordsADeclineAndReturnsTheError(t *tes
 }
 
 func TestBusyDispatchDeclineDoesNotFailThePass(t *testing.T) {
+	// The held lock must refuse in milliseconds, not wait out the 30s production timeout
+	// and its write retries. Set before passFixture opens any handle.
+	t.Setenv(store.BusyTimeoutEnv, "20")
 	f, l := passFixture(t, "item-a")
 	var report bytes.Buffer
 	l.cfg.Report = &report

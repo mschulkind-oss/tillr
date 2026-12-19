@@ -2,6 +2,8 @@ package store
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"time"
 )
 
@@ -65,8 +67,20 @@ func WithReadConnections(n int) OpenOption {
 	}
 }
 
+// BusyTimeoutEnv names a whole-millisecond override of DefaultBusyTimeout for handles that
+// pass no WithBusyTimeout. Tests use it to make a held lock refuse in milliseconds instead
+// of waiting out the production default; an unset or invalid value leaves the default.
+const BusyTimeoutEnv = "TILLR_STORE_BUSY_TIMEOUT_MS"
+
+func defaultBusyTimeout() time.Duration {
+	if ms, err := strconv.Atoi(os.Getenv(BusyTimeoutEnv)); err == nil && ms > 0 {
+		return time.Duration(ms) * time.Millisecond
+	}
+	return DefaultBusyTimeout
+}
+
 func storeOpenConfig(options []OpenOption) (openConfig, error) {
-	c := openConfig{busyTimeout: DefaultBusyTimeout, readConns: 1}
+	c := openConfig{busyTimeout: defaultBusyTimeout(), readConns: 1}
 	for _, option := range options {
 		if option == nil {
 			return c, fmt.Errorf("store: a nil open option is not valid")

@@ -316,7 +316,11 @@ func TestAutoItemBusyStoreAndClosedBackendPreserveOpenUnlinked(t *testing.T) {
 		})
 	}()
 	<-locked
-	l.dispatchAlertTriage(context.Background())
+	// The store's busy wait is 30s with retries; bound the contended dispatch so the
+	// test observes the busy failure instead of waiting it out.
+	busyCtx, cancelBusy := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	l.dispatchAlertTriage(busyCtx)
+	cancelBusy()
 	close(doneLock)
 	_ = locker.Close()
 
