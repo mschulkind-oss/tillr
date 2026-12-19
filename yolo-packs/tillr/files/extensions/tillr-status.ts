@@ -19,6 +19,9 @@ export const WIDGET_KEY = "tillr-status";
 export const TILLR_PI_STATUS_HOST_SYMBOL = Symbol.for("tillr.pi-status.v1");
 export const LOWER_PANEL_PRIORITY = 30;
 export const POLL_INTERVAL_MS = 3_000;
+export const TICK_INTERVAL_MS = 1_000;
+export const QUIET_AFTER_MS = 30_000;
+export const STALLED_AFTER_MS = 60_000;
 export const EXEC_TIMEOUT_MS = 5_000;
 export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
@@ -40,6 +43,19 @@ export interface TillrStatuslineLane {
 	spent?: string;
 	log_path?: string;
 	state: string;
+	/** Age in ms of the lane log's last write when the payload was produced. */
+	last_activity_ms?: number;
+	step?: string;
+	/** Worker state from the log tail: tool, streaming, thinking, or waiting. */
+	activity?: string;
+	tool?: string;
+	tool_target?: string;
+}
+
+/** Local clock context that lets lane rows keep counting between polls. */
+export interface TillrLiveClock {
+	nowMs: number;
+	receivedAtMs: number;
 }
 
 /** Structured JSON payload emitted by `tillr-view statusline --json`. */
@@ -218,6 +234,12 @@ function parseStatuslineLane(raw: unknown): TillrStatuslineLane | null {
 	if (spent !== undefined) lane.spent = spent;
 	const logPath = asOptionalString(rec.log_path);
 	if (logPath !== undefined) lane.log_path = logPath;
+	const lastActivity = asOptionalNumber(rec.last_activity_ms);
+	if (lastActivity !== undefined) lane.last_activity_ms = lastActivity;
+	for (const key of ["step", "activity", "tool", "tool_target"] as const) {
+		const v = asOptionalString(rec[key]);
+		if (v !== undefined) lane[key] = v;
+	}
 	return lane;
 }
 
@@ -343,12 +365,12 @@ function formatWaitMs(ms: number): string {
 
 function formatCompactElapsed(ms: number): string {
 	const totalSeconds = Math.max(0, Math.floor(ms / 1_000));
+	const seconds = totalSeconds % 60;
 	if (totalSeconds < 60) return `${totalSeconds}s`;
-	const minutes = Math.floor(totalSeconds / 60);
-	if (minutes < 60) return `${minutes}m`;
-	const hours = Math.floor(minutes / 60);
-	const remMinutes = minutes % 60;
-	return remMinutes > 0 ? `${hours}h${remMinutes}m` : `${hours}h`;
+	const minutes = Math.floor(totalSeconds / 60) % 60;
+	const pad = (n: number) => String(n).padStart(2, "0");
+	if (totalSeconds < 3_600) return `${Math.floor(totalSeconds / 60)}m${pad(seconds)}s`;
+	return `${Math.floor(totalSeconds / 3_600)}h${pad(minutes)}m${pad(seconds)}s`;
 }
 
 function formatLaneState(state: string, fg: (color: string, text: string) => string): string {
@@ -371,7 +393,11 @@ function formatLaneState(state: string, fg: (color: string, text: string) => str
 	return fg("muted", state);
 }
 
-function formatLaneRow(lane: TillrStatuslineLane, fg: (color: string, text: string) => string): string {
+function formatLaneRow(
+	lane: TillrStatuslineLane,
+	fg: (color: string, text: string) => string,
+	live?: TillrLiveClock,
+): string {
 	const sep = fg("dim", " · ");
 	const id = lane.item_id.trim() || lane.lane.trim() || "lane";
 	const parts: string[] = [fg("accent", id)];
@@ -380,13 +406,31 @@ function formatLaneRow(lane: TillrStatuslineLane, fg: (color: string, text: stri
 	}
 	const state = lane.state.trim() || "running";
 	parts.push(formatLaneState(state, fg));
-	const elapsed =
-		lane.elapsed?.trim() ||
-		(typeof lane.elapsed_ms === "number" && Number.isFinite(lane.elapsed_ms)
-			? formatCompactElapsed(lane.elapsed_ms)
-			: "");
+	const sinceReceivedMs = live ? Math.max(0, live.nowMs - live.receivedAtMs) : 0;
+	const hasElapsedMs = typeof lane.elapsed_ms === "number" && Number.isFinite(lane.elapsed_ms);
+	const elapsed = live && hasElapsedMs
+		? formatCompactElapsed((lane.elapsed_ms as number) + sinceReceivedMs)
+		: lane.elapsed?.trim() || (hasElapsedMs ? formatCompactElapsed(lane.elapsed_ms as number) : "");
 	if (elapsed) {
 		parts.push(fg("dim", elapsed));
+	}
+	if (typeof lane.turns === "number") {
+		parts.push(fg("dim", `t${lane.turns}`));
+	}
+	const spent = lane.spent?.trim() || (typeof lane.cost_usd === "number" && lane.cost_usd > 0 ? `$${lane.cost_usd.toFixed(2)}` : "");
+	if (spent) {
+		parts.push(fg("dim", spent));
+	}
+	if (typeof lane.last_activity_ms === "number" && Number.isFinite(lane.last_activity_ms)) {
+		const age = lane.last_activity_ms + sinceReceivedMs;
+		const label = age >= QUIET_AFTER_MS ? "quiet" : lane.activity?.trim() || "active";
+		const color = age >= STALLED_AFTER_MS ? "warning" : age < QUIET_AFTER_MS ? "success" : "dim";
+		parts.push(fg(color, `${label} ${formatCompactElapsed(age)}`));
+		const tool = lane.tool?.trim();
+		if (tool) {
+			const target = lane.tool_target?.trim();
+			parts.push(fg("dim", target ? `${tool} ${target}` : tool));
+		}
 	}
 	if (lane.title?.trim()) {
 		parts.push(fg("dim", lane.title.trim()));
@@ -406,6 +450,7 @@ export function formatStatuslineWidget(
 	width: number,
 	theme?: ThemeLike,
 	pollHealth?: TillrPollHealth,
+	live?: TillrLiveClock,
 ): string[] {
 	if (width <= 0) return [];
 	const fg = (color: string, text: string) => (theme ? theme.fg(color, text) : text);
@@ -447,12 +492,12 @@ export function formatStatuslineWidget(
 			for (let i = 0; i < rows; i++) {
 				const rightLane = rightLanes[i];
 				if (rightLane) {
-					const left = truncateToWidth(formatLaneRow(leftLanes[i], fg), leftWidth);
+					const left = truncateToWidth(formatLaneRow(leftLanes[i], fg, live), leftWidth);
 					const pad = " ".repeat(Math.max(0, leftWidth - visibleWidth(left)));
-					const right = truncateToWidth(formatLaneRow(rightLane, fg).trimStart(), rightWidth);
+					const right = truncateToWidth(formatLaneRow(rightLane, fg, live).trimStart(), rightWidth);
 					lines.push(truncateToWidth(`${left}${pad}${colSep}${right}`, width));
 				} else {
-					lines.push(truncateToWidth(formatLaneRow(leftLanes[i], fg), width));
+					lines.push(truncateToWidth(formatLaneRow(leftLanes[i], fg, live), width));
 				}
 			}
 
@@ -463,7 +508,7 @@ export function formatStatuslineWidget(
 		} else {
 			const visible = lanes.slice(0, MAX_VISIBLE_LANES);
 			for (const lane of visible) {
-				lines.push(truncateToWidth(formatLaneRow(lane, fg), width));
+				lines.push(truncateToWidth(formatLaneRow(lane, fg, live), width));
 			}
 			const overflow = lanes.length - visible.length;
 			if (overflow > 0) {
@@ -490,6 +535,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	let inFlight = false;
 	let widgetMounted = false;
 	let timer: ReturnType<typeof setInterval> | null = null;
+	let tickTimer: ReturnType<typeof setInterval> | null = null;
 	let lastCtx: ExtensionContext | null = null;
 	let widgetTui: { requestRender?: () => void } | null = null;
 	let latestPayload: TillrStatuslinePayload | null = null;
@@ -503,7 +549,27 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	let footerHooks: TillrFooterHook[] = [];
 	let inspectorHooks: TillrInspectorHook[] = [];
 
+	const stopTick = () => {
+		if (tickTimer) {
+			clearInterval(tickTimer);
+			tickTimer = null;
+		}
+	};
+
+	// Re-render once a second so elapsed and activity ages count up between polls.
+	const syncTick = () => {
+		const active = widgetMounted && !disposed && enabled && (latestPayload?.lanes?.length ?? 0) > 0;
+		if (!active) {
+			stopTick();
+			return;
+		}
+		if (tickTimer) return;
+		tickTimer = setInterval(() => widgetTui?.requestRender?.(), TICK_INTERVAL_MS);
+		(tickTimer as unknown as { unref?: () => void }).unref?.();
+	};
+
 	const stopTimer = () => {
+		stopTick();
 		if (timer) {
 			clearInterval(timer);
 			timer = null;
@@ -554,11 +620,18 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		}
 		widgetMounted = false;
 		widgetTui = null;
+		stopTick();
 	};
 
 	const renderLines = (width: number, theme?: ThemeLike): string[] => {
 		if (!enabled || !latestPayload) return [];
-		const defaultLines = formatStatuslineWidget(latestPayload, width, theme, currentHealth());
+		const defaultLines = formatStatuslineWidget(
+			latestPayload,
+			width,
+			theme,
+			currentHealth(),
+			lastSuccessAtMs != null ? { nowMs: now(), receivedAtMs: lastSuccessAtMs } : undefined,
+		);
 		if (footerHooks.length > 0 && latestSnapshot) {
 			for (const hook of footerHooks) {
 				try {
@@ -586,6 +659,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		}
 		if (widgetMounted && widgetTui?.requestRender) {
 			widgetTui.requestRender();
+			syncTick();
 			return;
 		}
 		ctx.ui.setWidget(
@@ -600,6 +674,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			{ placement: "belowEditor", ...{ priority: LOWER_PANEL_PRIORITY } },
 		);
 		widgetMounted = true;
+		syncTick();
 	};
 
 	const refresh = async (ctx: ExtensionContext, force = false) => {

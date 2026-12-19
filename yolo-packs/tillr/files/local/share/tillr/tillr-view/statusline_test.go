@@ -495,6 +495,10 @@ func TestStatuslineLanesAndMaxLanes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := os.Chtimes(logPath, h.now.Add(-7*time.Second), h.now.Add(-7*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
 	// Default --max-lanes (12) returns all 3 active lanes with key fields populated.
 	var jsonBuf bytes.Buffer
 	code := statuslineFace([]string{
@@ -523,6 +527,15 @@ func TestStatuslineLanesAndMaxLanes(t *testing.T) {
 		byLane[l.Lane] = l
 	}
 	l1 := byLane["lane-1"]
+	if l1.LastActivityMS == nil || *l1.LastActivityMS != 7_000 {
+		t.Errorf("lane-1 last_activity_ms = %v, want 7000", l1.LastActivityMS)
+	}
+	if l1.Activity != "waiting" {
+		t.Errorf("lane-1 activity = %q, want waiting (last event turn_end)", l1.Activity)
+	}
+	if l2 := byLane["lane-2"]; l2.LastActivityMS != nil {
+		t.Errorf("lane-2 last_activity_ms = %v, want nil without a log", l2.LastActivityMS)
+	}
 	if l1.ItemID != "item-live" || l1.Title != "live item" || l1.State != "running" {
 		t.Errorf("lane-1 core fields = %+v", l1)
 	}

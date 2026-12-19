@@ -603,3 +603,75 @@ test("exports fetchStatusline and formatStatuslineWidget for external agy footer
 	assert.equal(typeof mod.fetchStatusline, "function");
 	assert.equal(typeof mod.formatStatuslineWidget, "function");
 });
+
+const LIVE_LANE = {
+	lane: "lane-1",
+	item_id: "item-1",
+	title: "Live work",
+	state: "running",
+	elapsed_ms: 268_000,
+	turns: 23,
+	spent: "$0.04",
+	last_activity_ms: 3_000,
+	activity: "tool",
+	tool: "bash",
+	tool_target: "go test ./...",
+};
+
+test("formatStatuslineWidget counts elapsed and activity age up from the payload receive time", () => {
+	const theme = makeTheme();
+	const payload = { ...SAMPLE_ACTIVE_PAYLOAD, lanes: [LIVE_LANE] };
+	const at = (nowMs) => formatStatuslineWidget(payload, 300, theme, undefined, { nowMs, receivedAtMs: 1_000 })[1];
+
+	const first = at(1_000);
+	assert.match(first, /<dim>4m28s<\/dim>/);
+	assert.match(first, /<dim>t23<\/dim>/);
+	assert.match(first, /<dim>\$0\.04<\/dim>/);
+	assert.match(first, /<success>tool 3s<\/success>/);
+	assert.match(first, /<dim>bash go test \.\/\.\.\.<\/dim>/);
+	assert.doesNotMatch(first, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
+
+	const later = at(6_000);
+	assert.match(later, /<dim>4m33s<\/dim>/);
+	assert.match(later, /<success>tool 8s<\/success>/);
+
+	assert.match(at(1_000 + 27_000), /<dim>quiet 30s<\/dim>/);
+	assert.match(at(1_000 + 57_000), /<warning>quiet 1m00s<\/warning>/);
+});
+
+test("formatStatuslineWidget formats elapsed with zero-padded seconds", () => {
+	const row = (ms) =>
+		formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes: [{ ...LIVE_LANE, elapsed_ms: ms }] }, 300, makeTheme(), undefined, {
+			nowMs: 0,
+			receivedAtMs: 0,
+		})[1];
+	assert.match(row(42_000), /<dim>42s<\/dim>/);
+	assert.match(row(245_000), /<dim>4m05s<\/dim>/);
+	assert.match(row(3_852_000), /<dim>1h04m12s<\/dim>/);
+});
+
+test("registerTillrStatus ticks renders each second without refetching and cleans up", async () => {
+	const pi = makeFakePi();
+	let fetches = 0;
+	registerTillrStatus(pi, {
+		env: {},
+		intervalMs: 60_000,
+		checkExists: () => true,
+		fetchStatusline: async () => {
+			fetches++;
+			return { payload: { ...SAMPLE_ACTIVE_PAYLOAD, lanes: [LIVE_LANE] } };
+		},
+	});
+	const ctx = makeFakeCtx();
+	pi.handlers.get("session_start")({}, ctx);
+	await new Promise((r) => setTimeout(r, 10));
+	const before = ctx.renderRequests;
+	await new Promise((r) => setTimeout(r, 2_300));
+	assert.ok(ctx.renderRequests - before >= 2, `expected >=2 tick renders, got ${ctx.renderRequests - before}`);
+	assert.equal(fetches, 1);
+
+	pi.handlers.get("session_shutdown")({}, ctx);
+	const after = ctx.renderRequests;
+	await new Promise((r) => setTimeout(r, 1_300));
+	assert.equal(ctx.renderRequests, after, "tick timer must stop on shutdown");
+});

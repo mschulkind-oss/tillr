@@ -40,6 +40,16 @@ type statuslineLane struct {
 	Spent     string   `json:"spent,omitempty"`
 	LogPath   string   `json:"log_path,omitempty"`
 	State     string   `json:"state"`
+	// LastActivityMS is the age in ms of the lane log's last write; nil when
+	// the log is unavailable. Lets footers show whether a worker is moving.
+	LastActivityMS *int64 `json:"last_activity_ms,omitempty"`
+	// Step is the lane's current workflow node (build, review, gating, ...).
+	Step string `json:"step,omitempty"`
+	// Activity is the worker's current state from the log tail: tool, streaming,
+	// thinking, or waiting. Tool and ToolTarget name its latest tool call.
+	Activity   string `json:"activity,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	ToolTarget string `json:"tool_target,omitempty"`
 }
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
@@ -358,6 +368,18 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 				ElapsedMS: run.ElapsedMS,
 				LogPath:   run.LogPath,
 				State:     state,
+				Step:      run.Node,
+			}
+			if run.LogPath != "" {
+				if fi, err := os.Stat(run.LogPath); err == nil {
+					age := now.Sub(fi.ModTime()).Milliseconds()
+					if age < 0 {
+						age = 0
+					}
+					lane.LastActivityMS = &age
+					act := readLiveActivity(run.LogPath)
+					lane.Activity, lane.Tool, lane.ToolTarget = act.State, act.Tool, act.Target
+				}
 			}
 			if run.ElapsedMS != nil {
 				lane.Elapsed = formatCompactAge(time.Duration(*run.ElapsedMS) * time.Millisecond)
