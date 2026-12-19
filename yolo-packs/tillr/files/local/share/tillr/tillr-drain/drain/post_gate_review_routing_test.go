@@ -75,6 +75,9 @@ type pgFixture struct {
 func newPGFixture(t *testing.T, ids ...string) *pgFixture {
 	t.Helper()
 	f := newRefusalLoopFixture(t, ids...)
+	// The fixture store defaults to git-lean, which omits the post-gate loop; the readers under
+	// test run only under a charter that carries it.
+	installWorkflowDefinition(t, f)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	l.cfg.reviewBooks, l.cfg.reviewBooksLoaded = postGateBooks(), true
 	wt := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
