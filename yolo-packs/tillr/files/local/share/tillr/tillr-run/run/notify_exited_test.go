@@ -18,23 +18,31 @@ import (
 // else under os.TempDir() when that is short, else under /tmp.
 func notifyRuntimeDir(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("TILLR_NOTIFY_DIR")
-	if base == "" || len(base) > 40 {
-		base = os.TempDir()
+	var candidates []string
+	if base := os.Getenv("TILLR_NOTIFY_DIR"); base != "" {
+		candidates = append(candidates, base)
 	}
-	if len(base) > 40 {
-		base = "/tmp"
+	candidates = append(candidates, os.TempDir(), "/tmp", "/var/tmp")
+	var lastErr error
+	for _, base := range candidates {
+		if base == "" || len(base) > 40 {
+			continue
+		}
+		if err := os.MkdirAll(base, 0o700); err != nil {
+			lastErr = err
+			continue
+		}
+		dir, err := os.MkdirTemp(base, "tn-*")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		t.Setenv("TILLR_NOTIFY_DIR", dir)
+		return dir
 	}
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "tn-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	t.Setenv("TILLR_NOTIFY_DIR", dir)
-	return dir
+	t.Fatalf("no writable short notify runtime dir: %v", lastErr)
+	return ""
 }
 
 func TestExecutePublishesRunExitedAfterCommit(t *testing.T) {
