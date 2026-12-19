@@ -209,7 +209,9 @@ func TestItemWorktreesHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	now := steps.Now()
 	reset := now.Add(time.Hour)
 	steps.BackendsDir = spendBackends(t, refused, "# run report\ntokens: unknown\ncost usd: unknown\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: "+strconv.FormatInt(reset.Unix(), 10)+"\n---\n"+strings.Repeat("x", 70000))
-	fixtureAt(t, f.store, itemRecordSeatedWithCriterion("item_051", "in-queue", "build"), itemRecordSeatedWithCriterion("item_052", "in-queue", "build"))
+	// item_052 joins after the first run: were both queued, a concurrent dispatch could
+	// start it before item_051's refusal, pausing it as a quota peer the loop then waits on.
+	fixtureAt(t, f.store, itemRecordSeatedWithCriterion("item_051", "in-queue", "build"))
 	runLoop := func() drain.LoopResult {
 		t.Helper()
 		steps.Now = func() time.Time { return now }
@@ -221,10 +223,12 @@ func TestItemWorktreesHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	}
 	runLoop()
 	first := runsWithLaneForItem(t, f.store, "item_051")
-	second := runsWithLaneForItem(t, f.store, "item_052")
 	if len(first) != 1 || first[0].Backend != "fixture" || first[0].LaneID != "item_051" {
 		t.Fatalf("first: %+v", first)
 	}
+	fixtureAt(t, f.store, itemRecordSeatedWithCriterion("item_052", "in-queue", "build"))
+	runLoop()
+	second := runsWithLaneForItem(t, f.store, "item_052")
 	if len(second) != 0 {
 		t.Fatalf("work started while its backend was shut: %+v", second)
 	}
