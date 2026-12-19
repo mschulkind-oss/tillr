@@ -31,6 +31,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -2443,11 +2444,22 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err := item.ClearActiveHoldsByCause(tx, d.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
 				return err
 			}
+			var heldLanes map[string]lanestate.HeldLane
 			for _, owner := range works {
 				if supersedeWork && owner == work {
 					continue
 				}
 				if !owner.Done && !owner.LaneReleased && owner.Decision.LaneID == d.LaneID && !(owner.Decision.ItemID == d.ItemID && (owner.Ready || d.WorkflowRestart)) {
+					// The planner frees a lane whose pending work is abandoned; decline only for the holder it still sees.
+					if heldLanes == nil {
+						heldLanes, err = lanestate.HeldByLane(tx.Reader())
+						if err != nil {
+							return err
+						}
+					}
+					if holder, ok := heldLanes[d.LaneID]; !ok || holder.ItemID != owner.Decision.ItemID {
+						continue
+					}
 					return decline("lane is held by "+owner.Decision.ItemID, owner.Decision.ItemID+" to release "+d.LaneID)
 				}
 			}
