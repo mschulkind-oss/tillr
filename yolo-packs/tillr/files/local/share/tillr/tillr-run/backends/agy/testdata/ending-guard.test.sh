@@ -93,6 +93,63 @@ rc=0
 expect "helper refusal: exit 2" 2 "$rc"
 expect_absent "helper refusal: no ending record" "$case_dir/durable/ending.json"
 
+# A conflict-answer finish_node with no accepted answer is refused: exit 2, a message naming the
+# answers, and no ending record.
+new_case conflict-answer-refused
+rc=0
+conflict_contract='{"kind":"conflict-answer","required_tools":["finish_node","obstacle"],"max_nudges":2}'
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "Looked, no answer.") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer refused: exit 2" 2 "$rc"
+expect_grep "conflict-answer refused: names the answers" "NO-AMENDMENT:" "$case_dir/stderr"
+expect_grep "conflict-answer refused: names the answer files" "amendment-statement.json" "$case_dir/stderr"
+expect_absent "conflict-answer refused: no ending record" "$case_dir/durable/ending.json"
+
+# The same node is accepted once its summary carries an answer line, and the record is written.
+new_case conflict-answer-accepted
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "OBSTACLE: owner") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer accepted: exit 0" 0 "$rc"
+expect_grep "conflict-answer accepted: record written" '"kind":"conflict-answer"' "$case_dir/durable/ending.json"
+
+# A directory named as an answer file is not an answer: refused, exit 2.
+new_case conflict-answer-directory
+mkdir -p "$case_dir/durable/amendment-statement.json"
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "Empty directory.") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer directory refused: exit 2" 2 "$rc"
+expect_absent "conflict-answer directory refused: no ending record" "$case_dir/durable/ending.json"
+
+# A backtick-wrapped OBSTACLE: owner is refused, as the drain's parser refuses it.
+new_case conflict-answer-backtick
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary '`OBSTACLE: owner`') \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer backtick refused: exit 2" 2 "$rc"
+
+# NEXT-ACTOR : build with a reason is accepted, as DesignNextActor accepts it.
+new_case conflict-answer-next-actor
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "NEXT-ACTOR : build — continue the fix") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer NEXT-ACTOR accepted: exit 0" 0 "$rc"
+
+# A report-only answer at an absolute report path is read as supplied and accepted.
+new_case conflict-answer-absolute-report
+printf '# Report\n\nNO-AMENDMENT: the criterion already holds\n' > "$case_dir/durable/report.md"
+rc=0
+(cd "$case_dir/work" && env TILLR_NODE_ENDING_CONTRACT="$conflict_contract" \
+    YOLO_DURABLE_DIR="$case_dir/durable" "$ending_guard" record finish_node --summary "See report." --report "$case_dir/durable/report.md") \
+    >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "conflict-answer absolute report accepted: exit 0" 0 "$rc"
+
 if [ "$failures" -ne 0 ]; then
     printf '%s failure(s)\n' "$failures"
     exit 1

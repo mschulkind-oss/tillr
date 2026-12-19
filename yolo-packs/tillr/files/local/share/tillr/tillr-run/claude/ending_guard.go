@@ -121,6 +121,11 @@ func callNodeEndingTool(params map[string]any, durable string, contract *nodeEnd
 	if summary == "" {
 		return blockingToolError("summary is required.")
 	}
+	if name == finishNodeTool {
+		if refusal := conflictAnswerRefusalFor(contract, durable, summary, strField(arguments, "report_path")); refusal != "" {
+			return blockingToolError(refusal)
+		}
+	}
 	record := map[string]any{
 		"tool":        name,
 		"kind":        contract.Kind,

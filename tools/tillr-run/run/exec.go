@@ -664,6 +664,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		}
 		env = append(env, "TILLR_NODE_ENDING_CONTRACT="+req.EndingContract)
 	}
+	writeNodeStartHead(durableDir, workDir, req.EndingContract)
 	access := strings.TrimSpace(req.Access)
 	if access != "" && access != AccessReadOnly && access != AccessWrite {
 		logFile.Close()
