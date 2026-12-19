@@ -131,8 +131,15 @@ func startConfiguredRollWithEnv(t *testing.T, lanes int, pauseKind string, confi
 	t.Cleanup(func() { outFile.Close() })
 	backends := filepath.Join(adapterDir, "brief-template.md")
 	s.cmd = exec.Command(s.exe, "loop", "--root", s.f.root, "--store", s.f.store, "--lane-root", s.f.laneRoot, "--lanes", strconv.Itoa(lanes), "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", backends, "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0), "--fallback-poll", "100ms")
+	restartPath := pathWithDrainBinary(t, s.exe)
+	for _, kv := range extraEnv {
+		if strings.HasPrefix(kv, "TILLR_LAUNCHER=") {
+			// A launcher names the build only when PATH offers no tillr-drain.
+			restartPath = pathWithoutDrainBinary()
+		}
+	}
 	s.cmd.Env = append(append(os.Environ(), s.f.env...),
-		"PATH="+filepath.Dir(harness)+string(os.PathListSeparator)+pathWithDrainBinary(t, s.exe),
+		"PATH="+filepath.Dir(harness)+string(os.PathListSeparator)+restartPath,
 		"STUB_PIDS="+s.pids,
 		"STUB_SIGNALS="+s.signal,
 		"STUB_SEGMENT="+filepath.Join(dir, "segment"),
@@ -467,6 +474,19 @@ func pathWithDrainBinary(t *testing.T, exe string) string {
 		t.Fatal(err)
 	}
 	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+// pathWithoutDrainBinary returns the host PATH minus every directory that holds a tillr-drain,
+// so a restart falls through to TILLR_LAUNCHER instead of a host install.
+func pathWithoutDrainBinary() string {
+	var kept []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(dir, "tillr-drain")); err == nil {
+			continue
+		}
+		kept = append(kept, dir)
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
 // replaceBinary renames a changed copy over the live path: the running loop's image is now

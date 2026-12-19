@@ -171,8 +171,10 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 	defer out.Close()
 	s.cmd = exec.Command(s.exe, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "2", "--policy", policy, "--run-bin", wrapper, "--item-bin", itemBin, "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--classify-unanchored=false", "--rolling=", "--fallback-poll", "500ms", "--gate", always(t, "gate", 0), "--land", land, "--verdict", always(t, "verdict", 0))
 	s.cmd.Stdout, s.cmd.Stderr = out, out
+	// A restart settles on the tillr-drain found on PATH, so the live path comes first, not a host install.
+	s.cmd.Env = append(os.Environ(), "PATH="+pathWithDrainBinary(t, s.exe))
 	if installRoot != "" {
-		s.cmd.Env = append(os.Environ(), "TILLR_INSTALL_ROOT="+installRoot)
+		s.cmd.Env = append(s.cmd.Env, "TILLR_INSTALL_ROOT="+installRoot)
 		if blockedSchema {
 			// The roller runs tillr-drain roll-failed by name. Without the fixture
 			// binary it writes the fallback file even when SQLite accepts the event.
