@@ -262,7 +262,13 @@ func leaseRunningFixtureItem(t *testing.T, f refusalLoopFixture, l *Loop, itemID
 		if _, err := run.ClaimLease(context.Background(), tx, req, laneID, l.cfg.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?,?,'fixture','running',1,0,'[]',0)`, req.RunID, itemID, laneID); err != nil {
+		// The runner is this test process, so the planner sees the running row as a live
+		// berth; a running row with no live runner is a dead worker whose lane is free.
+		start, err := run.ProcessStart(os.Getpid())
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq,runner_pid,runner_start) VALUES(?,?,?,'fixture','running',1,0,'[]',0,?,?)`, req.RunID, itemID, laneID, os.Getpid(), start); err != nil {
 			return err
 		}
 		owner, err := currentLoopOwner()
