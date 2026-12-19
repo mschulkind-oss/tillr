@@ -1951,7 +1951,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	if l.cfg.Store == "" {
 		return false, nil
 	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
+	s, err := store.Open(ctx, l.cfg.Store, true, l.sessionOptions...)
 	if err != nil {
 		return false, err
 	}

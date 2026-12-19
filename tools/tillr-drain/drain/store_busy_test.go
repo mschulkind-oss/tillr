@@ -159,6 +159,7 @@ func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	l.cfg.ExitWhenDrained = true
 	l.cfg.BackoffBase = time.Millisecond
+	l.sessionOptions = []store.OpenOption{store.WithBusyTimeout(0)}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
 		return err
