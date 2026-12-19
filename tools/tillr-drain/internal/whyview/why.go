@@ -519,6 +519,10 @@ func CandidateWaitingFor(work *planner.PendingWork, d planner.Decision, judgeMod
 				return "waiting for landing and block-answer recording"
 			}
 			return "waiting for landing"
+		case work.Candidate != nil && (work.Examining || work.Examiner != nil):
+			// The gate and examiner schedulers both skip a candidate that still carries an
+			// examination claim, so it is not waiting for the gate: its claim must be released.
+			return "held: examiner claim recorded on candidate with no gate pickup; release the stale examination claim"
 		}
 	}
 	if blockAnswer {
