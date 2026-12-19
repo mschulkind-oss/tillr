@@ -3750,7 +3750,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			} else if decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = returnedBrief(*returned)
-				if decision.ConflictID == "" && p.Latest[item.ItemID] == returned.RunID {
+				if decision.ConflictID == "" && p.Latest[item.ItemID] == returned.RunID && p.parkedOnAnsweredLand(*returned) {
 					decision.RunRequest.RunID = drainmodel.ResumedRunID(item.ItemID, returned.RunID)
 					resumedAttempt = drainmodel.AttemptFromRunID(item.ItemID, returned.RunID)
 				}
@@ -7364,6 +7364,9 @@ type runHistory struct {
 	ObstacleEndings        map[string]obstacles.Hold
 	missingWorktreeSettled map[string]bool
 	workflowReleased       map[string]bool
+	// parkedLandRuns are the returned runs whose land call the loop answered and has not
+	// yet delivered or closed: the resume of such a run continues its attempt.
+	parkedLandRuns map[string]bool
 }
 
 // readRunHistory reads the item-object events and answers, per item, whether its history
@@ -7473,11 +7476,22 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 		Endings: map[string]RefusalPayload{}, ObstacleCalls: map[string]*flowgraph.WorkerSession{}, JudgeWriters: map[string]string{}, ObstacleEndings: map[string]obstacles.Hold{},
 		missingWorktreeSettled: map[string]bool{},
 		workflowReleased:       map[string]bool{},
+		parkedLandRuns:         map[string]bool{},
 	}
 	var obstacleRunIDs []string
 	obstacleSeen := map[string]bool{}
+	landOffers := map[string]string{}
 	for _, e := range events {
 		if e.Kind == callOfferedKind && e.ObjectType == "call" {
+			if e.ObjectID != nil {
+				var land struct {
+					Tool  string `json:"tool"`
+					RunID string `json:"run_id"`
+				}
+				if err := json.Unmarshal(e.Payload, &land); err == nil && land.Tool == "land" && land.RunID != "" {
+					landOffers[*e.ObjectID] = land.RunID
+				}
+			}
 			var call struct {
 				Tool      string `json:"tool"`
 				RunID     string `json:"run_id"`
@@ -7569,7 +7583,83 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 			return history, storelog.ReadFailure(err)
 		}
 	}
+	if err := foldParkedLandRuns(r, &history, landOffers); err != nil {
+		return history, storelog.ReadFailure(err)
+	}
 	return history, nil
+}
+
+const (
+	callAnsweredKind  = "call.answered"
+	callDeliveredKind = "call.delivered"
+	callClosedKind    = "call.closed"
+)
+
+// foldParkedLandRuns records, in history, the runs that parked on a land call the loop
+// answered and has not delivered or closed. offers maps each land call's id to its run id.
+func foldParkedLandRuns(r *store.Reader, history *runHistory, offers map[string]string) error {
+	if len(offers) == 0 {
+		return nil
+	}
+	callIDs := make([]string, 0, len(offers))
+	for id := range offers {
+		callIDs = append(callIDs, id)
+	}
+	raw, err := json.Marshal(callIDs)
+	if err != nil {
+		return err
+	}
+	rows, err := r.Query(`SELECT object_id, kind FROM events WHERE object_type='call' AND kind IN (?,?,?) AND object_id IN (SELECT value FROM json_each(?))`, callAnsweredKind, callDeliveredKind, callClosedKind, string(raw))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	answered := map[string]bool{}
+	settled := map[string]bool{}
+	for rows.Next() {
+		var id sql.NullString
+		var kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return err
+		}
+		if !id.Valid {
+			continue
+		}
+		if kind == callAnsweredKind {
+			answered[id.String] = true
+		} else {
+			settled[id.String] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for run := range parkedLandRunsFor(offers, answered, settled) {
+		history.parkedLandRuns[run] = true
+	}
+	return nil
+}
+
+// parkedLandRunsFor is the set of runs whose land call is answered and not yet delivered
+// or closed: the same condition returnedLandingAnswer reads in the drain.
+func parkedLandRunsFor(offers map[string]string, answered, settled map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for callID, runID := range offers {
+		if answered[callID] && !settled[callID] {
+			out[runID] = true
+		}
+	}
+	return out
+}
+
+// parkedOnAnsweredLand reports whether a returned run parked on an answered, undelivered land
+// call. Only such a resume continues the returned run's attempt.
+func (p *planner) parkedOnAnsweredLand(returned ReturnedEnding) bool {
+	callRunID := returned.RunID
+	if returned.WorkerSession != nil && returned.WorkerSession.RunID != "" {
+		callRunID = returned.WorkerSession.RunID
+	}
+	return p.History.parkedLandRuns[callRunID]
 }
 
 func populateObstacleCallBackends(r *store.Reader, runIDs []string, calls map[string]*flowgraph.WorkerSession) error {
