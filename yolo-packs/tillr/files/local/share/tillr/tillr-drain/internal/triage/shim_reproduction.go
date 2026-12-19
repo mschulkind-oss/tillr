@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/mschulkind-oss/tillr/settings"
 )
@@ -66,7 +67,7 @@ func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe,
 				found = true
 			}
 		case "go":
-			if goTestSubcommandIsWhole(toks[1:]) {
+			if goTestSubcommandIsWhole(root, toks[1:]) {
 				found = true
 			}
 		}
@@ -357,15 +358,24 @@ func shellScriptText(words []string) string {
 	return words[0]
 }
 
-// goTestSubcommandIsWhole reports whether the go arguments (after `go`) are a `test` whose
-// package arguments include a `...` pattern. Global flags such as `-C dir` come before test.
-func goTestSubcommandIsWhole(args []string) bool {
+// goTestSubcommandIsWhole reports whether the go arguments (after `go`) are a `test` the lane
+// shim refuses as whole-suite under root: a package argument contains a `...` pattern, or the
+// unnarrowed packages it names declare more tests than the lane ceiling (goTestOverCeiling).
+// Global flags such as `-C dir` come before test.
+func goTestSubcommandIsWhole(root string, args []string) bool {
 	i := 0
+	dir := ""
 	for i < len(args) {
 		tok := args[i]
 		if tok == "-C" {
+			if i+1 < len(args) {
+				dir = args[i+1]
+			}
 			i += 2
 			continue
+		}
+		if strings.HasPrefix(tok, "-C=") {
+			dir = strings.TrimPrefix(tok, "-C=")
 		}
 		if strings.HasPrefix(tok, "-") {
 			i++
@@ -376,8 +386,9 @@ func goTestSubcommandIsWhole(args []string) bool {
 	if i >= len(args) || args[i] != "test" {
 		return false
 	}
-	for j := i + 1; j < len(args); j++ {
-		tok := args[j]
+	rest := args[i+1:]
+	for j := 0; j < len(rest); j++ {
+		tok := rest[j]
 		if strings.HasPrefix(tok, "-") {
 			name := strings.TrimLeft(tok, "-")
 			if !strings.Contains(name, "=") && shimGoTestValueFlags[name] {
@@ -389,7 +400,132 @@ func goTestSubcommandIsWhole(args []string) bool {
 			return true
 		}
 	}
-	return false
+	return goTestOverCeiling(root, dir, rest)
+}
+
+// shimGoTestPassFlags are the go test flags the lane shim lets through whatever else the command
+// names: a listing, a dry run, or help. `-exec true` is handled with the flags that take a value.
+var shimGoTestPassFlags = map[string]bool{
+	"-c": true, "--c": true, "-list": true, "--list": true, "-h": true, "-help": true, "--help": true,
+	"-n": true, "--n": true,
+}
+
+// goTestRunNarrows reports whether a -run pattern selects fewer than every test, as the lane shim's
+// shim__go_narrow decides: once `^`, `$`, `(`, `)` and blanks are removed, the pattern is not
+// empty, `.`, `.*`, `.+` or `.*.*`.
+func goTestRunNarrows(pattern string) bool {
+	p := strings.Map(func(r rune) rune {
+		if strings.ContainsRune("^$()", r) || unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, pattern)
+	switch p {
+	case "", ".", ".*", ".+", ".*.*":
+		return false
+	}
+	return true
+}
+
+// goTestOverCeiling reports whether the shim refuses an unnarrowed go test of the packages in
+// rest (the go test arguments after `test`, `...` patterns excluded) run from dir (relative to
+// root, or root when empty), as shim__go_judge decides it. A pass flag or a narrowing -run exempts
+// the command, and so does a module listed in [lanes] whole_suite_modules. Otherwise the test
+// functions declared directly in each named directory are summed and compared with the ceiling.
+// Import-path arguments count zero, a directory that does not exist counts zero, and no package
+// argument means `.`.
+func goTestOverCeiling(root, dir string, rest []string) bool {
+	if root == "" {
+		return false
+	}
+	var pkgs []string
+	exempt := false
+	for j := 0; j < len(rest); j++ {
+		tok := rest[j]
+		switch {
+		case tok == "-args" || tok == "--args":
+			j = len(rest)
+		case shimGoTestPassFlags[tok] || strings.HasPrefix(tok, "-list=") || strings.HasPrefix(tok, "--list="):
+			exempt = true
+		case tok == "-exec" || tok == "--exec":
+			if j+1 < len(rest) && rest[j+1] == "true" {
+				exempt = true
+			}
+			j++
+		case tok == "-exec=true" || tok == "--exec=true":
+			exempt = true
+		case tok == "-run" || tok == "--run":
+			if j+1 < len(rest) && goTestRunNarrows(rest[j+1]) {
+				exempt = true
+			}
+			j++
+		case strings.HasPrefix(tok, "-run=") || strings.HasPrefix(tok, "--run="):
+			if goTestRunNarrows(tok[strings.IndexByte(tok, '=')+1:]) {
+				exempt = true
+			}
+		case strings.HasPrefix(tok, "-") && strings.Contains(tok, "="):
+		case strings.HasPrefix(tok, "-"):
+			name := strings.TrimLeft(tok, "-")
+			if shimGoTestValueFlags[name] || strings.HasPrefix(name, "test.") {
+				j++
+			}
+		default:
+			pkgs = append(pkgs, tok)
+		}
+	}
+	if exempt {
+		return false
+	}
+	if len(pkgs) == 0 {
+		pkgs = []string{"."}
+	}
+	base := root
+	if dir != "" {
+		base = filepath.Join(root, filepath.FromSlash(dir))
+		if filepath.IsAbs(dir) {
+			base = dir
+		}
+	}
+	module, ok := goModuleRelDir(root, base)
+	if !ok {
+		return false
+	}
+	ceiling, modules := shimWholeSuiteLimits(root)
+	if containsString(modules, module) {
+		return false
+	}
+	var total int64
+	for _, p := range pkgs {
+		switch {
+		case p == "." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../"):
+			total += shimPackageTestCount(filepath.Join(base, filepath.FromSlash(p)))
+		case strings.HasPrefix(p, "/"):
+			total += shimPackageTestCount(p)
+		}
+	}
+	return total > ceiling
+}
+
+// goModuleRelDir answers the repository-relative directory (slash-separated, "." for the root) of
+// the module that governs base: the nearest directory from base up to root holding a go.mod. ok is
+// false when base is outside root or no go.mod lies between base and root.
+func goModuleRelDir(root, base string) (string, bool) {
+	rel, err := filepath.Rel(root, base)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	for d := base; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(filepath.Join(d, "go.mod")); err == nil && info.Mode().IsRegular() {
+			r, err := filepath.Rel(root, d)
+			if err != nil {
+				return "", false
+			}
+			return filepath.ToSlash(r), true
+		}
+		if d == root || filepath.Dir(d) == d {
+			return "", false
+		}
+	}
 }
 
 // isEnvAssignment reports whether a shell word is a leading NAME=value assignment.

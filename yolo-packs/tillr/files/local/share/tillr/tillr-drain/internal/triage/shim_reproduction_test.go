@@ -183,7 +183,7 @@ func TestNeedsShimCompatibleReproductionSeesThroughWrappers(t *testing.T) {
 	}
 	for _, command := range []string{
 		"env A=1 go test ./internal/triage -run '^(TestX)$'",
-		"env -u GOFLAGS go -C tools/tillr-drain test ./internal/triage",
+		"env -u GOFLAGS go -C tools/tillr-drain test ./internal/depnotice",
 		"timeout 600 go test ./internal/triage",
 		"nice -n 5 env A=1 go test ./internal/triage -run '^TestX$'",
 		"sh -c 'go test ./internal/triage -run ^TestX$'",
