@@ -55,8 +55,8 @@ PlainBoundarySpec
 Plan
 Policy
 PopulateWhyDocPrereqs
-ProbeBackend
 ProbeBackendDerived
+ProbeBackendExplicit
 ProcessClassGate
 ProcessClassProof
 ProcessClassRepair

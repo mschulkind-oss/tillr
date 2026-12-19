@@ -510,7 +510,7 @@ func TestContractDrainWritesNoItemTable(t *testing.T) {
 // helpers and RouteEscalation's no-whale fallback.
 func TestNoUnapprovedDirectOwnerWaitingOn(t *testing.T) {
 	allow := map[string]bool{
-		"drain/blocked.go:recordBlockAnswerThen":                true,
+		"drain/blocked.go:recordBlockAnswerWith":                true,
 		"drain/owner_question.go:recordOwnerQuestionEmptyCut":   true,
 		"internal/amendment/left_undone.go:MarkLeftUndoneOwner": true,
 		"internal/amendment/settle.go:MarkCallOwner":            true,
