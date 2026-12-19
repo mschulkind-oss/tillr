@@ -87,7 +87,13 @@ func TestExpressAllocationWithOrdinaryLanesRunning(t *testing.T) {
 			if _, err := run.ClaimLease(context.Background(), tx, req, lane, l.cfg.Now()); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?,?,'fixture','running',1,0,'[]',0)`, req.RunID, id, lane); err != nil {
+			// The runner is this test process, so the planner sees the running rows as live
+			// berths; a running row with no live runner is a dead worker whose lane is free.
+			start, err := run.ProcessStart(os.Getpid())
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq,runner_pid,runner_start) VALUES(?,?,?,'fixture','running',1,0,'[]',0,?,?)`, req.RunID, id, lane, os.Getpid(), start); err != nil {
 				return err
 			}
 		}
