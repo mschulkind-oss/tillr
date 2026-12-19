@@ -161,62 +161,86 @@ func TestRunEndingCallFailedRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	appendEndingCallFailed := func(count int) {
+	finish := func(runID string, fields map[string]any) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{
-			"run_id":     "run-err",
-			"item_id":    "item-err",
-			"item_title": "Repair gate check",
-			"lane_id":    "lane-2",
-			"tool":       "land",
-			"error":      "land refused: base is not an ancestor",
-			"count":      count,
-		})
-		runID := "run-err"
+		payload := map[string]any{
+			"run_id":     runID,
+			"item_id":    "item-" + runID,
+			"item_title": "Fix ending",
+			"lane_id":    "lane-7",
+			"state":      "exited",
+		}
+		for k, v := range fields {
+			payload[k] = v
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Append(event.Event{Kind: "run.ending-call-failed", ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
+			_, err := tx.Append(event.Event{Kind: "run.finish", ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	pending := func() []watch.Notice {
-		t.Helper()
-		results, err := e.EvaluateRules(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(results) != 1 || results[0].Diagnostic() != "" {
-			t.Fatalf("unexpected evaluation results: %+v", results)
-		}
-		notices, err := e.Pending(ctx, "operator-session")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return notices
+	submitted := map[string]any{"cause": "submitted", "source": "tool:land"}
+	cases := []struct {
+		name   string
+		fields map[string]any
+		fires  bool
+	}{
+		// A land refused and retried successfully before the finish: quiet.
+		{"retry-submitted", map[string]any{"ending_call_failed": true, "stated_ending": submitted}, false},
+		{"retry-obstacle", map[string]any{"ending_call_failed": true, "stated_ending": map[string]any{"cause": "objection", "next_actor": "owner", "evidence": "q"}}, false},
+		{"retry-settled-idle", map[string]any{"ending_call_failed": true, "end_cause": "settled-idle"}, false},
+		// Drain restart pauses the run; the final finish decides.
+		{"paused", map[string]any{"ending_call_failed": true, "state": "paused"}, false},
+		// No refusal recorded: a run that exits without an ending is handled elsewhere.
+		{"no-refusal", map[string]any{"stated_ending": map[string]any{"cause": "missing-output"}}, false},
+		// The refusal was never corrected: the run ended without a valid ending.
+		{"unanswered-missing-output", map[string]any{"ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, true},
+		{"unanswered-no-stated-ending", map[string]any{"ending_call_failed": true}, true},
+	}
+	for _, c := range cases {
+		finish("run-"+c.name, c.fields)
 	}
 
-	// A single recoverable land refusal stays quiet: the worker retries on its next call.
-	appendEndingCallFailed(1)
-	if notices := pending(); len(notices) != 0 {
-		t.Fatalf("single ending-call failure opened notices: %+v", notices)
+	results, err := e.EvaluateRules(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// A second failure in the same run is no longer a one-off and fires.
-	now = now.Add(time.Minute)
-	appendEndingCallFailed(2)
-	notices := pending()
-	if len(notices) != 1 || notices[0].Bundle.Subject != "run-err" {
-		t.Fatalf("got %+v, want one notice for run-err", notices)
+	if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" {
+		t.Fatalf("unexpected evaluation results: %+v", results)
 	}
-	summary := notices[0].Bundle.Guidance.Summary
-	for _, want := range []string{"Repair gate check", "run-err", "land", "land refused: base is not an ancestor"} {
-		if !strings.Contains(summary, want) {
-			t.Fatalf("summary = %q, missing %q", summary, want)
+	notices, err := e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, c := range cases {
+		if c.fires {
+			want = append(want, "run-"+c.name)
 		}
 	}
-	if !slices.Contains(notices[0].Bundle.Guidance.Do, "Save the lane's commit under a ref, end the run, and retry the item.") {
-		t.Fatalf("do = %+v, want one-line remedy", notices[0].Bundle.Guidance.Do)
+	var got []string
+	for _, n := range notices {
+		got = append(got, n.Bundle.Subject)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("notices for %v, want %v", got, want)
+	}
+	for _, n := range notices {
+		if n.Bundle.Subject == "run-unanswered-missing-output" {
+			summary := n.Bundle.Guidance.Summary
+			for _, w := range []string{"item-run-unanswered-missing-output", "lane-7", "exited"} {
+				if !strings.Contains(summary, w) {
+					t.Fatalf("summary = %q, missing %q", summary, w)
+				}
+			}
+		}
 	}
 }
 

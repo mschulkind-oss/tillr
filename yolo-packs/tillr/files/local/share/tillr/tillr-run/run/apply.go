@@ -197,6 +197,11 @@ type Record struct {
 	// StatedEnding is the structured ending record read from the adapter's structured
 	// output (never log-tail inference). Nil when the run ended due to an exception.
 	StatedEnding *StatedEnding `json:"stated_ending,omitempty"`
+	// EndingCallFailed says the run recorded at least one land, obstacle, or no_change call
+	// that the harness refused before the run finished. It is set only on a non-paused finish,
+	// by Apply, from the run's full event history; a retry that succeeded before the finish
+	// still carries it, and the watch reads its stated_ending to tell the two apart.
+	EndingCallFailed bool `json:"ending_call_failed,omitempty"`
 	// ScoutFallback records that the design-seat adapter guard unlocked parent read and
 	// bash after a scout subagent failed or timed out following fallback-chain retry.
 	ScoutFallback bool `json:"scout_fallback,omitempty"`
@@ -439,6 +444,14 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		}
 	}
 
+	if payload.State != StatePaused && !payload.EndingCallFailed {
+		var failed bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ?)`,
+			payload.RunID, EndingCallFailedKind).Scan(&failed); err != nil {
+			return record.Envelope{}, Internalf("reading ending-call failures: %v", err)
+		}
+		payload.EndingCallFailed = failed
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the finish event: %v", err)

@@ -34,29 +34,31 @@ do = [
 remediation = "escalate"
 receiver = "operator-session"
 
+# A land, obstacle, or no_change call refused by the harness is not an alert while the
+# worker is live: the worker retries in the same session. The alert is decided once, when
+# the run finishes: only a run that ended with ending_call_failed set and without a valid
+# ending (submitted, objection, pass, or settled-idle) is a run that could not end.
 [[rule]]
 id = "run-ending-call-failed"
 scope = "core"
 severity = "high"
 
 [rule.reads]
-events = ["run.ending-call-failed", "run.finish"]
+events = ["run.finish"]
 
 [rule.when]
 group_by = "run_id"
-pattern = "count_in_window"
-match = 'event.kind == "run.ending-call-failed"'
-threshold = 2
+pattern = "predicate_match"
+match = 'event.kind == "run.finish" and event.state != "paused" and event.ending_call_failed == true and not (event.end_cause == "settled-idle") and not (event.stated_ending.cause in ["submitted", "objection", "pass"])'
 window = "24h"
-clear_when = 'event.kind == "run.finish" and event.state != "paused"'
 
 [rule.guidance]
-summary = "{{event.item_title}} ({{event.item_id}}): run {{subject}} {{event.tool}} call failed ({{event.error}}; held {{elapsed}})."
+summary = "{{event.item_id}}: run {{subject}} on {{event.lane_id}} ended ({{event.state}}) without a valid ending after an ending-call failure."
 check = [
-  "Run tillr drain why {{event.item_id}} and inspect {{subject}}'s log on {{event.lane_id}} to see why {{event.tool}} returned an error.",
+  "Run tillr drain why {{event.item_id}} and inspect {{subject}}'s log on {{event.lane_id}} to see why the ending call failed before the run ended.",
 ]
 do = [
-  "Save the lane's commit under a ref, end the run, and retry the item.",
+  "Save the lane's commit under a ref, inspect the ending-call failure, and retry the item.",
 ]
 
 [rule.delivery]

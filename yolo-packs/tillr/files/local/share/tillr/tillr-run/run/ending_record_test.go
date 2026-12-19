@@ -243,3 +243,77 @@ func TestResolveStatedEnding(t *testing.T) {
 		}
 	})
 }
+
+// TestStatedEndingAnsweredOfferIsNotSubmitted tells an exit after a refused land apart from
+// a successful retry: a refusal written to landing-answer.json for the same call_id leaves
+// the offer on disk, and an exit that never corrects it must not read as submitted.
+func TestStatedEndingAnsweredOfferIsNotSubmitted(t *testing.T) {
+	exit0 := 0
+	resolve := func(dir string) *StatedEnding {
+		return ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallBlocks,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+		})
+	}
+	write := func(t *testing.T, dir, name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("exit after refusal is not submitted", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "landing-offer.json", `{"tool":"land","call_id":"c1","commit":"abc"}`)
+		write(t, dir, "landing-answer.json", `{"call_id":"c1","text":"refused: base is not an ancestor"}`)
+		got := resolve(dir)
+		if got != nil && got.Cause == "submitted" {
+			t.Fatalf("got %+v, want no submitted ending after a refused land", got)
+		}
+	})
+
+	t.Run("successful retry after refusal is submitted", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "landing-answer.json", `{"call_id":"c1","text":"refused: base is not an ancestor"}`)
+		write(t, dir, "landing-offer.json", `{"tool":"land","call_id":"c2","commit":"abc"}`)
+		got := resolve(dir)
+		if got == nil || got.Cause != "submitted" || got.Source != "tool:land" {
+			t.Fatalf("got %+v, want submitted from tool:land", got)
+		}
+	})
+
+	t.Run("commit-only offer is a land", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "landing-offer.json", `{"call_id":"c3","commit":"abc","base":"def"}`)
+		got := resolve(dir)
+		if got == nil || got.Cause != "submitted" || got.Source != "tool:land" {
+			t.Fatalf("got %+v, want submitted from tool:land", got)
+		}
+	})
+
+	t.Run("commit-less offer without a tool is no ending", func(t *testing.T) {
+		got := statedEndingFromOffer(writeOffer(t, `{"call_id":"c4"}`))
+		if got != nil {
+			t.Fatalf("got %+v, want nil", got)
+		}
+	})
+
+	t.Run("no_change reads nested finding", func(t *testing.T) {
+		got := statedEndingFromOffer(writeOffer(t, `{"tool":"no_change","call_id":"c5","finding":{"cause":"already on trunk"}}`))
+		if got == nil || got.Cause != "submitted" || got.Evidence != "already on trunk" {
+			t.Fatalf("got %+v, want submitted with nested evidence", got)
+		}
+	})
+}
+
+func writeOffer(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "landing-offer.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

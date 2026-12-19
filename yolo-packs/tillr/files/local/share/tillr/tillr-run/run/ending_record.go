@@ -137,7 +137,16 @@ func statedEndingFromOffer(offerPath string) *StatedEnding {
 	if json.Unmarshal(raw, &offer) != nil || offer == nil {
 		return nil
 	}
+	// An offer the harness already answered (a refusal written to landing-answer.json for the
+	// same call) was not a submitted ending: the worker either corrects it in-session or exits
+	// without an ending, and the exit must not read as submitted.
+	if answeredOfferCall(filepath.Dir(offerPath), offer) {
+		return nil
+	}
 	tool, _ := offer["tool"].(string)
+	if tool == "" && strings.TrimSpace(strField(offer, "commit")) != "" {
+		tool = "land"
+	}
 	switch tool {
 	case "land":
 		return &StatedEnding{Cause: "submitted", Source: "tool:land"}
@@ -145,6 +154,14 @@ func statedEndingFromOffer(offerPath string) *StatedEnding {
 		ev, _ := offer["cause"].(string)
 		if ev == "" {
 			ev, _ = offer["why_no_change"].(string)
+		}
+		if ev == "" {
+			if finding, ok := offer["finding"].(map[string]any); ok {
+				ev, _ = finding["cause"].(string)
+				if ev == "" {
+					ev, _ = finding["why_no_change"].(string)
+				}
+			}
 		}
 		return &StatedEnding{Cause: "submitted", Evidence: strings.TrimSpace(ev), Source: "tool:no_change"}
 	case "obstacle":
@@ -160,6 +177,29 @@ func statedEndingFromOffer(offerPath string) *StatedEnding {
 		})
 	}
 	return nil
+}
+
+// answeredOfferCall reports whether landing-answer.json in durableDir answers the same
+// non-empty call_id as offer.
+func answeredOfferCall(durableDir string, offer map[string]any) bool {
+	callID := strField(offer, "call_id")
+	if callID == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(durableDir, "landing-answer.json"))
+	if err != nil {
+		return false
+	}
+	var answer map[string]any
+	if json.Unmarshal(raw, &answer) != nil {
+		return false
+	}
+	return strField(answer, "call_id") == callID
+}
+
+func strField(m map[string]any, k string) string {
+	v, _ := m[k].(string)
+	return strings.TrimSpace(v)
 }
 
 func obstacleNextActorAndEvidence(kind string, fields map[string]any) (string, string) {
