@@ -634,7 +634,7 @@ func FormatDefectiveBrief(parent, runID, target, outPath, seats string, words []
 	fmt.Fprintf(&b, "## Scope and boundaries\nDo not commit, edit the worktree, modify git refs, or write the store. %s is your only deliverable.\n\n", outPath)
 	fmt.Fprintf(&b, "## Seats\nThese are seats tillr runs as nodes; a worker cannot start one.\n\n%s\n\n", seats)
 	fmt.Fprintf(&b, "## Settled decisions\n- A split statement keeps closed parts in history (marked replaced_by) without deleting them.\n")
-	fmt.Fprintf(&b, "- When replacing a defective required part, set \"replaces\" to the defective part label(s), add at least one new required part (required: true) with a unique label, title, and share, and update \"coverage\" so no parent criterion or clause still points to a replaced part.\n")
+	fmt.Fprintf(&b, "- When replacing a defective required part, set \"replaces\" to the defective part label(s), add at least one new required part (required: true) with a unique label, title, and share, and restate in \"coverage\" each criterion whose entries name a replaced part, so none still points to one; a coverage map replaces the filed entries of only the criteria it names, and every clause of every criterion must still have one owner, in order. Omit coverage when no owner changes.\n")
 	fmt.Fprintf(&b, "- Only if the verifier's finding exposes a problem in the parent's request or requires dropping/changing what the owner asked for, output {\"owner_decision\": true, \"question\": \"...\"} instead.\n\n")
 	fmt.Fprintf(&b, "## Facts carried\n\n### Defective Required Part Findings\n")
 	for _, dp := range defectiveParts {

@@ -528,7 +528,8 @@ func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
       "follows": ["second"],
       "required": true
     }
-  ]
+  ],
+  "coverage": {"c6": [{"part": "third"}]}
 }`
 		return os.WriteFile(extOut, []byte(ext), 0o644)
 	}
@@ -571,6 +572,13 @@ func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
 			}
 		}
 		thirdID = ids["third"]
+		// D-SP19: the map replaces only c6; c5 keeps its filed entries.
+		if got := stmt.Coverage["c6"]; len(got) != 1 || got[0].Part != "third" || got[0].ClosingCheck {
+			t.Fatalf("coverage c6 after extension = %+v, want the third part", got)
+		}
+		if got := stmt.Coverage["c5"]; len(got) == 0 {
+			t.Fatalf("coverage c5 dropped by an extension that did not name it")
+		}
 		edges, err := readEdges(r)
 		if err != nil {
 			return err
@@ -664,6 +672,16 @@ func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	downstream := parentWhyRow(t, ctx, l, f.storePath, "queue-after")
+	if downstream.State != StateInQueue || downstream.Decision.Reason == ReasonBlocked {
+		t.Fatalf("downstream item still blocked after parent landed: %+v", downstream)
+	}
+	for _, w := range downstream.WaitingOn {
+		if w == parent {
+			t.Fatalf("downstream item still waiting on parent %s: %+v", parent, downstream)
+		}
 	}
 }
 
