@@ -1020,17 +1020,17 @@ func PreservedFactsListFromReader(r *store.Reader, itemID string) ([]PreservedFa
 		return nil, err
 	}
 	var cands []*preservedFactCandidate
-	for _, ev := range events {
-		switch ev.Kind {
+	for _, e := range events {
+		switch e.Kind {
 		case preserved.Kind:
 			var p preserved.PreservedWork
-			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
 				return nil, err
 			}
-			cands = append(cands, &preservedFactCandidate{seq: ev.Seq, live: &p})
+			cands = append(cands, &preservedFactCandidate{seq: e.Seq, live: &p})
 		case preserved.PrunedKind:
 			var p preserved.PreservedWork
-			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
 				return nil, err
 			}
 			for _, c := range cands {
@@ -1039,11 +1039,11 @@ func PreservedFactsListFromReader(r *store.Reader, itemID string) ([]PreservedFa
 				}
 			}
 		case preserved.EndedKind:
-			var e preserved.EndedWorkSaved
-			if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			var ended preserved.EndedWorkSaved
+			if err := json.Unmarshal(e.Payload, &ended); err != nil {
 				return nil, err
 			}
-			cands = append(cands, &preservedFactCandidate{seq: ev.Seq, ended: &e})
+			cands = append(cands, &preservedFactCandidate{seq: e.Seq, ended: &ended})
 		}
 	}
 	disposed, err := endeddispose.ReadDisposed(r)
