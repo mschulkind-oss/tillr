@@ -4082,7 +4082,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 	}
-	stale := maintenanceDrained > 0 || splitClosingWorked
+	// A reap that expired or dead-ran a lease changed the store: the pass applied it, so it
+	// must not stop as queue-drained before a later pass re-plans against the freed lane.
+	stale := maintenanceDrained > 0 || splitClosingWorked || inlineReapGeneration != ""
 	// A staging refusal that took its lane out of rotation re-plans the item in this same
 	// pass, so it is offered the next free lane; each re-plan removes a lane, so this is
 	// bounded by the lane count.
