@@ -36,9 +36,10 @@ receiver = "operator-session"
 
 # A land, obstacle, or no_change call refused by the harness is not an alert while the
 # worker is live: the worker retries in the same session. The alert is decided once, when
-# the run finishes: only a run that recorded two or more refused ending calls
-# (ending_call_failures, the two-refusal minimum) and ended without a valid
-# ending (submitted, objection, pass, or settled-idle) is a run that could not end.
+# the run finishes: only a run that recorded two or more refused ending calls within 24 hours
+# of each other (ending_call_failures_24h, the two-refusal minimum inside a 24-hour window)
+# and ended without a valid ending (submitted, objection, pass, or settled-idle) is a run
+# that could not end.
 [[rule]]
 id = "run-ending-call-failed"
 scope = "core"
@@ -50,7 +51,7 @@ events = ["run.finish"]
 [rule.when]
 group_by = "run_id"
 pattern = "predicate_match"
-match = 'event.kind == "run.finish" and event.state != "paused" and event.ending_call_failures >= 2 and not (event.end_cause == "settled-idle") and not (event.stated_ending.cause in ["submitted", "objection", "pass"])'
+match = 'event.kind == "run.finish" and event.state != "paused" and event.ending_call_failures_24h >= 2 and not (event.end_cause == "settled-idle") and not (event.stated_ending.cause in ["submitted", "objection", "pass"])'
 window = "24h"
 
 [rule.guidance]

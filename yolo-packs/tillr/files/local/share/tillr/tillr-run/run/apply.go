@@ -206,6 +206,11 @@ type Record struct {
 	// its full history, counted by Apply on a non-paused finish. The watch rule fires only at
 	// two or more (the two-refusal minimum); a single refused call that was corrected does not.
 	EndingCallFailures int `json:"ending_call_failures,omitempty"`
+	// EndingCallFailures24h is the largest number of those refusals whose ts values fall within
+	// one 24-hour span (boundary inclusive), counted by Apply on a non-paused finish. The watch
+	// rule fires only at two or more: two refusals within 24 hours of each other, not merely
+	// two refusals anywhere in the run's history.
+	EndingCallFailures24h int `json:"ending_call_failures_24h,omitempty"`
 	// ScoutFallback records that the design-seat adapter guard unlocked parent read and
 	// bash after a scout subagent failed or timed out following fallback-chain retry.
 	ScoutFallback bool `json:"scout_fallback,omitempty"`
@@ -449,13 +454,27 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 	}
 
 	if payload.State != StatePaused {
-		var failures int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ?`,
-			payload.RunID, EndingCallFailedKind).Scan(&failures); err != nil {
+		rows, err := tx.Query(`SELECT ts FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ? ORDER BY ts, seq`,
+			payload.RunID, EndingCallFailedKind)
+		if err != nil {
 			return record.Envelope{}, Internalf("reading ending-call failures: %v", err)
 		}
-		payload.EndingCallFailures = failures
-		payload.EndingCallFailed = failures > 0
+		var stamps []int64
+		for rows.Next() {
+			var ts int64
+			if err := rows.Scan(&ts); err != nil {
+				rows.Close()
+				return record.Envelope{}, Internalf("reading ending-call failure time: %v", err)
+			}
+			stamps = append(stamps, ts)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return record.Envelope{}, Internalf("reading ending-call failures: %v", err)
+		}
+		payload.EndingCallFailures = len(stamps)
+		payload.EndingCallFailed = len(stamps) > 0
+		payload.EndingCallFailures24h = endingCallFailuresWithin24h(stamps)
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -648,4 +667,26 @@ func succeededRunRecord(r *store.Reader, runID, state string, exitCode *int) ([]
 		return nil, false, readFailure(err)
 	}
 	return stored, true, nil
+}
+
+// endingCallWindowMillis is the 24-hour span within which two refused ending calls count
+// together for the run-ending-call-failed alert (D-ECF2).
+const endingCallWindowMillis = int64(24 * time.Hour / time.Millisecond)
+
+// endingCallFailuresWithin24h returns the largest number of refusal timestamps (Unix
+// milliseconds, sorted ascending) that fall within one 24-hour span, boundary inclusive.
+func endingCallFailuresWithin24h(stamps []int64) int {
+	best, j := 0, 0
+	for i := range stamps {
+		if j < i {
+			j = i
+		}
+		for j+1 < len(stamps) && stamps[j+1]-stamps[i] <= endingCallWindowMillis {
+			j++
+		}
+		if n := j - i + 1; n > best {
+			best = n
+		}
+	}
+	return best
 }

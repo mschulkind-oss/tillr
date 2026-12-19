@@ -191,7 +191,7 @@ func TestRunEndingCallFailedRule(t *testing.T) {
 		fires  bool
 	}{
 		// A land refused and retried successfully before the finish: quiet.
-		{"retry-submitted", map[string]any{"ending_call_failures": 2, "stated_ending": submitted}, false},
+		{"retry-submitted", map[string]any{"ending_call_failures": 2, "ending_call_failures_24h": 2, "stated_ending": submitted}, false},
 		{"retry-obstacle", map[string]any{"ending_call_failures": 2, "stated_ending": map[string]any{"cause": "objection", "next_actor": "owner", "evidence": "q"}}, false},
 		{"retry-settled-idle", map[string]any{"ending_call_failures": 2, "end_cause": "settled-idle"}, false},
 		// Drain restart pauses the run; the final finish decides.
@@ -199,10 +199,12 @@ func TestRunEndingCallFailedRule(t *testing.T) {
 		// No refusal recorded: a run that exits without an ending is handled elsewhere.
 		{"no-refusal", map[string]any{"stated_ending": map[string]any{"cause": "missing-output"}}, false},
 		// One refused call that was never corrected: below the two-refusal minimum, quiet.
-		{"one-refusal-missing-output", map[string]any{"ending_call_failures": 1, "ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, false},
-		// Two refusals that were never corrected: the run ended without a valid ending.
-		{"unanswered-missing-output", map[string]any{"ending_call_failures": 2, "ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, true},
-		{"unanswered-no-stated-ending", map[string]any{"ending_call_failures": 3, "ending_call_failed": true}, true},
+		{"one-refusal-missing-output", map[string]any{"ending_call_failures": 1, "ending_call_failures_24h": 1, "ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, false},
+		// Two refusals more than 24 hours apart, never corrected: no two fall within 24 hours, quiet.
+		{"refusals-24h-apart", map[string]any{"ending_call_failures": 2, "ending_call_failures_24h": 1, "ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, false},
+		// Two refusals within 24 hours of each other, never corrected: the run ended without a valid ending.
+		{"unanswered-missing-output", map[string]any{"ending_call_failures": 2, "ending_call_failures_24h": 2, "ending_call_failed": true, "stated_ending": map[string]any{"cause": "missing-output", "source": "silent-exit"}}, true},
+		{"unanswered-no-stated-ending", map[string]any{"ending_call_failures": 3, "ending_call_failures_24h": 3, "ending_call_failed": true}, true},
 	}
 	for _, c := range cases {
 		finish("run-"+c.name, c.fields)
