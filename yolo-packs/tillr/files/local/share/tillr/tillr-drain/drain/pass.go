@@ -2298,7 +2298,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			return err
 		}
 		if version != p.version {
-			return decline("item or lane state changed since planning", "replan with the current item and lane state")
+			return decline(declineStateChanged, "replan with the current item and lane state")
 		}
 		d := p.decision
 		if isDispatch(d) {
@@ -2356,7 +2356,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				return err
 			}
 			if wait != nil && *wait != p.plannedWaits[d.ItemID] {
-				return decline("item or lane state changed since planning", "replan with the current item and lane state")
+				return decline(declineStateChanged, "replan with the current item and lane state")
 			}
 		}
 		if !purePass && !l.nonLanding && isDispatch(d) && p.start == nil {
@@ -4290,6 +4290,7 @@ plans:
 		}
 		endApply := l.startPassPhase("apply_plans")
 		before := l.dispatchDeclines.Load()
+		beforeStateChanged := l.stateChangedDeclines.Load()
 		beforeApplied := timing.Applied
 		cancelled, changed, err := l.applyReadyPlan(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result)
 		endApply()
@@ -4302,7 +4303,13 @@ plans:
 			}
 			return "", err
 		}
-		if planInertAfterApply(l.dispatchDeclines.Load() > before, cancelled, changed, beforeApplied, timing.Applied) {
+		if l.stateChangedDeclines.Load() > beforeStateChanged {
+			// The store moved between planning and the claim (a lease expired or was
+			// reclaimed, a sibling wrote). That is not a standing refusal: the fresh
+			// plan answers differently, so re-plan rather than set the plan aside and
+			// let an idle pass stop the queue as drained with the item still ready.
+			stale = true
+		} else if planInertAfterApply(l.dispatchDeclines.Load() > before, cancelled, changed, beforeApplied, timing.Applied) {
 			// A claim-time decline records its reason and leaves the plan as it was: the same
 			// decline comes back on every re-plan. A plan that applied nothing and was not
 			// cancelled or staled (a held claim) comes back the same way. Set the plan aside

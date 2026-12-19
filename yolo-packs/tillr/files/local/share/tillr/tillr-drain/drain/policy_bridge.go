@@ -170,9 +170,17 @@ func (l *Loop) reportAlarmChanges(active []alarms.Alarm) {
 }
 
 // Forwarding wrappers for dispatch_decline.go.
+
+// declineStateChanged is the claim-time decline reason for a plan whose input version no
+// longer matches the store: the plan is stale, not refused.
+const declineStateChanged = "item or lane state changed since planning"
+
 func isDispatch(d Decision) bool { return policy.IsDispatchAction(d.Action) }
 func (l *Loop) recordDispatchDecline(ctx context.Context, d Decision, at time.Time, reason, waitingOn string) error {
 	l.dispatchDeclines.Add(1)
+	if reason == declineStateChanged {
+		l.stateChangedDeclines.Add(1)
+	}
 	runID := ""
 	if d.RunRequest != nil {
 		runID = d.RunRequest.RunID

@@ -280,7 +280,9 @@ func TestDrainCompletionsSignalsGCAndRecordsSteps(t *testing.T) {
 	l.sessionInitialized = true
 
 	var ticks atomic.Int64
-	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	// The pass event lands in telemetry.db, whose raw samples older than the retention
+	// window are pruned against the wall clock, so the injected clock starts at the wall clock.
+	base := time.Now().UTC().Truncate(time.Second)
 	l.cfg.Now = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * time.Second) }
 	pt := newLoopPassTimer(l.cfg.Now)
 	l.passTimer = pt

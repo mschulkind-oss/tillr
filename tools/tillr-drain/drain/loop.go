@@ -529,9 +529,12 @@ type Loop struct {
 	// dispatchDeclines counts claim-time dispatch declines recorded by this loop; a pass compares
 	// it across one plan to tell a declined plan from a stale one.
 	dispatchDeclines atomic.Int64
-	scale            scaleState   // saved express target and the scale-pause gate
-	laneOfferMu      sync.RWMutex // orders target publication against claims
-	passReports      struct {
+	// stateChangedDeclines counts the declines among them that report a stale plan
+	// (declineStateChanged); a pass re-plans after one instead of waiting for a trigger.
+	stateChangedDeclines atomic.Int64
+	scale                scaleState   // saved express target and the scale-pause gate
+	laneOfferMu          sync.RWMutex // orders target publication against claims
+	passReports          struct {
 		alarms           []string        // Previous pass's display, not an availability input.
 		terminalEndSkips map[string]bool // Already-reported endRuns skip lines on terminal items.
 	}
