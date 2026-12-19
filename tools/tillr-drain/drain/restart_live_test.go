@@ -602,7 +602,9 @@ func TestRestartRequestFiledOfflineIsAnsweredByTheNextLoop(t *testing.T) {
 	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store)
+	offlinePath := "PATH=" + pathWithDrainBinary(t, drainBin(t))
 	waiter := exec.Command(drainBin(t), "restart", "--root", f.root, "--store", f.store, "--wait")
+	waiter.Env = append(os.Environ(), offlinePath)
 	stdout, err := waiter.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -642,7 +644,7 @@ func TestRestartRequestFiledOfflineIsAnsweredByTheNextLoop(t *testing.T) {
 	raw, _ := json.Marshal(f.policy)
 	writeFile(t, policy, string(raw))
 	loop := exec.Command(drainBin(t), "loop", "--exit-when-drained", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "1", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
-	loop.Env = append(os.Environ(), f.env...)
+	loop.Env = append(append(os.Environ(), f.env...), offlinePath)
 	if raw, err := loop.CombinedOutput(); err != nil {
 		t.Fatalf("loop: %v: %s", err, raw)
 	}

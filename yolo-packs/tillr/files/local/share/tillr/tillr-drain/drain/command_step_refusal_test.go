@@ -30,13 +30,13 @@ func seedParallelJoinedPiecesFixture(t *testing.T, f refusalLoopFixture, l *Loop
 	t.Helper()
 	ctx := context.Background()
 	wfRaw := `{"name":"parallel-pieces","version":1,"stages":[
-		{"id":"work/p1","kind":"agent","seat":"build","access":"write","write_scope":["tools/tillr-drain/","yolo-packs/tillr/"]},
-		{"id":"work/p2","kind":"agent","seat":"build","access":"write","write_scope":["tools/tillr-drain/","yolo-packs/tillr/"]},
+		{"id":"work-p1","kind":"agent","seat":"build","access":"write","write_scope":["tools/tillr-drain/","yolo-packs/tillr/"]},
+		{"id":"work-p2","kind":"agent","seat":"build","access":"write","write_scope":["tools/tillr-drain/","yolo-packs/tillr/"]},
 		{"id":"join","kind":"join","access":"write"},
 		{"id":"verify","kind":"agent","seat":"verify","access":"read_only"}
 	],"edges":[
-		{"from_node":"work/p1","to_node":"join"},
-		{"from_node":"work/p2","to_node":"join"},
+		{"from_node":"work-p1","to_node":"join"},
+		{"from_node":"work-p2","to_node":"join"},
 		{"from_node":"join","to_node":"verify"}
 	],"exit":{"requires_nodes":["verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
 	wf := &Workflow{}
@@ -81,14 +81,14 @@ func seedParallelJoinedPiecesFixture(t *testing.T, f refusalLoopFixture, l *Loop
 	})
 
 	// Stage two parallel writer checkouts touching tools/tillr-drain/ and pin them.
-	wt1 := nodeWorktreePath(l.cfg.LaneRoot, itemID, "work/p1")
-	wt2 := nodeWorktreePath(l.cfg.LaneRoot, itemID, "work/p2")
+	wt1 := nodeWorktreePath(l.cfg.LaneRoot, itemID, "work-p1")
+	wt2 := nodeWorktreePath(l.cfg.LaneRoot, itemID, "work-p2")
 	for _, spec := range []struct {
 		wt, node, file, body string
 		runID                string
 	}{
-		{wt1, "work/p1", "tools/tillr-drain/piece1.txt", "piece 1\n", "run-" + itemID + "-a1-n1"},
-		{wt2, "work/p2", "tools/tillr-drain/piece2.txt", "piece 2\n", "run-" + itemID + "-a1-n2"},
+		{wt1, "work-p1", "tools/tillr-drain/piece1.txt", "piece 1\n", "run-" + itemID + "-a1-n1"},
+		{wt2, "work-p2", "tools/tillr-drain/piece2.txt", "piece 2\n", "run-" + itemID + "-a1-n2"},
 	} {
 		if err := os.MkdirAll(filepath.Dir(spec.wt), 0o755); err != nil {
 			t.Fatal(err)
