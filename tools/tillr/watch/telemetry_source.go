@@ -38,6 +38,7 @@ func isTelemetryKind(kind string) bool {
 	switch kind {
 	case "drain.loop-pass", "drain.process-cpu", "drain.tmp-usage",
 		"drain.capacity", "drain.slot-idle", "drain.slot-idle-cleared", "drain.store-busy",
+		"drain.cutoff-stalled", "drain.cutoff-stalled-cleared",
 		"drain.cgroup-pids", "drain.read-face-timing", "drain.fast-gate-timing":
 		return true
 	default:

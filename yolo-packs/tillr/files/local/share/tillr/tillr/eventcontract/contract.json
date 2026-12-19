@@ -80,6 +80,8 @@
         "drain.competition-round-settled",
         "drain.condition-probe-failed",
         "drain.config-changed",
+        "drain.cutoff-stalled",
+        "drain.cutoff-stalled-cleared",
         "drain.delivery-decision",
         "drain.delivery-partial",
         "drain.design-quota-refused",

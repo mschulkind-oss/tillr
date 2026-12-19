@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
@@ -30,6 +31,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -4376,6 +4378,9 @@ plans:
 	if err := l.timePassPhase("observe_slot_idle", func() error { return l.observeSlotIdle(ctx, plans, at) }); err != nil {
 		l.reportf("loop: slot-idle check failed: %v\n", err)
 	}
+	if err := l.observeCutoffStalled(ctx, plans, at); err != nil {
+		l.reportf("loop: cutoff-stalled check failed: %v\n", err)
+	}
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
 		l.runWorktreeCollection(ctx)
@@ -5586,6 +5591,72 @@ var effectfulPassSteps = []effectfulPassStep{
 		},
 		HoldReason: ReasonSettleFailed,
 	},
+}
+
+// observeCutoffStalled records whether the drain is stalled above an active release cutoff:
+// nothing runs or is ready above it while stuck holds remain there. It classifies the same plans
+// the why summary does (cutoffsplit.Classify over the planner's membership), so the alert and
+// the summary agree.
+func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplication, at time.Time) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	var above cutoffsplit.AboveCounts
+	var below cutoffsplit.BelowCounts
+	cutoff := ""
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rm heavy.ReleaseModeState
+		if err := heavy.ReadReleaseModeFromReader(r, &rm); err != nil {
+			return err
+		}
+		membership, active, err := BelowReleaseCutoffIDs(r)
+		if err != nil || !active {
+			return err
+		}
+		cutoff = rm.Cutoff.Target
+		ids := make([]string, 0, len(plans))
+		for _, p := range plans {
+			ids = append(ids, p.decision.ItemID)
+		}
+		declines, err := readDispatchDeclinesForItems(r, ids)
+		if err != nil {
+			return err
+		}
+		for _, p := range plans {
+			d := p.decision
+			runID := ""
+			if d.RunRequest != nil {
+				runID = d.RunRequest.RunID
+			}
+			declined, err := declines[d.ItemID].AppliesTo(r, d.Action, d.DecisionID, d.LaneID, runID)
+			if err != nil {
+				return err
+			}
+			cutoffsplit.Add(&above, &below, d.ItemID,
+				cutoffsplit.Classify(membership[d.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", declined))
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		return err
+	}
+	fact := storelog.CutoffStalledFact{
+		Cutoff:       cutoff,
+		Running:      above.Running,
+		Ready:        above.Ready,
+		StuckHeld:    above.StuckHeld,
+		Blocked:      above.Blocked,
+		BelowHeld:    below.Held,
+		StuckHeldIDs: above.TopStuck(5),
+	}
+	stalled := cutoff != "" && above.Stalled()
+	_, err = storelog.RecordCutoffStalled(ctx, l.cfg.Store, l.currentSessionID(), stalled, fact, at)
+	return err
 }
 
 func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, at time.Time) error {
