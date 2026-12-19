@@ -3,8 +3,10 @@ package roll
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -38,6 +40,7 @@ type rollSession struct {
 	failStep     string
 	failDetail   string
 	transitions  []TransitionResult
+	proof        *RollProof
 }
 
 func newRollSession(root, live, tip string, noRequest bool, store string, retirement *WatchRetirement, deps *Deps) (*rollSession, error) {
@@ -183,6 +186,11 @@ func (s *rollSession) run(ctx context.Context) (int, error) {
 		}
 		return 1, nil
 	}
+	if s.proof != nil && s.reportStatus == 0 {
+		if err := SaveRollProof(s.live, *s.proof); err != nil {
+			fmt.Fprintf(s.deps.stderr(), "tillr-roll: roll proof not saved: %v\n", err)
+		}
+	}
 	return s.reportStatus, nil
 }
 
@@ -239,9 +247,26 @@ func (s *rollSession) CheckoutCleanSource(_ context.Context, in CheckoutInput) (
 }
 
 func (s *rollSession) VerifyCommitModules(_ context.Context, in VerifyInput) (VerifyOutput, error) {
-	if err := s.deps.testCommit(in.Root, in.SourceDir, in.WorkDir, in.Tip, in.Store, s.old, s.buildEnv); err != nil {
+	if s.deps != nil && s.deps.TestCommit != nil {
+		if err := s.deps.testCommit(in.Root, in.SourceDir, in.WorkDir, in.Tip, in.Store, s.old, s.buildEnv); err != nil {
+			return VerifyOutput{}, err
+		}
+		return VerifyOutput{Verified: true}, nil
+	}
+	proof, err := ScoreCommit(in.Root, in.SourceDir, in.WorkDir, in.Tip, in.Store, s.live, s.old, s.buildEnv, s.deps)
+	if err != nil {
 		return VerifyOutput{}, err
 	}
+	if len(proof.FailedModules) > 0 {
+		ok, reason := DecideRatchet(LoadRollProof(s.live), proof)
+		if !ok {
+			detail := fmt.Sprintf("failing modules: %s; %s", strings.Join(proof.FailedModules, ", "), reason)
+			return VerifyOutput{}, &RollFailedError{Step: "verify modules", Cause: errors.New(detail), Detail: detail}
+		}
+		proof.Partial = true
+		fmt.Fprintf(s.deps.stderr(), "tillr-roll: WARNING partial roll (%s); still failing: %s\n", reason, strings.Join(proof.FailedModules, ", "))
+	}
+	s.proof = &proof
 	return VerifyOutput{Verified: true}, nil
 }
 

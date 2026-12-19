@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -206,8 +207,23 @@ func CleanCheckout(root, tip, dest, shared string, deps *Deps) error {
 }
 
 // TestCommit runs tests for modules changed since the running drain/view revisions
-// unless already proved by green or gated_tree.
+// unless already proved by green or gated_tree. It stops at the first failing module.
 func TestCommit(root, source, work, tip, store string, old map[string]BuildFact, buildEnv []string, deps *Deps) error {
+	_, err := scoreCommit(root, source, work, tip, store, "", old, buildEnv, deps)
+	return err
+}
+
+// ScoreCommit scores every module for tip instead of stopping at the first failure. A module
+// passes when green or the landing gate proves it, when its dependency-closed content hash is in
+// the proof cache beside live, when it is unchanged and passed in the rolled proof, or when its
+// tests run clean. The returned proof lists passed and failed modules; failures are not an error.
+func ScoreCommit(root, source, work, tip, store, live string, old map[string]BuildFact, buildEnv []string, deps *Deps) (RollProof, error) {
+	return scoreCommit(root, source, work, tip, store, live, old, buildEnv, deps)
+}
+
+func scoreCommit(root, source, work, tip, store, live string, old map[string]BuildFact, buildEnv []string, deps *Deps) (RollProof, error) {
+	ratchet := live != ""
+	proof := RollProof{Revision: tip, PassedModules: []string{}, FailedModules: []string{}, TestsByModule: map[string]int{}}
 	changed := make(map[string]bool)
 	changedAll := false
 	for _, role := range []string{"drain", "view"} {
@@ -235,18 +251,21 @@ func TestCommit(root, source, work, tip, store string, old map[string]BuildFact,
 		proved = Evidence(root, tip, deps)
 		return nil
 	}); err != nil {
-		return err
+		return proof, err
 	}
-	if proved == nil {
-		return nil
+	allProved := proved == nil
+	if allProved && !ratchet {
+		return proof, nil
 	}
 
 	var gated map[string]bool
-	if err := deps.stepped("evidence", func() error {
-		gated = GatedModules(root, tip, store, deps)
-		return nil
-	}); err != nil {
-		return err
+	if !allProved {
+		if err := deps.stepped("evidence", func() error {
+			gated = GatedModules(root, tip, store, deps)
+			return nil
+		}); err != nil {
+			return proof, err
+		}
 	}
 	accepted := make(map[string]bool, len(proved)+len(gated))
 	for k, v := range proved {
@@ -262,15 +281,55 @@ func TestCommit(root, source, work, tip, store string, old map[string]BuildFact,
 
 	entries, err := filepath.Glob(filepath.Join(source, "tools", "*"))
 	if err != nil {
-		return err
+		return proof, err
 	}
 	sort.Strings(entries)
+	var prior *RollProof
+	var cache ProofCache
+	if ratchet {
+		prior = LoadRollProof(live)
+		cache = LoadProofCache(live)
+	}
+	priorFailed := map[string]bool{}
+	if prior != nil {
+		for _, m := range prior.FailedModules {
+			priorFailed[m] = true
+		}
+	}
+	cacheDirty := false
+	pass := func(name string, tests int) {
+		proof.PassedModules = append(proof.PassedModules, name)
+		proof.TestsByModule[name] = tests
+		proof.TotalPassedTests += tests
+	}
+	record := func(name, hash string, tests int) {
+		if !ratchet || hash == "" {
+			return
+		}
+		cache[name] = CachedModuleProof{TreeHash: hash, PassedTests: tests, Revision: tip, Timestamp: time.Now().Unix()}
+		cacheDirty = true
+	}
 	for _, module := range entries {
 		if !isFile(filepath.Join(module, "go.mod")) {
 			continue
 		}
 		name := filepath.Base(module)
-		if accepted[name] {
+		hash := ""
+		if ratchet {
+			hash = ModuleHash(root, source, tip, name, deps)
+		}
+		if allProved || accepted[name] {
+			tests := CountDeclaredTests(module)
+			if cached, ok := cache[name]; ok && hash != "" && cached.TreeHash == hash {
+				tests = cached.PassedTests
+			}
+			pass(name, tests)
+			record(name, hash, tests)
+			continue
+		}
+		if cached, ok := cache[name]; ok && hash != "" && cached.TreeHash == hash {
+			fmt.Fprintf(deps.stderr(), "tillr-roll: %s: cached pass (%d tests, hash %s)\n", name, cached.PassedTests, shortHex(hash))
+			pass(name, cached.PassedTests)
 			continue
 		}
 		prefix := "tools/" + name + "/"
@@ -284,29 +343,53 @@ func TestCommit(root, source, work, tip, store string, old map[string]BuildFact,
 			}
 		}
 		if !moduleChanged {
-			continue
+			if !ratchet {
+				continue
+			}
+			if !priorFailed[name] {
+				// Unchanged since the running revision, which was verified when it rolled.
+				tests, ok := prior.testsFor(name)
+				if !ok {
+					tests = CountDeclaredTests(module)
+				}
+				pass(name, tests)
+				continue
+			}
 		}
 		relative := "tools/" + name
+		var runErr error
 		if isSharded(relative) {
-			if err := deps.stepped("test "+name, func() error {
+			runErr = deps.stepped("test "+name, func() error {
 				_, err := deps.run([]string{
 					"go", "run", "-C", filepath.Join(source, "tools/tillr-gate"), ".", "shards",
 					relative, "-k", "6", "--timeout", "0", "--scratch", work,
 				}, RunOpts{Dir: source, Env: buildEnv})
 				return err
-			}); err != nil {
-				return err
-			}
+			})
 		} else {
-			if err := deps.stepped("test "+name, func() error {
+			runErr = deps.stepped("test "+name, func() error {
 				_, err := deps.run([]string{"go", "test", "-timeout", "0", "./..."}, RunOpts{Dir: module, Env: buildEnv})
 				return err
-			}); err != nil {
-				return err
+			})
+		}
+		if runErr != nil {
+			if !ratchet {
+				return proof, runErr
 			}
+			fmt.Fprintf(deps.stderr(), "tillr-roll: %s: tests failed (%v); scoring the remaining modules\n", name, runErr)
+			proof.FailedModules = append(proof.FailedModules, name)
+			continue
+		}
+		tests := CountDeclaredTests(module)
+		pass(name, tests)
+		record(name, hash, tests)
+	}
+	if cacheDirty {
+		if err := SaveProofCache(live, cache); err != nil {
+			fmt.Fprintf(deps.stderr(), "tillr-roll: proof cache not saved: %v\n", err)
 		}
 	}
-	return nil
+	return proof, nil
 }
 
 // StageSchemaRoll stages sibling binaries in live/.tillr-schema-roll-<digest>
