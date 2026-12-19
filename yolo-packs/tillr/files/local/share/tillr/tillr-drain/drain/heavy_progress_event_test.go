@@ -50,6 +50,9 @@ func readHeavyProgressEvents(t *testing.T, storePath string) []recordedHeavyProg
 		if err := json.Unmarshal(ev.Payload, &fact); err != nil {
 			t.Fatalf("decode %s payload %s: %v", HeavyProgressKind, ev.Payload, err)
 		}
+		// The ended fact's trunk tip is covered by heavyrun's TestHeavyEndedFactRecordsTrunkSHA;
+		// these lifecycle tests compare the rest of the fact.
+		fact.TrunkSHA = ""
 		var objectID string
 		if ev.ObjectID != nil {
 			objectID = *ev.ObjectID
