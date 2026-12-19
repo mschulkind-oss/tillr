@@ -376,31 +376,6 @@ func TestDSTResolvedScheduleIgnoresChangedGeneratorOrder(t *testing.T) {
 	}
 }
 
-func TestDSTScheduleExploresEnabledOrder(t *testing.T) {
-	for _, tc := range []struct {
-		input []byte
-		want  []string
-	}{
-		{input: []byte{4, 0, 0, 0}, want: []string{"commit", "scan", "wake"}},
-		{input: []byte{4, 0, 0, 1}, want: []string{"commit", "wake", "scan"}},
-	} {
-		c, err := resolveDSTSchedule(t, tc.input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make([]string, 0, len(c.Actions))
-		for _, action := range c.Actions {
-			got = append(got, action.Op)
-		}
-		if !slices.Equal(got, tc.want) {
-			t.Fatalf("input %x resolved operations %v, want %v", tc.input, got, tc.want)
-		}
-		if r := replayScheduleCase(t, c, tc.input); r.Outcome != "pass" {
-			t.Fatalf("input %x did not replay: %s/%s: %s", tc.input, r.Outcome, r.Code, r.Reason)
-		}
-	}
-}
-
 func TestDSTSavedCases(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("testdata", "dst", "*.json"))
 	if err != nil {

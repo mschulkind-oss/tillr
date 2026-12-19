@@ -1256,6 +1256,7 @@ func TestPlanHoldsAnItemWhenTheQuestionIndexCannotBeRead(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/open.md"))
+	selectDesignPrerequisites(t, storePath)
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
 	cases := map[string]string{

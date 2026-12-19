@@ -491,6 +491,10 @@
     {
       "test": "TestWorkflowExpansionForkScopeFollowsSelectedLane",
       "reason": "exercised the fork-delivery path (.forks lane fork, deliveryDecision fork) removed in bd2ffa38"
+    },
+    {
+      "test": "TestDSTScheduleExploresEnabledOrder",
+      "reason": "fixtures it resolved (delivery commit/scan/wake) were removed with fork delivery in bd2ffa38; kind 4 now resolves receipt-ordinary and no fixture offers more than one enabled action, so no input changes order"
     }
   ]
 }
