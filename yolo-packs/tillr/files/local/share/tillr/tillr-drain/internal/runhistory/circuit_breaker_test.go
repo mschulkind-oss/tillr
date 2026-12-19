@@ -794,3 +794,113 @@ func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T)
 		t.Fatalf("item-spin = %+v, want tripped by non-converging (5 attempts)", got["item-spin"])
 	}
 }
+
+// TestCircuitBreakerNoSplitAnswerIsNotPingPong pins that a design run answering a
+// verifier split-call with no-split does not count as a design/review ping-pong step.
+func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
+	t.Parallel()
+
+	// Two design/review cycles where both design runs are no-split answers would trip
+	// without the exemption; the no-split design runs must not add ping-pong cycles.
+	attempts := []CircuitBreakerAttempt{
+		{RunID: "run-n-a1-n1", Attempt: 1, Seat: "design", StartedAt: 100, NoSplitAnswer: true},
+		{RunID: "run-n-a1-n2", Attempt: 1, Seat: "review", StartedAt: 200},
+		{RunID: "run-n-a2-n1", Attempt: 2, Seat: "design", StartedAt: 300, NoSplitAnswer: true},
+		{RunID: "run-n-a2-n2", Attempt: 2, Seat: "review", StartedAt: 400},
+	}
+	st := EvaluateCircuitBreaker("item-n", attempts, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.PingPongCycles != 0 {
+		t.Fatalf("no-split design runs: got %+v, want PingPongCycles=0 and not tripped", st)
+	}
+
+	// The same shape with genuine design runs still trips at two cycles.
+	genuine := []CircuitBreakerAttempt{
+		{RunID: "run-g-a1-n1", Attempt: 1, Seat: "design", StartedAt: 100},
+		{RunID: "run-g-a1-n2", Attempt: 1, Seat: "review", StartedAt: 200},
+		{RunID: "run-g-a2-n1", Attempt: 2, Seat: "design", StartedAt: 300},
+		{RunID: "run-g-a2-n2", Attempt: 2, Seat: "review", StartedAt: 400},
+	}
+	st = EvaluateCircuitBreaker("item-g", genuine, CircuitBreakerReset{}, 0, 0)
+	if !st.Tripped || st.TrippedBy != "ping-pong" || st.PingPongCycles != 2 {
+		t.Fatalf("genuine ping-pong: got %+v, want tripped by ping-pong with PingPongCycles=2", st)
+	}
+}
+
+// TestReadCircuitBreakerStatesNoSplitAnswerFromStore pins the store path: a design run
+// whose split_calls row is no-split is not a ping-pong step, while the same shape with
+// no split-call row still trips.
+func TestReadCircuitBreakerStatesNoSplitAnswerFromStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS seat_dispatches (
+			ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id TEXT NOT NULL UNIQUE,
+			seat TEXT NOT NULL,
+			backend TEXT NOT NULL
+		)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-ns', 'ns', 'in-queue', 0), ('item-real', 'real', 'in-queue', 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO split_calls (item_id, caller, run_id, signals, status, design_run_id, created_at) VALUES
+			('item-ns', 'design', 'run-item-ns-a1-design', X'7B7D', 'no-split', 'run-item-ns-a1-design', '2026-12-19T12:00:00Z'),
+			('item-ns', 'design', 'run-item-ns-a2-design', X'7B7D', 'no-split', 'run-item-ns-a2-design', '2026-12-19T12:05:00Z'),
+			('item-real', 'design', 'run-item-real-unrelated', X'7B7D', 'no-split', 'run-item-real-unrelated', '2026-12-19T12:00:00Z')`); err != nil {
+			return err
+		}
+		// item-ns and item-real share the design/review shape; item-ns's design runs are no-split.
+		for _, item := range []string{"item-ns", "item-real"} {
+			for i, step := range []struct {
+				attempt int
+				seat    string
+			}{{1, "design"}, {1, "review"}, {2, "design"}, {2, "review"}} {
+				rid := "run-" + item + "-a" + string(rune('0'+step.attempt)) + "-" + step.seat
+				if item == "item-ns" && step.seat == "design" {
+					rid = "run-item-ns-a" + string(rune('0'+step.attempt)) + "-design"
+				}
+				ts := baseAt.Add(time.Duration(i+1) * time.Minute).UnixMilli()
+				if _, err := tx.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+					 VALUES (?, ?, 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+					rid, item, run.StateExited, ts, ts+1000, i+1,
+				); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(
+					`INSERT INTO seat_dispatches (run_id, seat, backend) VALUES (?, ?, 'agy')`,
+					rid, step.seat,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-ns", "item-real"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got["item-ns"].Tripped || got["item-ns"].PingPongCycles != 0 {
+		t.Fatalf("item-ns with no-split design runs = %+v, want PingPongCycles=0 and not tripped", got["item-ns"])
+	}
+	if !got["item-real"].Tripped || got["item-real"].TrippedBy != "ping-pong" || got["item-real"].PingPongCycles != 2 {
+		t.Fatalf("item-real = %+v, want tripped by ping-pong (2 cycles)", got["item-real"])
+	}
+}

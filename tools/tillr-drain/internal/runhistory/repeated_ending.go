@@ -58,6 +58,9 @@ type CircuitBreakerAttempt struct {
 	Tokens     int64
 	Failed     bool
 	Acquitted  bool
+	// NoSplitAnswer marks a design run that answered a verifier split-call with
+	// no-split. It is not a design/review ping-pong step.
+	NoSplitAnswer bool
 }
 
 // CircuitBreakerReset marks the latest generation boundary for an item: an explicit
@@ -185,6 +188,11 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 				st.DesignChurnBounces++
 			}
 			lastChurnSeat = seat
+		}
+		if a.NoSplitAnswer {
+			// A no-split answer to a split-call is not a failed design/review cycle: it neither
+			// extends nor breaks the ping-pong streak.
+			continue
 		}
 		switch seat {
 		case "design", "review":
@@ -664,6 +672,36 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	// Quota refusals are acquitted only when the latest quota event is newer than the
 	// latest finish. A resumed run can keep its run ID and later fail for its own reason.
 
+	// Design runs that answered a split-call with no-split are not ping-pong steps.
+	noSplitRuns := map[string]bool{}
+	if hasSplitCalls, err := TableExists(r, "split_calls"); err == nil && hasSplitCalls && len(runIDs) > 0 {
+		runIDsJSON, err := json.Marshal(runIDs)
+		if err != nil {
+			return nil, err
+		}
+		scRows, err := r.Query(
+			`SELECT design_run_id FROM split_calls
+			  WHERE status = ? AND design_run_id IN (SELECT value FROM json_each(?))`,
+			item.SplitCallStatusNoSplit, string(runIDsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for scRows.Next() {
+			var rid string
+			if err := scRows.Scan(&rid); err != nil {
+				scRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			noSplitRuns[rid] = true
+		}
+		if err := scRows.Err(); err != nil {
+			scRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		scRows.Close()
+	}
+
 	// 4. Assemble attempts per item and evaluate.
 	byItem := map[string][]CircuitBreakerAttempt{}
 	for _, rr := range allRuns {
@@ -745,15 +783,16 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			seat = rr.node.String
 		}
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
-			RunID:      rr.runID,
-			Attempt:    attemptNum,
-			Seat:       seat,
-			StartedAt:  rr.startedAt,
-			FinishedAt: rr.finishedAt,
-			EventSeq:   rr.eventSeq,
-			Tokens:     tokens,
-			Failed:     failed,
-			Acquitted:  acquitted,
+			RunID:         rr.runID,
+			Attempt:       attemptNum,
+			Seat:          seat,
+			StartedAt:     rr.startedAt,
+			FinishedAt:    rr.finishedAt,
+			EventSeq:      rr.eventSeq,
+			Tokens:        tokens,
+			Failed:        failed,
+			Acquitted:     acquitted,
+			NoSplitAnswer: noSplitRuns[rr.runID],
 		})
 	}
 	for _, id := range itemIDs {
