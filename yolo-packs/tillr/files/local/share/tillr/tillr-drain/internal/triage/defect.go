@@ -134,19 +134,25 @@ func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
 // package that gets none either the gate check (when one is derivable) or a sentence naming it.
 func shimReproductionSentence(root, command, evidence string) string {
 	cmds, unreproduced := shimReproductions(root, evidence)
-	gate := GateCheckReproduction(root, command)
-	if len(cmds) == 0 && gate != "" {
-		return "Reproduce with " + gate + "."
-	}
+	gates, noGate := GateCheckReproductions(root, command, evidence)
+	gate := strings.Join(gates, ", ")
 	var parts []string
-	if len(cmds) > 0 {
+	switch {
+	case len(cmds) > 0:
 		parts = append(parts, "Reproduce with "+strings.Join(cmds, ", ")+".")
-	} else {
+	case len(gates) > 0:
+		parts = append(parts, "Reproduce with "+gate+".")
+	default:
 		parts = append(parts, "No shim-compatible reproduction could be derived for this command, so this criterion names none. The evidence below names the failing packages and tests to reproduce by hand.")
 	}
-	if gate != "" {
-		if len(unreproduced) > 0 {
+	if len(gates) > 0 {
+		if len(cmds) > 0 && len(unreproduced) > 0 {
 			parts = append(parts, "For the rest, reproduce with "+gate+".")
+		}
+		if len(cmds) == 0 {
+			for _, r := range noGate {
+				parts = append(parts, "No shim-compatible reproduction could be derived for recipe "+r+".")
+			}
 		}
 	} else {
 		for _, p := range unreproduced {
