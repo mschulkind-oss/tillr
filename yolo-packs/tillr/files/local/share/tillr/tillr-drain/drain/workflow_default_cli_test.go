@@ -89,16 +89,17 @@ func TestSeatDefaultsPlanAndOnceCLI(t *testing.T) {
 		t.Fatalf("default not dispatched: %+v", requests)
 	}
 	assertSelection("two@v1")
-	// A stored graph must survive a settings change even outside the loop.
+	// A default change refreshes a queued default-sourced selection (D-PMW2): the missing default
+	// holds the item instead of dispatching the stored graph.
 	if err := os.WriteFile(filepath.Join(f.root, ".tillr.toml"), []byte("[workflows.default]\nbuild = 'missing@v1'\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	code, out = invoke(t, "plan", "--root", f.root, "--store", f.store, "--input", tickPath, "--output", output)
 	if code != 0 {
-		t.Fatalf("pinned plan: %d %s", code, out)
+		t.Fatalf("refreshed plan: %d %s", code, out)
 	}
 	decisions = readDecisions(t, output)
-	if len(decisions) != 1 || decisions[0].Payload.RunRequest == nil || !strings.HasSuffix(decisions[0].Payload.RunRequest.RunID, "-n1") {
-		t.Fatalf("stored graph replaced: %+v", decisions)
+	if len(decisions) != 1 || decisions[0].Payload.Action != "hold" || decisions[0].Payload.RunRequest != nil || !strings.Contains(decisions[0].Payload.Reason, "workflow-missing-reference") {
+		t.Fatalf("default change did not hold on the missing default: %+v", decisions)
 	}
 }

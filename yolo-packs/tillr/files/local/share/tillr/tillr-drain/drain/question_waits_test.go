@@ -48,6 +48,7 @@ func questionWaitsPlanWith(t *testing.T, doc, plan string, states map[string]str
 		records = append(records, itemRecordWithDoc(id, "in-queue", docRef))
 	}
 	storePath := fixture(t, records...)
+	selectDesignPrerequisites(t, storePath)
 	s, err := store.Open(context.Background(), storePath, true)
 	if err != nil {
 		t.Fatal(err)
