@@ -116,7 +116,7 @@ func TestClaudeWorkingMethods(t *testing.T) {
 			name: "forbidden run id",
 			in: map[string]any{
 				"working_methods": []any{map[string]any{
-					"method_key": "pip/offline", "summary": "s", "commands": []any{"pip"}, "recipe": "echo run-xyz-1", "retire_when": "never",
+					"method_key": "pip/offline", "summary": "s", "commands": []any{"pip"}, "recipe": "echo run-req-abc-a2-n1", "retire_when": "never",
 				}},
 			},
 		},

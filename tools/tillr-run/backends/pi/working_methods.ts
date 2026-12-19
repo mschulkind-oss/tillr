@@ -13,7 +13,7 @@ export const MAX_METHOD_RETIRE_WHEN_BYTES = 200;
 
 const METHOD_KEY_SHAPE = /^[a-z0-9][a-z0-9._/-]*$/;
 const FORBIDDEN_ITEM_ID = /\bitem-[a-z0-9-]+\b/;
-const FORBIDDEN_RUN_ID = /\brun-[a-z0-9-]+\b/;
+const FORBIDDEN_RUN_ID = /\brun-[a-z0-9-]+-a[0-9]+\b/;
 
 const ALLOWED_KEYS = new Set([
 	"method_key",

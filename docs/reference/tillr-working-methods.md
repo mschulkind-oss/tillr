@@ -140,7 +140,7 @@ Only `tillr-drain` or an explicit CLI/Git edit writes working-method state; work
    - `symptom`: optional single line, `1..160` UTF-8 bytes naming the error text resolved.
    - `recipe`: required `1..600` UTF-8 bytes and at most `8` lines (`\n`-split).
    - `retire_when`: required single line, `1..200` UTF-8 bytes naming what makes the note obsolete.
-   - **Forbidden tokens:** entries containing item IDs (`\bitem-[a-z0-9-]+\b`), run IDs (`\brun-[a-z0-9-]+\b`), or durable scratch paths are rejected pre-park on suspending tools (returning a synchronous local tool error) and skipped with `item.working-method-malformed` on footers.
+   - **Forbidden tokens:** entries containing item IDs (`\bitem-[a-z0-9-]+\b`), run IDs (`\brun-[a-z0-9-]+-a[0-9]+\b`, the `run-<item>-a<N>` shape with optional `-n<M>` and continuation suffixes), or durable scratch paths are rejected pre-park on suspending tools (returning a synchronous local tool error) and skipped with `item.working-method-malformed` on footers.
    - **Per-run cap:** at most `3` entries per ending call (`MaxWorkingMethodsPerRun = 3`).
 2. **Key and recipe deduplication (`store.WriteTx`):**
    - If an incoming entry matches an existing non-retired `method_key` or has identical normalized `(commands, recipe)` to an active row, `SettleLandedReports` / `SettleLandedReportsInTx` ([`settle.go`](../../tools/tillr-drain/internal/workingmethods/settle.go)) appends a `working_method_reports` row (`disposition = 'corroborated'`) and updates `verified_sha` without creating a duplicate. An updated `recipe` for an existing `run-staged` `method_key` updates that key in place (`content_hash` advances); it never overwrites a `tracked` row in SQLite without a commit to `config/tillr/working-methods.md`.

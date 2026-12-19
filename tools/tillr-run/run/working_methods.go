@@ -27,7 +27,7 @@ const (
 var (
 	methodKeyShape  = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*$`)
 	forbiddenItemID = regexp.MustCompile(`\bitem-[a-z0-9-]+\b`)
-	forbiddenRunID  = regexp.MustCompile(`\brun-[a-z0-9-]+\b`)
+	forbiddenRunID  = regexp.MustCompile(`\brun-[a-z0-9-]+-a[0-9]+\b`)
 
 	allowedWorkingMethodKeys = map[string]bool{
 		"method_key":  true,

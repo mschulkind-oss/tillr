@@ -126,7 +126,7 @@ const (
 var (
 	methodKeyShape    = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*$`)
 	forbiddenItemID   = regexp.MustCompile(`\bitem-[a-z0-9-]+\b`)
-	forbiddenRunID    = regexp.MustCompile(`\brun-[a-z0-9-]+\b`)
+	forbiddenRunID    = regexp.MustCompile(`\brun-[a-z0-9-]+-a[0-9]+\b`)
 	methodHeading     = regexp.MustCompile(`^###\s+(.*?)\s*$`)
 	methodHeadingBody = regexp.MustCompile(`^([^\s:]+):\s+(.+)$`)
 	anyHeading        = regexp.MustCompile(`^#{1,6}\s`)

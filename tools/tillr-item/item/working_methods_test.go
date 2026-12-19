@@ -127,8 +127,10 @@ func TestValidateEntryBounds(t *testing.T) {
 func TestValidateEntryForbiddenTokens(t *testing.T) {
 	for name, mut := range map[string]func(*item.WorkingMethodEntry){
 		"item id in summary": func(e *item.WorkingMethodEntry) { e.Summary = "found while building item-tillr-working-methods-wm1" },
-		"run id in recipe":   func(e *item.WorkingMethodEntry) { e.Recipe = "see run-item-x-a1-n2 for the flags" },
-		"run id in retire":   func(e *item.WorkingMethodEntry) { e.RetireWhen = "after run-abc lands" },
+		"run id in recipe":   func(e *item.WorkingMethodEntry) { e.Recipe = "see run-req-x-a1-n2 for the flags" },
+		"run id in retire":   func(e *item.WorkingMethodEntry) { e.RetireWhen = "after run-abc-a3 lands" },
+		"run id with node":   func(e *item.WorkingMethodEntry) { e.Commands = []string{"tillr-run run-req-x-a1-n2"} },
+		"run id with digest": func(e *item.WorkingMethodEntry) { e.Symptom = "run-req-part-7d08ab-ed6056-a1-n1 failed" },
 		"scratch path":       func(e *item.WorkingMethodEntry) { e.Recipe = "cp wheels .yolo/durable/wheels" },
 		"scratch env":        func(e *item.WorkingMethodEntry) { e.Recipe = "pip install --find-links $YOLO_DURABLE_DIR/w" },
 		"item id in command": func(e *item.WorkingMethodEntry) { e.Commands = []string{"tillr item-foo"} },
@@ -147,6 +149,14 @@ func TestValidateEntryForbiddenTokens(t *testing.T) {
 	e.Summary = "Reuse the build cache; the items list is unaffected"
 	if err := item.ValidateEntry(e); err != nil {
 		t.Errorf("plain prose refused: %v", err)
+	}
+	// Hyphenated run-<word> prose is not a run id: only the run-<slug>-a<N> shape is.
+	for _, text := range []string{"run-commit", "run-ref", "see run-commit and run-ref", "run-ref-a", "run-only"} {
+		e := validMethod()
+		e.Recipe = "use " + text + " to inspect the tree"
+		if err := item.ValidateEntry(e); err != nil {
+			t.Errorf("prose %q refused: %v", text, err)
+		}
 	}
 }
 
