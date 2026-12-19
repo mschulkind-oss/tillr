@@ -123,10 +123,32 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 // the criterion says so and points at the evidence. The command and evidence stay extractable
 // by ExtractDefectCommandAndEvidence.
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
-	if NeedsShimCompatibleReproduction(root, command) {
+	whole, unread := ClassifyShimCommand(root, command)
+	if whole {
 		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
+	if unread {
+		if sentence := unreadScriptSentence(root, command, evidence); sentence != "" {
+			return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, sentence, sourceItem, Clip(evidence, DefectEvidenceLimit))
+		}
+	}
 	return DefectCriterionText(command, evidence, sourceItem)
+}
+
+// unreadScriptSentence names, for a command that runs a script the classifier cannot read, the
+// shim-accepted reproduction: the commands shimReproductions derives for the evidence's failing
+// packages, else the single-check tillr-gate commands GateCheckReproductions derives. It answers ""
+// when neither yields a command.
+func unreadScriptSentence(root, command, evidence string) string {
+	cmds := ShimCompatibleReproduction(root, evidence)
+	if cmds == "" {
+		gates, _ := GateCheckReproductions(root, command, evidence)
+		cmds = strings.Join(gates, ", ")
+	}
+	if cmds == "" {
+		return ""
+	}
+	return fmt.Sprintf("The command `%s` runs an unread script, so reproduce with %s.", command, cmds)
 }
 
 // shimReproductionSentence answers the sentences that name the reproduction of a refused
@@ -226,12 +248,22 @@ func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence st
 		return "", "", false
 	}
 	rest := criterionText[1:]
-	idx := strings.Index(rest, mid)
-	if idx < 0 {
-		return "", "", false
+	var afterMid string
+	if idx := strings.Index(rest, mid); idx >= 0 {
+		command = rest[:idx]
+		afterMid = rest[idx+len(mid):]
+	} else {
+		// The unread-script form names the command again in its sentence, then the item marker.
+		const unread = "` completes, and the failure below no longer reproduces. The command `"
+		const item = " Evidence from the tooling obstacle on item "
+		idx := strings.Index(rest, unread)
+		at := strings.Index(rest, item)
+		if idx < 0 || at < 0 {
+			return "", "", false
+		}
+		command = rest[:idx]
+		afterMid = rest[at+len(item):]
 	}
-	command = rest[:idx]
-	afterMid := rest[idx+len(mid):]
 	sep := strings.Index(afterMid, ":\n\n")
 	if sep < 0 {
 		return "", "", false

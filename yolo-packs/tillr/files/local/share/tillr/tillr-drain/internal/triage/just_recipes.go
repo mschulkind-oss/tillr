@@ -602,6 +602,12 @@ func justDefaultRecipe(recipes map[string]*justRecipe) string {
 // calls with `just` does, each bound to its own arguments. seen holds the recipe calls (directory,
 // name and arguments) already searched, so a cycle ends the search rather than looping.
 func justRecipeReaches(root string, ns *justNamespace, name string, args []string, dir string, seen map[string]bool, depth int) bool {
+	return justRecipeReachesRec(root, ns, name, args, dir, seen, depth, nil)
+}
+
+// justRecipeReachesRec is justRecipeReaches that also records, in rec when it is not nil, the
+// unread scripts the recipes it searches run (see shimRecord).
+func justRecipeReachesRec(root string, ns *justNamespace, name string, args []string, dir string, seen map[string]bool, depth int, rec *shimRecord) bool {
 	if depth > justMaxDepth {
 		return false
 	}
@@ -625,12 +631,12 @@ func justRecipeReaches(root string, ns *justNamespace, name string, args []strin
 		if !ok || used != 1 {
 			continue
 		}
-		if justRecipeReaches(root, dep.ns, dep.name, dargs, dep.dir, seen, depth+1) {
+		if justRecipeReachesRec(root, dep.ns, dep.name, dargs, dep.dir, seen, depth+1, rec) {
 			return true
 		}
 	}
 	for _, line := range r.body {
-		if commandRunsWholeSuite(root, dir, interpolateJust(line, vals), seen, depth+1) {
+		if commandRunsWholeSuiteRec(root, dir, interpolateJust(line, vals), seen, depth+1, rec) {
 			return true
 		}
 	}

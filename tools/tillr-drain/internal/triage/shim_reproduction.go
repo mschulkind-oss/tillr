@@ -50,22 +50,41 @@ var (
 // assignments, `go -C <dir>` and other go flags before `test` do not change that. A just
 // recipe that cannot be resolved (no justfile, no such recipe) is not classified.
 func NeedsShimCompatibleReproduction(root, command string) bool {
-	return commandRunsWholeSuite(root, root, command, map[string]bool{}, 0)
+	whole, _ := ClassifyShimCommand(root, command)
+	return whole
+}
+
+// ClassifyShimCommand answers the two judgments of a tooling obstacle's COMMAND run at root: whether
+// it runs a whole-suite go test (see NeedsShimCompatibleReproduction), and whether it runs a script
+// the classifier cannot read (see shimRecord). An unread script is a `/` command word naming a
+// regular file the script files do not read, a shell or `.`/`source` file operand that cannot be
+// read, a script interpreter (python, perl, node and the like) whose first operand is a regular
+// file, or a readable script skipped by the depth bound or a cycle.
+func ClassifyShimCommand(root, command string) (whole, unread bool) {
+	rec := &shimRecord{}
+	whole = commandRunsWholeSuiteRec(root, root, command, map[string]bool{}, 0, rec)
+	return whole, rec.unread
 }
 
 // commandRunsWholeSuite reports whether command, run from directory cwd, runs a whole-suite go
 // test directly, or runs a just recipe, found from the directory the command is in, with the
 // arguments the command gives it, that reaches one (see justRecipeReaches).
 func commandRunsWholeSuite(root, cwd, command string, seen map[string]bool, depth int) bool {
+	return commandRunsWholeSuiteRec(root, cwd, command, seen, depth, nil)
+}
+
+// commandRunsWholeSuiteRec is commandRunsWholeSuite that also records, in rec when it is not nil,
+// the unread scripts the command runs (see shimRecord).
+func commandRunsWholeSuiteRec(root, cwd, command string, seen map[string]bool, depth int, rec *shimRecord) bool {
 	found := false
-	shimSimpleCommandsDirIn(root, command, cwd, func(toks []string, dir string) {
+	shimSimpleCommandsRec(root, command, cwd, rec, func(toks []string, dir string) {
 		if found {
 			return
 		}
 		switch path.Base(toks[0]) {
 		case "just":
 			for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
-				if justRecipeReaches(root, c.ns, c.name, c.args, c.dir, seen, depth+1) {
+				if justRecipeReachesRec(root, c.ns, c.name, c.args, c.dir, seen, depth+1, rec) {
 					found = true
 					break
 				}
@@ -131,6 +150,26 @@ type shimLoop struct {
 // shimMaxLoopPasses bounds how many extra passes over for-loop bodies the scanner makes.
 const shimMaxLoopPasses = 4096
 
+// scriptInterpreters are the interpreters whose first file operand is a script the classifier does
+// not read (see shimRecord).
+var scriptInterpreters = map[string]bool{"python": true, "python3": true, "perl": true, "ruby": true, "node": true, "deno": true, "bun": true, "php": true, "Rscript": true}
+
+// unreadInterpreterScript reports whether the simple command toks, run from dir, runs a script
+// interpreter (named bare or by an absolute path) whose first operand, not an option, names a
+// regular file.
+func unreadInterpreterScript(toks []string, dir string) bool {
+	if len(toks) < 2 || !scriptInterpreters[path.Base(toks[0])] {
+		return false
+	}
+	if strings.Contains(toks[0], "/") && !path.IsAbs(toks[0]) {
+		return false
+	}
+	if strings.HasPrefix(toks[1], "-") {
+		return false
+	}
+	return regularFile(shimJoinDir(dir, toks[1]))
+}
+
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
 // wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn, and so is each
 // command substitution's body. Shell variables set earlier in command are expanded (see
@@ -153,6 +192,9 @@ func shimSimpleCommandsIn(run shimRun, command string, env shimEnv, dir string, 
 		}
 		if len(toks) == 0 {
 			continue
+		}
+		if run.rec != nil && unreadInterpreterScript(toks, runDir) {
+			run.rec.unread = true
 		}
 		visit(toks, runDir)
 		if text, next, fileEnv, ok := run.scriptFile(c, toks, runDir); ok {

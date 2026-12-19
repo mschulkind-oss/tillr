@@ -113,5 +113,11 @@ func shimSimpleCommandsDir(command, dir string, visit func(toks []string, dir st
 // shimSimpleCommandsDirIn is shimSimpleCommandsDir for a repository at root, which also reads the
 // script files the command runs under root (see shimRun).
 func shimSimpleCommandsDirIn(root, command, dir string, visit func(toks []string, dir string)) {
-	shimSimpleCommandsIn(shimRun{root: root}, command, newShimEnv(), dir, visit)
+	shimSimpleCommandsRec(root, command, dir, nil, visit)
+}
+
+// shimSimpleCommandsRec is shimSimpleCommandsDirIn that also records the unread scripts the command
+// runs in rec, when it is not nil (see shimRecord).
+func shimSimpleCommandsRec(root, command, dir string, rec *shimRecord, visit func(toks []string, dir string)) {
+	shimSimpleCommandsIn(shimRun{root: root, rec: rec}, command, newShimEnv(), dir, visit)
 }
