@@ -1189,6 +1189,7 @@ func writeMetaFrameForTest(t *testing.T, storePath, key string) {
 func TestPassPlansModeAllowsCheckpointRestartWhilePlanning(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-1")
 	setItemDesignDocForTest(t, f.storePath, "item-1", "docs/d.md")
+	installQuestionGatedDefinition(t, f)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	l.cfg.Now = func() time.Time { return now }
