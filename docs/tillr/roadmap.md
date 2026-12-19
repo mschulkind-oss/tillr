@@ -34,6 +34,10 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
+## Top Priority: Sandboxed Blind Benchmarking
+
+1. [Sandboxed blind benchmarking with `yolo-sandbox`](../design/sandboxed-blind-benchmarking.md) — first because current `tillr-trace benchmark` cells still share the outer `/workspace`, sibling `--work-root` directories, and `/home/agent`, allowing models to see landed solutions or sibling runs; wrapping each candidate arm and blind adjudicator in `yolo-sandbox` (`pivot_root`) closes those leaks without a manual second jail. Awaits rulings on [`OQ-SB1`](../design/sandboxed-blind-benchmarking.md#OQ-SB1), [`OQ-SB2`](../design/sandboxed-blind-benchmarking.md#OQ-SB2), and [`OQ-SB3`](../design/sandboxed-blind-benchmarking.md#OQ-SB3) before implementation planning.
+
 ## Milestone 0: Top-Priority Carrying-Cost and Dead-Code Cleanup
 
 Accepted milestone at the very front of the queue above the release cutoff. Actively rips out legacy code, compatibility shims, dead branches, unused workflows, and stale docs so the repository stops paying carrying cost on unused systems:
@@ -105,6 +109,7 @@ Held below the release cutoff until Milestones 1 through 3 drain. Holds the rema
 - **Judge fail with `RESULT: done` routing:** Ensure a judge `Verdict: FAIL` never routes to gate/landing even if the agent also emitted `RESULT: done`.
 - **Context DAG, seat backtests, and Observatory `/trace` polish:** Run the unified Context DAG and Designer Context pass, run `plan`/`judge`/`design` seat backtests on Stage 3's blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [observatory redesign](../reference/observatory-redesign.md).
 - **Lean-charter consumer retro follow-ups:** Auto-file follow-up fix items from structured split closing-check defects, collapse duplicate `drain-item-fifth-attempt` / `repeated-refusals` alerts when a split is advancing, and add a lightweight periodic post-landing smoke signal for repos without `refs/tillr/green`.
+- **Stale-base doc-block retirement:** When `retireDocumentBlock` does not find an item's document block in a candidate whose `base_sha` predates the block's addition on trunk, classify as `stale-base` / defer retirement to trunk rebase instead of holding `settle-failed` + `design` conflict.
 
 ## Recently shipped
 
