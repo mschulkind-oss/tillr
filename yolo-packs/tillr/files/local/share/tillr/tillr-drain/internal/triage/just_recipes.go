@@ -1,8 +1,7 @@
 package triage
 
 import (
-	"os"
-	"path"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -59,24 +58,27 @@ var (
 // loadJustRecipes reads the recipes of the justfile at root, keyed by name; the first
 // declaration of a name wins. It answers an empty map when root is empty or has no justfile.
 func loadJustRecipes(root string) map[string]*justRecipe {
-	if recipes, _, ok := findJustfile(root, root); ok {
-		return recipes
+	if ns, _, ok := findJustfile(root, root); ok {
+		return ns.recipes
 	}
 	return map[string]*justRecipe{}
 }
 
 // findJustfile reads the justfile that a just run from directory dir finds: the first justfile
 // (by justfileNames) in dir, or else in the nearest ancestor of dir up to and including root. It
-// answers the recipes, the directory the justfile lies in, and false when neither exists or dir
-// is not within root (see relWithin).
-func findJustfile(root, dir string) (map[string]*justRecipe, string, bool) {
+// answers the namespace (with its imports and modules, see loadJustNamespace), the directory the
+// justfile lies in, and false when neither exists, dir is not within root (see relWithin), or the
+// justfile does not load.
+func findJustfile(root, dir string) (*justNamespace, string, bool) {
 	if _, ok := relWithin(root, dir); !ok {
 		return nil, "", false
 	}
 	for d := dir; ; d = filepath.Dir(d) {
 		for _, n := range justfileNames {
-			if data, err := os.ReadFile(filepath.Join(d, n)); err == nil {
-				return parseJustfile(data), d, true
+			p := filepath.Join(d, n)
+			if justFileExists(p) {
+				ns, ok := loadJustNamespace(p, nil)
+				return ns, d, ok
 			}
 		}
 		if d == root || filepath.Dir(d) == d {
@@ -85,19 +87,25 @@ func findJustfile(root, dir string) (map[string]*justRecipe, string, bool) {
 	}
 }
 
-// loadJustfileAt reads the recipes of the justfile at p. It answers false when p cannot be read.
-func loadJustfileAt(p string) (map[string]*justRecipe, bool) {
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return nil, false
-	}
-	return parseJustfile(data), true
+// loadJustfileAt reads the justfile at p with its imports and modules. It answers false when p
+// cannot be read or does not load.
+func loadJustfileAt(p string) (*justNamespace, bool) {
+	return loadJustNamespace(p, nil)
 }
 
-// parseJustfile reads the recipes of a justfile's text, keyed by name, with their order and
-// their [default] attribute.
+// parseJustfile reads the recipes of a justfile's text alone, keyed by name, with their order and
+// their [default] attribute. Its import and mod lines name files that are not read here; a
+// justfile read from a path resolves them with loadJustNamespace (see parseJustfileFile).
 func parseJustfile(data []byte) map[string]*justRecipe {
+	return parseJustfileFile(data).recipes
+}
+
+// parseJustfileFile reads a justfile's text: its recipes (see parseJustfile), and its import and
+// mod lines in order.
+func parseJustfileFile(data []byte) justFile {
 	out := map[string]*justRecipe{}
+	var imports []justInclude
+	var mods []justModDecl
 	var cur *justRecipe
 	pendingDefault := false
 	order := 0
@@ -117,6 +125,14 @@ func parseJustfile(data []byte) map[string]*justRecipe {
 		}
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
 			pendingDefault = pendingDefault || justAttrsHaveDefault(t)
+			continue
+		}
+		if m := justImportRe.FindStringSubmatch(line); m != nil {
+			imports = append(imports, justInclude{path: m[2] + m[3], optional: m[1] != ""})
+			continue
+		}
+		if m := justModRe.FindStringSubmatch(line); m != nil {
+			mods = append(mods, justModDecl{name: m[2], path: m[3] + m[4], optional: m[1] != ""})
 			continue
 		}
 		if m := justAliasRe.FindStringSubmatch(line); m != nil {
@@ -161,7 +177,7 @@ func parseJustfile(data []byte) map[string]*justRecipe {
 		cur = &justRecipe{params: params, deps: justDepsOf(rest), order: order, isDefault: def}
 		out[name] = cur
 	}
-	return out
+	return justFile{recipes: out, imports: imports, mods: mods}
 }
 
 // justWords splits s on white space. A quoted word keeps its inner text and loses its quotes,
@@ -251,7 +267,7 @@ func justDepsOf(rest string) []justDep {
 			if j >= len(rest) {
 				j = len(rest) - 1
 			}
-			if words := justWords(rest[i+1 : j]); len(words) > 0 && justRecipeNameRe.MatchString(words[0]) {
+			if words := justWords(rest[i+1 : j]); len(words) > 0 && justDepNameRe.MatchString(words[0]) {
 				out = append(out, justDep{name: words[0], args: words[1:]})
 			}
 			i = j + 1
@@ -260,7 +276,7 @@ func justDepsOf(rest string) []justDep {
 			for j < len(rest) && rest[j] != ' ' && rest[j] != '\t' && rest[j] != '(' {
 				j++
 			}
-			if w := rest[i:j]; justRecipeNameRe.MatchString(w) {
+			if w := rest[i:j]; justDepNameRe.MatchString(w) {
 				out = append(out, justDep{name: w})
 			}
 			i = j
@@ -332,14 +348,27 @@ var justOverrideRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*=`)
 // it runs none or none resolves), the arguments it gives that recipe, and the recipes it reads
 // (those of its -f/--justfile file, or else the ones it was given).
 type justCall struct {
-	name    string
-	args    []string
-	recipes map[string]*justRecipe
-	dir     string
+	// words are the recipe word and the arguments after it, as the call gives them (a word
+	// `mod::recipe` or a module name is resolved by justCalls).
+	words []string
+	ns    *justNamespace
+	dir   string
 }
 
-// justRef names one recipe by the directory its justfile's recipes run in and its name. Two
-// justfiles may both declare a recipe, so the name alone does not identify one.
+// justRun is one recipe a just call runs: its key (module path and name, `mod::recipe`), its name
+// in its namespace, its arguments, its recipe, the namespace it lies in and the directory it runs
+// in.
+type justRun struct {
+	key  string
+	name string
+	args []string
+	rec  *justRecipe
+	ns   *justNamespace
+	dir  string
+}
+
+// justRef names one recipe by the directory its justfile's recipes run in and its key (see
+// justRun). Two justfiles may both declare a recipe, so the name alone does not identify one.
 type justRef struct {
 	dir, name string
 }
@@ -421,7 +450,7 @@ func parseJustCall(root, dir string, words []string) justCall {
 	if work != "" {
 		at = shimJoinDir(dir, work)
 	}
-	var recipes map[string]*justRecipe
+	var ns *justNamespace
 	var justDir string
 	if file != "" {
 		p := shimJoinDir(dir, file)
@@ -429,13 +458,13 @@ func parseJustCall(root, dir string, words []string) justCall {
 			return justCall{}
 		}
 		var ok bool
-		if recipes, ok = loadJustfileAt(p); !ok {
+		if ns, ok = loadJustfileAt(p); !ok {
 			return justCall{}
 		}
-		justDir = path.Dir(p)
+		justDir = ns.dir
 	} else {
 		var ok bool
-		if recipes, justDir, ok = findJustfile(root, at); !ok {
+		if ns, justDir, ok = findJustfile(root, at); !ok {
 			return justCall{}
 		}
 	}
@@ -444,9 +473,13 @@ func parseJustCall(root, dir string, words []string) justCall {
 		runDir = at
 	}
 	if !found {
-		return justCall{name: justDefaultRecipe(recipes), recipes: recipes, dir: runDir}
+		var words []string
+		if ns.def != "" {
+			words = []string{ns.def}
+		}
+		return justCall{words: words, ns: ns, dir: runDir}
 	}
-	return justCall{name: word, args: rest, recipes: recipes, dir: runDir}
+	return justCall{words: append([]string{word}, rest...), ns: ns, dir: runDir}
 }
 
 // justCalls resolves a parsed just call into the recipe calls just runs, in order. just takes
@@ -455,37 +488,37 @@ func parseJustCall(root, dir string, words []string) justCall {
 // the words run out. A word that names an alias is the recipe the alias names. It answers nil
 // when a recipe word names no recipe, when a recipe gets fewer arguments than its parameters
 // without defaults require, or when the call names no recipe.
-func justCalls(c justCall) []justCall {
-	if c.name == "" {
-		return nil
-	}
-	words := append([]string{c.name}, c.args...)
-	var out []justCall
+func justCalls(c justCall) []justRun {
+	words := c.words
+	var out []justRun
 	for len(words) > 0 {
-		name := words[0]
-		r, ok := c.recipes[name]
+		run, used, ok := resolveJustRecipe(c.ns, c.dir, words)
 		if !ok {
 			return nil
 		}
-		if r.alias {
+		words = words[used:]
+		if run.rec.alias {
 			// An alias word resolves to the recipe it names, which takes the arguments.
-			t, ok := c.recipes[r.target]
+			t, ok := run.ns.recipes[run.rec.target]
 			if !ok || t.alias {
 				return nil
 			}
-			name, r = r.target, t
+			run.name, run.rec = run.rec.target, t
+			run.key = run.name
+			if i := strings.LastIndex(run.key, "::"); i >= 0 {
+				run.key = run.key[:i+2] + run.name
+			}
 		}
-		words = words[1:]
 		n := len(words)
-		if !justHasVariadic(r.params) && n > len(r.params) {
-			n = len(r.params)
+		if !justHasVariadic(run.rec.params) && n > len(run.rec.params) {
+			n = len(run.rec.params)
 		}
-		args := words[:n]
+		run.args = words[:n]
 		words = words[n:]
-		if !justArgsSuffice(r.params, len(args)) {
+		if !justArgsSuffice(run.rec.params, len(run.args)) {
 			return nil
 		}
-		out = append(out, justCall{name: name, args: args, recipes: c.recipes, dir: c.dir})
+		out = append(out, run)
 	}
 	return out
 }
@@ -568,26 +601,31 @@ func justDefaultRecipe(recipes map[string]*justRecipe) string {
 // reaches a whole-suite go test: its body runs one, or one of its dependency recipes or recipes it
 // calls with `just` does, each bound to its own arguments. seen holds the recipe calls (directory,
 // name and arguments) already searched, so a cycle ends the search rather than looping.
-func justRecipeReaches(root, name string, args []string, recipes map[string]*justRecipe, dir string, seen map[string]bool, depth int) bool {
+func justRecipeReaches(root string, ns *justNamespace, name string, args []string, dir string, seen map[string]bool, depth int) bool {
 	if depth > justMaxDepth {
 		return false
 	}
-	key := strings.Join(append([]string{dir, name}, args...), "\x00")
+	key := strings.Join(append([]string{fmt.Sprintf("%p", ns), dir, name}, args...), "\x00")
 	if seen[key] {
 		return false
 	}
 	seen[key] = true
-	r, ok := recipes[name]
+	run, ok := justNamedRun(ns, name, "", dir)
 	if !ok {
 		return false
 	}
+	r := run.rec
 	vals := bindJustArgs(r.params, args)
 	for _, d := range r.deps {
 		dargs := make([]string, len(d.args))
 		for i, a := range d.args {
 			dargs[i] = interpolateJust(a, vals)
 		}
-		if justRecipeReaches(root, d.name, dargs, recipes, dir, seen, depth+1) {
+		dep, used, ok := resolveJustRecipe(ns, dir, []string{d.name})
+		if !ok || used != 1 {
+			continue
+		}
+		if justRecipeReaches(root, dep.ns, dep.name, dargs, dep.dir, seen, depth+1) {
 			return true
 		}
 	}

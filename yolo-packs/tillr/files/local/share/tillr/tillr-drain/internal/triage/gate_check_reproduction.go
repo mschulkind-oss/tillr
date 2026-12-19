@@ -63,7 +63,7 @@ func justRefsIn(root, cwd, command string) []justRef {
 			return
 		}
 		for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
-			ref := justRef{dir: c.dir, name: c.name}
+			ref := justRef{dir: c.dir, name: c.key}
 			if !containsRef(out, ref) {
 				out = append(out, ref)
 			}
@@ -93,11 +93,11 @@ func wholeSuiteRefs(root, cwd, command string) []justRef {
 			return
 		}
 		for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
-			ref := justRef{dir: c.dir, name: c.name}
+			ref := justRef{dir: c.dir, name: c.key}
 			if containsRef(out, ref) {
 				continue
 			}
-			if justRecipeReaches(root, c.name, c.args, c.recipes, c.dir, map[string]bool{}, 0) {
+			if justRecipeReaches(root, c.ns, c.name, c.args, c.dir, map[string]bool{}, 0) {
 				out = append(out, ref)
 			}
 		}

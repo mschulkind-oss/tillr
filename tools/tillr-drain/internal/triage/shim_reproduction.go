@@ -64,7 +64,7 @@ func commandRunsWholeSuite(root, cwd, command string, seen map[string]bool, dept
 		switch path.Base(toks[0]) {
 		case "just":
 			for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
-				if justRecipeReaches(root, c.name, c.args, c.recipes, c.dir, seen, depth+1) {
+				if justRecipeReaches(root, c.ns, c.name, c.args, c.dir, seen, depth+1) {
 					found = true
 					break
 				}
