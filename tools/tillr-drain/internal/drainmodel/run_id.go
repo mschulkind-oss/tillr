@@ -145,8 +145,8 @@ func MarkRunIDTurns(base, kind string, turns int) string {
 }
 
 // resumedRunSuffix marks a run that resumes a returned ending in its worker session:
-// run-<item>-a<N>-r<K>. The suffix keeps attempt N; K counts the resumes of that attempt.
-var resumedRunSuffix = regexp.MustCompile(`-a[0-9]+-r([0-9]{1,6})$`)
+// run-<item>-a<N>-r<K>[-n<J>]. The suffix keeps attempt N; K counts the resumes of that attempt.
+var resumedRunSuffix = regexp.MustCompile(`-a[0-9]+-r([0-9]{1,6})(?:-n[0-9]+)?$`)
 
 // ResumedRunID names the run that resumes returnedRunID's worker session (a parked
 // land call answered, or any returned ending resumed in its session). It carries the

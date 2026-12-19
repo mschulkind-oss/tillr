@@ -3843,7 +3843,8 @@ func identifyDecision(decision *Decision) {
 		// still has its own turn at this attempt/node, including when it settles.
 		// A settle names the run it settles: two runs of one node at one attempt reach
 		// the same position, and their rows differ in columns.
-		if decision.WorkflowRestart || (decision.Workflow != nil && drainmodel.RunIDMarker.MatchString(req.RunID)) ||
+		// A resumed run shares its returned run's attempt and node, so its identity names the run too.
+		if decision.WorkflowRestart || (decision.Workflow != nil && (drainmodel.RunIDMarker.MatchString(req.RunID) || drainmodel.IsResumedRunID(req.RunID))) ||
 			(decision.Workflow != nil && decision.Action == runhistory.ActionSettle && decision.From == "running" && req.RunID != "") {
 			decision.TransitionID += "-" + req.RunID
 		}
