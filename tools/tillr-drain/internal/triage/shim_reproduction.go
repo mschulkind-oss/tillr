@@ -49,28 +49,28 @@ var (
 // assignments, `go -C <dir>` and other go flags before `test` do not change that. A just
 // recipe that cannot be resolved (no justfile, no such recipe) is not classified.
 func NeedsShimCompatibleReproduction(root, command string) bool {
-	return commandRunsWholeSuite(root, command, loadJustRecipes(root), map[string]bool{}, 0)
+	return commandRunsWholeSuite(root, root, command, map[string]bool{}, 0)
 }
 
-// commandRunsWholeSuite reports whether command runs a whole-suite go test directly, or runs a
-// just recipe in recipes, with the arguments the command gives it, that reaches one (see
-// justRecipeReaches).
-func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
+// commandRunsWholeSuite reports whether command, run from directory cwd, runs a whole-suite go
+// test directly, or runs a just recipe, found from the directory the command is in, with the
+// arguments the command gives it, that reaches one (see justRecipeReaches).
+func commandRunsWholeSuite(root, cwd, command string, seen map[string]bool, depth int) bool {
 	found := false
-	shimSimpleCommands(command, func(toks []string) {
+	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
 		if found {
 			return
 		}
 		switch path.Base(toks[0]) {
 		case "just":
-			for _, c := range justCalls(parseJustCall(root, toks[1:], recipes)) {
-				if justRecipeReaches(root, c.name, c.args, c.recipes, seen, depth+1) {
+			for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
+				if justRecipeReaches(root, c.name, c.args, c.recipes, c.dir, seen, depth+1) {
 					found = true
 					break
 				}
 			}
 		case "go":
-			if goTestSubcommandIsWhole(root, toks[1:]) {
+			if goTestSubcommandIsWhole(root, dir, toks[1:]) {
 				found = true
 			}
 		}
@@ -104,12 +104,14 @@ func (e shimEnv) clone() shimEnv {
 type shimCmd struct {
 	words []string
 	env   shimEnv
+	dir   string
 }
 
 // shimSub is a command substitution's body with the variables in effect where it opens.
 type shimSub struct {
 	body string
 	env  shimEnv
+	dir  string
 }
 
 // shimLoop is a for loop whose body is being scanned: its variable, the words it runs over, the
@@ -129,25 +131,25 @@ const shimMaxLoopPasses = 4096
 // command substitution's body. Shell variables set earlier in command are expanded (see
 // shimScanCommands).
 func shimSimpleCommands(command string, visit func(toks []string)) {
-	shimSimpleCommandsIn(command, newShimEnv(), visit)
+	shimSimpleCommandsIn(command, newShimEnv(), "", func(toks []string, _ string) { visit(toks) })
 }
 
 // shimSimpleCommandsIn is shimSimpleCommands for a command run with the variables in env.
-func shimSimpleCommandsIn(command string, env shimEnv, visit func(toks []string)) {
-	cmds, subs := shimScanCommands(command, env)
+func shimSimpleCommandsIn(command string, env shimEnv, dir string, visit func(toks []string, dir string)) {
+	cmds, subs := shimScanCommands(command, env, dir)
 	for _, c := range cmds {
-		toks, script, isScript := unwrapShimCommand(c.words)
+		toks, script, isScript, runDir := unwrapShimCommand(c.words, c.dir)
 		if isScript {
-			shimSimpleCommandsIn(script, shellChildEnv(c), visit)
+			shimSimpleCommandsIn(script, shellChildEnv(c), runDir, visit)
 			continue
 		}
 		if len(toks) == 0 {
 			continue
 		}
-		visit(toks)
+		visit(toks, runDir)
 	}
 	for _, s := range subs {
-		shimSimpleCommandsIn(s.body, s.env, visit)
+		shimSimpleCommandsIn(s.body, s.env, s.dir, visit)
 	}
 }
 
@@ -332,8 +334,19 @@ func shimApplyCommand(env shimEnv, words []string) {
 // keep the text literal. NAME=value commands and the export, readonly, local, declare and typeset
 // builtins set variables for the commands after them, across every separator. A for loop's body
 // is scanned once for each word of its list, with the loop variable bound to that word.
-func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shimSub) {
+func shimScanCommands(command string, start shimEnv, dir string) (cmds []shimCmd, subs []shimSub) {
 	env := start.clone()
+	cwd, pipeDir, pipeMulti := dir, dir, false
+	var stack []shimScope
+	// endPipeline ends a pipeline: a multi-element one runs each element in a subshell, so its cd
+	// does not persist past it.
+	endPipeline := func() {
+		if pipeMulti {
+			cwd = pipeDir
+		}
+		pipeMulti = false
+		pipeDir = cwd
+	}
 	var words []string
 	var cur []byte
 	inWord := false
@@ -364,12 +377,13 @@ func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shi
 			words = nil
 			return
 		}
-		cmds = append(cmds, shimCmd{words: words, env: env.clone()})
+		cmds = append(cmds, shimCmd{words: words, env: env.clone(), dir: cwd})
 		if len(words) >= 3 && words[0] == "for" && words[2] == "in" && len(words) > 3 {
 			loops = append(loops, shimLoop{name: words[1], vals: words[3:], start: next + 1})
 			env.vars[words[1]] = words[3]
 		}
 		shimApplyCommand(env, words)
+		cwd = shimApplyDir(cwd, words)
 		words = nil
 	}
 	// expand appends the value of the parameter expansion text: split at blanks when unquoted,
@@ -465,7 +479,7 @@ func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shi
 				case d == '$' && i+1 < n && command[i+1] == '(', d == '`':
 					endCmd(i)
 					body, next := substitution(i)
-					subs = append(subs, shimSub{body: body, env: env.clone()})
+					subs = append(subs, shimSub{body: body, env: env.clone(), dir: cwd})
 					i = next - 1
 				case d == '$' && paramStarts(command, i):
 					text, next, _ := parseParam(command, i)
@@ -491,7 +505,7 @@ func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shi
 			if c == '`' || (i+1 < n && command[i+1] == '(') {
 				endCmd(i)
 				body, next := substitution(i)
-				subs = append(subs, shimSub{body: body, env: env.clone()})
+				subs = append(subs, shimSub{body: body, env: env.clone(), dir: cwd})
 				i = next - 1
 				break
 			}
@@ -504,18 +518,43 @@ func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shi
 			cur = append(cur, c)
 		case ' ', '\t', '\r':
 			endWord()
-		case ';', '|', '\n', '(', ')', '{', '}':
+		case ';', '\n':
+			endCmd(i)
+			endPipeline()
+		case '|':
+			endCmd(i)
+			if i+1 < n && command[i+1] == '|' {
+				i++
+				endPipeline()
+			} else {
+				pipeMulti = true
+				cwd = pipeDir
+			}
+		case '(':
+			endCmd(i)
+			stack = append(stack, shimScope{cwd: cwd, pipeDir: pipeDir, multi: pipeMulti})
+			pipeDir, pipeMulti = cwd, false
+		case ')':
+			endCmd(i)
+			if k := len(stack); k > 0 {
+				s := stack[k-1]
+				stack = stack[:k-1]
+				cwd, pipeDir, pipeMulti = s.cwd, s.pipeDir, s.multi
+			}
+		case '{', '}':
 			endCmd(i)
 		case '&':
 			switch {
 			case i+1 < n && command[i+1] == '&':
 				endCmd(i)
+				endPipeline()
 				i++
 			case i > 0 && (command[i-1] == '>' || command[i-1] == '<'), i+1 < n && command[i+1] == '>':
 				inWord = true
 				cur = append(cur, c)
 			default:
 				endCmd(i)
+				endPipeline()
 			}
 		default:
 			inWord = true
@@ -560,7 +599,8 @@ var shimWrappers = map[string]shimWrapperSpec{
 // unwrapShimCommand removes any sequence of leading wrappers, in any order: shell reserved words
 // (shimReservedWords), NAME=value assignments and the shimWrappers. A `sh -c` or `bash -c` command is not classified by its
 // own words: it returns the script string it runs with isScript set.
-func unwrapShimCommand(toks []string) (rest []string, script string, isScript bool) {
+func unwrapShimCommand(toks []string, dir string) (rest []string, script string, isScript bool, runDir string) {
+	runDir = dir
 	for len(toks) > 0 {
 		if shimReservedWords[toks[0]] {
 			toks = toks[1:]
@@ -572,17 +612,22 @@ func unwrapShimCommand(toks []string) (rest []string, script string, isScript bo
 		}
 		name := path.Base(toks[0])
 		if spec, ok := shimWrappers[name]; ok {
+			if name == "env" {
+				if d, ok := envWrapperChdir(toks[1:]); ok {
+					runDir = shimJoinDir(runDir, d)
+				}
+			}
 			toks = skipWrapperOptions(toks[1:], spec)
 			continue
 		}
 		if shimShells[name] {
 			if i := shellCommandFlagIndex(toks[1:]); i >= 0 {
-				return nil, shellScriptText(toks[2+i:]), true
+				return nil, shellScriptText(toks[2+i:]), true, runDir
 			}
 		}
-		return toks, "", false
+		return toks, "", false, runDir
 	}
-	return nil, "", false
+	return nil, "", false, runDir
 }
 
 // skipWrapperOptions drops a wrapper's options (a valued short flag takes the next word, an
@@ -659,7 +704,7 @@ func shellScriptText(words []string) string {
 // shim refuses as whole-suite under root: a package argument contains a `...` pattern, or the
 // unnarrowed packages it names declare more tests than the lane ceiling (goTestOverCeiling).
 // Global flags such as `-C dir` come before test.
-func goTestSubcommandIsWhole(root string, args []string) bool {
+func goTestSubcommandIsWhole(root, cwd string, args []string) bool {
 	i := 0
 	dir := ""
 	for i < len(args) {
@@ -697,7 +742,15 @@ func goTestSubcommandIsWhole(root string, args []string) bool {
 			return true
 		}
 	}
-	return goTestOverCeiling(root, dir, rest)
+	at := cwd
+	if dir != "" {
+		at = shimJoinDir(cwd, dir)
+	}
+	rel, ok := relWithin(root, at)
+	if !ok {
+		return false
+	}
+	return goTestOverCeiling(root, rel, rest)
 }
 
 // shimGoTestPassFlags are the go test flags the lane shim lets through whatever else the command

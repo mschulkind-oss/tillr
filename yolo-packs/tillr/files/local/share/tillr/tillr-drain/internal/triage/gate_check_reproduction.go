@@ -42,49 +42,86 @@ func (d gateDeclaration) commandText() string {
 	return ""
 }
 
-// runsRecipe reports whether the declaration's command runs `just <recipe>`, directly or inside
-// `sh -c` or `bash -c`.
-func (d gateDeclaration) runsRecipe(root string, recipes map[string]*justRecipe, recipe string) bool {
-	return containsString(justRecipesIn(root, recipes, d.commandText()), recipe)
+// runsRef reports whether the declaration's command, run from root, runs the recipe ref, directly
+// or inside `sh -c` or `bash -c`.
+func (d gateDeclaration) runsRef(root string, ref justRef) bool {
+	for _, r := range justRefsIn(root, root, d.commandText()) {
+		if r == ref {
+			return true
+		}
+	}
+	return false
 }
 
-// justRecipesIn names the recipes the just calls in command run, every recipe of every call
-// (see justCalls), each once, in order. A call that names no recipe runs the default recipe of
-// its justfile (see parseJustCall).
-func justRecipesIn(root string, recipes map[string]*justRecipe, command string) []string {
-	var out []string
-	shimSimpleCommands(command, func(toks []string) {
+// justRefsIn names the recipes the just calls in command run from directory cwd, every recipe of
+// every call (see justCalls), each once, in order, with the directory its recipe runs in. A call
+// that names no recipe runs the default recipe of its justfile (see parseJustCall).
+func justRefsIn(root, cwd, command string) []justRef {
+	var out []justRef
+	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}
-		for _, c := range justCalls(parseJustCall(root, toks[1:], recipes)) {
-			if !containsString(out, c.name) {
-				out = append(out, c.name)
+		for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
+			ref := justRef{dir: c.dir, name: c.name}
+			if !containsRef(out, ref) {
+				out = append(out, ref)
 			}
 		}
 	})
 	return out
 }
 
-// wholeSuiteRecipes names the recipes of the just calls in command that reach a whole-suite go
-// test (see justRecipeReaches), each once, in order. A recipe such as `format` that reaches none
-// is left out.
-func wholeSuiteRecipes(root string, recipes map[string]*justRecipe, command string) []string {
+// justRecipesIn names the recipes the just calls in command run from root, each once, in order
+// (see justRefsIn). The recipes come from the justfile at root; recipes is kept for callers that
+// pass loadJustRecipes(root).
+func justRecipesIn(root string, _ map[string]*justRecipe, command string) []string {
 	var out []string
-	shimSimpleCommands(command, func(toks []string) {
+	for _, r := range justRefsIn(root, root, command) {
+		out = append(out, r.name)
+	}
+	return out
+}
+
+// wholeSuiteRefs names the recipes of the just calls in command, run from directory cwd, that
+// reach a whole-suite go test (see justRecipeReaches), each once, in order. A recipe such as
+// `format` that reaches none is left out.
+func wholeSuiteRefs(root, cwd, command string) []justRef {
+	var out []justRef
+	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}
-		for _, c := range justCalls(parseJustCall(root, toks[1:], recipes)) {
-			if containsString(out, c.name) {
+		for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
+			ref := justRef{dir: c.dir, name: c.name}
+			if containsRef(out, ref) {
 				continue
 			}
-			if justRecipeReaches(root, c.name, c.args, c.recipes, map[string]bool{}, 0) {
-				out = append(out, c.name)
+			if justRecipeReaches(root, c.name, c.args, c.recipes, c.dir, map[string]bool{}, 0) {
+				out = append(out, ref)
 			}
 		}
 	})
 	return out
+}
+
+// containsRef reports whether refs holds ref.
+func containsRef(refs []justRef, ref justRef) bool {
+	for _, r := range refs {
+		if r == ref {
+			return true
+		}
+	}
+	return false
+}
+
+// label names a recipe for a message: its bare name when its justfile lies at root, else the
+// name with its directory relative to root.
+func (r justRef) label(root string) string {
+	if rel, ok := relWithin(root, r.dir); ok && rel != "." {
+		return rel + "/" + r.name
+	}
+	return r.name
 }
 
 // gateCheckCommand is the single-check command for a declaration: `tree-check --only` for fast,
@@ -148,9 +185,8 @@ func GateCheckReproductions(root, command, evidence string) (cmds, none []string
 	default:
 		return nil, nil
 	}
-	recipes := loadJustRecipes(root)
 	used := map[string]bool{}
-	for _, r := range wholeSuiteRecipes(root, recipes, command) {
+	for _, r := range wholeSuiteRefs(root, root, command) {
 		var kept []gateDeclaration
 		for _, d := range decls {
 			if d.Scope != "tree" {
@@ -159,13 +195,13 @@ func GateCheckReproductions(root, command, evidence string) (cmds, none []string
 			if _, ok := gateTierRank[d.Tier]; !ok {
 				continue
 			}
-			if d.runsRecipe(root, recipes, r) {
+			if d.runsRef(root, r) {
 				kept = append(kept, d)
 			}
 		}
 		d, ok := chooseGateCheck(kept, evidence, used)
 		if !ok {
-			none = append(none, r)
+			none = append(none, r.label(root))
 			continue
 		}
 		used[d.ID] = true

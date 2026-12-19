@@ -2,6 +2,7 @@ package triage
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,16 +53,30 @@ var (
 // loadJustRecipes reads the recipes of the justfile at root, keyed by name; the first
 // declaration of a name wins. It answers an empty map when root is empty or has no justfile.
 func loadJustRecipes(root string) map[string]*justRecipe {
-	out := map[string]*justRecipe{}
-	if root == "" {
-		return out
+	if recipes, _, ok := findJustfile(root, root); ok {
+		return recipes
 	}
-	for _, n := range justfileNames {
-		if data, err := os.ReadFile(filepath.Join(root, n)); err == nil {
-			return parseJustfile(data)
+	return map[string]*justRecipe{}
+}
+
+// findJustfile reads the justfile that a just run from directory dir finds: the first justfile
+// (by justfileNames) in dir, or else in the nearest ancestor of dir up to and including root. It
+// answers the recipes, the directory the justfile lies in, and false when neither exists or dir
+// is not within root (see relWithin).
+func findJustfile(root, dir string) (map[string]*justRecipe, string, bool) {
+	if _, ok := relWithin(root, dir); !ok {
+		return nil, "", false
+	}
+	for d := dir; ; d = filepath.Dir(d) {
+		for _, n := range justfileNames {
+			if data, err := os.ReadFile(filepath.Join(d, n)); err == nil {
+				return parseJustfile(data), d, true
+			}
+		}
+		if d == root || filepath.Dir(d) == d {
+			return nil, "", false
 		}
 	}
-	return out
 }
 
 // loadJustfileAt reads the recipes of the justfile at p. It answers false when p cannot be read.
@@ -306,16 +321,25 @@ type justCall struct {
 	name    string
 	args    []string
 	recipes map[string]*justRecipe
+	dir     string
 }
 
-// parseJustCall resolves the words after `just`. It skips the options, the values of options
-// that take one (`--opt VALUE` and `--opt=VALUE`) and NAME=value overrides to find the recipe
-// word. A call that names no recipe runs the default recipe. A -f/--justfile file supplies the
-// recipes (relative to root unless absolute); a missing file, or no root, leaves the call
-// unclassified, as does an option that lists or inspects recipes or runs none.
-func parseJustCall(root string, words []string, recipes map[string]*justRecipe) justCall {
+// justRef names one recipe by the directory its justfile's recipes run in and its name. Two
+// justfiles may both declare a recipe, so the name alone does not identify one.
+type justRef struct {
+	dir, name string
+}
+
+// parseJustCall resolves the words after `just` run from directory dir. It skips the options, the
+// values of options that take one (`--opt VALUE` and `--opt=VALUE`) and NAME=value overrides to
+// find the recipe word. A call that names no recipe runs the default recipe. The justfile is the
+// -f/--justfile file (relative to dir unless absolute), else the one findJustfile finds from the
+// -d/--working-directory directory or from dir. Recipes run in the justfile's directory, or in
+// the working directory when one is given. A missing file, a directory outside root, or an option
+// that lists or inspects recipes or runs none leaves the call unclassified.
+func parseJustCall(root, dir string, words []string) justCall {
 	trim := func(s string) string { return strings.Trim(s, "'\"`") }
-	var file, word string
+	var file, work, word string
 	var rest []string
 	found := false
 	for i := 0; i < len(words) && !found; i++ {
@@ -346,6 +370,9 @@ func parseJustCall(root string, words []string, recipes map[string]*justRecipe) 
 			if opt == "--justfile" && len(vals) > 0 {
 				file = vals[0]
 			}
+			if opt == "--working-directory" && len(vals) > 0 {
+				work = vals[0]
+			}
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			if justOptionsNoRecipe[a] {
 				return justCall{}
@@ -361,8 +388,11 @@ func parseJustCall(root string, words []string, recipes map[string]*justRecipe) 
 				i++
 				v = trim(words[i])
 			}
-			if long == "--justfile" {
+			switch long {
+			case "--justfile":
 				file = v
+			case "--working-directory":
+				work = v
 			}
 		case justOverrideRe.MatchString(a):
 		default:
@@ -370,23 +400,39 @@ func parseJustCall(root string, words []string, recipes map[string]*justRecipe) 
 			rest = justTrimWords(words[i+1:])
 		}
 	}
+	if dir == shimNoDir {
+		return justCall{}
+	}
+	at := dir
+	if work != "" {
+		at = shimJoinDir(dir, work)
+	}
+	var recipes map[string]*justRecipe
+	var justDir string
 	if file != "" {
-		if root == "" {
+		p := shimJoinDir(dir, file)
+		if _, ok := relWithin(root, p); !ok {
 			return justCall{}
-		}
-		p := file
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(root, p)
 		}
 		var ok bool
 		if recipes, ok = loadJustfileAt(p); !ok {
 			return justCall{}
 		}
+		justDir = path.Dir(p)
+	} else {
+		var ok bool
+		if recipes, justDir, ok = findJustfile(root, at); !ok {
+			return justCall{}
+		}
+	}
+	runDir := justDir
+	if work != "" {
+		runDir = at
 	}
 	if !found {
-		return justCall{name: justDefaultRecipe(recipes), recipes: recipes}
+		return justCall{name: justDefaultRecipe(recipes), recipes: recipes, dir: runDir}
 	}
-	return justCall{name: word, args: rest, recipes: recipes}
+	return justCall{name: word, args: rest, recipes: recipes, dir: runDir}
 }
 
 // justCalls resolves a parsed just call into the recipe calls just runs, in order. just takes
@@ -416,7 +462,7 @@ func justCalls(c justCall) []justCall {
 		if !justArgsSuffice(r.params, len(args)) {
 			return nil
 		}
-		out = append(out, justCall{name: name, args: args, recipes: c.recipes})
+		out = append(out, justCall{name: name, args: args, recipes: c.recipes, dir: c.dir})
 	}
 	return out
 }
@@ -492,15 +538,15 @@ func justDefaultRecipe(recipes map[string]*justRecipe) string {
 	return firstName
 }
 
-// justRecipeReaches reports whether the named recipe, called with args, reaches a whole-suite
-// go test: its body runs one, or one of its dependency recipes or recipes it calls with `just`
-// does, each bound to its own arguments. seen holds the recipe calls (name and arguments)
-// already searched, so a cycle ends the search rather than looping.
-func justRecipeReaches(root, name string, args []string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
+// justRecipeReaches reports whether the named recipe, run in directory dir and called with args,
+// reaches a whole-suite go test: its body runs one, or one of its dependency recipes or recipes it
+// calls with `just` does, each bound to its own arguments. seen holds the recipe calls (directory,
+// name and arguments) already searched, so a cycle ends the search rather than looping.
+func justRecipeReaches(root, name string, args []string, recipes map[string]*justRecipe, dir string, seen map[string]bool, depth int) bool {
 	if depth > justMaxDepth {
 		return false
 	}
-	key := strings.Join(append([]string{name}, args...), "\x00")
+	key := strings.Join(append([]string{dir, name}, args...), "\x00")
 	if seen[key] {
 		return false
 	}
@@ -515,12 +561,12 @@ func justRecipeReaches(root, name string, args []string, recipes map[string]*jus
 		for i, a := range d.args {
 			dargs[i] = interpolateJust(a, vals)
 		}
-		if justRecipeReaches(root, d.name, dargs, recipes, seen, depth+1) {
+		if justRecipeReaches(root, d.name, dargs, recipes, dir, seen, depth+1) {
 			return true
 		}
 	}
 	for _, line := range r.body {
-		if commandRunsWholeSuite(root, interpolateJust(line, vals), recipes, seen, depth+1) {
+		if commandRunsWholeSuite(root, dir, interpolateJust(line, vals), seen, depth+1) {
 			return true
 		}
 	}
