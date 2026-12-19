@@ -29,6 +29,8 @@ type justParam struct {
 	def      string
 	hasDef   bool
 	variadic bool
+	// plus is set for a `+name` variadic parameter, which needs at least one argument.
+	plus bool
 }
 
 // justDep is one dependency of a recipe: a bare recipe name (no args) or a parenthesized
@@ -174,6 +176,7 @@ func justParamOf(word string) (justParam, bool) {
 	switch {
 	case strings.HasPrefix(word, "*"), strings.HasPrefix(word, "+"):
 		p.variadic = true
+		p.plus = strings.HasPrefix(word, "+")
 		word = word[1:]
 	case strings.HasPrefix(word, "$"):
 		word = word[1:]
@@ -384,6 +387,66 @@ func parseJustCall(root string, words []string, recipes map[string]*justRecipe) 
 		return justCall{name: justDefaultRecipe(recipes), recipes: recipes}
 	}
 	return justCall{name: word, args: rest, recipes: recipes}
+}
+
+// justCalls resolves a parsed just call into the recipe calls just runs, in order. just takes
+// the words after a recipe name as its arguments, up to the number of its parameters (every
+// remaining word when it has a variadic parameter); the next word names the next recipe, until
+// the words run out. It answers nil when a recipe word names no recipe, when a recipe gets fewer
+// arguments than its parameters without defaults require, or when the call names no recipe.
+func justCalls(c justCall) []justCall {
+	if c.name == "" {
+		return nil
+	}
+	words := append([]string{c.name}, c.args...)
+	var out []justCall
+	for len(words) > 0 {
+		name := words[0]
+		r, ok := c.recipes[name]
+		if !ok {
+			return nil
+		}
+		words = words[1:]
+		n := len(words)
+		if !justHasVariadic(r.params) && n > len(r.params) {
+			n = len(r.params)
+		}
+		args := words[:n]
+		words = words[n:]
+		if !justArgsSuffice(r.params, len(args)) {
+			return nil
+		}
+		out = append(out, justCall{name: name, args: args, recipes: c.recipes})
+	}
+	return out
+}
+
+// justHasVariadic reports whether a recipe's parameters include a variadic one.
+func justHasVariadic(params []justParam) bool {
+	for _, p := range params {
+		if p.variadic {
+			return true
+		}
+	}
+	return false
+}
+
+// justArgsSuffice reports whether n arguments give a recipe with params every argument its
+// parameters without defaults require: one each, and one more for a `+` variadic parameter.
+func justArgsSuffice(params []justParam, n int) bool {
+	need := 0
+	for _, p := range params {
+		switch {
+		case p.hasDef:
+		case p.variadic:
+			if p.plus {
+				need++
+			}
+		default:
+			need++
+		}
+	}
+	return n >= need
 }
 
 // justTrimWords strips the quotes around each word of ws.

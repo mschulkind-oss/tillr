@@ -44,16 +44,19 @@ func (d gateDeclaration) runsRecipe(root string, recipes map[string]*justRecipe,
 	return containsString(justRecipesIn(root, recipes, d.commandText()), recipe)
 }
 
-// justRecipesIn names the recipes the just calls in command run, each once, in order. A call
-// that names no recipe runs the default recipe of its justfile (see parseJustCall).
+// justRecipesIn names the recipes the just calls in command run, every recipe of every call
+// (see justCalls), each once, in order. A call that names no recipe runs the default recipe of
+// its justfile (see parseJustCall).
 func justRecipesIn(root string, recipes map[string]*justRecipe, command string) []string {
 	var out []string
 	shimSimpleCommands(command, func(toks []string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}
-		if c := parseJustCall(root, toks[1:], recipes); c.name != "" && !containsString(out, c.name) {
-			out = append(out, c.name)
+		for _, c := range justCalls(parseJustCall(root, toks[1:], recipes)) {
+			if !containsString(out, c.name) {
+				out = append(out, c.name)
+			}
 		}
 	})
 	return out

@@ -63,8 +63,11 @@ func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe,
 		}
 		switch path.Base(toks[0]) {
 		case "just":
-			if c := parseJustCall(root, toks[1:], recipes); c.name != "" && justRecipeReaches(root, c.name, c.args, c.recipes, seen, depth+1) {
-				found = true
+			for _, c := range justCalls(parseJustCall(root, toks[1:], recipes)) {
+				if justRecipeReaches(root, c.name, c.args, c.recipes, seen, depth+1) {
+					found = true
+					break
+				}
 			}
 		case "go":
 			if goTestSubcommandIsWhole(root, toks[1:]) {
