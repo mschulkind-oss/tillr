@@ -14,6 +14,14 @@ import (
 // simple command is classified on its own.
 var shimSegmentSplitter = strings.NewReplacer("(", "\n", ")", "\n", "{", "\n", "}", "\n", "&&", "\n", "||", "\n", ";", "\n", "|", "\n")
 
+// shimReservedWords are the shell reserved words that can lead a simple command inside a
+// compound command (`if`, `then`, `else`, `elif`, `while`, `until`, `do` and `!`). They are
+// removed before the wrappers are, so `then env A=1 go test ./...` classifies as its go test.
+// `fi`, `done`, `esac` and the `for`/`case` headers are not listed: they stay non-commands.
+var shimReservedWords = map[string]bool{
+	"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true, "do": true, "!": true,
+}
+
 // shimGoTestValueFlags are the go test flags that take a separate value argument, so that
 // value is not read as a package argument (mirrors tillr-run's shim go.sh).
 var shimGoTestValueFlags = map[string]bool{
@@ -71,7 +79,7 @@ func commandRunsWholeSuite(command string, recipes map[string]*justRecipe, seen 
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
 // wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn.
 func shimSimpleCommands(command string, visit func(toks []string)) {
-	for _, seg := range strings.Split(shimSegmentSplitter.Replace(command), "\n") {
+	for _, seg := range strings.Split(shimSegmentSplitter.Replace(shimSplitBackground(command)), "\n") {
 		toks, script, isScript := unwrapShimCommand(strings.Fields(seg))
 		if isScript {
 			shimSimpleCommands(script, visit)
@@ -82,6 +90,26 @@ func shimSimpleCommands(command string, visit func(toks []string)) {
 		}
 		visit(toks)
 	}
+}
+
+// shimSplitBackground turns each lone `&` background operator into a line break, so it separates
+// simple commands as `;` does. The `&&` operator, the `&` of a redirection (`2>&1`, `>&2`, `<&`)
+// and the `&` of `&>` and `&>>` are not background operators and are left as they are.
+func shimSplitBackground(command string) string {
+	b := []byte(command)
+	for i, c := range b {
+		if c != '&' {
+			continue
+		}
+		if i > 0 && (b[i-1] == '&' || b[i-1] == '>' || b[i-1] == '<') {
+			continue
+		}
+		if i+1 < len(b) && (b[i+1] == '&' || b[i+1] == '>') {
+			continue
+		}
+		b[i] = '\n'
+	}
+	return string(b)
 }
 
 // shimWrapperSpec describes one command wrapper the detector looks through: the short options
@@ -103,11 +131,15 @@ var shimWrappers = map[string]shimWrapperSpec{
 	"timeout": {valueFlags: map[string]bool{"s": true, "k": true}, duration: true},
 }
 
-// unwrapShimCommand removes any sequence of leading wrappers, in any order: NAME=value
-// assignments and the shimWrappers. A `sh -c` or `bash -c` command is not classified by its
+// unwrapShimCommand removes any sequence of leading wrappers, in any order: shell reserved words
+// (shimReservedWords), NAME=value assignments and the shimWrappers. A `sh -c` or `bash -c` command is not classified by its
 // own words: it returns the script string it runs with isScript set.
 func unwrapShimCommand(toks []string) (rest []string, script string, isScript bool) {
 	for len(toks) > 0 {
+		if shimReservedWords[toks[0]] {
+			toks = toks[1:]
+			continue
+		}
 		if isEnvAssignment(toks[0]) {
 			toks = toks[1:]
 			continue
