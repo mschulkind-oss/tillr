@@ -69,17 +69,52 @@ func readPushSummaryStore(r *store.Reader) *pushSummary {
 }
 
 // fillPushSummaryGit enriches a store-read pushSummary with git ref counts outside ReadTx.
+// The current [push] configuration is projected first, so status reports the configured
+// mode even when a prior push event recorded a different one.
 func fillPushSummaryGit(ctx context.Context, root string, stored *pushSummary) *pushSummary {
 	if stored == nil {
-		return &pushSummary{What: "none"}
+		stored = &pushSummary{What: "none"}
 	}
 	cp := *stored
+	projectConfiguredPush(root, &cp)
 	if root != "" && cp.Remote != "" && cp.Ref != "" {
 		cp.PublishedSHA = pushRefCommit(ctx, root, "refs/tillr/published/"+cp.Remote+"/"+cp.Ref)
 		cp.UnpublishedGreenCount = commitsAhead(ctx, root, cp.PublishedSHA, "refs/tillr/green")
 		cp.UnpublishedMainCount = commitsAhead(ctx, root, cp.PublishedSHA, "refs/heads/"+trunkBranchFor(root))
 	}
 	return &cp
+}
+
+// projectConfiguredPush sets What from <root>/.tillr.toml, the current configuration, and
+// lets a configured remote and ref replace the event's. The event keeps only the last push
+// outcome (state kind, detail, mover, since). Without a settings file the stored values
+// stand, and an unreadable settings file leaves them unchanged too.
+func projectConfiguredPush(root string, cp *pushSummary) {
+	if root == "" || !hasSettingsFile(root) {
+		return
+	}
+	s, err := settings.Read(root)
+	if err != nil {
+		return
+	}
+	cp.What = s.Push.What
+	if s.Push.Remote != "" {
+		cp.Remote = s.Push.Remote
+	}
+	if s.Push.Ref != "" {
+		cp.Ref = s.Push.Ref
+	}
+}
+
+// hasSettingsFile reports whether <root>/.tillr.toml or <root>/.tillr/local.toml exists.
+// settings.Read returns defaults for a checkout with neither, which must not override a stored event.
+func hasSettingsFile(root string) bool {
+	for _, p := range []string{filepath.Join(root, ".tillr.toml"), filepath.Join(root, ".tillr", "local.toml")} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func pushRefCommit(ctx context.Context, root, ref string) string {
@@ -151,9 +186,19 @@ func (p *pushSummary) text() string {
 // is not a plain directory (a linked worktree or a bare layout), where the refs cannot be
 // watched cheaply and the summary is read fresh instead.
 func pushRefDeps(root string, summary *pushSummary) (deps []fileDep, ok bool) {
-	if summary == nil || summary.What == "none" || root == "" || summary.Remote == "" || summary.Ref == "" {
-		// No git read happened, so the summary depends on the store alone.
+	if summary == nil || root == "" {
 		return nil, true
+	}
+	// The configured mode and remote/ref come from the settings file, so it is a dependency too.
+	settingsPath := filepath.Join(root, ".tillr.toml")
+	if fi, err := os.Stat(settingsPath); err == nil {
+		deps = append(deps, depOf(settingsPath, fi))
+	} else {
+		deps = append(deps, fileDep{path: settingsPath})
+	}
+	if summary.What == "none" || summary.Remote == "" || summary.Ref == "" {
+		// No git read happened, so the summary depends on the settings file and the store alone.
+		return deps, true
 	}
 	gitDir := filepath.Join(root, ".git")
 	info, err := os.Stat(gitDir)

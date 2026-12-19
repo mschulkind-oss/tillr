@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,4 +143,52 @@ func TestSnapshotEndpointIncludesPushSummary(t *testing.T) {
 			t.Fatalf("unreadable refs must have null counts: %+v (%s)", push, raw)
 		}
 	})
+}
+
+// TestStatusProjectsConfiguredPushWhat checks that tillr-view status reports the [push]
+// what, remote and ref from .tillr.toml when the store holds no push event yet.
+func TestStatusProjectsConfiguredPushWhat(t *testing.T) {
+	repo := t.TempDir()
+	toml := "[push]\nwhat = \"after-land\"\nremote = \"origin\"\nref = \"main\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newServeHarness(t)
+	env, code := statusFace([]string{"--store", h.store, "--root", repo})
+	if code != record.ExitOK {
+		t.Fatalf("status exit %d", code)
+	}
+	var payload statusPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if p := payload.Push; p == nil || p.What != "after-land" || p.Remote != "origin" || p.Ref != "main" {
+		t.Fatalf("status push = %+v (%s)", p, env.Payload)
+	}
+}
+
+// TestStatusProjectsConfiguredPushWhatOverPriorEvent checks that a prior push event recorded
+// under a different mode does not override the configured [push] what, while the event still
+// supplies the last push outcome.
+func TestStatusProjectsConfiguredPushWhatOverPriorEvent(t *testing.T) {
+	repo := t.TempDir()
+	toml := "[push]\nwhat = \"after-land\"\nremote = \"origin\"\nref = \"main\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newServeHarness(t)
+	h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
+ (1700000000000,'drain.post-landing-action','landing','x','{"action":"push","what":"tip","kind":"push-failed","detail":"no broker","remote":"origin","ref":"main"}')`)
+	env, code := statusFace([]string{"--store", h.store, "--root", repo})
+	if code != record.ExitOK {
+		t.Fatalf("status exit %d", code)
+	}
+	var payload statusPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	p := payload.Push
+	if p == nil || p.What != "after-land" || p.Remote != "origin" || p.Ref != "main" || p.StateKind != "push-failed" || p.Detail != "no broker" {
+		t.Fatalf("status push = %+v (%s)", p, env.Payload)
+	}
 }
