@@ -67,6 +67,7 @@ func TestJustRecipeWholeSuiteClassification(t *testing.T) {
 		"just ring-a",
 		"env A=1 just check-nested",
 		"sh -c 'just check-dep'",
+		"just", // the default recipe is the first one, check-direct, which runs go test
 	} {
 		if !NeedsShimCompatibleReproduction(root, command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = false, want true", command)
@@ -78,7 +79,6 @@ func TestJustRecipeWholeSuiteClassification(t *testing.T) {
 		"just loop-a",
 		"just loop-b",
 		"just missing-recipe",
-		"just",
 	} {
 		if NeedsShimCompatibleReproduction(root, command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = true, want false", command)

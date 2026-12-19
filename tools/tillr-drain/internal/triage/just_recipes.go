@@ -16,6 +16,10 @@ type justRecipe struct {
 	params []justParam
 	deps   []justDep
 	body   []string
+	// order is the recipe's position among the justfile's recipes, in declaration order.
+	order int
+	// isDefault is set when the recipe carries the [default] attribute.
+	isDefault bool
 }
 
 // justParam is one parameter of a recipe. A variadic parameter (`*name` or `+name`) takes the
@@ -50,18 +54,30 @@ func loadJustRecipes(root string) map[string]*justRecipe {
 	if root == "" {
 		return out
 	}
-	var data []byte
-	found := false
 	for _, n := range justfileNames {
-		if b, err := os.ReadFile(filepath.Join(root, n)); err == nil {
-			data, found = b, true
-			break
+		if data, err := os.ReadFile(filepath.Join(root, n)); err == nil {
+			return parseJustfile(data)
 		}
 	}
-	if !found {
-		return out
+	return out
+}
+
+// loadJustfileAt reads the recipes of the justfile at p. It answers false when p cannot be read.
+func loadJustfileAt(p string) (map[string]*justRecipe, bool) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, false
 	}
+	return parseJustfile(data), true
+}
+
+// parseJustfile reads the recipes of a justfile's text, keyed by name, with their order and
+// their [default] attribute.
+func parseJustfile(data []byte) map[string]*justRecipe {
+	out := map[string]*justRecipe{}
 	var cur *justRecipe
+	pendingDefault := false
+	order := 0
 	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -73,7 +89,16 @@ func loadJustRecipes(root string) map[string]*justRecipe {
 			continue
 		}
 		cur = nil
-		if strings.HasPrefix(line, "#") || strings.Contains(line, ":=") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			pendingDefault = pendingDefault || justAttrsHaveDefault(t)
+			continue
+		}
+		def := pendingDefault
+		pendingDefault = false
+		if strings.Contains(line, ":=") {
 			continue
 		}
 		colon := strings.IndexByte(line, ':')
@@ -101,7 +126,8 @@ func loadJustRecipes(root string) map[string]*justRecipe {
 				params = append(params, p)
 			}
 		}
-		cur = &justRecipe{params: params, deps: justDepsOf(rest)}
+		order++
+		cur = &justRecipe{params: params, deps: justDepsOf(rest), order: order, isDefault: def}
 		out[name] = cur
 	}
 	return out
@@ -247,33 +273,167 @@ func interpolateJust(line string, vals map[string]string) string {
 	})
 }
 
-// justCallOf answers the recipe a `just` simple command names, its first word that is not an
-// option, and the words after it as the recipe's arguments. The name is "" when it names none.
-func justCallOf(args []string) (string, []string) {
-	for i, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			rest := make([]string, 0, len(args)-i-1)
-			for _, r := range args[i+1:] {
-				rest = append(rest, strings.Trim(r, "'\"`"))
-			}
-			return strings.Trim(a, "'\"`"), rest
-		}
-	}
-	return "", nil
+// justOptionsNoRecipe are the just options that list or inspect recipes, print help or the
+// version, or run a command rather than a recipe. A call that gives one is not classified.
+var justOptionsNoRecipe = map[string]bool{
+	"--list": true, "--summary": true, "--show": true, "--dump": true, "--evaluate": true,
+	"--variables": true, "--groups": true, "--fmt": true, "--init": true, "--edit": true,
+	"--choose": true, "--completions": true, "--help": true, "--version": true, "--command": true,
+	"-l": true, "-s": true, "-e": true, "-h": true, "-V": true, "-c": true,
 }
 
-// justRecipeOfCall answers the recipe a `just` simple command names: its first word that is
-// not an option, or "" when it names none.
-func justRecipeOfCall(args []string) string {
-	name, _ := justCallOf(args)
-	return name
+// justLongValueOpts are the long just options that take values, with how many: --set takes a
+// NAME and a VALUE.
+var justLongValueOpts = map[string]int{
+	"--justfile": 1, "--working-directory": 1, "--set": 2, "--shell": 1, "--shell-arg": 1,
+	"--dotenv-filename": 1, "--dotenv-path": 1, "--color": 1, "--chooser": 1,
+	"--timestamp-format": 1, "--tempdir": 1,
+}
+
+// justShortValueOpts are the short just options that take a value, mapped to their long names.
+var justShortValueOpts = map[string]string{"-f": "--justfile", "-d": "--working-directory", "-E": "--dotenv-path"}
+
+// justOverrideRe matches a NAME=value override, which sets a variable rather than naming a recipe.
+var justOverrideRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*=`)
+
+// justCall is one `just` simple command resolved against a justfile: the recipe it runs ("" when
+// it runs none or none resolves), the arguments it gives that recipe, and the recipes it reads
+// (those of its -f/--justfile file, or else the ones it was given).
+type justCall struct {
+	name    string
+	args    []string
+	recipes map[string]*justRecipe
+}
+
+// parseJustCall resolves the words after `just`. It skips the options, the values of options
+// that take one (`--opt VALUE` and `--opt=VALUE`) and NAME=value overrides to find the recipe
+// word. A call that names no recipe runs the default recipe. A -f/--justfile file supplies the
+// recipes (relative to root unless absolute); a missing file, or no root, leaves the call
+// unclassified, as does an option that lists or inspects recipes or runs none.
+func parseJustCall(root string, words []string, recipes map[string]*justRecipe) justCall {
+	trim := func(s string) string { return strings.Trim(s, "'\"`") }
+	var file, word string
+	var rest []string
+	found := false
+	for i := 0; i < len(words) && !found; i++ {
+		a := trim(words[i])
+		switch {
+		case a == "--":
+			if i+1 < len(words) {
+				word, found = trim(words[i+1]), true
+				rest = justTrimWords(words[i+2:])
+			}
+		case strings.HasPrefix(a, "--"):
+			opt, val, hasVal := strings.Cut(a, "=")
+			if justOptionsNoRecipe[opt] {
+				return justCall{}
+			}
+			n, takesValue := justLongValueOpts[opt]
+			if !takesValue {
+				continue
+			}
+			var vals []string
+			if hasVal {
+				vals = append(vals, val)
+			}
+			for len(vals) < n && i+1 < len(words) {
+				i++
+				vals = append(vals, trim(words[i]))
+			}
+			if opt == "--justfile" && len(vals) > 0 {
+				file = vals[0]
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			if justOptionsNoRecipe[a] {
+				return justCall{}
+			}
+			long, takesValue := justShortValueOpts[a[:2]]
+			if !takesValue {
+				continue
+			}
+			var v string
+			if len(a) > 2 {
+				v = strings.TrimPrefix(a[2:], "=")
+			} else if i+1 < len(words) {
+				i++
+				v = trim(words[i])
+			}
+			if long == "--justfile" {
+				file = v
+			}
+		case justOverrideRe.MatchString(a):
+		default:
+			word, found = a, true
+			rest = justTrimWords(words[i+1:])
+		}
+	}
+	if file != "" {
+		if root == "" {
+			return justCall{}
+		}
+		p := file
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, p)
+		}
+		var ok bool
+		if recipes, ok = loadJustfileAt(p); !ok {
+			return justCall{}
+		}
+	}
+	if !found {
+		return justCall{name: justDefaultRecipe(recipes), recipes: recipes}
+	}
+	return justCall{name: word, args: rest, recipes: recipes}
+}
+
+// justTrimWords strips the quotes around each word of ws.
+func justTrimWords(ws []string) []string {
+	out := make([]string, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, strings.Trim(w, "'\"`"))
+	}
+	return out
+}
+
+// justAttrsHaveDefault reports whether a recipe attribute line such as `[default]` or
+// `[group('x'), default]` carries the default attribute. Parenthesized arguments are ignored.
+func justAttrsHaveDefault(t string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(t), "["), "]")
+	inner = justAttrArgsRe.ReplaceAllString(inner, "")
+	for _, part := range strings.Split(inner, ",") {
+		if strings.TrimSpace(part) == "default" {
+			return true
+		}
+	}
+	return false
+}
+
+var justAttrArgsRe = regexp.MustCompile(`\([^)]*\)`)
+
+// justDefaultRecipe answers the recipe a just call with no recipe word runs: the recipe marked
+// [default], or else the first recipe declared. It is "" when the justfile declares no recipe.
+func justDefaultRecipe(recipes map[string]*justRecipe) string {
+	var first, def *justRecipe
+	var firstName, defName string
+	for name, r := range recipes {
+		if first == nil || r.order < first.order {
+			first, firstName = r, name
+		}
+		if r.isDefault && (def == nil || r.order < def.order) {
+			def, defName = r, name
+		}
+	}
+	if def != nil {
+		return defName
+	}
+	return firstName
 }
 
 // justRecipeReaches reports whether the named recipe, called with args, reaches a whole-suite
 // go test: its body runs one, or one of its dependency recipes or recipes it calls with `just`
 // does, each bound to its own arguments. seen holds the recipe calls (name and arguments)
 // already searched, so a cycle ends the search rather than looping.
-func justRecipeReaches(name string, args []string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
+func justRecipeReaches(root, name string, args []string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
 	if depth > justMaxDepth {
 		return false
 	}
@@ -292,12 +452,12 @@ func justRecipeReaches(name string, args []string, recipes map[string]*justRecip
 		for i, a := range d.args {
 			dargs[i] = interpolateJust(a, vals)
 		}
-		if justRecipeReaches(d.name, dargs, recipes, seen, depth+1) {
+		if justRecipeReaches(root, d.name, dargs, recipes, seen, depth+1) {
 			return true
 		}
 	}
 	for _, line := range r.body {
-		if commandRunsWholeSuite(interpolateJust(line, vals), recipes, seen, depth+1) {
+		if commandRunsWholeSuite(root, interpolateJust(line, vals), recipes, seen, depth+1) {
 			return true
 		}
 	}

@@ -50,13 +50,13 @@ var (
 // assignments, `go -C <dir>` and other go flags before `test` do not change that. A just
 // recipe that cannot be resolved (no justfile, no such recipe) is not classified.
 func NeedsShimCompatibleReproduction(root, command string) bool {
-	return commandRunsWholeSuite(command, loadJustRecipes(root), map[string]bool{}, 0)
+	return commandRunsWholeSuite(root, command, loadJustRecipes(root), map[string]bool{}, 0)
 }
 
 // commandRunsWholeSuite reports whether command runs a whole-suite go test directly, or runs a
 // just recipe in recipes, with the arguments the command gives it, that reaches one (see
 // justRecipeReaches).
-func commandRunsWholeSuite(command string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
+func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe, seen map[string]bool, depth int) bool {
 	found := false
 	shimSimpleCommands(command, func(toks []string) {
 		if found {
@@ -64,7 +64,7 @@ func commandRunsWholeSuite(command string, recipes map[string]*justRecipe, seen 
 		}
 		switch path.Base(toks[0]) {
 		case "just":
-			if r, args := justCallOf(toks[1:]); r != "" && justRecipeReaches(r, args, recipes, seen, depth+1) {
+			if c := parseJustCall(root, toks[1:], recipes); c.name != "" && justRecipeReaches(root, c.name, c.args, c.recipes, seen, depth+1) {
 				found = true
 			}
 		case "go":

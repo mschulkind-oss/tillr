@@ -33,19 +33,20 @@ func (d gateDeclaration) commandText() string {
 
 // runsRecipe reports whether the declaration's command runs `just <recipe>`, directly or inside
 // `sh -c` or `bash -c`.
-func (d gateDeclaration) runsRecipe(recipe string) bool {
-	return containsString(justRecipesIn(d.commandText()), recipe)
+func (d gateDeclaration) runsRecipe(root string, recipes map[string]*justRecipe, recipe string) bool {
+	return containsString(justRecipesIn(root, recipes, d.commandText()), recipe)
 }
 
-// justRecipesIn names the recipes the just calls in command run, each once, in order.
-func justRecipesIn(command string) []string {
+// justRecipesIn names the recipes the just calls in command run, each once, in order. A call
+// that names no recipe runs the default recipe of its justfile (see parseJustCall).
+func justRecipesIn(root string, recipes map[string]*justRecipe, command string) []string {
 	var out []string
 	shimSimpleCommands(command, func(toks []string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}
-		if r := justRecipeOfCall(toks[1:]); r != "" && !containsString(out, r) {
-			out = append(out, r)
+		if c := parseJustCall(root, toks[1:], recipes); c.name != "" && !containsString(out, c.name) {
+			out = append(out, c.name)
 		}
 	})
 	return out
@@ -70,7 +71,7 @@ func GateCheckReproduction(root, command string) string {
 	var d gateDeclaration
 	switch len(named) {
 	case 0:
-		m, ok := recipeGateCheck(decls, command)
+		m, ok := recipeGateCheck(root, decls, command)
 		if !ok {
 			return ""
 		}
@@ -98,14 +99,15 @@ func GateCheckReproduction(root, command string) string {
 
 // recipeGateCheck answers the one declared check whose command runs the single just recipe that
 // command names. It is false when command names no single recipe or no single check runs it.
-func recipeGateCheck(decls map[string]gateDeclaration, command string) (gateDeclaration, bool) {
-	recipes := justRecipesIn(command)
-	if len(recipes) != 1 {
+func recipeGateCheck(root string, decls map[string]gateDeclaration, command string) (gateDeclaration, bool) {
+	recipes := loadJustRecipes(root)
+	names := justRecipesIn(root, recipes, command)
+	if len(names) != 1 {
 		return gateDeclaration{}, false
 	}
 	var matches []gateDeclaration
 	for _, d := range decls {
-		if d.runsRecipe(recipes[0]) {
+		if d.runsRecipe(root, recipes, names[0]) {
 			matches = append(matches, d)
 		}
 	}
