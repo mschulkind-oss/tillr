@@ -12,16 +12,17 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestFinishRecordsEndingCallFailure sets ending_call_failed on a non-paused finish when the
-// run recorded a refused ending call at any point before it, and leaves it off otherwise.
+// TestFinishRecordsEndingCallFailure counts the refused ending calls a run recorded before a
+// non-paused finish: ending_call_failures holds the count over the run's full history, and
+// ending_call_failed is set when that count is at least one. A paused finish carries neither.
 func TestFinishRecordsEndingCallFailure(t *testing.T) {
 	s, _ := leaseFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	finish := func(id, state string, refused bool) map[string]any {
+	finish := func(id, state string, refusals int) map[string]any {
 		t.Helper()
-		if refused {
+		for i := 0; i < refusals; i++ {
 			runID := id
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{Kind: run.EndingCallFailedKind, ObjectType: "run", ObjectID: &runID, At: now,
@@ -63,22 +64,30 @@ func TestFinishRecordsEndingCallFailure(t *testing.T) {
 	}
 
 	cases := []struct {
-		name    string
-		state   string
-		refused bool
-		want    bool
+		name      string
+		state     string
+		refusals  int
+		wantCount int
+		wantFlag  bool
 	}{
-		// A refused land that the worker corrected before the finish still sets the flag; the
-		// watch reads the stated ending to tell a valid retry from an unanswered refusal.
-		{"refused-then-finished", run.StateExited, true, true},
-		{"no-refusal", run.StateExited, false, false},
-		{"paused-after-refusal", run.StatePaused, true, false},
+		// One refused call that the worker never repeated: counted once, flag set, below the
+		// watch's two-refusal minimum.
+		{"one-refusal", run.StateExited, 1, 1, true},
+		// Two refused calls: the watch's two-refusal minimum is met.
+		{"two-refusals", run.StateExited, 2, 2, true},
+		// A refused call that the worker corrected before the finish still counts; the watch
+		// reads the stated ending to tell a valid retry from an unanswered refusal.
+		{"refused-then-corrected", run.StateExited, 2, 2, true},
+		{"no-refusal", run.StateExited, 0, 0, false},
+		{"paused-after-refusal", run.StatePaused, 2, 0, false},
 	}
 	for _, c := range cases {
-		got := finish("run-ecf-"+c.name, c.state, c.refused)
+		got := finish("run-ecf-"+c.name, c.state, c.refusals)
 		flag, _ := got["ending_call_failed"].(bool)
-		if flag != c.want {
-			t.Errorf("%s: ending_call_failed = %v (payload %v), want %v", c.name, flag, got, c.want)
+		count, _ := got["ending_call_failures"].(float64)
+		if flag != c.wantFlag || int(count) != c.wantCount {
+			t.Errorf("%s: ending_call_failed = %v, ending_call_failures = %v (payload %v), want %v and %d",
+				c.name, flag, count, got, c.wantFlag, c.wantCount)
 		}
 	}
 }

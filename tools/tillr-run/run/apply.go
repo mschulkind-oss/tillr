@@ -202,6 +202,10 @@ type Record struct {
 	// by Apply, from the run's full event history; a retry that succeeded before the finish
 	// still carries it, and the watch reads its stated_ending to tell the two apart.
 	EndingCallFailed bool `json:"ending_call_failed,omitempty"`
+	// EndingCallFailures is the number of run.ending-call-failed events the run recorded over
+	// its full history, counted by Apply on a non-paused finish. The watch rule fires only at
+	// two or more (the two-refusal minimum); a single refused call that was corrected does not.
+	EndingCallFailures int `json:"ending_call_failures,omitempty"`
 	// ScoutFallback records that the design-seat adapter guard unlocked parent read and
 	// bash after a scout subagent failed or timed out following fallback-chain retry.
 	ScoutFallback bool `json:"scout_fallback,omitempty"`
@@ -444,13 +448,14 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		}
 	}
 
-	if payload.State != StatePaused && !payload.EndingCallFailed {
-		var failed bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ?)`,
-			payload.RunID, EndingCallFailedKind).Scan(&failed); err != nil {
+	if payload.State != StatePaused {
+		var failures int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type = 'run' AND object_id = ? AND kind = ?`,
+			payload.RunID, EndingCallFailedKind).Scan(&failures); err != nil {
 			return record.Envelope{}, Internalf("reading ending-call failures: %v", err)
 		}
-		payload.EndingCallFailed = failed
+		payload.EndingCallFailures = failures
+		payload.EndingCallFailed = failures > 0
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
