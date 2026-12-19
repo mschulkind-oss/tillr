@@ -229,11 +229,14 @@ echo '{"type":"tillr_run_report","outcome":"ok"}'
 	}
 	l.cfg.Steps = steps
 
+	// Run clears steps.judgeStarted when it closes the channel, so hold the channel before the
+	// judge can start; reading the field after the pass races that clear and waits on nil.
+	judgeStarted := steps.judgeStarted
 	result := &LoopResult{}
 	if _, err := l.pass(ctx, result); err != nil {
 		t.Fatalf("initial pass: %v\n%s", err, report.String())
 	}
-	awaitRestartTest(t, steps.judgeStarted, "live judge start")
+	awaitRestartTest(t, judgeStarted, "live judge start")
 	deadline := time.Now().Add(hangGuard)
 	for {
 		if _, err := os.Stat(startedFile); err == nil {
