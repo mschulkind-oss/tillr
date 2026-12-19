@@ -46,6 +46,9 @@ func newRestartHarness(t *testing.T, onDisk []byte, check func(context.Context, 
 	if err := writeForkSafe(exe, onDisk, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// PATH resolves tillr-drain before any launcher does; an installed tillr-drain on the host
+	// PATH would otherwise be the candidate instead of the binary this harness wrote.
+	t.Setenv("PATH", filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	l.cfg.Restart = &RestartConfig{
 		Executable: exe, Argv: []string{"tillr-drain", "loop", "--root", f.root},
 		Check: check,
@@ -462,6 +465,8 @@ func TestALauncherBackedProcessRestartsOntoTheLaunchersCurrentBinary(t *testing.
 	// can tell that a newer build exists.
 	h := newRestartHarness(t, selfBytes, func(_ context.Context, path string) error { checked = path; return nil })
 	t.Setenv(restart.LauncherEnv, launcher)
+	// An empty PATH entry keeps the harness binary from being found, so the launcher names the build.
+	t.Setenv("PATH", t.TempDir())
 	req := h.request(t, 1)[0]
 	var execed string
 	h.l.cfg.Restart.Exec = func(path string, argv, env []string) error { execed = path; h.env = env; return nil }
