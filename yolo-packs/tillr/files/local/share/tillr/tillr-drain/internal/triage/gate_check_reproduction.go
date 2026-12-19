@@ -58,7 +58,7 @@ func (d gateDeclaration) runsRef(root string, ref justRef) bool {
 // that names no recipe runs the default recipe of its justfile (see parseJustCall).
 func justRefsIn(root, cwd, command string) []justRef {
 	var out []justRef
-	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
+	shimSimpleCommandsDirIn(root, command, cwd, func(toks []string, dir string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}
@@ -88,7 +88,7 @@ func justRecipesIn(root string, _ map[string]*justRecipe, command string) []stri
 // `format` that reaches none is left out.
 func wholeSuiteRefs(root, cwd, command string) []justRef {
 	var out []justRef
-	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
+	shimSimpleCommandsDirIn(root, command, cwd, func(toks []string, dir string) {
 		if path.Base(toks[0]) != "just" {
 			return
 		}

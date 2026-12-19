@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -57,7 +58,7 @@ func NeedsShimCompatibleReproduction(root, command string) bool {
 // arguments the command gives it, that reaches one (see justRecipeReaches).
 func commandRunsWholeSuite(root, cwd, command string, seen map[string]bool, depth int) bool {
 	found := false
-	shimSimpleCommandsDir(command, cwd, func(toks []string, dir string) {
+	shimSimpleCommandsDirIn(root, command, cwd, func(toks []string, dir string) {
 		if found {
 			return
 		}
@@ -83,6 +84,9 @@ func commandRunsWholeSuite(root, cwd, command string, seen map[string]bool, dept
 type shimEnv struct {
 	vars     map[string]string
 	exported map[string]bool
+	// params are the positional parameters $1..., and argv0 is $0, in effect in the script.
+	params []string
+	argv0  string
 }
 
 func newShimEnv() shimEnv {
@@ -97,6 +101,7 @@ func (e shimEnv) clone() shimEnv {
 	for k := range e.exported {
 		c.exported[k] = true
 	}
+	c.params, c.argv0 = e.params, e.argv0
 	return c
 }
 
@@ -129,27 +134,33 @@ const shimMaxLoopPasses = 4096
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
 // wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn, and so is each
 // command substitution's body. Shell variables set earlier in command are expanded (see
-// shimScanCommands).
+// shimScanCommands). Script files are not read: see shimSimpleCommandsDirIn.
 func shimSimpleCommands(command string, visit func(toks []string)) {
-	shimSimpleCommandsIn(command, newShimEnv(), "", func(toks []string, _ string) { visit(toks) })
+	shimSimpleCommandsIn(shimRun{}, command, newShimEnv(), "", func(toks []string, _ string) { visit(toks) })
 }
 
-// shimSimpleCommandsIn is shimSimpleCommands for a command run with the variables in env.
-func shimSimpleCommandsIn(command string, env shimEnv, dir string, visit func(toks []string, dir string)) {
-	cmds, subs := shimScanCommands(command, env, dir)
-	for _, c := range cmds {
-		toks, script, isScript, runDir := unwrapShimCommand(c.words, c.dir)
+// shimSimpleCommandsIn is shimSimpleCommands for a command run with the variables in env from
+// dir, reading the script files it runs under run (see shimRun).
+func shimSimpleCommandsIn(run shimRun, command string, env shimEnv, dir string, visit func(toks []string, dir string)) {
+	s := run.scan(command, env, dir)
+	for _, c := range s.cmds {
+		toks, script, isScript, runDir, args := unwrapShimCommand(c.words, c.dir)
 		if isScript {
-			shimSimpleCommandsIn(script, shellChildEnv(c), runDir, visit)
+			child := shellChildEnv(c)
+			child.argv0, child.params = shimScriptArgs(args)
+			shimSimpleCommandsIn(run, script, child, runDir, visit)
 			continue
 		}
 		if len(toks) == 0 {
 			continue
 		}
 		visit(toks, runDir)
+		if text, next, fileEnv, ok := run.scriptFile(c, toks, runDir); ok {
+			shimSimpleCommandsIn(next, text, fileEnv, runDir, visit)
+		}
 	}
-	for _, s := range subs {
-		shimSimpleCommandsIn(s.body, s.env, s.dir, visit)
+	for _, sub := range s.subs {
+		shimSimpleCommandsIn(run, sub.body, sub.env, sub.dir, visit)
 	}
 }
 
@@ -222,7 +233,7 @@ func parseParam(command string, i int) (text string, next int, ok bool) {
 		}
 		return command[i+1 : j], j, true
 	case strings.IndexByte("@?#$*!-0123456789", c) >= 0:
-		return "", i + 2, true
+		return command[i+1 : i+2], i + 2, true
 	}
 	return "", 0, false
 }
@@ -232,18 +243,15 @@ func parseParam(command string, i int) (text string, next int, ok bool) {
 // unset (or, with the colon, empty), assigning it for := and =. Any other form is treated as
 // unset, so it answers empty.
 func evalParam(text string, env shimEnv) string {
-	name := text
-	for i := 0; i < len(text); i++ {
-		if !isNameStartByte(text[i]) && (i == 0 || text[i] < '0' || text[i] > '9') {
-			name = text[:i]
-			break
-		}
-	}
-	if !isShellName(name) {
-		return ""
-	}
+	name := shimParamName(text)
 	rest := text[len(name):]
-	val, set := env.vars[name]
+	val, set, positional := shimPositional(name, env)
+	if !positional {
+		if !isShellName(name) {
+			return ""
+		}
+		val, set = env.vars[name]
+	}
 	switch {
 	case rest == "":
 		return val
@@ -254,7 +262,9 @@ func evalParam(text string, env shimEnv) string {
 		return val
 	case strings.HasPrefix(rest, ":="):
 		if !set || val == "" {
-			env.vars[name] = rest[2:]
+			if !positional {
+				env.vars[name] = rest[2:]
+			}
 			return rest[2:]
 		}
 		return val
@@ -265,12 +275,61 @@ func evalParam(text string, env shimEnv) string {
 		return val
 	case strings.HasPrefix(rest, "="):
 		if !set {
-			env.vars[name] = rest[1:]
+			if !positional {
+				env.vars[name] = rest[1:]
+			}
 			return rest[1:]
 		}
 		return val
 	}
 	return ""
+}
+
+// shimParamName answers the name a parameter expansion's text starts with: a run of digits for a
+// positional parameter, one special character ($#, $@, $*, $?, $$, $!, $-), or a variable name.
+func shimParamName(text string) string {
+	if text == "" {
+		return ""
+	}
+	if shimDigits(text[:1]) {
+		i := 0
+		for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+			i++
+		}
+		return text[:i]
+	}
+	if strings.IndexByte("#@*?$!-", text[0]) >= 0 {
+		return text[:1]
+	}
+	i := 0
+	for i < len(text) && (isNameStartByte(text[i]) || (text[i] >= '0' && text[i] <= '9' && i > 0)) {
+		i++
+	}
+	return text[:i]
+}
+
+// shimPositional answers the value and whether it is set for a positional or special parameter
+// name in env: $# is the count, $@ and $* the parameters joined, $0 the script name, and $1... the
+// parameters. It reports false for any other name, which is a variable.
+func shimPositional(name string, env shimEnv) (val string, set, ok bool) {
+	switch {
+	case name == "#":
+		return strconv.Itoa(len(env.params)), true, true
+	case name == "@" || name == "*":
+		return strings.Join(env.params, " "), len(env.params) > 0, true
+	case shimDigits(name):
+		n, err := strconv.Atoi(name)
+		switch {
+		case err != nil:
+			return "", false, true
+		case n == 0:
+			return env.argv0, env.argv0 != "", true
+		case n <= len(env.params):
+			return env.params[n-1], true, true
+		}
+		return "", false, true
+	}
+	return "", false, false
 }
 
 // shimApplyCommand updates env for a command that sets variables: a command of only NAME=value
@@ -334,8 +393,10 @@ func shimApplyCommand(env shimEnv, words []string) {
 // keep the text literal. NAME=value commands and the export, readonly, local, declare and typeset
 // builtins set variables for the commands after them, across every separator. A for loop's body
 // is scanned once for each word of its list, with the loop variable bound to that word.
-func shimScanCommands(command string, start shimEnv, dir string) (cmds []shimCmd, subs []shimSub) {
+func shimScanCommands(command string, start shimEnv, dir string, source shimSourceFunc) shimScan {
 	env := start.clone()
+	var cmds []shimCmd
+	var subs []shimSub
 	cwd, pipeDir, pipeMulti := dir, dir, false
 	var stack []shimScope
 	// endPipeline ends a pipeline: a multi-element one runs each element in a subshell, so its cd
@@ -376,6 +437,15 @@ func shimScanCommands(command string, start shimEnv, dir string) (cmds []shimCmd
 			}
 			words = nil
 			return
+		}
+		if source != nil && (words[0] == "." || words[0] == "source") {
+			if s, ok := source(words, env, cwd); ok {
+				cmds = append(cmds, s.cmds...)
+				subs = append(subs, s.subs...)
+				env, cwd = s.env, s.dir
+				words = nil
+				return
+			}
 		}
 		cmds = append(cmds, shimCmd{words: words, env: env.clone(), dir: cwd})
 		if len(words) >= 3 && words[0] == "for" && words[2] == "in" && len(words) > 3 {
@@ -565,7 +635,7 @@ func shimScanCommands(command string, start shimEnv, dir string) (cmds []shimCmd
 			jump = -1
 		}
 	}
-	return cmds, subs
+	return shimScan{cmds: cmds, subs: subs, env: env, dir: cwd}
 }
 
 // paramStarts reports whether the `$` at command[i] opens a parameter expansion.
@@ -599,7 +669,7 @@ var shimWrappers = map[string]shimWrapperSpec{
 // unwrapShimCommand removes any sequence of leading wrappers, in any order: shell reserved words
 // (shimReservedWords), NAME=value assignments and the shimWrappers. A `sh -c` or `bash -c` command is not classified by its
 // own words: it returns the script string it runs with isScript set.
-func unwrapShimCommand(toks []string, dir string) (rest []string, script string, isScript bool, runDir string) {
+func unwrapShimCommand(toks []string, dir string) (rest []string, script string, isScript bool, runDir string, args []string) {
 	runDir = dir
 	for len(toks) > 0 {
 		if shimReservedWords[toks[0]] {
@@ -622,12 +692,15 @@ func unwrapShimCommand(toks []string, dir string) (rest []string, script string,
 		}
 		if shimShells[name] {
 			if i := shellCommandFlagIndex(toks[1:]); i >= 0 {
-				return nil, shellScriptText(toks[2+i:]), true, runDir
+				if 3+i < len(toks) {
+					args = toks[3+i:]
+				}
+				return nil, shellScriptText(toks[2+i:]), true, runDir, args
 			}
 		}
-		return toks, "", false, runDir
+		return toks, "", false, runDir, nil
 	}
-	return nil, "", false, runDir
+	return nil, "", false, runDir, nil
 }
 
 // skipWrapperOptions drops a wrapper's options (a valued short flag takes the next word, an

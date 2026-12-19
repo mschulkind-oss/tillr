@@ -107,5 +107,11 @@ func envWrapperChdir(opts []string) (dir string, ok bool) {
 // visit receives with each simple command: the directory the command runs in, after the cd,
 // pushd and env -C that come before it (see shimScanCommands).
 func shimSimpleCommandsDir(command, dir string, visit func(toks []string, dir string)) {
-	shimSimpleCommandsIn(command, newShimEnv(), dir, visit)
+	shimSimpleCommandsIn(shimRun{}, command, newShimEnv(), dir, visit)
+}
+
+// shimSimpleCommandsDirIn is shimSimpleCommandsDir for a repository at root, which also reads the
+// script files the command runs under root (see shimRun).
+func shimSimpleCommandsDirIn(root, command, dir string, visit func(toks []string, dir string)) {
+	shimSimpleCommandsIn(shimRun{root: root}, command, newShimEnv(), dir, visit)
 }
