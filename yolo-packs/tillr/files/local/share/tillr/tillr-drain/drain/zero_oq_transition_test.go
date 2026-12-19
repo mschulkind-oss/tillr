@@ -295,6 +295,7 @@ func writeTransitionIndex(t *testing.T, root, name, docStage, planStage string) 
 
 func TestZeroOQTransitionEndToEndMirrored(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-seed-roadmap")
+	installDocumentPathsDefinition(t, f)
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
 		t.Fatal(err)
 	}

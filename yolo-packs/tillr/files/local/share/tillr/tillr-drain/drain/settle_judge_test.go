@@ -304,7 +304,7 @@ func TestSettledCandidateGatesWithoutLanePreemptionReplan(t *testing.T) {
 		l.cfg.Steps = steps
 		l.cfg.Lanes = []string{"lane-1"}
 		l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
-		stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+		recordCandidateForExitedRun(t, f, l, stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1"))
 
 		// File a default (interactive/express) request while item-a is settling.
 		// Under Scheduling Slice 4 (D-SN4), claimSettledCandidateJudge is deleted:
@@ -572,4 +572,22 @@ func TestFinishCandidateOutcomeKeepsRetiredHeadAndReleasesExamination(t *testing
 	if got := eventCount(t, f.storePath); got != before {
 		t.Fatalf("releaseIdleHeldCandidates appended %d event(s) after finishCandidateOutcome already recorded keep", got-before)
 	}
+}
+
+// recordCandidateForExitedRun appends the drain.candidate record a real exit
+// leaves behind; without it the planner treats an exited run as abandoned and
+// frees its lane.
+func recordCandidateForExitedRun(t *testing.T, f refusalLoopFixture, l *Loop, d Decision) {
+	t.Helper()
+	c := Candidate{
+		ItemID:   d.ItemID,
+		LaneID:   d.LaneID,
+		RunID:    d.RunRequest.RunID,
+		Worktree: l.laneTarget(d.LaneID),
+		BaseSHA:  runGit(t, f.root, "rev-parse", TrunkRef),
+		HeadSHA:  runGit(t, l.laneTarget(d.LaneID), "rev-parse", "HEAD"),
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, "drain.candidate", "run", c.RunID, c, l.cfg.Now())
+	})
 }

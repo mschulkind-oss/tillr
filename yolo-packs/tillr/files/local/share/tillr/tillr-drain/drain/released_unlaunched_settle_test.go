@@ -62,6 +62,8 @@ func singleWorkerUnlaunchedBuildFixture(t *testing.T) (refusalLoopFixture, *Loop
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "single-worker forks")
 	old.firstHead = runGit(t, f.root, "rev-parse", TrunkRef)
+	// With no fork catalog, only an unanchored request gets its classify node.
+	l.cfg.ClassifyUnanchored = true
 	l.cfg.Policy.Seats = map[string]string{"classify": "fixture", "build": "fixture", "scout": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1', seat='build', allowed_paths='[]' WHERE item_id='item-a'`); err != nil {

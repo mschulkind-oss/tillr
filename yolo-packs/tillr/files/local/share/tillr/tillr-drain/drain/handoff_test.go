@@ -379,6 +379,11 @@ func TestExaminationRecordsSubPhasesAndAccountsForWallTime(t *testing.T) {
 		l.cfg.Lanes = []string{"lane-1"}
 		l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 		dispatched := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+		// The run already settled into a drain.candidate: the planner frees the
+		// lane of an exited run that left none, so the express request would
+		// otherwise take it before the examination starts. A recorded candidate
+		// skips the settle sub-phases and goes straight to the gate.
+		recordCandidateForExitedRun(t, f, l, dispatched)
 		fileFixtureRequestWith(t, f, "Interactive request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
 
 		var result LoopResult
@@ -394,9 +399,6 @@ func TestExaminationRecordsSubPhasesAndAccountsForWallTime(t *testing.T) {
 		}
 		assertExaminationAccounting(t, timings[0], []string{
 			"check_surviving_processes",
-			"read_terminal_record",
-			"record_settlement_spend",
-			"settle",
 			"candidate_gate",
 			"post_gate",
 			"release_examination",
