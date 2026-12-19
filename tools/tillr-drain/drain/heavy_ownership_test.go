@@ -139,9 +139,10 @@ func testHeavyKilledOwner(t *testing.T, legacy bool) {
 	child := heavyBackgroundDeclaration(t, root, work, true)
 	legacyProgram := ""
 	if legacy {
-		writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","label":"unit","scope":"tree","tier":"fast","budget_ms":1,"command":["true"]}`)
-		heavyCommit(t, root, "legacy ready")
-		// A rolling program that starts a child in the background and waits on it.
+		// The heavy judge runs only the declared heavy checks, so the declaration above stays the
+		// proof that is judged: replacing it with a fast-tier check would leave an empty judgment.
+		// The rolling program is only named as the owner's configured program: the heavy judge
+		// never runs it, so the declaration's background child is the one the owner must reap.
 		driver := filepath.Join(work, "rolling.sh")
 		writeForkFile(t, driver, "sleep 1000 &\necho $! > \"$1.part\"\nmv \"$1.part\" \"$1\"\nwait\n")
 		legacyProgram = "sh " + driver + " " + child
