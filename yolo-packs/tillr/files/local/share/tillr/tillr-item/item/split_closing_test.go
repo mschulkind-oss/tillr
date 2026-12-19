@@ -783,3 +783,88 @@ func TestVerdictLocatorAcceptsBareRepoRelativePath(t *testing.T) {
 		}
 	}
 }
+
+// D-SP19: an extension's coverage map replaces only the criteria it names. A
+// closing-check extension that owns only c6 is accepted, the filed c5 entries
+// stay in the stored table, and a map that names an unknown part is refused.
+func TestExtendSplitCoverageMapReplacesOnlyNamedCriteria(t *testing.T) {
+	s, parent, origIDs, at := splitClosingFixture(t)
+	ctx := context.Background()
+
+	ext := item.SplitExtension{
+		Parts: []item.SplitPart{{
+			Label:    "third",
+			Title:    "Together part",
+			Share:    "Make A and B work together",
+			Criteria: []string{"Together they work"},
+			Required: boolPtr(true),
+		}},
+		Coverage: map[string][]item.SplitCoverage{
+			"c6": {{Part: "third"}},
+		},
+	}
+	var extIDs map[string]string
+	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		extIDs, err = item.ExtendSplit(ctx, tx, parent, ext, at.Add(time.Minute))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("ExtendSplit with a map naming only c6 was refused: %v", err)
+	}
+
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		stmt, _, err := item.ReadSplit(r, parent)
+		if err != nil {
+			return err
+		}
+		want := map[string][]item.SplitCoverage{
+			"c5": {
+				{Clause: "A works;", Part: "first"},
+				{Clause: "B works.", Part: "second"},
+			},
+			"c6": {{Part: "third"}},
+		}
+		if !reflect.DeepEqual(stmt.Coverage, want) {
+			t.Fatalf("stored coverage = %+v, want merged table %+v", stmt.Coverage, want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Exact replay of the same extension is an idempotent no-op.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		replay, err := item.ExtendSplit(ctx, tx, parent, ext, at.Add(2*time.Minute))
+		if err != nil {
+			t.Fatalf("replay failed: %v", err)
+		}
+		if !reflect.DeepEqual(replay, extIDs) {
+			t.Fatalf("replay IDs %v != %v", replay, extIDs)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A named criterion whose clause points at an unknown part is still refused.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.ExtendSplit(ctx, tx, parent, item.SplitExtension{
+			Parts: []item.SplitPart{{
+				Label:    "fourth",
+				Share:    "Other work",
+				Required: boolPtr(true),
+			}},
+			Coverage: map[string][]item.SplitCoverage{
+				"c6": {{Part: "nope"}},
+			},
+		}, at.Add(3*time.Minute))
+		return err
+	})
+	if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "split-coverage" {
+		t.Fatalf("got %v, want split-coverage refusal", err)
+	}
+	_ = origIDs
+}

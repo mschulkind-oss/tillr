@@ -930,7 +930,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		}
 	}
 	if existingMatches == len(ext.Parts) {
-		if len(ext.Coverage) > 0 && !reflect.DeepEqual(ext.Coverage, existing.Coverage) {
+		if len(ext.Coverage) > 0 && !reflect.DeepEqual(mergeSplitCoverage(existing.Coverage, ext.Coverage), existing.Coverage) {
 			return nil, Rejectionf("split-differs", parent, "parent %q already has a different coverage map", parent)
 		}
 		var newRequiredLabels []string
@@ -1071,10 +1071,9 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		words = syncPlanSplitWords(p)
 	}
 
-	coverage := existing.Coverage
-	if len(ext.Coverage) > 0 {
-		coverage = ext.Coverage
-	}
+	// D-SP19: an extension's coverage map replaces only the criteria it names;
+	// the rule is checked on the merged table, which is what is stored.
+	coverage := mergeSplitCoverage(existing.Coverage, ext.Coverage)
 	if len(ext.Coverage) > 0 || len(replacesSet) > 0 {
 		requiredParts := map[string]bool{}
 		for _, part := range order {
@@ -1174,6 +1173,22 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		return nil, err
 	}
 	return newIDs, nil
+}
+
+// mergeSplitCoverage returns filed with the entries of each criterion that
+// update names replaced; every other criterion keeps its filed entries.
+func mergeSplitCoverage(filed, update map[string][]SplitCoverage) map[string][]SplitCoverage {
+	if len(update) == 0 {
+		return filed
+	}
+	merged := make(map[string][]SplitCoverage, len(filed)+len(update))
+	for id, entries := range filed {
+		merged[id] = entries
+	}
+	for id, entries := range update {
+		merged[id] = entries
+	}
+	return merged
 }
 
 func splitPartSeat(parentSeat string) string {

@@ -509,7 +509,7 @@ func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []
 	fmt.Fprintf(&b, "## Seats\nThese are seats tillr runs as nodes; a worker cannot start one.\n\n%s\n\n", seats)
 	fmt.Fprintf(&b, "## Settled decisions\n- A split statement only grows: NEVER remove or modify any existing part.\n")
 	fmt.Fprintf(&b, "- Add at least one new required part (required: true) with a unique label, title, and share.\n")
-	fmt.Fprintf(&b, "- Include optional updated coverage if needed.\n\n")
+	fmt.Fprintf(&b, "- Include a coverage map only if an owner changes: it replaces the filed entries of only the criteria it names, and every clause of every criterion must still have one owner, in order, among the active required parts or the closing check. Omit coverage when no owner changes.\n\n")
 	fmt.Fprintf(&b, "## Facts carried\n\n### Closing-Check Findings (trunk=%s, run=%s)\n", finding.TrunkSHA, finding.RunID)
 	for _, f := range finding.Findings {
 		fmt.Fprintf(&b, "- %s: %s\n", f.CriterionID, f.Reason)
