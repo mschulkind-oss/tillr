@@ -121,6 +121,17 @@ func TestEarlyDesignAnswerAsyncCutDoesNotHoldObjector(t *testing.T) {
 		}
 	}
 
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		def := questionGatedFixtureDefinition(t)
+		def.DocumentPaths = []string{"docs/**/*.md"}
+		raw, err := json.Marshal(def)
+		if err != nil {
+			return err
+		}
+		_, err = definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
+
 	lane := "item-a"
 	wt := l.laneTarget(lane)
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {

@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -177,8 +179,18 @@ func filedRequestObstacleFixture(t *testing.T, words string, criteria []string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	def := docintake.DefaultDefinition()
+	def.DocumentPaths = []string{"docs/**/*.md"}
+	defRaw, err := json.Marshal(def)
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
 	var itemID string
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := definition.SetTx(ctx, tx, defRaw); err != nil {
+			return err
+		}
 		out, err := item.FileRequest(ctx, tx, item.RequestFiling{
 			Words:       []byte(words),
 			Title:       "Implement feature X",

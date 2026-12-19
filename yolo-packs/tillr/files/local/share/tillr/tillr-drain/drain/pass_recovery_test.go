@@ -34,7 +34,10 @@ func TestDispatchRejectsALaneThatReturnedToIdleWithAnUnexaminedCandidate(t *test
 		t.Fatalf("foreign dispatch %v / %v", ok, err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return applyTerminal(tx, run.Record{RunID: foreign.decision.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}})
+		if err := applyTerminal(tx, run.Record{RunID: foreign.decision.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "drain.candidate", "run", foreign.decision.RunRequest.RunID, map[string]any{}, l.cfg.Now())
 	})
 	before := eventCount(t, f.storePath)
 	ok, _, err = l.applyPlan(context.Background(), stale, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
