@@ -1459,7 +1459,7 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 	switch ans.Kind {
 	case leftUndoneSettleStands:
 		if !l.nonLanding {
-			if reason := amendmentClaimsUnlandedDocsEdit(ans.AmendRaw, pending, "", docsCommitted); reason != "" {
+			if reason := amendmentClaimsUnlandedDocsEdit(ans.AmendRaw, pending, docsCommitted); reason != "" {
 				return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, reason, at, result)
 			}
 		}

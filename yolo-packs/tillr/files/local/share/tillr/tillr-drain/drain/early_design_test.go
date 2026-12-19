@@ -282,6 +282,16 @@ func TestEarlyDesignCutSerializesSecondCutAndCancelsOnSubmit(t *testing.T) {
 	gateEntered := make(chan struct{})
 	releaseGate := make(chan struct{})
 	var once sync.Once
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		def := questionGatedFixtureDefinition(t)
+		def.DocumentPaths = []string{"docs/**/*.md"}
+		raw, err := json.Marshal(def)
+		if err != nil {
+			return err
+		}
+		_, err = definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
 	steps.gateHook = func(c Candidate) {
 		once.Do(func() {
 			close(gateEntered)

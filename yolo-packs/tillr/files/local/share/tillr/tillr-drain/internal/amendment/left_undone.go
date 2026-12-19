@@ -504,8 +504,10 @@ func FormatVerifierLeftUndoneSection(entries []item.LeftUndoneEntry) string {
 
 // AmendmentClaimsUnlandedDocsEdit reports whether an amendment statement claims design-seat
 // edits under docs/ (via design_sections or an F1/other-seat docs/ reading without
-// deferred_cases) when no docs/ commit was made by the design run.
-func AmendmentClaimsUnlandedDocsEdit(amendRaw []byte, pending []item.LeftUndoneEntry, conflictText string, docsCommitted bool) string {
+// deferred_cases) when no docs/ commit was made by the design run. The docs/ mention is read
+// from the statement itself: the conflict text carries the design-seat prompt boilerplate, which
+// names docs/ on every definition obstacle and would refuse every design-seat share.
+func AmendmentClaimsUnlandedDocsEdit(amendRaw []byte, pending []item.LeftUndoneEntry, docsCommitted bool) string {
 	if docsCommitted || len(amendRaw) == 0 {
 		return ""
 	}
@@ -520,19 +522,18 @@ func AmendmentClaimsUnlandedDocsEdit(amendRaw []byte, pending []item.LeftUndoneE
 		return fmt.Sprintf("amendment cites design_sections (%s) without committing any docs/ changes or deferring via deferred_cases; commit the docs/ edit on the lane, defer it via deferred_cases, or split ownership via split-statement.json", strings.Join(stmt.DesignSections, ", "))
 	}
 	hasDesignShare := false
+	mentionsDocs := false
 	for _, r := range stmt.Readings {
 		if strings.EqualFold(strings.TrimSpace(r.ShareSeat), "design") {
 			hasDesignShare = true
-			break
+		}
+		if strings.Contains(r.Quote, "docs/") || strings.Contains(r.Reading, "docs/") {
+			mentionsDocs = true
 		}
 	}
-	mentionsDocs := strings.Contains(conflictText, "docs/design/") || strings.Contains(conflictText, "docs/")
-	if !mentionsDocs {
-		for _, r := range stmt.Reasons {
-			if strings.Contains(r.Evidence, "docs/design/") || strings.Contains(r.Evidence, "docs/") {
-				mentionsDocs = true
-				break
-			}
+	for _, r := range stmt.Reasons {
+		if strings.Contains(r.Evidence, "docs/") {
+			mentionsDocs = true
 		}
 	}
 	pendingOtherSeatDocs := false

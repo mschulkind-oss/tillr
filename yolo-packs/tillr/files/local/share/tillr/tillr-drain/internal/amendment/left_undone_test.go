@@ -73,21 +73,26 @@ func TestLeftUndoneParsersAndFormatters(t *testing.T) {
 			{EntryID: "lu-1", CriterionID: "c5", Reason: item.LeftUndoneReasonOtherSeat, Evidence: "requires docs/design/spec.md"},
 		}
 		withSections := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"design_sections":["docs/design/spec.md#s1"]}`)
-		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, "", false); got == "" {
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, false); got == "" {
 			t.Fatal("expected refusal when design_sections is set without a docs/ commit")
 		}
-		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, "", true); got != "" {
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withSections, pendingDocs, true); got != "" {
 			t.Fatalf("expected allowed when docsCommitted=true, got %q", got)
 		}
 
 		withDefer := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"deferred_cases":[{"label":"d1","title":"Update design","case_text":"Update docs/design/spec.md"}],"remaining_followup":{"label":"rem","title":"Remaining","case_text":"Remaining"}}`)
-		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withDefer, pendingDocs, "", false); got != "" {
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(withDefer, pendingDocs, false); got != "" {
 			t.Fatalf("expected allowed when deferred_cases is set, got %q", got)
 		}
 
 		otherSeatNoDocsCommit := []byte(`{"reasons":[{"flaw":"F1","evidence":"docs/design/spec.md"}],"readings":[{"quote":"q","reading":"design owns it","share_seat":"design"}]}`)
-		if got := amendment.AmendmentClaimsUnlandedDocsEdit(otherSeatNoDocsCommit, pendingDocs, "", false); got == "" {
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(otherSeatNoDocsCommit, pendingDocs, false); got == "" {
 			t.Fatal("expected refusal when other-seat docs/design/ is claimed without a docs/ commit or deferral")
+		}
+
+		boilerplateShare := []byte(`{"reasons":[{"flaw":"F1","evidence":"slice table is design seat share"}],"readings":[{"quote":"update the slice table.","reading":"design seat marks slice","share_seat":"design"}]}`)
+		if got := amendment.AmendmentClaimsUnlandedDocsEdit(boilerplateShare, nil, false); got != "" {
+			t.Fatalf("expected allowed when the statement never names docs/, got %q", got)
 		}
 	})
 
