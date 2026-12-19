@@ -26,7 +26,7 @@ func main() {
 
 // nouns is the dispatch set, in the order the usage line prints it. A noun
 // has to be added here to be reachable; the wrapper never forwards unknown nouns.
-var nouns = []string{"store", "item", "land", "drain", "run", "gate", "view", "watch", "trace", "notify", "doctor", "operator", "policy", "scout"}
+var nouns = []string{"store", "item", "land", "drain", "run", "gate", "view", "watch", "trace", "notify", "doctor", "operator", "policy", "scout", "charter"}
 
 // dispatch is one invocation, resolved: the binary that answers it and the arguments it
 // is handed, unread.
@@ -71,6 +71,9 @@ func run(args []string) int {
 	}
 	if len(args) > 1 && args[0] == "run" && args[1] == "scout" {
 		return runScout(args[2:], os.Stdout, os.Stderr)
+	}
+	if len(args) > 0 && args[0] == "charter" {
+		return runCharter(args[1:], os.Stdout, os.Stderr)
 	}
 	d, err := resolve(args)
 	if err != nil {

@@ -207,17 +207,28 @@ func initFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to create")
 	fixture := fs.Bool("fixture", false, "mark the store as a fixture, which is what makes it seedable")
 	definitionPath := fs.String("definition", "", "validated definition file to record in the store")
+	charter := fs.String("charter", "", "charter name or bundle path to record in the store")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" {
 		return record.Envelope{}, usagef("init needs --store <path>")
 	}
+	if *definitionPath != "" && *charter != "" {
+		return record.Envelope{}, usagef("init accepts either --definition or --charter, not both")
+	}
 
 	// Validate before any directory or store is created.
 	var content []byte
 	var setDefinition bool
-	if *definitionPath != "" {
+	if *charter != "" {
+		var err error
+		content, err = readCharterDefinition(*path, *charter)
+		if err != nil {
+			return record.Envelope{}, usagef("%v", err)
+		}
+		setDefinition = true
+	} else if *definitionPath != "" {
 		var err error
 		content, err = readDefinitionFile(*definitionPath)
 		if err != nil {

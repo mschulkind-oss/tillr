@@ -199,6 +199,8 @@ type LaneStager struct {
 	Questions func(context.Context) QuestionSource
 	// GitEnv is extra NAME=value entries for git subprocesses; nil uses the process environment.
 	GitEnv []string
+	// CharterDir is the resolved charter bundle directory (if any), used to resolve relative brief_template paths.
+	CharterDir string
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design

@@ -81,6 +81,9 @@ func workflowRoot(directory string) string {
 		if info, err := os.Stat(filepath.Join(dir, "config", "tillr", "commands.json")); err == nil && !info.IsDir() {
 			return dir
 		}
+		if info, err := os.Stat(filepath.Join(dir, "commands.json")); err == nil && !info.IsDir() {
+			return dir
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break

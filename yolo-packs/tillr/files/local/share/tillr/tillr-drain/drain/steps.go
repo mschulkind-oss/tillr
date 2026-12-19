@@ -103,6 +103,8 @@ type ProcessSteps struct {
 	scopeOwnsMu sync.RWMutex
 	// TrunkRef names the landing branch; empty reads .tillr.toml or defaults to main.
 	TrunkRef string
+	// CharterDir is the resolved charter bundle directory (if any), used to resolve relative hooks.argv.
+	CharterDir string
 	// BackendsDir is where the backend's extractor lives, handed to `run exec` so the
 	// run's spend reaches the record. Empty omits `--backends-dir` so `run exec` resolves
 	// its own installed backends directory.

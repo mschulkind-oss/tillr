@@ -1,9 +1,17 @@
+CharterOverride
+CharterSearchDir
+CharterSearchDirs
 CheckAdapter
 CheckWorkflowGitTracked
+ListCharters
+RegisterCharterOverride
 ResolveBriefTemplate
 ResolveCharter
 ResolveCharterBriefTemplate
+ResolveCharterCommandsFile
+ResolveCharterRef
 ResolveCharterWorkflowFile
+ResolveHookArgv
 ResolveWorkflow
 ResolveWorkflowFile
 ResolvedCharter

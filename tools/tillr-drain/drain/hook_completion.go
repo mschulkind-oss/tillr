@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -91,7 +92,8 @@ func (s *ProcessSteps) RunCompleteItemHook(ctx context.Context, itemID, runID, a
 	if err != nil {
 		return fault(err)
 	}
-	argv := append(append([]string{}, d.Hooks.Argv...), "complete-item", "--item", itemID, "--run", runID, "--store", db, "--root", root, "--artifact-dir", absArtifactDir)
+	resolvedHooks := setupcheck.ResolveHookArgv(s.CharterDir, d.Hooks)
+	argv := append(append([]string{}, resolvedHooks.Argv...), "complete-item", "--item", itemID, "--run", runID, "--store", db, "--root", root, "--artifact-dir", absArtifactDir)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
 	childSpec(append(withoutProcessEnv(s.baseEnv(), "TILLR_NON_LANDING"), "TILLR_NON_LANDING=1"), s.LaneRoot).Apply(cmd)

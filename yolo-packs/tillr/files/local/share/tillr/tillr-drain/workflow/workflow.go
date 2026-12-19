@@ -1106,7 +1106,13 @@ func ResolvePrecondition(root string, pre *WorkflowPrecondition) error {
 }
 
 func resolveCommandRef(root, ref string, flags map[string]any) ([]string, error) {
-	raw, err := os.ReadFile(filepath.Join(root, "config/tillr/commands.json"))
+	cmdPath := filepath.Join(root, "config/tillr/commands.json")
+	if resolved, ok, err := setupcheck.ResolveCharterCommandsFile(root); err != nil {
+		return nil, fmt.Errorf("command-registry: %w", err)
+	} else if ok {
+		cmdPath = resolved
+	}
+	raw, err := os.ReadFile(cmdPath)
 	if err != nil {
 		return nil, fmt.Errorf("command-registry: %w", err)
 	}

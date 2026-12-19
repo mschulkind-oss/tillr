@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,13 +25,57 @@ func readDefinitionFile(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			if builtinRaw, ok := definition.BuiltinDefinitionBytes(strings.TrimSpace(path)); ok {
+			trimmed := strings.TrimSpace(path)
+			if builtinRaw, ok := definition.BuiltinDefinitionBytes(trimmed); ok {
 				if _, readErr := definition.Read(bytes.NewReader(builtinRaw)); readErr != nil {
 					return nil, readErr
 				}
 				return builtinRaw, nil
 			}
+			if charterRaw, charterErr := readCharterDefinition("", trimmed); charterErr == nil {
+				return charterRaw, nil
+			}
 		}
+		return nil, err
+	}
+	if _, err := definition.Read(bytes.NewReader(raw)); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func repoRootFromStore(storePath string) string {
+	if strings.TrimSpace(storePath) == "" {
+		return ""
+	}
+	absStore, err := filepath.Abs(storePath)
+	if err != nil {
+		return ""
+	}
+	storeDir := filepath.Dir(absStore)
+	if filepath.Base(storeDir) != ".tillr" {
+		return ""
+	}
+	return filepath.Dir(storeDir)
+}
+
+func readCharterDefinition(storePath, ref string) ([]byte, error) {
+	resolved, err := setupcheck.ResolveCharterRef(repoRootFromStore(storePath), ref)
+	if err != nil {
+		return nil, err
+	}
+	if resolved.Builtin {
+		raw, ok := definition.BuiltinDefinitionBytes(resolved.Name)
+		if !ok {
+			return nil, fmt.Errorf("built-in charter %q definition not found", resolved.Name)
+		}
+		if _, err := definition.Read(bytes.NewReader(raw)); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	}
+	raw, err := os.ReadFile(resolved.DefinitionPath)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := definition.Read(bytes.NewReader(raw)); err != nil {
@@ -99,19 +144,32 @@ func definitionFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("definition")
 	path := fs.String("store", "", "existing store whose definition to read or replace")
 	input := fs.String("set", "", "validated definition file to replace the stored declaration")
+	charter := fs.String("charter", "", "charter name or bundle path to replace the stored declaration")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" {
 		return record.Envelope{}, usagef("definition needs --store <path>")
 	}
+	if *input != "" && *charter != "" {
+		return record.Envelope{}, usagef("definition accepts either --set or --charter, not both")
+	}
 	var content []byte
-	if *input != "" {
+	setDef := false
+	if *charter != "" {
+		var err error
+		content, err = readCharterDefinition(*path, *charter)
+		if err != nil {
+			return record.Envelope{}, usagef("%v", err)
+		}
+		setDef = true
+	} else if *input != "" {
 		var err error
 		content, err = readDefinitionFile(*input)
 		if err != nil {
 			return record.Envelope{}, usagef("%v", err)
 		}
+		setDef = true
 	}
 	ctx := context.Background()
 	if env, code := schemaGate(ctx, *path, "definition"); code != record.ExitOK {
@@ -119,7 +177,7 @@ func definitionFace(args []string) (record.Envelope, int) {
 	}
 	var s *store.Store
 	var err error
-	if *input == "" {
+	if !setDef {
 		s, err = store.OpenRead(ctx, *path)
 	} else {
 		s, err = store.Open(ctx, *path, false)
@@ -129,7 +187,7 @@ func definitionFace(args []string) (record.Envelope, int) {
 	}
 	defer s.Close()
 	var result definition.Record
-	if *input == "" {
+	if !setDef {
 		result, err = definition.ForStore(ctx, s)
 	} else {
 		result, err = definition.Set(ctx, s, content)

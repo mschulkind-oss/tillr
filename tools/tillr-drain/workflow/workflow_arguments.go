@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 )
 
 // WorkflowArgument declares a typed parameter. Most bounds string and piece lists.
@@ -217,7 +218,13 @@ func WorkflowCheckArguments(root, p string) ([]map[string]any, error) {
 		case "pieces":
 			args[name] = []any{map[string]any{"id": "check", "seat": "build", "access": "read_only", "prompt": "check"}}
 		case "command":
-			raw, err := os.ReadFile(filepath.Join(root, "config/tillr/commands.json"))
+			cmdPath := filepath.Join(root, "config/tillr/commands.json")
+			if resolved, ok, err := setupcheck.ResolveCharterCommandsFile(root); err != nil {
+				return nil, fmt.Errorf("command-registry: %w", err)
+			} else if ok {
+				cmdPath = resolved
+			}
+			raw, err := os.ReadFile(cmdPath)
 			if err != nil {
 				return nil, fmt.Errorf("command-registry: %w", err)
 			}
