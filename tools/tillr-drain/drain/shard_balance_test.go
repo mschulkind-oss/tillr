@@ -2,6 +2,7 @@ package drain
 
 import (
 	"bufio"
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -353,8 +354,13 @@ func TestPassingAfterFailure(t *testing.T) {}
 	second := runGit(t, repo, "rev-parse", "HEAD")
 
 	// 1. Failing roll records failing test name and shard runner failure line in drain.roll-failed.
+	// Seed a rolled proof where tillr-drain passed so the deliberate failure is a ratchet regression.
+	if err := roll.SaveRollProof(live, roll.RollProof{Revision: first, PassedModules: []string{"tillr-drain"}, FailedModules: []string{}, TotalPassedTests: 1}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("FAIL_IN_ROLL", "1")
-	_, rollErr := roll.Roll(repo, live, true, second, nil)
+	var rollStderr bytes.Buffer
+	_, rollErr := roll.Roll(repo, live, true, second, &roll.Deps{Stderr: &rollStderr})
 	var rf *roll.RollFailedError
 	if !errors.As(rollErr, &rf) {
 		t.Fatalf("expected *roll.RollFailedError, got %T: %v", rollErr, rollErr)
@@ -371,10 +377,14 @@ func TestPassingAfterFailure(t *testing.T) {}
 	if err := json.Unmarshal([]byte(payloadJSON), &failedPayload); err != nil {
 		t.Fatal(err)
 	}
-	if failedPayload.Step != "test tillr-drain" {
-		t.Fatalf("step = %q, want %q", failedPayload.Step, "test tillr-drain")
+	if failedPayload.Step != "verify modules" {
+		t.Fatalf("step = %q, want %q", failedPayload.Step, "verify modules")
 	}
-	detail := failedPayload.Detail
+	if !strings.Contains(failedPayload.Detail, "regressed modules that passed in the rolled revision: tillr-drain") {
+		t.Fatalf("expected ratchet regression detail:\n%s", failedPayload.Detail)
+	}
+	// The shard failure details are reported while scoring the module, before the refusal.
+	detail := rollStderr.String()
 	if !strings.Contains(detail, "example.invalid/tillr-drain shard ") || !strings.Contains(detail, "failed (exit 1): TestFailingInRoll") {
 		t.Fatalf("unexpected shard failure header in detail:\n%s", detail)
 	}
