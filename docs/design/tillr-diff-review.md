@@ -2,7 +2,7 @@
 title: "Before an item's commits land, an agent with no memory of writing them reads the diff and checks it against what was claimed"
 status: in-review
 stage: DESIGN
-updated: 2026-12-03
+updated: 2026-12-19
 tags:
   - tillr
   - landing
@@ -10,7 +10,12 @@ tags:
   - judge
   - design
 summary: "Every in-scope code or config landing under [review] in .tillr.toml (OQ-RJ2) gets one post-gate review before landing, by a fresh read-only agent on the review seat alongside any parallel compliance check: it reads the diff, the item, and the tree, omitting missing-test when every in-scope file is config or prose (D-RJ3). Documents-only and out-of-scope landings skip the landing review (D-DR2, OQ-RJ2), objections return uncounted to the writing session, and an identical repeat stops for the owner (OQ-DR2)."
-next: "dr1 (ee9aa561) and post-gate [review] scope, diff-review runner, return routing, and identical-repeat owner stops in rj1–rj4 (7324c8b2, 850ea0dd, ff8c177d) are built; unifying pre-gate workflow/criterion judgment, cannot-judge movers, tillr-view/why surfacing, and live spend measurement remain in dr2–dr6 (tillr-diff-review-plan.md) while OQ-DR3 stays blocked on live operation."
+next: "dr1 (ee9aa561) and post-gate [review] scope, diff-review runner, return routing, and identical-repeat owner stops in rj1–rj4 (7324c8b2, 850ea0dd, ff8c177d) are built; unifying pre-gate workflow/criterion judgment, cannot-judge movers, tillr-view/why surfacing, and live spend measurement remain in dr2–dr6 (tillr-diff-review-plan.md) while OQ-DR3 stays blocked on live operation; OQ-DR4 (judges that ratchet) waits for the owner."
+design-audit:
+  content-sha256: "b1576f415b03c5bd092ef2cab7b361a5d88488d03564f73bb1d649931a8314ee"
+  open-oqs:
+    - OQ-DR3
+    - OQ-DR4
 ---
 
 # Before an item's commits land, an agent with no memory of writing them reads the diff and checks it against what was claimed
@@ -27,7 +32,7 @@ next: "dr1 (ee9aa561) and post-gate [review] scope, diff-review runner, return r
 
 **Start at [Section 4](#4-one-reader-and-what-stands-in-its-way).** [Section 5](#5-the-three-outcomes) has the outcomes and [Section 8](#8-cost) the cost.
 
-**Needs your ruling:** None. Eleven designer's decisions (`D-DR3` through `D-DR13`, with `D-DR6` superseded) await review in the [Decision Ledger](#decision-ledger); one question in [Open Questions](#open-questions) ([`OQ-DR3`](#OQ-DR3)) is blocked until live reviews run.
+**Needs your ruling:** [`OQ-DR4`](#OQ-DR4), whether a re-review's non-blocking findings may land as a follow-up request (raised 2026-12-19 by [Judges that ratchet](./judge-ratchet-convergence.md)). Eleven designer's decisions (`D-DR3` through `D-DR13`, with `D-DR6` superseded) await review in the [Decision Ledger](#decision-ledger); [`OQ-DR3`](#OQ-DR3) in [Open Questions](#open-questions) is blocked until live reviews run.
 
 **Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](../reference/tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
 
@@ -100,7 +105,7 @@ The trigger is exact: a gate run on a candidate ended pass, the candidate touche
 **Project `[review]` scope replaces the ad-hoc documents-only list ([`OQ-RJ2`](./tillr-review-rules.md#OQ-RJ2)).** On 2026-11-20 (`c92f06c1`), the owner generalized `D-DR2`'s documents-only skip into explicit `[review]` scope in `.tillr.toml`: *"We can have an in-scope and an out-of-scope. Let's keep the PyFork stuff and PyExtensions in scope. Tiller is in scope. Everything else is out of scope. Out-of-scope stuff can skip whatever landing review."* In `tools/tillr/settings/review.go` and `tools/tillr-drain/internal/postgatereview/classify.go`:
 
 - When `.tillr.toml` sets `[review] in_scope` and/or `out_of_scope` (for example in a multi-project repository: `tools/tillr*/**`, `tools/gate/**`, `yolo-packs/**`, `.agents/skills/**`, `AGENTS.md`, `.tillr.toml`, and `config/tillr/**`, plus `pi-fork/**` and `pi-extensions/**` when present), a non-`docs/**` path is in scope iff it matches `in_scope` (when non-empty) and does not match `out_of_scope`.
-- When `.tillr.toml` omits `[review]` (as in this standalone `tillr` repository's `.tillr.toml`), every path outside `document_paths` (`docs/**/*.md` on [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json), `D-DR7`) defaults to in-scope so `D-DR2`'s documents-only skip still works with zero configuration.
+- When `.tillr.toml` omits `[review]` (as in this standalone `tillr` repository's `.tillr.toml`), every path outside `document_paths` (`docs/**/*.md` on the former `tools/tillr/definition/landing.json`, retired in `65e0e34e`, `D-DR7`) defaults to in-scope so `D-DR2`'s documents-only skip still works with zero configuration.
 - **Config-and-prose `missing-test` exemption ([`D-RJ3`](./tillr-review-rules.md#D-RJ3), designer's decision; the owner may overturn this).** When every in-scope path on a candidate is configuration or prose (`*.toml`, `*.json`, `*.yaml`, `*.yml`, `*.md`, `Justfile`, `.gitignore`, `.agents/skills/**`, `yolo-packs/**`), the landing review still checks defects, boundaries, and scope while `reviewcheck.ExemptFromMissingTest` (`tools/tillr-drain/internal/reviewcheck/landing.go`) strips `missing-test` from the prompt and rejects any `missing-test` finding at validation.
 
 | Landing | Reviewed | Why |
@@ -139,7 +144,7 @@ So the design is to **make that review run for every code landing**, with one br
 
 | Obstacle | What changes |
 | :--- | :--- |
-| **Judgment is opt-in.** It runs only when an item asks (`judge_mode == "agent"`) or a workflow names an evaluator | The review runs for every code landing (`D-DR1`, `D-DR3`). Standing `item_grants` are already gone ([`migrateJudgeSteps`](../../tools/tillr/store/judge_migration.go)); the default code-landing review retires `verification-only` criteria without an opt-in, while workflows that declare `judge_classes` keep those classes and `owner-only` remains human-only (`D-DR5`) |
+| **Judgment is opt-in.** It runs only when an item asks (`judge_mode == "agent"`) or a workflow names an evaluator | The review runs for every code landing (`D-DR1`, `D-DR3`). Standing `item_grants` are already gone (`archiveJudgeGrants` in [`tools/tillr-item/schema/migrations.go`](../../tools/tillr-item/schema/migrations.go)); the default code-landing review retires `verification-only` criteria without an opt-in, while workflows that declare `judge_classes` keep those classes and `owner-only` remains human-only (`D-DR5`) |
 | **Criterion-only verdicts.** [`CheckJudge`](../../tools/tillr-item/item/judge.go) requires at least one criterion entry and attaches findings only under criteria | The verdict file allows zero criterion entries when the item has zero criteria, keeps one entry per criterion otherwise, and gains top-level diff findings from the closed category list ([Section 5.2](#52-an-objection)) alongside required `examined` path coverage (`D-DR10`, `D-DR11`) |
 | **Ordinary judge refusals still hold, and multi-writer routing is whole-candidate.** Workflow `verify` refusals (`RefusalVerifyNotDone`) already return to `WorkerSession` unless `plan-wrong:` triggers replanning ([`verifyBuildReturn`](../../tools/tillr-drain/drain/worker_session.go)), whereas compatibility judge `not-done` still holds under `eval-failed` ([`settleJudgeFailure`](../../tools/tillr-drain/drain/judge.go)) and `collectVerifyFeedback` ([`verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go)) compares exact reason wording | Every landing-review objection returns uncounted to the session that wrote the change (or the writer of the named path in a multi-writer workflow), and repeat detection uses the wording-independent evidence key (`D-DR9`, `D-DR10`) |
 | **The judge is a step of the loop, not a node.** It swaps the worker's brief and session in the lane for the length of the review | It stays a step until the graph executor is built, moved after a green gate (`D-DR4`) and recorded as a run with its own id |
@@ -217,7 +222,7 @@ No retry count stops them, per [the graph design's rule R1](./tillr-graph-is-the
 
 **An identical repeat stops and waits for the owner.** The evidence key of an objection is the sorted set of the criterion ids not met and of each finding's category and path. Wording is not in the key, because a model words the same objection differently each time. When an objection's key equals that of an earlier objection in the item's chain, no dismissal mechanism runs and no third turn goes to the worker ([`OQ-DR2`](#OQ-DR2)): the item stops and waits for the owner, with the repeated objection and the worker's reason shown on the item's page. What lasting rule should replace that stop is [`OQ-DR3`](#OQ-DR3).
 
-The weak point is a chain in which every objection is new, which never repeats. It is visible at the top of the draining list, which is ordered by spend, and the owner can object on any item.
+The weak point is a chain in which every objection is new, which never repeats. It is visible at the top of the draining list, which is ordered by spend, and the owner can object on any item. A draft design for that chain, [Judges that ratchet](./judge-ratchet-convergence.md), proposes bounding what a re-review blocks on and labelling each refusal; whether a candidate may land with a non-blocking finding open is [`OQ-DR4`](#OQ-DR4).
 
 ### 5.5 Failure cases
 
@@ -332,8 +337,8 @@ There is no spend target ([`OQ-GP3`](./tillr-graph-is-the-path.md#decision-ledge
 Steps 1 to 4 map to concrete build tasks `dr1` through `dr6` in [`tillr-diff-review-plan.md`](./tillr-diff-review-plan.md). Step 5 waits on the graph executor in [the graph design](./tillr-graph-is-the-path.md). [`OQ-DR3`](#OQ-DR3) holds nothing here.
 
 1. **Review every code landing after its gate run passes (`dr1`, `dr2`, `dr6`).**
-   - *Changes:* `document_paths` (`["docs/**/*.md"]`) on [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json); top-level diff findings, zero-criteria support, and `examined` coverage checks in [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and [`judge.go`](../../tools/tillr-item/item/judge.go); pure path-classification, two-part diff, brief, and evidence-key helpers in `tools/tillr-drain/internal/diffreview/`; post-gate execution of `judgeCandidate` on the `review` seat with documents-only and automatic-revert exemptions and deferred workflow evaluator execution; `seats.review` aligned to `pi-build` in [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json) and validated at loop startup.
-   - *Files:* [`tools/tillr/definition/`](../../tools/tillr/definition/), [`tools/tillr-item/item/`](../../tools/tillr-item/item/), `tools/tillr-drain/internal/diffreview/`, [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [`plan.go`](../../tools/tillr-drain/drain/plan.go), [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json), [`config/tillr/workflows/planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), and [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md).
+   - *Changes:* `document_paths` (`["docs/**/*.md"]`) on `tools/tillr/definition/landing.json` (since retired in `65e0e34e`); top-level diff findings, zero-criteria support, and `examined` coverage checks in [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and [`judge.go`](../../tools/tillr-item/item/judge.go); pure path-classification, two-part diff, brief, and evidence-key helpers in `tools/tillr-drain/internal/diffreview/`; post-gate execution of `judgeCandidate` on the `review` seat with documents-only and automatic-revert exemptions and deferred workflow evaluator execution; `seats.review` aligned to `pi-build` in [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json) and validated at loop startup.
+   - *Files:* [`tools/tillr/definition/`](../../tools/tillr/definition/), [`tools/tillr-item/item/`](../../tools/tillr-item/item/), `tools/tillr-drain/internal/diffreview/`, [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) (moved to `internal/planner` since), [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json), [`config/tillr/workflows/planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), and [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md).
    - *Done when:* a test candidate with a planted debug line is held from landing with a finding that names the place; one that misses a criterion is held with that criterion's id; a clean one lands with the reviewer's verdict on each `verification-only` criterion; a documents-only candidate and an automatic revert land with no review; a second land attempt starts no second review; and one real review has run (`dr6`), with its spend recorded in [Section 8](#8-cost).
 2. **Return an objection to the session that wrote the change, and stop for the owner on an identical repeat (`dr3`).**
    - *Files:* [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`returned.go`](../../tools/tillr-drain/drain/returned.go), [`worker_session.go`](../../tools/tillr-drain/drain/worker_session.go), [`verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go), [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go), [`tools/tillr-drain/faults/`](../../tools/tillr-drain/faults/), and [`tools/tillr-drain/holdrules/`](../../tools/tillr-drain/holdrules/).
@@ -391,7 +396,29 @@ These land with the build once the owner reviews the `D-DR` rows.
 
 ## Open Questions
 
-1. 🔒 **OQ-DR3: Once a live review hits a repeated objection, what lasting rule settles a repeated disagreement between reviewer and worker?**
+1. 💬 **OQ-DR4: When a re-review's only findings are ones [`D-JR1`](./judge-ratchet-convergence.md#D-JR1) classifies as non-blocking, may the candidate land with those findings filed as one follow-up request?**
+
+   Raised 2026-12-19 by [Judges that ratchet](./judge-ratchet-convergence.md), from an operator-filed request about judges that keep an item looping by raising a new minor point on each re-review after the worker fixed every earlier one ([Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) names that chain as this design's weak point). Under the designer's decision `D-JR1`, a re-review still reads everything but blocks only on an unfixed earlier finding, a finding inside the lines changed since the last review, a `secret` or `removed-check` finding, or a finding that cites an item criterion or a recorded decision. Any other new finding is recorded as non-blocking. This question is what happens to such a finding.
+
+   It is the owner's call because two owner rulings stand in the way of landing with an open finding. [`D-DR1`](#D-DR1) made this review a requirement, and its pass needs "no finding". [`D-JL10`](../reference/tillr-judge-and-lifecycle.md#D-JL10) returns "every unanswered finding" to the worker. Partial landing ([`D-JL42`](../reference/tillr-judge-and-lifecycle.md#D-JL42)) was ruled for unfinished criteria, not for open findings.
+
+   **Options:**
+
+   - **Option A (land, and file every non-blocking finding as a follow-up):** The candidate goes through the gate and the lander like a pass. In the same store write as the landing, one follow-up request is filed with the findings as its words (category, path, line, what and why), keyed on the item and the landed commit so a replay files nothing twice, the same key `D-JL42` uses. It links back to the item and the commit and is an ordinary `in-queue` request with the four standard criteria. Every safety, regression, unfixed and stated-rule finding still blocks under `D-JR1`. This amends the pass condition of `D-DR1` for re-reviews only and narrows ending 1b of `D-JL10` to blocking findings.
+   - **Option B (as A, but a `bug` finding still blocks):** Only `accidental`, `unrelated`, `message-mismatch` and `missing-test` findings go to the follow-up. A new `bug` claim on lines outside the changed lines still returns to the worker. This keeps more of `D-DR1`, but most speculative edge cases arrive as `bug` claims, so much of the loop stays.
+   - **Option C (do not land with an open finding):** Non-blocking findings still return to the worker as today, but carry the non-blocking mark, and the refusal is labelled under the designer's decision [`D-JR2`](./judge-ratchet-convergence.md#D-JR2). The breaker and whale see the loop ([`D-JR3`](./judge-ratchet-convergence.md#D-JR3)); the loop itself is not shortened. `D-DR1` and `D-JL10` are unchanged.
+
+   <!-- vantage: question id=OQ-DR4 leaning="Option A: the first review read the same lines and did not flag them, every regression, safety and stated-rule finding still blocks, and the finding is kept as tracked work instead of another attempt." -->
+
+   _Leaning:_ Option A, the designer's. The first review read the same lines and did not flag them. Every regression, safety and stated-rule finding still blocks. The late finding is kept as tracked work rather than spent as another attempt.
+
+   Holds the bounded re-review's intake classification (`jr3` in [Judges that ratchet](./judge-ratchet-convergence.md#7-build-items-and-what-done-looks-like)); its convergence label and breaker text (`jr1`, `jr2`) wait on no answer.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+2. 🔒 **OQ-DR3: Once a live review hits a repeated objection, what lasting rule settles a repeated disagreement between reviewer and worker?**
 
    A reviewer objects to a change, the worker keeps the change and explains why, and a fresh reviewer raises the same objection. Until this is ruled the item stops and shows the owner the objection and the worker's reason.
 
