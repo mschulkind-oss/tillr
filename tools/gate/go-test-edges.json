@@ -81,6 +81,7 @@
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
       ],
       "github.com/mschulkind-oss/tillr-store": [
+        "TestExternalCharterBundleLoopCheckZeroCopy",
         "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-view": [
