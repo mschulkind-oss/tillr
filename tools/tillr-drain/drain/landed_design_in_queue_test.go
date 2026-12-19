@@ -2,10 +2,12 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -34,6 +36,26 @@ func TestLandedDesignRunInQueueDoesNotRaiseCandidateRecordMismatch(t *testing.T)
 		return nil
 	})
 
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Prerequisites = []string{definition.PrerequisiteDesignDocument, definition.PrerequisiteDesignQuestions}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defStore, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, defStore, raw); err != nil {
+		_ = defStore.Close()
+		t.Fatal(err)
+	}
+	if err := defStore.Close(); err != nil {
+		t.Fatal(err)
+	}
 	indexFile := filepath.Join(t.TempDir(), "index.json")
 	writeZeroOQFile(t, indexFile, `{"index":{"config":{"stages":{"DECIDED":"ready"}},"documents":[{"path":"`+designDoc+`","stage":"DECIDED","status":"accepted","questions":[]}]}}`)
 
