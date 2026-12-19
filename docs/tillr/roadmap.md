@@ -109,6 +109,7 @@ Held below the release cutoff until Milestones 1 through 3 drain. Holds the rema
 - **Judge fail with `RESULT: done` routing:** Ensure a judge `Verdict: FAIL` never routes to gate/landing even if the agent also emitted `RESULT: done`.
 - **Context DAG, seat backtests, and Observatory `/trace` polish:** Run the unified Context DAG and Designer Context pass, run `plan`/`judge`/`design` seat backtests on Stage 3's blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [observatory redesign](../reference/observatory-redesign.md).
 - **Lean-charter consumer retro follow-ups:** Auto-file follow-up fix items from structured split closing-check defects, collapse duplicate `drain-item-fifth-attempt` / `repeated-refusals` alerts when a split is advancing, and add a lightweight periodic post-landing smoke signal for repos without `refs/tillr/green`.
+- **Stale-base doc-block retirement:** When `retireDocumentBlock` does not find an item's document block in a candidate whose `base_sha` predates the block's addition on trunk, classify as `stale-base` / defer retirement to trunk rebase instead of holding `settle-failed` + `design` conflict.
 
 ## Recently shipped
 
