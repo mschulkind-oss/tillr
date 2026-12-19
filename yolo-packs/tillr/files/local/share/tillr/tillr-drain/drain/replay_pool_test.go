@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,8 +268,10 @@ PY`)
 	}
 	done := make(chan result, concurrency)
 	for i := 0; i < concurrency; i++ {
+		// Distinct check sets keep replayFlights from coalescing the replays into one run.
+		checks := []string{fmt.Sprintf("unit-%d", i)}
 		go func() {
-			out, err := steps.Replay(context.Background(), Candidate{}, tip, []string{"unit"})
+			out, err := steps.Replay(context.Background(), Candidate{}, tip, checks)
 			done <- result{out: out, err: err}
 		}()
 	}
