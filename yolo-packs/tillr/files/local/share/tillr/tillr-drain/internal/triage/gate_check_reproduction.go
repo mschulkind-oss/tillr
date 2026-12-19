@@ -53,6 +53,12 @@ func (d gateDeclaration) runsRef(root string, ref justRef) bool {
 	return false
 }
 
+// runsMakeRef reports whether the declaration's command, run from root, runs the make target ref,
+// directly or inside `sh -c` or `bash -c`.
+func (d gateDeclaration) runsMakeRef(root string, ref makeRef) bool {
+	return containsMakeRef(makeRefsIn(root, root, d.commandText()), ref)
+}
+
 // justRefsIn names the recipes the just calls in command run from directory cwd, every recipe of
 // every call (see justCalls), each once, in order, with the directory its recipe runs in. A call
 // that names no recipe runs the default recipe of its justfile (see parseJustCall).
@@ -186,7 +192,7 @@ func GateCheckReproductions(root, command, evidence string) (cmds, none []string
 		return nil, nil
 	}
 	used := map[string]bool{}
-	for _, r := range wholeSuiteRefs(root, root, command) {
+	choose := func(label string, runs func(gateDeclaration) bool) {
 		var kept []gateDeclaration
 		for _, d := range decls {
 			if d.Scope != "tree" {
@@ -195,17 +201,23 @@ func GateCheckReproductions(root, command, evidence string) (cmds, none []string
 			if _, ok := gateTierRank[d.Tier]; !ok {
 				continue
 			}
-			if d.runsRef(root, r) {
+			if runs(d) {
 				kept = append(kept, d)
 			}
 		}
 		d, ok := chooseGateCheck(kept, evidence, used)
 		if !ok {
-			none = append(none, r.label(root))
-			continue
+			none = append(none, label)
+			return
 		}
 		used[d.ID] = true
 		cmds = append(cmds, gateCheckCommand(d))
+	}
+	for _, r := range wholeSuiteRefs(root, root, command) {
+		choose(r.label(root), func(d gateDeclaration) bool { return d.runsRef(root, r) })
+	}
+	for _, m := range makeWholeSuiteRefs(root, root, command) {
+		choose(m.label(root), func(d gateDeclaration) bool { return d.runsMakeRef(root, m) })
 	}
 	return cmds, none
 }

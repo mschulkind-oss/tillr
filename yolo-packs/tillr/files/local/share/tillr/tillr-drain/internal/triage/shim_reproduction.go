@@ -93,9 +93,29 @@ func commandRunsWholeSuiteRec(root, cwd, command string, seen map[string]bool, d
 			if goTestSubcommandIsWhole(root, dir, toks[1:]) {
 				found = true
 			}
+		case "make", "gmake", "bsdmake":
+			if makeCallReaches(root, dir, toks[1:], seen, depth+1, rec) {
+				found = true
+			}
 		}
 	})
 	return found
+}
+
+// makeCallReaches reports whether the make call args, run from dir, builds a target that reaches a
+// whole-suite go test (see makeTargetReaches). A call whose makefile or target cannot be read is
+// not classified.
+func makeCallReaches(root, dir string, args []string, seen map[string]bool, depth int, rec *shimRecord) bool {
+	inv, ok := readMakeInvocation(root, dir, args)
+	if !ok {
+		return false
+	}
+	for _, t := range inv.targets {
+		if makeTargetReaches(root, inv.file, t, seen, depth, rec) {
+			return true
+		}
+	}
+	return false
 }
 
 // shimEnv is the shell variables a command sees at one point of a script: the values set so far
