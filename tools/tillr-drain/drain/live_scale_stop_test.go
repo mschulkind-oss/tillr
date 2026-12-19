@@ -298,6 +298,10 @@ while [ ! -f "$FRESH_LANES_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$FRESH_LANES
 }
 
 func TestStartupLaneProvenanceForDefaultZeroNegativeAndInPlaceRestart(t *testing.T) {
+	// An owner's exported lane target would win over the default this case asserts; t.Setenv
+	// restores the original value when the case ends.
+	t.Setenv("TILLR_DRAIN_LANES", "")
+	os.Unsetenv("TILLR_DRAIN_LANES")
 	f := newLoopFixture(t, stub(t, "noop-worker", `printf 'RESULT: done\n'`))
 	fixtureAt(t, f.store)
 	policy := filepath.Join(scratch(t, "prov-policy"), "policy.json")
