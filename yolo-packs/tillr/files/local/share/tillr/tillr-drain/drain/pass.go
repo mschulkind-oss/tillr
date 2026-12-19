@@ -5594,7 +5594,8 @@ var effectfulPassSteps = []effectfulPassStep{
 }
 
 // observeCutoffStalled records whether the drain is stalled above an active release cutoff:
-// nothing runs or is ready above it while stuck holds remain there. It classifies the same plans
+// stuck holds remain above it while nothing runs or is ready anywhere in the loop. A running or
+// ready item below the cutoff keeps the condition clear. It classifies the same plans
 // the why summary does (cutoffsplit.Classify over the planner's membership), so the alert and
 // the summary agree.
 func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplication, at time.Time) error {
@@ -5604,6 +5605,9 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 	var above cutoffsplit.AboveCounts
 	var below cutoffsplit.BelowCounts
 	cutoff := ""
+	// loopRunning and loopReady count the whole loop, items on both sides of the cutoff, the
+	// way tillr-drain why counts summary.running and summary.could_run. A stall needs both at 0.
+	var loopRunning, loopReady int
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -5636,6 +5640,14 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 			if err != nil {
 				return err
 			}
+			if !declined {
+				switch {
+				case d.From == "running":
+					loopRunning++
+				case d.Action != ActionHold:
+					loopReady++
+				}
+			}
 			cutoffsplit.Add(&above, &below, d.ItemID,
 				cutoffsplit.Classify(membership[d.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", declined))
 		}
@@ -5652,9 +5664,11 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 		StuckHeld:    above.StuckHeld,
 		Blocked:      above.Blocked,
 		BelowHeld:    below.Held,
+		LoopRunning:  loopRunning,
+		LoopReady:    loopReady,
 		StuckHeldIDs: above.TopStuck(5),
 	}
-	stalled := cutoff != "" && above.Stalled()
+	stalled := cutoff != "" && above.StuckHeld > 0 && loopRunning == 0 && loopReady == 0
 	_, err = storelog.RecordCutoffStalled(ctx, l.cfg.Store, l.currentSessionID(), stalled, fact, at)
 	return err
 }

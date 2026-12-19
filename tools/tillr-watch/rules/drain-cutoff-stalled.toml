@@ -1,6 +1,7 @@
 # Alert when the drain is stalled above an active release cutoff: for ten minutes nothing runs
-# or is ready above the cutoff while stuck holds (conflict, retry breaker, mechanical) remain
-# above it. Items held behind the cutoff do not count; the cutoff is not the stall.
+# or is ready anywhere in the loop, on either side of the cutoff, while stuck holds (conflict,
+# retry breaker, mechanical) remain above it. Items held behind the cutoff do not count; the
+# cutoff is not the stall. A running or ready item below the cutoff keeps the stall clear.
 #
 # The drain emits drain.cutoff-stalled once per stalled transition, and again whenever the stuck
 # count or the stuck item set above the cutoff changes while the stall persists, so the alert
@@ -25,7 +26,7 @@ threshold_duration = "10m"
 window = "24h"
 
 [rule.guidance]
-summary = "The drain has been stalled for {{elapsed}} above release cutoff {{event.cutoff}}: nothing runs or is ready above it, and {{event.stuck_held}} item(s) stay stuck in holds above the cutoff ({{event.stuck_held_ids}}). Items held behind the cutoff ({{event.below_held}}) wait for it."
+summary = "The drain has been stalled for {{elapsed}} above release cutoff {{event.cutoff}}: nothing runs or is ready anywhere in the loop ({{event.loop_running}} running, {{event.loop_ready}} ready), and {{event.stuck_held}} item(s) stay stuck in holds above the cutoff ({{event.stuck_held_ids}}). Items held behind the cutoff ({{event.below_held}}) wait for it."
 check = [
   "Run tillr drain why to see the above-cutoff and below-cutoff counts and the hold reason for each stuck item ({{event.stuck_held_ids}}).",
 ]

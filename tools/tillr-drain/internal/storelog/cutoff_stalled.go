@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// CutoffStalledKind records that a release cutoff is active while nothing runs or is ready
-	// above it and stuck holds remain there.
+	// CutoffStalledKind records that a release cutoff is active while stuck holds remain above it
+	// and nothing runs or is ready anywhere in the loop.
 	CutoffStalledKind = "drain.cutoff-stalled"
 	// CutoffStalledClearedKind records that the cutoff-stalled condition cleared.
 	CutoffStalledClearedKind = "drain.cutoff-stalled-cleared"
@@ -35,6 +35,8 @@ type CutoffStalledFact struct {
 	StuckHeld    int      `json:"stuck_held"`
 	Blocked      int      `json:"blocked"`
 	BelowHeld    int      `json:"below_held"`
+	LoopRunning  int      `json:"loop_running"`
+	LoopReady    int      `json:"loop_ready"`
 	StuckHeldIDs []string `json:"stuck_held_ids,omitempty"`
 }
 

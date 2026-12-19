@@ -305,3 +305,82 @@ func TestObserveCutoffStalledRecordsStuckCountChangeWithSameIDs(t *testing.T) {
 		t.Fatalf("count update TS = %d, want original stall start %d", sample.TS, want)
 	}
 }
+
+// runningBelowCutoff is a below-cutoff item whose run is live: its decision is a dispatch from
+// running, which the loop counts as running wherever the item sits.
+func runningBelowCutoff(itemID string) plannedApplication {
+	return plannedApplication{decision: Decision{ItemID: itemID, Action: ActionDispatch, From: "running", To: "running", Position: "running"}}
+}
+
+// TestObserveCutoffStalledSilentWhileBelowCutoffRunIsLive pins that a running item below the
+// cutoff keeps the stall condition clear: stuck holds sit above the cutoff, nothing runs or is
+// ready above it, but a below-cutoff run is live, so no stall is recorded.
+func TestObserveCutoffStalledSilentWhileBelowCutoffRunIsLive(t *testing.T) {
+	ctx := context.Background()
+	f, l := cutoffStalledFixture(t)
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	plans := []plannedApplication{
+		{decision: Decision{ItemID: "item-m2", Action: ActionHold, Reason: ReasonConflictWhale, Position: "queued"}},
+		runningBelowCutoff("item-post"),
+	}
+	if err := l.observeCutoffStalled(ctx, plans, at); err != nil {
+		t.Fatal(err)
+	}
+	if sample, ok := latestCutoffStalledSample(t, ctx, f.storePath); ok {
+		t.Fatalf("stall recorded while a below-cutoff run is live: %+v", sample)
+	}
+}
+
+// TestObserveCutoffStalledClearsWhenBelowCutoffRunStartsAndRecordsWhenItEnds pins the transitions:
+// an open stall clears when a below-cutoff run starts, and is recorded again once that run ends
+// with nothing running or ready anywhere in the loop. The event carries the zero loop counts.
+func TestObserveCutoffStalledClearsWhenBelowCutoffRunStartsAndRecordsWhenItEnds(t *testing.T) {
+	ctx := context.Background()
+	f, l := cutoffStalledFixture(t)
+	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	stuck := plannedApplication{decision: Decision{ItemID: "item-m2", Action: ActionHold, Reason: ReasonConflictWhale, Position: "queued"}}
+	held := plannedApplication{decision: Decision{ItemID: "item-post", Action: ActionHold, Reason: ReasonHeldBehindReleaseCutoff + " v0.9", Position: "queued"}}
+	if err := l.observeCutoffStalled(ctx, []plannedApplication{stuck, held}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if sample, ok := latestCutoffStalledSample(t, ctx, f.storePath); !ok || sample.Kind != storelog.CutoffStalledKind {
+		t.Fatalf("stall not recorded before run starts: (%+v, %v)", sample, ok)
+	}
+	if err := l.observeCutoffStalled(ctx, []plannedApplication{stuck, runningBelowCutoff("item-post")}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if sample, ok := latestCutoffStalledSample(t, ctx, f.storePath); !ok || sample.Kind != storelog.CutoffStalledClearedKind {
+		t.Fatalf("stall not cleared when below-cutoff run starts: (%+v, %v)", sample, ok)
+	}
+	if err := l.observeCutoffStalled(ctx, []plannedApplication{stuck, held}, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	sample, ok := latestCutoffStalledSample(t, ctx, f.storePath)
+	if !ok || sample.Kind != storelog.CutoffStalledKind {
+		t.Fatalf("stall not recorded after below-cutoff run ends: (%+v, %v)", sample, ok)
+	}
+	var fact storelog.CutoffStalledFact
+	if err := json.Unmarshal(sample.Payload, &fact); err != nil {
+		t.Fatal(err)
+	}
+	if fact.LoopRunning != 0 || fact.LoopReady != 0 || fact.StuckHeld != 1 {
+		t.Fatalf("CutoffStalledFact = %+v, want loop_running 0, loop_ready 0, stuck 1", fact)
+	}
+}
+
+// TestObserveCutoffStalledSilentWhileBelowCutoffItemIsReady pins that a ready item below the
+// cutoff also keeps the condition clear, since the loop counts ready work on both sides.
+func TestObserveCutoffStalledSilentWhileBelowCutoffItemIsReady(t *testing.T) {
+	ctx := context.Background()
+	f, l := cutoffStalledFixture(t)
+	plans := []plannedApplication{
+		{decision: Decision{ItemID: "item-m2", Action: ActionHold, Reason: ReasonConflictWhale, Position: "queued"}},
+		{decision: Decision{ItemID: "item-post", Action: ActionDispatch, Position: "queued"}},
+	}
+	if err := l.observeCutoffStalled(ctx, plans, time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if sample, ok := latestCutoffStalledSample(t, ctx, f.storePath); ok {
+		t.Fatalf("stall recorded while a below-cutoff item is ready: %+v", sample)
+	}
+}
