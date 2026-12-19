@@ -21,6 +21,10 @@ type justRecipe struct {
 	order int
 	// isDefault is set when the recipe carries the [default] attribute.
 	isDefault bool
+	// alias is set for an `alias NAME := RECIPE` entry, which names target rather than a recipe
+	// of its own. An alias has no order, no body and no [default] attribute.
+	alias  bool
+	target string
 }
 
 // justParam is one parameter of a recipe. A variadic parameter (`*name` or `+name`) takes the
@@ -47,7 +51,9 @@ const justMaxDepth = 64
 
 var (
 	justRecipeNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
-	justInterpRe     = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}`)
+	// justAliasRe matches an `alias NAME := RECIPE` line, with an optional trailing comment.
+	justAliasRe  = regexp.MustCompile(`^alias\s+([A-Za-z_][A-Za-z0-9_-]*)\s*:=\s*([A-Za-z_][A-Za-z0-9_-]*)\s*(#.*)?$`)
+	justInterpRe = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}`)
 )
 
 // loadJustRecipes reads the recipes of the justfile at root, keyed by name; the first
@@ -111,6 +117,14 @@ func parseJustfile(data []byte) map[string]*justRecipe {
 		}
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
 			pendingDefault = pendingDefault || justAttrsHaveDefault(t)
+			continue
+		}
+		if m := justAliasRe.FindStringSubmatch(line); m != nil {
+			// An alias is not a recipe: it keeps the pending [default] attribute for the recipe
+			// that follows it, and it does not change the order of the recipes.
+			if _, dup := out[m[1]]; !dup {
+				out[m[1]] = &justRecipe{alias: true, target: m[2]}
+			}
 			continue
 		}
 		def := pendingDefault
@@ -438,8 +452,9 @@ func parseJustCall(root, dir string, words []string) justCall {
 // justCalls resolves a parsed just call into the recipe calls just runs, in order. just takes
 // the words after a recipe name as its arguments, up to the number of its parameters (every
 // remaining word when it has a variadic parameter); the next word names the next recipe, until
-// the words run out. It answers nil when a recipe word names no recipe, when a recipe gets fewer
-// arguments than its parameters without defaults require, or when the call names no recipe.
+// the words run out. A word that names an alias is the recipe the alias names. It answers nil
+// when a recipe word names no recipe, when a recipe gets fewer arguments than its parameters
+// without defaults require, or when the call names no recipe.
 func justCalls(c justCall) []justCall {
 	if c.name == "" {
 		return nil
@@ -451,6 +466,14 @@ func justCalls(c justCall) []justCall {
 		r, ok := c.recipes[name]
 		if !ok {
 			return nil
+		}
+		if r.alias {
+			// An alias word resolves to the recipe it names, which takes the arguments.
+			t, ok := c.recipes[r.target]
+			if !ok || t.alias {
+				return nil
+			}
+			name, r = r.target, t
 		}
 		words = words[1:]
 		n := len(words)
@@ -525,6 +548,9 @@ func justDefaultRecipe(recipes map[string]*justRecipe) string {
 	var first, def *justRecipe
 	var firstName, defName string
 	for name, r := range recipes {
+		if r.alias {
+			continue
+		}
 		if first == nil || r.order < first.order {
 			first, firstName = r, name
 		}
