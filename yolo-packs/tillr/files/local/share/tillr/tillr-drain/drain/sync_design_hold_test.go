@@ -816,6 +816,7 @@ func TestReleaseLegacyNeedsCompanionPlanSliceFaultsOnStartup(t *testing.T) {
 //   - once all companion tasks finish, the completion pass dispatches.
 func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *testing.T) {
 	f, l, _, id := setupMirroredAcceptedDesignFixture(t, "planned-slice")
+	installQuestionGatedDefinition(t, f)
 	docPath := "docs/design/planned-slice.md"
 	planPath := "docs/design/planned-slice-plan.md"
 
@@ -890,6 +891,7 @@ func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *te
 
 func TestDecidedDesignFilenamePrefixCompanionTaskHoldsOnWaitsOnPieces(t *testing.T) {
 	f, l, _, id := setupMirroredAcceptedDesignFixture(t, "design-workflow-open-step")
+	installQuestionGatedDefinition(t, f)
 	docPath := "docs/design/design-workflow-open-step.md"
 	planPath := "docs/design/design-workflow-open-step-plan.md"
 
@@ -970,6 +972,7 @@ func TestIsDesignItemWithSourceAndRowDistinguishesCompanionTasks(t *testing.T) {
 
 func TestSyncWithExistingCompanionPlanNeverRequestsAuthoringAndAdvancesOnCompletion(t *testing.T) {
 	f, l := passFixture(t)
+	installQuestionGatedDefinition(t, f)
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
 	l.cfg.Comments = &settings.Comments{MaxRunning: 2}
 	configureDesignAndPlanPolicy(l)

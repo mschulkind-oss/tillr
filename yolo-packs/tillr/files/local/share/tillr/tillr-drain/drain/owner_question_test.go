@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -302,6 +304,16 @@ func TestUncommittedOwnerAnswerDoesNotChangeTheConflict(t *testing.T) {
 
 func TestOwnerQuestionUsesTheDocumentAndBlockTriageJustCreated(t *testing.T) {
 	f, l := triageFixture(t)
+	def := questionGatedFixtureDefinition(t)
+	def.DocumentPaths = []string{"docs/**/*.md"}
+	raw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
 	d := findTriagePlan(t, l, "item-request").decision
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	target := l.laneTarget(d.LaneID)
@@ -381,8 +393,8 @@ func TestAPublishedQuestionHoldsOnlyItsOwnItem(t *testing.T) {
 	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionDispatch {
 		t.Fatalf("a question published for item-a held item-b: %+v", other)
 	}
-	l.questions = &VantageQuestions{Root: f.root, Command: ownerIndexCommand(file, "OQ-1", "open")}
-	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionHold || other.Reason != ReasonQuestionOpen || other.QuestionID != "OQ-1" {
+	l.questions = &VantageQuestions{Root: f.root, Command: ownerIndexCommand(file, id, "open")}
+	if other := decisionFor(t, l, "item-b").decision; other.Action != ActionHold || other.Reason != ReasonQuestionOpen || other.QuestionID != id {
 		t.Fatalf("the document's own question no longer holds item-b: %+v", other)
 	}
 }

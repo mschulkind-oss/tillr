@@ -70,6 +70,7 @@ func (s *documentCountingSteps) Sync(context.Context) (SyncOutcome, error) {
 
 func TestDocumentSyncAndQuestionsAreReusedUntilTrunkMoves(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	installQuestionGatedDefinition(t, f)
 	doc := filepath.Join(f.root, "docs", "plan.md")
 	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
 		t.Fatal(err)

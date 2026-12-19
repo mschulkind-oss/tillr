@@ -13,6 +13,7 @@ import (
 func TestSyncActorFirstIndexRetryInvalidatesIdleHold(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
+	installQuestionGatedDefinition(t, f)
 	l.cfg.ExitWhenDrained = false
 	l.cfg.NoNotify = true
 	writeRepoFile(t, f.root, "briefs/item-a.md", "# Item A\n")

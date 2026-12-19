@@ -101,6 +101,7 @@ func TestWorkerBriefOmitsOrDisclosesTheSection(t *testing.T) {
 func ownerObstacleFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision) {
 	t.Helper()
 	f, l := passFixture(t, "item-a")
+	installQuestionGatedDefinition(t, f)
 	if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}

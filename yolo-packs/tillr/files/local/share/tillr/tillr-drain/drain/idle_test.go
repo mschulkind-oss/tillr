@@ -457,6 +457,7 @@ func TestIdleReplansWhenInitialQuestionIndexArrives(t *testing.T) {
 		t.Run(when, func(t *testing.T) {
 			ctx := context.Background()
 			f, l := passFixture(t, "item-a")
+			installQuestionGatedDefinition(t, f)
 			l.cfg.ExitWhenDrained = false
 			l.cfg.NoNotify = true
 			l.cfg.StorePollInterval = time.Millisecond

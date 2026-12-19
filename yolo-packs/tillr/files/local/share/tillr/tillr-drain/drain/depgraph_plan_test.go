@@ -97,6 +97,7 @@ func TestResolveBlockedOnTargetChainAndExternalRootDrain(t *testing.T) {
 
 func TestDetectQuestionDependencyCycleWithoutLoopingDrain(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
+	installQuestionGatedDefinition(t, f)
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
 		t.Fatal(err)
 	}
