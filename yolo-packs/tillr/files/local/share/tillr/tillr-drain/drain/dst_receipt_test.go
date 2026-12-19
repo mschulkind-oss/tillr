@@ -315,7 +315,7 @@ func (a *receiptAdapter) Step(ctx context.Context, act dst.Action) (dst.Observat
 	var err error
 	switch act.Op {
 	case "dispatch":
-		command := "echo candidate > candidate.txt; git add candidate.txt; git commit -qm candidate"
+		command := "export GIT_AUTHOR_DATE=2026-11-15T00:00:00Z GIT_COMMITTER_DATE=2026-11-15T00:00:00Z; echo candidate > candidate.txt; git add candidate.txt; git commit -qm candidate"
 		if act.Arg == "resume" {
 			command = `[ "$TILLR_SESSION_MODE" = resume ] || kill -TERM $$; ` + command
 		}
@@ -457,7 +457,7 @@ func publishReceipt(ctx context.Context, p pendingTerminalFixture, tools string)
 func publishReceiptOutput(ctx context.Context, p pendingTerminalFixture, tools string) (int, []byte, error) {
 	f := p.f
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestResumeReceiptPublisher$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(append(os.Environ(), fixedGitDates...),
 		"TILLR_DRAIN_SKIP_EAGER_BINS=1",
 		"TILLR_TEST_RECEIPT_ROOT="+f.root,
 		"TILLR_TEST_RECEIPT_STORE="+f.storePath,
