@@ -438,7 +438,7 @@ func TestGateNonGateAcquittalDeduplicatesDefectAndReleasesOnLanding(t *testing.T
 	}
 
 	// Non-gate item-b hits deterministic gate error; direct checks pass -> attaches to SAME defect item.
-	cb := stageCandidateForRecoveryTest(t, f, l, "item-b", "lane-2", map[string]string{
+	cb := stageCandidateForRecoveryTest(t, f, l, "item-b", "", map[string]string{
 		"docs/b.md":                        "hello b\n",
 		"tools/gate/checks/fast-ok.json":   `{"id":"fast-ok","label":"ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`,
 		"tools/gate/checks/change-ok.json": `{"id":"change-ok","label":"ok","scope":"change","tier":"fast","budget_ms":100,"reads":["."],"command":["sh","-c","test -n \"$1\" && test -n \"$2\"","change-ok"]}`,

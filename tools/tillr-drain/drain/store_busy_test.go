@@ -75,6 +75,9 @@ func TestBusyWriteRecordedAtNextSuccessfulWrite(t *testing.T) {
 		t.Fatalf("keepSessionAlive returned %v", err)
 	}
 
+	// The busy fact is flushed to telemetry.db after the state.db commit that
+	// refreshedAt observes, so wait for it instead of racing the flush.
+	waitUntil(t, func() bool { return len(readStoreBusyEvents(t, f.storePath)) >= 1 })
 	got := readStoreBusyEvents(t, f.storePath)
 	if len(got) != 1 {
 		t.Fatalf("expected 1 store-busy event, got %d: %+v", len(got), got)

@@ -225,7 +225,7 @@ func TestGateTimingEventMedianUsesLastTwentyObservations(t *testing.T) {
 	c := Candidate{ItemID: "item-median", RunID: "run-median"}
 	exit := 0
 	// The first 20 durations are a permutation of 0, 3, ..., 57; the last
-	// window drops the 0 and adds 60. Timestamps move backwards by days so the
+	// window drops the 0 and adds 60. Timestamps move backwards by hours from now (inside the 7-day raw retention window, so pruning never drops them) so the
 	// most recent measurements by wall clock are the earliest by sequence.
 	wallMS := func(i int) int64 {
 		if i == 20 {
@@ -234,6 +234,7 @@ func TestGateTimingEventMedianUsesLastTwentyObservations(t *testing.T) {
 		return int64(3 * ((7 * i) % 20))
 	}
 	ctx := context.Background()
+	base := time.Now().UnixMilli()
 	for i := 0; i < 21; i++ {
 		if i == 19 {
 			// An intervening judgment must not count as a timing observation.
@@ -241,7 +242,7 @@ func TestGateTimingEventMedianUsesLastTwentyObservations(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		start := int64(22-i) * 86_400_000
+		start := base - int64(i)*3_600_000
 		exit = i % 3
 		s.recordGateTiming(ctx, c, StepSpan{StartedAtMS: start, FinishedAtMS: start + wallMS(i), ExitCode: &exit})
 	}
