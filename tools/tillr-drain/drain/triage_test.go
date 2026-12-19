@@ -39,6 +39,7 @@ func triageFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "designer"}
 	l.cfg.Policy.Backends["designer"] = Backend{Adapter: "fixture"}
 	l.questions = &VantageQuestions{Root: f.root, Command: []string{"sh", "-c", "printf '%s' '{\"index\":{\"documents\":[]}}'"}}
+	installQuestionGatedDefinition(t, f)
 	return f, l
 }
 

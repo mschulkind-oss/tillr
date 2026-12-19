@@ -17,6 +17,7 @@ import (
 func designQuotaFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f, l := passFixture(t, "item-a")
+	installQuestionGatedDefinition(t, f)
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	l.cfg.Policy.Backends["designer-b"] = Backend{Adapter: "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
