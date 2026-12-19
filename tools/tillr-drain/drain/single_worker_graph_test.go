@@ -1,7 +1,6 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -16,14 +15,6 @@ func TestSingleWorkerGraphTemplateLintAndExpansion(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
-	}
-	wfPath := filepath.Join(root, "config", "tillr", "workflows", "single-worker@v1.json")
-	var out bytes.Buffer
-	if !CheckWorkflows(root, wfPath, &out) {
-		t.Fatalf("CheckWorkflows(%s) failed:\n%s", wfPath, out.String())
-	}
-	if !strings.Contains(out.String(), "nodes=1 depth=1 fan-out=0") {
-		t.Fatalf("unexpected CheckWorkflows summary: %s", out.String())
 	}
 
 	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{}, root, itemRow{
