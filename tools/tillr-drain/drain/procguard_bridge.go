@@ -214,7 +214,7 @@ func (l *Loop) retainSurvivingProcesses(ctx context.Context, itemID, lane, runID
 
 func survivingOutcome(lane, runID, itemID string, res procguard.RetainSurvivingOutcome) laneOutcome {
 	if len(res.TerminalProcs) > 0 {
-		return laneOutcome{stop: stopLaneRetained, laneRefusal: holdLaneChildrenRefusalProcs(lane, res.TerminalProcs, formatLeftBy(runID, itemID))}
+		return laneOutcome{stop: stopLaneRetained, laneRefusal: holdLaneChildrenRefusalProcs(lane, res.TerminalProcs, formatLeftBy(runID, itemID), runID)}
 	}
 	if res.Fault {
 		return laneOutcome{stop: StopFault}
@@ -247,26 +247,28 @@ func (l *Loop) processInLane(p *runFaceOwner, lane string) (bool, error) {
 	return procguard.ProcessInCheckout(p, filepath.Join(l.cfg.LaneRoot, lane))
 }
 
-func holdLaneChildrenRefusal(lane string, pids []int, leftBy string) *LaneRefusalError {
+func holdLaneChildrenRefusal(lane string, pids []int, leftBy, endedRunID string) *LaneRefusalError {
 	remediation, message := procguard.FormatLaneChildrenRefusal(lane, pids)
 	refusal := asLaneRefusal(laneRefusalf(lane, ReasonLaneChildren, remediation, "%s", message))
 	refusal.LeftBy = leftBy
+	refusal.EndedRunID = endedRunID
 	return refusal
 }
 
-func holdLaneChildrenRefusalProcs(lane string, procs []survivingProcess, leftBy string) *LaneRefusalError {
+func holdLaneChildrenRefusalProcs(lane string, procs []survivingProcess, leftBy, endedRunID string) *LaneRefusalError {
 	remediation, message := procguard.FormatLaneChildrenRefusalProcs(lane, procs)
 	refusal := asLaneRefusal(laneRefusalf(lane, ReasonLaneChildren, remediation, "%s", message))
 	refusal.LeftBy = leftBy
+	refusal.EndedRunID = endedRunID
 	return refusal
 }
 
-func (l *Loop) holdLaneChildrenProcs(ctx context.Context, lane string, procs []survivingProcess, leftBy string) error {
-	return l.takeLaneOutOfRotation(ctx, holdLaneChildrenRefusalProcs(lane, procs, leftBy))
+func (l *Loop) holdLaneChildrenProcs(ctx context.Context, lane string, procs []survivingProcess, leftBy, endedRunID string) error {
+	return l.takeLaneOutOfRotation(ctx, holdLaneChildrenRefusalProcs(lane, procs, leftBy, endedRunID))
 }
 
-func (l *Loop) holdLaneChildren(ctx context.Context, lane string, pids []int, leftBy string) error {
-	return l.takeLaneOutOfRotation(ctx, holdLaneChildrenRefusal(lane, pids, leftBy))
+func (l *Loop) holdLaneChildren(ctx context.Context, lane string, pids []int, leftBy, endedRunID string) error {
+	return l.takeLaneOutOfRotation(ctx, holdLaneChildrenRefusal(lane, pids, leftBy, endedRunID))
 }
 
 func (l *Loop) isRotatedLane(lane string) bool {

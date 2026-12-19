@@ -1,0 +1,34 @@
+# D-TW-LCL1 (docs/design/tillr-watch/lane-children-live-next-run-clear.md): a lane held out of
+# rotation because a finished run's processes were still live is cleared once the next node
+# starts cleanly on that lane, instead of waiting for manual cleanup. The refusal names the run
+# that held the lane (ended_run_id); run.worker-started names the same run when the hand-off was
+# clean. Every other refusal stays in drain-lane-refused.
+# Events read: drain.lane-refused, drain.lane-restored, run.worker-started.
+
+[[rule]]
+id = "drain-lane-children-live"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.lane-refused", "drain.lane-restored", "run.worker-started"]
+
+[rule.when]
+group_by = ["lane_id", "ended_run_id"]
+pattern = "predicate_match"
+match = 'event.kind == "drain.lane-refused" and event.reason == "lane-run-children-live" and event.ended_run_id != ""'
+clear_when = 'event.kind == "drain.lane-restored" or (event.kind == "run.worker-started" and event.ended_run_id != "")'
+
+[rule.guidance]
+summary = "Lane {{event.lane_id}} is out of rotation: run {{event.ended_run_id}} left live processes behind."
+check = [
+  "Inspect {{event.lane_id}} for live processes of {{event.ended_run_id}} with tillr run status or tillr drain why before touching the checkout."
+]
+do = [
+  "If the next node has not started on {{event.lane_id}}, end the processes of {{event.ended_run_id}} by hand so the drain restores the lane, and file the root cause."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

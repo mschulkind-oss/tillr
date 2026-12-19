@@ -571,7 +571,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// planner or a reaper the lane is taken (design §5.6). Its clock is the injected
 	// one, because at claim time there is no process to take a start from; a run that
 	// does start one records that process's own timestamps in the terminal record.
-	if err := claimLaneWithExec(ctx, s, req, laneID, sessionID, freshReason, resumeReason, now, execID, runTmpDir); err != nil {
+	predecessorRunID, err := claimLaneWithExec(ctx, s, req, laneID, sessionID, freshReason, resumeReason, now, execID, runTmpDir)
+	if err != nil {
 		logFile.Close()
 		return record.Envelope{}, err
 	}
@@ -964,6 +965,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		defer nsStatus.close()
 	}
 	defer releaseReaper()
+	// The worker started cleanly: record the hand-off from the run that held the lane
+	// before this one, so a lane's children refusal can clear once the next node runs.
+	if err := workerRecords.append(writeCtx, WorkerStartedKind, workerStarted{RunID: req.RunID, ItemID: req.ItemID, LaneID: laneID, EndedRunID: predecessorRunID}); err != nil {
+		return record.Envelope{}, Internalf("recording the %s event for %q: %v", WorkerStartedKind, req.RunID, err)
+	}
 	var note string
 	startedAt := time.Now().UTC()
 	heartbeatPath := ""
@@ -1563,19 +1569,24 @@ func waitBusy(ctx context.Context, op func() error) error {
 // together, so a lane is never leased by a run whose start nobody can read, and a
 // refused claim leaves neither.
 func claimLane(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time) error {
-	return claimLaneWithExec(ctx, s, req, laneID, sessionID, "", "", startedAt, "", "")
+	_, err := claimLaneWithExec(ctx, s, req, laneID, sessionID, "", "", startedAt, "", "")
+	return err
 }
 
-func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID, sessionID, freshReason, resumeReason string, startedAt time.Time, execID, runTmpDir string) error {
+// claimLaneWithExec claims the lane in one transaction and answers the run that held it
+// straight before this one on a clean hand-off, or "" (see predecessorRunID).
+func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID, sessionID, freshReason, resumeReason string, startedAt time.Time, execID, runTmpDir string) (string, error) {
 	runnerPID := os.Getpid()
 	runnerStart, _ := ProcessStart(runnerPID)
 	route := req.Route()
 	if req.Backend == "command" {
 		route = ""
 	}
-	return waitBusy(ctx, func() error {
+	var predecessor string
+	err := waitBusy(ctx, func() error {
 		return s.WriteTx(ctx, func(tx *store.Tx) error {
-			if _, err := claimLeaseWithExec(ctx, tx, req, laneID, startedAt, execID, runTmpDir); err != nil {
+			var err error
+			if _, predecessor, err = claimLeaseWithExec(ctx, tx, req, laneID, startedAt, execID, runTmpDir); err != nil {
 				return err
 			}
 			if req.Resume {
@@ -1618,6 +1629,7 @@ func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID,
 			return nil
 		})
 	})
+	return predecessor, err
 }
 
 // resume is the run.resume event's payload: which run was continued, on which lane and

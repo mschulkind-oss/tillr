@@ -354,7 +354,7 @@ func TestItemDirectoryIdleEpochsOrdinaryAgentsWhyAndForkCheckout(t *testing.T) {
 		f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 		l := f.loop(t, &recordingSteps{}, stubStager{})
 		l.cfg.Lanes = []string{"lane-1"}
-		if err := l.holdLaneChildren(context.Background(), "item-a", []int{999999}, "run-item-a-a1"); err != nil {
+		if err := l.holdLaneChildren(context.Background(), "item-a", []int{999999}, "run-item-a-a1", ""); err != nil {
 			t.Fatalf("holdLaneChildren: %v", err)
 		}
 		if !l.hasLaneCondition("item-a", ReasonLaneChildren) {

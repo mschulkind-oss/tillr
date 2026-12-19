@@ -21,8 +21,8 @@ type LaneChildrenHooks struct {
 	Lanes                 func() []string
 	HeldChildrenLanes     func() []string
 	ResolveRunLeftBy      func(ctx context.Context, lane, runID string) string
-	HoldLaneChildren      func(ctx context.Context, lane string, pids []int, leftBy string) error
-	HoldLaneChildrenProcs func(ctx context.Context, lane string, procs []SurvivingProcess, leftBy string) error
+	HoldLaneChildren      func(ctx context.Context, lane string, pids []int, leftBy, endedRunID string) error
+	HoldLaneChildrenProcs func(ctx context.Context, lane string, procs []SurvivingProcess, leftBy, endedRunID string) error
 	HasLaneCondition      func(lane string) bool
 	RestoreLane           func(ctx context.Context, lane string) error
 }
@@ -339,11 +339,11 @@ func RecheckLaneChildrenWithProcRoot(ctx context.Context, storePath, laneRoot, p
 		if len(procsByLane[lane]) > 0 {
 			leftBy := h.ResolveRunLeftBy(ctx, lane, bestRun[lane])
 			if h.HoldLaneChildrenProcs != nil {
-				if err := h.HoldLaneChildrenProcs(ctx, lane, procsByLane[lane], leftBy); err != nil {
+				if err := h.HoldLaneChildrenProcs(ctx, lane, procsByLane[lane], leftBy, bestRun[lane]); err != nil {
 					return err
 				}
 			} else if h.HoldLaneChildren != nil {
-				if err := h.HoldLaneChildren(ctx, lane, pidsByLane[lane], leftBy); err != nil {
+				if err := h.HoldLaneChildren(ctx, lane, pidsByLane[lane], leftBy, bestRun[lane]); err != nil {
 					return err
 				}
 			}

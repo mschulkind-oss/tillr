@@ -57,7 +57,20 @@ const (
 	// ToolCallStallKind is the event appended when the runner's harness-agnostic
 	// stream detector stops a worker stuck in a repeated or cyclic tool-call loop.
 	ToolCallStallKind = "run.tool-call-stall"
+	// WorkerStartedKind is the event appended once a worker process has started cleanly
+	// on its lane. It names the run that held the lane straight before this one, when the
+	// hand-off was clean, so a drain refusal about the previous run can clear.
+	WorkerStartedKind = "run.worker-started"
 )
+
+// workerStarted is the run.worker-started payload. EndedRunID is absent when the lane had no
+// clean predecessor.
+type workerStarted struct {
+	RunID      string `json:"run_id"`
+	ItemID     string `json:"item_id,omitempty"`
+	LaneID     string `json:"lane_id"`
+	EndedRunID string `json:"ended_run_id,omitempty"`
+}
 
 // Utility is the producer name every record this utility emits carries.
 const Utility = "run"
@@ -78,7 +91,7 @@ const Version = "0.1.0"
 // never an event, and registering it would claim a state transition that does not
 // exist.
 func init() {
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, WorkerStartedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}

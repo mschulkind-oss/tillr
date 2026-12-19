@@ -15,7 +15,7 @@ events = ["drain.lane-refused", "drain.lane-restored"]
 [rule.when]
 group_by = ["lane_id", "reason"]
 pattern = "predicate_match"
-match = 'event.kind == "drain.lane-refused"'
+match = 'event.kind == "drain.lane-refused" and not (event.reason == "lane-run-children-live" and event.ended_run_id != "")'
 clear_when = 'event.kind == "drain.lane-restored"'
 
 [rule.guidance]

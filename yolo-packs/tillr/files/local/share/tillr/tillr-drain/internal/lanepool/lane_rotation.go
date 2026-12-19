@@ -48,10 +48,13 @@ func init() {
 // the condition and the remedy.
 type LaneRefusalError struct {
 	*drainmodel.ExitError
-	LaneID        string
-	Reason        string
-	Remedy        string
-	LeftBy        string
+	LaneID string
+	Reason string
+	Remedy string
+	LeftBy string
+	// EndedRunID is the ended run whose marked processes held the lane, set only for a
+	// lane-run-children-live refusal whose run is known.
+	EndedRunID    string
 	ExcludedRunID string
 }
 
@@ -91,6 +94,8 @@ type LaneRefusal struct {
 	Detail string `json:"detail"`
 	Remedy string `json:"remedy"`
 	LeftBy string `json:"left_by"`
+	// EndedRunID is omitted unless the reason is lane-run-children-live and the run is known.
+	EndedRunID string `json:"ended_run_id,omitempty"`
 }
 
 // LaneCondition is one lane's refusal as this loop session knows it. Out is whether the lane
@@ -98,6 +103,7 @@ type LaneRefusal struct {
 // re-check that refuses the same way records nothing new.
 type LaneCondition struct {
 	Reason, Detail, Remedy, LeftBy string
+	EndedRunID                     string
 	Fingerprint                    string
 	At                             time.Time
 	Out                            bool
@@ -165,7 +171,7 @@ func LoadLaneConditionEvents(ctx context.Context, storePath string) (map[string]
 			if err := json.Unmarshal(raw, &p); err != nil {
 				return err
 			}
-			conditions[lane] = &LaneCondition{Reason: p.Reason, Detail: p.Detail, Remedy: p.Remedy, LeftBy: p.LeftBy, Recorded: true}
+			conditions[lane] = &LaneCondition{Reason: p.Reason, Detail: p.Detail, Remedy: p.Remedy, LeftBy: p.LeftBy, EndedRunID: p.EndedRunID, Recorded: true}
 		}
 		return rows.Err()
 	})

@@ -15,9 +15,11 @@ import (
 // re-check that refuses the same way records nothing new.
 type laneCondition struct {
 	reason, detail, remedy, leftBy string
-	fingerprint                    string
-	at                             time.Time
-	out                            bool
+	// endedRunID is the ended run a lane-run-children-live refusal names; empty otherwise.
+	endedRunID  string
+	fingerprint string
+	at          time.Time
+	out         bool
 	// staleBaseAfterAdvance records that stageDispatches itself refused this lane for
 	// stale-base after advanceStaleWorkflowSpecForLandedBlockers ran, with the blocker
 	// key observed then, so recheckLanes does not spin every pass until a new blocker lands.
@@ -72,13 +74,17 @@ func (l *Loop) recordLaneRefusal(ctx context.Context, refusal *LaneRefusalError)
 		l.laneConditions = map[string]*laneCondition{}
 	}
 	c := l.laneConditions[lane]
-	same := c != nil && c.reason == refusal.Reason && c.detail == refusal.Msg
+	endedRunID := ""
+	if refusal.Reason == ReasonLaneChildren {
+		endedRunID = refusal.EndedRunID
+	}
+	same := c != nil && c.reason == refusal.Reason && c.detail == refusal.Msg && c.endedRunID == endedRunID
 	if !same {
 		leftBy := refusal.LeftBy
 		if leftBy == "" {
 			leftBy = l.resolveLaneLeftBy(ctx, lane, refusal.ExcludedRunID)
 		}
-		c = &laneCondition{reason: refusal.Reason, detail: refusal.Msg, remedy: refusal.Remedy, leftBy: leftBy}
+		c = &laneCondition{reason: refusal.Reason, detail: refusal.Msg, remedy: refusal.Remedy, leftBy: leftBy, endedRunID: endedRunID}
 		l.laneConditions[lane] = c
 	}
 	c.out, c.at = true, l.cfg.Now().UTC()
@@ -88,7 +94,7 @@ func (l *Loop) recordLaneRefusal(ctx context.Context, refusal *LaneRefusalError)
 	c.staleBaseAfterAdvance = false
 	c.staleBaseBlockerKey = ""
 	if !c.recorded {
-		if err := appendLaneEvent(ctx, l.cfg.Store, laneRefusedKind, lane, laneRefusal{LaneID: lane, Reason: c.reason, Detail: c.detail, Remedy: c.remedy, LeftBy: c.leftBy}, c.at); err != nil {
+		if err := appendLaneEvent(ctx, l.cfg.Store, laneRefusedKind, lane, laneRefusal{LaneID: lane, Reason: c.reason, Detail: c.detail, Remedy: c.remedy, LeftBy: c.leftBy, EndedRunID: c.endedRunID}, c.at); err != nil {
 			return c.at, err
 		}
 		c.recorded = true
@@ -275,7 +281,7 @@ func (l *Loop) loadLaneConditions(ctx context.Context) error {
 		return err
 	}
 	for lane, c := range loaded {
-		l.laneConditions[lane] = &laneCondition{reason: c.Reason, detail: c.Detail, remedy: c.Remedy, leftBy: c.LeftBy, recorded: c.Recorded}
+		l.laneConditions[lane] = &laneCondition{reason: c.Reason, detail: c.Detail, remedy: c.Remedy, leftBy: c.LeftBy, endedRunID: c.EndedRunID, recorded: c.Recorded}
 	}
 	l.laneConditionsLoaded = true
 	return nil

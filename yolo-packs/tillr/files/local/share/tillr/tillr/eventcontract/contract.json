@@ -380,7 +380,8 @@
         "run.side-duty-failed",
         "run.tool-call-stall",
         "run.usage",
-        "run.usage.copied"
+        "run.usage.copied",
+        "run.worker-started"
       ]
     }
   }

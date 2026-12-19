@@ -124,7 +124,7 @@ func TestRecheckLaneChildrenPPID1TmpAndRestore(t *testing.T) {
 			return out
 		},
 		ResolveRunLeftBy: func(context.Context, string, string) string { return "run-1 (item-1)" },
-		HoldLaneChildrenProcs: func(_ context.Context, lane string, procs []SurvivingProcess, _ string) error {
+		HoldLaneChildrenProcs: func(_ context.Context, lane string, procs []SurvivingProcess, _, _ string) error {
 			held[lane] = procs
 			return nil
 		},

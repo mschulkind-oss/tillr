@@ -91,21 +91,62 @@ type Release struct {
 // A negative timeout is refused here as well as at the request: a wall cannot run
 // backwards, and a request naming one is a staging mistake rather than a choice.
 func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, startedAt time.Time) (int64, error) {
-	return claimLeaseWithExec(ctx, tx, req, laneID, startedAt, "", "")
+	until, _, err := claimLeaseWithExec(ctx, tx, req, laneID, startedAt, "", "")
+	return until, err
 }
 
-func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID string, startedAt time.Time, execID, runTmpDir string) (int64, error) {
+// leaseUntilValue is the lease expiry a claim answers: zero for a lease with no expiry.
+func leaseUntilValue(leasedUntil *int64) int64 {
+	if leasedUntil == nil {
+		return 0
+	}
+	return *leasedUntil
+}
+
+// predecessorRunID answers the run that held the lane straight before req, when the
+// hand-off is a clean one: that run's allocation was for the same item, workflow and attempt
+// at a different node, and its terminal row says it exited 0 with a normal end. Any other
+// case answers "", so nothing downstream reads a hand-off that did not happen.
+func predecessorRunID(tx *store.Tx, req Request, allocated claim) (string, error) {
+	if allocated.RunID == "" || allocated.RunID == req.RunID || allocated.ItemID == "" || allocated.ItemID != req.ItemID {
+		return "", nil
+	}
+	node := req.effectiveNode()
+	if allocated.Workflow == "" || allocated.Workflow != req.Workflow || allocated.Attempt != req.Attempt {
+		return "", nil
+	}
+	if allocated.Node == "" || node == "" || allocated.Node == node {
+		return "", nil
+	}
+	var state string
+	var exitCode sql.NullInt64
+	var endCause sql.NullString
+	err := tx.Reader().QueryRow(`SELECT state, exit_code, end_cause FROM runs WHERE run_id = ?`, allocated.RunID).Scan(&state, &exitCode, &endCause)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", Internalf("reading the terminal row of %q: %v", allocated.RunID, err)
+	}
+	clean := state == StateExited && exitCode.Valid && exitCode.Int64 == 0 && endCause.Valid && (endCause.String == EndNormalExit || endCause.String == EndSettledIdle)
+	if !clean {
+		return "", nil
+	}
+	return allocated.RunID, nil
+}
+
+func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID string, startedAt time.Time, execID, runTmpDir string) (int64, string, error) {
 	if laneID == "" || req.RunID == "" {
-		return 0, Internalf("a claim needs a lane id and a run id, got %q / %q", laneID, req.RunID)
+		return 0, "", Internalf("a claim needs a lane id and a run id, got %q / %q", laneID, req.RunID)
 	}
 	if req.TimeoutMS < 0 {
-		return 0, Usagef("run %q names timeout_ms %d: a lane is leased for the run's timeout plus %d ms of grace, and 0 is an unbounded run whose lease carries no expiry", req.RunID, req.TimeoutMS, LeaseGraceMS)
+		return 0, "", Usagef("run %q names timeout_ms %d: a lane is leased for the run's timeout plus %d ms of grace, and 0 is an unbounded run whose lease carries no expiry", req.RunID, req.TimeoutMS, LeaseGraceMS)
 	}
 	if req.Attempt < 0 {
-		return 0, Usagef("run %q names attempt %d: attempt must be zero (omitted) or a positive integer", req.RunID, req.Attempt)
+		return 0, "", Usagef("run %q names attempt %d: attempt must be zero (omitted) or a positive integer", req.RunID, req.Attempt)
 	}
 	if req.PostLandingAttempt < 0 {
-		return 0, Usagef("run %q names post_landing_attempt %d: post_landing_attempt must be zero (omitted) or a positive integer", req.RunID, req.PostLandingAttempt)
+		return 0, "", Usagef("run %q names post_landing_attempt %d: post_landing_attempt must be zero (omitted) or a positive integer", req.RunID, req.PostLandingAttempt)
 	}
 	// A nil expiry is SQL NULL: the lane is leased and no clock reaches it, and the
 	// reaper's `leased_until IS NOT NULL` is what tells the two shapes apart.
@@ -117,58 +158,58 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 	leaseID := req.RunID
 	if req.ReadOnlyGroup != "" {
 		if req.ItemID == "" || req.NodeID == "" {
-			return 0, Usagef("a read-only group needs an item and node id")
+			return 0, "", Usagef("a read-only group needs an item and node id")
 		}
 		leaseID, leasedUntil = req.ReadOnlyGroup, nil
 		var live int
 		if err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM lanes l WHERE lane_id=? AND state=? AND run_id!=? AND NOT EXISTS(SELECT 1 FROM read_only_runs m WHERE m.run_id=l.run_id AND m.group_id=? AND m.item_id=? AND m.lane_id=l.lane_id)`, laneID, LaneStateLeased, leaseID, leaseID, req.ItemID).Scan(&live); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if live != 0 {
-			return 0, Usagef("lane is leased outside the read-only group")
+			return 0, "", Usagef("lane is leased outside the read-only group")
 		}
 		var conflicting int
 		if err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM read_only_runs WHERE group_id=? AND (item_id!=? OR lane_id!=?)`, leaseID, req.ItemID, laneID).Scan(&conflicting); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if conflicting != 0 {
-			return 0, Usagef("read-only group belongs to another item or lane")
+			return 0, "", Usagef("read-only group belongs to another item or lane")
 		}
 		if err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM read_only_runs WHERE run_id=? AND (group_id!=? OR item_id!=? OR lane_id!=?)`, req.RunID, leaseID, req.ItemID, laneID).Scan(&conflicting); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if conflicting != 0 {
-			return 0, Usagef("run already belongs to another read-only group")
+			return 0, "", Usagef("run already belongs to another read-only group")
 		}
 	}
 	if _, err := LeaseLane(tx, laneID, leaseID, leasedUntil, startedAt); err != nil {
 		var refusal *statemachine.RefusalError
 		if errors.As(err, &refusal) {
-			return 0, err
+			return 0, "", err
 		}
-		return 0, Internalf("leasing lane %q to %q: %v", laneID, req.RunID, err)
+		return 0, "", Internalf("leasing lane %q to %q: %v", laneID, req.RunID, err)
 	}
 	if req.Resume {
 		if err := ResumeRunIfNeeded(tx, req.RunID, startedAt); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 	}
 	memberAllocated := false
 	if req.ReadOnlyGroup != "" {
 		result, err := tx.Exec(`INSERT INTO read_only_runs(run_id,group_id,item_id,lane_id) VALUES(?,?,?,?) ON CONFLICT(run_id) DO NOTHING`, req.RunID, req.ReadOnlyGroup, req.ItemID, laneID)
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		n, err := result.RowsAffected()
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		// Membership and allocation commit together, so an existing member
 		// already has a claim; no scan through the lane's history is needed.
 		memberAllocated = n == 0
 		if req.Resume {
 			if _, err := tx.Exec(`UPDATE read_only_runs SET settled=0 WHERE run_id=?`, req.RunID); err != nil {
-				return 0, err
+				return 0, "", err
 			}
 		}
 	}
@@ -177,19 +218,25 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 	var prior []byte
 	priorErr := tx.Reader().QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'lane' AND object_id = ? ORDER BY seq DESC LIMIT 1`, AllocateKind, laneID).Scan(&prior)
 	if priorErr != nil && priorErr != sql.ErrNoRows {
-		return 0, Internalf("reading prior allocation: %v", priorErr)
+		return 0, "", Internalf("reading prior allocation: %v", priorErr)
 	}
 	var allocated claim
 	if len(prior) > 0 {
 		if err := json.Unmarshal(prior, &allocated); err != nil {
-			return 0, Internalf("reading allocation payload: %v", err)
+			return 0, "", Internalf("reading allocation payload: %v", err)
 		}
 	}
-	if memberAllocated || req.Resume || allocated.RunID == req.RunID {
-		if leasedUntil == nil {
-			return 0, nil
-		}
-		return *leasedUntil, nil
+	if allocated.RunID == req.RunID {
+		// The drain's pre-dispatch claim already allocated this run: the exec claim only
+		// refreshes it, and the predecessor is the one that claim recorded.
+		return leaseUntilValue(leasedUntil), allocated.PredecessorRunID, nil
+	}
+	if memberAllocated || req.Resume {
+		return leaseUntilValue(leasedUntil), "", nil
+	}
+	predecessor, err := predecessorRunID(tx, req, allocated)
+	if err != nil {
+		return 0, "", err
 	}
 	// The start is recorded in the log as well as on the lane: a run that dies without a
 	// terminal record still has to be answerable — its item and the moment it started are
@@ -210,9 +257,10 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 		StartedAt:          startedAt.UTC().Format(time.RFC3339),
 		LeasedUntil:        leasedUntil,
 		CorrelationID:      req.CorrelationID,
+		PredecessorRunID:   predecessor,
 	})
 	if err != nil {
-		return 0, Internalf("encoding the %s event: %v", AllocateKind, err)
+		return 0, "", Internalf("encoding the %s event: %v", AllocateKind, err)
 	}
 	if _, err := tx.Append(event.Event{
 		Kind:       AllocateKind,
@@ -221,12 +269,9 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 		Payload:    body,
 		At:         startedAt,
 	}); err != nil {
-		return 0, Internalf("appending the %s event: %v", AllocateKind, err)
+		return 0, "", Internalf("appending the %s event: %v", AllocateKind, err)
 	}
-	if leasedUntil == nil {
-		return 0, nil
-	}
-	return *leasedUntil, nil
+	return leaseUntilValue(leasedUntil), predecessor, nil
 }
 
 // claim is the run.allocate event's payload: the run's start as the claim recorded it,
@@ -255,6 +300,9 @@ type claim struct {
 	// an expiry at the epoch. `closeRun` reads the absence to stamp a manual release with
 	// the release's own time rather than 1970.
 	LeasedUntil *int64 `json:"leased_until,omitempty"`
+	// PredecessorRunID is the run that held the lane straight before this one, recorded only on
+	// a clean hand-off within one item, workflow and attempt; absent otherwise.
+	PredecessorRunID string `json:"predecessor_run_id,omitempty"`
 }
 
 // ReapExpiredLeases frees every lane whose lease has expired at now, in the caller's
