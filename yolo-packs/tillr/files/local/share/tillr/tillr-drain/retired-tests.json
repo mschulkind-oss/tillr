@@ -483,6 +483,10 @@
     {
       "test": "TestWriteHoldsIsOneTransaction",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestPatchBranchRetirementDoesNotChangeTheExportedForkHead",
+      "reason": "exercised the fork-delivery patch-branch path removed in bd2ffa38 (fork-gate face and .forks lanes)"
     }
   ]
 }

@@ -156,7 +156,7 @@ func TestStagedLaneSatisfiesTheAdaptersPreflight(t *testing.T) {
 		"- **Backend:** pi",
 		"- **Base sha:** " + f.base,
 		"- **Target:** " + worktree + " (lane worktree)",
-		"1. the first criterion of item_041",
+		"1. [c1] the first criterion of item_041",
 		"## Scope and boundaries",
 		"Change what the work needs",
 		"briefs/item_041.md",

@@ -2,10 +2,7 @@ package drain_test
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/store"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -206,89 +203,5 @@ printf '{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr",
 	}
 	if countMatching(lines(t, f.count), "adapter") != 1 {
 		t.Fatal("restart redispatched worker")
-	}
-}
-
-func TestPatchBranchRetirementDoesNotChangeTheExportedForkHead(t *testing.T) {
-	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
-	// Staged as staging stages a fork item: the checkout under .forks/lanes/<lane>/<fork>,
-	// named by the lane's target and its fence, so the candidate is in its lane's target.
-	fork := filepath.Join(f.root, ".forks", "lanes", "lane-1", "fixture")
-	if err := os.MkdirAll(fork, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	git(t, fork, "init", "-b", "main")
-	if err := os.MkdirAll(filepath.Join(fork, "docs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	document := "# Fixture\n<!-- tillr: item id=\"item-target\" paths=\"candidate.txt\" -->\n- **c1:** Make candidate.\n"
-	writeFile(t, filepath.Join(fork, "docs", "fixture.md"), document)
-	git(t, fork, "add", ".")
-	git(t, fork, "commit", "-m", "base")
-	base := git(t, fork, "rev-parse", "HEAD")
-	git(t, f.root, "fetch", "--no-tags", fork, base+":refs/heads/patch/fixture")
-	writeFile(t, filepath.Join(fork, "candidate.txt"), "change\n")
-	git(t, fork, "add", "candidate.txt")
-	git(t, fork, "commit", "-m", "exported change")
-	head := git(t, fork, "rev-parse", "HEAD")
-	if err := writeFence(f.laneRoot, "lane-1", []string{".forks/lanes/lane-1/fixture/"}); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.ItemFenceFile), ".forks/lanes/lane-1/fixture/\n")
-	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.TargetFile), fork+"\n")
-	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.PatchRefFile), "refs/heads/patch/fixture\n")
-	fixtureAt(t, f.store, itemRecord("item-target", "in-queue"))
-	if err := os.MkdirAll(filepath.Join(f.root, "yolo-packs/fixture"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(f.root, "yolo-packs/fixture/pack.json"), `{"contributes":[{"patch_branch":"git+https://example.invalid/repo?ref=patch/fixture","build":"test -f candidate.txt"}]}`)
-	gateDir := filepath.Dir(sibling(t, "gate"))
-	drainDir := filepath.Dir(drainBin(t))
-	t.Setenv("PATH", gateDir+string(os.PathListSeparator)+drainDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
-	runDir := drain.RunDir(f.root, "run-fork")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(runDir, drain.SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
-	writeFile(t, filepath.Join(runDir, drain.BaseSHAFile), base+"\n")
-	writeFile(t, filepath.Join(runDir, drain.ItemBaseSHAFile), base+"\n")
-	if st, err := store.Open(context.Background(), f.store, true); err != nil {
-		t.Fatal(err)
-	} else {
-		raw, err := json.Marshal(map[string]any{
-			"decision": map[string]any{
-				"item_id": "item-target",
-				"lane_id": "lane-1",
-				"run_request": run.Request{
-					RunID:   "run-fork",
-					ItemID:  "item-target",
-					LaneID:  "lane-1",
-					Backend: "fixture",
-				},
-			},
-			"base_sha": base,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
-			_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (0,'drain.started','run','run-fork',?)`, string(raw))
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		st.Close()
-	}
-	candidate := drain.Candidate{ItemID: "item-target", LaneID: "lane-1", RunID: "run-fork", Worktree: fork, BaseRef: "refs/heads/patch/fixture", BaseSHA: base, HeadSHA: head}
-	_, landed, err := loop.Verify(context.Background(), candidate, &drain.LoopResult{}, nil)
-	if err != nil || !landed {
-		t.Fatalf("landed %v, err %v", landed, err)
-	}
-	if got := git(t, fork, "rev-parse", "HEAD"); got != head {
-		t.Fatalf("fork head moved: %s -> %s", head, got)
-	}
-	if got := git(t, fork, "show", "HEAD:docs/fixture.md"); got != strings.TrimSpace(document) {
-		t.Fatal("fork document changed")
 	}
 }
