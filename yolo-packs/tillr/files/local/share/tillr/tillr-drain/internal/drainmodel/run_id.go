@@ -143,3 +143,25 @@ func MarkRunIDTurns(base, kind string, turns int) string {
 	}
 	return fmt.Sprintf("%s-%03d-%s", base, turns, kind)
 }
+
+// resumedRunSuffix marks a run that resumes a returned ending in its worker session:
+// run-<item>-a<N>-r<K>. The suffix keeps attempt N; K counts the resumes of that attempt.
+var resumedRunSuffix = regexp.MustCompile(`-a[0-9]+-r([0-9]{1,6})$`)
+
+// ResumedRunID names the run that resumes returnedRunID's worker session (a parked
+// land call answered, or any returned ending resumed in its session). It carries the
+// returned run's attempt, so resuming opens no new ordinal.
+func ResumedRunID(itemID, returnedRunID string) string {
+	k := 1
+	if m := resumedRunSuffix.FindStringSubmatch(returnedRunID); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		k = n + 1
+	}
+	return AttemptRunID(itemID, AttemptFromRunID(itemID, returnedRunID)) + "-r" + strconv.Itoa(k)
+}
+
+// IsResumedRunID reports whether runID is a run ResumedRunID named. Such a run shares
+// its attempt ordinal with the run it resumed.
+func IsResumedRunID(runID string) bool {
+	return resumedRunSuffix.MatchString(runID)
+}

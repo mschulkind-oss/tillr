@@ -3343,6 +3343,9 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// the item's worker with their evidence, every time and uncounted (returned.go). An
 	// operator's retry and the recovery of an interrupted run are their own moves.
 	returned := p.returnedEnding(item.ItemID)
+	// resumedAttempt is the returned run's attempt when this dispatch resumes its worker
+	// session (a parked land call answered): the resume continues that attempt.
+	resumedAttempt := 0
 	if returned == nil && answeredObstacle != nil {
 		returned = answeredObstacle
 	}
@@ -3747,6 +3750,10 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			} else if decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = returnedBrief(*returned)
+				if decision.ConflictID == "" && p.Latest[item.ItemID] == returned.RunID {
+					decision.RunRequest.RunID = drainmodel.ResumedRunID(item.ItemID, returned.RunID)
+					resumedAttempt = drainmodel.AttemptFromRunID(item.ItemID, returned.RunID)
+				}
 			}
 		}
 		if decision.ConflictID != "" {
@@ -3769,6 +3776,10 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 	decision.Attempt = p.nextAttempt(item.ItemID)
 	decision.PostLandingAttempt = p.nextPostLandingAttempt(item.ItemID)
+	if resumedAttempt > 0 {
+		decision.Attempt = resumedAttempt
+		decision.PostLandingAttempt = p.postLandingAttemptFor(item.ItemID, resumedAttempt)
+	}
 	decision.From = "held"
 	if item.State == drainmodel.StateLanded {
 		decision.From = "landed"
@@ -5683,7 +5694,19 @@ func (p *planner) nextAttempt(id string) int {
 	if n := p.Attempts[id]; n > 0 {
 		return n
 	}
-	return len(p.Priors[id]) + 1
+	return freshPriorCount(p.Priors[id]) + 1
+}
+
+// freshPriorCount counts the priors that opened an attempt. A resumed run shares its
+// returned run's attempt, so it is not counted.
+func freshPriorCount(priors []policyPkg.PriorRun) int {
+	n := 0
+	for _, prior := range priors {
+		if !drainmodel.IsResumedRunID(prior.RunID) {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *planner) nextPostLandingAttempt(id string) int {
@@ -5801,10 +5824,10 @@ func computeAttemptInputs(id string, count int, priors []policyPkg.PriorRun, ids
 		}
 	}
 	next := maxAttempt + 1
-	if count == 0 && len(priors)+1 > next {
+	if count == 0 && freshPriorCount(priors)+1 > next {
 		// With no node runs the count of prior runs is the ordinal, as it always was;
-		// a run id ordinal can only move it further.
-		next = len(priors) + 1
+		// a run id ordinal can only move it further. A resumed run adds no ordinal.
+		next = freshPriorCount(priors) + 1
 	}
 	return next, count
 }
