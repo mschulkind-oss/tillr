@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,9 @@ var pricedDiff = strings.Join([]string{
 	`+{"note":"{\"shadow_u\\u0024sd\":2}"}`,
 	`+{"ok":"kept"}`,
 }, "\n") + "\n"
+
+// rfc3339Stamp matches an RFC3339 timestamp, the wall-clock form the snapshot writes.
+var rfc3339Stamp = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
 
 // pricedRoutes names the three benchmark routes the fixture is served through.
 func pricedRoutes(t *testing.T, h *serveHarness) map[string][]byte {
@@ -137,8 +141,11 @@ func TestBenchRoutesServePricelessFullFixtureOnEveryRoute(t *testing.T) {
 		t.Errorf("drill-down lists no price fields removed from copied text")
 	}
 	for path, body := range bodies {
+		// Timestamps such as generated_at come from the wall clock and can contain any digit run
+		// (for example "11.25815795Z"), so drop them before scanning for price values.
+		scanned := rfc3339Stamp.ReplaceAllString(string(body), "")
 		for _, bad := range []string{"1.25", "shadow_usd", "actual_usd", "avg_usd", "blended_usd", "baseline_usd", "effective_usd"} {
-			if strings.Contains(string(body), bad) && bad != "shadow_usd" {
+			if strings.Contains(scanned, bad) && bad != "shadow_usd" {
 				t.Errorf("%s carries %q: %s", path, bad, body)
 			}
 		}
