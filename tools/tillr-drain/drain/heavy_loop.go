@@ -1592,7 +1592,10 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		}
 	}
 
-	if changed, err := l.refreshTrunkCache(ctx, mainSHA); err != nil {
+	// The tip read at the top of this step is stale by now: a landing conflict refreshes the
+	// cache to the moved trunk while this step runs, and writing the older tip back would cut
+	// the returned run from the pre-conflict base. Resolve the tip again at write time.
+	if changed, err := l.refreshTrunkCache(ctx, ""); err != nil {
 		return err
 	} else if changed {
 		l.signalPassWake()
