@@ -119,6 +119,9 @@ type shimWrapperSpec struct {
 	duration   bool
 }
 
+// shimShells are the shells whose -c script string the detector reads, keyed by base name.
+var shimShells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+
 // shimWrappers are the leading command wrappers removed before a simple command is classified,
 // keyed by base name so that /usr/bin/env and env match alike.
 var shimWrappers = map[string]shimWrapperSpec{
@@ -149,9 +152,9 @@ func unwrapShimCommand(toks []string) (rest []string, script string, isScript bo
 			toks = skipWrapperOptions(toks[1:], spec)
 			continue
 		}
-		if name == "sh" || name == "bash" {
+		if shimShells[name] {
 			if i := shellCommandFlagIndex(toks[1:]); i >= 0 {
-				return nil, strings.Trim(strings.Join(toks[2+i:], " "), "'\""), true
+				return nil, shellScriptText(toks[2+i:]), true
 			}
 		}
 		return toks, "", false
@@ -178,24 +181,66 @@ func skipWrapperOptions(toks []string, spec shimWrapperSpec) []string {
 	return toks
 }
 
-// shellCommandFlagIndex finds the `-c` of a shell's arguments among its leading option words,
-// answering its index in args or -1 when the shell runs no script string.
+// shellCommandFlagIndex finds the option that runs a script string among a shell's leading
+// option words, answering its index in args or -1 when the shell runs no script string (its
+// options end at `--`, or a script file name comes before any such option). It looks through
+// every leading option: single-letter bundles of `-` or `+` options (`-ec`, `+e`, `-euc`),
+// where any `c` in the bundle is the script option; the value word of `-o`, `+o`, `-O` and `+O`
+// and of `--rcfile` and `--init-file`; and long options that take no value.
 func shellCommandFlagIndex(args []string) int {
-	for i, tok := range args {
-		if tok == "-c" {
-			return i
-		}
-		if len(tok) < 2 || tok[0] != '-' || tok[1] == '-' || !strings.Contains(tok, "c") {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "--":
+			return -1
+		case tok == "--rcfile" || tok == "--init-file":
+			i++
+		case strings.HasPrefix(tok, "--"):
+			continue
+		case len(tok) >= 2 && (tok[0] == '-' || tok[0] == '+') && isShellOptionBundle(tok[1:]):
+			if strings.ContainsRune(tok[1:], 'c') {
+				return i
+			}
+			if strings.ContainsAny(tok[1:], "oO") {
+				i++
+			}
+		default:
 			return -1
 		}
-		for _, r := range tok[1:] {
-			if r < 'a' || r > 'z' {
-				return -1
-			}
-		}
-		return i
 	}
 	return -1
+}
+
+// isShellOptionBundle reports whether s is made of ASCII letters only, the letters of one
+// single-letter shell option bundle.
+func isShellOptionBundle(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// shellScriptText answers the script string a shell option takes, from the words that follow
+// that option: the first word, extended over following words while a quote opened by the first
+// is still open. Words after the script (the shell's $0 and positional arguments) are not part
+// of it.
+func shellScriptText(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	first := words[0]
+	if first == "" || (first[0] != '\'' && first[0] != '"') {
+		return strings.Trim(first, "'\"")
+	}
+	q := first[:1]
+	for j, w := range words {
+		if (j > 0 || len(w) > 1) && strings.HasSuffix(w, q) {
+			return strings.Trim(strings.Join(words[:j+1], " "), "'\"")
+		}
+	}
+	return strings.Trim(strings.Join(words, " "), "'\"")
 }
 
 // goTestSubcommandIsWhole reports whether the go arguments (after `go`) are a `test` whose

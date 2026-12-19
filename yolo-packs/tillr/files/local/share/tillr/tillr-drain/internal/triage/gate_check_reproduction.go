@@ -22,7 +22,14 @@ type gateDeclaration struct {
 func (d gateDeclaration) commandText() string {
 	var argv []string
 	if json.Unmarshal(d.Command, &argv) == nil {
-		return strings.Join(argv, " ")
+		quoted := make([]string, len(argv))
+		for i, a := range argv {
+			quoted[i] = a
+			if strings.ContainsAny(a, " \t") {
+				quoted[i] = "'" + a + "'"
+			}
+		}
+		return strings.Join(quoted, " ")
 	}
 	var s string
 	if json.Unmarshal(d.Command, &s) == nil {
