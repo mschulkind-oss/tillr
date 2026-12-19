@@ -181,11 +181,15 @@ func (l *Loop) recordDispatchDecline(ctx context.Context, d Decision, at time.Ti
 	if reason == declineStateChanged {
 		l.stateChangedDeclines.Add(1)
 	}
-	runID := ""
-	if d.RunRequest != nil {
-		runID = d.RunRequest.RunID
+	return policy.RecordDispatchDecline(ctx, l.cfg.Store, d.ItemID, d.DecisionID, d.LaneID, runRequestID(d), at, reason, waitingOn, l.cfg.Now, l.writeTx, l.recordBusyWrite, l.reportf)
+}
+
+// runRequestID returns the decision's run ID, or "" when the decision carries no run request.
+func runRequestID(d Decision) string {
+	if d.RunRequest == nil {
+		return ""
 	}
-	return policy.RecordDispatchDecline(ctx, l.cfg.Store, d.ItemID, d.DecisionID, d.LaneID, runID, at, reason, waitingOn, l.cfg.Now, l.writeTx, l.recordBusyWrite, l.reportf)
+	return d.RunRequest.RunID
 }
 func dispatchStartedAfter(r *store.Reader, runID string, seq int64) (bool, error) {
 	return policy.DispatchStartedAfter(r, runID, seq)
