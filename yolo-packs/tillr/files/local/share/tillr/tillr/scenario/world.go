@@ -607,11 +607,19 @@ func (w *World) initRepo(ctx context.Context) error {
 	tomlBuf.WriteString("[brief]\ntemplate = \"config/tillr/brief-template.md\"\n\n")
 	tomlBuf.WriteString("[lanes]\nexpress = 1\n\n")
 	tomlBuf.WriteString("[gate]\nchecks_dir = \"tools/gate/checks\"\n\n")
-	defaultWF := w.Bundle.Seed.DefaultWorkflow
-	if defaultWF == "" {
-		defaultWF = "single-worker@v1"
+	// [workflows.default] maps seats to workflow references, so a bundle default is written
+	// once per known seat; an absent default leaves every seat on the implicit single-worker@v1.
+	if defaultWF := w.Bundle.Seed.DefaultWorkflow; defaultWF != "" {
+		seats := make([]string, 0, len(defaultSeatPurposes))
+		for seat := range defaultSeatPurposes {
+			seats = append(seats, seat)
+		}
+		sort.Strings(seats)
+		tomlBuf.WriteString("[workflows.default]\n")
+		for _, seat := range seats {
+			fmt.Fprintf(&tomlBuf, "%s = %q\n", seat, defaultWF)
+		}
 	}
-	fmt.Fprintf(&tomlBuf, "[workflows.default]\nworkflow = %q\n", defaultWF)
 	if cs := w.Bundle.Seed.CandidateSize; cs != nil {
 		fmt.Fprintf(&tomlBuf, "\n[candidate_size]\nfile_limit = %d\nadded_line_limit = %d\n", cs.FileLimit, cs.AddedLineLimit)
 	}
