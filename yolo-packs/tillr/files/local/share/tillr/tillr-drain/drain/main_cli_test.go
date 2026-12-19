@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -1172,6 +1173,19 @@ func TestEveryRetryRefusalNamesTheAcceptedCommandOrTheMover(t *testing.T) {
 	})
 }
 
+// selectDesignPrerequisites declares the design-document and design-questions prerequisites
+// on the store's definition. The built-in git-lean definition selects only owner-clean, so a
+// case about a design document states the selection it depends on.
+func selectDesignPrerequisites(t *testing.T, storePath string) {
+	t.Helper()
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Prerequisites = []string{definition.PrerequisiteDesignDocument, definition.PrerequisiteDesignQuestions}
+	setPlannerDefinition(t, storePath, d)
+}
+
 // The question hold, from the index: an item whose design document carries a question
 // Vantage's index reports as unanswered holds with reason `question-open` and names the
 // question, and the same item dispatches the moment the index reports the question settled.
@@ -1181,6 +1195,7 @@ func TestPlanHoldsAnItemWhoseDesignDocumentCarriesAnOpenQuestion(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/open.md"))
+	selectDesignPrerequisites(t, storePath)
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
 	open := indexStub(t, map[string]any{
@@ -1222,6 +1237,7 @@ func TestPlanHoldsAnItemWhoseDesignDocumentIsGone(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t)
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/gone.md"))
+	selectDesignPrerequisites(t, storePath)
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
 	got := decisionFor(t, planFrom(t, storePath, tickPath, root, indexStub(t)), "item_042")

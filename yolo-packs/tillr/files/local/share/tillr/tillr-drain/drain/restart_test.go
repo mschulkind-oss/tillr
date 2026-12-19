@@ -47,10 +47,16 @@ func newRestartHarness(t *testing.T, onDisk []byte, check func(context.Context, 
 		t.Fatal(err)
 	}
 	// PATH resolves tillr-drain before any launcher does; an installed tillr-drain on the host
-	// PATH would otherwise be the candidate instead of the binary this harness wrote.
-	t.Setenv("PATH", filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// PATH would otherwise be the candidate instead of the binary this harness wrote. The
+	// lookup is injected so parallel tests never mutate the process environment.
 	l.cfg.Restart = &RestartConfig{
 		Executable: exe, Argv: []string{"tillr-drain", "loop", "--root", f.root},
+		LookPath: func(name string) (string, error) {
+			if name == "tillr-drain" {
+				return exe, nil
+			}
+			return exec.LookPath(name)
+		},
 		Check: check,
 		Exec: func(path string, argv, env []string) error {
 			h.execed, h.env = argv, env
@@ -465,8 +471,8 @@ func TestALauncherBackedProcessRestartsOntoTheLaunchersCurrentBinary(t *testing.
 	// can tell that a newer build exists.
 	h := newRestartHarness(t, selfBytes, func(_ context.Context, path string) error { checked = path; return nil })
 	t.Setenv(restart.LauncherEnv, launcher)
-	// An empty PATH entry keeps the harness binary from being found, so the launcher names the build.
-	t.Setenv("PATH", t.TempDir())
+	// The harness binary is not on PATH, so the launcher names the build.
+	h.l.cfg.Restart.LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	req := h.request(t, 1)[0]
 	var execed string
 	h.l.cfg.Restart.Exec = func(path string, argv, env []string) error { execed = path; h.env = env; return nil }

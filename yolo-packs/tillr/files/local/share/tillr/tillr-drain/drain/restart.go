@@ -26,10 +26,12 @@ import (
 const StopRestarted = "restarted"
 
 // RestartConfig supplies the running process's executable and original arguments.
-// Tests can replace Check and Exec; production Exec is syscall.Exec.
+// Tests can replace LookPath, Check and Exec; production Exec is syscall.Exec and nil
+// LookPath is exec.LookPath.
 type RestartConfig struct {
 	Executable string
 	Argv       []string
+	LookPath   func(string) (string, error)
 	Check      func(context.Context, string) error
 	Exec       func(string, []string, []string) error
 }
@@ -52,7 +54,7 @@ func (l *Loop) restarter() *restart.Restarter {
 	rs, err := restart.NewRestarter(restart.Restarter{Store: l.cfg.Store, Role: restart.RoleDrain,
 		Running:    restart.Build{Line: l.build.String(), Digest: l.build.Digest},
 		Executable: rc.Executable, Disk: DiskDigest, Check: check,
-		Candidate: restart.PathCandidateWith(rc.Executable, nil, l.cfg.GetEnv), Now: l.cfg.Now,
+		Candidate: restart.PathCandidateWith(rc.Executable, rc.LookPath, l.cfg.GetEnv), Now: l.cfg.Now,
 		GetEnv: l.cfg.GetEnv})
 	if err != nil {
 		panic(err)
