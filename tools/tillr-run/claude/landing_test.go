@@ -282,6 +282,10 @@ func TestChecksAWorkerCanFixReturnAtOnceAndWriteNoOffer(t *testing.T) {
 
 func TestUnformattedGoFilesAreDeniedWithFileNamesUntilFormatted(t *testing.T) {
 	f := newLandingFixture(t)
+	// The real gate runs against this fixture's temporary repository. A lane worker's PATH puts the
+	// lane shim first, and the shim refuses a gate run without --root or --store, so the offer check
+	// must use the gate binary behind the shim.
+	t.Setenv("TILLR_GATE_BIN", unshimmedTillrGate(t))
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -1921,4 +1925,22 @@ func TestAllowsReplyOnlyReadsCommentBriefMarker(t *testing.T) {
 	if AllowsReplyOnly(brief) {
 		t.Fatal("brief without reply-only marker: AllowsReplyOnly = true, want false")
 	}
+}
+
+// unshimmedTillrGate returns the tillr-gate on PATH outside the lane shim directory, so a test that
+// runs the real gate is not refused by the lane's shim.
+func unshimmedTillrGate(t *testing.T) string {
+	t.Helper()
+	shim := strings.TrimRight(os.Getenv("TILLR_SHIM_BIN"), "/")
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" || (shim != "" && strings.TrimRight(dir, "/") == shim) {
+			continue
+		}
+		p := filepath.Join(dir, "tillr-gate")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	t.Fatal("no tillr-gate outside the lane shim directory on PATH")
+	return ""
 }
