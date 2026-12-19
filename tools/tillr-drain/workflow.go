@@ -81,7 +81,10 @@ func workflowRoot(directory string) string {
 		if info, err := os.Stat(filepath.Join(dir, "config", "tillr", "commands.json")); err == nil && !info.IsDir() {
 			return dir
 		}
-		if info, err := os.Stat(filepath.Join(dir, "commands.json")); err == nil && !info.IsDir() {
+		// A charter bundle keeps commands.json at its root. The config/tillr layout directory
+		// also holds one, but its root is the directory above, so it is not a bundle.
+		inLayout := filepath.Base(dir) == "tillr" && filepath.Base(filepath.Dir(dir)) == "config"
+		if info, err := os.Stat(filepath.Join(dir, "commands.json")); err == nil && !info.IsDir() && !inLayout {
 			return dir
 		}
 		parent := filepath.Dir(dir)
