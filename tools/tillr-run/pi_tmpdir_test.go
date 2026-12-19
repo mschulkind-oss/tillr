@@ -17,6 +17,9 @@ import (
 )
 
 func TestPiRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+	prevFree := tmpspill.FreeSpaceFn
+	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return ^uint64(0), nil }
+	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
 	ensureTillrRunBin(t)
 	dir := scratch(t, "pi-tmpdir")
 	root := filepath.Join(dir, "lanes")
@@ -326,6 +329,9 @@ printf 'inner\n' > "$TMPDIR/inner.log"
 }
 
 func TestCommandRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+	prevFree := tmpspill.FreeSpaceFn
+	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return ^uint64(0), nil }
+	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
 	dir := scratch(t, "cmd-tmpdir")
 	root := filepath.Join(dir, "lanes")
 	lane := filepath.Join(root, "lane")
