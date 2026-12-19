@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -576,6 +578,17 @@ func TestEarlyDesignAnswerAddingTasksAndDependenciesWaitsForEarlyCutAndEnforcesA
 			<-releaseGate
 		}
 	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		def := questionGatedFixtureDefinition(t)
+		def.DocumentPaths = []string{"docs/**/*.md"}
+		raw, err := json.Marshal(def)
+		if err != nil {
+			return err
+		}
+		_, err = definition.SetTx(context.Background(), tx, raw)
+		return err
+	})
 
 	lane := "item-foo-t1"
 	wt := l.laneTarget(lane)
