@@ -187,6 +187,36 @@
       "failed_on": "ac6c8bdcecc934f34dcd148625349d4ec99ef7ff"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckRefusalReturnsInSessionWithoutParking",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed/budget_overrun",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed/enospc",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed/real_failure",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed/timeout",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/claude:TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed/timeout_in_log_output",
+      "source": "trunk-proof",
+      "failed_on": "4ffbe1a4950a99e68b9b8a2135dc81e451d743a6"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/pihelper:TestStopAtGapSettledShutdownEscalates/survives=0",
       "source": "trunk-proof",
       "failed_on": "bda2255d0c58d5ec62b72ead63020ecad65c2f85",
