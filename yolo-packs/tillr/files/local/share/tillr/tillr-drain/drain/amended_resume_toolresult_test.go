@@ -110,4 +110,13 @@ func TestResumedWorkerToolResultInlinesRecordedAmendment(t *testing.T) {
 			t.Fatalf("resume toolResult missing %q:\n%s", want, ans.Text)
 		}
 	}
+	// The answer leads the reply: the line after the ANSWER header is the recorded amendment,
+	// and no conflict-commit line comes before it, so a truncated reply still shows the answer.
+	lead, _, _ := strings.Cut(strings.TrimPrefix(ans.Text, "ANSWER: design-answer\n"), "\n")
+	if !strings.HasPrefix(lead, "Recorded amendment") {
+		t.Fatalf("resume toolResult does not lead with the design answer:\n%s", ans.Text)
+	}
+	if i := strings.Index(ans.Text, "Design answer commit:"); i >= 0 && i < strings.Index(ans.Text, "Recorded amendment") {
+		t.Fatalf("commit line precedes the design answer:\n%s", ans.Text)
+	}
 }

@@ -295,7 +295,7 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 			}
 			if obstacleCall {
 				var err error
-				landingAnswer, err = l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, now)
+				landingAnswer, err = l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: resumedDesignAnswer(c)}, refusalEvidence{}, now)
 				return err
 			}
 		}
@@ -371,6 +371,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 	if d.BlockConflict != nil {
 		c := *d.BlockConflict
 		c.Text += "\n\nDesign run " + d.RunRequest.RunID + ":\n" + text
+		// Only a report that settles an answer sets the answer; any other report, such as a
+		// missing actor, clears the answer an earlier design run left on the conflict.
+		c.DesignAnswer, c.DesignAnswerRunID = "", ""
 		if c.TriageVersion != "" {
 			c.DesignRunID = d.RunRequest.RunID
 		}
@@ -390,6 +393,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				c.DesignRunID = d.RunRequest.RunID
 				c.Status, c.WaitingOn, c.Mover = "answered", "build", ""
 				c.Text += "\n\n" + res.Unmet
+				c.DesignAnswer, c.DesignAnswerRunID = strings.TrimSpace(text+"\n\n"+res.Unmet), d.RunRequest.RunID
 				return l.saveBlockConflict(ctx, c)
 			}
 		}
@@ -419,6 +423,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 					c.DesignRunID = d.RunRequest.RunID
 				}
 				c.Status, c.WaitingOn, c.Mover, c.AnswerDetail = "answered", "build", "", text
+				c.DesignAnswer, c.DesignAnswerRunID = strings.TrimSpace(text), d.RunRequest.RunID
 				l.reportf("loop: %s conflict %s goes back to its worker: design run %s says the block stands as written\n", c.ItemID, c.ConflictID, d.RunRequest.RunID)
 			case designMissingActor:
 				// No commit and no actor is a missing output: the design seat states its
@@ -983,6 +988,13 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 	defer s.Close()
 	var trunkTip string
 	var landingAnswer *landingAnswerPublication
+	var answerLead string
+	// A filed request has no document body, so a design commit that records no answer and no
+	// amendment answers with its commit message: the design seat's own answer text.
+	commitAnswer := ""
+	if file == "" {
+		commitAnswer = l.designCommitAnswer(ctx, candidate.HeadSHA)
+	}
 	if !l.nonLanding && l.cfg.Root != "" {
 		if tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()); err == nil && tip != "" {
 			trunkTip = tip
@@ -993,6 +1005,9 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		// An answered conflict returns its item to the queue; a terminal item stays put.
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
 			return err
+		}
+		if c.DesignAnswer != "" && c.DesignAnswerRunID == candidate.RunID {
+			answerLead = strings.TrimSpace(c.DesignAnswer)
 		}
 		if file != "" {
 			if err := l.syncAnswerBlock(ctx, tx, c, blockID, file, raw); err != nil {
@@ -1011,6 +1026,8 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 				return err
 			} else {
 				c = updated
+				// The recorded amendment is the latest design answer: it leads the resumed result.
+				answerLead = strings.TrimSpace(c.AnswerDetail)
 			}
 		} else {
 			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && candidate.HeadSHA != "" {
@@ -1038,12 +1055,25 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 			if offeredCall && (strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || obstacleCall) {
 				design := candidate
 				design.RunID = c.RunID
-				detail := fmt.Sprintf("Design answer commit: %s", candidate.HeadSHA)
-				if c.AnswerDetail != "" {
-					detail += "\n" + c.AnswerDetail
-				}
+				body := ""
 				if file != "" {
-					detail += "\n" + item.DefinitionBodyContent(c.BodyRef, blockID, []byte(raw))
+					body = item.DefinitionBodyContent(c.BodyRef, blockID, []byte(raw))
+				}
+				var detail string
+				if obstacleCall {
+					lead := answerLead
+					if lead == "" {
+						lead = commitAnswer
+					}
+					detail = designAnswerDetail(lead, candidate.HeadSHA, c.AnswerDetail, body)
+				} else {
+					detail = fmt.Sprintf("Design answer commit: %s", candidate.HeadSHA)
+					if c.AnswerDetail != "" {
+						detail += "\n" + c.AnswerDetail
+					}
+					if file != "" {
+						detail += "\n" + body
+					}
 				}
 				var err error
 				landingAnswer, err = l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, l.cfg.Now().UTC())
@@ -1074,6 +1104,55 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 var (
 	diffHunkStartRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 )
+
+// designAnswerDetail is the payload of a parked obstacle call answered by a design commit. It
+// leads with the answer itself: the design run's recorded answer, else the committed document
+// body. Then come the commit line and the conflict's answer detail, each only if not already
+// shown above, so a truncated tool result still shows the answer.
+func designAnswerDetail(lead, headSHA, answerDetail, body string) string {
+	lead, answerDetail, body = strings.TrimSpace(lead), strings.TrimSpace(answerDetail), strings.TrimSpace(body)
+	if lead == "" {
+		lead = body
+	}
+	detail := fmt.Sprintf("Design answer commit: %s", headSHA)
+	if lead != "" {
+		detail = lead + "\n" + detail
+	}
+	if answerDetail != "" && answerDetail != lead {
+		detail += "\n" + answerDetail
+	}
+	if body != "" && body != lead {
+		detail += "\n" + body
+	}
+	return detail
+}
+
+// designCommitAnswer is the text of a design commit's message, the answer it carries when no
+// answer or amendment is recorded. It is empty when the commit cannot be read.
+func (l *Loop) designCommitAnswer(ctx context.Context, head string) string {
+	if l.cfg.Root == "" || head == "" {
+		return ""
+	}
+	msg, err := l.git(ctx, l.cfg.Root, "log", "-1", "--format=%B", head)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(msg)
+}
+
+// resumedDesignAnswer is the text a parked obstacle call is answered with when a design report
+// settles it. It is the latest design run's answer alone: the answer recorded on the conflict,
+// else the answer detail, else a one-line pointer to the design run. It never echoes the conflict
+// text, which carries the worker's obstacle and the design seat's prompt.
+func resumedDesignAnswer(c item.Conflict) string {
+	if answer := strings.TrimSpace(c.DesignAnswer); answer != "" {
+		return answer
+	}
+	if detail := strings.TrimSpace(c.AnswerDetail); detail != "" {
+		return detail
+	}
+	return "Design run " + c.DesignRunID + " answered this conflict; its report is recorded on the conflict."
+}
 
 func (l *Loop) designAnswerSummary(ctx context.Context, candidate Candidate, file string) string {
 	if l.cfg.Root == "" {
@@ -1807,6 +1886,12 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 
 func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, amendRaw []byte, at time.Time) error {
 	c, runID := o.conflict, o.conflict.DesignRunID
+	if c.DesignAnswer == "" || c.DesignAnswerRunID != runID {
+		c.DesignAnswer, c.DesignAnswerRunID = "", ""
+		if answer := orphanedDesignAnswer(c, runID); answer != "" {
+			c.DesignAnswer, c.DesignAnswerRunID = answer, runID
+		}
+	}
 	candidate := Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID, BaseSHA: o.receipt.baseSHA, HeadSHA: o.receipt.headSHA, BlockConflict: &c, ConflictAnswerOnTrunk: true}
 	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, func(tx *store.Tx) error {
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
@@ -1824,6 +1909,19 @@ func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConfli
 		}
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
 	})
+}
+
+// orphanedDesignAnswer is the latest design run's answer for a conflict settled from a landed
+// receipt, where the run's report was not stored as the conflict's design answer. It takes the
+// report recorded under the run's "Design run" heading, never the worker's obstacle text before
+// it. When no report is recorded it returns "", so the committed document body leads the reply
+// instead; it never falls back to a stored answer that may belong to an older design run.
+func orphanedDesignAnswer(c item.Conflict, runID string) string {
+	marker := "\n\nDesign run " + runID + ":\n"
+	if i := strings.LastIndex(c.Text, marker); i >= 0 {
+		return strings.TrimSpace(c.Text[i+len(marker):])
+	}
+	return ""
 }
 
 func (l *Loop) raiseOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, cause string, at time.Time) error {

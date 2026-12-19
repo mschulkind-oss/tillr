@@ -43,6 +43,11 @@ type Conflict struct {
 	QuestionRemovedHead string   `json:"question_removed_head,omitempty"`
 	AnswerHead          string   `json:"answer_head,omitempty"`
 	AnswerDetail        string   `json:"answer_detail,omitempty"`
+	// DesignAnswer is the latest design run's answer alone, kept apart from Text so a resumed
+	// obstacle tool result leads with the answer, not the echoed conflict text. DesignAnswerRunID
+	// names the design run that wrote it.
+	DesignAnswer      string `json:"design_answer,omitempty"`
+	DesignAnswerRunID string `json:"design_answer_run_id,omitempty"`
 	// QuestionRef and QuestionHead identify publication, not an owner ruling.
 	// The document and shared Vantage reader own whether it is still open.
 	QuestionRef   string `json:"question_ref,omitempty"`
