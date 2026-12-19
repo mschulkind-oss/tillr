@@ -120,6 +120,7 @@ func writeStubIndex(t *testing.T, indexFile string, docs []map[string]any) {
 func setupCommentSettleLoop(t *testing.T, indexFile string, steps *commentSettleSteps) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f := newRefusalLoopFixture(t, "item-seed-unused")
+	installDocumentPathsDefinition(t, f)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM item_criteria WHERE item_id = 'item-seed-unused'`); err != nil {
 			return err

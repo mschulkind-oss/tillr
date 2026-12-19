@@ -24,19 +24,21 @@ func TestGateTimingRecordsQueueWaitMS(t *testing.T) {
 	s := ProcessSteps{Root: root, Store: storePath}
 
 	exit := 0
+	// Recent timestamps stay inside the 7-day raw telemetry retention window.
+	base := time.Now().UnixMilli() - 10_000
 	waitMS := int64(4200)
 	s.recordGateTiming(ctx, Candidate{
 		ItemID:          "item-wait",
 		RunID:           "run-wait",
 		GateQueueWaitMS: &waitMS,
-	}, StepSpan{StartedAtMS: 1000, FinishedAtMS: 2500, ExitCode: &exit})
+	}, StepSpan{StartedAtMS: base + 1000, FinishedAtMS: base + 2500, ExitCode: &exit})
 
 	zeroMS := int64(0)
 	s.recordGateTiming(ctx, Candidate{
 		ItemID:          "item-zero",
 		RunID:           "run-zero",
 		GateQueueWaitMS: &zeroMS,
-	}, StepSpan{StartedAtMS: 3000, FinishedAtMS: 3500, ExitCode: &exit})
+	}, StepSpan{StartedAtMS: base + 3000, FinishedAtMS: base + 3500, ExitCode: &exit})
 
 	var got []fastGateTimingPayload
 	db, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))

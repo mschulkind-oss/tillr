@@ -613,6 +613,11 @@ func TestStageDispatchesBetweenNodeRebaseRecoversMissingWorktree(t *testing.T) {
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			return ClearItemFault(tx, c.ItemID, faultSeq, time.Now().UTC())
 		})
+		// The stage-failed hold retracts the unlaunched claim, so the planner's
+		// re-dispatch after the fault clears is a fresh claim.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, dispatchStartedKind, c.RunID, pendingWork{Decision: d, BaseSHA: oldBase}, l.cfg.Now())
+		})
 
 		// Simulate LRU worktree GC deleting the worktree directory while held.
 		if err := os.RemoveAll(target); err != nil {
