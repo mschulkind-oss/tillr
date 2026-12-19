@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -38,6 +40,7 @@ func whyFace(args []string) int {
 	questionsIndex := fs.String("questions-index", "", "an index document `vantage-check index --format json` already produced, read instead of running the index command; `-` reads it from stdin (the observatory hands one cached walk to every planner it asks)")
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print rows and summary as JSON")
+	fs.Usage = func() { whyUsage(fs) }
 	// Go flags stop at the first positional. Accept the named item before or after flags.
 	itemID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -313,6 +316,9 @@ func whyFace(args []string) int {
 					break
 				}
 			}
+		}
+		if err == nil && len(answer.Rows) > 0 {
+			_, err = fmt.Fprintln(os.Stdout, whyClassesLine(answer.Rows))
 		}
 		if err == nil && retryTemplateUsed {
 			_, err = fmt.Fprintf(os.Stdout, "retry template: %s\n", whyRetryTemplate)
@@ -621,6 +627,57 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 		)
 	}
 	return line
+}
+
+// whyMappingHelp documents the placement vocabulary. Hold reasons map many-to-one onto the
+// classes: several reasons share a class, and the classes line after the rows groups them.
+const whyMappingHelp = "Each row's reason is a hold reason; each reason maps many-to-one onto a class\n" +
+	"(" + "alarm, needs you, parked, waits on work, needs a cause, ready, moving, waits on the loop" + ", done for terminal rows).\n" +
+	"For example, conflict-owner is 'needs you' and conflict-whale is 'waits on work'.\n" +
+	"The classes line after the rows lists each class with the reasons shown under it."
+
+// whyUsage prints the why help: the flags, then the placement vocabulary.
+func whyUsage(fs *flag.FlagSet) {
+	fmt.Fprintf(fs.Output(), "Usage of tillr-drain why [item] [flags]\n\n%s\n", whyMappingHelp)
+	fs.PrintDefaults()
+}
+
+// whyClassesLine groups the displayed rows' reasons under their class: classes follow
+// holdrules.Classes, then any others sorted; reasons are sorted and unique per class.
+func whyClassesLine(rows []drain.WhyRow) string {
+	reasons := map[string]map[string]bool{}
+	for _, row := range rows {
+		if reasons[row.Class] == nil {
+			reasons[row.Class] = map[string]bool{}
+		}
+		reasons[row.Class][row.Reason] = true
+	}
+	var order []string
+	seen := map[string]bool{}
+	for _, c := range holdrules.Classes {
+		if _, ok := reasons[c]; ok && !seen[c] {
+			order = append(order, c)
+			seen[c] = true
+		}
+	}
+	var rest []string
+	for c := range reasons {
+		if !seen[c] {
+			rest = append(rest, c)
+		}
+	}
+	sort.Strings(rest)
+	order = append(order, rest...)
+	var groups []string
+	for _, c := range order {
+		var rs []string
+		for r := range reasons[c] {
+			rs = append(rs, r)
+		}
+		sort.Strings(rs)
+		groups = append(groups, c+" ["+strings.Join(rs, ", ")+"]")
+	}
+	return "classes: " + strings.Join(groups, "; ")
 }
 
 // whyRetryTemplate is the one retry command every table row shares. Rows name only their item
