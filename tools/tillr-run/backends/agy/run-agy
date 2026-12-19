@@ -81,13 +81,61 @@ fi
 require_harness agy
 target=$(resolve_target "$target")
 
+symlink_if_missing() {
+    _src=$1
+    _dst=$2
+    if [ -e "$_src" ] && [ ! -e "$_dst" ] && [ ! -L "$_dst" ]; then
+        ln -s "$_src" "$_dst"
+    fi
+}
+
+prepare_agy_home() {
+    _orig=$1
+    _worker=$2
+    mkdir -p "$_worker/.gemini/antigravity-cli" "$_worker/.local/state"
+    for _entry in .config .cache .gitconfig .ssh .bashrc .profile .zshrc .npm-global .yolo .yolo-ca-bundle.crt .gemini-shared-credentials go ctx; do
+        symlink_if_missing "$_orig/$_entry" "$_worker/$_entry"
+    done
+    for _entry in bin share lib; do
+        symlink_if_missing "$_orig/.local/$_entry" "$_worker/.local/$_entry"
+    done
+    symlink_if_missing "$_orig/.local/state/yolo" "$_worker/.local/state/yolo"
+    if [ -d "$_orig/.gemini" ]; then
+        for _entry in "$_orig/.gemini"/*; do
+            [ -e "$_entry" ] || continue
+            _base=$(basename -- "$_entry")
+            [ "$_base" = "antigravity-cli" ] && continue
+            symlink_if_missing "$_entry" "$_worker/.gemini/$_base"
+        done
+    fi
+    for _entry in antigravity-oauth-token settings.json mcp_config.json installation_id; do
+        symlink_if_missing "$_orig/.gemini/antigravity-cli/$_entry" "$_worker/.gemini/antigravity-cli/$_entry"
+    done
+}
+
+isolate_agy_home() {
+    _run_migrate=$1
+    _orig_home=${HOME:-}
+    _worker_home=${TILLR_AGY_HOME:-${XDG_STATE_HOME:-$_orig_home/.local/state}/tillr/agy-home}
+    if [ -n "$_orig_home" ] && [ -n "$_worker_home" ] && [ "$_worker_home" != "$_orig_home" ]; then
+        if [ "$_run_migrate" -eq 1 ] && [ ! -e "$_worker_home/.migrate-v1.done" ]; then
+            _migrate_bin=${TILLR_RUN_BIN:-tillr-run}
+            if command -v "$_migrate_bin" >/dev/null 2>&1; then
+                "$_migrate_bin" migrate-agy-home --source "$_orig_home/.gemini/antigravity-cli" --dest "$_worker_home/.gemini/antigravity-cli" >/dev/null 2>&1 || true
+            fi
+            unset _migrate_bin
+        fi
+        prepare_agy_home "$_orig_home" "$_worker_home"
+        HOME=$_worker_home
+        export HOME
+    fi
+    unset YOLO_AGENT_HOME
+}
+
 if [ "$probe" -eq 1 ]; then
     YOLO_NO_LAUNCH_FLAGS=1
     export YOLO_NO_LAUNCH_FLAGS
-    if [ -z "${YOLO_AGENT_HOME:-}" ] && [ -n "${YOLO_DURABLE_DIR:-}" ]; then
-        YOLO_AGENT_HOME=tillr
-        export YOLO_AGENT_HOME
-    fi
+    isolate_agy_home 0
     # Pass --input-format text --output-format json without bare --print: on agy 1.5.25,
     # --print requires a string prompt argument (consuming a following flag or exiting 2 at
     # the end), whereas --input-format text --output-format json reads the prompt from stdin.
@@ -112,17 +160,7 @@ prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 
 YOLO_NO_LAUNCH_FLAGS=1
 export YOLO_NO_LAUNCH_FLAGS
-if [ -z "${YOLO_AGENT_HOME:-}" ] && [ -n "${YOLO_DURABLE_DIR:-}" ]; then
-    YOLO_AGENT_HOME=tillr
-    export YOLO_AGENT_HOME
-fi
-if [ "${YOLO_AGENT_HOME:-}" = "tillr" ] && [ -n "${YOLO_DURABLE_DIR:-}" ] && [ ! -e "$YOLO_DURABLE_DIR/agent-homes/tillr/.migrate-v1.done" ]; then
-    _migrate_bin=${TILLR_RUN_BIN:-tillr-run}
-    if command -v "$_migrate_bin" >/dev/null 2>&1; then
-        "$_migrate_bin" migrate-agy-home >/dev/null 2>&1 || true
-    fi
-    unset _migrate_bin
-fi
+isolate_agy_home 1
 
 # The lane markers, matching run-native, run-pi, and run-claude so hooks and tools inside
 # a pooled or symlinked worktree always see the staged brief's absolute path.

@@ -121,7 +121,7 @@ func tillrRunSchema() discovery.Schema {
 			{
 				Name:    "migrate-agy-home",
 				Group:   "Backends",
-				Short:   "Idempotently migrate tillr agy worker sessions out of unified-home",
+				Short:   "Idempotently migrate tillr agy worker sessions into the isolated XDG agy home",
 				Usage:   "tillr-run migrate-agy-home [--source DIR] [--dest DIR] [--dry-run] [--force] [--json]",
 				Example: "tillr-run migrate-agy-home --dry-run --json",
 			},

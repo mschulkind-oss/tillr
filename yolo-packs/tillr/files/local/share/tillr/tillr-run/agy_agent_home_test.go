@@ -8,21 +8,42 @@ import (
 	"testing"
 )
 
-func TestRunAgySetsYOLOAgentHome(t *testing.T) {
+func TestRunAgyIsolatesHome(t *testing.T) {
 	adapter, err := filepath.Abs(filepath.Join("backends", "agy", "run-agy"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	runCase := func(t *testing.T, extraEnv ...string) string {
+	runCase := func(t *testing.T, extraEnv ...string) (origHome, capturedHome, capturedYOLO string) {
 		t.Helper()
 		dir := t.TempDir()
 		binDir := filepath.Join(dir, "bin")
+		origHome = filepath.Join(dir, "orig-home")
 		if err := os.MkdirAll(binDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		envFile := filepath.Join(dir, "agy.env")
-		writeExecutable(t, filepath.Join(binDir, "agy"), "#!/bin/sh\nprintenv YOLO_AGENT_HOME > \""+envFile+"\" || true\nprintf '{\"status\":\"SUCCESS\"}\\n'\n")
+		if err := os.MkdirAll(filepath.Join(origHome, ".gemini", "antigravity-cli"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(origHome, ".gemini", "config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(origHome, ".local", "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(origHome, ".gemini", "antigravity-cli", "antigravity-oauth-token"), []byte("tok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(origHome, ".gemini", "antigravity-cli", "settings.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(origHome, ".gemini", "antigravity-cli", "conversation_summaries.db"), []byte("sqlite"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		homeOut := filepath.Join(dir, "agy.home")
+		yoloOut := filepath.Join(dir, "agy.yolo")
+		writeExecutable(t, filepath.Join(binDir, "agy"), "#!/bin/sh\nprintf '%s' \"$HOME\" > \""+homeOut+"\"\nprintenv YOLO_AGENT_HOME > \""+yoloOut+"\" 2>/dev/null || true\nprintf '{\"status\":\"SUCCESS\"}\\n'\n")
 
 		workDir := filepath.Join(dir, "work")
 		if err := os.MkdirAll(workDir, 0o755); err != nil {
@@ -42,19 +63,10 @@ func TestRunAgySetsYOLOAgentHome(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		durableDir := filepath.Join(dir, "durable")
-		if err := os.MkdirAll(filepath.Join(durableDir, "agent-homes", "tillr"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		// Pre-create sentinel so the test only exercises YOLO_AGENT_HOME propagation.
-		if err := os.WriteFile(filepath.Join(durableDir, "agent-homes", "tillr", ".migrate-v1.done"), []byte("v1\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
 		baseEnv := testEnv(
-			[]string{"YOLO_AGENT_HOME", "TILLR_RUN_ID", "TILLR_TRACE_DIR", "TILLR_NODE_ENDING_CONTRACT"},
+			[]string{"YOLO_AGENT_HOME", "YOLO_DURABLE_DIR", "XDG_STATE_HOME", "TILLR_AGY_HOME", "TILLR_RUN_ID", "TILLR_TRACE_DIR", "TILLR_NODE_ENDING_CONTRACT"},
 			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"YOLO_DURABLE_DIR="+durableDir,
+			"HOME="+origHome,
 		)
 		baseEnv = append(baseEnv, extraEnv...)
 
@@ -64,22 +76,68 @@ func TestRunAgySetsYOLOAgentHome(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run-agy failed: %v\n%s", err, out)
 		}
-		raw, err := os.ReadFile(envFile)
+		rawHome, err := os.ReadFile(homeOut)
 		if err != nil {
-			t.Fatalf("read envFile: %v", err)
+			t.Fatalf("read homeOut: %v", err)
 		}
-		return strings.TrimSpace(string(raw))
+		rawYOLO, _ := os.ReadFile(yoloOut)
+		return origHome, strings.TrimSpace(string(rawHome)), strings.TrimSpace(string(rawYOLO))
 	}
 
-	t.Run("defaults to tillr when YOLO_DURABLE_DIR is set", func(t *testing.T) {
-		if got := runCase(t); got != "tillr" {
-			t.Fatalf("YOLO_AGENT_HOME = %q, want %q", got, "tillr")
+	assertIsolatedLayout := func(t *testing.T, workerHome string) {
+		t.Helper()
+		cliDir := filepath.Join(workerHome, ".gemini", "antigravity-cli")
+		info, err := os.Lstat(cliDir)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected real directory at %s, got info=%v err=%v", cliDir, info, err)
 		}
+		for _, wantLink := range []string{
+			filepath.Join(cliDir, "antigravity-oauth-token"),
+			filepath.Join(cliDir, "settings.json"),
+			filepath.Join(workerHome, ".gemini", "config"),
+			filepath.Join(workerHome, ".local", "bin"),
+		} {
+			fi, lerr := os.Lstat(wantLink)
+			if lerr != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("expected symlink at %s, got fi=%v err=%v", wantLink, fi, lerr)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(cliDir, "conversation_summaries.db")); !os.IsNotExist(err) {
+			t.Fatalf("conversation_summaries.db must not be symlinked into worker home, err=%v", err)
+		}
+		if fi, err := os.Lstat(filepath.Join(workerHome, ".local")); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf(".local must be a real dir (no symlink cycle), got fi=%v err=%v", fi, err)
+		}
+	}
+
+	t.Run("defaults to XDG state dir under HOME without YOLO env", func(t *testing.T) {
+		origHome, gotHome, gotYOLO := runCase(t, "YOLO_AGENT_HOME=stale")
+		wantHome := filepath.Join(origHome, ".local", "state", "tillr", "agy-home")
+		if gotHome != wantHome {
+			t.Fatalf("HOME = %q, want %q", gotHome, wantHome)
+		}
+		if gotYOLO != "" {
+			t.Fatalf("YOLO_AGENT_HOME = %q, want unset", gotYOLO)
+		}
+		assertIsolatedLayout(t, gotHome)
 	})
 
-	t.Run("respects explicit override", func(t *testing.T) {
-		if got := runCase(t, "YOLO_AGENT_HOME=custom-bucket"); got != "custom-bucket" {
-			t.Fatalf("YOLO_AGENT_HOME = %q, want %q", got, "custom-bucket")
+	t.Run("respects XDG_STATE_HOME", func(t *testing.T) {
+		xdgState := t.TempDir()
+		_, gotHome, _ := runCase(t, "XDG_STATE_HOME="+xdgState)
+		wantHome := filepath.Join(xdgState, "tillr", "agy-home")
+		if gotHome != wantHome {
+			t.Fatalf("HOME = %q, want %q", gotHome, wantHome)
 		}
+		assertIsolatedLayout(t, gotHome)
+	})
+
+	t.Run("respects TILLR_AGY_HOME override", func(t *testing.T) {
+		customHome := filepath.Join(t.TempDir(), "custom-agy-home")
+		_, gotHome, _ := runCase(t, "TILLR_AGY_HOME="+customHome)
+		if gotHome != customHome {
+			t.Fatalf("HOME = %q, want %q", gotHome, customHome)
+		}
+		assertIsolatedLayout(t, gotHome)
 	})
 }

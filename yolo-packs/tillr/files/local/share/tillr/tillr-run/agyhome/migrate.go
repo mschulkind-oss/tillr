@@ -1,6 +1,8 @@
 // Package agyhome isolates tillr's Antigravity CLI (agy) worker sessions out of
-// the shared unified-home into $YOLO_DURABLE_DIR/agent-homes/tillr/.gemini/antigravity-cli/
-// with an idempotent, lossless migration of historical worker sessions.
+// the user's primary $HOME/.gemini/antigravity-cli into an isolated worker home
+// (${XDG_STATE_HOME:-$HOME/.local/state}/tillr/agy-home/.gemini/antigravity-cli/,
+// or $TILLR_AGY_HOME/.gemini/antigravity-cli/) with an idempotent, lossless
+// migration of historical worker sessions.
 package agyhome
 
 import (
@@ -74,17 +76,34 @@ func IsTillrWorkerConversation(workspaceURIs, title, preview string) bool {
 	return false
 }
 
+// ResolveWorkerHome returns the isolated worker HOME directory for agy:
+// $TILLR_AGY_HOME if set, else ${XDG_STATE_HOME:-$HOME/.local/state}/tillr/agy-home.
+func ResolveWorkerHome(origHome string) string {
+	if override := strings.TrimSpace(os.Getenv("TILLR_AGY_HOME")); override != "" {
+		return override
+	}
+	if xdgState := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdgState != "" {
+		return filepath.Join(xdgState, "tillr", "agy-home")
+	}
+	if strings.TrimSpace(origHome) != "" {
+		return filepath.Join(origHome, ".local", "state", "tillr", "agy-home")
+	}
+	return ""
+}
+
 // ResolveDefaults fills unset SourceDir, DestDir, and ActiveConversationID from
 // the process environment.
 func ResolveDefaults(opts Options) Options {
-	if strings.TrimSpace(opts.SourceDir) == "" {
-		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-			opts.SourceDir = filepath.Join(home, ".gemini", "antigravity-cli")
-		}
+	var home string
+	if h, err := os.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
+		home = h
+	}
+	if strings.TrimSpace(opts.SourceDir) == "" && home != "" {
+		opts.SourceDir = filepath.Join(home, ".gemini", "antigravity-cli")
 	}
 	if strings.TrimSpace(opts.DestDir) == "" {
-		if durable := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")); durable != "" {
-			opts.DestDir = filepath.Join(durable, "agent-homes", "tillr", ".gemini", "antigravity-cli")
+		if workerHome := ResolveWorkerHome(home); workerHome != "" {
+			opts.DestDir = filepath.Join(workerHome, ".gemini", "antigravity-cli")
 		}
 	}
 	if strings.TrimSpace(opts.ActiveConversationID) == "" {
@@ -218,7 +237,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	var opts Options
 	var jsonOut bool
 	fs.StringVar(&opts.SourceDir, "source", "", "source antigravity-cli directory (default: $HOME/.gemini/antigravity-cli)")
-	fs.StringVar(&opts.DestDir, "dest", "", "destination antigravity-cli directory (default: $YOLO_DURABLE_DIR/agent-homes/tillr/.gemini/antigravity-cli)")
+	fs.StringVar(&opts.DestDir, "dest", "", "destination antigravity-cli directory (default: ${XDG_STATE_HOME:-$HOME/.local/state}/tillr/agy-home/.gemini/antigravity-cli)")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "report candidate counts without moving files or modifying databases")
 	fs.BoolVar(&opts.Force, "force", false, "ignore the migration sentinel and re-scan source database")
 	fs.BoolVar(&jsonOut, "json", false, "emit JSON result")
