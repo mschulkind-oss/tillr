@@ -34,6 +34,10 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
+## Top Priority: Sandboxed Blind Benchmarking
+
+1. [Sandboxed blind benchmarking with `yolo-sandbox`](../design/sandboxed-blind-benchmarking.md) — first because current `tillr-trace benchmark` cells still share the outer `/workspace`, sibling `--work-root` directories, and `/home/agent`, allowing models to see landed solutions or sibling runs; wrapping each candidate arm and blind adjudicator in `yolo-sandbox` (`pivot_root`) closes those leaks without a manual second jail. Awaits rulings on [`OQ-SB1`](../design/sandboxed-blind-benchmarking.md#OQ-SB1), [`OQ-SB2`](../design/sandboxed-blind-benchmarking.md#OQ-SB2), and [`OQ-SB3`](../design/sandboxed-blind-benchmarking.md#OQ-SB3) before implementation planning.
+
 ## Milestone 0: Top-Priority Carrying-Cost and Dead-Code Cleanup
 
 Accepted milestone at the very front of the queue above the release cutoff. Actively rips out legacy code, compatibility shims, dead branches, unused workflows, and stale docs so the repository stops paying carrying cost on unused systems:
