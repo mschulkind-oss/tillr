@@ -510,6 +510,7 @@
       "tools/gate/checks/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectionRules"
       ],
       "tools/gate/go-test-edges.json": [
@@ -918,11 +919,15 @@
   "github.com/mschulkind-oss/tillr-item/item": {
     "builds": [],
     "read_tests": {
+      ".tillr.toml": [
+        "TestSyncOverThisRepositorysDocuments"
+      ],
       ".vantage.toml": [
         "TestSyncOverThisRepositorysDocuments"
       ],
       "config/tillr/charters/": [
-        "TestGitLeanCharterLifecycle"
+        "TestGitLeanCharterLifecycle",
+        "TestSplitAcceptsGitLeanCharter"
       ],
       "config/tillr/request-flaws.json": [
         "TestFlawCatalogIsTheTrackedConfigAndHasSevenFlaws"
@@ -975,6 +980,7 @@
       ]
     },
     "reads": [
+      ".tillr.toml",
       ".vantage.toml",
       "config/tillr/charters/",
       "config/tillr/request-flaws.json",

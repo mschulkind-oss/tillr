@@ -12,7 +12,21 @@ import (
 	"testing"
 )
 
+// requireWritableSlashTmp skips a test that observes the step scratch the heavy
+// runner makes under /tmp when an outer sandbox (tillr-gate --landlock) grants
+// only a private scratch: there makeHeavyStepTmp cannot create /tmp/th-* and the
+// step correctly keeps its inherited TMPDIR.
+func requireWritableSlashTmp(t *testing.T) {
+	t.Helper()
+	probe, err := os.MkdirTemp("/tmp", ".th-probe-")
+	if err != nil {
+		t.Skipf("/tmp is not writable under an outer sandbox: %v", err)
+	}
+	_ = os.Remove(probe)
+}
+
 func TestHeavyStepUsesAndCleansStepTmpOnPassFailAndCancel(t *testing.T) {
+	requireWritableSlashTmp(t)
 	t.Parallel()
 	runCase := func(t *testing.T, mode string) {
 		t.Helper()
@@ -137,6 +151,7 @@ while true; do sleep 1; done
 }
 
 func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
+	requireWritableSlashTmp(t)
 	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "tools", "gate", "checks"), 0o755); err != nil {
