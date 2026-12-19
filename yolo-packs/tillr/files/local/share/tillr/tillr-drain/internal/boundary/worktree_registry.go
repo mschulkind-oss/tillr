@@ -56,12 +56,29 @@ func withRegistryLocks(ctx context.Context, repo string, writer bool, fn func() 
 	return fn()
 }
 
+// worktreeRegistryLockName is the registry lock that staging and collection wait on.
+const worktreeRegistryLockName = "worktree-registry.lock"
+
+// worktreeRegistryLockWait bounds one wait on worktree-registry.lock so contention fails
+// the caller fast instead of holding it until its context ends. It is a variable so
+// tests can shorten it.
+var worktreeRegistryLockWait = 30 * time.Second
+
+// registryLockBound names the wait for path: worktree-registry.lock is bounded, and every
+// other lock (land.lock) keeps waiting until its context ends.
+func registryLockBound(path string) time.Duration {
+	if filepath.Base(path) == worktreeRegistryLockName {
+		return worktreeRegistryLockWait
+	}
+	return 0
+}
+
 func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 	lock, err := land.OpenLock(path)
 	if err != nil {
 		return nil, drainmodel.Externalf("opening worktree registry coordination: %v", err)
 	}
-	if _, err := lock.Acquire(ctx, 0); err != nil {
+	if _, err := lock.Acquire(ctx, registryLockBound(path)); err != nil {
 		return nil, drainmodel.Externalf("waiting for worktree registry coordination: %v", err)
 	}
 	return lock.Release, nil

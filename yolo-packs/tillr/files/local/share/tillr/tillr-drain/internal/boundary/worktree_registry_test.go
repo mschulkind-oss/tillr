@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-land/land"
@@ -67,5 +68,59 @@ func TestBoundaryWorktreeListingDoesNotWaitForLanding(t *testing.T) {
 	}
 	if len(trees) != 1 || trees[0].Path != root {
 		t.Fatalf("trees=%+v", trees)
+	}
+}
+
+func TestAcquireRegistryLockFailsFastWhenWorktreeRegistryHeld(t *testing.T) {
+	common := t.TempDir()
+	held, err := land.OpenLock(filepath.Join(common, worktreeRegistryLockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	if _, err := held.Acquire(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+
+	prior := worktreeRegistryLockWait
+	worktreeRegistryLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { worktreeRegistryLockWait = prior })
+
+	unlock, err := AcquireRegistryLock(ctx, filepath.Join(common, worktreeRegistryLockName))
+	if err == nil {
+		unlock()
+		t.Fatal("acquiring a held worktree registry lock succeeded")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("wait ran until the caller's context ended instead of the bound: %v", ctx.Err())
+	}
+}
+
+func TestAcquireRegistryLockKeepsLandLockWaitUnbounded(t *testing.T) {
+	common := t.TempDir()
+	held, err := land.OpenLock(filepath.Join(common, "land.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	if _, err := held.Acquire(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+
+	prior := worktreeRegistryLockWait
+	worktreeRegistryLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { worktreeRegistryLockWait = prior })
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer waitCancel()
+	if _, err := AcquireRegistryLock(waitCtx, filepath.Join(common, "land.lock")); err == nil {
+		t.Fatal("acquiring a held land lock succeeded")
+	}
+	if waitCtx.Err() == nil {
+		t.Fatal("land.lock wait ended before its context; the worktree bound leaked onto it")
 	}
 }
