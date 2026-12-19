@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"os"
 	"path/filepath"
@@ -245,7 +246,19 @@ func startNode(tx *store.Tx, d Decision) error {
 	if d.Workflow == nil {
 		return nil
 	}
-	return flowgraph.StartNode(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, d.RunRequest.RunID, d.Seat, d.RunRequest.Route())
+	if err := flowgraph.StartNode(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, d.RunRequest.RunID, d.Seat, d.RunRequest.Route()); err != nil {
+		return err
+	}
+	if drainmodel.IsResumedRunID(d.RunRequest.RunID) {
+		// A resumed node reruns the stages after it: their settled rows came from the
+		// returned run's output, which the resumed turn replaces.
+		for _, stage := range d.Workflow.Stages[d.NodeIndex+1:] {
+			if _, err := tx.Exec(`DELETE FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, d.Attempt, stage.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) error {
@@ -397,6 +410,11 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.Action, next.Reason = ActionDispatch, "workflow-next-node"
 	next.From, next.To = "running", "running"
 	runID := workflowNodeRunID(next, next.NodeIndex)
+	if drainmodel.IsResumedRunID(d.RunRequest.RunID) {
+		// The stages after a resumed node rerun in the same attempt; the first run of
+		// each already owns its plain node id, so the rerun takes the resume's.
+		runID = drainmodel.ResumedNodeRunID(d.RunRequest.RunID, runID)
+	}
 	if stage.Kind == "command" || stage.Kind == "join" {
 		next.RunRequest = commandRequest(stage, d.ItemID, d.LaneID, runID)
 	} else {

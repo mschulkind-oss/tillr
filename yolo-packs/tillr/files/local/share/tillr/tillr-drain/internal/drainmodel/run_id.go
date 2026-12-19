@@ -165,3 +165,22 @@ func ResumedRunID(itemID, returnedRunID string) string {
 func IsResumedRunID(runID string) bool {
 	return resumedRunSuffix.MatchString(runID)
 }
+
+// ResumedNodeRunID answers the run id of a node that reruns after the resumed run
+// resumedRunID, given the node's plain id for the attempt (run-<item>-a<N>-n<J>...): the
+// plain id's attempt stem is replaced by the resumed run's, run-<item>-a<N>-r<K>.
+func ResumedNodeRunID(resumedRunID, plainNodeRunID string) string {
+	loc := resumedRunSuffix.FindStringSubmatchIndex(resumedRunID)
+	if loc == nil {
+		return plainNodeRunID
+	}
+	stem := resumedRunID
+	if loc[3] < len(resumedRunID) {
+		stem = resumedRunID[:loc[3]]
+	}
+	i := strings.LastIndex(plainNodeRunID, "-n")
+	if i < 0 {
+		return plainNodeRunID
+	}
+	return stem + plainNodeRunID[i:]
+}

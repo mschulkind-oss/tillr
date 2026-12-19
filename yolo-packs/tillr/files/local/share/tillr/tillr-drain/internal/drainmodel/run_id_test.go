@@ -13,3 +13,12 @@ func TestResumedRunIDSuffixSurvivesNodeSuffix(t *testing.T) {
 		t.Fatalf("ResumedRunID = %q, want run-item-a1-r2", got)
 	}
 }
+
+func TestResumedNodeRunIDTakesResumeStem(t *testing.T) {
+	if got := ResumedNodeRunID("run-item-a1-r1-n2", "run-item-a1-n3"); got != "run-item-a1-r1-n3" {
+		t.Fatalf("ResumedNodeRunID = %q, want run-item-a1-r1-n3", got)
+	}
+	if got := ResumedNodeRunID("run-item-a1-n2", "run-item-a1-n3"); got != "run-item-a1-n3" {
+		t.Fatalf("a plain run id must leave the node id alone, got %q", got)
+	}
+}
