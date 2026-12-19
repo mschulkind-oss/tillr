@@ -10,10 +10,6 @@ import (
 	"strings"
 )
 
-// shimSegmentSplitter cuts a shell command at subshell, group and list separators, so each
-// simple command is classified on its own.
-var shimSegmentSplitter = strings.NewReplacer("(", "\n", ")", "\n", "{", "\n", "}", "\n", "&&", "\n", "||", "\n", ";", "\n", "|", "\n")
-
 // shimReservedWords are the shell reserved words that can lead a simple command inside a
 // compound command (`if`, `then`, `else`, `elif`, `while`, `until`, `do` and `!`). They are
 // removed before the wrappers are, so `then env A=1 go test ./...` classifies as its go test.
@@ -77,10 +73,12 @@ func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe,
 }
 
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
-// wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn.
+// wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn, and so is each
+// command substitution's body.
 func shimSimpleCommands(command string, visit func(toks []string)) {
-	for _, seg := range strings.Split(shimSegmentSplitter.Replace(shimSplitBackground(command)), "\n") {
-		toks, script, isScript := unwrapShimCommand(strings.Fields(seg))
+	cmds, subs := shimScanCommands(command)
+	for _, words := range cmds {
+		toks, script, isScript := unwrapShimCommand(words)
 		if isScript {
 			shimSimpleCommands(script, visit)
 			continue
@@ -90,26 +88,151 @@ func shimSimpleCommands(command string, visit func(toks []string)) {
 		}
 		visit(toks)
 	}
+	for _, body := range subs {
+		shimSimpleCommands(body, visit)
+	}
 }
 
-// shimSplitBackground turns each lone `&` background operator into a line break, so it separates
-// simple commands as `;` does. The `&&` operator, the `&` of a redirection (`2>&1`, `>&2`, `<&`)
-// and the `&` of `&>` and `&>>` are not background operators and are left as they are.
-func shimSplitBackground(command string) string {
-	b := []byte(command)
-	for i, c := range b {
-		if c != '&' {
-			continue
+// shimScanCommands splits command into its simple commands, each a list of shell words with the
+// quoting removed the way the shell removes it, and the bodies of its command substitutions.
+// A word ends at an unquoted blank or an unquoted list or group separator: `;`, `&&`, `||`, `|`,
+// a lone `&`, `(`, `)`, `{`, `}` and a newline. Single quotes, double quotes and backslash
+// escapes are removed, and adjacent quoted and unquoted pieces join into one word. A separator
+// inside quotes does not split a word. A command substitution, `$(...)` or a backtick pair,
+// quoted or not, ends the simple command around it and its body is classified as commands. The
+// redirection forms `2>&1`, `>&2` and `&>` keep their `&` as part of the word.
+func shimScanCommands(command string) (cmds [][]string, subs []string) {
+	var words []string
+	var cur []byte
+	inWord := false
+	endWord := func() {
+		if inWord {
+			words = append(words, string(cur))
 		}
-		if i > 0 && (b[i-1] == '&' || b[i-1] == '>' || b[i-1] == '<') {
-			continue
-		}
-		if i+1 < len(b) && (b[i+1] == '&' || b[i+1] == '>') {
-			continue
-		}
-		b[i] = '\n'
+		cur, inWord = nil, false
 	}
-	return string(b)
+	endCmd := func() {
+		endWord()
+		if len(words) > 0 {
+			cmds = append(cmds, words)
+		}
+		words = nil
+	}
+	n := len(command)
+	// substitution answers the body of the command substitution opened at command[i] and the
+	// index of the byte after its close, for `$(` (i at the `$`) or a backtick (i at the backtick).
+	substitution := func(i int) (string, int) {
+		if command[i] == '`' {
+			j := i + 1
+			for j < n && command[j] != '`' {
+				if command[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= n {
+				return command[i+1:], n
+			}
+			return command[i+1 : j], j + 1
+		}
+		depth := 0
+		for j := i + 1; j < n; j++ {
+			switch command[j] {
+			case '\\':
+				j++
+			case '\'':
+				if k := strings.IndexByte(command[j+1:], '\''); k >= 0 {
+					j += 1 + k
+				} else {
+					return command[i+2:], n
+				}
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return command[i+2 : j], j + 1
+				}
+			}
+		}
+		return command[i+2:], n
+	}
+	for i := 0; i < n; i++ {
+		c := command[i]
+		switch c {
+		case '\'':
+			inWord = true
+			j := strings.IndexByte(command[i+1:], '\'')
+			if j < 0 {
+				cur = append(cur, command[i+1:]...)
+				i = n
+				break
+			}
+			cur = append(cur, command[i+1:i+1+j]...)
+			i += 1 + j
+		case '"':
+			inWord = true
+			for i++; i < n && command[i] != '"'; i++ {
+				d := command[i]
+				switch {
+				case d == '\\' && i+1 < n && strings.IndexByte("$`\"\\\n", command[i+1]) >= 0:
+					if command[i+1] != '\n' {
+						cur = append(cur, command[i+1])
+					}
+					i++
+				case d == '$' && i+1 < n && command[i+1] == '(', d == '`':
+					endCmd()
+					body, next := substitution(i)
+					subs = append(subs, body)
+					i = next - 1
+				default:
+					inWord = true
+					cur = append(cur, d)
+				}
+			}
+		case '\\':
+			if i+1 >= n {
+				inWord = true
+				cur = append(cur, c)
+				break
+			}
+			i++
+			if command[i] != '\n' {
+				inWord = true
+				cur = append(cur, command[i])
+			}
+		case '$', '`':
+			if c == '`' || (i+1 < n && command[i+1] == '(') {
+				endCmd()
+				body, next := substitution(i)
+				subs = append(subs, body)
+				i = next - 1
+				break
+			}
+			inWord = true
+			cur = append(cur, c)
+		case ' ', '\t', '\r':
+			endWord()
+		case ';', '|', '\n', '(', ')', '{', '}':
+			endCmd()
+		case '&':
+			switch {
+			case i+1 < n && command[i+1] == '&':
+				endCmd()
+				i++
+			case i > 0 && (command[i-1] == '>' || command[i-1] == '<'), i+1 < n && command[i+1] == '>':
+				inWord = true
+				cur = append(cur, c)
+			default:
+				endCmd()
+			}
+		default:
+			inWord = true
+			cur = append(cur, c)
+		}
+	}
+	endCmd()
+	return cmds, subs
 }
 
 // shimWrapperSpec describes one command wrapper the detector looks through: the short options
@@ -222,25 +345,14 @@ func isShellOptionBundle(s string) bool {
 	return true
 }
 
-// shellScriptText answers the script string a shell option takes, from the words that follow
-// that option: the first word, extended over following words while a quote opened by the first
-// is still open. Words after the script (the shell's $0 and positional arguments) are not part
-// of it.
+// shellScriptText answers the script string a shell option takes: the first word after the
+// option, already unquoted. Words after the script (the shell's $0 and positional arguments)
+// are not part of it.
 func shellScriptText(words []string) string {
 	if len(words) == 0 {
 		return ""
 	}
-	first := words[0]
-	if first == "" || (first[0] != '\'' && first[0] != '"') {
-		return strings.Trim(first, "'\"")
-	}
-	q := first[:1]
-	for j, w := range words {
-		if (j > 0 || len(w) > 1) && strings.HasSuffix(w, q) {
-			return strings.Trim(strings.Join(words[:j+1], " "), "'\"")
-		}
-	}
-	return strings.Trim(strings.Join(words, " "), "'\"")
+	return words[0]
 }
 
 // goTestSubcommandIsWhole reports whether the go arguments (after `go`) are a `test` whose
@@ -248,7 +360,7 @@ func shellScriptText(words []string) string {
 func goTestSubcommandIsWhole(args []string) bool {
 	i := 0
 	for i < len(args) {
-		tok := strings.Trim(args[i], "'\"`")
+		tok := args[i]
 		if tok == "-C" {
 			i += 2
 			continue
@@ -259,11 +371,11 @@ func goTestSubcommandIsWhole(args []string) bool {
 		}
 		break
 	}
-	if i >= len(args) || strings.Trim(args[i], "'\"`") != "test" {
+	if i >= len(args) || args[i] != "test" {
 		return false
 	}
 	for j := i + 1; j < len(args); j++ {
-		tok := strings.Trim(args[j], "'\"`")
+		tok := args[j]
 		if strings.HasPrefix(tok, "-") {
 			name := strings.TrimLeft(tok, "-")
 			if !strings.Contains(name, "=") && shimGoTestValueFlags[name] {
