@@ -6,6 +6,33 @@ import (
 	"io"
 )
 
+// historyCutoffSplit reads the cutoff split for `waiting --history`. The rows still come from
+// recorded decisions; the split is asked of the planner the live path uses. A planner that cannot
+// answer (an older store, a missing planner) yields nil, so --history prints its rows without it.
+func historyCutoffSplit(ask func() (json.RawMessage, []waitingRow, error)) *cutoffSplit {
+	raw, _, err := ask()
+	if err != nil {
+		return nil
+	}
+	return cutoffSplitOf(raw)
+}
+
+// writeCutoffSplitText prints the split line and, when stuck holds remain above the cutoff, the
+// banner. A nil split (no active cutoff, or none readable) prints nothing.
+func writeCutoffSplitText(w io.Writer, split *cutoffSplit) error {
+	if split == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, split.line()); err != nil {
+		return err
+	}
+	if banner := split.banner(); banner != "" {
+		_, err := fmt.Fprintln(w, banner)
+		return err
+	}
+	return nil
+}
+
 // cutoffAbove is the above-cutoff half of a planner summary's split.
 type cutoffAbove struct {
 	Running      int      `json:"running"`

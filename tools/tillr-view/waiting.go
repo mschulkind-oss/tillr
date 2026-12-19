@@ -176,6 +176,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 	var err error
 	if *history {
 		rows, err = readWaitingAt(ctx, *path, questions, now)
+		if err == nil {
+			split = historyCutoffSplit(func() (json.RawMessage, []waitingRow, error) {
+				return askPlannerAt(ctx, *plannerFlag, buildInfo("none"), *path, *root, *policyRef, *lanesArg, *nowFlag, commandFields(*questionsCmd), nil)
+			})
+		}
 	} else {
 		var raw json.RawMessage
 		raw, rows, err = askPlannerAt(ctx, *plannerFlag, buildInfo("none"), *path, *root, *policyRef, *lanesArg, *nowFlag, commandFields(*questionsCmd), nil)
@@ -291,11 +296,8 @@ func waitingFace(args []string) (record.Envelope, int) {
 			return record.Envelope{}, exitFor(readErr)
 		}
 		err = alarms.Print(os.Stdout, active)
-		if err == nil && split != nil {
-			_, err = fmt.Fprintln(os.Stdout, split.line())
-		}
-		if err == nil && split != nil && split.banner() != "" {
-			_, err = fmt.Fprintln(os.Stdout, split.banner())
+		if err == nil {
+			err = writeCutoffSplitText(os.Stdout, split)
 		}
 		if err == nil {
 			_, err = fmt.Fprintf(os.Stdout, "definition: %s\n%s\n", declared.Name, window)
