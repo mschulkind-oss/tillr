@@ -95,6 +95,7 @@ func WriteTxWithBusyFacts(
 	if now != nil {
 		fallback = now().UTC()
 	}
-	_ = AppendBusyTelemetry(ctx, s.Path(), id, pending, fallback)
+	// The write has committed; a caller that cancels ctx right after must not drop its facts.
+	_ = AppendBusyTelemetry(context.WithoutCancel(ctx), s.Path(), id, pending, fallback)
 	return nil
 }
