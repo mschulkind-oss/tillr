@@ -3171,9 +3171,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
-		applyPreserved := spec.Continue || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil
-		if !l.nonLanding && applyPreserved && !freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
-			(spec.KeptHeadSHA == "" || spec.KeptHeadSHA == spec.BaseSHA) {
+		retryDonor, retryErr := l.operatorRetryDonor(ctx, &decision, &spec, freshCandidateRetry, freshCandidateReturn, revertedSession)
+		if retryErr != nil {
+			if holdErr := failStage("read operator-retry donor", retryErr); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
+		}
+		applyPreserved := retryDonor != nil || spec.Continue || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil
+		if !l.nonLanding && applyPreserved && (retryDonor != nil || (!freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
+			(spec.KeptHeadSHA == "" || spec.KeptHeadSHA == spec.BaseSHA))) {
 			prevRun := spec.PreviousRunID
 			if prevRun == "" {
 				if decision.RepeatedCall != nil && decision.RepeatedCall.RunID != "" {
@@ -3184,12 +3191,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					prevRun = decision.SupersedesRunID
 				}
 			}
-			if p, pErr := l.preservedWorkForDecision(ctx, decision, prevRun); pErr != nil {
+			donor, pErr := retryDonor, error(nil)
+			if donor == nil {
+				donor, pErr = l.preservedWorkForDecision(ctx, decision, prevRun)
+			}
+			if pErr != nil {
 				if holdErr := failStage("read preserved work", pErr); holdErr != nil {
 					return nil, holdErr
 				}
 				continue
-			} else if p != nil && p.Ref != "" {
+			} else if p := donor; p != nil && p.Ref != "" {
 				skipSameDirty := false
 				if p.LaneID == decision.LaneID && (decision.WorkflowRestart || (spec.Continue && func() bool {
 					status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")

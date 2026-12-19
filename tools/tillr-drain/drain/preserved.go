@@ -3,10 +3,12 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
@@ -163,4 +165,128 @@ func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID s
 		return nil
 	})
 	return found, err
+}
+
+// latestPreservedDonorForRetry selects the one newest eligible preserved donor for an
+// operator retry of decision.ItemID on the repository targetRepo (D-ORPD1). Records are
+// reduced to the last unpruned record per RunID before filtering, read-only runs are
+// never donors, and no older record is ever substituted for the newest one.
+func (l *Loop) latestPreservedDonorForRetry(ctx context.Context, decision Decision, targetRepo string) (*PreservedWork, error) {
+	if l.cfg.Store == "" || decision.ItemID == "" {
+		return nil, nil
+	}
+	wantRepo := filepath.Clean(targetRepo)
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var found *PreservedWork
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		saved, err := ReadPreservedWork(r)
+		if err != nil {
+			return err
+		}
+		// Last unpruned record per RunID, with its final append index.
+		latest := map[string]int{}
+		var order []string
+		for i, p := range saved {
+			if p.Pruned {
+				continue
+			}
+			if _, seen := latest[p.RunID]; !seen {
+				order = append(order, p.RunID)
+			}
+			latest[p.RunID] = i
+		}
+		for k := len(order) - 1; k >= 0; k-- {
+			p := saved[latest[order[k]]]
+			if p.ItemID != decision.ItemID || p.Ref == "" || filepath.Clean(p.Repository) != wantRepo {
+				continue
+			}
+			readOnly, err := preservedRunIsReadOnly(r, decision.ItemID, p.RunID)
+			if err != nil {
+				return err
+			}
+			if readOnly {
+				continue
+			}
+			copy := p
+			found = &copy
+			return nil
+		}
+		return nil
+	})
+	return found, err
+}
+
+// preservedRunIsReadOnly reports whether work preserved from runID came from a read-only
+// stage (D-JL41): a read-only run table entry, a read-only escape refusal, or a recorded
+// decision whose workflow stage is read-only.
+func preservedRunIsReadOnly(r *store.Reader, itemID, runID string) (bool, error) {
+	inReadOnly, err := runInReadOnlyRuns(r, runID)
+	if err != nil || inReadOnly {
+		return inReadOnly, err
+	}
+	var escaped sql.NullBool
+	err = r.QueryRow(`SELECT json_extract(payload,'$.read_only_escape') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&escaped)
+	if err != nil && err != sql.ErrNoRows {
+		return false, err
+	}
+	if escaped.Valid && escaped.Bool {
+		return true, nil
+	}
+	var raw []byte
+	err = r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND json_extract(payload,'$.run_request.run_id') = ? ORDER BY seq DESC LIMIT 1`, DecisionKind, itemID, runID).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var d Decision
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return false, err
+	}
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		access := d.Workflow.Stages[d.NodeIndex].Access
+		return access == "read_only" || access == "read-only", nil
+	}
+	return false, nil
+}
+
+// operatorRetryDonor decides whether an operator retry carries the latest preserved donor
+// forward (D-ORPD2). It returns nil when the retry does not qualify or no donor exists. On
+// a non-fork lane a selected donor moves the stage's base to the actual trunk tip, so the
+// replay applies onto current trunk and not onto a stale or clean base.
+func (l *Loop) operatorRetryDonor(ctx context.Context, decision *Decision, spec *StageSpec, freshCandidateRetry, freshCandidateReturn, revertedSession bool) (*PreservedWork, error) {
+	if l.nonLanding || decision == nil || spec == nil || decision.Action != ActionRetry || decision.Reason != ReasonRetry {
+		return nil, nil
+	}
+	if decision.Workflow == nil || decision.RunRequest == nil || decision.ConflictID != "" || evaluatorNode(*decision) {
+		return nil, nil
+	}
+	if freshCandidateRetry || freshCandidateReturn || revertedSession {
+		return nil, nil
+	}
+	if spec.Node == nil || spec.Node.Access == "read_only" || spec.Node.Access == "read-only" || spec.Node.Kind == "command" {
+		return nil, nil
+	}
+	if strings.HasPrefix(decision.RunRequest.WorkingDir, "nodes/") || (spec.KeptHeadSHA != "" && spec.KeptHeadSHA != spec.BaseSHA) {
+		return nil, nil
+	}
+	donor, err := l.latestPreservedDonorForRetry(ctx, *decision, l.lanePinRepository(decision.LaneID))
+	if err != nil || donor == nil {
+		return nil, err
+	}
+	if l.laneForkTarget(decision.LaneID) == "" {
+		tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil {
+			return nil, err
+		}
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+		spec.BaseSHA, spec.ItemBaseSHA = tip, tip
+	}
+	spec.CarriedPreserved = donor
+	return donor, nil
 }

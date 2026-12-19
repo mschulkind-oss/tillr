@@ -105,7 +105,10 @@ type StageSpec struct {
 	Returned          *ReturnedEnding
 	RetryCandidate    *RetryCandidate
 	preservedConflict *preservedConflict
-	WorktreePrepared  bool
+	// CarriedPreserved is the preserved donor an operator retry carries forward (D-ORPD2).
+	// Its replay is applied before staging; the brief names it after the ref listing.
+	CarriedPreserved *PreservedWork
+	WorktreePrepared bool
 	// checkInputs are the files the read-only check of a conflict answer is staged with,
 	// as (name, body) pairs: the blocked item's statement and any prior contradictions.
 	checkInputs [][2]string
@@ -716,6 +719,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	if spec.preservedConflict != nil {
 		earlier += spec.preservedConflict.Brief()
+	}
+	if spec.CarriedPreserved != nil && spec.CarriedPreserved.Ref != "" {
+		earlier += fmt.Sprintf("\n\nCarried forward: the latest preserved work from run %s is at %s and was replayed onto this checkout before staging.", spec.CarriedPreserved.RunID, spec.CarriedPreserved.Ref)
 	}
 	if delivery.Kind == "both" {
 		if delivery.ForkLanded != "" {

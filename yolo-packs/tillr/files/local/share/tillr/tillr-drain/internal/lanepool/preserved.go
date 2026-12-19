@@ -1077,13 +1077,18 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 			"lane %s holds uncommitted work (%s)", lane, first)
 	}
 
+	origHead, headErr := h.git(ctx, target, "rev-parse", "--verify", "HEAD")
+	if headErr != nil {
+		return nil, headErr
+	}
+	origHead = strings.TrimSpace(origHead)
 	parentSHA, parentErr := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.Ref+"^1")
 	if parentErr == nil && strings.TrimSpace(parentSHA) != "" {
 		parent := strings.TrimSpace(parentSHA)
 		if _, ancErr := h.git(ctx, target, "merge-base", "--is-ancestor", parent, "HEAD"); ancErr != nil {
 			if _, ffErr := h.git(ctx, target, "merge-base", "--is-ancestor", "HEAD", parent); ffErr == nil {
 				if _, err := h.git(ctx, target, "merge", "--ff-only", parent); err != nil {
-					return nil, err
+					return h.FinishPreservedReplay(ctx, target, p.Ref, nil, err, origHead)
 				}
 			} else if mergeBase, mbErr := h.git(ctx, target, "merge-base", "HEAD", parent); mbErr == nil {
 				mb := strings.TrimSpace(mergeBase)
@@ -1098,9 +1103,9 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 						}
 						_, _ = h.git(ctx, target, "cherry-pick", "--abort")
 						if len(paths) > 0 {
-							return h.FinishPreservedReplay(ctx, target, p.Ref, paths, nil)
+							return h.FinishPreservedReplay(ctx, target, p.Ref, paths, nil, origHead)
 						}
-						return nil, drainmodel.Externalf("applying preserved commit (%s..%s): %v", mb, parent, cpErr)
+						return h.FinishPreservedReplay(ctx, target, p.Ref, nil, drainmodel.Externalf("applying preserved commit (%s..%s): %v", mb, parent, cpErr), origHead)
 					}
 				}
 			}
@@ -1114,20 +1119,31 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 		}
 		paths, err := h.ApplyPreservedDiff(ctx, target, p.IndexRef+"^1", p.IndexRef, true)
 		if err != nil || len(paths) > 0 {
-			return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err)
+			return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err, origHead)
 		}
 		from = p.IndexRef
 	}
 	paths, err := h.ApplyPreservedDiff(ctx, target, from, p.Ref, false)
-	return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err)
+	return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err, origHead)
 }
 
-func (h RepoHost) FinishPreservedReplay(ctx context.Context, target, ref string, paths []string, err error) (*PreservedConflict, error) {
+// FinishPreservedReplay settles one replay step. A clean replay returns nil. Any
+// content conflict or error rolls the checkout back to origHead, dropping every partial
+// change, and then reports the conflict or the error. The preserved ref is never deleted.
+func (h RepoHost) FinishPreservedReplay(ctx context.Context, target, ref string, paths []string, err error, origHead string) (*PreservedConflict, error) {
 	if err == nil && len(paths) == 0 {
 		return nil, nil
 	}
-	if _, resetErr := h.git(ctx, target, "reset", "--hard", "HEAD"); resetErr != nil {
+	_, _ = h.git(ctx, target, "cherry-pick", "--abort")
+	reset := []string{"reset", "--hard", "HEAD"}
+	if origHead != "" {
+		reset = []string{"reset", "--hard", origHead}
+	}
+	if _, resetErr := h.git(ctx, target, reset...); resetErr != nil {
 		return nil, drainmodel.Externalf("rolling back preserved work %s: %v (apply error: %v)", ref, resetErr, err)
+	}
+	if _, cleanErr := h.git(ctx, target, "clean", "-fd"); cleanErr != nil {
+		return nil, drainmodel.Externalf("cleaning preserved work %s: %v (apply error: %v)", ref, cleanErr, err)
 	}
 	if err != nil {
 		return nil, err
