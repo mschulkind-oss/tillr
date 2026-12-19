@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -164,7 +165,7 @@ func TestItemWorktreesRevertedLandingReturnsToItemDirectory(t *testing.T) {
 }
 
 func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentLimit(t *testing.T) {
-	for _, mode := range []string{"gate-stalled", "held-fault"} {
+	for _, mode := range []string{"gate-stalled", "held-fault", "held-definition-sync", "held-tooling-defect"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			f, l := passFixture(t, "item-a", "item-b")
@@ -238,6 +239,14 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 				if err := l.holdItemFault(ctx, c, ReasonGateNoVerdict, "held candidate"); err != nil {
 					t.Fatalf("holdItemFault: %v", err)
 				}
+			case "held-definition-sync":
+				if err := l.holdItemFault(ctx, c, ReasonDefinitionSyncFailed, "held candidate"); err != nil {
+					t.Fatalf("holdItemFault: %v", err)
+				}
+			case "held-tooling-defect":
+				if err := l.holdItemFault(ctx, c, drainmodel.ReasonToolingDefect, "held candidate"); err != nil {
+					t.Fatalf("holdItemFault: %v", err)
+				}
 			}
 
 			// Releasing the held candidate under ItemWorktrees must keep its directory and pins.
@@ -262,6 +271,18 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 			if gotItemPin := runGit(t, f.root, "rev-parse", itemPinRef("item-a")); gotItemPin != head {
 				t.Fatalf("item pin = %s, want %s", gotItemPin, head)
 			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state string
+				var leasedRun *string
+				if err := r.QueryRow(`SELECT state, run_id FROM lanes WHERE lane_id = 'item-a'`).Scan(&state, &leasedRun); err != nil {
+					t.Fatalf("read item-a lane row: %v", err)
+				}
+				// A held candidate keeps its pinned directory but no ordinary lane reservation.
+				if state != run.LaneStateIdle || leasedRun != nil {
+					t.Fatalf("item-a lane row = (%q, %v), want idle with no run_id", state, leasedRun)
+				}
+				return nil
+			})
 
 			// Verify item-a does not count against the running-agent limit (1), so item-b dispatches.
 			lanes := []string{"lane-1"}
