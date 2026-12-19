@@ -995,55 +995,144 @@ func (h RepoHost) SnapshotCovered(ctx context.Context, target, ref, tree string,
 	return nil
 }
 
-func PreservedFacts(ctx context.Context, storePath, itemID string) (string, error) {
-	s, err := store.OpenRead(ctx, storePath)
+// PreservedFactEntry is one visible preserved-work listing entry for an item's brief.
+// Entries are ordered newest save first (D-ORPD3).
+type PreservedFactEntry struct {
+	Ref        string // exact Git ref (p.Ref or e.Ref)
+	RunID      string // originating run ID (p.RunID or e.RunID)
+	Repository string // normalized repository path
+	Live       bool   // true for drain.work-preserved; false for drain.ended-work-saved
+	Text       string // trimmed full formatted entry body
+	Compact    string // single-line bounded entry without unbounded Summary/Reason prose
+}
+
+type preservedFactCandidate struct {
+	seq   int64
+	live  *preserved.PreservedWork
+	ended *preserved.EndedWorkSaved
+}
+
+// PreservedFactsListFromReader lists the item's visible preserved and ended-work saves,
+// newest save event first, from the caller's read snapshot.
+func PreservedFactsListFromReader(r *store.Reader, itemID string) ([]PreservedFactEntry, error) {
+	events, err := r.EventsOfKind(0, preserved.Kind, preserved.PrunedKind, preserved.EndedKind)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer s.Close()
-	var b strings.Builder
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		saved, err := preserved.ReadPreservedWork(r)
-		if err != nil {
-			return err
+	var cands []*preservedFactCandidate
+	for _, ev := range events {
+		switch ev.Kind {
+		case preserved.Kind:
+			var p preserved.PreservedWork
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				return nil, err
+			}
+			cands = append(cands, &preservedFactCandidate{seq: ev.Seq, live: &p})
+		case preserved.PrunedKind:
+			var p preserved.PreservedWork
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				return nil, err
+			}
+			for _, c := range cands {
+				if c.live != nil && c.live.Ref == p.Ref && c.live.Repository == p.Repository {
+					c.live.Pruned = true
+				}
+			}
+		case preserved.EndedKind:
+			var e preserved.EndedWorkSaved
+			if err := json.Unmarshal(ev.Payload, &e); err != nil {
+				return nil, err
+			}
+			cands = append(cands, &preservedFactCandidate{seq: ev.Seq, ended: &e})
 		}
-		for _, p := range saved {
+	}
+	disposed, err := endeddispose.ReadDisposed(r)
+	if err != nil {
+		return nil, err
+	}
+	pruned, err := endeddispose.ReadPrunedRuns(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []PreservedFactEntry{}
+	seenLive := map[string]bool{}
+	seenEnded := map[string]bool{}
+	for i := len(cands) - 1; i >= 0; i-- {
+		c := cands[i]
+		if c.live != nil {
+			p := c.live
 			if p.ItemID != itemID || p.Pruned {
 				continue
 			}
-			fmt.Fprintf(&b, "\nEarlier work exists at %s in %s from run %s: %s. That run stopped: %s. Inspect it before starting over; this is recovery evidence, not a candidate to gate or land.\n", p.Ref, p.Repository, p.RunID, p.Summary, p.Reason)
-			if p.IndexRef != "" {
-				fmt.Fprintf(&b, "The staged index's different contents are preserved at %s.\n", p.IndexRef)
-			}
-		}
-		ended, err := preserved.ReadEndedWork(r)
-		if err != nil {
-			return err
-		}
-		disposed, err := endeddispose.ReadDisposed(r)
-		if err != nil {
-			return err
-		}
-		pruned, err := endeddispose.ReadPrunedRuns(r)
-		if err != nil {
-			return err
-		}
-		cited := map[string]bool{}
-		for _, e := range ended {
-			d, hasDisp := disposed[e.RunID]
-			promoted := hasDisp && d.Disposition == endeddispose.Promote && d.TargetItem == itemID
-			if (e.ItemID != itemID && !promoted) || pruned[e.RunID] || cited[e.Ref] {
+			key := filepath.Clean(p.Repository) + "\x00" + p.Ref
+			if seenLive[key] {
 				continue
 			}
-			cited[e.Ref] = true
-			fmt.Fprintf(&b, "\nEarlier ended-item work is saved at %s in %s from run %s: %s. Inspect it with `git -C %s show --stat %s`; recover files with `git -C %s checkout %s -- <path>`. This is recovery evidence, not a candidate to gate or land.\n", e.Ref, e.Repository, e.RunID, e.Summary, e.Repository, e.Ref, e.Repository, e.Ref)
-			if e.IndexRef != "" {
-				fmt.Fprintf(&b, "The staged index's different contents are preserved at %s.\n", e.IndexRef)
-			}
+			seenLive[key] = true
+			out = append(out, livePreservedEntry(*p))
+			continue
 		}
-		return nil
+		e := c.ended
+		d, hasDisp := disposed[e.RunID]
+		promoted := hasDisp && d.Disposition == endeddispose.Promote && d.TargetItem == itemID
+		if (e.ItemID != itemID && !promoted) || pruned[e.RunID] || seenEnded[e.Ref] {
+			continue
+		}
+		seenEnded[e.Ref] = true
+		out = append(out, endedPreservedEntry(*e))
+	}
+	return out, nil
+}
+
+func livePreservedEntry(p preserved.PreservedWork) PreservedFactEntry {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Earlier work exists at %s in %s from run %s: %s. That run stopped: %s. Inspect it before starting over; this is recovery evidence, not a candidate to gate or land.", p.Ref, p.Repository, p.RunID, p.Summary, p.Reason)
+	compact := fmt.Sprintf("Earlier work exists at %s in %s from run %s. Inspect it before starting over; this is recovery evidence, not a candidate to gate or land.", p.Ref, p.Repository, p.RunID)
+	if p.IndexRef != "" {
+		fmt.Fprintf(&b, "\nThe staged index's different contents are preserved at %s.", p.IndexRef)
+		compact += " Staged index at " + p.IndexRef + "."
+	}
+	return PreservedFactEntry{Ref: p.Ref, RunID: p.RunID, Repository: filepath.Clean(p.Repository), Live: true, Text: strings.TrimSpace(b.String()), Compact: compact}
+}
+
+func endedPreservedEntry(e preserved.EndedWorkSaved) PreservedFactEntry {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Earlier ended-item work is saved at %s in %s from run %s: %s. Inspect it with `git -C %s show --stat %s`; recover files with `git -C %s checkout %s -- <path>`. This is recovery evidence, not a candidate to gate or land.", e.Ref, e.Repository, e.RunID, e.Summary, e.Repository, e.Ref, e.Repository, e.Ref)
+	compact := fmt.Sprintf("Earlier ended-item work is saved at %s in %s from run %s. This is recovery evidence, not a candidate to gate or land.", e.Ref, e.Repository, e.RunID)
+	if e.IndexRef != "" {
+		fmt.Fprintf(&b, "\nThe staged index's different contents are preserved at %s.", e.IndexRef)
+		compact += " Staged index at " + e.IndexRef + "."
+	}
+	return PreservedFactEntry{Ref: e.Ref, RunID: e.RunID, Repository: filepath.Clean(e.Repository), Live: false, Text: strings.TrimSpace(b.String()), Compact: compact}
+}
+
+// PreservedFactsList is PreservedFactsListFromReader in its own read snapshot.
+func PreservedFactsList(ctx context.Context, storePath, itemID string) ([]PreservedFactEntry, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var entries []PreservedFactEntry
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		entries, rerr = PreservedFactsListFromReader(r, itemID)
+		return rerr
 	})
-	return b.String(), err
+	return entries, err
+}
+
+// PreservedFacts renders the newest-first preserved listing as brief text.
+func PreservedFacts(ctx context.Context, storePath, itemID string) (string, error) {
+	entries, err := PreservedFactsList(ctx, storePath, itemID)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		fmt.Fprintf(&b, "\n%s\n", e.Text)
+	}
+	return b.String(), nil
 }
 
 type PreservedConflict struct {

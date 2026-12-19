@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
@@ -218,6 +219,127 @@ func (l *Loop) latestPreservedDonorForRetry(ctx context.Context, decision Decisi
 		return nil
 	})
 	return found, err
+}
+
+// preservedWantRepo is the repository a lane's preserved donor must come from first.
+func preservedWantRepo(root string) string {
+	if root == "" {
+		return ""
+	}
+	return filepath.Clean(root)
+}
+
+// prependBlock puts block ahead of body as the brief joins them, and moves the tracked
+// protected span [start, end) with the text it sits in. A start of -1 stays untracked.
+func prependBlock(block, body string, start, end int) (string, int, int) {
+	lead := len(body) - len(strings.TrimLeftFunc(body, unicode.IsSpace))
+	joined := block + "\n\n" + strings.TrimSpace(body)
+	if start < 0 {
+		return joined, -1, -1
+	}
+	shift := len(block) + len("\n\n") - lead
+	return joined, start + shift, end + shift
+}
+
+// shiftSpan moves a tracked span by delta bytes; an untracked span stays -1, -1.
+func shiftSpan(start, end, delta int) (int, int) {
+	if start < 0 {
+		return -1, -1
+	}
+	return start + delta, end + delta
+}
+
+// preservedFactsWithProtected renders the item's preserved listing and picks the
+// protected donor index from one read snapshot (D-ORPD3). It returns (nil, -1, nil)
+// when there is nothing to list.
+func preservedFactsWithProtected(ctx context.Context, storePath string, spec StageSpec, wantRepo string) ([]lanepool.PreservedFactEntry, int, error) {
+	itemID := spec.ItemID
+	if spec.BlockConflict != nil {
+		itemID = spec.BlockConflict.ItemID
+	}
+	if storePath == "" || itemID == "" {
+		return nil, -1, nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil, -1, err
+	}
+	defer s.Close()
+	var entries []lanepool.PreservedFactEntry
+	protectedIdx := -1
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		entries, rerr = lanepool.PreservedFactsListFromReader(r, itemID)
+		if rerr != nil || len(entries) == 0 {
+			return rerr
+		}
+		protectedIdx, rerr = selectProtectedPreservedIndex(r, itemID, wantRepo, entries)
+		return rerr
+	})
+	if err != nil {
+		return nil, -1, err
+	}
+	return entries, protectedIdx, nil
+}
+
+// selectProtectedPreservedIndex chooses the listing entry that the brief must keep: the
+// newest eligible live donor for wantRepo, else for any repository, else the first live
+// entry, else the newest entry. It reads the same snapshot that produced entries.
+func selectProtectedPreservedIndex(r *store.Reader, itemID, wantRepo string, entries []lanepool.PreservedFactEntry) (int, error) {
+	saved, err := ReadPreservedWork(r)
+	if err != nil {
+		return -1, err
+	}
+	latest := map[string]int{}
+	var order []string
+	for i, p := range saved {
+		if p.Pruned {
+			continue
+		}
+		if _, seen := latest[p.RunID]; !seen {
+			order = append(order, p.RunID)
+		}
+		latest[p.RunID] = i
+	}
+	find := func(filterRepo bool) (int, bool, error) {
+		for k := len(order) - 1; k >= 0; k-- {
+			p := saved[latest[order[k]]]
+			if p.ItemID != itemID || p.Ref == "" || (filterRepo && filepath.Clean(p.Repository) != wantRepo) {
+				continue
+			}
+			readOnly, err := preservedRunIsReadOnly(r, itemID, p.RunID)
+			if err != nil {
+				return -1, false, err
+			}
+			if readOnly {
+				continue
+			}
+			repo := filepath.Clean(p.Repository)
+			for i, e := range entries {
+				if e.Live && e.Ref == p.Ref && e.Repository == repo {
+					return i, true, nil
+				}
+			}
+			return -1, false, fmt.Errorf("preserved donor %s from run %s is missing from the listing", p.Ref, p.RunID)
+		}
+		return -1, false, nil
+	}
+	if wantRepo != "" {
+		idx, ok, err := find(true)
+		if err != nil || ok {
+			return idx, err
+		}
+	}
+	idx, ok, err := find(false)
+	if err != nil || ok {
+		return idx, err
+	}
+	for i, e := range entries {
+		if e.Live {
+			return i, nil
+		}
+	}
+	return 0, nil
 }
 
 // preservedRunIsReadOnly reports whether work preserved from runID came from a read-only

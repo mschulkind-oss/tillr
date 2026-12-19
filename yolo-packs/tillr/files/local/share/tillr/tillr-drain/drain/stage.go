@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -680,9 +681,18 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 		}
 	}
-	earlier, err := preservedFacts(ctx, s.Store, spec)
+	preservedEntries, protectedIdx, err := preservedFactsWithProtected(ctx, s.Store, spec, preservedWantRepo(s.Root))
 	if err != nil {
 		return err
+	}
+	earlier := ""
+	protStart, protEnd := -1, -1
+	for i, entry := range preservedEntries {
+		off := len(earlier)
+		earlier += "\n" + entry.Text + "\n"
+		if i == protectedIdx {
+			protStart, protEnd = off+1, off+1+len(entry.Text)
+		}
 	}
 	if spec.BlockConflict == nil && spec.Conflict == nil {
 		if owFacts, owErr := outsideWorkSavedRefFacts(ctx, s.Store, s.Root, spec.ItemID, itemBaseSHA); owErr != nil {
@@ -702,7 +712,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		}
 		if nhFacts != "" {
 			if earlier != "" {
-				earlier = nhFacts + "\n\n" + strings.TrimSpace(earlier)
+				earlier, protStart, protEnd = prependBlock(nhFacts, earlier, protStart, protEnd)
 			} else {
 				earlier = nhFacts
 			}
@@ -736,7 +746,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	if fixerFacts != "" {
 		if earlier != "" {
-			earlier = fixerFacts + "\n\n" + strings.TrimSpace(earlier)
+			earlier, protStart, protEnd = prependBlock(fixerFacts, earlier, protStart, protEnd)
 		} else {
 			earlier = fixerFacts
 		}
@@ -878,17 +888,34 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	classifyOnly := isClassifyNode(spec)
 	for i := range values {
 		if values[i].Placeholder == "FACTS" {
+			entryStart, entryEnd := -1, -1
 			if earlier != "" {
 				if strings.HasPrefix(values[i].Text, "None carried:") {
+					lead := len(earlier) - len(strings.TrimLeftFunc(earlier, unicode.IsSpace))
 					values[i].Text = strings.TrimSpace(earlier)
+					entryStart, entryEnd = shiftSpan(protStart, protEnd, -lead)
 				} else if strings.HasPrefix(earlier, "\n") {
+					base := len(values[i].Text)
 					values[i].Text += earlier
+					entryStart, entryEnd = shiftSpan(protStart, protEnd, base)
 				} else {
+					base := len(strings.TrimRight(values[i].Text, "\n")) + len("\n\n")
+					lead := len(earlier) - len(strings.TrimLeftFunc(earlier, unicode.IsSpace))
 					values[i].Text = strings.TrimRight(values[i].Text, "\n") + "\n\n" + strings.TrimSpace(earlier)
+					entryStart, entryEnd = shiftSpan(protStart, protEnd, base-lead)
 				}
 			}
 			if !classifyOnly {
-				values[i].Text, err = boundedoutput.Bound(values[i].Text, filepath.Join(durableDir, "facts-carried.log"))
+				bound := filepath.Join(durableDir, "facts-carried.log")
+				if protectedIdx >= 0 {
+					prot := preservedEntries[protectedIdx]
+					if entryStart < 0 || entryEnd > len(values[i].Text) || values[i].Text[entryStart:entryEnd] != prot.Text {
+						return Externalf("locating the protected preserved entry %s in Facts carried", prot.Ref)
+					}
+					values[i].Text, err = boundedoutput.BoundPreserving(values[i].Text, prot.Ref, prot.Text, prot.Compact, entryStart, entryEnd, bound)
+				} else {
+					values[i].Text, err = boundedoutput.Bound(values[i].Text, bound)
+				}
 				if err != nil {
 					return Externalf("bounding Facts carried: %v", err)
 				}
