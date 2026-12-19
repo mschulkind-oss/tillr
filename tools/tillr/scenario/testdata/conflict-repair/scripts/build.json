@@ -29,6 +29,7 @@
     {
       "id": "loser-merges-both-on-the-new-trunk",
       "when": {"worktree_file_contains": {"path": "shared/routes.go", "contains": "\"/users/v"}},
+      "max_matches": "unbounded",
       "tool_calls": [
         {"tool": "write_file", "path": "shared/routes.go", "content": "package shared\n\nvar Routes = []string{\n\t\"/health\",\n\t\"/users/v1\",\n\t\"/users/v2\",\n\t\"/orders\",\n}\n"},
         {"tool": "report_progress", "criterion": "c1"},
