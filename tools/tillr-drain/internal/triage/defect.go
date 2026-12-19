@@ -116,24 +116,44 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 // DefectCriterionTextIn is DefectCriterionText for a repository checked out at root. When
 // the command is a whole-suite go test (or a just recipe that may reach one, see
 // NeedsShimCompatibleReproduction) the criterion never commands that run. It names the
-// reproduction the lane shim accepts instead: the `go -C <module> test ./<pkg>` for each
-// failing package the evidence names, else the single tillr-gate check the command names
-// (GateCheckReproduction). With neither derivable it says so and points at the evidence. The
-// command and evidence stay extractable by ExtractDefectCommandAndEvidence.
+// reproduction the lane shim accepts instead: the command shimReproductions derives for each
+// failing package the evidence names. A failing package that gets none is named as
+// unreproduced, or covered by the single tillr-gate check the command names when
+// GateCheckReproduction derives one. With no package reproduced, the gate check is named, else
+// the criterion says so and points at the evidence. The command and evidence stay extractable
+// by ExtractDefectCommandAndEvidence.
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
 	if NeedsShimCompatibleReproduction(root, command) {
-		repro := ShimCompatibleReproduction(root, evidence)
-		if repro == "" {
-			repro = GateCheckReproduction(root, command)
-		}
-		if repro == "" {
-			repro = "No shim-compatible reproduction could be derived for this command, so this criterion names none. The evidence below names the failing packages and tests to reproduce by hand."
-		} else {
-			repro = "Reproduce with " + repro + "."
-		}
-		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, repro, sourceItem, Clip(evidence, DefectEvidenceLimit))
+		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
 	return DefectCriterionText(command, evidence, sourceItem)
+}
+
+// shimReproductionSentence answers the sentences that name the reproduction of a refused
+// whole-suite command: the shim-accepted commands for the failing packages, and for each
+// package that gets none either the gate check (when one is derivable) or a sentence naming it.
+func shimReproductionSentence(root, command, evidence string) string {
+	cmds, unreproduced := shimReproductions(root, evidence)
+	gate := GateCheckReproduction(root, command)
+	if len(cmds) == 0 && gate != "" {
+		return "Reproduce with " + gate + "."
+	}
+	var parts []string
+	if len(cmds) > 0 {
+		parts = append(parts, "Reproduce with "+strings.Join(cmds, ", ")+".")
+	} else {
+		parts = append(parts, "No shim-compatible reproduction could be derived for this command, so this criterion names none. The evidence below names the failing packages and tests to reproduce by hand.")
+	}
+	if gate != "" {
+		if len(unreproduced) > 0 {
+			parts = append(parts, "For the rest, reproduce with "+gate+".")
+		}
+	} else {
+		for _, p := range unreproduced {
+			parts = append(parts, "No shim-compatible reproduction could be derived for failing package "+p+".")
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 var (

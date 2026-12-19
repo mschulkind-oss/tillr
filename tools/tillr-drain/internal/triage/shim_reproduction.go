@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // shimReservedWords are the shell reserved words that can lead a simple command inside a
@@ -398,9 +400,14 @@ func isEnvAssignment(tok string) bool {
 
 // shimTarget is one failing package from a go test log and the failing tests it printed.
 type shimTarget struct {
-	pkg   string
-	tests []string
+	pkg         string
+	tests       []string
+	buildFailed bool // the FAIL line ends in [build failed] or [setup failed]
 }
+
+// shimBuildFailedRe matches the suffix go test puts on a FAIL line for a package that did not
+// compile or set up, so it ran no test.
+var shimBuildFailedRe = regexp.MustCompile(`\[(?:build|setup) failed\]\s*$`)
 
 // shimTargets reads the failing packages and tests from go test evidence in log order: a
 // package's failing tests print before its FAIL line, so each FAIL line claims the tests
@@ -422,7 +429,7 @@ func shimTargets(evidence string) []shimTarget {
 			pkg := m[1]
 			if goTestPackageRe.MatchString(pkg) && !seenPkg[pkg] {
 				seenPkg[pkg] = true
-				out = append(out, shimTarget{pkg: pkg, tests: pending})
+				out = append(out, shimTarget{pkg: pkg, tests: pending, buildFailed: shimBuildFailedRe.MatchString(line)})
 			}
 			pending = nil
 		}
@@ -526,23 +533,110 @@ func ResolveGoTarget(root, importPath string) (moduleDir, pkgDir string, ok bool
 	return "", "", false
 }
 
-// ShimCompatibleReproduction answers the targeted reproduction for a whole-suite command:
-// one `go -C <module> test ./<pkg> -run` per failing package the evidence names, selecting
-// the package's Go module so it runs from the lane root and limited to that package's
-// failing tests. It answers "" when the evidence names no failing package that resolves to a
-// module under root; the caller then keeps the criterion's pre-change text.
-func ShimCompatibleReproduction(root, evidence string) string {
-	var cmds []string
+// shimDefaultWholeSuiteCeiling is the test count above which the lane shim refuses an
+// unnarrowed go test of a package, unless the module is exempt.
+const shimDefaultWholeSuiteCeiling = 25
+
+// shimWholeSuiteLimits reads the lane's whole-suite ceiling and exempt modules from root's
+// .tillr.toml with the tillr settings reader, as tillr-run pins them for the shim. A missing
+// or unreadable file gives the default with no exemptions; a zero ceiling gives the default.
+func shimWholeSuiteLimits(root string) (int64, []string) {
+	if root == "" {
+		return shimDefaultWholeSuiteCeiling, nil
+	}
+	ws, err := settings.ReadLaneWholeSuite(root)
+	if err != nil {
+		return shimDefaultWholeSuiteCeiling, nil
+	}
+	if ws.TestCeiling <= 0 {
+		return shimDefaultWholeSuiteCeiling, ws.Modules
+	}
+	return ws.TestCeiling, ws.Modules
+}
+
+// shimTestFuncLine reports whether a source line declares a top-level Test, Fuzz or Example
+// function the way the lane shim's shim__go_count counts them.
+func shimTestFuncLine(line string) bool {
+	if !strings.HasPrefix(line, "func Test") && !strings.HasPrefix(line, "func Fuzz") && !strings.HasPrefix(line, "func Example") {
+		return false
+	}
+	r := strings.TrimPrefix(line, "func ")
+	r = strings.TrimPrefix(r, "Test")
+	r = strings.TrimPrefix(r, "Fuzz")
+	r = strings.TrimPrefix(r, "Example")
+	if r == "" || (r[0] >= 'a' && r[0] <= 'z') {
+		return false
+	}
+	return strings.Contains(r, "(")
+}
+
+// shimPackageTestCount counts the top-level Test, Fuzz and Example functions in the *_test.go
+// files directly in dir (hidden and non-regular files excluded), as shim__go_count does.
+func shimPackageTestCount(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file := filepath.Join(dir, name)
+		info, err := os.Stat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if shimTestFuncLine(line) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// shimReproductions answers the reproduction command for each failing package the evidence
+// names, in log order, each in backticks, and the import paths of the failing packages that
+// get none. A package with named failing tests gets its `-run` command. A package whose FAIL
+// line says [build failed] or [setup failed] gets the compile-only `-exec true` command. Any
+// other package with no named test gets the unnarrowed `go -C <module> test ./<pkg>` only when
+// the lane shim would accept it: its directory declares no more top-level Test, Fuzz and
+// Example functions than the lane ceiling, or its module is in [lanes] whole_suite_modules.
+func shimReproductions(root, evidence string) (cmds, unreproduced []string) {
+	ceiling, modules := shimWholeSuiteLimits(root)
 	for _, t := range shimTargets(evidence) {
 		moduleDir, pkgDir, ok := ResolveGoTarget(root, t.pkg)
 		if !ok {
+			unreproduced = append(unreproduced, t.pkg)
 			continue
 		}
 		c := "go -C " + moduleDir + " test " + pkgDir
-		if len(t.tests) > 0 {
+		switch {
+		case len(t.tests) > 0:
 			c += " -run '^(" + strings.Join(t.tests, "|") + ")$'"
+		case t.buildFailed:
+			c += " -exec true"
+		case containsString(modules, moduleDir):
+		case shimPackageTestCount(filepath.Join(root, filepath.FromSlash(path.Join(moduleDir, pkgDir)))) <= ceiling:
+		default:
+			unreproduced = append(unreproduced, t.pkg)
+			continue
 		}
 		cmds = append(cmds, "`"+c+"`")
 	}
+	return cmds, unreproduced
+}
+
+// ShimCompatibleReproduction answers the targeted reproduction for a whole-suite command: the
+// command shimReproductions derives for each failing package the evidence names, joined. It
+// answers "" when no failing package gets one; the caller then keeps the criterion's fallback.
+func ShimCompatibleReproduction(root, evidence string) string {
+	cmds, _ := shimReproductions(root, evidence)
 	return strings.Join(cmds, ", ")
 }
