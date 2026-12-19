@@ -364,6 +364,22 @@ type GatherHost[W any] struct {
 	FailedSessionConfirmation func(ctx context.Context, raw W) (string, error)
 	RunOutputFiles            func(runID string) []string
 	ProcScans                 *atomic.Int64
+	// Now is the loop clock; spawn grace for no-PID runs is measured against it.
+	Now func() time.Time
+}
+
+// NoPIDSpawnGrace is how long a no-runner_pid run owned by this live loop may stay
+// unrecorded before it counts as lost. A spawn that has not yet recorded its
+// runner_pid or boundary is still starting, so it is never reaped inside this window.
+const NoPIDSpawnGrace = 2 * time.Minute
+
+// inNoPIDSpawnGrace reports whether a no-PID run is still starting under this live
+// loop: owned by it, not finished, and inside spawn grace from its recorded start.
+func inNoPIDSpawnGrace[W any](w PendingWorkView[W], here *LoopOwner, loopID string, startedAtMS int64, now time.Time) bool {
+	if w.Owner == nil || here == nil || *w.Owner != *here || w.LoopID != loopID || w.Done || w.Orphaned {
+		return false
+	}
+	return startedAtMS <= 0 || now.Sub(time.UnixMilli(startedAtMS)) < NoPIDSpawnGrace
 }
 
 // ReapTxHost provides the transactional capabilities needed by ReapDeadLoopRuns.
@@ -407,6 +423,10 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		Reclaimed:        &[]string{},
 		ReapedSingle:     &[]W{},
 		ReapedOrphans:    &[]string{},
+	}
+	now := time.Now
+	if h.Now != nil {
+		now = h.Now
 	}
 	var owners []LoopOwner
 	stuck := map[string]PendingWorkView[W]{}
@@ -930,7 +950,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				// A running row with no recorded worker process, or a recorded PID with no start marker,
 				// has no worker to wait on. It is a dangling record to reap whether or not its item is
 				// parked; the reap pass closes it only while no live process carries its run id.
-				wlRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,''), COALESCE(r.runner_pid,0), COALESCE(r.runner_start,'')
+				wlRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,''), COALESCE(r.runner_pid,0), COALESCE(r.runner_start,''), COALESCE(r.started_at,0)
 					FROM runs r
 					WHERE r.state = ?
 					  AND (r.runner_pid IS NULL OR r.runner_pid <= 0
@@ -940,7 +960,8 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				}
 				for wlRows.Next() {
 					var cand DeadPIDRun
-					if err := wlRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID, &cand.NodeID, &cand.RunnerPID, &cand.RunnerStart); err != nil {
+					var startedAtMS int64
+					if err := wlRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID, &cand.NodeID, &cand.RunnerPID, &cand.RunnerStart, &startedAtMS); err != nil {
 						wlRows.Close()
 						return err
 					}
@@ -949,6 +970,9 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 					}
 					if w, ok := worksByRunID[cand.RunID]; ok {
 						if w.AwaitsPreservation || w.Examining {
+							continue
+						}
+						if cand.RunnerPID <= 0 && inNoPIDSpawnGrace(w, here, h.CurrentSessionID(), startedAtMS, now()) {
 							continue
 						}
 						if _, exists := detachedCandidates[cand.RunID]; !exists {

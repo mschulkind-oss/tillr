@@ -17,11 +17,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// noPIDSpawnGrace is how long a no-runner_pid run owned by this live loop may stay
-// unrecorded before it counts as lost. A spawn that has not yet recorded its
-// runner_pid or boundary is still starting, so it is never reaped inside this window.
-const noPIDSpawnGrace = 2 * time.Minute
-
 type laneReleasedPayload struct {
 	LaneID string `json:"lane_id"`
 	Cause  string `json:"cause"`
@@ -237,7 +232,7 @@ func GatherDeadOrphanedRuns[T any](ctx context.Context, s *store.Store, at time.
 				}
 				ownerDead := false
 				ownedByLoop := w.Owner != nil && *w.Owner == *here && w.LoopID == host.SessionID && !w.Done && !w.Orphaned && !orphanedNoResume[c.runID]
-				if ownedByLoop && (c.startedAtMS <= 0 || at.Sub(time.UnixMilli(c.startedAtMS)) < noPIDSpawnGrace) {
+				if ownedByLoop && (c.startedAtMS <= 0 || at.Sub(time.UnixMilli(c.startedAtMS)) < procguard.NoPIDSpawnGrace) {
 					// Owned by this live loop session and still inside its spawn grace.
 					continue
 				}
