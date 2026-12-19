@@ -29,6 +29,9 @@ func TestLoopSyncRoadmapsScope(t *testing.T) {
 				commitDocument(t, f, "docs/"+name+"/roadmap.md", "# Roadmap\n\n## Active\n\n- [Work](work.md)\n\n## Icebox\n\n- [Parked](parked.md)\n")
 			}
 			fixtureAt(t, f.store)
+			// The open questions in the index hold both work items; without the design
+			// prerequisites git-lean would let them dispatch.
+			setPlannerDefinition(t, f.store, questionGatedDefinition(t))
 			writeFile(t, filepath.Join(f.root, ".tillr.toml"), "[sync]\nroadmaps = "+tc.value)
 			code, out := invokeSyncScopeLoop(t, f, sibling(t, "item"))
 			if code != 0 {
@@ -84,8 +87,8 @@ func invokeSyncScopeLoop(t *testing.T, f loopFixture, itemBin string) (int, []by
 	}
 	writeFile(t, policy, string(raw))
 	questions := indexStub(t,
-		map[string]any{"path": "docs/a/work.md", "questions": []map[string]any{{"id": "OQ-A", "status": "open"}}},
-		map[string]any{"path": "docs/b/work.md", "questions": []map[string]any{{"id": "OQ-B", "status": "open"}}},
+		map[string]any{"path": "docs/a/work.md", "questions": []map[string]any{{"id": "OQ-A", "state": "open"}}},
+		map[string]any{"path": "docs/b/work.md", "questions": []map[string]any{{"id": "OQ-B", "state": "open"}}},
 	)
 	return invoke(t, "loop", "--root", f.root, "--store", f.store, "--policy", policy,
 		"--lane-root", f.laneRoot, "--item-bin", itemBin, "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
