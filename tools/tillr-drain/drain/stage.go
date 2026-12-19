@@ -2227,7 +2227,8 @@ func sharedDependencyGit(ctx context.Context, worktree string, gitEnv []string, 
 // the item base and the judged diff excludes them. The offer is read from the
 // candidate's durable directories (in order); an offer whose base is not a strict
 // descendant of itemBase, not on trunk, or not an ancestor of the offered commit
-// is ignored and itemBase is returned.
+// is ignored and itemBase is returned. An offer with no offered commit is ignored
+// the same way: without a commit there is no offered work to judge against the base.
 func (s *LaneStager) rebasedOfferBase(ctx context.Context, itemBase string, dirs ...string) string {
 	itemBase = strings.TrimSpace(itemBase)
 	if itemBase == "" || s.Root == "" {
@@ -2259,11 +2260,13 @@ func (s *LaneStager) rebasedOfferBase(ctx context.Context, itemBase string, dirs
 		if nErr != nil || tErr != nil || !newer || !onTrunk {
 			continue
 		}
-		if offered := strings.TrimSpace(offer.Commit); offered != "" {
-			inOffer, oErr := containsCommit(ctx, s.Root, base, offered)
-			if oErr != nil || !inOffer {
-				continue
-			}
+		offered := strings.TrimSpace(offer.Commit)
+		if offered == "" {
+			continue
+		}
+		inOffer, oErr := containsCommit(ctx, s.Root, base, offered)
+		if oErr != nil || !inOffer {
+			continue
 		}
 		return base
 	}

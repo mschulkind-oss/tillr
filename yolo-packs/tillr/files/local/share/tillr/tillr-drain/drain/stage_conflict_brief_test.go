@@ -131,25 +131,30 @@ func TestJudgeBriefBaseAdvancesToRebasedOfferBase(t *testing.T) {
 	ctx := context.Background()
 
 	offerDir := t.TempDir()
-	writeOffer := func(base string) {
+	writeOffer := func(base, offered string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(offerDir, landingOfferFile), []byte(`{"call_id":"c1","base":"`+base+`"}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(offerDir, landingOfferFile), []byte(`{"call_id":"c1","base":"`+base+`","commit":"`+offered+`"}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeOffer(rebased)
+	writeOffer(rebased, rebased)
 	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != rebased {
 		t.Fatalf("judge base = %s, want the rebased offer base %s", got, rebased)
 	}
+	// An offer with no offered commit leaves the brief at the item base.
+	writeOffer(rebased, "")
+	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != itemBase {
+		t.Fatalf("judge base = %s for an offer with no commit, want the item base", got)
+	}
 	// An offer at the item base leaves the brief where it is.
-	writeOffer(itemBase)
+	writeOffer(itemBase, itemBase)
 	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != itemBase {
 		t.Fatalf("judge base = %s, want the item base %s", got, itemBase)
 	}
 	// A base that is not on trunk is never honored.
 	gitTrimmed(t, root, "checkout", "-q", "-b", "side", itemBase)
 	offBranch := commit("side.txt")
-	writeOffer(offBranch)
+	writeOffer(offBranch, offBranch)
 	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != itemBase {
 		t.Fatalf("judge base = %s for an off-trunk offer, want the item base", got)
 	}
