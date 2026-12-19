@@ -132,7 +132,7 @@ func startConfiguredRollWithEnv(t *testing.T, lanes int, pauseKind string, confi
 	backends := filepath.Join(adapterDir, "brief-template.md")
 	s.cmd = exec.Command(s.exe, "loop", "--root", s.f.root, "--store", s.f.store, "--lane-root", s.f.laneRoot, "--lanes", strconv.Itoa(lanes), "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", backends, "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0), "--fallback-poll", "100ms")
 	s.cmd.Env = append(append(os.Environ(), s.f.env...),
-		"PATH="+filepath.Dir(harness)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PATH="+filepath.Dir(harness)+string(os.PathListSeparator)+pathWithDrainBinary(t, s.exe),
 		"STUB_PIDS="+s.pids,
 		"STUB_SIGNALS="+s.signal,
 		"STUB_SEGMENT="+filepath.Join(dir, "segment"),
@@ -452,6 +452,21 @@ func copyFileStreamForkSafe(from, to string, perm os.FileMode) error {
 		return err
 	}
 	return out.Close()
+}
+
+// pathWithDrainBinary returns the PATH value a restart settles through: a tillr-drain link to exe
+// comes first, so the candidate is the build under test and not a host install on PATH.
+func pathWithDrainBinary(t *testing.T, exe string) string {
+	t.Helper()
+	dir := t.TempDir()
+	abs, err := filepath.Abs(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(abs, filepath.Join(dir, "tillr-drain")); err != nil {
+		t.Fatal(err)
+	}
+	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
 // replaceBinary renames a changed copy over the live path: the running loop's image is now
