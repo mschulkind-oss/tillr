@@ -1996,6 +1996,9 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	}
 	if cutoffActive {
 		answer.Summary.Goal = releaseGoal(rm, answer.Summary.AboveCutoff, answer.Rows)
+		if answer.Summary.AboveCutoff != nil {
+			answer.Summary.CutoffBanner = answer.Summary.AboveCutoff.Banner()
+		}
 	}
 	answer.NoOrderedWork = evaluateNoOrderedWork(answer.Summary, answer.Rows)
 	hosted, err := ReadHostedCIStatus(context.Background(), r, tick.Root)

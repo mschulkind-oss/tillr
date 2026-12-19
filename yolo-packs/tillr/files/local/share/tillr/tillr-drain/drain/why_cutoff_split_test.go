@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -104,5 +105,64 @@ func TestWhySummaryOmitsSplitWithoutCutoff(t *testing.T) {
 	}
 	if strings.Contains(summary.String(), "cutoff split") {
 		t.Fatalf("text summary has split without cutoff: %q", summary.String())
+	}
+}
+
+// whySummaryJSONAt marshals the why summary of the fixture store and decodes its top-level keys.
+func whySummaryJSONAt(t *testing.T, f refusalLoopFixture, l *Loop) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(whySummaryAt(t, f, l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// Cutoff stalled: the --json summary carries the Cutoff NOT reached banner, the same text as the
+// text summary's banner line.
+func TestWhySummaryJSONCarriesCutoffBannerWhenStalled(t *testing.T) {
+	f, l := cutoffSplitFixture(t)
+	got := whySummaryJSONAt(t, f, l)
+	var banner string
+	if err := json.Unmarshal(got["cutoff_banner"], &banner); err != nil {
+		t.Fatalf("--json summary has no cutoff_banner: %v", err)
+	}
+	want := "Cutoff NOT reached: 1 items stuck in holds above cutoff"
+	if banner != want {
+		t.Fatalf("cutoff_banner = %q, want %q", banner, want)
+	}
+	if !strings.Contains(whySummaryAt(t, f, l).String(), want) {
+		t.Fatalf("text summary lacks the banner %q", want)
+	}
+}
+
+// Cutoff reached: the --json summary has no cutoff_banner.
+func TestWhySummaryJSONOmitsCutoffBannerWhenReached(t *testing.T) {
+	f, l := cutoffSplitFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`)
+		return err
+	})
+	got := whySummaryJSONAt(t, f, l)
+	if _, ok := got["cutoff_banner"]; ok {
+		t.Fatalf("--json summary carries cutoff_banner with cutoff reached: %s", got["cutoff_banner"])
+	}
+	if _, ok := got["above_cutoff"]; !ok {
+		t.Fatal("--json summary lost above_cutoff with cutoff reached")
+	}
+}
+
+// No cutoff: the --json summary has neither the split nor a cutoff_banner.
+func TestWhySummaryJSONOmitsCutoffBannerWithoutCutoff(t *testing.T) {
+	f, l := passFixture(t, "item-m2")
+	got := whySummaryJSONAt(t, f, l)
+	for _, key := range []string{"above_cutoff", "below_cutoff", "cutoff_banner"} {
+		if _, ok := got[key]; ok {
+			t.Fatalf("--json summary carries %q without a cutoff: %s", key, got[key])
+		}
 	}
 }

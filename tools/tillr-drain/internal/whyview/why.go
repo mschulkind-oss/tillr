@@ -200,6 +200,9 @@ type WhySummary struct {
 	// are nil when no cutoff is active, so the summary keeps its existing shape.
 	AboveCutoff *cutoffsplit.AboveCounts `json:"above_cutoff,omitempty"`
 	BelowCutoff *cutoffsplit.BelowCounts `json:"below_cutoff,omitempty"`
+	// CutoffBanner is the Cutoff NOT reached line, set only while stuck holds remain above an
+	// active cutoff. It is produced by cutoffsplit.AboveCounts.Banner, the same text the Line uses.
+	CutoffBanner string `json:"cutoff_banner,omitempty"`
 	// Goal states the active release cutoff in one line: whether the drain progresses toward it
 	// and, while nothing is ready above it, the blocker. It is nil when no cutoff is active.
 	Goal *WhyGoal `json:"goal,omitempty"`
