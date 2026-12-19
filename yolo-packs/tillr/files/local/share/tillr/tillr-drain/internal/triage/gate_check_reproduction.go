@@ -3,25 +3,61 @@ package triage
 import (
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
 // gateDeclaration is the part of a tools/gate/checks declaration that picks the single-check
-// reproduction: its ID, scope and tier.
+// reproduction: its ID, scope, tier and the command it runs.
 type gateDeclaration struct {
-	ID    string `json:"id"`
-	Scope string `json:"scope"`
-	Tier  string `json:"tier"`
+	ID      string          `json:"id"`
+	Scope   string          `json:"scope"`
+	Tier    string          `json:"tier"`
+	Command json.RawMessage `json:"command"`
 }
 
-// GateCheckReproduction answers the single-check tillr-gate command for a whole-suite
-// command whose COMMAND names a declared tree check under root. The command is derived only
-// when exactly one declared check ID appears among COMMAND's words, the check is a tree
-// declaration, and the tier picks the form: `tree-check --only` for fast, `checks
-// --heavy-tree --only` for heavy (with the base, head, worktree and logs it requires), and
-// `checks --live --only` for live. A change check, an undeclared name, or several distinct
-// names give "", so the caller says no reproduction could be derived.
+// commandText is the declaration's command as one shell-like string: its argv joined by spaces,
+// or the string itself when the declaration gives one.
+func (d gateDeclaration) commandText() string {
+	var argv []string
+	if json.Unmarshal(d.Command, &argv) == nil {
+		return strings.Join(argv, " ")
+	}
+	var s string
+	if json.Unmarshal(d.Command, &s) == nil {
+		return s
+	}
+	return ""
+}
+
+// runsRecipe reports whether the declaration's command runs `just <recipe>`, directly or inside
+// `sh -c` or `bash -c`.
+func (d gateDeclaration) runsRecipe(recipe string) bool {
+	return containsString(justRecipesIn(d.commandText()), recipe)
+}
+
+// justRecipesIn names the recipes the just calls in command run, each once, in order.
+func justRecipesIn(command string) []string {
+	var out []string
+	shimSimpleCommands(command, func(toks []string) {
+		if path.Base(toks[0]) != "just" {
+			return
+		}
+		if r := justRecipeOfCall(toks[1:]); r != "" && !containsString(out, r) {
+			out = append(out, r)
+		}
+	})
+	return out
+}
+
+// GateCheckReproduction answers the single-check tillr-gate command for a whole-suite command.
+// The check is the declared check whose ID appears among COMMAND's words; when COMMAND names no
+// declared check ID, it is the one declared tree check whose command runs the single `just`
+// recipe COMMAND names. A change check, an undeclared name, several distinct names, or no or
+// several matching checks give "", so the caller says no reproduction could be derived. The
+// tier picks the form: `tree-check --only` for fast, `checks --heavy-tree --only` for heavy
+// (with the base, head, worktree and logs it requires), and `checks --live --only` for live.
 func GateCheckReproduction(root, command string) string {
 	decls := gateDeclarations(root)
 	named := map[string]gateDeclaration{}
@@ -31,12 +67,20 @@ func GateCheckReproduction(root, command string) string {
 			named[d.ID] = d
 		}
 	}
-	if len(named) != 1 {
-		return ""
-	}
 	var d gateDeclaration
-	for _, v := range named {
-		d = v
+	switch len(named) {
+	case 0:
+		m, ok := recipeGateCheck(decls, command)
+		if !ok {
+			return ""
+		}
+		d = m
+	case 1:
+		for _, v := range named {
+			d = v
+		}
+	default:
+		return ""
 	}
 	if d.Scope != "tree" {
 		return ""
@@ -50,6 +94,25 @@ func GateCheckReproduction(root, command string) string {
 		return "`tillr-gate checks --live --only " + d.ID + "`"
 	}
 	return ""
+}
+
+// recipeGateCheck answers the one declared check whose command runs the single just recipe that
+// command names. It is false when command names no single recipe or no single check runs it.
+func recipeGateCheck(decls map[string]gateDeclaration, command string) (gateDeclaration, bool) {
+	recipes := justRecipesIn(command)
+	if len(recipes) != 1 {
+		return gateDeclaration{}, false
+	}
+	var matches []gateDeclaration
+	for _, d := range decls {
+		if d.runsRecipe(recipes[0]) {
+			matches = append(matches, d)
+		}
+	}
+	if len(matches) != 1 {
+		return gateDeclaration{}, false
+	}
+	return matches[0], true
 }
 
 // gateDeclarations reads every check declaration under root's tools/gate/checks, keyed by

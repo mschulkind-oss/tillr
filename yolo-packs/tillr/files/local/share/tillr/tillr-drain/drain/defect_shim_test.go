@@ -83,7 +83,7 @@ func TestFileDefectItemWholeSuiteGoTestCriterionIsRunnableAndShimCompatible(t *t
 	if info, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(moduleDir), filepath.FromSlash(pkgRel))); err != nil || !info.IsDir() {
 		t.Fatalf("relative package directory %s/%s does not exist", moduleDir, pkgRel)
 	}
-	if triage.NeedsShimCompatibleReproduction(command) {
+	if triage.NeedsShimCompatibleReproduction(repoRoot, command) {
 		t.Fatalf("generated command %q is a whole-suite run the shim refuses", command)
 	}
 	if got, _, ok := triage.ExtractDefectCommandAndEvidence(criterion); !ok || got != "go test -short ./..." {

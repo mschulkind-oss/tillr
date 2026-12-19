@@ -102,7 +102,7 @@ func TestDefectCriterionTextInUsesGateCheckWhenNoPackage(t *testing.T) {
 
 func TestDefectCriterionTextInNeverCommandsWholeSuiteWithPackage(t *testing.T) {
 	t.Parallel()
-	root := repoRootForTest(t)
+	root := justRootFixture(t, "check-fast:\n\tgo test -short -race ./...\n")
 	evidence := "--- FAIL: TestA (0.01s)\nFAIL\tgithub.com/mschulkind-oss/tillr-drain/internal/triage\t0.1s"
 	text := DefectCriterionTextIn(root, "just check-fast", evidence, "item-a")
 	if strings.Contains(text, "`just check-fast` completes") {
@@ -113,5 +113,52 @@ func TestDefectCriterionTextInNeverCommandsWholeSuiteWithPackage(t *testing.T) {
 	}
 	if !strings.Contains(text, "`go -C tools/tillr-drain test ./internal/triage -run '^(TestA)$'`") {
 		t.Fatalf("criterion lacks the per-package command: %q", text)
+	}
+}
+
+func TestGateCheckReproductionMapsRecipeToItsCheck(t *testing.T) {
+	t.Parallel()
+	root := justRootFixture(t, justFixtureBody)
+	fastDecl := `{"id": "recipe-fast", "scope": "tree", "tier": "fast", "command": ["sh", "-c", "just check-direct"]}`
+	heavyDecl := `{"id": "recipe-heavy", "scope": "tree", "tier": "heavy", "command": ["just", "check-dep"]}`
+	dir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "recipe-fast.json"), []byte(fastDecl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "recipe-heavy.json"), []byte(heavyDecl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := GateCheckReproduction(root, "just check-direct"); got != "`tillr-gate tree-check --only recipe-fast`" {
+		t.Fatalf("fast recipe check = %q", got)
+	}
+	got := GateCheckReproduction(root, "just check-dep")
+	if strings.Contains(got, "tree-check") || !strings.Contains(got, "checks --heavy-tree --only recipe-heavy") {
+		t.Fatalf("heavy recipe check = %q", got)
+	}
+}
+
+func TestGateCheckReproductionIsEmptyForAmbiguousRecipe(t *testing.T) {
+	t.Parallel()
+	root := justRootFixture(t, justFixtureBody)
+	dir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"amb-a", "amb-b"} {
+		body := `{"id": "` + id + `", "scope": "tree", "tier": "fast", "command": ["just", "check-direct"]}`
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := GateCheckReproduction(root, "just check-direct"); got != "" {
+		t.Fatalf("ambiguous recipe gave %q", got)
+	}
+	evidence := "context deadline exceeded"
+	text := DefectCriterionTextIn(root, "just check-direct", evidence, "item-a")
+	if !strings.Contains(text, "No shim-compatible reproduction could be derived") {
+		t.Fatalf("ambiguous recipe criterion lacks the no-reproduction text: %q", text)
 	}
 }

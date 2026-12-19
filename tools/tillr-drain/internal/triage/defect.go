@@ -121,7 +121,7 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 // (GateCheckReproduction). With neither derivable it says so and points at the evidence. The
 // command and evidence stay extractable by ExtractDefectCommandAndEvidence.
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
-	if NeedsShimCompatibleReproduction(command) {
+	if NeedsShimCompatibleReproduction(root, command) {
 		repro := ShimCompatibleReproduction(root, evidence)
 		if repro == "" {
 			repro = GateCheckReproduction(root, command)

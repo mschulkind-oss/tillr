@@ -36,11 +36,8 @@ func TestNeedsShimCompatibleReproductionFlagsEveryRefusedForm(t *testing.T) {
 		"cd tools/tillr-drain && go test ./drain/...",
 		"CGO_ENABLED=0 go test ./...",
 		"FOO=1 BAR=2 go -C tools/x test ./...",
-		"just check-fast",
-		"just check",
-		"/usr/bin/just check-ci",
 	} {
-		if !NeedsShimCompatibleReproduction(command) {
+		if !NeedsShimCompatibleReproduction(repoRootForTest(t), command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = false, want true", command)
 		}
 	}
@@ -61,7 +58,7 @@ func TestNeedsShimCompatibleReproductionAcceptsTargetedForms(t *testing.T) {
 		"tools/gate/repo-gate tree-check --only go-build",
 		"",
 	} {
-		if NeedsShimCompatibleReproduction(command) {
+		if NeedsShimCompatibleReproduction(repoRootForTest(t), command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = true, want false", command)
 		}
 	}
@@ -175,14 +172,12 @@ func TestNeedsShimCompatibleReproductionSeesThroughWrappers(t *testing.T) {
 		"nice -n 5 env A=1 go test ./...",
 		"nice -n5 nohup env A=1 time -p go test ./...",
 		"env A=1 timeout 60 command go test ./...",
-		"env A=1 just check-fast",
-		"nohup /usr/bin/just check",
 		"sh -c 'go test ./...'",
 		"bash -c 'CGO_ENABLED=0 go test ./...'",
 		"sh -c 'env A=1 go test ./internal/... '",
 		"env X=1 sh -c 'go -C tools/tillr-drain test ./...'",
 	} {
-		if !NeedsShimCompatibleReproduction(command) {
+		if !NeedsShimCompatibleReproduction(repoRootForTest(t), command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = false, want true", command)
 		}
 	}
@@ -199,7 +194,7 @@ func TestNeedsShimCompatibleReproductionSeesThroughWrappers(t *testing.T) {
 		"env",
 		"timeout 600",
 	} {
-		if NeedsShimCompatibleReproduction(command) {
+		if NeedsShimCompatibleReproduction(repoRootForTest(t), command) {
 			t.Fatalf("NeedsShimCompatibleReproduction(%q) = true, want false", command)
 		}
 	}

@@ -35,32 +35,52 @@ var (
 )
 
 // NeedsShimCompatibleReproduction answers whether a tooling obstacle's COMMAND runs a
-// whole-suite `go test` or a just recipe that may reach one. The lane shim refuses such a
+// whole-suite `go test` or a just recipe of the justfile under root that reaches one, by its
+// body, its dependency recipes, or recipes it calls with `just`. The lane shim refuses such a
 // run, so the defect criterion must name a targeted reproduction instead. A go test is
 // whole-suite when any package argument contains `...`, wherever it sits; leading NAME=value
-// assignments, `go -C <dir>` and other go flags before `test` do not change that.
-func NeedsShimCompatibleReproduction(command string) bool {
+// assignments, `go -C <dir>` and other go flags before `test` do not change that. A just
+// recipe that cannot be resolved (no justfile, no such recipe) is not classified.
+func NeedsShimCompatibleReproduction(root, command string) bool {
+	return commandRunsWholeSuite(command, loadJustRecipes(root), map[string]bool{})
+}
+
+// commandRunsWholeSuite reports whether command runs a whole-suite go test directly, or runs a
+// just recipe in recipes that reaches one (see justRecipeReaches).
+func commandRunsWholeSuite(command string, recipes map[string]*justRecipe, seen map[string]bool) bool {
+	found := false
+	shimSimpleCommands(command, func(toks []string) {
+		if found {
+			return
+		}
+		switch path.Base(toks[0]) {
+		case "just":
+			if r := justRecipeOfCall(toks[1:]); r != "" && justRecipeReaches(r, recipes, seen) {
+				found = true
+			}
+		case "go":
+			if goTestSubcommandIsWhole(toks[1:]) {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
+// shimSimpleCommands calls visit with the words of each simple command in command, after its
+// wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn.
+func shimSimpleCommands(command string, visit func(toks []string)) {
 	for _, seg := range strings.Split(shimSegmentSplitter.Replace(command), "\n") {
 		toks, script, isScript := unwrapShimCommand(strings.Fields(seg))
 		if isScript {
-			if NeedsShimCompatibleReproduction(script) {
-				return true
-			}
+			shimSimpleCommands(script, visit)
 			continue
 		}
 		if len(toks) == 0 {
 			continue
 		}
-		switch path.Base(toks[0]) {
-		case "just":
-			return true
-		case "go":
-			if goTestSubcommandIsWhole(toks[1:]) {
-				return true
-			}
-		}
+		visit(toks)
 	}
-	return false
 }
 
 // shimWrapperSpec describes one command wrapper the detector looks through: the short options
