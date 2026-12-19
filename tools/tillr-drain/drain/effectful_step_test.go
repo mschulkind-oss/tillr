@@ -291,6 +291,10 @@ func runPinFaultInjectionTest(t *testing.T) {
 	steps := &recordingSteps{}
 	l.cfg.Steps = steps
 	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	// The exited run left no drain.candidate, so the planner counts lane-1 free
+	// while the examination still settles item-a there; leave lane-1 out of the
+	// rotation so item-b plans onto lane-2 instead of racing the examination.
+	l.cfg.Lanes = []string{"lane-2"}
 
 	// Create a conflicting ref under refs/tillr/pins/<runID>/conflict so pinLane
 	// fails during settlement of item-a while item-b still starts in the same pass.
@@ -359,7 +363,10 @@ func runPreserveFaultInjectionTest(t *testing.T) {
 			FinishedAt:   l.cfg.Now().Format(time.RFC3339Nano),
 			ArtifactRefs: []run.ArtifactRef{},
 		}
-		return applyTerminal(tx, rec)
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "drain.candidate", "run", runID, map[string]any{}, l.cfg.Now())
 	})
 
 	var result LoopResult
@@ -399,7 +406,7 @@ func runStartGateFaultInjectionTest(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	steps := &faultSteps{fault: "gate"}
 	l.cfg.Steps = steps
-	stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	recordCandidateForExitedRun(t, f, l, stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1"))
 
 	var result LoopResult
 	stop, err := l.pass(context.Background(), &result)
@@ -509,7 +516,10 @@ func runCleanUpFaultInjectionTest(t *testing.T) {
 			FinishedAt:   l.cfg.Now().Format(time.RFC3339Nano),
 			ArtifactRefs: []run.ArtifactRef{},
 		}
-		return applyTerminal(tx, rec)
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "drain.candidate", "run", runID, map[string]any{}, l.cfg.Now())
 	})
 	gitDir := strings.TrimSpace(runGit(t, l.laneTarget("lane-1"), "rev-parse", "--git-dir"))
 	if !filepath.IsAbs(gitDir) {
