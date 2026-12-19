@@ -176,6 +176,7 @@ func (s *commentSteps) ItemState(ctx context.Context, id, runID, state string, w
 
 func commentFixture(t *testing.T, mode string) (refusalLoopFixture, *Loop, *commentSteps) {
 	f := newRefusalLoopFixture(t, "item-other")
+	installQuestionGatedDefinition(t, f)
 	fixtureWrite(t, f, func(tx *store.Tx) error { _, err := tx.Exec("UPDATE items SET state='closed'"); return err })
 	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0755); err != nil {
 		t.Fatal(err)
