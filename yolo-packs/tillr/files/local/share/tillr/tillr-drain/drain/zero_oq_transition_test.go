@@ -15,7 +15,6 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -158,7 +157,7 @@ func TestZeroOQWaitsOnPieces(t *testing.T) {
 	designText := "---\ntitle: D\nstage: DECIDED\nstatus: accepted\n---\n# D\n"
 	writeZeroOQFile(t, filepath.Join(root, "docs/design/d.md"), designText)
 
-	def, _ := definition.GitLean()
+	def := questionGatedFixtureDefinition(t)
 	p := &planner{
 		DocumentRoot: root,
 		Definition:   &def,
