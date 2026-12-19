@@ -1,6 +1,9 @@
 package drain
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -104,4 +107,59 @@ func TestAFiledRequestConflictBriefKeepsStoredC5PlusCriteriaInFacts(t *testing.T
 	if strings.HasPrefix(facts, "None carried:") {
 		t.Fatalf("FACTS still opens with the placeholder, so a later merge would replace it:\n%s", facts)
 	}
+}
+
+// A judge brief names the rebased trunk base a landing offer records, so commits the
+// trunk already landed between the item base and that base are not judged again.
+func TestJudgeBriefBaseAdvancesToRebasedOfferBase(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	gitTrimmed(t, root, "init", "-q", "-b", "main")
+	gitTrimmed(t, root, "config", "user.email", "t@example.test")
+	gitTrimmed(t, root, "config", "user.name", "t")
+	commit := func(name string) string {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitTrimmed(t, root, "add", name)
+		gitTrimmed(t, root, "commit", "-q", "-m", name)
+		return gitTrimmed(t, root, "rev-parse", "HEAD")
+	}
+	itemBase := commit("base.txt")
+	rebased := commit("landed.txt")
+	stager := &LaneStager{Root: root, TrunkRef: "main"}
+	ctx := context.Background()
+
+	offerDir := t.TempDir()
+	writeOffer := func(base string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(offerDir, landingOfferFile), []byte(`{"call_id":"c1","base":"`+base+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeOffer(rebased)
+	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != rebased {
+		t.Fatalf("judge base = %s, want the rebased offer base %s", got, rebased)
+	}
+	// An offer at the item base leaves the brief where it is.
+	writeOffer(itemBase)
+	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != itemBase {
+		t.Fatalf("judge base = %s, want the item base %s", got, itemBase)
+	}
+	// A base that is not on trunk is never honored.
+	gitTrimmed(t, root, "checkout", "-q", "-b", "side", itemBase)
+	offBranch := commit("side.txt")
+	writeOffer(offBranch)
+	if got := stager.rebasedOfferBase(ctx, itemBase, offerDir); got != itemBase {
+		t.Fatalf("judge base = %s for an off-trunk offer, want the item base", got)
+	}
+	// Without an offer the item base stands.
+	if got := stager.rebasedOfferBase(ctx, itemBase, t.TempDir()); strings.TrimSpace(got) != itemBase {
+		t.Fatalf("judge base = %s with no offer, want the item base", got)
+	}
+}
+
+func gitTrimmed(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	return strings.TrimSpace(runGitOut(t, dir, args...))
 }

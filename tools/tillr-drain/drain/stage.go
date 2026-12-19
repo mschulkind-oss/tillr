@@ -4,6 +4,7 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -625,6 +626,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		// that base rather than the writer's head that a continuation stages from. A conflict
 		// answer's check diffs the same item base to its candidate head.
 		briefBaseSHA = itemBaseSHA
+		if rebased := s.rebasedOfferBase(ctx, itemBaseSHA, offerDirsFor(laneDir, spec, durableDir)...); rebased != itemBaseSHA {
+			briefBaseSHA = rebased
+		}
 	}
 	values, err := briefValuesFor(recorded, spec, target, targetKind, briefBaseSHA, durableDir, now().UTC())
 	if err != nil {
@@ -2215,4 +2219,63 @@ func sharedDependencyGit(ctx context.Context, worktree string, gitEnv []string, 
 	subprocenv.Git(nil, laneCeilingDir(laneRoot)).WithMergeRaw(gitEnv...).Apply(cmd)
 	out, err := cmd.Output()
 	return string(out), err
+}
+
+// rebasedOfferBase returns the trunk base a landing offer records when that base
+// is newer than the item's base: already-landed trunk commits between the two are
+// not part of the item's work, so a judge brief names the rebased base instead of
+// the item base and the judged diff excludes them. The offer is read from the
+// candidate's durable directories (in order); an offer whose base is not a strict
+// descendant of itemBase, not on trunk, or not an ancestor of the offered commit
+// is ignored and itemBase is returned.
+func (s *LaneStager) rebasedOfferBase(ctx context.Context, itemBase string, dirs ...string) string {
+	itemBase = strings.TrimSpace(itemBase)
+	if itemBase == "" || s.Root == "" {
+		return itemBase
+	}
+	trunk, err := s.git(ctx, s.Root, "rev-parse", "--verify", s.trunkRef()+"^{commit}")
+	if err != nil {
+		return itemBase
+	}
+	trunk = strings.TrimSpace(trunk)
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, landingOfferFile))
+		if err != nil {
+			continue
+		}
+		var offer landingOffer
+		if err := json.Unmarshal(raw, &offer); err != nil {
+			continue
+		}
+		base := strings.TrimSpace(offer.Base)
+		if base == "" || base == itemBase {
+			continue
+		}
+		newer, nErr := containsCommit(ctx, s.Root, itemBase, base)
+		onTrunk, tErr := containsCommit(ctx, s.Root, base, trunk)
+		if nErr != nil || tErr != nil || !newer || !onTrunk {
+			continue
+		}
+		if offered := strings.TrimSpace(offer.Commit); offered != "" {
+			inOffer, oErr := containsCommit(ctx, s.Root, base, offered)
+			if oErr != nil || !inOffer {
+				continue
+			}
+		}
+		return base
+	}
+	return itemBase
+}
+
+// offerDirsFor lists the durable directories a judge staging reads a landing offer
+// from: the staged run's own, then the run it continues.
+func offerDirsFor(laneDir string, spec StageSpec, durableDir string) []string {
+	dirs := []string{durableDir}
+	if spec.PreviousRunID != "" {
+		dirs = append(dirs, run.DurableDir(laneDir, spec.PreviousRunID))
+	}
+	return dirs
 }
