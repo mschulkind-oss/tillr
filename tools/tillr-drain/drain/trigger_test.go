@@ -389,9 +389,10 @@ func TestGenerationTimingSumsIndependentExaminationsAndComparesEachRunToTheBudge
 
 func TestDispatchTimingBelongsOnlyToItsDispatchGeneration(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	// The run commits nothing, so it goes back to its worker once and its identical second
-	// ending waits on the owner (the owner's ruling of 2026-11-17): room for both starts.
-	steps := &triggerSteps{started: make(chan string, 2), release: make(chan struct{}), store: f.storePath, delay: 20 * time.Millisecond}
+	// The run commits nothing, so the loop restarts it before the queue drains. Each start is
+	// announced on a buffered channel nothing reads, so the buffer must hold every start: a
+	// buffer of two blocked the third start forever and hung the test.
+	steps := &triggerSteps{started: make(chan string, 8), release: make(chan struct{}), store: f.storePath, delay: 20 * time.Millisecond}
 	close(steps.release)
 	l.cfg.Steps = steps
 	if result, err := l.Run(context.Background()); err != nil || result.Stop != StopQueueDrained {
