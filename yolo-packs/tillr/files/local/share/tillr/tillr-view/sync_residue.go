@@ -54,12 +54,7 @@ func statusText(p statusPayload) string {
 		fmt.Fprintln(&b, alarm)
 	}
 	fmt.Fprintf(&b, "status at %s\n", p.GeneratedAt.UTC().Format(time.RFC3339))
-	if p.CutoffSplit != nil {
-		fmt.Fprintln(&b, p.CutoffSplit.line())
-		if banner := p.CutoffSplit.banner(); banner != "" {
-			fmt.Fprintln(&b, banner)
-		}
-	}
+	_ = writeCutoffSplitText(&b, p.CutoffSplit, p.CutoffSplitFault)
 	if p.Charter != "" && p.CharterDeclared {
 		fmt.Fprintf(&b, "charter: %s\n", p.Charter)
 	}

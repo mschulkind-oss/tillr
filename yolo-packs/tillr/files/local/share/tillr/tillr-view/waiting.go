@@ -134,7 +134,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("waiting")
 	path := fs.String("store", "", "the store to read (required)")
 	asJSON := fs.Bool("json", false, "print the waiting rows as JSON instead of a table")
-	history := fs.Bool("history", false, "read recorded decisions instead of the current planner (also supports older stores)")
+	history := fs.Bool("history", false, "read recorded decisions instead of the current planner (also supports older stores); the planner is asked only for the cutoff split while a release cutoff is active")
 	policyRef := fs.String("policy", "", "the loop's policy file; absent means no-policy")
 	lanesArg := fs.String("lanes", "", "comma-separated lanes offered by the loop (default: all store lanes)")
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
@@ -173,12 +173,13 @@ func waitingFace(args []string) (record.Envelope, int) {
 	var active []alarms.Alarm
 	var conditions []conditionHoldGroup
 	var split *cutoffSplit
+	var splitFault string
 	var err error
 	if *history {
 		rows, err = readWaitingAt(ctx, *path, questions, now)
 		if err == nil {
-			split = historyCutoffSplit(func() (json.RawMessage, []waitingRow, error) {
-				return askPlannerAt(ctx, *plannerFlag, buildInfo("none"), *path, *root, *policyRef, *lanesArg, *nowFlag, commandFields(*questionsCmd), nil)
+			split, splitFault = historyCutoffSplit(ctx, *path, func() (json.RawMessage, []waitingRow, error) {
+				return cutoffPlannerAsk(ctx, *plannerFlag, buildInfo("none"), *path, *root, *policyRef, *lanesArg, *nowFlag, commandFields(*questionsCmd), nil)
 			})
 		}
 	} else {
@@ -289,7 +290,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	}
 	sortWaitingDocuments(rows)
 	if *asJSON {
-		err = encodeWaitingJSON(os.Stdout, split, alarmWaitingRows(active, rows))
+		err = encodeWaitingJSON(os.Stdout, split, splitFault, alarmWaitingRows(active, rows))
 	} else {
 		window, readErr := spend.Read(ctx, *path, now)
 		if readErr != nil {
@@ -297,7 +298,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 		}
 		err = alarms.Print(os.Stdout, active)
 		if err == nil {
-			err = writeCutoffSplitText(os.Stdout, split)
+			err = writeCutoffSplitText(os.Stdout, split, splitFault)
 		}
 		if err == nil {
 			_, err = fmt.Fprintf(os.Stdout, "definition: %s\n%s\n", declared.Name, window)

@@ -1,27 +1,60 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 )
 
+// cutoffPlannerAsk is the planner call the cutoff split is read from. The live path is
+// askPlannerAt; a test replaces it with a fake planner and records the calls it receives.
+var cutoffPlannerAsk = askPlannerAt
+
+// cutoffActive is the one test for a release cutoff being active: the status face and the
+// waiting --history face both read the split only while it holds.
+func cutoffActive(rm heavy.ReleaseModeState) bool {
+	return rm.Cutoff != nil && rm.Cutoff.Rank != ""
+}
+
 // historyCutoffSplit reads the cutoff split for `waiting --history`. The rows still come from
-// recorded decisions; the split is asked of the planner the live path uses. A planner that cannot
-// answer (an older store, a missing planner) yields nil, so --history prints its rows without it.
-func historyCutoffSplit(ask func() (json.RawMessage, []waitingRow, error)) *cutoffSplit {
+// recorded decisions. Only while a release cutoff is active is the planner asked; without one it
+// makes no planner call and returns neither a split nor a fault. A split the planner cannot give
+// is returned as a fault reason, so the face prints it rather than dropping it silently.
+func historyCutoffSplit(ctx context.Context, storePath string, ask func() (json.RawMessage, []waitingRow, error)) (*cutoffSplit, string) {
+	rm, err := heavy.ReadReleaseMode(ctx, storePath)
+	if err != nil || !cutoffActive(rm) {
+		return nil, ""
+	}
+	return cutoffSplitFrom(ask)
+}
+
+// cutoffSplitFrom reads the split from one planner ask. It returns the split, or the reason it
+// could not be read: the planner error, or an answer with no above_cutoff.
+func cutoffSplitFrom(ask func() (json.RawMessage, []waitingRow, error)) (*cutoffSplit, string) {
 	raw, _, err := ask()
 	if err != nil {
-		return nil
+		return nil, err.Error()
 	}
-	return cutoffSplitOf(raw)
+	split := cutoffSplitOf(raw)
+	if split == nil {
+		return nil, "planner answer has no above_cutoff"
+	}
+	return split, ""
 }
 
 // writeCutoffSplitText prints the split line and, when stuck holds remain above the cutoff, the
-// banner. A nil split (no active cutoff, or none readable) prints nothing.
-func writeCutoffSplitText(w io.Writer, split *cutoffSplit) error {
+// banner. When the split could not be read it prints the unavailable line with its reason. With
+// neither a split nor a fault (no active cutoff) it prints nothing.
+func writeCutoffSplitText(w io.Writer, split *cutoffSplit, fault string) error {
 	if split == nil {
-		return nil
+		if fault == "" {
+			return nil
+		}
+		_, err := fmt.Fprintf(w, "Cutoff split unavailable: %s\n", fault)
+		return err
 	}
 	if _, err := fmt.Fprintln(w, split.line()); err != nil {
 		return err
@@ -92,18 +125,18 @@ func (c *cutoffSplit) banner() string {
 }
 
 // waitingCutoffEnvelope is the `waiting --json` answer while a release cutoff is active: the
-// waiting rows plus the above- and below-cutoff split. Without a cutoff the answer stays a bare
-// row array, so only callers of an active cutoff see the object.
+// waiting rows plus the above- and below-cutoff split, or the reason the split is unavailable.
 type waitingCutoffEnvelope struct {
-	CutoffSplit *cutoffSplit `json:"cutoff_split"`
-	Rows        []waitingRow `json:"rows"`
+	CutoffSplit      *cutoffSplit `json:"cutoff_split"`
+	CutoffSplitFault string       `json:"cutoff_split_fault,omitempty"`
+	Rows             []waitingRow `json:"rows"`
 }
 
 // encodeWaitingJSON writes the `waiting --json` answer: the bare row array without a cutoff, or
-// the cutoff envelope with the split while a cutoff is active.
-func encodeWaitingJSON(w io.Writer, split *cutoffSplit, rows []waitingRow) error {
-	if split == nil {
+// the cutoff envelope while a cutoff is active, carrying the split or the fault.
+func encodeWaitingJSON(w io.Writer, split *cutoffSplit, fault string, rows []waitingRow) error {
+	if split == nil && fault == "" {
 		return json.NewEncoder(w).Encode(rows)
 	}
-	return json.NewEncoder(w).Encode(waitingCutoffEnvelope{CutoffSplit: split, Rows: rows})
+	return json.NewEncoder(w).Encode(waitingCutoffEnvelope{CutoffSplit: split, CutoffSplitFault: fault, Rows: rows})
 }

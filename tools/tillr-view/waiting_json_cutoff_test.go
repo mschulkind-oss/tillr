@@ -26,7 +26,7 @@ func TestWaitingJSONCarriesCutoffSplit(t *testing.T) {
 				t.Fatal("cutoffSplitOf = nil, want split")
 			}
 			var buf bytes.Buffer
-			if err := encodeWaitingJSON(&buf, split, []waitingRow{{ItemID: "item-x"}}); err != nil {
+			if err := encodeWaitingJSON(&buf, split, "", []waitingRow{{ItemID: "item-x"}}); err != nil {
 				t.Fatal(err)
 			}
 			var got struct {
@@ -56,7 +56,7 @@ func TestWaitingJSONCarriesCutoffSplit(t *testing.T) {
 // Without a cutoff the split is nil and the waiting answer keeps its bare array shape.
 func TestWaitingJSONWithoutCutoffKeepsArray(t *testing.T) {
 	var buf bytes.Buffer
-	if err := encodeWaitingJSON(&buf, nil, []waitingRow{{ItemID: "item-x"}}); err != nil {
+	if err := encodeWaitingJSON(&buf, nil, "", []waitingRow{{ItemID: "item-x"}}); err != nil {
 		t.Fatal(err)
 	}
 	var rows []waitingRow

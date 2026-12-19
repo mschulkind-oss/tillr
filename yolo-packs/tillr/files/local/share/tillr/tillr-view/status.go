@@ -31,16 +31,17 @@ import (
 type statusPayload struct {
 	Alarms []alarms.Alarm `json:"alarms,omitempty"`
 	// CutoffSplit is the planner's above- and below-cutoff split, present only while a release
-	// cutoff is active and the planner answers.
-	CutoffSplit *cutoffSplit `json:"cutoff_split,omitempty"`
-
-	Heavy         *heavy.HeavyStatus  `json:"heavy,omitempty"`
-	HeavyFault    string              `json:"heavy_fault,omitempty"`
-	DisabledTests []disabledTestEntry `json:"disabled_tests,omitempty"`
-	GeneratedAt   time.Time           `json:"generated_at"`
-	Snapshot      snapshot            `json:"snapshot"`
-	Subject       *record.Subject     `json:"subject,omitempty"`
-	Found         *bool               `json:"found,omitempty"`
+	// cutoff is active and the planner answers. CutoffSplitFault is the reason it could not be read
+	// while a cutoff is active; it is absent when the split is present or no cutoff is active.
+	CutoffSplit      *cutoffSplit        `json:"cutoff_split,omitempty"`
+	CutoffSplitFault string              `json:"cutoff_split_fault,omitempty"`
+	Heavy            *heavy.HeavyStatus  `json:"heavy,omitempty"`
+	HeavyFault       string              `json:"heavy_fault,omitempty"`
+	DisabledTests    []disabledTestEntry `json:"disabled_tests,omitempty"`
+	GeneratedAt      time.Time           `json:"generated_at"`
+	Snapshot         snapshot            `json:"snapshot"`
+	Subject          *record.Subject     `json:"subject,omitempty"`
+	Found            *bool               `json:"found,omitempty"`
 	// Sync residue is the last whole writing sync's persisted observation, never a
 	// fresh document scan. Null counts mean no observation, not zero residue.
 	UnsharedOpen            *int     `json:"unshared_open"`

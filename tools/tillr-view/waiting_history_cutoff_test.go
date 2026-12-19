@@ -18,6 +18,11 @@ func askFixed(raw string, err error) func() (json.RawMessage, []waitingRow, erro
 	}
 }
 
+// splitFixed reads the split from one fixed planner answer, as the history face does while a cutoff is active.
+func splitFixed(raw string, err error) (*cutoffSplit, string) {
+	return cutoffSplitFrom(askFixed(raw, err))
+}
+
 const (
 	historyReached  = `{"summary":{"above_cutoff":{"running":1,"ready":0,"stuck_held":0,"blocked":0},"below_cutoff":{"held":2}}}`
 	historyStalled  = `{"summary":{"above_cutoff":{"running":0,"ready":0,"stuck_held":2,"blocked":0,"stuck_held_ids":["item-a","item-b"]},"below_cutoff":{"held":1}}}`
@@ -27,7 +32,8 @@ const (
 // Cutoff reached: the split line is printed with no banner, as on the live path.
 func TestWaitingHistoryTextCutoffReached(t *testing.T) {
 	var buf bytes.Buffer
-	if err := writeCutoffSplitText(&buf, historyCutoffSplit(askFixed(historyReached, nil))); err != nil {
+	split, fault := splitFixed(historyReached, nil)
+	if err := writeCutoffSplitText(&buf, split, fault); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.String()
@@ -42,7 +48,8 @@ func TestWaitingHistoryTextCutoffReached(t *testing.T) {
 // Cutoff stalled: the split line and the Cutoff NOT reached banner are printed.
 func TestWaitingHistoryTextCutoffStalled(t *testing.T) {
 	var buf bytes.Buffer
-	if err := writeCutoffSplitText(&buf, historyCutoffSplit(askFixed(historyStalled, nil))); err != nil {
+	split, fault := splitFixed(historyStalled, nil)
+	if err := writeCutoffSplitText(&buf, split, fault); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.String()
@@ -57,7 +64,7 @@ func TestWaitingHistoryTextCutoffStalled(t *testing.T) {
 // No active cutoff: neither the split nor the banner is printed.
 func TestWaitingHistoryTextNoCutoff(t *testing.T) {
 	var buf bytes.Buffer
-	if err := writeCutoffSplitText(&buf, historyCutoffSplit(askFixed(historyNoCutoff, nil))); err != nil {
+	if err := writeCutoffSplitText(&buf, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if buf.Len() != 0 {
@@ -65,21 +72,30 @@ func TestWaitingHistoryTextNoCutoff(t *testing.T) {
 	}
 }
 
-// A planner that cannot answer (older store) gives no split, and the rows still print.
-func TestWaitingHistorySplitUnreadableStillNil(t *testing.T) {
-	if split := historyCutoffSplit(askFixed("", errors.New("planner unavailable"))); split != nil {
-		t.Fatalf("unreadable split = %+v, want nil", split)
+// A planner that cannot answer gives a fault naming its reason, not a silent nil; the rows still print.
+func TestWaitingHistorySplitUnreadableReportsFault(t *testing.T) {
+	split, fault := splitFixed("", errors.New("planner unavailable"))
+	if split != nil || fault != "planner unavailable" {
+		t.Fatalf("unreadable split = %+v fault %q, want nil and the planner error", split, fault)
 	}
-	if split := historyCutoffSplit(askFixed("not json", nil)); split != nil {
-		t.Fatalf("malformed split = %+v, want nil", split)
+	split, fault = splitFixed("not json", nil)
+	if split != nil || fault != "planner answer has no above_cutoff" {
+		t.Fatalf("malformed split = %+v fault %q, want nil and the missing above_cutoff", split, fault)
+	}
+	var buf bytes.Buffer
+	if err := writeCutoffSplitText(&buf, nil, "planner unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != "Cutoff split unavailable: planner unavailable\n" {
+		t.Fatalf("unavailable text = %q", got)
 	}
 }
 
 // --json while a cutoff is active carries cutoff_split next to the rows; without one it is a bare array.
 func TestWaitingHistoryJSONCutoff(t *testing.T) {
 	var buf bytes.Buffer
-	split := historyCutoffSplit(askFixed(historyStalled, nil))
-	if err := encodeWaitingJSON(&buf, split, []waitingRow{{ItemID: "item-x"}}); err != nil {
+	split, fault := splitFixed(historyStalled, nil)
+	if err := encodeWaitingJSON(&buf, split, fault, []waitingRow{{ItemID: "item-x"}}); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -101,10 +117,29 @@ func TestWaitingHistoryJSONCutoff(t *testing.T) {
 	}
 }
 
+// An unreadable split while a cutoff is active keeps the envelope with cutoff_split null and the fault.
+func TestWaitingHistoryJSONCutoffFault(t *testing.T) {
+	var buf bytes.Buffer
+	split, fault := splitFixed("", errors.New("planner unavailable"))
+	if err := encodeWaitingJSON(&buf, split, fault, []waitingRow{{ItemID: "item-x"}}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CutoffSplit      *json.RawMessage `json:"cutoff_split"`
+		CutoffSplitFault string           `json:"cutoff_split_fault"`
+		Rows             []waitingRow     `json:"rows"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("history --json object: %v (%s)", err, buf.String())
+	}
+	if got.CutoffSplit != nil || got.CutoffSplitFault != "planner unavailable" || len(got.Rows) != 1 {
+		t.Fatalf("history --json = %s, want cutoff_split null, the fault, one row", buf.String())
+	}
+}
+
 func TestWaitingHistoryJSONNoCutoffKeepsArray(t *testing.T) {
 	var buf bytes.Buffer
-	split := historyCutoffSplit(askFixed(historyNoCutoff, nil))
-	if err := encodeWaitingJSON(&buf, split, []waitingRow{{ItemID: "item-x"}}); err != nil {
+	if err := encodeWaitingJSON(&buf, nil, "", []waitingRow{{ItemID: "item-x"}}); err != nil {
 		t.Fatal(err)
 	}
 	var rows []waitingRow

@@ -290,12 +290,12 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 	if *src.store != "" {
 		if rm, err := heavy.ReadReleaseMode(context.Background(), *src.store); err == nil && (rm.Enabled || rm.Cutoff != nil) {
 			payload.ReleaseMode = &rm
-			if rm.Cutoff != nil && rm.Cutoff.Rank != "" {
-				// The planner's split is read only while a cutoff is active; an unavailable
-				// planner leaves the split out rather than refusing the status.
-				if raw, _, err := askPlannerAt(context.Background(), "", buildInfo("none"), *src.store, *root, *policy, "", "", nil, nil); err == nil {
-					payload.CutoffSplit = cutoffSplitOf(raw)
-				}
+			if cutoffActive(rm) {
+				// The planner's split is read only while a cutoff is active. A split the planner
+				// cannot give is reported as a fault; the status still answers.
+				payload.CutoffSplit, payload.CutoffSplitFault = cutoffSplitFrom(func() (json.RawMessage, []waitingRow, error) {
+					return cutoffPlannerAsk(context.Background(), "", buildInfo("none"), *src.store, *root, *policy, "", "", nil, nil)
+				})
 			}
 		}
 		if ds, err := readDispatchIntakeSources(context.Background(), *src.store); err == nil && len(ds) > 0 {
