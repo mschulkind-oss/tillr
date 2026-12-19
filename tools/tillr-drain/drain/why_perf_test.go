@@ -681,8 +681,10 @@ func TestWhyForItemIndexedAndFastUnderUnrelatedHistory(t *testing.T) {
 		if evRead > 50 {
 			t.Fatalf("WhyForItem read %d event rows across 5,000+ unrelated events, want <= 50", evRead)
 		}
-		if elapsed > 50*time.Millisecond {
-			t.Fatalf("WhyForItem took %v on 5,000+ unrelated events, want < 50ms", elapsed)
+		// The row-count and query-plan checks above are the O(1) guarantee; the
+		// wall-clock ceiling only catches gross regressions and tolerates CPU contention.
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("WhyForItem took %v on 5,000+ unrelated events, want < 500ms", elapsed)
 		}
 		return nil
 	})

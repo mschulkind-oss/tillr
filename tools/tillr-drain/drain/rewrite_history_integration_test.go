@@ -361,6 +361,14 @@ func TestRewriteHistory20261125FiveCandidatesAndConflict(t *testing.T) {
 		return nil
 	})
 
+	// Landing runs on goroutines that can outlive examinations.Wait(); wait for all five.
+	waitUntil(t, func() bool {
+		steps.mu.Lock()
+		defer steps.mu.Unlock()
+		return len(steps.landed) >= 5
+	})
+	steps.mu.Lock()
+	defer steps.mu.Unlock()
 	for i := 1; i <= 5; i++ {
 		id := fmt.Sprintf("item-%d", i)
 		if steps.workerHits[id] != 0 {
