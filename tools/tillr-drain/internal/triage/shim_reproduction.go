@@ -75,15 +75,67 @@ func commandRunsWholeSuite(root, command string, recipes map[string]*justRecipe,
 	return found
 }
 
+// shimEnv is the shell variables a command sees at one point of a script: the values set so far
+// and which of them are exported to a child shell.
+type shimEnv struct {
+	vars     map[string]string
+	exported map[string]bool
+}
+
+func newShimEnv() shimEnv {
+	return shimEnv{vars: map[string]string{}, exported: map[string]bool{}}
+}
+
+func (e shimEnv) clone() shimEnv {
+	c := newShimEnv()
+	for k, v := range e.vars {
+		c.vars[k] = v
+	}
+	for k := range e.exported {
+		c.exported[k] = true
+	}
+	return c
+}
+
+// shimCmd is one simple command's words, with the variables in effect before it ran.
+type shimCmd struct {
+	words []string
+	env   shimEnv
+}
+
+// shimSub is a command substitution's body with the variables in effect where it opens.
+type shimSub struct {
+	body string
+	env  shimEnv
+}
+
+// shimLoop is a for loop whose body is being scanned: its variable, the words it runs over, the
+// index of the value now bound, and the byte where its body starts.
+type shimLoop struct {
+	name  string
+	vals  []string
+	pos   int
+	start int
+}
+
+// shimMaxLoopPasses bounds how many extra passes over for-loop bodies the scanner makes.
+const shimMaxLoopPasses = 4096
+
 // shimSimpleCommands calls visit with the words of each simple command in command, after its
 // wrappers are removed; the script of a `sh -c` or `bash -c` is visited in turn, and so is each
-// command substitution's body.
+// command substitution's body. Shell variables set earlier in command are expanded (see
+// shimScanCommands).
 func shimSimpleCommands(command string, visit func(toks []string)) {
-	cmds, subs := shimScanCommands(command)
-	for _, words := range cmds {
-		toks, script, isScript := unwrapShimCommand(words)
+	shimSimpleCommandsIn(command, newShimEnv(), visit)
+}
+
+// shimSimpleCommandsIn is shimSimpleCommands for a command run with the variables in env.
+func shimSimpleCommandsIn(command string, env shimEnv, visit func(toks []string)) {
+	cmds, subs := shimScanCommands(command, env)
+	for _, c := range cmds {
+		toks, script, isScript := unwrapShimCommand(c.words)
 		if isScript {
-			shimSimpleCommands(script, visit)
+			shimSimpleCommandsIn(script, shellChildEnv(c), visit)
 			continue
 		}
 		if len(toks) == 0 {
@@ -91,35 +143,250 @@ func shimSimpleCommands(command string, visit func(toks []string)) {
 		}
 		visit(toks)
 	}
-	for _, body := range subs {
-		shimSimpleCommands(body, visit)
+	for _, s := range subs {
+		shimSimpleCommandsIn(s.body, s.env, visit)
+	}
+}
+
+// shellChildEnv answers the variables a `sh -c` script sees when it runs as c: the exported
+// variables in effect, then the NAME=value assignments that come before the shell word.
+func shellChildEnv(c shimCmd) shimEnv {
+	child := newShimEnv()
+	for name := range c.env.exported {
+		if v, ok := c.env.vars[name]; ok {
+			child.vars[name] = v
+			child.exported[name] = true
+		}
+	}
+	for _, w := range c.words {
+		if shimShells[path.Base(w)] {
+			break
+		}
+		if isEnvAssignment(w) {
+			name, val := splitAssignment(w)
+			child.vars[name] = val
+			child.exported[name] = true
+		}
+	}
+	return child
+}
+
+// splitAssignment splits a NAME=value word at its first `=`.
+func splitAssignment(w string) (name, val string) {
+	eq := strings.IndexByte(w, '=')
+	return w[:eq], w[eq+1:]
+}
+
+// isShellName reports whether s is a shell variable name.
+func isShellName(s string) bool {
+	if s == "" || !isNameStartByte(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isNameStartByte(s[i]) && (s[i] < '0' || s[i] > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func isNameStartByte(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// parseParam reads the parameter expansion that starts at command[i], a `$`. It answers the text
+// inside `${...}` or the bare name after `$`, the index after the expansion, and whether command
+// has one there. A `$` before a name, a `{`, or one of the special parameters is an expansion; any
+// other `$` is a literal byte.
+func parseParam(command string, i int) (text string, next int, ok bool) {
+	if i+1 >= len(command) {
+		return "", 0, false
+	}
+	c := command[i+1]
+	switch {
+	case c == '{':
+		j := strings.IndexByte(command[i+2:], '}')
+		if j < 0 {
+			return "", 0, false
+		}
+		return command[i+2 : i+2+j], i + 3 + j, true
+	case isNameStartByte(c):
+		j := i + 1
+		for j < len(command) && (isNameStartByte(command[j]) || (command[j] >= '0' && command[j] <= '9')) {
+			j++
+		}
+		return command[i+1 : j], j, true
+	case strings.IndexByte("@?#$*!-0123456789", c) >= 0:
+		return "", i + 2, true
+	}
+	return "", 0, false
+}
+
+// evalParam answers the value of a parameter expansion's text in env. A name with no operator
+// is its value, or empty when unset. The operators :- - := = give the default when the name is
+// unset (or, with the colon, empty), assigning it for := and =. Any other form is treated as
+// unset, so it answers empty.
+func evalParam(text string, env shimEnv) string {
+	name := text
+	for i := 0; i < len(text); i++ {
+		if !isNameStartByte(text[i]) && (i == 0 || text[i] < '0' || text[i] > '9') {
+			name = text[:i]
+			break
+		}
+	}
+	if !isShellName(name) {
+		return ""
+	}
+	rest := text[len(name):]
+	val, set := env.vars[name]
+	switch {
+	case rest == "":
+		return val
+	case strings.HasPrefix(rest, ":-"):
+		if !set || val == "" {
+			return rest[2:]
+		}
+		return val
+	case strings.HasPrefix(rest, ":="):
+		if !set || val == "" {
+			env.vars[name] = rest[2:]
+			return rest[2:]
+		}
+		return val
+	case strings.HasPrefix(rest, "-"):
+		if !set {
+			return rest[1:]
+		}
+		return val
+	case strings.HasPrefix(rest, "="):
+		if !set {
+			env.vars[name] = rest[1:]
+			return rest[1:]
+		}
+		return val
+	}
+	return ""
+}
+
+// shimApplyCommand updates env for a command that sets variables: a command of only NAME=value
+// words, and the export, readonly, local, declare and typeset builtins. A command with a command
+// word after its assignments sets them for that command alone and leaves env as it was.
+func shimApplyCommand(env shimEnv, words []string) {
+	allAssign := true
+	for _, w := range words {
+		if !isEnvAssignment(w) {
+			allAssign = false
+			break
+		}
+	}
+	if allAssign {
+		for _, w := range words {
+			name, val := splitAssignment(w)
+			env.vars[name] = val
+		}
+		return
+	}
+	switch words[0] {
+	case "export":
+		for _, w := range words[1:] {
+			if isEnvAssignment(w) {
+				name, val := splitAssignment(w)
+				env.vars[name] = val
+				env.exported[name] = true
+			} else if isShellName(w) {
+				env.exported[w] = true
+			}
+		}
+	case "readonly", "local", "declare", "typeset":
+		exp := false
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "-") {
+				exp = exp || strings.Contains(w, "x")
+				continue
+			}
+			if isEnvAssignment(w) {
+				name, val := splitAssignment(w)
+				env.vars[name] = val
+				env.exported[name] = exp
+			}
+		}
 	}
 }
 
 // shimScanCommands splits command into its simple commands, each a list of shell words with the
-// quoting removed the way the shell removes it, and the bodies of its command substitutions.
+// quoting removed the way the shell removes it, and the bodies of its command substitutions. It
+// starts from the variables in start.
+//
 // A word ends at an unquoted blank or an unquoted list or group separator: `;`, `&&`, `||`, `|`,
 // a lone `&`, `(`, `)`, `{`, `}` and a newline. Single quotes, double quotes and backslash
 // escapes are removed, and adjacent quoted and unquoted pieces join into one word. A separator
 // inside quotes does not split a word. A command substitution, `$(...)` or a backtick pair,
 // quoted or not, ends the simple command around it and its body is classified as commands. The
 // redirection forms `2>&1`, `>&2` and `&>` keep their `&` as part of the word.
-func shimScanCommands(command string) (cmds [][]string, subs []string) {
+//
+// A parameter expansion (see parseParam and evalParam) takes the variables set so far. An
+// unquoted value splits at its blanks, a quoted one does not, and single quotes and a backslash
+// keep the text literal. NAME=value commands and the export, readonly, local, declare and typeset
+// builtins set variables for the commands after them, across every separator. A for loop's body
+// is scanned once for each word of its list, with the loop variable bound to that word.
+func shimScanCommands(command string, start shimEnv) (cmds []shimCmd, subs []shimSub) {
+	env := start.clone()
 	var words []string
 	var cur []byte
 	inWord := false
+	jump := -1
+	var loops []shimLoop
+	passes := 0
 	endWord := func() {
 		if inWord {
 			words = append(words, string(cur))
 		}
 		cur, inWord = nil, false
 	}
-	endCmd := func() {
+	endCmd := func(next int) {
 		endWord()
-		if len(words) > 0 {
-			cmds = append(cmds, words)
+		if len(words) == 0 {
+			return
 		}
+		if len(words) == 1 && words[0] == "done" && len(loops) > 0 {
+			top := &loops[len(loops)-1]
+			top.pos++
+			if top.pos < len(top.vals) && passes < shimMaxLoopPasses {
+				passes++
+				env.vars[top.name] = top.vals[top.pos]
+				jump = top.start
+			} else {
+				loops = loops[:len(loops)-1]
+			}
+			words = nil
+			return
+		}
+		cmds = append(cmds, shimCmd{words: words, env: env.clone()})
+		if len(words) >= 3 && words[0] == "for" && words[2] == "in" && len(words) > 3 {
+			loops = append(loops, shimLoop{name: words[1], vals: words[3:], start: next + 1})
+			env.vars[words[1]] = words[3]
+		}
+		shimApplyCommand(env, words)
 		words = nil
+	}
+	// expand appends the value of the parameter expansion text: split at blanks when unquoted,
+	// whole when quoted.
+	expand := func(text string, quoted bool) {
+		val := evalParam(text, env)
+		if quoted {
+			inWord = true
+			cur = append(cur, val...)
+			return
+		}
+		for k := 0; k < len(val); k++ {
+			switch val[k] {
+			case ' ', '\t', '\n':
+				endWord()
+			default:
+				inWord = true
+				cur = append(cur, val[k])
+			}
+		}
 	}
 	n := len(command)
 	// substitution answers the body of the command substitution opened at command[i] and the
@@ -160,7 +427,16 @@ func shimScanCommands(command string) (cmds [][]string, subs []string) {
 		}
 		return command[i+2:], n
 	}
-	for i := 0; i < n; i++ {
+	for i := 0; ; i++ {
+		if i >= n {
+			endCmd(n)
+			if jump < 0 {
+				break
+			}
+			i = jump - 1
+			jump = -1
+			continue
+		}
 		c := command[i]
 		switch c {
 		case '\'':
@@ -184,9 +460,13 @@ func shimScanCommands(command string) (cmds [][]string, subs []string) {
 					}
 					i++
 				case d == '$' && i+1 < n && command[i+1] == '(', d == '`':
-					endCmd()
+					endCmd(i)
 					body, next := substitution(i)
-					subs = append(subs, body)
+					subs = append(subs, shimSub{body: body, env: env.clone()})
+					i = next - 1
+				case d == '$' && paramStarts(command, i):
+					text, next, _ := parseParam(command, i)
+					expand(text, true)
 					i = next - 1
 				default:
 					inWord = true
@@ -206,9 +486,14 @@ func shimScanCommands(command string) (cmds [][]string, subs []string) {
 			}
 		case '$', '`':
 			if c == '`' || (i+1 < n && command[i+1] == '(') {
-				endCmd()
+				endCmd(i)
 				body, next := substitution(i)
-				subs = append(subs, body)
+				subs = append(subs, shimSub{body: body, env: env.clone()})
+				i = next - 1
+				break
+			}
+			if text, next, ok := parseParam(command, i); ok {
+				expand(text, false)
 				i = next - 1
 				break
 			}
@@ -217,25 +502,34 @@ func shimScanCommands(command string) (cmds [][]string, subs []string) {
 		case ' ', '\t', '\r':
 			endWord()
 		case ';', '|', '\n', '(', ')', '{', '}':
-			endCmd()
+			endCmd(i)
 		case '&':
 			switch {
 			case i+1 < n && command[i+1] == '&':
-				endCmd()
+				endCmd(i)
 				i++
 			case i > 0 && (command[i-1] == '>' || command[i-1] == '<'), i+1 < n && command[i+1] == '>':
 				inWord = true
 				cur = append(cur, c)
 			default:
-				endCmd()
+				endCmd(i)
 			}
 		default:
 			inWord = true
 			cur = append(cur, c)
 		}
+		if jump >= 0 {
+			i = jump - 1
+			jump = -1
+		}
 	}
-	endCmd()
 	return cmds, subs
+}
+
+// paramStarts reports whether the `$` at command[i] opens a parameter expansion.
+func paramStarts(command string, i int) bool {
+	_, _, ok := parseParam(command, i)
+	return ok
 }
 
 // shimWrapperSpec describes one command wrapper the detector looks through: the short options
