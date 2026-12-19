@@ -27,6 +27,10 @@ type rewrite20261125Steps struct {
 	gated       map[string]Candidate
 	landed      map[string]string
 	trunkSquash *land.Trunk
+	// landMu serializes Land the way the real lander does: each landing reads the
+	// trunk tip, squashes onto it and advances main, so concurrent examinations
+	// would otherwise race on a stale tip and one candidate would be refused.
+	landMu sync.Mutex
 }
 
 func (s *rewrite20261125Steps) Run(ctx context.Context, request run.Request) (run.Record, string, error) {
@@ -62,6 +66,8 @@ func (s *rewrite20261125Steps) Gate(_ context.Context, c Candidate) (GateOutcome
 }
 
 func (s *rewrite20261125Steps) Land(_ context.Context, c Candidate) (LandOutcome, error) {
+	s.landMu.Lock()
+	defer s.landMu.Unlock()
 	trunkTip, err := runGitOutput(s.root, "rev-parse", "refs/heads/main")
 	if err != nil {
 		return LandOutcome{Result: LandRefused, Reason: err.Error()}, nil
