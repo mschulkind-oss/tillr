@@ -1,9 +1,12 @@
 package drain
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 )
@@ -16,8 +19,20 @@ func FixtureLaneRoot(t *testing.T, parent string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := lanepool.RemoveEndedDir(root); err != nil {
-			t.Errorf("removing fixture lane root %s: %v", root, err)
+		// A worker the loop released but did not wait for can still be writing into its
+		// scratch directory when cleanup starts, so removal can find a directory that
+		// refills as it is emptied. Retry until the worker exits.
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			err := lanepool.RemoveEndedDir(root)
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, syscall.ENOTEMPTY) || time.Now().After(deadline) {
+				t.Errorf("removing fixture lane root %s: %v", root, err)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 	})
 	return root
