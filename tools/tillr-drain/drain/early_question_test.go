@@ -293,7 +293,7 @@ func TestEarlyQuestionCommittedByDesignerAndFiledRequestEmptyBodyRef(t *testing.
 		}
 	})
 
-	t.Run("non-document_paths target refused as RefusalFence and missing anchor refused as RefusalNodeOutput", func(t *testing.T) {
+	t.Run("non-document_paths target held on board and missing anchor refused as RefusalNodeOutput", func(t *testing.T) {
 		f, l, base := earlyQuestionFixture(t, "README.md#spec")
 		writeForkFile(t, filepath.Join(f.root, "README.md"), "# Readme\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** initial criterion\n")
 		runGit(t, f.root, "add", "README.md")
@@ -308,8 +308,11 @@ func TestEarlyQuestionCommittedByDesignerAndFiledRequestEmptyBodyRef(t *testing.
 		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 		var res LoopResult
 		_ = l.settle(context.Background(), d, rec, ownerChoiceReport, base, "tick", l.cfg.Now(), &res, &PassTiming{}, nil, false)
-		if res.RefusedSteps[RefusalFence] != 1 {
-			t.Fatalf("expected RefusalFence for non-document_paths target, got %+v", res.RefusedSteps)
+		if len(res.RefusedSteps) != 0 {
+			t.Fatalf("non-document_paths target must stay on the board, not refuse: %+v", res.RefusedSteps)
+		}
+		if c, _ := conflictOf(t, f, "item-a"); c.Status == "question" {
+			t.Fatalf("question written outside document_paths: %+v", c)
 		}
 
 		// Now test missing question anchor when designer commits a document_paths file without a vantage question.
