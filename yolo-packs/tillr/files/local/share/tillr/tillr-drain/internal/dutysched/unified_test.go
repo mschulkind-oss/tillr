@@ -37,7 +37,7 @@ func TestSchedulerTicketIngestedWakesWithoutTimer(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS foreground_delivery (owner_handle TEXT PRIMARY KEY, waiting_since INTEGER);`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO foreground_delivery VALUES ('operator-session', ?)`, now.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO foreground_delivery (owner_handle, waiting_since) VALUES ('operator-session', ?)`, now.UnixMilli()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO external_ticket_links VALUES ('l1','fb','T-1','inbound',1,?)`, now.Add(-5*time.Minute).UnixMilli())
