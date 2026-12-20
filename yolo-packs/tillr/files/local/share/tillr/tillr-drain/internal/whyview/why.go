@@ -302,9 +302,10 @@ type WhyAnswer struct {
 	QuestionsIndex *QuestionsIndexStatus `json:"questions_index,omitempty"`
 	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
 	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
-	NoOrderedWork     *noorderedwork.Status       `json:"no_ordered_work,omitempty"`
-	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
-	ReleaseMode       *heavy.ReleaseModeState     `json:"release_mode,omitempty"`
+	NoOrderedWork         *noorderedwork.Status          `json:"no_ordered_work,omitempty"`
+	DependencyNotices     []item.DocumentChangeNotice    `json:"dependency_notices,omitempty"`
+	SkippedRoadmapEntries []item.SyncSkippedRoadmapEntry `json:"skipped_roadmap_entries,omitempty"`
+	ReleaseMode           *heavy.ReleaseModeState        `json:"release_mode,omitempty"`
 	// HostedCI is each hosted CI target's latest completed run, in-flight commit count
 	// and active probe error, read-only; absent when no [ci] target is configured and no
 	// CI event exists.

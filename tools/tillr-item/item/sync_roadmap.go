@@ -72,6 +72,74 @@ func roadmapLink(file, target string) string {
 	return path.Clean(path.Join(path.Dir(file), target))
 }
 
+// skippedOpenRoadmapEntries accounts for active roadmap prose that cannot become an item and
+// for links that explicitly suppress planning with planning-actions: none. It is diagnostic only.
+func skippedOpenRoadmapEntries(docs []SyncDocument, selected []string) []SyncSkippedRoadmapEntry {
+	byPath := make(map[string]SyncDocument, len(docs))
+	for _, doc := range docs {
+		byPath[doc.Path] = doc
+	}
+	var out []SyncSkippedRoadmapEntry
+	for _, doc := range docs {
+		if !isRoadmap(doc.Path, selected) {
+			continue
+		}
+		heading := ""
+		roadmapSections(doc, func(line int, text string, parked, excluded bool) {
+			if h := headingLine.FindStringSubmatch(text); h != nil {
+				depth := len(h[1])
+				title := strings.TrimSpace(strings.TrimRight(h[2], "#"))
+				if depth == 2 {
+					heading = title
+				} else if depth < 2 {
+					heading = ""
+				}
+				return
+			}
+			if parked || excluded || !listMarker.MatchString(strings.TrimSpace(text)) {
+				return
+			}
+			leading := len(text) - len(strings.TrimLeft(text, " \t"))
+			if leading > 2 {
+				return
+			}
+			matches := roadmapLinkEntry.FindAllStringSubmatch(text, -1)
+			for _, match := range matches {
+				target := roadmapLink(doc.Path, match[2])
+				targetDoc, ok := byPath[target]
+				if !ok || !isPlanningActionsNone(targetDoc.Content) {
+					continue
+				}
+				out = append(out, SyncSkippedRoadmapEntry{
+					Roadmap: doc.Path, Heading: heading, Line: line, Title: strings.TrimSpace(match[1]),
+					Path: target, Reason: "planning-actions-none",
+				})
+			}
+			if len(matches) != 0 {
+				return
+			}
+			bold := bulletTitle.FindStringSubmatch(text)
+			marker := listMarker.FindString(strings.TrimSpace(text))
+			title := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), marker))
+			if bold != nil {
+				title = strings.TrimSpace(strings.TrimSuffix(bold[2], ":"))
+			}
+			if title != "" {
+				out = append(out, SyncSkippedRoadmapEntry{
+					Roadmap: doc.Path, Heading: heading, Line: line, Title: title, Reason: "skipped-roadmap-entry",
+				})
+			}
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Roadmap != out[j].Roadmap {
+			return out[i].Roadmap < out[j].Roadmap
+		}
+		return out[i].Line < out[j].Line
+	})
+	return out
+}
+
 // roadmapBlocks interleaves entries, not individual blocks. A linked document
 // belongs to the first roadmap reaching it; its blocks remain together.
 func roadmapBlocks(docs []SyncDocument, blocks []syncBlock, selected []string) []syncBlock {

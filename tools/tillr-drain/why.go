@@ -355,6 +355,19 @@ func whyFace(args []string) int {
 		if err == nil && answer.DispatchStopLine != "" {
 			_, err = fmt.Fprintln(os.Stdout, answer.DispatchStopLine)
 		}
+		if err == nil && len(answer.SkippedRoadmapEntries) > 0 {
+			_, err = fmt.Fprintf(os.Stdout, "skipped roadmap entries: %d\n", len(answer.SkippedRoadmapEntries))
+			for _, entry := range answer.SkippedRoadmapEntries {
+				if err != nil {
+					break
+				}
+				value := entry.Title
+				if entry.Path != "" {
+					value = entry.Path
+				}
+				_, err = fmt.Fprintf(os.Stdout, "%s: %s:%d (%s): %s\n", entry.Reason, entry.Roadmap, entry.Line, entry.Heading, value)
+			}
+		}
 		if err == nil {
 			_, err = fmt.Fprintln(os.Stdout, answer.Summary.String())
 		}

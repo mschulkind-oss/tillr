@@ -388,6 +388,56 @@ func TestSyncFrontmatterFreeDesignFinishesWhenItsPlanIsBuilt(t *testing.T) {
 	}
 }
 
+func TestSyncReportsSkippedOpenRoadmapEntries(t *testing.T) {
+	s := syncStore(t)
+	idx := companionIndex(map[string]string{
+		"docs/design/foo.md":      "DECIDED",
+		"docs/design/foo-plan.md": "DECIDED",
+	})
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n\n## Next\n\n- Unlinked build: Fix the consumer drain.\n- [Foo plan](design/foo-plan.md)\n"),
+		doc("docs/design/foo.md", "---\nstage: DECIDED\n---\n# Foo\n"),
+		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", "")),
+	}
+
+	report := syncWithIndex(t, s, idx, syncAt, docs...)
+	if report.SkippedRoadmapEntriesCount != 2 || len(report.SkippedRoadmapEntries) != 2 {
+		t.Fatalf("skipped roadmap entries = %d %+v, want 2", report.SkippedRoadmapEntriesCount, report.SkippedRoadmapEntries)
+	}
+	if report.SkippedRoadmapEntries[1].Title != "Foo plan" {
+		t.Fatalf("linked entry title = %q, want Foo plan", report.SkippedRoadmapEntries[1].Title)
+	}
+	assertPersisted := func() {
+		t.Helper()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			entries, err := item.ReadSyncSkippedRoadmapEntries(r)
+			if err != nil {
+				return err
+			}
+			if len(entries) != 2 {
+				t.Fatalf("persisted skipped roadmap entries = %+v", entries)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertPersisted()
+	exec(t, s, `DELETE FROM item_sync_skipped_roadmap_entries`)
+	syncWithInput(t, s, item.SyncInput{Partial: true, Roadmaps: []string{"docs/roadmap.md"}, Documents: docs, Index: idx, At: syncAt.Add(time.Minute)})
+	assertPersisted()
+	got := item.SyncText(report, syncAt)
+	for _, want := range []string{
+		"skipped_roadmap_entries: 2",
+		"skipped-roadmap-entry: docs/roadmap.md:5 (Next): Unlinked build: Fix the consumer drain.",
+		"planning-actions-none: docs/roadmap.md:6 (Next): docs/design/foo-plan.md",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("SyncText missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestCompanionPlanSyncReportsRoadmapsAndPlanCounts(t *testing.T) {
 	s := syncStore(t)
 	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}

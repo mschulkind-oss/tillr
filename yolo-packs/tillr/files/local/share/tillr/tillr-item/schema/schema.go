@@ -611,6 +611,16 @@ CREATE INDEX IF NOT EXISTS item_edit_history_item ON item_edit_history(item_id, 
  );`); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterDDL("item-sync-skipped-roadmap-entries", `CREATE TABLE IF NOT EXISTS item_sync_skipped_roadmap_entries (
+ roadmap TEXT NOT NULL,
+ heading TEXT NOT NULL,
+ line INTEGER NOT NULL,
+ title TEXT NOT NULL,
+ path TEXT NOT NULL,
+ reason TEXT NOT NULL
+ );`); err != nil {
+		panic(err)
+	}
 	// from sync_design.go
 	if err := store.RegisterDDL("item-design-sync-state", `CREATE TABLE IF NOT EXISTS item_design_sync_state (
  item_id TEXT PRIMARY KEY REFERENCES items(item_id),

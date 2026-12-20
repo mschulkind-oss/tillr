@@ -409,6 +409,11 @@ func idlePendingWork(r *store.Reader, works map[string]*pendingWork) (map[string
 
 func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
 	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
+	if entries, err := item.ReadSyncSkippedRoadmapEntries(r); err != nil {
+		return answer, readFailure(err)
+	} else {
+		answer.SkippedRoadmapEntries = entries
+	}
 	head, err := r.EventHeadSeq()
 	if err != nil {
 		return answer, readFailure(err)

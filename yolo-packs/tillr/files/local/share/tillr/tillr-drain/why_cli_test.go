@@ -1,13 +1,57 @@
 package main_test
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestWhyShowsSkippedRoadmapEntries(t *testing.T) {
+	path := fixture(t)
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_sync_skipped_roadmap_entries(roadmap,heading,line,title,path,reason) VALUES('docs/roadmap.md','Next',5,'Unlinked build','','skipped-roadmap-entry'),('docs/roadmap.md','Next',6,'Foo plan','docs/design/foo-plan.md','planning-actions-none')`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, out := invoke(t, "why", "--store", path)
+	if code != 0 {
+		t.Fatalf("why: %d %s", code, out)
+	}
+	for _, want := range []string{"skipped roadmap entries: 2", "skipped-roadmap-entry: docs/roadmap.md:5 (Next): Unlinked build", "planning-actions-none: docs/roadmap.md:6 (Next): docs/design/foo-plan.md"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("why missing %q:\n%s", want, out)
+		}
+	}
+
+	code, raw := invoke(t, "why", "--store", path, "--json")
+	if code != 0 {
+		t.Fatalf("why --json: %d %s", code, raw)
+	}
+	var answer struct {
+		Entries []item.SyncSkippedRoadmapEntry `json:"skipped_roadmap_entries"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if len(answer.Entries) != 2 {
+		t.Fatalf("why json entries = %+v", answer.Entries)
+	}
+}
 
 func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
 	t.Parallel()

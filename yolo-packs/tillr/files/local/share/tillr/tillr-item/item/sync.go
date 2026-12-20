@@ -43,16 +43,17 @@ const SyncRecordKind = "item.sync"
 // that writes the directive inside inline code never starts a line with it, so the forty-odd
 // mentions in the two queue-persistence documents are not blocks.
 var (
-	directiveStart = docshare.Start
-	attribute      = docshare.AttributePattern
-	headingLine    = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*$`)
-	criterionLine  = regexp.MustCompile(`^[-*+]\s+\*\*(c[0-9]+):\*\*\s*(.*)$`)
-	bulletTitle    = regexp.MustCompile(`^(\s*)[-*+]\s+\*\*(.+?)\*\*`)
-	listMarker     = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])\s`)
-	itemIDShape    = regexp.MustCompile(`^item-[a-z0-9-]+$`)
-	cloneIDShape   = regexp.MustCompile(`^(item-[a-z0-9-]+)-v[0-9]+$`)
-	linkTarget     = regexp.MustCompile(`\]\(([^)\s]+)`)
-	linkWithTitle  = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`)
+	directiveStart   = docshare.Start
+	attribute        = docshare.AttributePattern
+	headingLine      = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*$`)
+	criterionLine    = regexp.MustCompile(`^[-*+]\s+\*\*(c[0-9]+):\*\*\s*(.*)$`)
+	bulletTitle      = regexp.MustCompile(`^(\s*)[-*+]\s+\*\*(.+?)\*\*`)
+	listMarker       = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])\s`)
+	itemIDShape      = regexp.MustCompile(`^item-[a-z0-9-]+$`)
+	cloneIDShape     = regexp.MustCompile(`^(item-[a-z0-9-]+)-v[0-9]+$`)
+	linkTarget       = regexp.MustCompile(`\]\(([^)\s]+)`)
+	linkWithTitle    = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`)
+	roadmapLinkEntry = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`)
 )
 
 // parkedSections are the roadmap section headings that park the documents they link to. A
@@ -110,6 +111,17 @@ type SyncSkippedBlock struct {
 	ItemID string `json:"item_id"`
 }
 
+// SyncSkippedRoadmapEntry names an open roadmap entry that sync could not turn into queue work.
+// The fields retain the roadmap location and the linked path (when one exists) for diagnostics.
+type SyncSkippedRoadmapEntry struct {
+	Roadmap string `json:"roadmap"`
+	Heading string `json:"heading,omitempty"`
+	Line    int    `json:"line"`
+	Title   string `json:"title"`
+	Path    string `json:"path,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 // SyncReport is item.sync's payload. The id lists are what this run wrote (or, on a dry run,
 // would write); the counts beside them are the same lists' lengths, so a reader that wants
 // only the summary does not count.
@@ -130,15 +142,17 @@ type SyncReport struct {
 	Frozen        []SyncNote         `json:"frozen"`
 	SkippedBlocks []SyncSkippedBlock `json:"skipped_blocks"`
 
-	CreatedCount          int      `json:"created_count"`
-	UpdatedCount          int      `json:"updated_count"`
-	UnchangedCount        int      `json:"unchanged_count"`
-	FrozenCount           int      `json:"frozen_count"`
-	SkippedCount          int      `json:"skipped_count"`
-	IceboxWithoutDoc      int      `json:"icebox_without_doc,omitempty"`
-	MirroredRoadmaps      []string `json:"mirrored_roadmaps,omitempty"`
-	CompanionPlansRead    int      `json:"companion_plans_read"`
-	CompanionPlansSkipped int      `json:"companion_plans_skipped"`
+	CreatedCount               int                       `json:"created_count"`
+	UpdatedCount               int                       `json:"updated_count"`
+	UnchangedCount             int                       `json:"unchanged_count"`
+	FrozenCount                int                       `json:"frozen_count"`
+	SkippedCount               int                       `json:"skipped_count"`
+	IceboxWithoutDoc           int                       `json:"icebox_without_doc,omitempty"`
+	MirroredRoadmaps           []string                  `json:"mirrored_roadmaps,omitempty"`
+	CompanionPlansRead         int                       `json:"companion_plans_read"`
+	CompanionPlansSkipped      int                       `json:"companion_plans_skipped"`
+	SkippedRoadmapEntries      []SyncSkippedRoadmapEntry `json:"skipped_roadmap_entries"`
+	SkippedRoadmapEntriesCount int                       `json:"skipped_roadmap_entries_count"`
 
 	Warnings []SyncNote `json:"warnings"`
 	Findings []SyncNote `json:"findings"`
@@ -679,6 +693,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			return SyncReport{}, Internalf("saving sync residue: %v", err)
 		}
 	}
+	if !in.Partial || len(in.Roadmaps) > 0 {
+		if err := replaceSyncSkippedRoadmapEntries(tx, report, in.Partial, in.Roadmaps); err != nil {
+			return SyncReport{}, Internalf("saving skipped roadmap entries: %v", err)
+		}
+	}
 	return finishReport(report), nil
 }
 
@@ -701,6 +720,7 @@ func finishReport(report SyncReport) SyncReport {
 	report.UnchangedCount = len(report.Unchanged)
 	report.FrozenCount = len(report.Frozen)
 	report.SkippedCount = len(report.SkippedBlocks)
+	report.SkippedRoadmapEntriesCount = len(report.SkippedRoadmapEntries)
 	return report
 }
 
@@ -721,7 +741,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		Created: []string{}, Updated: []string{}, Unchanged: []string{}, Frozen: []SyncNote{},
 		Parked: []string{}, Unparked: []string{}, SkippedBlocks: []SyncSkippedBlock{},
 		Warnings: []SyncNote{}, Findings: []SyncNote{}, SkippedFiles: []string{},
-		UnsharedOpenIDs: []string{}, StaleDocBlockIDs: []string{},
+		UnsharedOpenIDs: []string{}, StaleDocBlockIDs: []string{}, SkippedRoadmapEntries: []SyncSkippedRoadmapEntry{},
 	}
 	if scoped {
 		report.Scope = append([]string(nil), in.Roadmaps...)
@@ -851,6 +871,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	}
 	blocks = roadmapBlocks(inScopeDocuments, blocks, in.Roadmaps)
 	report.Blocks = len(blocks)
+	report.SkippedRoadmapEntries = skippedOpenRoadmapEntries(inScopeDocuments, in.Roadmaps)
 
 	// One id, one block, across every document: two blocks with one id are two definitions
 	// of one item, and neither file can be trusted to be the one meant.
@@ -2156,6 +2177,20 @@ func SyncText(report SyncReport, at time.Time) string {
 		b.WriteString("roadmaps: 0\n")
 	}
 	fmt.Fprintf(&b, "companion_plans: %d DECIDED read, %d SKETCH skipped\n", report.CompanionPlansRead, report.CompanionPlansSkipped)
+	if len(report.SkippedRoadmapEntries) > 0 {
+		fmt.Fprintf(&b, "skipped_roadmap_entries: %d\n", len(report.SkippedRoadmapEntries))
+		for _, entry := range report.SkippedRoadmapEntries {
+			where := fmt.Sprintf("%s:%d", entry.Roadmap, entry.Line)
+			if entry.Heading != "" {
+				where += " (" + entry.Heading + ")"
+			}
+			if entry.Path != "" {
+				fmt.Fprintf(&b, "%s: %s: %s\n", entry.Reason, where, entry.Path)
+			} else {
+				fmt.Fprintf(&b, "%s: %s: %s\n", entry.Reason, where, entry.Title)
+			}
+		}
+	}
 	oldest := ""
 	if report.UnsharedOpenOldest != "" {
 		if t, err := time.Parse(time.RFC3339, report.UnsharedOpenOldest); err == nil {
