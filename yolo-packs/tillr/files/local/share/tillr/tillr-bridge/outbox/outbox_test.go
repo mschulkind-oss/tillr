@@ -122,12 +122,17 @@ func seedOutboxUpdate(t *testing.T, st *store.Store, bridge, extID, itemID, link
 	if status == contract.StatusResolved {
 		commitSHA = "abc1234deadbeef"
 	}
+	route := ""
+	if status == contract.StatusTriaged {
+		route = "canonical_bug"
+	}
 	payload, err := json.Marshal(contract.UpdateRequest{
 		ExternalID:     extID,
 		Status:         status,
 		Comment:        "status " + status,
 		TillrItemID:    itemID,
 		CommitSHA:      commitSHA,
+		Route:          route,
 		IdempotencyKey: idemKey,
 	})
 	if err != nil {

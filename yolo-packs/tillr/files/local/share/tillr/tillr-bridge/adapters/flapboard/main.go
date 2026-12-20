@@ -162,9 +162,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			updateArgs := []string{r.ExternalID}
 			if r.Status != "" {
 				status := r.Status
-				if status == contract.StatusWontfix || status == "declined" {
-					status = "wontfix"
-				}
 				if m, ok := cfg["status_map"].(map[string]any); ok {
 					if v, ok := m[r.Status].(string); ok {
 						status = v

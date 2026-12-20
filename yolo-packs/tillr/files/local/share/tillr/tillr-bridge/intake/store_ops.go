@@ -441,12 +441,20 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 			return fmt.Errorf("insert external_ticket_links: %w", err)
 		}
 
-		idemKey := fmt.Sprintf("tillr:triage:%s:%s", itemID, t.ExternalID)
+		idemKey := fmt.Sprintf("tillr:triage:%s:%s:%s:%s", e.bridge.Name, linkID, itemID, t.ExternalID)
+		triageRoute := TriageRouteInvestigation
+		if door == DoorRequest {
+			triageRoute = TriageRouteCanonicalBug
+		}
+		if triageDecision != nil {
+			triageRoute = triageDecision.Route
+		}
 		outboxPayload, err := json.Marshal(contract.UpdateRequest{
 			ExternalID:     t.ExternalID,
 			Status:         contract.StatusTriaged,
 			Comment:        fmt.Sprintf("Triaged into tillr as %s (%s).", itemID, door),
 			TillrItemID:    itemID,
+			Route:          triageRoute,
 			IdempotencyKey: idemKey,
 		})
 		if err != nil {
@@ -578,9 +586,9 @@ func (e *Engine) ingestNeedsInfoReply(ctx context.Context, preLink activeInbound
 			unblocked = true
 
 			if e.bridge.SyncInProgress {
-				idemKey := fmt.Sprintf("tillr:in-progress:%s:%s:%s", preLink.ItemID, t.ExternalID, latestCommentID)
+				idemKey := fmt.Sprintf("tillr:in-progress:%s:%s:%s:%s:%s", e.bridge.Name, preLink.LinkID, preLink.ItemID, t.ExternalID, latestCommentID)
 				if latestCommentID == "" {
-					idemKey = fmt.Sprintf("tillr:in-progress:%s:%s:%d", preLink.ItemID, t.ExternalID, nowUnix)
+					idemKey = fmt.Sprintf("tillr:in-progress:%s:%s:%s:%s:%d", e.bridge.Name, preLink.LinkID, preLink.ItemID, t.ExternalID, nowUnix)
 				}
 				payload, err := json.Marshal(contract.UpdateRequest{
 					ExternalID:       t.ExternalID,

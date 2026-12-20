@@ -109,7 +109,7 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err := clearActiveHoldsOnTerminal(tx.Reader(), tx, id, at); err != nil {
 		return record.Envelope{}, err
 	}
-	if err := enqueueDeclinedOnClose(tx, id, reason, at); err != nil {
+	if err := enqueueWontfixOnClose(tx, id, reason, at); err != nil {
 		return record.Envelope{}, err
 	}
 	p.HandAction = int(handaction.For(by, kind, FinishHandAction(lc.Closed, MoveReceipt{})))
@@ -558,18 +558,17 @@ func insertTicketOutboxUpdate(tx *store.Tx, l ticketInboundLink, itemID string, 
 	return nil
 }
 
-func enqueueDeclinedOnClose(tx *store.Tx, itemID, reason string, at time.Time) error {
+func enqueueWontfixOnClose(tx *store.Tx, itemID, reason string, at time.Time) error {
 	links, err := activeTicketInboundLinks(tx.Reader(), itemID)
 	if err != nil || len(links) == 0 {
 		return err
 	}
-	nowUnix := at.UTC().UnixMilli()
 	comment := fmt.Sprintf("Closed in tillr without landing: %s", strings.TrimSpace(reason))
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:declined:%s:%d", itemID, nowUnix)
+		idemKey := fmt.Sprintf("tillr:wontfix:%s:%s:%s:%s:%s", l.bridgeName, l.linkID, itemID, l.externalID, strings.TrimSpace(reason))
 		payloadMap := map[string]any{
 			"external_id":     l.externalID,
-			"status":          "declined",
+			"status":          "wontfix",
 			"comment":         comment,
 			"tillr_item_id":   itemID,
 			"idempotency_key": idemKey,
@@ -602,10 +601,10 @@ func enqueueResolvedOnLanded(tx *store.Tx, itemID string, at time.Time) error {
 			return Internalf("reading landing commit sha for %s: %v", itemID, err)
 		}
 	}
-	idemSuffix := trunkAfter
-	if idemSuffix == "" {
-		idemSuffix = fmt.Sprintf("%d", at.UTC().UnixMilli())
+	if trunkAfter == "" {
+		return Internalf("resolved transition for %s is missing-commit-sha", itemID)
 	}
+	idemSuffix := trunkAfter
 	comment := "Landed on trunk."
 	if trunkAfter != "" {
 		comment = fmt.Sprintf("Landed on trunk in commit `%s`.", trunkAfter)
@@ -627,7 +626,7 @@ func enqueueResolvedOnCommit(tx *store.Tx, itemID, sha string, at time.Time) err
 
 func enqueueResolvedRows(tx *store.Tx, itemID string, links []ticketInboundLink, sha, idemSuffix, comment string, at time.Time) error {
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:resolved:%s:%s", itemID, idemSuffix)
+		idemKey := fmt.Sprintf("tillr:resolved:%s:%s:%s:%s:%s", l.bridgeName, l.linkID, itemID, l.externalID, idemSuffix)
 		payloadMap := map[string]any{
 			"external_id":     l.externalID,
 			"status":          "resolved",

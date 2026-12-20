@@ -48,7 +48,7 @@ watch) echo '{"event_type":"ticket.updated","cursor":"1:5","external_id":"FB-1",
 		{"capabilities", contract.KindCapabilitiesResult, contract.CapabilitiesRequest{Config: cfg, Actor: "project:demo/agent"}, &contract.CapabilitiesResult{}},
 		{"list", contract.KindListResult, contract.ListRequest{Config: cfg, Limit: 5}, &contract.ListResult{}},
 		{"get", contract.KindGetResult, contract.GetRequest{Config: cfg, ExternalID: "FB-1", IncludeComments: true, ThreadID: "c1"}, &contract.GetResult{}},
-		{"update", contract.KindUpdateResult, contract.UpdateRequest{Config: cfg, Actor: "project:demo/agent", ExternalID: "FB-1", Status: "declined", Comment: "request body", ReplyToCommentID: "c1", AddLabels: []string{"new"}, RemoveLabels: []string{"old"}, IdempotencyKey: "idem"}, &contract.UpdateResult{}},
+		{"update", contract.KindUpdateResult, contract.UpdateRequest{Config: cfg, Actor: "project:demo/agent", ExternalID: "FB-1", Status: contract.StatusWontfix, Comment: "request body", ReplyToCommentID: "c1", AddLabels: []string{"new"}, RemoveLabels: []string{"old"}, IdempotencyKey: "idem"}, &contract.UpdateResult{}},
 		{"file", contract.KindFileResult, contract.FileRequest{Config: cfg, Actor: "project:demo/agent", TargetProject: "demo", Title: "new", Body: "long\nbody", Kind: "bug", Labels: []string{"x"}, Context: map[string]string{"z": "last", "a": "first"}, IdempotencyKey: "file-idem"}, &contract.FileResult{}},
 	}
 	for _, tc := range tests {
@@ -240,7 +240,7 @@ func TestMalformedAndEmptyJSONResponsesFailListGetAndUpdate(t *testing.T) {
 			case "get":
 				raw, _ = contract.EncodeEnvelope(contract.KindGetRequest, contract.GetRequest{Config: cfg, ExternalID: "FB-1"}, contract.EnvelopeOptions{})
 			case "update":
-				raw, _ = contract.EncodeEnvelope(contract.KindUpdateRequest, contract.UpdateRequest{Config: cfg, ExternalID: "FB-1", Status: "open"}, contract.EnvelopeOptions{})
+				raw, _ = contract.EncodeEnvelope(contract.KindUpdateRequest, contract.UpdateRequest{Config: cfg, ExternalID: "FB-1", Status: contract.StatusInProgress}, contract.EnvelopeOptions{})
 			}
 			var out, stderr bytes.Buffer
 			if code := run([]string{tc.operation}, bytes.NewReader(raw), &out, &stderr); code != contract.ExitExternal {
