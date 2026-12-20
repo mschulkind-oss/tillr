@@ -157,6 +157,18 @@ func raisedForDesign(t *testing.T, f refusalLoopFixture, l *Loop, design, want s
 	}
 }
 
+func TestAwaitingDesignRunSettlesAfterOperatorReleasesItemToQueue(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalGate)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-a'`, StateInQueue)
+		return err
+	})
+
+	settleDesign(t, l)
+	raisedForDesign(t, f, l, design, "was refused at the gate")
+}
+
 // The owner ruled on 2026-11-17 that a gate refusal of a design run's commit is no
 // attempt and has no cap: the refusal goes back to the design seat to fix, as many times
 // as it takes, and never to the owner by count.

@@ -15,8 +15,9 @@ func designInterrupted(w *pendingWork, class AttemptClass, endCause string) bool
 	return w.Orphaned || class == AttemptInterrupted || endCause == run.EndSignal || endCause == run.EndLeaseReclaimed || endCause == run.EndRestart
 }
 
-// settleUnansweredDesignRuns applies the rule above to every blocked item whose conflict
-// is awaiting an ended design run, or is with the owner by the removed count.
+// settleUnansweredDesignRuns applies the rule above to every active item whose conflict
+// is awaiting an ended design run, or is with the owner by the removed count. An operator
+// may release an item from blocked to in-queue while the settlement is still pending.
 func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -57,7 +58,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 		for _, id := range ids {
 			c := conflicts[id]
 			row, ok := items[id]
-			if _, faulted := faults[id]; !ok || faulted || row.State != StateBlocked || IsTrunkFixer(id) || c.DesignRunID == "" {
+			if _, faulted := faults[id]; !ok || faulted || (row.State != StateBlocked && row.State != StateInQueue) || IsTrunkFixer(id) || c.DesignRunID == "" {
 				continue
 			}
 			switch {

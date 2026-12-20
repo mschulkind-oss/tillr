@@ -108,6 +108,18 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 		return Internalf("reading latest finished run for %q: %v", itemID, err)
 	}
 
+	if c, ok := conflicts[itemID]; ok && c.Status == "awaiting" && c.WaitingOn == "design" && c.DesignRunID == latestRunID && c.TriageVersion == "" {
+		retryAccepted, err := blockedDesignRunRetryAccepted(r, itemID, latestRunID)
+		if err != nil {
+			return Internalf("checking retry holds for design run %q: %v", latestRunID, err)
+		}
+		if !retryAccepted {
+			// The retry face refuses this run because the loop alone settles it. Releasing
+			// the operator block must not require a command the retry face rejects.
+			return nil
+		}
+	}
+
 	acquitted, err := isRunAcquittedByRepair(r, latestRunID)
 	if err != nil {
 		return Internalf("checking refusal events for %q: %v", latestRunID, err)
@@ -131,6 +143,62 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 	cmd := formatBlockedRetryCommand(itemID, latestRunID, ack)
 	return Rejectionf("blocked-use-retry", itemID,
 		"item %q is blocked with unanswered run %q; use %s", itemID, latestRunID, cmd)
+}
+
+func blockedDesignRunRetryAccepted(r *store.Reader, itemID, runID string) (bool, error) {
+	var retryableFault bool
+	if err := r.QueryRow(
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM events held
+		    WHERE held.kind = 'drain.item-fault'
+		      AND held.object_type = 'item'
+		      AND held.object_id = ?
+		      AND json_valid(held.payload)
+		      AND json_extract(held.payload, '$.reason') IN ('resume-failed', 'settle-failed', 'judge-unreadable', 'node-answer-unread')
+		      AND held.seq > COALESCE((
+		            SELECT MAX(cleared.seq)
+		              FROM events cleared
+		             WHERE cleared.kind = 'drain.item-fault-cleared'
+		               AND cleared.object_type = 'item'
+		               AND cleared.object_id = held.object_id
+		               AND json_valid(cleared.payload)
+		               AND json_extract(cleared.payload, '$.reason') = json_extract(held.payload, '$.reason')
+		          ), 0)
+		 )`,
+		itemID,
+	).Scan(&retryableFault); err != nil {
+		return false, err
+	}
+	if retryableFault {
+		return true, nil
+	}
+
+	hasNodes, err := hasReaderTable(r, "node_runs")
+	if err != nil || !hasNodes {
+		return false, err
+	}
+	var retryableNodeHold bool
+	if err := r.QueryRow(
+		`SELECT EXISTS (
+		   SELECT 1
+		     FROM node_runs node
+		    WHERE node.item_id = ?
+		      AND node.run_id = ?
+		      AND node.attempt = (SELECT MAX(latest.attempt) FROM node_runs latest WHERE latest.item_id = node.item_id)
+		      AND node.outcome IN ('failed', 'unjudged')
+		      AND NOT EXISTS (
+		            SELECT 1 FROM events released
+		             WHERE released.kind = 'drain.workflow-released'
+		               AND released.object_type = 'run'
+		               AND released.object_id = node.run_id
+		          )
+		 )`,
+		itemID, runID,
+	).Scan(&retryableNodeHold); err != nil {
+		return false, err
+	}
+	return retryableNodeHold, nil
 }
 
 func hasReaderTable(r *store.Reader, table string) (bool, error) {
