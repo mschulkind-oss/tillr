@@ -669,6 +669,19 @@ func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpe
 		}
 		return nil
 	}
+	pauseKind, err := adapterPauseKind(ctx, l.cfg.Root, d.RunRequest)
+	if err != nil {
+		return err
+	}
+	if pauseKind != run.PauseAtGap && pauseKind != run.PauseWhereItStands {
+		// Node-session durability records the last handle, but it does not make an
+		// adapter resumable. A non-resumable adapter starts a fresh turn so the
+		// normal returned brief carries the prior verdict and candidate context.
+		d.NodeSession = nil
+		d.RunRequest.SessionTurn = false
+		d.RunRequest.ResumePrompt = ""
+		return nil
+	}
 	d.NodeSession = binding
 	spec.SessionID = binding.SessionID
 	d.RunRequest.SessionTurn = true
