@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"sort"
 	"strings"
 	"syscall"
@@ -13,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/conditionhold"
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -2066,7 +2066,11 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 		if !strings.HasPrefix(row.LaneID, "desk-") && !drainmodel.IsExpressLane(row.LaneID) {
 			continue
 		}
-		if work := LookupPendingWork(works, byRun, "", row.RunID.String, row.LaneID); work != nil {
+		if strings.HasPrefix(row.LaneID, "desk-") && row.RunID.String == "" {
+			continue
+		}
+		work := LookupPendingWork(works, byRun, "", row.RunID.String, row.LaneID)
+		if work != nil {
 			if IsCommandRunInWork(work, row.RunID.String) {
 				continue
 			}
@@ -2075,6 +2079,11 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 			} else if inGate {
 				continue
 			}
+		}
+		if noBerth, err := runHoldsNoPoolBerth(r, row.RunID.String, work, liveRuns); err != nil {
+			return OccupancySnapshot{}, err
+		} else if noBerth {
+			continue
 		}
 		pool := "desk"
 		if drainmodel.IsExpressLane(row.LaneID) {
@@ -2245,15 +2254,25 @@ func leasedLaneItemIDs(r *store.Reader, laneRuns map[string]string, works map[st
 	return itemIDs, nil
 }
 
-// documentDeskCount counts the document desks occupying a pool berth. A desk whose lease is
-// an unlaunched stage-failed claim holds no agent, so it is not counted (D-JL14, D-JL17).
-func (p *planner) documentDeskCount() int64 {
-	held := p.Held
-	if len(p.unlaunchedLanes) > 0 {
-		held = maps.Clone(p.Held)
-		for lane := range p.unlaunchedLanes {
-			delete(held, lane)
+// documentDeskLanes names desks with a live agent or a new assignment in this pass.
+// Held is deliberately not enough: a held desk can retain its lease for ownership after
+// its run has ended. ActiveOrdinaryAgents excludes desks, so these are a separate pool cost.
+func (p *planner) documentDeskLanes() map[string]bool {
+	busy := map[string]bool{}
+	for _, active := range p.activeRuns {
+		if active.Pool == "desk" && desk.DocumentDesk(active.LaneID) && !p.unlaunchedLanes[active.LaneID] {
+			busy[active.LaneID] = true
 		}
 	}
-	return countDocumentDesks(held, p.Assigned)
+	for lane, assigned := range p.Assigned {
+		if assigned && desk.DocumentDesk(lane) {
+			busy[lane] = true
+		}
+	}
+	return busy
+}
+
+// documentDeskCount counts only document desks that currently occupy a pool berth.
+func (p *planner) documentDeskCount() int64 {
+	return int64(len(p.documentDeskLanes()))
 }
