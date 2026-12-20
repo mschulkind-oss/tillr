@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +121,29 @@ func TestFileDefectItemDeduplicatesMultipleLanesByNormalizedCommand(t *testing.T
 	if newID == id1 {
 		t.Fatalf("expected new defect item after %s landed, got %s", id1, newID)
 	}
+}
+
+func TestFileDefectItemRejectsLaneLocalScratchCommand(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	obs := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{
+		"COMMAND":  `env OUT=.tillr/items/item-a/scratch/run-1 go test ./...`,
+		"PATHS":    "tools/tillr-drain/",
+		"EVIDENCE": "failed",
+	}}
+	if id, err := l.fileDefectItem(ctx, "item-a", obs); err == nil || id != "" || !strings.Contains(err.Error(), "fresh repo worktree") {
+		t.Fatalf("fileDefectItem = (%q, %v), want reproducibility refusal", id, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Fatalf("defect item count = %d, want 0", count)
+		}
+		return nil
+	})
 }
 
 func TestToolingDefectConsumerRepoNeverFilesTillrLandGateDefect(t *testing.T) {

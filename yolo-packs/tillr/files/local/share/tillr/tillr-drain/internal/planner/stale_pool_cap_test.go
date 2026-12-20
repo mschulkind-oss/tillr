@@ -88,6 +88,117 @@ func TestCollectOccupancyExcludesFinishedAndDeadPIDRunsFromPoolCaps(t *testing.T
 	}
 }
 
+// TestPlanDispatchesWithIdleDocumentDeskLeasesAtPoolCapacity pins that document
+// desks keep their held lane leases without consuming ordinary running-agent capacity
+// after their workers are gone.
+func TestPlanDispatchesWithIdleDocumentDeskLeasesAtPoolCapacity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	leaseUntil := now.Add(5 * time.Minute).UnixMilli()
+	const deadPID = 2147483646
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 5; i++ {
+			itemID := "comment-design-" + string(rune('a'+i))
+			lane := "desk-idle-" + string(rune('a'+i))
+			runID := "run-" + itemID
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'design', 0, ?)`, itemID, itemID, nowMS); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id=?`, itemID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, ?, ?, ?)`, lane, drainmodel.LaneStateLeased, runID, leaseUntil); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-design', 'design', ?, 'running', ?, 0, 'running', ?, ?)`, runID, itemID, lane, nowMS-1000, deadPID, "dead-start"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES('item-queued', 'Queued build', 'in-queue', 'build', 0, ?)`, nowMS); err != nil {
+			return err
+		}
+		if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", "item-queued", map[string]any{"item_id": "item-queued", "state": "in-queue"}, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES('lane-1', 'free')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root: dir,
+		Backends: map[string]policyPkg.Backend{
+			"agy-build":  {Adapter: "bin/pi"},
+			"agy-design": {Adapter: "bin/pi"},
+		},
+		Seats: map[string]string{"build": "agy-build", "design": "agy-design"},
+	}
+	lanes := []string{"lane-1"}
+	pass := Pass{Now: now.Format(time.RFC3339Nano), ItemWorktrees: true, AvailableLanes: &lanes, LiveRunIDs: map[string]bool{}}
+	var got Decision
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		snap, err := CollectOccupancySnapshot(r, now, nil, nil, nil, true, nil, map[string]bool{})
+		if err != nil {
+			return err
+		}
+		for runID, active := range snap.Runs {
+			if active.Pool == "desk" {
+				t.Fatalf("idle held desk entered occupancy as %s: %+v", runID, active)
+			}
+		}
+		held, err := readLanes(r, now)
+		if err != nil {
+			return err
+		}
+		for i := 0; i < 5; i++ {
+			lane := "desk-idle-" + string(rune('a'+i))
+			if !held[lane] {
+				t.Fatalf("idle document desk %s lost its held lane lease", lane)
+			}
+		}
+		envs, err := Plan(r, pass, pol, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			if d.ItemID == "item-queued" {
+				got = d
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != drainmodel.ActionDispatch {
+		t.Fatalf("item-queued = %+v, want dispatch: idle held desks must not consume the 1/1 ordinary cap", got)
+	}
+	if got.CapHold == "ordinary pool cap (5/1)" {
+		t.Fatal("idle document desk leases still surfaced as ordinary pool capacity")
+	}
+}
+
 // TestPlanDispatchesWhileOnlyFinishedAndDeadPIDRunsHoldOrdinaryLane pins that a
 // Plan pass dispatches a ready item onto the only ordinary lane when the sole
 // other leases belong to an already-exited run and a stale dead-PID run, and

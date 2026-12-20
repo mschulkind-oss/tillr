@@ -346,7 +346,9 @@ func TestCommentDeskSlotCountsAgainstOrdinaryPool(t *testing.T) {
 		ActiveExpressAgents:  map[string]string{},
 		activeMechanicAgents: map[string]string{},
 		Held:                 map[string]bool{"desk-a": true},
-		activeRuns:           map[string]ActiveRun{},
+		activeRuns: map[string]ActiveRun{
+			"run-desk-a": {RunID: "run-desk-a", LaneID: "desk-a", Pool: "desk"},
+		},
 	}
 	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build") {
 		t.Fatal("ordinary slot should be closed: 1 ordinary run plus 1 running desk fill ordinary_lanes=2")

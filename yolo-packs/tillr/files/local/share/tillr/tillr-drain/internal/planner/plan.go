@@ -1253,10 +1253,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if _, err := p.reserveDrainingWork(items, edges); err != nil {
 			return nil, storelog.ReadFailure(err)
 		}
-		// Running comment desks borrow idle express capacity after the real express
+		// Live comment desks borrow idle express capacity after the real express
 		// agents (collectActiveExpressAgents) are counted, so express work keeps its slots.
-		for _, lane := range slices.Sorted(maps.Keys(p.Held)) {
-			if p.Held[lane] && desk.DocumentDesk(lane) && desk.ItemIsComment(p.deskOwners[lane]) {
+		// An idle desk still owns its lane lease, but no longer spends pool capacity.
+		for _, lane := range slices.Sorted(maps.Keys(p.documentDeskLanes())) {
+			if desk.ItemIsComment(p.deskOwners[lane]) {
 				p.borrowExpressSlot(lane)
 			}
 		}

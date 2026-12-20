@@ -228,10 +228,12 @@ func commentsMaxRunning(c *settings.Comments, ordinaryLanes int) int64 {
 	return limit
 }
 
-func countDocumentDesks(held, assigned map[string]bool) int64 {
+// countDocumentDesks deduplicates live desk lane occupancy with this pass's assignments.
+// Callers must not pass Held: a lease can outlive the agent that occupied its pool berth.
+func countDocumentDesks(live, assigned map[string]bool) int64 {
 	busy := map[string]bool{}
-	for lane, isHeld := range held {
-		if isHeld && desk.DocumentDesk(lane) {
+	for lane, isLive := range live {
+		if isLive && desk.DocumentDesk(lane) {
 			busy[lane] = true
 		}
 	}

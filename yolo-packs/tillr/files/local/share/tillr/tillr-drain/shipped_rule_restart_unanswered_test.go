@@ -106,8 +106,8 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 
 		*now = t0.Add(35 * time.Minute)
 		first := pending()
-		if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != req1.ID {
-			t.Fatalf("want one %s notice for %s at 35m, got %+v", ruleID, req1.ID, first)
+		if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != "drain" {
+			t.Fatalf("want one %s notice for drain at 35m, got %+v", ruleID, first)
 		}
 		if !strings.Contains(first[0].Bundle.Guidance.Summary, req1.ID) || !strings.Contains(first[0].Bundle.Guidance.Summary, "35m") {
 			t.Fatalf("summary missing request id or elapsed duration: %+v", first[0].Bundle.Guidance)
@@ -121,7 +121,7 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 		}
 		*now = t0.Add(45 * time.Minute)
 		at45m := pending()
-		if len(at45m) != 1 || at45m[0].AlertID != first[0].AlertID || at45m[0].Bundle.Subject != req1.ID {
+		if len(at45m) != 1 || at45m[0].AlertID != first[0].AlertID || at45m[0].Bundle.Subject != "drain" || !strings.Contains(at45m[0].Bundle.Guidance.Summary, req1.ID) {
 			t.Fatalf("want same open episode for %s at 45m (while %s is 5m old), got %+v", req1.ID, req2.ID, at45m)
 		}
 
@@ -175,8 +175,8 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID || notices[0].Bundle.Subject != req.ID {
-			t.Fatalf("want only %s for %s across config/tillr/watch, got %+v", ruleID, req.ID, notices)
+		if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID || notices[0].Bundle.Subject != "drain" || !strings.Contains(notices[0].Bundle.Guidance.Summary, req.ID) {
+			t.Fatalf("want only %s for drain on %s across config/tillr/watch, got %+v", ruleID, req.ID, notices)
 		}
 	})
 }

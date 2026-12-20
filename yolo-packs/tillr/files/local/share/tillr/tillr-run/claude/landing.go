@@ -1335,6 +1335,9 @@ func validateObstacle(args map[string]any) (map[string]any, error) {
 		return nil, &refusalError{fmt.Sprintf("The %s obstacle is missing required field(s): %s.", kind, strings.Join(missing, ", "))}
 	}
 	if kind == "tooling" {
+		if problem := run.ToolingObstacleCommandProblem(fields["COMMAND"]); problem != "" {
+			return nil, &refusalError{problem}
+		}
 		rawPaths := strings.ReplaceAll(fields["PATHS"], ",", " ")
 		var entries []string
 		for _, tok := range strings.Fields(rawPaths) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 // A worker run has two endings (docs/reference/tillr-judge-and-lifecycle.md, D-JL11). Its goal
@@ -364,6 +365,9 @@ func (o Obstacle) ValidateProblem() string {
 		return "the " + o.Kind + " obstacle is missing " + strings.Join(missing, ", ")
 	}
 	if o.Kind == ObstacleTooling {
+		if problem := run.ToolingObstacleCommandProblem(o.Field("COMMAND")); problem != "" {
+			return problem
+		}
 		for _, path := range o.List("PATHS") {
 			if clean := filepath.ToSlash(filepath.Clean(path)); filepath.IsAbs(path) || clean == ".." || strings.HasPrefix(clean, "../") {
 				return "the " + o.Kind + " obstacle's `PATHS:` must be repository-relative, and " + path + " is not"
