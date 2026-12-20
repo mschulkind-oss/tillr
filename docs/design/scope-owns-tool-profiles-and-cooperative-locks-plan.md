@@ -14,7 +14,7 @@ summary: "Surveyed at commit 1d8c4a3c64b2: four build slices (so1 for settings [
 **Design:** [`scope-owns-tool-profiles-and-cooperative-locks.md`](./scope-owns-tool-profiles-and-cooperative-locks.md)
 **Tree surveyed at:** `1d8c4a3c64b2` (2026-12-11)
 
-All decisions ([`D-SO1`](./scope-owns-tool-profiles-and-cooperative-locks.md#D-SO1)–[`D-SO7`](./scope-owns-tool-profiles-and-cooperative-locks.md#D-SO7)) are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), which the owner may overturn. All four tasks wait on zero open questions.
+All decisions ([`D-SO1`](./scope-owns-tool-profiles-and-cooperative-locks.md#D-SO1)–[`D-SO7`](./scope-owns-tool-profiles-and-cooperative-locks.md#D-SO7)) and the cancellation reconciliation below are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), which the owner may overturn. All four tasks (`so1` in `046e5c87`, `so2` in `ad10a641`, `so3` in `f03712cb`, and `so4` in `f8c5abdb`) have landed on `main` and are retired from active dispatch via `Cancelled by ruling:` on 2026-12-20 so `tillr-item sync` closes their task rows cleanly ahead of plan-file removal.
 
 ## Ground truth on HEAD (`1d8c4a3c64b2`)
 
@@ -49,6 +49,7 @@ Run `just format` and `just pack-sync` before committing.
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** none
+- **Cancelled by ruling:** `docs/design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO1` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `so1` already landed on `main` in `046e5c87` (`tools/tillr/settings/scope.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./settings -run '^(TestScope|TestTool|TestSync)' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -74,6 +75,7 @@ Run `just format`, `go -C tools/tillr test ./store -run '^TestEveryStoreProgramF
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** `so1`
+- **Cancelled by ruling:** `docs/design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO4` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `so2` already landed on `main` in `ad10a641` (`tools/tillr-item/schema/schema.go` `shared_paths`, `tools/tillr-item/item/shared_paths.go`, and `tools/tillr-item/shared_path_cli_test.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test -timeout 60s ./item -run '^(TestSharedPaths|TestRequest|TestEdit)' && go -C tools/tillr-item test -timeout 60s . -run '^(TestSharedPaths|TestRequest|TestEdit)' && go -C tools/tillr test -timeout 60s ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -98,6 +100,7 @@ Run `just format` and `just pack-sync` before committing.
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** `so1`
+- **Cancelled by ruling:** `docs/design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO5` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `so3` already landed on `main` in `f03712cb` (`ReasonScopeViolation` in `tools/tillr-land/land/landing.go` and `tools/tillr-land/land/scope_test.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-land test -timeout 60s ./land -run '^(TestLandScope|TestReasons)' && go -C tools/tillr-land test -timeout 60s . -run '^TestPass' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -129,6 +132,7 @@ Run `just format`, `go -C tools/tillr-drain test . -run '^TestArchitecture$'`, a
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** `so1, so2, so3`
+- **Cancelled by ruling:** `docs/design/scope-owns-tool-profiles-and-cooperative-locks.md#D-SO6` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `so4` already landed on `main` in `f8c5abdb` (`tools/tillr-drain/internal/scopelock/lock.go`, `tools/tillr-drain/drain/scope_owns_test.go`, and `tools/tillr-drain/drain/settings_reload.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test -timeout 60s ./internal/scopelock && go -C tools/tillr-drain test -timeout 60s ./keep -run '^(TestLoopCommand|TestResolveRestartArgs|TestTool)' && go -C tools/tillr-drain test -timeout 60s ./drain -run '^(TestScopeOwns|TestFence|TestSettingsReload)' && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**

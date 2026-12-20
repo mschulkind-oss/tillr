@@ -5,7 +5,7 @@ stage: DECIDED
 updated: 2026-12-16
 tags: [design, storage, compaction, sqlite, telemetry, archive, performance, drain]
 summary: "Next-generation three-tier storage architecture separating hot operational state (state.db), high-frequency operational telemetry (telemetry.db), and cold terminal history (history.db plus compressed archives), paired with semantic compaction, time-bucketed rollups, and payload deduplication."
-next: "Dispatch remaining companion implementation plan (docs/design/tiered-storage-and-event-compaction-plan.md) tasks ts2–ts8 including ts4b (ts1 already landed on trunk)."
+next: "Author a fresh companion implementation plan against HEAD for the remaining partially landed (ts2–ts3 gaps) and unbuilt (ts4, ts4b, ts5–ts8) work using fresh replacement local task IDs ts-r2, ts-r3, ts-r4, ts-r4b, ts-r5, ts-r6, ts-r7, and ts-r8 (with After: none on ts-r2/ts-r3/ts-r4 because ts1 already landed on trunk), since retiring the prior plan's ts1–ts8/ts4b rows via Cancelled by ruling (designer reconciliation open to owner overturn) closes those IDs and planCompanionPlans skips finished task IDs."
 vantage:
   status-chip: true
 ---
@@ -26,7 +26,7 @@ vantage:
 
 **Needs your ruling:** None. [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) are settled by owner rulings on 2026-12-09, and [`OQ-TS2`](#OQ-TS2) through [`OQ-TS4`](#OQ-TS4), [`D-TS6`](#D-TS6), and [`D-TS7`](#D-TS7) are settled as designer's decisions in the [Decision Ledger](#decision-ledger) (the owner may overturn any designer's decision).
 
-**Reads with:** [Companion implementation plan](./tiered-storage-and-event-compaction-plan.md) (complete `DECIDED` build plan covering `ts1`–`ts8` including `ts4b`, ready for dispatch now that [`OQ-TS1`](#OQ-TS1) through [`OQ-TS5`](#OQ-TS5), [`D-TS6`](#D-TS6), and [`D-TS7`](#D-TS7) are settled in the [Decision Ledger](#decision-ledger)), [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../tillr/roadmap.md).
+**Reads with:** [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../tillr/roadmap.md).
 
 ---
 
@@ -57,7 +57,7 @@ Three existing terms keep their meanings from [the tillr roadmap](../tillr/roadm
 
 - Replacing SQLite with an external database server (PostgreSQL, ClickHouse, or Redis).
 - Changing `tillr-gate` check execution, Git worktree mechanics, or `graphpolicy` semantics.
-- Implementing code or file-level migrations in this document (those stay parked in the [companion plan seed](./tiered-storage-and-event-compaction-plan.md) for the planner to complete against `HEAD`).
+- Implementing code or file-level migrations in this document (by designer reconciliation open to owner overturn, the prior companion plan's `ts1`–`ts8`/`ts4b` rows are retired via `Cancelled by ruling:`, so remaining file-level migrations require a fresh companion plan authored against `HEAD` using fresh replacement local task IDs `ts-r2`, `ts-r3`, `ts-r4`, `ts-r4b`, `ts-r5`–`ts-r8` because `planCompanionPlans` skips finished IDs).
 
 ---
 

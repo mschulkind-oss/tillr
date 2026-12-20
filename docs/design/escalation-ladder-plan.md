@@ -14,7 +14,7 @@ summary: "Surveyed at commit e243d6e86623: builds the unified escalation ladder 
 **Design:** [`escalation-ladder.md`](./escalation-ladder.md)
 **Tree surveyed at:** `e243d6e86623` (2026-12-04)
 
-Standing owner rulings — including the 2026-12-04 ruling in [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map) and [§1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next) — settle the unified ladder (`worker -> designer -> whale (if active/available) -> owner`), the `waiting_on = "whale"` vs. `waiting_on = "owner"` split, and the executable-handler invariant. [`D15`](./escalation-ladder.md#D15) through [`D19`](./escalation-ladder.md#D19) and the task boundaries, package paths, and registry shapes below are the designer's engineering decisions, which the owner may overturn. Tasks `ecl1` through `ecl5` wait on zero open questions ([`OQ-ECL1`](./escalation-ladder.md#open-questions) in [`escalation-ladder.md`](./escalation-ladder.md#open-questions) governs `upstream.follow-ref` in the separate policy-ledger track).
+Standing owner rulings — originally the 2026-12-04 ladder ruling (whose direct `owner` conflict/obstacle rung was later superseded on 2026-12-19 in [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds), retiring `conflict-owner` and `obstacle-owner` while keeping the executable-handler invariant) and [§1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next) — governed this build track. [`D15`](./escalation-ladder.md#D15) through [`D19`](./escalation-ladder.md#D19) and the task boundaries, package paths, registry shapes, and cancellation reconciliation below are the designer's engineering decisions, which the owner may overturn. All five tasks (`ecl1` through `ecl5`) have landed on `main` and are retired from active dispatch via `Cancelled by ruling:` on 2026-12-20 so `tillr-item sync` closes their task rows cleanly ahead of plan-file removal (the separate `D1`–`D14` / [`OQ-ECL1`](./escalation-ladder.md#open-questions) policy-ledger track was never part of this plan).
 
 ## Ground truth on HEAD (`e243d6e86623`)
 
@@ -38,6 +38,7 @@ Extend `tools/tillr-item/item/conflict.go` with conflict status `"whale"` (`Wait
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** none
+- **Cancelled by ruling:** `docs/design/escalation-ladder.md#D15` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `ecl1` already landed on `main` (`tools/tillr-drain/internal/escalation/whale.go`, `"whale"` conflict status in `tools/tillr-item/item/conflict.go`, and `ReasonConflictWhale` in `tools/tillr-drain/internal/drainmodel/constants.go`; the direct `owner` conflict/obstacle rung was later superseded on 2026-12-19 under [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds)).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test ./item -run 'TestRecordConflict' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/escalation -run 'TestRouteEscalation|TestWhaleActive' && go -C tools/tillr-drain test ./drain -run 'TestConflictDecision|TestWhy' && go -C tools/tillr-view test . -run 'TestWaiting'`
 - **Criteria:**
@@ -52,6 +53,7 @@ Migrate every site listed in [Section 5.4](./escalation-ladder.md#54-migration-o
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** ecl1
+- **Cancelled by ruling:** `docs/design/escalation-ladder.md#D16` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `ecl2` already landed on `main` (`RouteEscalation` wired across `tools/tillr-drain/drain/` and `TestNoUnapprovedDirectOwnerWaitingOn` in `tools/tillr-drain/contract_test.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$|^TestNoUnapprovedDirectOwnerWaitingOn$' && go -C tools/tillr-drain test ./drain -run 'TestReportedBlock|TestRepeatedEnding|TestDesignRepeat|TestTriageDecision|TestOwnerQuestion' && go -C tools/tillr-drain test ./internal/amendment -run 'TestMarkLeftUndoneOwner|TestMarkCallOwner'`
 - **Criteria:**
@@ -66,6 +68,7 @@ Extend `holdrules.Rule` with `HandlerKind` (`drain`, `worker`, `designer`, `whal
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** ecl2
+- **Cancelled by ruling:** `docs/design/escalation-ladder.md#D17` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `ecl3` already landed on `main` (structured `HandlerKind`/`HandlerID` on `holdrules.Rule` in `tools/tillr-drain/holdrules/holdrules.go` and live handler registries in `tools/tillr-drain/drain/why.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./holdrules -run 'Test' && go -C tools/tillr-drain test ./drain -run 'TestLoopHandlerRegistry|TestBoundaryScopeEscapeNoSplit'`
 - **Criteria:**
@@ -80,6 +83,7 @@ Reclassify `node-answer-unread` from `HandlerHistory` (`"retired"`) to `HandlerW
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** ecl3
+- **Cancelled by ruling:** `docs/design/escalation-ladder.md#D19` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `ecl4` already landed on `main` (`TestContractEveryNonTerminalStateHasExecutableHandler` in `tools/tillr-drain/contract_test.go` and `node-answer-unread` reclassified).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./holdrules -run '^TestHandlerKindCountsMatchTheDesignTable$|^TestEveryRuleCarriesAClosedHandler$' && go -C tools/tillr-drain test . -run '^TestContract|^TestArchitecture$' && go -C tools/tillr-view test . -run 'TestHoldRules'`
 - **Criteria:**
@@ -89,11 +93,12 @@ Reclassify `node-answer-unread` from `HandlerHistory` (`"retired"`) to `HandlerW
 
 ### Task ecl5: Scripted end-to-end verification of the unified escalation ladder
 
-Add scripted fake integration tests under `tools/tillr-drain/drain/` (or `tools/tillr-scenario`) proving the full `worker -> designer -> whale (active) -> owner` escalation flow, absent-whale fallthrough to `owner`, narrow owner-only direct bypasses (`obstacle-access`, published `question`), and `whale_escalation_bound` timeout promotion ([Operating rulings §3.5](../reference/operating-rulings.md#35-fake-driven-testing-and-native-backend-boundaries), [§3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)). Run `just format` and `just pack-sync`.
+Add scripted fake integration tests under `tools/tillr-drain/drain/` (landed in `1ad8ed54` at `tools/tillr-drain/drain/unified_escalation_ladder_test.go`) proving the unified escalation ladder flows ([Operating rulings §3.5](../reference/operating-rulings.md#35-fake-driven-testing-and-native-backend-boundaries); note that the 2026-12-19 update to [§3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds) later superseded the direct `owner` conflict/obstacle rung). Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** ecl4
+- **Cancelled by ruling:** `docs/design/escalation-ladder.md#D15` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `ecl5` already landed on `main` in `1ad8ed54` (`tools/tillr-drain/drain/unified_escalation_ladder_test.go`, later updated for the 2026-12-19 retirement of `conflict-owner` and `obstacle-owner` in `7382f964` and `d73ae026`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestUnifiedEscalationLadder'`
 - **Criteria:**

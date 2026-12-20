@@ -12,9 +12,8 @@ summary: "Specifies tools/statemap, a standalone ~400–600 LOC zero-dependency 
 
 # `statemap`: standalone transition-graph verifier, doc exporter, and Go router generator
 
-**Companion plan:** [`statemap-plan.md`](../design/statemap-plan.md)
 **Reads with:** [`drain-transitions.md`](drain-transitions.md) (Phase 1 manual transition-graph reference and 2026-12-05 defect audit), [`tillr-state-machines.md`](../design/tillr-state-machines.md) (SQLite entity-table enforcement), and [`escalation-ladder.md`](../design/escalation-ladder.md) (runtime hold-handler registry)
-**Status:** Grounded against `HEAD` (`dbccfb24df37`, 2026-12-05). At that commit `tools/statemap` did not exist (`ls tools/statemap` failed on 2026-12-05). The tree now has `tools/statemap` with the `check`, `export`, and `gen` packages and the `statemap` gate check in `tools/gate/checks/statemap.json`. Decisions [`D-SM1`](#D-SM1) through [`D-SM7`](#D-SM7) are designer decisions open to owner overturn; zero open questions block the five tasks in [`statemap-plan.md`](../design/statemap-plan.md).
+**Status:** Grounded against `HEAD` (`dbccfb24df37`, 2026-12-05). At that commit `tools/statemap` did not exist (`ls tools/statemap` failed on 2026-12-05). The tree now has `tools/statemap` with the `check`, `export`, and `gen` packages and the `statemap` gate check in `tools/gate/checks/statemap.json`. Decisions [`D-SM1`](#D-SM1) through [`D-SM7`](#D-SM7) are designer decisions open to owner overturn; zero open questions block the five implementation tasks (`sm-dsl-1` through `sm-dsl-5`).
 
 ---
 
@@ -204,7 +203,7 @@ All entries below are **designer's decisions**, which the owner may overturn.
 
 ## 6. Build Order
 
-The [companion implementation plan](../design/statemap-plan.md) stages five sequential single-commit tasks (`sm-dsl-1` through `sm-dsl-5`), with zero open-question waits:
+Implementation was staged across five sequential single-commit tasks (`sm-dsl-1` through `sm-dsl-5`), with zero open-question waits:
 
 1. **`sm-dsl-1`:** Standalone `tools/statemap` Go module, `.sm` parser, and `statemap check` (`SM001`–`SM005`).
 2. **`sm-dsl-2`:** `statemap export --md` (Go `text/template`, 8-column transition tables, Mermaid `stateDiagram-v2`, `--check`).

@@ -22,7 +22,7 @@ vantage:
 **Design:** [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md)
 **Tree surveyed at:** `1124b867c124` (2026-12-08)
 
-All five designer decisions ([`D-DEL1`](./declarative-escalation-ladders.md#D-DEL1)–[`D-DEL5`](./declarative-escalation-ladders.md#D-DEL5)) are settled and zero open questions remain. Tasks `del-1` through `del-5` execute sequentially.
+All five designer decisions ([`D-DEL1`](./declarative-escalation-ladders.md#D-DEL1)–[`D-DEL5`](./declarative-escalation-ladders.md#D-DEL5)) and the cancellation reconciliation below are designer's decisions, which the owner may overturn. On 2026-12-20, `del-1` (`d2a61f4e`) and `del-2` (`b03d02cf`) are verified landed on `main`, and all five tasks (`del-1`–`del-5`) are retired from this stale 2026-12-08 companion plan via `Cancelled by ruling:` so `planCompanionPlans` (`tools/tillr-item/item/companion_sync.go`) closes any unfinished store rows cleanly ahead of plan-file removal. Because `planCompanionPlans` skips any task whose derived store item ID already has a finished row, the surviving `stage: DECIDED` parent design [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (linked on `docs/tillr/roadmap.md`) directs that a fresh companion plan authored against `HEAD` for remaining `D-DEL3`–`D-DEL5` work (reconciled with the 2026-12-19 update to [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds)) must assign fresh replacement local task IDs (`del-r3`, `del-r4`, `del-r5`, with `After: none` on `del-r3`) rather than reusing the closed IDs `del-3`–`del-5`.
 
 ## Ground truth on HEAD
 
@@ -51,6 +51,7 @@ Create `tools/tillr/escalation` implementing strict-TOML (`github.com/pelletier/
 - **Workflow:** `planned-build@v1`
 - **After:** none
 - **Creates:** `tools/tillr/escalation/`
+- **Cancelled by ruling:** `docs/design/declarative-escalation-ladders.md#D-DEL1` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `del-1` already landed on `main` in `d2a61f4e` (`tools/tillr/escalation/` strict-TOML compiler and `HandlerHook` in `tools/tillr-drain/holdrules/holdrules.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./escalation/... ./domainpolicy/... && go -C tools/tillr-drain test -timeout 60s ./holdrules/...`
 - **Criteria:**
@@ -65,6 +66,7 @@ Generalize [`tools/tillr-drain/internal/escalation/`](../../tools/tillr-drain/in
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** del-1
+- **Cancelled by ruling:** `docs/design/declarative-escalation-ladders.md#D-DEL2` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): `del-2` already landed on `main` in `b03d02cf` (`tools/tillr-drain/internal/escalation/{cas,hook,ladder,retry,precedence}.go`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s -race ./internal/escalation/...`
 - **Criteria:**
@@ -79,6 +81,7 @@ Move every Git-specific hold and dynamic-detail prefix rule out of [`tools/tillr
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** del-2
+- **Cancelled by ruling:** `docs/design/declarative-escalation-ladders.md#D-DEL5` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this stale 2026-12-08 companion plan ahead of plan-file removal (closing the `del-3` task row via `planCompanionPlans`); remaining `D-DEL5` hold extraction is tracked on `stage: DECIDED` parent `docs/design/declarative-escalation-ladders.md` for a fresh companion plan using replacement local task ID `del-r3` (`After: none`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test -timeout 60s ./holdrules/... && go -C tools/tillr-drain test -timeout 60s . -run '^TestEveryReasonConstantHasAHoldRule$|^TestContractEveryNonTerminalStateHasExecutableHandler$|^TestArchitecture$' && go -C tools/tillr-view test -timeout 60s ./...`
 - **Criteria:**
@@ -93,6 +96,7 @@ Add the built-in `escalation` noun (`tillr escalation check [--dir <path>] [--js
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** del-3
+- **Cancelled by ruling:** `docs/design/declarative-escalation-ladders.md#D-DEL3` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this stale 2026-12-08 companion plan ahead of plan-file removal (closing the `del-4` task row via `planCompanionPlans`); remaining `D-DEL3` CLI and pass-boundary wiring is tracked on `stage: DECIDED` parent `docs/design/declarative-escalation-ladders.md` for a fresh companion plan using replacement local task ID `del-r4` (`After: del-r3`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-cli test -timeout 60s . -run '^TestEscalation' && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./drain -run 'TestUnifiedEscalation|TestEscalationPolicy'`
 - **Criteria:**
@@ -107,6 +111,7 @@ Add end-to-end verification proving `tillr escalation check` and `tools/tillr-dr
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** del-4
+- **Cancelled by ruling:** `docs/design/declarative-escalation-ladders.md#D-DEL5` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this stale 2026-12-08 companion plan ahead of plan-file removal (closing the `del-5` task row via `planCompanionPlans`); remaining `chart` fixture and core-purity guard verification (reconciled with the 2026-12-19 update to [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds)) is tracked on `stage: DECIDED` parent `docs/design/declarative-escalation-ladders.md` for a fresh companion plan using replacement local task ID `del-r5` (`After: del-r4`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-cli test -timeout 60s . -run '^TestEscalationCheck' && go -C tools/tillr-drain test -timeout 60s ./holdrules -run '^TestHoldRulesCorePurity$' && go -C tools/tillr-drain test -timeout 60s ./internal/escalation -run '^TestChartEscalationFixture$' && uvx vantage-check docs/design/declarative-escalation-ladders.md docs/design/declarative-escalation-ladders-plan.md`
 - **Criteria:**

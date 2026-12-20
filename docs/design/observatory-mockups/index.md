@@ -3,14 +3,14 @@ title: "Observatory redesign competition — static HTML mockups and two-round j
 status: accepted
 stage: CURRENT
 tags: [tillr, observatory, view, ui, mockups, design]
-summary: "Nine standalone static HTML mockups for the tillr Observatory produced in a two-round blind competition across independent agents and rated by separate judge agents: five Round 1 originals and four Round 2 variations of the top two, ordered best first with 1-to-5 star ratings, per-round judge reasons, lineage, and direct links."
+summary: "Competition record and judging results for nine standalone static HTML mockups produced for the tillr Observatory in a two-round blind competition across independent agents. Three mockups remain linked on this page (Dispatch Deck, Meridian, and RailDeck Observatory); the six unused competition entries are retired from the index."
 ---
 
 # Observatory redesign competition — static HTML mockups
 
 **Origin:** Produced on 2026-11-26 in response to an owner request for static HTML redesign mockups of the Observatory ([`tools/tillr-view/web`](../../../tools/tillr-view/web/README.md)), run as a multi-agent competition with no functional prototype and no changes to Observatory code. All design directions, judging criteria, star ratings, and rankings on this page are agent competition outputs for the owner to inspect, not owner rulings; selecting, combining, or discarding any direction is the owner's decision.
 
-Each entry below is a self-contained static HTML page with inline CSS, inline sample data (318 to 460 items and 14 lanes across ordinary lanes, express lanes, and document desks), no build step, and zero network requests. Open any mockup directly from disk via its link.
+Each entry below was produced as a self-contained static HTML page with inline CSS, inline sample data (318 to 460 items and 14 lanes across ordinary lanes, express lanes, and document desks), no build step, and zero network requests. Three Round 1 originals remain linked here ([Dispatch Deck](./r1-dispatch-deck/index.html), [Meridian](./r1-meridian/index.html), and [RailDeck Observatory](./r1-raildeck/index.html)); the six unused competition entries (`r1-helmsman`, `r1-watchfloor`, `r2-dispatch-flight-strip`, `r2-dispatch-tactical-shift`, `r2-meridian-signal-folio`, `r2-meridian-vector`) are retired from the index while preserving the judging record below.
 
 ---
 
@@ -20,14 +20,14 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 | Rank | Mockup | Open | Round | Varies | Round 1 rating | Round 2 rating |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Meridian — Vector** | [`./r2-meridian-vector/index.html`](./r2-meridian-vector/index.html) | Round 2 variation | [Meridian](./r1-meridian/index.html) | — | ★★★★★ (`5/5`, #1 of 6) |
-| 2 | **Dispatch Deck — Flight Strip** | [`./r2-dispatch-flight-strip/index.html`](./r2-dispatch-flight-strip/index.html) | Round 2 variation | [Dispatch Deck](./r1-dispatch-deck/index.html) | — | ★★★★★ (`5/5`, #2 of 6) |
-| 3 | **Meridian — Signal Folio** | [`./r2-meridian-signal-folio/index.html`](./r2-meridian-signal-folio/index.html) | Round 2 variation | [Meridian](./r1-meridian/index.html) | — | ★★★★☆ (`4/5`, #3 of 6) |
-| 4 | **Dispatch Deck — Tactical Shift** | [`./r2-dispatch-tactical-shift/index.html`](./r2-dispatch-tactical-shift/index.html) | Round 2 variation | [Dispatch Deck](./r1-dispatch-deck/index.html) | — | ★★★★☆ (`4/5`, #4 of 6) |
+| 1 | **Meridian — Vector** | Retired (`r2-meridian-vector`) | Round 2 variation | [Meridian](./r1-meridian/index.html) | — | ★★★★★ (`5/5`, #1 of 6) |
+| 2 | **Dispatch Deck — Flight Strip** | Retired (`r2-dispatch-flight-strip`) | Round 2 variation | [Dispatch Deck](./r1-dispatch-deck/index.html) | — | ★★★★★ (`5/5`, #2 of 6) |
+| 3 | **Meridian — Signal Folio** | Retired (`r2-meridian-signal-folio`) | Round 2 variation | [Meridian](./r1-meridian/index.html) | — | ★★★★☆ (`4/5`, #3 of 6) |
+| 4 | **Dispatch Deck — Tactical Shift** | Retired (`r2-dispatch-tactical-shift`) | Round 2 variation | [Dispatch Deck](./r1-dispatch-deck/index.html) | — | ★★★★☆ (`4/5`, #4 of 6) |
 | 5 | **Dispatch Deck** | [`./r1-dispatch-deck/index.html`](./r1-dispatch-deck/index.html) | Round 1 original | Original design | ★★★★★ (`5/5`, #1 of 5) | ★★★☆☆ (`3/5`, #5 of 6) |
 | 6 | **Meridian** | [`./r1-meridian/index.html`](./r1-meridian/index.html) | Round 1 original | Original design | ★★★★☆ (`4/5`, #2 of 5) | ★★★☆☆ (`3/5`, #6 of 6) |
-| 7 | **Helmsman** | [`./r1-helmsman/index.html`](./r1-helmsman/index.html) | Round 1 original | Original design | ★★★★☆ (`4/5`, #3 of 5) | Did not advance |
-| 8 | **Watchfloor** | [`./r1-watchfloor/index.html`](./r1-watchfloor/index.html) | Round 1 original | Original design | ★★★☆☆ (`3/5`, #4 of 5) | Did not advance |
+| 7 | **Helmsman** | Retired (`r1-helmsman`) | Round 1 original | Original design | ★★★★☆ (`4/5`, #3 of 5) | Did not advance |
+| 8 | **Watchfloor** | Retired (`r1-watchfloor`) | Round 1 original | Original design | ★★★☆☆ (`3/5`, #4 of 5) | Did not advance |
 | 9 | **RailDeck Observatory** | [`./r1-raildeck/index.html`](./r1-raildeck/index.html) | Round 1 original | Original design | ★★☆☆☆ (`2/5`, #5 of 5) | Did not advance |
 
 ---
@@ -36,7 +36,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 1. Meridian — Vector — ★★★★★ (`5/5` in Round 2)
 
-- **Open mockup:** [`./r2-meridian-vector/index.html`](./r2-meridian-vector/index.html)
+- **Mockup status:** Retired from index (`r2-meridian-vector`)
 - **Round:** Round 2 variation (ranked #1 of 6 finalists)
 - **Varies:** [Meridian](./r1-meridian/index.html) (Round 1 #2)
 - **Design summary:** High-contrast daylight "Signal Paper" interface over 333 items and 14 lanes. Splits the Home screen into Tier 1 escalated operator rows (`alarm`, `needs you`, `needs a cause`) and Tier 2 root-cause-folded bulk waiting buckets with inline `Peek` expanders, pairs them with a filterable 14-lane Fleet Matrix, and routes all eight entity kinds (`item`, `run`, `pass`, `lane`, `check`, `landing`, `doc`, `question`) to dedicated hash views including a full-width `#/run/:id` span waterfall.
@@ -46,7 +46,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 2. Dispatch Deck — Flight Strip — ★★★★★ (`5/5` in Round 2)
 
-- **Open mockup:** [`./r2-dispatch-flight-strip/index.html`](./r2-dispatch-flight-strip/index.html)
+- **Mockup status:** Retired from index (`r2-dispatch-flight-strip`)
 - **Round:** Round 2 variation (ranked #2 of 6 finalists)
 - **Varies:** [Dispatch Deck](./r1-dispatch-deck/index.html) (Round 1 #1)
 - **Design summary:** Rail-telemetry mission-control interface with a three-way `Sys | Dark | Light` theme switcher, sticky backend-alarm and loop-heartbeat bands, percentage-annotated 7-class triage strip, root-cause-folded bulk waiting buckets over 318 items, 14 grouped lanes with idle collapse and quiet-worker warnings, sparse-place `J`/`K` queue reordering under `--write`, and 16 distinct per-run span waterfalls.
@@ -56,7 +56,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 3. Meridian — Signal Folio — ★★★★☆ (`4/5` in Round 2)
 
-- **Open mockup:** [`./r2-meridian-signal-folio/index.html`](./r2-meridian-signal-folio/index.html)
+- **Mockup status:** Retired from index (`r2-meridian-signal-folio`)
 - **Round:** Round 2 variation (ranked #3 of 6 finalists)
 - **Varies:** [Meridian](./r1-meridian/index.html) (Round 1 #2)
 - **Design summary:** Evolves Meridian's Signal Paper layout with real `<a href>` entity links across all eight entity kinds, an "Escalated — Act Now" versus "High-Volume Background — Folded by Root Cause" Home split (highlighting stuck `closed-without-landing` blockers), sparse-place `J`/`K` queue reordering, and an interactive zoomable/pannable per-run waterfall inside a wide slide-over inspector drawer.
@@ -65,7 +65,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 4. Dispatch Deck — Tactical Shift — ★★★★☆ (`4/5` in Round 2)
 
-- **Open mockup:** [`./r2-dispatch-tactical-shift/index.html`](./r2-dispatch-tactical-shift/index.html)
+- **Mockup status:** Retired from index (`r2-dispatch-tactical-shift`)
 - **Round:** Round 2 variation (ranked #4 of 6 finalists)
 - **Varies:** [Dispatch Deck](./r1-dispatch-deck/index.html) (Round 1 #1)
 - **Design summary:** Extends Dispatch Deck with `Dark` / `Light` / `Auto` theme switching, proportional root-cause distribution bars inside folded waiting buckets, actor ownership tags on triage tiles, vertical tick gridlines and a `★ Critical only` filter in the Run Waterfall, `[`/`]` run-to-run stepping across distinct run records, and inline `--write` queue reordering controls.
@@ -76,7 +76,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 - **Open mockup:** [`./r1-dispatch-deck/index.html`](./r1-dispatch-deck/index.html)
 - **Round:** Round 1 original (ranked #1 of 5 in Round 1; advanced to Round 2 and ranked #5 of 6 finalists)
-- **Varies:** Original design (parent of [Dispatch Deck — Flight Strip](./r2-dispatch-flight-strip/index.html) and [Dispatch Deck — Tactical Shift](./r2-dispatch-tactical-shift/index.html))
+- **Varies:** Original design (parent of retired Round 2 variations Dispatch Deck — Flight Strip and Dispatch Deck — Tactical Shift)
 - **Design summary:** Dark-slate mission-control Observatory over 318 items and 14 lanes. Introduced the escalated-versus-folded-bucket Home triage layout (with clickable `blocked_by`, `path_fence`, and `lane_cap` root-cause pills), hash-routed `<a href>` entity links, folded pass streaks (`184` passes into `5` transition groups), and a shared-clock Run Waterfall with `unobserved_seam` boundary rows and skipped-check reasons.
 - **Round 1 rating & judge's reason — ★★★★★ (`5/5`):**
   > Best-in-class operational triage and scale discipline: separates escalated work (`alarm`, `needs you`, `needs a cause`) from high-volume waiting buckets folded by reason pills so 312+ items never bury urgent operator action. Delivers authentic tillr semantics throughout — real hash-based `<a>` entity links, all seven epistemic provenance marks, `~claimed` vs judge verdicts, a zoomable shared-axis run waterfall with uncovered self-time and skipped checks, and zero errors offline with or without `localStorage`.
@@ -88,7 +88,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 - **Open mockup:** [`./r1-meridian/index.html`](./r1-meridian/index.html)
 - **Round:** Round 1 original (ranked #2 of 5 in Round 1; advanced to Round 2 and ranked #6 of 6 finalists)
-- **Varies:** Original design (parent of [Meridian — Vector](./r2-meridian-vector/index.html) and [Meridian — Signal Folio](./r2-meridian-signal-folio/index.html))
+- **Varies:** Original design (parent of retired Round 2 variations Meridian — Vector and Meridian — Signal Folio)
 - **Design summary:** High-contrast "Signal Paper" daylight Observatory over 328 items and 14 lanes. Pairs a two-band alarm/heartbeat header and 8-card KPI strip with an asymmetric two-zone Home screen ("Who Must Act Next" on the left, filterable 14-lane Fleet Matrix and folded passes on the right) plus slide-over item and run inspection drawers.
 - **Round 1 rating & judge's reason — ★★★★☆ (`4/5`):**
   > Crisp, high-density 'Signal Paper' light interface with immediate alarm, loop heartbeat, `tillr-watch` alert, and 8-class KPI strip above a balanced two-column Home view. Handles 328 items and 14 lanes cleanly with lane state filters, P7 freeze banner, working `j`/`k`/`Enter` keyboard navigation, and strong item/run slide-over drawers, falling just short of 5 stars due to button-based entity links and a static non-zoomable waterfall.
@@ -98,7 +98,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 7. Helmsman — ★★★★☆ (`4/5` in Round 1)
 
-- **Open mockup:** [`./r1-helmsman/index.html`](./r1-helmsman/index.html)
+- **Mockup status:** Retired from index (`r1-helmsman`)
 - **Round:** Round 1 original (ranked #3 of 5 in Round 1; did not advance past the top-two cut)
 - **Varies:** Original design
 - **Design summary:** Dark/light-capable operational console over 460 items (342 unlanded, 118 landed) and 14 lanes. Features an interactive 7-bucket Triage Pulse Strip that filters Home triage groups in place, a proportional queue-distribution bar, P7 list-order pinning (`Simulate arrival`), folded planning-pass streaks (`412` rounds into `7` groups), and a zoomable/pannable Run Waterfall.
@@ -107,7 +107,7 @@ Each entry below is a self-contained static HTML page with inline CSS, inline sa
 
 ### 8. Watchfloor — ★★★☆☆ (`3/5` in Round 1)
 
-- **Open mockup:** [`./r1-watchfloor/index.html`](./r1-watchfloor/index.html)
+- **Mockup status:** Retired from index (`r1-watchfloor`)
 - **Round:** Round 1 original (ranked #4 of 5 in Round 1; did not advance)
 - **Varies:** Original design
 - **Design summary:** Charcoal command-floor layout over 430 items (342 unlanded, 88 landed) and 14 lanes. Leads with three dedicated urgent-triage cards (`alarm`, `needs you`, `needs a cause`) above a clickable Unlanded Queue Topology bar, a 2-column 14-lane tile matrix grouped into Ordinary, Express, and Document Desks, an item detail drawer, and a zoomable Run Waterfall.
@@ -146,7 +146,7 @@ Before opening any mockup, the Round 1 judge established four evaluation dimensi
 
 ## Competition structure
 
-1. **Round 1 — Five independent designers:** Five isolated worker subagents received the identical brief — reading [`tools/tillr-view/README.md`](../../../tools/tillr-view/README.md), the current front end under [`tools/tillr-view/web/`](../../../tools/tillr-view/web/README.md), and the Observatory reference documents ([observatory redesign](../../reference/observatory-redesign.md), [observatory truthfulness](../../reference/observatory-design.md), [observatory actions](../../reference/observatory-actions.md), and [item states](../../reference/tillr-item-states.md)) — with no house style imposed and no visibility into one another's work. They produced [Dispatch Deck](./r1-dispatch-deck/index.html), [Meridian](./r1-meridian/index.html), [Helmsman](./r1-helmsman/index.html), [Watchfloor](./r1-watchfloor/index.html), and [RailDeck Observatory](./r1-raildeck/index.html).
+1. **Round 1 — Five independent designers:** Five isolated worker subagents received the identical brief — reading [`tools/tillr-view/README.md`](../../../tools/tillr-view/README.md), the current front end under [`tools/tillr-view/web/`](../../../tools/tillr-view/web/README.md), and the Observatory reference documents ([observatory redesign](../../reference/observatory-redesign.md), [observatory truthfulness](../../reference/observatory-design.md), [observatory actions](../../reference/observatory-actions.md), and [item states](../../reference/tillr-item-states.md)) — with no house style imposed and no visibility into one another's work. They produced [Dispatch Deck](./r1-dispatch-deck/index.html), [Meridian](./r1-meridian/index.html), Helmsman (retired), Watchfloor (retired), and [RailDeck Observatory](./r1-raildeck/index.html).
 2. **First judging:** A separate fresh judge agent wrote its rubric before reading any mockup, inspected all five source files and exercised each under `file://` JSDOM simulation (with and without `localStorage`), rated all five from 1 to 5 stars, and selected [Dispatch Deck](./r1-dispatch-deck/index.html) (`5/5`) and [Meridian](./r1-meridian/index.html) (`4/5`) as the top two.
-3. **Round 2 — Four independent variations:** Four isolated worker subagents (two varying [Dispatch Deck](./r1-dispatch-deck/index.html) and two varying [Meridian](./r1-meridian/index.html)) each received their parent mockup together with what the Round 1 judge liked and disliked, producing [Meridian — Vector](./r2-meridian-vector/index.html), [Meridian — Signal Folio](./r2-meridian-signal-folio/index.html), [Dispatch Deck — Flight Strip](./r2-dispatch-flight-strip/index.html), and [Dispatch Deck — Tactical Shift](./r2-dispatch-tactical-shift/index.html).
+3. **Round 2 — Four independent variations:** Four isolated worker subagents (two varying [Dispatch Deck](./r1-dispatch-deck/index.html) and two varying [Meridian](./r1-meridian/index.html)) each received their parent mockup together with what the Round 1 judge liked and disliked, producing Meridian — Vector, Meridian — Signal Folio, Dispatch Deck — Flight Strip, and Dispatch Deck — Tactical Shift (all four unused Round 2 variation entries are retired from this index).
 4. **Second judging:** A fresh judge agent, given the exact written criteria from Round 1 and none of Round 1's numeric scores, inspected and exercised the four variations and the two originals together under `file://` (including normal, missing, and throwing `localStorage` checks) and rated all six from 1 to 5 stars.

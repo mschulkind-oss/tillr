@@ -8,8 +8,8 @@ tags:
   - design
   - store
   - boundaries
-summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr. All five unheld companion-plan tasks (s1 through s5 in tillr-separable-parts-plan.md: P3, P2, P4, the remaining D-FQ3 output/receipt surfaces, and P6) have landed on HEAD (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051) while OQ-FQ7 and OQ-FQ8 remain blocked on AutoQA leaving the Icebox."
-next: "None for unheld consumer work — tasks s1 through s5 in tillr-separable-parts-plan.md have landed (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051); OQ-FQ7 and OQ-FQ8 stay blocked until AutoQA leaves the Icebox."
+summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr. All five unheld build tasks (s1 through s5: P3, P2, P4, the remaining D-FQ3 output/receipt surfaces, and P6) have landed on HEAD (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051) while OQ-FQ7 and OQ-FQ8 remain blocked on AutoQA leaving the Icebox."
+next: "None for unheld consumer work — tasks s1 through s5 have landed (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051); OQ-FQ7 and OQ-FQ8 stay blocked until AutoQA leaves the Icebox."
 depends-on:
   - tillr-core-and-git-landing.md
   - ../reference/tillr-item-graphs.md
@@ -24,8 +24,7 @@ MEASURED: `go -C tools/tillr test ./tillrdocs -run 'TestExplicitStore|TestConsum
 (exercising the explicit-store standalone recipe end to end on a fresh store outside Git and
 checking every face, flag, and record constant in
 [the consumer contract reference](../reference/tillr-consumer-contract.md)), and all five
-companion-plan slices in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)
-(`s1`–`s5`, [Section 3](#3-proposed-work)) landed with tests: standalone plain-command
+implementation slices (`s1`–`s5`, [Section 3](#3-proposed-work)) landed with tests: standalone plain-command
 `tillr run exec` and stock `command` adapter (`s1` / `P3`, `7aca104c`), explicit-store standalone
 recipe (`s2` / `P2`, `e375b693`, `8035a56e`), published consumer contract and dated change feed
 (`s3` / `P4`, `c988c8df`), `drain.node-output-accepted` events and CLI output/receipt printing on
@@ -54,12 +53,10 @@ every change to it.
 [Section 7](#7-a-consumers-requests-and-the-state-of-each) for the fate of each request.
 
 **Needs your ruling:** None. [OQ-FQ7](#OQ-FQ7) and [OQ-FQ8](#OQ-FQ8) are blocked until
-[AutoQA](./tillr-autoqa.md) leaves the Icebox, and hold none of Tasks `s1` through `s5` in
-[`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md). `D-FQ1` through `D-FQ5` in
+[AutoQA](./tillr-autoqa.md) leaves the Icebox, and hold none of Tasks `s1` through `s5`. `D-FQ1` through `D-FQ5` in
 [the ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
 
-**Reads with:** [Implementation plan](./tillr-separable-parts-plan.md),
-[the toolbox mandate](../reference/tillr-toolbox-mandate.md) (the short list of what tillr builds and
+**Reads with:** [the toolbox mandate](../reference/tillr-toolbox-mandate.md) (the short list of what tillr builds and
 what a consumer builds),
 [tillr-core-and-git-landing.md](./tillr-core-and-git-landing.md) (the direction
 this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md)
@@ -143,8 +140,7 @@ called by `CompleteItem` in [`hook_completion.go`](../../tools/tillr-drain/drain
   check the charter's terminal evidence.
 - **Not promised:** a check of *who* may write a state; actors are recorded, not authorized.
 
-**A3. The explicit-store route is written down.** Built (`e375b693`, `8035a56e`; Task `s2` / `P2`
-in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)). Every face takes `--store`,
+**A3. The explicit-store route is written down.** Built (`e375b693`, `8035a56e`; Task `s2` / `P2`). Every face takes `--store`,
 and a plain command runs as a leased run with an end cause on a store the drain never opened. A
 store has one dispatcher: the drain holds an item whose run it did not dispatch as
 `run-link-missing` (`retryHoldReason` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go)).
@@ -155,8 +151,7 @@ store has one dispatcher: the drain holds an item whose run it did not dispatch 
 - **Not promised:** two dispatchers on one store, ever.
 
 **A4. Plain commands run through `tillr run exec` without an agent adapter stub.** Built
-(`7aca104c`; Task `s1` / `P3` in
-[`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)). `Exec` in
+(`7aca104c`; Task `s1` / `P3`). `Exec` in
 [`exec.go`](../../tools/tillr-run/run/exec.go) executes `backend: "command"` (`command` and
 lane-relative `working_dir`) without `pause-kind` or `extract-report`, setting `route: ""` and
 `spend_status: "not-applicable"`; `execFace` in [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go)
@@ -170,7 +165,7 @@ report) for callers passing `--backends-dir`.
 - **Not promised:** resuming a plain command.
 
 **A5. The contract is published, and each change to it is recorded.** Built (`c988c8df`; Task `s3` /
-`P4` in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)).
+`P4`).
 [The consumer contract reference](../reference/tillr-consumer-contract.md) publishes
 [Section 2](#2-the-contract-between-tillr-and-a-consumer) alongside a dated
 [Changes](../reference/tillr-consumer-contract.md#changes) feed.
@@ -347,8 +342,7 @@ Published in [the consumer contract reference](../reference/tillr-consumer-contr
 ## 3. Proposed work
 
 *Designer's sequencing decision ([`D-FQ1`](#D-FQ1), [`D-FQ3`](#D-FQ3)); the owner may overturn
-this.* All five question-independent build tasks (`s1` through `s5`) in
-[`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md) have landed on `HEAD`, alongside
+this.* All five question-independent build tasks (`s1` through `s5`) have landed on `HEAD`, alongside
 `P1` ([`tools/tillr/examples/recorded-verdict/`](../../tools/tillr/examples/recorded-verdict/)) and
 `P5` ([`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go),
 [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)).
@@ -794,13 +788,12 @@ Three kinds of row, kept apart on purpose.
 
 None is the owner's ruling, and the owner may overturn any of them ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)).
 Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27), all five unheld build
-tasks in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md) (`s1` through `s5`)
-have landed on `HEAD`.
+tasks (`s1` through `s5`) have landed on `HEAD`.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-FQ3 | "Are P1 to P4 queued now, and P6 after?" Closed by the designer's [`D-FQ1`](#D-FQ1). | 2026-11-18 | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
-| <a id="D-FQ1"></a>`D-FQ1` | **Designer's decision; the owner may overturn it.** P2, P3, P4 and P6 needed no ruling and were built (`s1`–`s3` and `s5` in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md): `7aca104c`, `e375b693`, `c988c8df`, `d6454051`), P6 last (`s5`). **Evidence:** each of the first three was hours of work, and nothing they waited on remained. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 (built 2026-12-02) | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
+| <a id="D-FQ1"></a>`D-FQ1` | **Designer's decision; the owner may overturn it.** P2, P3, P4 and P6 needed no ruling and were built (`s1`–`s3` and `s5`: `7aca104c`, `e375b693`, `c988c8df`, `d6454051`), P6 last (`s5`). **Evidence:** each of the first three was hours of work, and nothing they waited on remained. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 (built 2026-12-02) | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
 | OQ-FQ6 | "Should the raw state face stop moving items out of a finished state before the rest of the terminal-state block lands?" Closed by the designer's [`D-FQ2`](#D-FQ2). | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
 | <a id="D-FQ2"></a>`D-FQ2` | **Designer's decision; the owner may overturn it.** Moves out of and into finished states enforce charter transitions and terminal evidence on both `state` and `apply`. **Evidence:** finished work must neither quietly return to the queue nor enter a terminal state without its required verdict or receipt. **Rejected:** leaving finished states unguarded behind other lifecycle items; and an operator-only flag for writing `landed`, an authorization rule no design has. | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
 | <a id="D-FQ3"></a>`D-FQ3` | **Designer's decision; the owner may overturn it.** Three adjustments apply to command nodes (the registry is read from under the drain's `--root`), node outputs (each accepted output emits `drain.node-output-accepted` and `tillr item show` prints them) and the exit condition (`tillr item show` prints the charter receipt and the latest `drain.graph-completed` `no_commit` receipt). All three are built (`ResolveCommand`, `complete-item` receipts, and Task `s4` in `a3f0cb26`). | 2026-11-18 (built 2026-11-30) | [Section 1.2](#12-on-the-existing-design-path), [Section 3](#3-proposed-work) | ✅ (`s4`) |

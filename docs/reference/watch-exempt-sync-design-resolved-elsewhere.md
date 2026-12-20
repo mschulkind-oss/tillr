@@ -20,7 +20,7 @@ vantage:
 
 # Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` (TILLR-10)
 
-**Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` in [`watch-exempt-sync-design-resolved-elsewhere-plan.md``watch-exempt-sync-design-resolved-elsewhere-plan.md` landed in `9bf4e592`.
+**Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-10` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` landed in `9bf4e592`.
 
 > **In short.** Expose the existing `items.intake_source` column as `item.intake_source` in the `items` watch projection (`tools/tillr/watch` + `tools/tillr-item/schema`) and exempt `sync-design` parent items whose `resolved-elsewhere` transition is performed by `tillr-item/sync` with a `doc:` pointer from `drain-resolved-elsewhere-after-run`, while continuing to alert on genuine wasted-run `resolved-elsewhere` transitions.
 
@@ -34,7 +34,7 @@ vantage:
 
 **Needs your ruling:** None. The filed request (`TILLR-10`) defines the false-positive defect and expected exemption, and the projection and predicate choices follow existing `tillr/watch` and `tillr-item` conventions under the [open-question gate](operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RESD1`](#D-RESD1)–[`D-RESD3`](#D-RESD3) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan`watch-exempt-sync-design-resolved-elsewhere-plan.md` (`resd1` implementation slice), [the tillr-watch design](../design/tillr-watch.md), [roadmap-mirrored designs](../design/tillr-queue-mirrors-designs.md), and [intake paths](../design/tillr-intake-paths.md) (`intake_source` door column).
+**Reads with:** [the tillr-watch design](../design/tillr-watch.md), [roadmap-mirrored designs](../design/tillr-queue-mirrors-designs.md), and [intake paths](../design/tillr-intake-paths.md) (`intake_source` door column).
 
 ---
 

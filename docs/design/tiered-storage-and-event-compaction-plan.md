@@ -17,7 +17,7 @@ vantage:
 **Design:** [`tiered-storage-and-event-compaction.md`](./tiered-storage-and-event-compaction.md)
 **Tree surveyed at:** `ff42e504` (2026-12-16; previously reconciled at `694bbe91` and `9fb75d6d`, originally surveyed at `631ffad4c23e` on 2026-12-09)
 
-All seven decisions in the parent design's [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger) are settled ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) by owner rulings on 2026-12-09; [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) through [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4), [`D-TS6`](./tiered-storage-and-event-compaction.md#D-TS6), and [`D-TS7`](./tiered-storage-and-event-compaction.md#D-TS7) as designer's decisions that the owner may overturn). Every remaining task below waits on zero open questions.
+All seven decisions in the parent design's [Decision Ledger](./tiered-storage-and-event-compaction.md#decision-ledger) are settled ([`OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) and [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) by owner rulings on 2026-12-09; [`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) through [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4), [`D-TS6`](./tiered-storage-and-event-compaction.md#D-TS6), and [`D-TS7`](./tiered-storage-and-event-compaction.md#D-TS7) as designer's decisions that the owner may overturn). On 2026-12-20, by designer reconciliation (open to owner overturn), `ts2` through `ts8` (including `ts4b`) are retired alongside already-landed `ts1` via `Cancelled by ruling:` so `planCompanionPlans` (`tools/tillr-item/item/companion_sync.go`) closes any unfinished store rows cleanly ahead of plan-file removal. Because `planCompanionPlans` skips any task whose derived store item ID already has a finished row, the surviving `stage: DECIDED` parent design [`tiered-storage-and-event-compaction.md`](./tiered-storage-and-event-compaction.md) (linked on `docs/tillr/roadmap.md`) directs that a fresh companion plan authored against `HEAD` for the remaining partially landed (`ts2`–`ts3` gaps) and unbuilt (`ts4`, `ts4b`, `ts5`–`ts8`) work must assign fresh replacement local task IDs (`ts-r2`, `ts-r3`, `ts-r4`, `ts-r4b`, `ts-r5`, `ts-r6`, `ts-r7`, `ts-r8`, with `After: none` on `ts-r2`/`ts-r3`/`ts-r4`) rather than reusing the closed IDs `ts2`–`ts8`/`ts4b`.
 
 ## Ground truth on HEAD (`ff42e504`)
 
@@ -63,6 +63,7 @@ Complete and verify the Tier-2 telemetry writer routing, `[storage]` settings wi
 
 - **Seat:** `build`
 - **After:** ts1
+- **Cancelled by ruling:** `docs/design/tiered-storage-and-event-compaction.md#D-TS6` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts2` task row via `planCompanionPlans`; telemetry routing is partially landed); remaining `[storage]` retention wiring and `SQLITE_BUSY` tests are tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r2` (`After: none`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./internal/telemetrydb ./internal/telemetry && go -C tools/tillr-drain test -timeout 60s ./internal/upkeep -run 'Telemetry' && go -C tools/tillr-drain test -timeout 60s ./internal/procguard -run 'CgroupPids|TmpUsage|ProcessCPU|Telemetry' && go -C tools/tillr-drain test -timeout 60s ./internal/readfacetiming && go -C tools/tillr-drain test -timeout 60s ./internal/storelog -run 'LoopPass|SlowestStep|SlotIdle|Busy|Telemetry' && go -C tools/tillr-drain test -timeout 60s ./internal/drainmodel -run 'LaneCPU|StepCategory|CmdCPUMS|Telemetry' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -77,6 +78,7 @@ Update [`tools/tillr/watch/tillr_source.go`](../../tools/tillr/watch/tillr_sourc
 
 - **Seat:** `build`
 - **After:** ts1
+- **Cancelled by ruling:** [`docs/design/tiered-storage-and-event-compaction.md#OQ-TS1`](./tiered-storage-and-event-compaction.md#OQ-TS1) — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts3` task row via `planCompanionPlans`; reader migration is partially landed and awaiting audit); remaining reader reconciliation is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r3` (`After: none`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./watch -run 'ReadWindow|Telemetry' && go -C tools/tillr-view test -timeout 60s . -run 'ControlRoom|Telemetry' && go -C tools/tillr-trace test -timeout 60s . -run 'CPU|Telemetry' && go -C tools/tillr-cli test -timeout 60s . -run 'Brief|Telemetry' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -94,6 +96,7 @@ Add `github.com/klauspost/compress` (`github.com/klauspost/compress/zstd`) to [`
 
 - **Seat:** `build`
 - **After:** ts1
+- **Cancelled by ruling:** `docs/design/tiered-storage-and-event-compaction.md#D-TS7` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts4` task row via `planCompanionPlans`); unbuilt `payload_blobs` work (`D-TS7`, [`OQ-TS4`](./tiered-storage-and-event-compaction.md#OQ-TS4)) is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r4` (`After: none`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./event ./store ./conformance ./watch -run 'Payload|Blob|Append|Read|Cache|Schema|Migration|ContractPieces|ReadWindow' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -108,6 +111,7 @@ Activate hot `payload_blobs` deduplication on live multi-KiB event kinds safely 
 
 - **Seat:** `build`
 - **After:** ts4
+- **Cancelled by ruling:** `docs/design/tiered-storage-and-event-compaction.md#D-TS7` — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts4b` task row via `planCompanionPlans`); unbuilt `payload_blobs` reader migration and enrollment (`D-TS7`) is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r4b` (`After: ts-r4`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr test -timeout 60s ./event ./store -run 'Blob|Payload' && go -C tools/tillr-drain test -timeout 60s ./internal/storelog ./internal/runhistory -run 'Gate|Inputs|Blob|Payload' && go -C tools/tillr-item test -timeout 60s ./item -run 'Edit|Blob|Payload' && go -C tools/tillr-view test -timeout 60s . -run 'Gate|History|Worker|Blob|Payload' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -122,6 +126,7 @@ Create new package `tools/tillr/history/` (`tools/tillr/history/open.go`, `tools
 
 - **Seat:** `build`
 - **After:** ts4
+- **Cancelled by ruling:** [`docs/design/tiered-storage-and-event-compaction.md#OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3) — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts5` task row via `planCompanionPlans`); unbuilt `tools/tillr/history/` and archive writer work ([`OQ-TS3`](./tiered-storage-and-event-compaction.md#OQ-TS3)) is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r5` (`After: ts-r4`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./history && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -136,6 +141,7 @@ Implement the shared crash-safe five-phase semantic compaction engine guarded by
 
 - **Seat:** `build`
 - **After:** ts2, ts5
+- **Cancelled by ruling:** [`docs/design/tiered-storage-and-event-compaction.md#OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts6` task row via `planCompanionPlans`); unbuilt five-phase semantic compaction and upkeep work ([`OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2), [`OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5)) is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r6` (`After: ts-r2, ts-r5`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-store test -timeout 60s . -run 'Compact|VerifyArchive|RebuildHistory|CrashRecovery|PayloadBlob' && go -C tools/tillr-drain test -timeout 60s ./internal/upkeep && go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -150,6 +156,7 @@ Add `--include-history` to `tillr-item` list and show faces in [`tools/tillr-ite
 
 - **Seat:** `build`
 - **After:** ts5
+- **Cancelled by ruling:** [`docs/design/tiered-storage-and-event-compaction.md#OQ-TS2`](./tiered-storage-and-event-compaction.md#OQ-TS2) — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts7` task row via `planCompanionPlans`); unbuilt cold-history read faces (`--include-history` and Observatory archive endpoints) are tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r7` (`After: ts-r5`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test -timeout 60s ./internal/cli -run 'History|List|Show' && go -C tools/tillr-view test -timeout 60s . -run 'History|Archive|Pulse' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**
@@ -163,6 +170,7 @@ Add `migrate-tiers --store <path>` and `status --store <path>` faces to [`tools/
 
 - **Seat:** `build`
 - **After:** ts6
+- **Cancelled by ruling:** [`docs/design/tiered-storage-and-event-compaction.md#OQ-TS5`](./tiered-storage-and-event-compaction.md#OQ-TS5) — designer's reconciliation on 2026-12-20 (not an owner ruling; owner may overturn): retired from this superseded companion plan ahead of plan-file removal (closing the `ts8` task row via `planCompanionPlans`); unbuilt `tillr-store migrate-tiers` and `status` work is tracked on `stage: DECIDED` parent `docs/design/tiered-storage-and-event-compaction.md` for a fresh companion plan using replacement local task ID `ts-r8` (`After: ts-r6`) because `planCompanionPlans` skips finished IDs.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-store test -timeout 60s . -run 'MigrateTiers|Status' && go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$' && go run -C tools/tillr ./cmd/pack-sync-check`
 - **Criteria:**

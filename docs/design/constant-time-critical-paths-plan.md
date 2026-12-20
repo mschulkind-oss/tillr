@@ -65,7 +65,7 @@ Settled by [`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) (Go write-transa
 
 Settled by [`OQ-CT2`](./constant-time-critical-paths.md#OQ-CT2) (route remaining high-churn telemetry to `.tillr/telemetry.db`; do not create duplicate ring tables in `state.db`).
 
-- Coordinate directly with [Tiered storage and semantic event compaction plan](./tiered-storage-and-event-compaction-plan.md) (`ts1`–`ts3`) so `drain.read-face-timing`, `drain.lane-cpu`, `drain.heavy-progress`, `drain.heartbeat`, and `drain.fast-gate-timing` move cleanly onto `telemetry.db` and `control_room.go` / `control_room_metrics.go` read rollups rather than raw `events`.
+- Coordinate directly with [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (`ts1`–`ts3`) so `drain.read-face-timing`, `drain.lane-cpu`, `drain.heavy-progress`, `drain.heartbeat`, and `drain.fast-gate-timing` move cleanly onto `telemetry.db` and `control_room.go` / `control_room_metrics.go` read rollups rather than raw `events`.
 
 ### Slice C: Active lane directory indexing (`lane_dirs`)
 

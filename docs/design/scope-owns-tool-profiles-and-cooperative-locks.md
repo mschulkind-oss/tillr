@@ -22,7 +22,7 @@ vantage:
 
 # Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks
 
-**Status:** 2026-12-11. Decided; implementation has not started. Tree surveyed at `071d0ce8078b`. [`D-SO1`](#D-SO1) through [`D-SO7`](#D-SO7) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), not owner rulings; the owner may overturn any of them. The four implementation tasks (`so1` through `so4`) live in [`scope-owns-tool-profiles-and-cooperative-locks-plan.md`](./scope-owns-tool-profiles-and-cooperative-locks-plan.md).
+**Status:** 2026-12-11 (reconciled 2026-12-20). Decided and built on `main`: `so1` (`046e5c87`, `tools/tillr/settings/scope.go`), `so2` (`ad10a641`, `tools/tillr-item/item/shared_paths.go`), `so3` (`f03712cb`, `ReasonScopeViolation` in `tools/tillr-land/land/landing.go`), and `so4` (`f8c5abdb`, `tools/tillr-drain/internal/scopelock/lock.go`). Originally surveyed at `071d0ce8078b` [unlanded]. [`D-SO1`](#D-SO1) through [`D-SO7`](#D-SO7) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the `TILLR-39` operator request and code inspection), not owner rulings; the owner may overturn any of them. By designer reconciliation on 2026-12-20 (which the owner may overturn), all four tasks (`so1`–`so4`) in the companion plan are retired as landed on trunk.
 
 > **In short.** In monorepos running multiple sibling `tillr` drains (`TILLR-39`), each drain needs a positive path allow-list (`[scope] owns = [...]`) enforced before gating and again at landing (with an explicit opt-in per-item `shared_paths` exception for cross-cutting files), named `[tools.<name>]` profiles in `.tillr.toml` selectable via `--tool <name>` on `tillr-drain loop` and `tillr-drain keep`, and a lightweight cooperative `flock` lease file so two live sibling drains with overlapping `owns` globs fail fast at startup.
 
@@ -36,7 +36,7 @@ vantage:
 
 **Needs your ruling:** None. All seven decisions follow from `TILLR-39`, the standing no-silent-fallback rule, `R-VO2`, and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-SO1`](#D-SO1)–[`D-SO7`](#D-SO7) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./scope-owns-tool-profiles-and-cooperative-locks-plan.md) (`so1`–`so4` implementation slices), [Per-drain `.tillr/local.toml` sync overlay](./local-sync-overlay-and-no-sync-intake.md) (`TILLR-38` overlay precedence and reload preservation), and [One word per thing](./tillr-vocabulary.md#R-VO2) (`R-VO2` retiring per-item fences).
+**Reads with:** [Per-drain `.tillr/local.toml` sync overlay](./local-sync-overlay-and-no-sync-intake.md) (`TILLR-38` overlay precedence and reload preservation), and [One word per thing](./tillr-vocabulary.md#R-VO2) (`R-VO2` retiring per-item fences).
 
 ---
 

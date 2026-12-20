@@ -17,7 +17,7 @@ related:
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-**Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both slices in [`tillr-read-face-timing-plan.md``tillr-read-face-timing-plan.md` are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tools/tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
+**Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both implementation slices are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tools/tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
 
 > **In short.** A read face such as `tillr drain why` must stay read-only and silent, yet it regresses precisely when nobody is calling it. `tillr-drain loop` therefore samples each configured read face on a timer and records the duration as an event, so `tillr-watch` can alert on a slow or broken read face without touching the read face or the watch engine.
 
@@ -33,7 +33,7 @@ related:
 
 **Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](tillr-design-to-planning-transition.md#11-one-mechanical-test-for-owner-holds-d-dt1-d-dt2)).
 
-**Reads with:** [implementation plan`tillr-read-face-timing-plan.md` (concrete build tasks `rft1` and `rft2`), [the tillr-watch design](../design/tillr-watch.md) ([Section 5.5](../design/tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](../design/tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](../design/tillr-utility-contracts.md), [the `tillr-watch` contract](../design/tillr-utility-contracts/tillr-watch.md), [the general agent watch design](../design/general-agent-watch.md), and [scheduling and notifications](../design/tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
+**Reads with:** [the tillr-watch design](../design/tillr-watch.md) ([Section 5.5](../design/tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](../design/tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](../design/tillr-utility-contracts.md), [the `tillr-watch` contract](../design/tillr-utility-contracts/tillr-watch.md), [the general agent watch design](../design/general-agent-watch.md), and [scheduling and notifications](../design/tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
 
 ---
 

@@ -334,7 +334,7 @@ model. Keep single-choice policies unchanged.
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
 | **Consumer efficiency wave & Context DAG** | High (`triaged`) | [Precomputed context DAG](../design/precomputed-context-and-incremental-digests.md) ([plan](../design/precomputed-context-and-incremental-digests-plan.md)) + [Proportionate ceremony](../design/proportionate-ceremony-and-drain-velocity.md) | Consumer efficiency audits (`flapboard`, `forms-auto-review`, `yolo-jail`, `forms-auto-qa`) showing 50-85% non-build overhead. Close out once remaining Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run, pre-stage quota check, AIMD gate-burst decoupling) land and `pc7` before/after eval confirms gains. |
-| **Monorepo `[scope] owns` & `[tools.<name>]` partitioning** | High (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) ([plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)) | Design and build plan (`so1`–`so4`) are accepted and landed. Remaining work: implement `[scope] owns`, `[tools.<name>]` profiles (`--tool <name>`), per-item `shared_paths` exceptions enforced in pre-gate + `tillr-land`, and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases. |
+| **Monorepo `[scope] owns` & `[tools.<name>]` partitioning** | High (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](../design/scope-owns-tool-profiles-and-cooperative-locks.md) | All four build slices landed on `main`: `so1` (`046e5c87`, `[scope] owns` and `[tools.<name>]` profiles), `so2` (`ad10a641`, `items.shared_paths`), `so3` (`f03712cb`, `tillr-land` `ReasonScopeViolation`), and `so4` (`f8c5abdb`, `tillr-drain` `--tool` and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases); companion plan retired via designer reconciliation on 2026-12-20 pending design graduation to `BUILT`. |
 | **Tiered scratch placement & worktree GC** | High (`in_progress`) | [Tiered scratch placement & worktree GC](../design/tiered-scratch-placement-and-worktree-gc.md) ([plan](../design/tiered-scratch-placement-and-worktree-gc-plan.md)) | Core `TILLR_SCRATCH_DIR` Tier-2 placement and warm pool fixes landed. Tiered storage's `tillr-store compact --telemetry` / `--telemetry-only` CLI is shipped at `fe881602` on current `HEAD`; remaining work is final routing of `telemetry.db`, warm lane pools, run logs and settled worktree GC onto Tier-2 scratch. |
 | **Flapboard bridge adapter (`etb6`)** | High (`triaged`) | [External ticket bridge](../design/external-ticket-bridge.md) ([plan](../design/external-ticket-bridge-plan.md), `etb6`) | Core `tools/tillr-bridge/` (`etb1`–`etb5`: contract, intake, outbox, supervisor, doctor) is shipped. Remaining work: build `etb6` (`tools/tillr-bridge/adapters/flapboard` = `tillr-bridge-flapboard` + `just pack-sync` install), surface bridge health in `tillr doctor`, and auto-link existing `[PROJ-N]` request titles on cutover to avoid duplicates. |
 | **Ad-hoc read-only scout command** | High (`triaged`) | [Designer scouts](../design/tillr-designer-scouts.md) + `tools/tillr-run` | Add a first-class ad-hoc read-only scout CLI command (`tillr scout` / `tillr run scout`) accepting a prompt/question, optional `--format markdown\|json`, output path, and parallel fan-out of N independent read-only scouts; dispatch strictly on the configured `scout` seat from `--policy` / `.tillr.toml` with tillr cost/token/quota accounting and zero queue-item or git mutation. |
@@ -459,7 +459,7 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 
 Promoted to high priority (2026-12-09) on top of the built
 [composable audit and meta-loops](../reference/composable-audit-loops.md)
-([build plan](../design/composable-audit-loops-plan.md)) engine because trailing 100 to 200 run
+engine because trailing 100 to 200 run
 scout audits repeatedly surface the largest cost and latency wins across a live drain: wire
 recurring efficiency, bug-cluster, doc-drift, `.sm`-drift, and slow-check audits onto
 `tillr-audit`, `tillr-watch`, and `scheduled-tasks` (`st4`) so regressions are caught mechanically
@@ -497,12 +497,8 @@ rather than by operator memory.
 
 The 2026-12-04 queue milestone: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
 
-1. [The escalation ladder — unified operational ladder and complete state-handler map](../design/escalation-ladder.md)
-   ([build plan](../design/escalation-ladder-plan.md)): adds `waiting_on = "whale"` /
-   `conflict-whale`, migrates all 19 `WaitingOn = "owner"` sites in `tools/tillr-drain/drain/`
-   (plus 2 in `internal/amendment/`), binds every non-terminal item, conflict, and hold state to a
-   live registered executable handler, and enforces the anti-prose-mover invariant in CI (`ecl1`
-   through `ecl5`, zero open-question waits).
+1. [The escalation ladder — unified operational ladder and complete state-handler map](../design/escalation-ladder.md):
+   landed on `main` across `ecl1` through `ecl5` (`D15`–`D19`, scripted end-to-end tests in `1ad8ed54`, with `conflict-owner` and `obstacle-owner` subsequently retired under the 2026-12-19 update to [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds) and tests updated in `7382f964` / `d73ae026`; companion plan retired via designer reconciliation on 2026-12-20).
 
 2. [The item graph is the whole path, and one pure function decides what comes next](../design/tillr-graph-is-the-path.md)
    ([build plan](../design/tillr-graph-is-the-path-plan.md)): cuts every item onto the graph
@@ -544,13 +540,13 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    [`OQ-DPD1`](../reference/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled and slices
    `dpt-s8b` through `dpt-s8d` are unblocked.
 
-2. [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md)
-   ([companion plan`gate-test-caching-plan.md`): content-keyed input digests and read
+2. [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md):
+   content-keyed input digests and read
    sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
    on zero open questions.
 
-3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../reference/tillr-trunk-conflict-cost.md)
-   ([build plan`tillr-trunk-conflict-cost-plan.md`): settled under designer's decisions
+3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../reference/tillr-trunk-conflict-cost.md):
+   settled under designer's decisions
    [`D-TCC1`](../reference/tillr-trunk-conflict-cost.md#D-TCC1) through
    [`D-TCC4`](../reference/tillr-trunk-conflict-cost.md#D-TCC4) and
    [`OQ-TCC1`](../reference/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
@@ -598,8 +594,8 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    ready for the `plan` seat).
 
 8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](../design/tiered-storage-and-event-compaction.md)
-   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.)
-   ([plan seed](../design/tiered-storage-and-event-compaction-plan.md)): splits the monolithic
+   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.):
+   splits the monolithic
    `state.db` into three independent tiers (hot operational `state.db` under `50 MB`, separate
    `telemetry.db` with `5m`/`1h`/`1d` rollups, and cold `history.db` terminal item summaries plus
    compressed `.tillr/archive/` bundles), paired with content-addressed `payload_blobs`
@@ -635,7 +631,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
 Ordered immediately after `sm7` in [tillr state machines](../design/tillr-state-machines.md)
 ([build plan](../design/tillr-state-machines-plan.md)): once SQLite state-machine triggers and
 adjudication are active, migrate the core drain transition routers onto
-[`statemap`](../reference/statemap.md) ([build plan](../design/statemap-plan.md)) so behavioral
+[`statemap`](../reference/statemap.md) so behavioral
 routing is statically verified and compile-time checked instead of living in hand-rolled Go
 switches.
 
@@ -705,10 +701,9 @@ and judgment:
    focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
    cases, bounded cross-fixer brief handoff with narrow reproduction commands, and non-starving
    moving-trunk filing / held-fixer handling. All five tasks (`tfs-s1` through `tfs-s5`,
-   `D-TFS1`–`D-TFS5`) in the
-   [companion plan`trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md` are built on
+   `D-TFS1`–`D-TFS5`) are built on
    `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
-   and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
+   and `264b3c44`), and the reference is graduated to `CURRENT`.
 
 8. [Adaptive model routing and prompt-cache preservation without upfront LLM judges](../design/adaptive-model-routing-and-cache-preservation.md)
    ([plan seed](../design/adaptive-model-routing-and-cache-preservation-plan.md)):
@@ -1286,8 +1281,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   slices `lso1` and `lso2` wait on zero open questions.
 
 - **Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks**
-  ([design](../design/scope-owns-tool-profiles-and-cooperative-locks.md),
-  [build plan](../design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)). Adds `[scope] owns`
+  ([design](../design/scope-owns-tool-profiles-and-cooperative-locks.md)). Adds `[scope] owns`
   positive path allow-lists (with opt-in per-item `items.shared_paths` exceptions validated against
   `deny-list.json`), named `[tools.<name>]` profiles in `.tillr.toml` selectable via `--tool <name>`
   on `tillr-drain loop` and `tillr-drain keep` (preserved across `keep --restart` and trunk
@@ -1419,9 +1413,8 @@ Eighth: these report what sections 3 and 4 repair.
   `drain-repeated-item-conflicts` and do not combine with a single worker obstacle to trigger a
   false alert (`wpg1`, zero open-question waits).
 
-- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../reference/watch-exempt-sync-design-resolved-elsewhere.md)
-  ([build plan`watch-exempt-sync-design-resolved-elsewhere-plan.md`): built on `main`
-  (`9bf4e592`, stamped `stage: BUILT`); exposes `item.intake_source` through the source-neutral
+- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../reference/watch-exempt-sync-design-resolved-elsewhere.md):
+  built on `main` (`9bf4e592`, graduated to `CURRENT`); exposes `item.intake_source` through the source-neutral
   `items` watch projection and narrows `drain-resolved-elsewhere-after-run.toml` so normal
   `tillr-item/sync` `doc:` stage completions of `sync-design` parent items do not fire
   false-positive warnings while genuine wasted-run `resolved-elsewhere` alerts remain active
@@ -1460,8 +1453,7 @@ Eighth: these report what sections 3 and 4 repair.
 66. [Read-face timing](../reference/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
     `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
-    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); both the design and
-    its [companion plan`tillr-read-face-timing-plan.md` are `stage: BUILT`.
+    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); graduated to `CURRENT`.
 
 67. [Session recording](../design/session-recording.md): slices `sr1` (`59aed743`, Claude logs and
     `run.record.json` usage) and `sr2` (`313e3e84`, JSON-safe `bash-shim.sh`) are built on `main`;
@@ -1552,7 +1544,7 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   (`lanes.protected_paths`) resolves per run into read-only `config.env` (`TILLR_PROTECTED_PATHS`)
   so the `install`, `cp`, `mv`, `ln`, `rm`, and `truncate` lane shims refuse writes to declared
   shared directories naming the setting, while per-run Linux mount confinement
-  ([`tillr-lane-shims-plan.md` Task `t4``tillr-lane-shims-plan.md`)
+  ([`tillr-lane-shims.md`](../reference/tillr-lane-shims.md#OQ-LS3), Task `t4`)
   can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
 
 - **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.

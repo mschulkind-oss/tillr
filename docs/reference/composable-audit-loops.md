@@ -22,7 +22,6 @@ summary: "Specifies a pluggable config/tillr/loops/*.json format that attaches c
 
 # Composable audit and meta-loops
 
-**Companion plan:** [`composable-audit-loops-plan.md`](../design/composable-audit-loops-plan.md)
 **Reads with:** [tillr principles](tillr-principles.md) (five loop primitives, Two-Loop Rule, and Prose + Mechanical Enforcement Principle), [Authority, not approval](authority-not-approval.md) (owner questions with real options), [Operating rulings](operating-rulings.md) (whale optionality and alert/check-in rulings), [`statemap`](statemap.md) (declarative transition-graph verification), [Core and `git-landing`](../design/tillr-core-and-git-landing.md) (pluggable charters), and [Whale playbooks](../../yolo-packs/tillr/skills/whale/SKILL.md).
 **Status:** Built across `cal1`–`cal5` (loop config schema and `tillr-audit` verifier, `bug-class-audit` clusterer and Owner Brainstorm Brief emitter, `periodic-checkin` and `watch-alert-response` configs with Pi/Claude Code hook adapters, `deep-dive-audit` runner, and `tillr-view audits` / Observatory Audit Loops panel + `tillr-watch` rules `loop-cycle-unverified` and `loop-brief-ready`). Decisions [`D-CAL1`](#D-CAL1) through [`D-CAL6`](#D-CAL6) remain designer decisions open to owner overturn.
 
@@ -234,7 +233,7 @@ All entries below are **designer's decisions**, which the owner may overturn. Un
 
 ## 7. Build order
 
-The [companion implementation plan](../design/composable-audit-loops-plan.md) stages five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
+Implementation landed across five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
 
 1. **`cal1`:** Loop config schema (`config/tillr/loops/*.json`), store tables, and `tillr-audit` mechanical checkpoint verifier (`start`, `record`, `verify`, `close`).
 2. **`cal2`:** `bug-class-audit` failure-shape clusterer and 1-page Owner Brainstorm Brief emitter (seeded with fixtures for the 4 routing self-loops and 3 `pi-*` env/PATH leaks).
