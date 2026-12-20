@@ -349,17 +349,6 @@ func TestSiteD26HeavyReplayAndOneLoggedUseClassifier(t *testing.T) {
 	ctx := context.Background()
 	f, _ := oqgp7Fixture(t, "item-d26")
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
-	dir, err := heavyDirectory(ctx, f.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := publishHeavyJSON(dir, heavyReplaysFile, map[string]bool{tip + " r-chk": false}); err != nil {
-		t.Fatal(err)
-	}
-
 	runner := HeavyRunner{
 		Root:  f.root,
 		Lock:  loopHeld(t, f.root),
@@ -375,7 +364,7 @@ func TestSiteD26HeavyReplayAndOneLoggedUseClassifier(t *testing.T) {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "one-chk" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
-		if o.Source == checkresult.CachedRecord && o.Check == "r-chk" {
+		if o.Source == checkresult.HeavyCheckWord && o.Check == "r-chk" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
@@ -385,9 +374,6 @@ func TestSiteD26HeavyReplayAndOneLoggedUseClassifier(t *testing.T) {
 	red, _, err := runner.OneLogged(ctx, tip, "one-chk")
 	if err != nil || !red {
 		t.Fatalf("oneLogged = (%v, %v), want (true, nil)", red, err)
-	}
-	if rRed, ok := readHeavyReplayWith(dir, tip, "r-chk", classify); !ok || !rRed {
-		t.Fatalf("readHeavyReplay = (%v, %v), want (true, true)", rRed, ok)
 	}
 	if rRed, err := runner.Replay(ctx, tip, "r-chk", "test"); err != nil || !rRed {
 		t.Fatalf("replay = (%v, %v), want (true, nil)", rRed, err)

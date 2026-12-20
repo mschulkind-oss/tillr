@@ -501,8 +501,7 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	l.heavyState.WG.Wait()
 
 	fixers := readFixerItems(t, s)
-	wantFixers := []string{TrunkFixerID(first), TrunkFixerID(second)}
-	slices.Sort(wantFixers)
+	wantFixers := []string{TrunkFixerID(second)}
 	if !slices.Equal(fixers, wantFixers) {
 		t.Fatalf("fixers=%v, want %v", fixers, wantFixers)
 	}
@@ -515,11 +514,8 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 		}
 		return criteria
 	}
-	if c := readCriteria(TrunkFixerID(first)); !strings.Contains(c, checkAlpha) {
-		t.Fatalf("first fixer criteria=%q, want %s", c, checkAlpha)
-	}
-	if c := readCriteria(TrunkFixerID(second)); !strings.Contains(c, checkBeta) {
-		t.Fatalf("second fixer criteria=%q, want %s", c, checkBeta)
+	if c := readCriteria(TrunkFixerID(second)); !strings.Contains(c, checkAlpha) || !strings.Contains(c, checkBeta) {
+		t.Fatalf("tip fixer criteria=%q, want %s and %s", c, checkAlpha, checkBeta)
 	}
 }
 

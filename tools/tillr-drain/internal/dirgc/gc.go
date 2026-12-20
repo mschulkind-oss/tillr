@@ -945,8 +945,15 @@ func gcLaneRoot(
 					continue
 				}
 				if unlanded {
-					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "unlanded-commits", ModTime: modTime})
-					continue
+					pinned, pinErr := hasPinnedWorktreeHead(ctx, wtPath, opts.GitEnv)
+					if pinErr != nil {
+						rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "ancestry-check-error", ModTime: modTime})
+						continue
+					}
+					if !pinned {
+						rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "unlanded-commits", ModTime: modTime})
+						continue
+					}
 				}
 				reason := "clean-idle-worktree"
 				if budgetReclaim {
@@ -1144,7 +1151,13 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 		return "ancestry-check-error", nil
 	}
 	if unlanded {
-		return "unlanded-commits", nil
+		pinned, pinErr := hasPinnedWorktreeHead(ctx, wt, opts.GitEnv)
+		if pinErr != nil {
+			return "ancestry-check-error", nil
+		}
+		if !pinned {
+			return "unlanded-commits", nil
+		}
 	}
 	return "", nil
 }
@@ -1434,6 +1447,24 @@ func hasUnlandedCommits(ctx context.Context, laneDir, wtPath, trunkRef string, g
 		}
 	}
 	return true, nil
+}
+
+func hasPinnedWorktreeHead(ctx context.Context, wtPath string, gitEnv []string) (bool, error) {
+	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(gctx, "git", "-C", wtPath, "rev-parse", "HEAD")
+	gitSpec(gitEnv).Apply(cmd)
+	head, err := cmd.Output()
+	if err != nil {
+		return false, err
+	}
+	cmd = exec.CommandContext(gctx, "git", "-C", wtPath, "for-each-ref", "--format=%(objectname)", "--points-at", strings.TrimSpace(string(head)), "refs/tillr/runs")
+	gitSpec(gitEnv).Apply(cmd)
+	refs, err := cmd.Output()
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(refs)) != "", nil
 }
 
 func gitIsAncestor(ctx context.Context, dir, older, newer string, gitEnv []string) (bool, error) {
