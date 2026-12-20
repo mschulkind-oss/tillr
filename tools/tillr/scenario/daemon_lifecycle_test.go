@@ -3,6 +3,7 @@ package scenario_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -117,7 +118,17 @@ func runTillrInWorld(t *testing.T, ctx context.Context, w *scenario.World, sp *s
 	cmd := exec.CommandContext(ctx, filepath.Join(w.BinDir, "tillr"), args...)
 	cmd.Dir = w.RepoDir
 	cmd.Env = env
-	out, err := cmd.CombinedOutput()
+	// A regular file keeps detached subprocesses from inheriting one of
+	// os/exec's internal copy pipes and making Run wait for their lifetime.
+	logFile := openLiveDrainLog(t)
+	defer logFile.Close()
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	err = cmd.Run()
+	out, readErr := os.ReadFile(logFile.Name())
+	if readErr != nil {
+		return "", errors.Join(err, readErr)
+	}
 	return string(out), err
 }
 
@@ -143,7 +154,7 @@ func TestScenarioRestartMidRun(t *testing.T) {
 			// `tillr-run exec` exercises pause-kind (stops-at-a-gap /
 			// stops-where-it-stands / cannot-resume) and records StatePaused.
 			var activeRunID string
-			s0, err := store.Open(ctx, d.world.StorePath, false)
+			s0, err := store.OpenRead(ctx, d.world.StorePath)
 			if err != nil {
 				t.Fatalf("open store: %v", err)
 			}
@@ -197,7 +208,7 @@ func TestScenarioRestartMidRun(t *testing.T) {
 
 			// Verify session handoff semantics per pause-kind from run.allocate / run.resume events.
 			var allocSession, resumeSession, freshReason, resumeReason string
-			s2, err := store.Open(ctx, d.world.StorePath, false)
+			s2, err := store.OpenRead(ctx, d.world.StorePath)
 			if err != nil {
 				t.Fatalf("open store: %v", err)
 			}
@@ -492,7 +503,7 @@ func TestScenarioQuotaPauseAndResume(t *testing.T) {
 
 		// Verify drain.profile-switched to backup was recorded.
 		var payloads []string
-		s, err := store.Open(ctx, w.StorePath, false)
+		s, err := store.OpenRead(ctx, w.StorePath)
 		if err != nil {
 			t.Fatal(err)
 		}

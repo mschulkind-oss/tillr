@@ -156,7 +156,7 @@ func (d *liveDrain) finish(t *testing.T, ctx context.Context) *scenario.CheckRes
 // storeInt runs a COUNT-style query against the world's store.
 func (d *liveDrain) storeInt(t *testing.T, ctx context.Context, query string, args ...any) int {
 	t.Helper()
-	s, err := store.Open(ctx, d.world.StorePath, false)
+	s, err := store.OpenRead(ctx, d.world.StorePath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -189,7 +189,7 @@ func (d *liveDrain) mainSubjects(t *testing.T) []string {
 // greenTips lists the commits the trunk proof ended green on, in order.
 func (d *liveDrain) greenTips(t *testing.T, ctx context.Context) []string {
 	t.Helper()
-	s, err := store.Open(ctx, d.world.StorePath, false)
+	s, err := store.OpenRead(ctx, d.world.StorePath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -219,14 +219,15 @@ func (d *liveDrain) greenTips(t *testing.T, ctx context.Context) []string {
 
 // waitStore blocks until query (a COUNT) returns at least one row's worth of
 // evidence (n > 0) in the world's store, or the drain exits. It rendezvous on
-// recorded state, not on elapsed time.
+// recorded state, not on elapsed time. Polls stay read-only so repeatedly
+// opening a live store cannot contend with the drain as another writer.
 func (d *liveDrain) waitStore(t *testing.T, what, query string, args ...any) {
 	t.Helper()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(d.ctx, hangGuard)
-		s, err := store.Open(ctx, d.world.StorePath, false)
+		s, err := store.OpenRead(ctx, d.world.StorePath)
 		if err == nil {
 			var n int
 			err = s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(query, args...).Scan(&n) })
