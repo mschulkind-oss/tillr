@@ -161,7 +161,7 @@ When an unrelated test fails during your run and you have inspected it against y
 
 When you discover a reusable tool, build, or environment recipe (such as offline install flags or a local cache) that future runs would otherwise hit as `OBSTACLE: tooling`, you may optionally record up to 3 `working_methods` entries (`{method_key, summary, commands, paths?, symptom?, recipe, retire_when}`) on `land` or `no_change`, or in a `WORKING-METHODS:` JSON array immediately before `RESULT: done`. Keep entries in repository terms with zero item IDs, run IDs, or durable scratch paths.
 
-Your final message on success is just `RESULT: done`. For an obstacle, give its
+Your final message on success ends with one concise `VERIFIED: <the verification you ran and its result>` line, then `RESULT: done`. The `VERIFIED:` line is optional; a report without it is not refused. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:
 

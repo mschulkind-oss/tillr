@@ -124,7 +124,7 @@ Never attach `outside_work` to `obstacle` or `OBSTACLE:`.
 
 For reusable build/env recipes avoiding `OBSTACLE: tooling`, optionally record up to 3 `working_methods` entries (`{method_key, summary, commands, paths?, symptom?, recipe, retire_when}`) on `land`/`no_change` or `WORKING-METHODS:` JSON before `RESULT: done` (no item/run IDs or scratch paths).
 
-Your final message on success is just `RESULT: done`. For an obstacle, give `OBSTACLE:` and its required lines, then `RESULT: blocked` on the last line with nothing after.
+Your final message on success ends with one concise `VERIFIED: <the verification you ran and its result>` line, then `RESULT: done`. The `VERIFIED:` line is optional; a report without it is not refused. For an obstacle, give `OBSTACLE:` and its required lines, then `RESULT: blocked` on the last line with nothing after.
 
 ## Stop conditions
 

@@ -405,13 +405,6 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		}
 	}
 
-	if parsedOK && outcome == checkresult.Pass {
-		if req.DurableDir != "" {
-			_ = os.RemoveAll(logDir)
-		}
-		return nil
-	}
-
 	// Record per-check logs under <run-scratch>/offer-checks/<seq>/<id>.log and append offer-checks.jsonl.
 	var (
 		failedChecks []string
@@ -423,7 +416,7 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			res := results[i]
 			relLog := ""
 			absLog := ""
-			if c.LogRef != "" {
+			if c.LogRef != "" && outcome != checkresult.Pass {
 				target := filepath.Join(logDir, c.CheckID+".log")
 				if absSrc, err := filepath.Abs(c.LogRef); err == nil {
 					if absDst, err := filepath.Abs(target); err == nil && absSrc != absDst {
@@ -497,6 +490,14 @@ func RunOfferChecks(req OfferCheckRequest) error {
 		if err := appendOfferCheckRecord(filepath.Join(req.DurableDir, "offer-checks.jsonl"), jsonlRecord); err != nil {
 			return err
 		}
+	}
+
+	if outcome == checkresult.Pass {
+		// A passing verdict is recorded (D-RVE1) without its logs, which are removed.
+		if req.DurableDir != "" {
+			_ = os.RemoveAll(logDir)
+		}
+		return nil
 	}
 
 	if outcome == checkresult.Fail {

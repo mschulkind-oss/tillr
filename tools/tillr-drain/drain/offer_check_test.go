@@ -517,16 +517,17 @@ func TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate(t *testing.T) 
 			return fmt.Errorf("drain.refusal count = %d, want 0 (GateRefusals == 0)", drainRefusals)
 		}
 
+		// The passing fast verdict is recorded too (D-RVE1); the failing verdict is the one under test.
 		var offerCheckCount int
-		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'run.offer-check'`).Scan(&offerCheckCount); err != nil {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'run.offer-check' AND json_extract(payload, '$.result') = 'fail'`).Scan(&offerCheckCount); err != nil {
 			return err
 		}
 		if offerCheckCount != 1 {
-			return fmt.Errorf("run.offer-check count = %d, want 1", offerCheckCount)
+			return fmt.Errorf("failing run.offer-check count = %d, want 1", offerCheckCount)
 		}
 
 		var offerCheckPayload []byte
-		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'run.offer-check'`).Scan(&offerCheckPayload); err != nil {
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'run.offer-check' AND json_extract(payload, '$.result') = 'fail'`).Scan(&offerCheckPayload); err != nil {
 			return err
 		}
 		var oc struct {

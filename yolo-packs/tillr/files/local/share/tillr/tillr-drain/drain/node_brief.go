@@ -30,6 +30,12 @@ func conflictCheckNode(spec StageSpec) bool {
 	return spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" && spec.Node != nil && spec.Node.Access == "read_only"
 }
 
+// candidateReviewNode answers whether spec is a review-seat node that judges a build candidate:
+// every review node except a conflict answer's check (D-RVE2).
+func candidateReviewNode(spec StageSpec) bool {
+	return spec.Node != nil && spec.Node.Seat == "review" && !conflictCheckNode(spec)
+}
+
 // conflictCheckInputs answers the files a conflict answer's check is staged with besides
 // conflict.json: the blocked item's statement (scope context only) and, on a re-check,
 // the answer-contradiction records already on this conflict's chain.
@@ -233,6 +239,13 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			brief += "Candidate HEAD (the answer's committed head, not the Base sha): " + spec.checkHeadSHA + ". The committed diff is `git diff <Base sha>..HEAD`.\n"
 		}
 	}
+	if landing && candidateReviewNode(spec) {
+		section, err := s.recordedVerificationSection(context.Background(), spec)
+		if err != nil {
+			return "", err
+		}
+		brief += section
+	}
 	// Preserve report-only workflows; explicit inputs receive only their wired files.
 	// A conflict answer's check never reads the answer's narrative report.
 	if len(spec.Node.Inputs) == 0 && spec.PreviousReport != "" && spec.BlockConflict == nil {
@@ -242,6 +255,78 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		brief += "\nPrevious node report:\n" + quoteBriefLines(spec.PreviousReportText) + "\n"
 	}
 	return brief, nil
+}
+
+// terseReportRule tells a candidate review seat not to reject for the wording of the build report (D-RVE3).
+const terseReportRule = "Do not reject this candidate only because the build report is terse, such as a bare `RESULT: done`; judge the diff, the tree and the recorded verification."
+
+// offerCheckRecord is the payload of a run.offer-check store event (tillr-run offer-checks.jsonl line).
+type offerCheckRecord struct {
+	BaseSHA string `json:"base_sha"`
+	HeadSHA string `json:"head_sha"`
+	Result  string `json:"result"`
+	Checks  []struct {
+		ID         string `json:"id"`
+		Result     string `json:"result"`
+		DurationMS int64  `json:"duration_ms"`
+	} `json:"checks"`
+}
+
+// latestOfferCheck returns the newest run.offer-check event for itemID whose tree is tree, by the
+// store's events.seq order (D-RVE2). found is false when no event matches.
+func (s *LaneStager) latestOfferCheck(ctx context.Context, itemID, tree string) (rec offerCheckRecord, found bool, err error) {
+	if s.Store == "" {
+		return rec, false, nil
+	}
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return rec, false, err
+	}
+	defer db.Close()
+	var raw string
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.tree_sha') = ? ORDER BY seq DESC LIMIT 1`,
+			run.OfferCheckKind, itemID, tree).Scan(&raw)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		return err
+	}); err != nil {
+		return rec, false, err
+	}
+	if raw == "" {
+		return rec, false, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return rec, false, err
+	}
+	return rec, true, nil
+}
+
+// recordedVerificationSection shows a candidate review node the recorded offer-check result for
+// the candidate tree, or says none was recorded (D-RVE2). A store read error fails staging.
+func (s *LaneStager) recordedVerificationSection(ctx context.Context, spec StageSpec) (string, error) {
+	if spec.candidateTree == "" {
+		return "", Externalf("candidate tree for review node %s is unresolved", spec.Node.ID)
+	}
+	rec, found, err := s.latestOfferCheck(ctx, spec.ItemID, spec.candidateTree)
+	if err != nil {
+		return "", Externalf("reading offer-check results: %v", err)
+	}
+	var b strings.Builder
+	b.WriteString("\n## Recorded verification\n\n")
+	if !found {
+		b.WriteString("No offer-check result was recorded for the candidate tree.\n")
+		b.WriteString(terseReportRule + "\n")
+		return b.String(), nil
+	}
+	fmt.Fprintf(&b, "Recorded offer-check for candidate tree %s (item %s): `tillr-gate checks --offer --scope-to-change --base %s --head %s`.\n", spec.candidateTree, spec.ItemID, rec.BaseSHA, rec.HeadSHA)
+	fmt.Fprintf(&b, "Overall result: %s.\n", rec.Result)
+	for _, c := range rec.Checks {
+		fmt.Fprintf(&b, "- check %s: %s (%d ms)\n", c.ID, c.Result, c.DurationMS)
+	}
+	b.WriteString(terseReportRule + "\n")
+	return b.String(), nil
 }
 
 func isClassifyNode(spec StageSpec) bool {

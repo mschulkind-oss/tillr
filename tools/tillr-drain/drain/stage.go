@@ -122,6 +122,9 @@ type StageSpec struct {
 	// checkObjectorOnHead is true when the conflict's objector_head_sha is an ancestor of
 	// checkHeadSHA, so the check may judge objector_head_sha..HEAD rather than the item base.
 	checkObjectorOnHead bool
+	// candidateTree is the HEAD^{tree} a candidate review node judges; its recorded offer-check
+	// result is shown in the brief (D-RVE2). Empty when the node is not a candidate review.
+	candidateTree string
 	// RepeatedCall is the repeating-call ending this dispatch answers
 	// (Decision.RepeatedCall). A non-nil value appends its note to the brief.
 	RepeatedCall *RepeatedCall
@@ -1096,6 +1099,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 			spec.checkHeadSHA = strings.TrimSpace(head)
 			spec.checkObjectorOnHead = s.objectorOnCandidate(ctx, target, spec.BlockConflict, spec.checkHeadSHA)
+		}
+		if candidateReviewNode(spec) {
+			tree, err := s.git(ctx, target, "rev-parse", "HEAD^{tree}")
+			if err != nil {
+				return err
+			}
+			spec.candidateTree = strings.TrimSpace(tree)
 		}
 		brief, err = s.workflowNodeBrief(spec, brief, true, fence)
 		if err != nil {

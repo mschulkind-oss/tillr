@@ -47,7 +47,8 @@ func TestARenderedBriefIsAddressedToAnUnattendedWorker(t *testing.T) {
 	shape := rendered[strings.Index(rendered, "## Report shape"):]
 	for _, want := range []string{
 		"The goal of this run is one commit in the target",
-		"Your final message on success is just `RESULT: done`",
+		"Your final message on success ends with one concise `VERIFIED: <the verification you ran and its result>` line, then `RESULT: done`",
+		"The `VERIFIED:` line is optional; a report without it is not refused",
 		"The only other ending is an **obstacle**",
 		"`OBSTACLE:`",
 		"are not obstacles, and are work to continue",

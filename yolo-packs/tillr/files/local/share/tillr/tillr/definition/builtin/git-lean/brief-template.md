@@ -64,7 +64,7 @@ The only other ending is an **obstacle**:
 
 - `definition`, `trunk`, `tooling`, `seat`, `owner`, `access`, or `delivery`, with the fields that kind requires.
 
-Your final message on success is just `RESULT: done`.
+Your final message on success ends with one concise `VERIFIED: <the verification you ran and its result>` line, then `RESULT: done`. The `VERIFIED:` line is optional; a report without it is not refused.
 
 {{LEFT_UNDONE_RULE}}
 
