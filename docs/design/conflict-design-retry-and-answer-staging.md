@@ -1,15 +1,15 @@
 ---
-title: "Retry clears an operator hold on a raised conflict, and where a conflict-design answer starts"
+title: "Retry clears an operator hold on a conflict's design run, and where a conflict-design answer starts"
 status: draft
 stage: DESIGN
-updated: 2026-12-18
+updated: 2026-12-20
 tags:
   - tillr
   - drain
   - conflict-answer
   - retry
   - design
-summary: "A design answer run that ends OBSTACLE: tooling leaves its item behind an operator obstacle hold that names `tillr drain retry --run <design run>` as its mover, while the retry face refuses the ordinary design wait: a raised conflict waiting on design with no owner or whale wait naming the run, no clearable fault and no node hold. D-CDHR1 lets that retry clear the hold and raise the conflict for the next design dispatch. Whether a conflict-design answer node always starts on the current trunk instead of the objector's head is the owner's call, OQ-CDHR1."
+summary: "A design answer run that ends OBSTACLE: tooling leaves its item behind an operator obstacle hold that names `tillr drain retry --run <design run>` as its mover, while the retry face refuses it as the ordinary design wait: the settlement leaves the conflict awaiting, waiting on design and naming that run, with no owner or whale wait, no clearable fault and no node hold. D-CDHR1 lets that retry clear the hold, on a conflict that is raised or awaiting on the named run, and raise the conflict for the next design dispatch. Whether a conflict-design answer node always starts on the current trunk instead of the objector's head is the owner's call, OQ-CDHR1."
 next: "Build D-CDHR1 (the retry part). Answer OQ-CDHR1 before the staging part is built."
 depends-on:
   - landing-principles.md
@@ -21,11 +21,11 @@ vantage:
   status-chip: true
 ---
 
-# Retry clears an operator hold on a raised conflict, and where a conflict-design answer starts
+# Retry clears an operator hold on a conflict's design run, and where a conflict-design answer starts
 
-**Status:** 2026-12-18. Draft. Nothing here is built. Tree claims were checked on `a351ca1d`. [`D-CDHR1`](#D-CDHR1) is the designer's decision, from an operator-filed request, and the owner may overturn it. [`OQ-CDHR1`](#OQ-CDHR1) waits for the owner.
+**Status:** 2026-12-20. Draft. Nothing here is built. Tree claims were checked on `a351ca1d`; the conflict state a tooling settlement leaves was checked again on `e6017e67`. [`D-CDHR1`](#D-CDHR1) is the designer's decision, from an operator-filed request, and the owner may overturn it. On 2026-12-20 the designer widened it from `raised` conflicts only to `raised` or `awaiting` ones, after a build run's reproduction showed the settlement leaves the conflict `awaiting`. [`OQ-CDHR1`](#OQ-CDHR1) waits for the owner.
 
-> **In short.** An operator request names two faults on a conflict-design run. The first is a deadlock. A design answer run that ends `OBSTACLE: tooling` puts its item behind an obstacle hold. That hold tells the operator to retry the design run, but the retry face refuses it. That conflict is in the ordinary design wait: `raised`, waiting on `design`, with none of the conditions under which the face already accepts a retry. The fix fits the rules already in force, so it is decided here as [`D-CDHR1`](#D-CDHR1). The second fault asks that every answer node start cleanly on the current trunk. That would overturn the recorded direction that a design answer commits on the item's branch, so it is left to the owner as [`OQ-CDHR1`](#OQ-CDHR1).
+> **In short.** An operator request names two faults on a conflict-design run. The first is a deadlock. A design answer run that ends `OBSTACLE: tooling` puts its item behind an obstacle hold. That hold tells the operator to retry the design run, but the retry face refuses it. The settlement leaves that conflict `awaiting`, waiting on `design` and naming the design run, with none of the conditions under which the face already accepts a retry, so the face reads it as the ordinary design wait. The fix fits the rules already in force, so it is decided here as [`D-CDHR1`](#D-CDHR1). The second fault asks that every answer node start cleanly on the current trunk. That would overturn the recorded direction that a design answer commits on the item's branch, so it is left to the owner as [`OQ-CDHR1`](#OQ-CDHR1).
 
 **Why it matters.** A hold whose named mover is refused has no exit. [Landing principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) forbids that.
 
@@ -47,7 +47,9 @@ Checked on `a351ca1d`, 2026-12-18, by reading the named functions.
    - Any other `raised` or `awaiting` conflict is the ordinary design wait. It is refused with `No retry command is accepted: the loop moves.` (or with the landed-blocker refusal, when an independent wait's blocker has landed).
    - Any other status is refused as no longer held by the run.
 
-   No branch reads the item's active obstacle holds (`obstacles.Read`). So a `raised` conflict waiting on `design` whose item sits behind an operator obstacle hold falls into the ordinary design wait and is refused.
+   No branch reads the item's active obstacle holds (`obstacles.Read`). So a `raised` or `awaiting` conflict waiting on `design` whose item sits behind an operator obstacle hold falls into the ordinary design wait and is refused.
+
+   **The state a tooling settlement leaves.** Checked on `e6017e67`, 2026-12-20. When the planner dispatches the design seat, it records the conflict as `awaiting` with `DesignRunID` naming the dispatched run (the dispatch branch in [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) that sets `c.Status, c.DesignRunID = "awaiting", d.RunRequest.RunID`). When that run reports a complete `OBSTACLE: tooling`, `recordObstacleHold` in [`tools/tillr-drain/drain/obstacle_hold.go`](../../tools/tillr-drain/drain/obstacle_hold.go) appends one `drain.obstacle-hold` event (`obstacles.HeldKind`) and does not write the conflict. So after settlement the conflict is still `awaiting`, waiting on `design`, with `DesignRunID` naming the design run, and the retry is refused with the words "is awaiting, waiting on the settlement of design run". A build run on the filed request reproduced this with a test that settles the tooling report and then retries; its earlier test had set the conflict to `raised` by hand, so it passed while the real retry was refused. The request's words describe the conflict as `raised` and quote the `raised` refusal. Both states are handled the same way below.
 3. **The rule it breaks.** [Section 4.3 of the lifecycle reference](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) names `tillr drain retry --item <id> --run <design run>` as one of the events that move a conflict. Landing principle 13 requires a hold's named mover to be one that can still act. Here the item waits on a design dispatch the hold prevents, and on a retry the face refuses.
 4. **Where the answer node starts.** `stageDispatches` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) stages every dispatch from `baseSHA`, which is the trunk commit `mainSHA` except for trunk fixers and disabled repairs. A conflict-design answer then takes one of four paths, checked in this order:
    - **A continuation** (`DesignContinuationFrom` set) resumes the designer's session (`spec.SessionID`) on the designer's own branch head (`spec.DesignContinuationHead`). It is not checked against the objector head.
@@ -59,11 +61,12 @@ Checked on `a351ca1d`, 2026-12-18, by reading the named functions.
 
 ---
 
-## 2. A retry clears an operator obstacle hold on a raised conflict's design run (`D-CDHR1`)
+## 2. A retry clears an operator obstacle hold on a conflict's design run (`D-CDHR1`)
 
 `AuthorizeDesignRetry` gains one accepting case. All of the following must hold:
 
-- the conflict is `raised`;
+- the conflict is `raised` or `awaiting`, waiting on `design`;
+- when it is `awaiting`, its `DesignRunID` is the design run the retry names (the state a tooling settlement leaves, [Section 1](#1-diagnosis) item 2). This run match limits only the new case. It does not limit the existing branches: `clearableFault` still accepts an `awaiting` conflict for any of its design runs, whatever its `DesignRunID`;
 - the item has an active obstacle hold (`obstacles.Read`) whose `Mover` is `operator`;
 - that hold's `RunID` is the design run the retry names, and that run is one of the conflict's design runs (`DesignRunsOf`).
 
@@ -72,12 +75,14 @@ Then, in the same transaction, the face appends one `drain.obstacle-hold-cleared
 The new case sits beside the existing accepting branches in [Section 1](#1-diagnosis) item 2. It does not replace them. Three things stay as built:
 
 - Every existing accepting branch stays: owner and whale conflicts naming the run, `clearableFault`, and node holds found by `isDesignNodeFailedHold`.
-- The ordinary design wait is still refused with `No retry command is accepted: the loop moves.` That is a `raised` conflict waiting on `design` with none of those branches and no operator obstacle hold on the named run. The existing refusal tests in [`tools/tillr-drain/drain/design_retry_test.go`](../../tools/tillr-drain/drain/design_retry_test.go) and [`tools/tillr-drain/internal/desk/design_retry_test.go`](../../tools/tillr-drain/internal/desk/design_retry_test.go) stay green.
+- The ordinary design wait is still refused with `No retry command is accepted: the loop moves.` That is a `raised` or `awaiting` conflict waiting on `design` with none of those branches and no operator obstacle hold on the named run. When no existing branch accepts, an `awaiting` conflict whose `DesignRunID` names a different run than the retry is not accepted by the new case either, even with an operator obstacle hold, and is refused as today: that run's settlement moves it. The existing refusal tests in [`tools/tillr-drain/drain/design_retry_test.go`](../../tools/tillr-drain/drain/design_retry_test.go) and [`tools/tillr-drain/internal/desk/design_retry_test.go`](../../tools/tillr-drain/internal/desk/design_retry_test.go) stay green.
 - Holds whose mover is `owner` or `drain` are not this case's to clear. The request names operator holds only.
 
 The new case is checked only where the ordinary design wait is refused today, after every existing accepting branch. So an existing branch still accepts exactly as it does now. For example, the `clearableFault` branch accepts any of the conflict's design runs without matching an obstacle hold's run, and that stays. Only when no existing branch accepts, and an operator obstacle hold names a newer design run than the one the retry names, is the retry refused. That refusal names the command for the hold's run, as the existing stale-run refusal does.
 
-The regression test is written first and seen failing. It settles a design answer run that reports `OBSTACLE: tooling` (the fixture and report used by `TestADesignAnswerNamingToolingObstacleIsHeldNotRedispatched`), then retries that run. It asserts that the retry is accepted, that `obstacles.Read` no longer returns a hold for the item, and that the planner's decision for the item dispatches the design seat with `BlockConflict` set.
+The regression test is written first and seen failing. It settles a design answer run that reports `OBSTACLE: tooling` (the fixture and report used by `TestADesignAnswerNamingToolingObstacleIsHeldNotRedispatched`), then retries that run. It never sets the conflict's status by hand: it takes the state the settlement leaves, and first asserts that state is `awaiting`, waiting on `design`, with `DesignRunID` naming the run. It then asserts that the retry is accepted, that `obstacles.Read` no longer returns a hold for the item, and that the planner's decision for the item dispatches the design seat with `BlockConflict` set. A second test covers a `raised` conflict with the same operator hold on the named run, the state the request's words describe, and asserts the same acceptance.
+
+**Rejected by the designer:** making the tooling settlement move the conflict to `raised`. The retry face already accepts `awaiting` conflicts in its fault and node-hold branch, so accepting the operator obstacle hold beside them follows the face's own pattern. Changing what a settlement writes would touch every obstacle kind's settlement and the endings in [Section 4.3 of the lifecycle reference](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9), which the request does not ask for.
 
 ---
 
@@ -107,4 +112,4 @@ The building of this part also needs a reproduction. On `a351ca1d`, no test or r
 
 | ID | Decision | Date and source | Why |
 | :--- | :--- | :--- | :--- |
-| <a id="D-CDHR1"></a>`D-CDHR1` | **Designer's decision, from an operator-filed request; the owner may overturn it.** `tillr drain retry --item <id> --run <design run>` on a `raised` conflict clears an active obstacle hold whose mover is `operator` and whose run is that design run. It then raises the conflict for the next design dispatch. The existing accepting branches of `AuthorizeDesignRetry` are unchanged: an owner or whale wait naming the run, a clearable fault, and a node hold found by `isDesignNodeFailedHold`. Only the ordinary design wait with none of those and no such operator hold is still refused. **Rejected:** a second command for the same act ([lifecycle reference, Section 4.2](../reference/tillr-judge-and-lifecycle.md#42-sending-a-failed-item-again-under-its-own-id-d-jl6-d-jl8)); widening `tillr-drain clear-fault` to obstacle holds; clearing owner or drain holds through this case. | 2026-12-18, designer | The hold names this retry as its mover. Landing principle 13 requires that mover to be able to act. |
+| <a id="D-CDHR1"></a>`D-CDHR1` | **Designer's decision, from an operator-filed request; the owner may overturn it.** `tillr drain retry --item <id> --run <design run>` on a `raised` conflict, or an `awaiting` one whose `DesignRunID` is that run, waiting on `design`, clears an active obstacle hold whose mover is `operator` and whose run is that design run. Widened from `raised` only on 2026-12-20, because a tooling settlement leaves the conflict `awaiting`. It then raises the conflict for the next design dispatch. The existing accepting branches of `AuthorizeDesignRetry` are unchanged: an owner or whale wait naming the run, a clearable fault, and a node hold found by `isDesignNodeFailedHold`. The match between an `awaiting` conflict's `DesignRunID` and the named run limits only the new case, never those branches. Only the ordinary design wait with none of those and no such operator hold is still refused. **Rejected:** making the tooling settlement move the conflict to `raised`; a second command for the same act ([lifecycle reference, Section 4.2](../reference/tillr-judge-and-lifecycle.md#42-sending-a-failed-item-again-under-its-own-id-d-jl6-d-jl8)); widening `tillr-drain clear-fault` to obstacle holds; clearing owner or drain holds through this case. | 2026-12-18, designer; widened 2026-12-20, designer | The hold names this retry as its mover. Landing principle 13 requires that mover to be able to act. |
