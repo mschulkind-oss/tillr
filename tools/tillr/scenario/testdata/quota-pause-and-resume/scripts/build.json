@@ -95,8 +95,7 @@
       "id": "one-recovered-work",
       "when": {
         "node": "work",
-        "prompt_contains": "pkg/one.txt",
-        "turn": 1
+        "prompt_contains": "pkg/one.txt"
       },
       "tool_calls": [
         {
@@ -125,7 +124,6 @@
       "when": {
         "node": "work",
         "prompt_contains": "pkg/one.txt",
-        "turn": 2,
         "last_tool_is_error": false
       },
       "end": {
@@ -143,7 +141,8 @@
       "id": "two-resume-after-quota-pause-work",
       "when": {
         "node": "work",
-        "prompt_contains": "same attempt"
+        "prompt_contains": "pkg/two.txt",
+        "turn": 3
       },
       "tool_calls": [
         {

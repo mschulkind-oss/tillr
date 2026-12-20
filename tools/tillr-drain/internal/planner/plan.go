@@ -6545,7 +6545,7 @@ func bindNodeSession(r *store.Reader, d *Decision) error {
 }
 
 func nodeSessionDeltaPrompt(d *Decision, binding *flowgraph.NodeSessionBinding) string {
-	prompt := "Continue node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
+	prompt := "Continue the same attempt for node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
 	if d.Returned != nil {
 		prompt += " Prior verdict: " + strings.TrimSpace(d.Returned.Detail)
 	} else if d.PreviousReport != "" {
