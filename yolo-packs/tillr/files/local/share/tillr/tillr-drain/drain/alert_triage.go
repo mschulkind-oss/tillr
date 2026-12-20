@@ -1514,6 +1514,24 @@ func (h *alertTriageFinishHandlers) EscalateRepeatFlood(ctx context.Context, in 
 	return alertrouting.FinishOutput{Action: "repeat-flood"}, nil
 }
 
+// triageFailureDetail names how a failed triage run ended and carries its stderr
+// tail, so the filed defect and the recorded finding show the cause.
+func triageFailureDetail(rec run.Record) string {
+	cause := rec.EndCause
+	if cause == "" {
+		cause = "none recorded"
+	}
+	signal := rec.Signal
+	if signal == "" {
+		signal = "none recorded"
+	}
+	tail := strings.TrimSpace(rec.StderrTail)
+	if tail == "" {
+		tail = "no stderr recorded"
+	}
+	return fmt.Sprintf("; end cause: %s; signal: %s; stderr tail:\n%s", cause, signal, tail)
+}
+
 func (h *alertTriageFinishHandlers) RecordTriageFailureAndDefect(ctx context.Context, in alertrouting.FinishInput) (alertrouting.FinishOutput, error) {
 	var reason string
 	switch {
@@ -1527,6 +1545,9 @@ func (h *alertTriageFinishHandlers) RecordTriageFailureAndDefect(ctx context.Con
 		reason = fmt.Sprintf("triage run %s exited with code %d", h.runID, *h.rec.ExitCode)
 	default:
 		reason = fmt.Sprintf("triage run %s exited 0 without recording a triage outcome", h.runID)
+	}
+	if h.runErr != nil || in.TimedOut || (h.rec.ExitCode != nil && *h.rec.ExitCode != 0) {
+		reason += triageFailureDetail(h.rec)
 	}
 
 	var defectItemID, outcomeKind string

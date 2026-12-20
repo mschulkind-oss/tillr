@@ -1406,3 +1406,54 @@ func TestAlertTriageStaleClaimReasonUsesRecordedState(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordTriageFailureDefectCarriesStderrTail pins that a triage run which
+// exits non-zero files its failure defect and records its finding with the run's
+// end cause and stderr tail, not a bare exit code.
+func TestRecordTriageFailureDefectCarriesStderrTail(t *testing.T) {
+	rules := triageTestRules()
+	const tail = "fatal: triage seat could not read its brief: no such file"
+
+	f := newRefusalLoopFixture(t, "item-1")
+	subject := "s-stderr-tail"
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, subject, triageTestBaseNow.Add(time.Second))
+
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			code := 1
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit, StderrTail: tail}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	l.dispatchAlertTriage(context.Background())
+	l.triageWG.Wait()
+
+	var finding, defectID string
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		if err := rd.QueryRow(`SELECT COALESCE(triage_finding, '') FROM alert_episodes WHERE subject_key=?`, subject).Scan(&finding); err != nil {
+			return err
+		}
+		return rd.QueryRow(`SELECT item_id FROM items WHERE item_id != 'item-1' ORDER BY item_id LIMIT 1`).Scan(&defectID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(finding, tail) || !strings.Contains(finding, "end cause: "+run.EndNormalExit) {
+		t.Fatalf("recorded finding = %q, want the stderr tail and end cause", finding)
+	}
+
+	var words []byte
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		var err error
+		words, err = item.RequestWords(rd, defectID)
+		return err
+	}); err != nil {
+		t.Fatalf("reading defect words for %s: %v", defectID, err)
+	}
+	if !strings.Contains(string(words), tail) || !strings.Contains(string(words), "end cause: "+run.EndNormalExit) {
+		t.Fatalf("defect words = %q, want the stderr tail and end cause", words)
+	}
+}
