@@ -140,3 +140,24 @@ func TestReapDeadOrphanedRunsTxReleasesReadOnlyGroupLease(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A settle-failed hold that the item store refused as close-has-open-dependents is an
+// infrastructure settlement error, so the build-hash self-heal clears it automatically.
+func TestIsInfraSettleFaultClearsCloseHasOpenDependents(t *testing.T) {
+	t.Parallel()
+	detail := `item "item-per-check-targeted-green-tg1" cannot be closed while open dependents still depend on it (item-per-check-targeted-green-tg2); confront them immediately: close them, remove the dependency, or reparent them`
+	if !isInfraSettleFault(runhistory.ItemFault{
+		ItemID: "item-per-check-targeted-green-tg1",
+		Reason: runhistory.ReasonSettleFailed,
+		Detail: detail,
+	}) {
+		t.Fatalf("close-has-open-dependents settle-failed hold is not eligible for automatic clearing")
+	}
+	if isInfraSettleFault(runhistory.ItemFault{
+		ItemID: "item-1",
+		Reason: runhistory.ReasonSettleFailed,
+		Detail: "violated its read_only worktree boundary twice",
+	}) {
+		t.Fatalf("read-only boundary violation must not be automatically cleared")
+	}
+}
