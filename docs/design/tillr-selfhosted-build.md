@@ -118,4 +118,4 @@ Until [OQ-SH4](#OQ-SH4) Option A's Git-delivery half (Task `s4`) is built, `yolo
 - **Sharing one store between versions**: unnecessary while every binary in the main checkout is built from `main`.
 - **The observatory's screens and their order**: [observatory-redesign.md](../reference/observatory-redesign.md).
 - **Restarting and the roll command**: [tillr-restart.md](../reference/tillr-restart.md).
-- **Spend and burn-rate display**: iceboxed on [the tillr roadmap](../tillr/roadmap.md#icebox).
+- **Spend and burn-rate display**: iceboxed on [the tillr roadmap](../roadmap.md#icebox).

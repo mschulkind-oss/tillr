@@ -12,7 +12,7 @@ summary: "Parked. A goal is a recurring item whose criteria are a property of th
 
 # A goal monitor: a scheduled check-in that inspects the queue and files what it finds
 
-**Status:** Parked on [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox) until there is a use for it. Nothing is built: `rg 'due_at|goal-checkin|graph.approved' tools config -g '!*.md'` returns nothing. Neither slice in [§10](#10-the-downstream-slices) is in the queue, and both questions are blocked. The [ledger](#11-decision-ledger)'s rows are the designer's decisions; the owner has ruled on none of them. This document states the decisions and the rules an implementer needs; it is short on purpose while the design is parked.
+**Status:** Parked on [the tillr roadmap's Icebox](../roadmap.md#icebox) until there is a use for it. Nothing is built: `rg 'due_at|goal-checkin|graph.approved' tools config -g '!*.md'` returns nothing. Neither slice in [§10](#10-the-downstream-slices) is in the queue, and both questions are blocked. The [ledger](#11-decision-ledger)'s rows are the designer's decisions; the owner has ruled on none of them. This document states the decisions and the rules an implementer needs; it is short on purpose while the design is parked.
 
 > **In short.** A monitor that inspects the queue on a schedule and decides whether to act is a composition, not a new mechanism: a goal is a recurring item, the clock is [`due_at`](scheduled-tasks.md#21-the-two-columns), the execution is a [pre-approved item graph](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), and the decision is one agent node per check-in. The one new tracked file is `config/tillr/workflows/goal-checkin@v1.json`.
 

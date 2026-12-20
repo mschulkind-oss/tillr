@@ -8,7 +8,7 @@ tags: [tillr, reliability, testing]
 
 # Reliability campaign: roadmap repair order
 
-On 2026-12-15 we reviewed the full [roadmap](../tillr/roadmap.md) at `d4fa3d3cc`, including
+On 2026-12-15 we reviewed the full [roadmap](../roadmap.md) at `d4fa3d3cc`, including
 its older numbered backlog, promoted entries and Icebox. The [campaign](./reliability-campaign.md)
 still counts **18 historical incidents** and **20 priority reports** separately. The keys below
 name groups of tests, not additional incidents. A report describes what to challenge, not a
@@ -37,7 +37,7 @@ List residual P1 and P2 risks with their recovery path. No missing observation c
 
 ## P0: Five critical consumer reports
 
-These are the five Critical rows in the [Wave 2 index](../tillr/roadmap.md#wave-2-consumer-reliability--bug-index).
+These are the five Critical rows in the [Wave 2 index](../roadmap.md#wave-2-consumer-reliability--bug-index).
 R2 includes the malformed-amendment case from the first twenty. The other four need separate
 proof. Exercise both orders of competing operations with B5, vary inputs and schedules with B6,
 and use real disposable files, Git and SQLite where replay cannot establish the effect.
@@ -54,11 +54,11 @@ and use real disposable files, Git and SQLite where replay cannot establish the 
 
 | Case and owner | Required replay and distinguishing control |
 | --- | --- |
-| R6 · Core B1 · [quota and scope](../tillr/roadmap.md#urgent-drain-quota-burn-and-scope-controls) | Narrow intake across restart, including same-run backend moves, conflicts, heavy repair, alert requests and descendants. Account for blocked attempts and ordinary/express limits. No excluded launch or spend. Allow an admitted peer, then resume the original run after explicit unpause. Check the mid-run token ceiling separately from retry counts. |
-| R7 · Git B3 · [wrong proof](../tillr/roadmap.md#3-a-gate-that-names-what-failed) | Plant a failing second test. Vary custom versus built-in selectors, whole-module quarantine, partial triage, legacy markers, stale declarations, changes to the base, missing checkout and cache inputs. Require the actual check and matching base/tree proof, not a log string. Keep unrelated skips and named-test isolation. A changed tree cannot inherit an unrelated verdict. |
+| R6 · Core B1 · [quota and scope](../roadmap.md#urgent-drain-quota-burn-and-scope-controls) | Narrow intake across restart, including same-run backend moves, conflicts, heavy repair, alert requests and descendants. Account for blocked attempts and ordinary/express limits. No excluded launch or spend. Allow an admitted peer, then resume the original run after explicit unpause. Check the mid-run token ceiling separately from retry counts. |
+| R7 · Git B3 · [wrong proof](../roadmap.md#3-a-gate-that-names-what-failed) | Plant a failing second test. Vary custom versus built-in selectors, whole-module quarantine, partial triage, legacy markers, stale declarations, changes to the base, missing checkout and cache inputs. Require the actual check and matching base/tree proof, not a log string. Keep unrelated skips and named-test isolation. A changed tree cannot inherit an unrelated verdict. |
 | R8 · Git and Core B1/B3 · [partial landing](../design/parallel-writer-settlement-ordering.md) | Reverse writer completion, interrupt before each commit is pinned, and remove one sibling ref before joining. No early release, partial join, duplicate advancement or success without retained evidence. Race post-land sync against promotion: mirrored design work must remain `in-queue` at `seat=plan`. Separately require a Principle-Zero design item with `no-change.json` to advance to `seat=build`. Test parallel readers independently in H3. |
-| R9 · Core B1 · [unbounded retry](../tillr/roadmap.md#wave-2-consumer-reliability--bug-index) | Distinguish orphan restarts, unread serial reviews, malformed answers, unchanged build/design cycles, the `conflict-answer@v1` checker using a stale tree or ref for `plan-task-invalid`, and post-gate objections. Compare the staged candidate with the actual checker checkout and verify diff direction. Repeat exact and reworded evidence, then change one prerequisite. Bound unchanged attempts, preserve real progress and identify the next authorized actor. A predicate test alone cannot prove termination. |
-| R10 · Core B2 and Git proof · [runaway resources](../tillr/roadmap.md#4-a-drain-that-runs-unattended) | Delay relay startup across reconnects, cancel a scratch sweep, advance a red trunk during heavy proof, and feed a quarantine commit back into proof selection. Require bounded launches, no self-triggering commit chain, eventual exit or explicit hold, and a successful later launch. Measure actual processes and pressure, not just configured limits. |
+| R9 · Core B1 · [unbounded retry](../roadmap.md#wave-2-consumer-reliability--bug-index) | Distinguish orphan restarts, unread serial reviews, malformed answers, unchanged build/design cycles, the `conflict-answer@v1` checker using a stale tree or ref for `plan-task-invalid`, and post-gate objections. Compare the staged candidate with the actual checker checkout and verify diff direction. Repeat exact and reworded evidence, then change one prerequisite. Bound unchanged attempts, preserve real progress and identify the next authorized actor. A predicate test alone cannot prove termination. |
+| R10 · Core B2 and Git proof · [runaway resources](../roadmap.md#4-a-drain-that-runs-unattended) | Delay relay startup across reconnects, cancel a scratch sweep, advance a red trunk during heavy proof, and feed a quarantine commit back into proof selection. Require bounded launches, no self-triggering commit chain, eventual exit or explicit hold, and a successful later launch. Measure actual processes and pressure, not just configured limits. |
 
 R5 also covers two live paths sharing one warm slot, premature eviction, lost preserved changes,
 wrong-process cleanup and failed recovery after a history rewrite. Test dirty, pinned, active,
@@ -101,7 +101,7 @@ to H8 if the operator loses an actionable signal. Do not settle a still-current 
 existing dispatch, cleanup, proof and status problems go to R5–R7 and H8. Wave 5's non-landing,
 publication, alarm and test failures go to H3, H5, H6 and N1. The older numbered sections supply
 controls for those same cases. Keep already shipped safeguards, including protected shared paths
-in the [Icebox](../tillr/roadmap.md#icebox), as regression controls. A new unauthorized write is P0.
+in the [Icebox](../roadmap.md#icebox), as regression controls. A new unauthorized write is P0.
 
 New commands, faster defaults, capacity tuning, cross-repository features, packaging redesign,
 new policy choices, scheduled audits, model selection and the rest of the Icebox retain their own

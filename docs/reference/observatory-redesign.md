@@ -374,7 +374,7 @@ The observatory excludes:
 - **Authentication.** `tillr-view serve` defaults to loopback (`127.0.0.1:4318`) and checks loopback origins (including loopback host ports forwarded to `--addr 0.0.0.0:4318` in a yolo jail).
 - **In-app Markdown rendering.** Documents stay in Vantage; the item page shows frontmatter,
   question counts and a link.
-- **Dollar cost or burn-rate projections** ([Icebox](../tillr/roadmap.md#icebox)).
+- **Dollar cost or burn-rate projections** ([Icebox](../roadmap.md#icebox)).
 
 Not built:
 

@@ -155,7 +155,7 @@ the `intake-source-paused` hold rule (`parked`), and whale operating convention.
 ## 2. Queue, roadmap, and documents
 
 ### 2.1 `## Icebox` is strictly owner-only
-*Settled 2026-12-01.* The `## Icebox` section of [the roadmap](../tillr/roadmap.md) is
+*Settled 2026-12-01.* The `## Icebox` section of [the roadmap](../roadmap.md) is
 exclusively for items the owner explicitly parks there. Workflows, scouts, and the whale must
 never auto-place new or scouted designs in `## Icebox`.
 
@@ -358,7 +358,7 @@ efficiencies; strip ceremony that only adds latency without raising quality:
   checks post-merge.
 
 *Enforced by:* [Proportionate ceremony and drain velocity](../design/proportionate-ceremony-and-drain-velocity.md)
-and the drain direct-execution parity work on `docs/tillr/roadmap.md`.
+and the drain direct-execution parity work on `docs/roadmap.md`.
 
 ### 3.8 Time Goodput, decentralized AIMD lane control, and warm-cache pre-pause compaction
 *Settled 2026-12-09.* Optimize lane concurrency for **Time Goodput** alongside Spend Goodput,

@@ -258,7 +258,7 @@ A stuck state that stops the whole loop is a fault of the kind [rule 5 of the un
 **The drain dispatches an item ahead of everything that waits on it.** An item's place for dispatch is the earliest of its own place and the places of the items that wait on it, through any number of `blocked_by` edges. The stored order is not rewritten, so what the owner or a filing placed stays where it was put, and the inherited place ends when the waiters are released.
 
 - **Express standing is inherited the same way.** A defect that an express item waits on may run on an express lane.
-- **A defect that stops the loop or leaves the trunk red goes first of all.** That is the owner's standing instruction, recorded as the second rule of [the roadmap's ordering basis](../tillr/roadmap.md#ordering-basis).
+- **A defect that stops the loop or leaves the trunk red goes first of all.** That is the owner's standing instruction, recorded as the second rule of [the roadmap's ordering basis](../roadmap.md#ordering-basis).
 - **The drain is given** the `blocked_by` edges, which kinds 1, 4 and 5 write when they file a defect.
 
 No seat reorders the queue. Any change of order that is not derived from a recorded wait is the owner's.

@@ -15,7 +15,7 @@ depends-on:
   - ./no-open-questions-in-references.md
   - ../reference/operating-rulings.md
   - ../tillr/design-status.md
-  - ../tillr/roadmap.md
+  - ../roadmap.md
 vantage:
   status-chip: true
 design-audit:
@@ -32,7 +32,7 @@ design-audit:
 
 **Needs your ruling:** [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) — which (if any) of the two eligible `stage: BUILT` design topics on `9fd8ea1f` this catch-all cleanup should graduate into `docs/reference/` and physically delete from `docs/design/`.
 
-**Reads with:** [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md#5-remaining-stage-built-graduation-scope) (owning routed design hosting [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) and [`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1)), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../tillr/roadmap.md).
+**Reads with:** [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md#5-remaining-stage-built-graduation-scope) (owning routed design hosting [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) and [`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1)), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../roadmap.md).
 
 ---
 
@@ -53,7 +53,7 @@ Checked on 2026-12-20 against base `9fd8ea1f` with `git grep -l '^stage: BUILT' 
 *Designer's decision ([`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1)); the owner may overturn it.*
 
 1. **The excluded filings do not exist in git.** Checked on 2026-12-20 on `9fd8ea1f` with `git log --all --grep="dca94f556f"`, `git log --all --grep="remaining-built-design-docs"`, and `git log --all --grep="delete-skip-gate-on-objection-ending-design"` across all refs: every search returns zero commits. Those filings live solely in the runtime store, which lanes are forbidden to inspect. The fact that `9fd8ea1f` just graduated `tillr-watch/cgroup-pids-high.md` shows other filings are actively draining the remaining `stage: BUILT` docs. Graduating either remaining eligible topic without establishing that it falls outside the 13 topic follow-ups and `remaining-built-design-docs` guesses past the request's explicit exclusion clause (violating standard criteria `c1` and `c4`).
-2. **Design-seat deletion vs. build-seat verification.** `DesignDocumentRule` in [`tools/tillr-drain/internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go) forbids the `build` seat from editing or deleting files under `docs/design/`, matching `planDesignGraduations` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) (`Seat: "design"`). When graduation proceeds, the `design` seat must write the `docs/reference/` pages, rewrite inbound `docs/` links (including [`design-status.md`](../tillr/design-status.md) and [`roadmap.md`](../tillr/roadmap.md)), and physically delete (`git rm`) the superseded `docs/design/` files rather than leaving `stage: GRADUATED` stubs behind. Any remaining non-`docs/` link update ([`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) and its pack mirror via `just pack-sync`) and verification (`uvx vantage-check` per [`tools/gate/checks/documents.json`](../../tools/gate/checks/documents.json), plus `go run -C tools/tillr ./cmd/tillr-docs-check` per [`tools/gate/checks/tillr-docs.json`](../../tools/gate/checks/tillr-docs.json)) belong on the `build` seat.
+2. **Design-seat deletion vs. build-seat verification.** `DesignDocumentRule` in [`tools/tillr-drain/internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go) forbids the `build` seat from editing or deleting files under `docs/design/`, matching `planDesignGraduations` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) (`Seat: "design"`). When graduation proceeds, the `design` seat must write the `docs/reference/` pages, rewrite inbound `docs/` links (including [`design-status.md`](../tillr/design-status.md) and [`roadmap.md`](../roadmap.md)), and physically delete (`git rm`) the superseded `docs/design/` files rather than leaving `stage: GRADUATED` stubs behind. Any remaining non-`docs/` link update ([`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) and its pack mirror via `just pack-sync`) and verification (`uvx vantage-check` per [`tools/gate/checks/documents.json`](../../tools/gate/checks/documents.json), plus `go run -C tools/tillr ./cmd/tillr-docs-check` per [`tools/gate/checks/tillr-docs.json`](../../tools/gate/checks/tillr-docs.json)) belong on the `build` seat.
 3. **Why [`tillr-separable-parts.md`](./tillr-separable-parts.md) stays in `docs/design/`.** Owner ruling [`R-NOQ1`](./no-open-questions-in-references.md#R-NOQ1) forbids open questions in `docs/reference/`. Until [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) are answered, [`tillr-separable-parts.md`](./tillr-separable-parts.md) cannot be graduated or deleted.
 
 ---

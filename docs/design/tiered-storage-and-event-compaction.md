@@ -26,13 +26,13 @@ vantage:
 
 **Needs your ruling:** None. [`OQ-TS1`](#OQ-TS1) and [`OQ-TS5`](#OQ-TS5) are settled by owner rulings on 2026-12-09, and [`OQ-TS2`](#OQ-TS2) through [`OQ-TS4`](#OQ-TS4), [`D-TS6`](#D-TS6), and [`D-TS7`](#D-TS7) are settled as designer's decisions in the [Decision Ledger](#decision-ledger) (the owner may overturn any designer's decision).
 
-**Reads with:** [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../tillr/roadmap.md).
+**Reads with:** [Constant-time critical paths](./constant-time-critical-paths.md) (complementary query, index, filesystem, and Git complexity design), [Item-graph storage design](./tillr-storage.md) (prior single-DB vs per-item log evaluation), [Store checkpoint restart](../reference/store-checkpoint-restart.md) (WAL checkpoint and `readFence` mechanics), and [the tillr roadmap](../roadmap.md).
 
 ---
 
 ## 1. Terms, invariants, and scope
 
-Three existing terms keep their meanings from [the tillr roadmap](../tillr/roadmap.md) and [the read-face timing design](../reference/tillr-read-face-timing.md#1-terms-rulings-and-non-goals): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), and **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`). Six terms are defined here:
+Three existing terms keep their meanings from [the tillr roadmap](../roadmap.md) and [the read-face timing design](../reference/tillr-read-face-timing.md#1-terms-rulings-and-non-goals): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), and **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`). Six terms are defined here:
 
 - **Write-ahead log (WAL)** *(standard database term; see [SQLite WAL mode](https://sqlite.org/wal.html))*: SQLite's append-only page journal (`-wal`) that lets readers run concurrently with one writer, until a checkpoint copies frames back into the main database file.
 - **Hot working set** *(coined here)*: the active entities needed to plan, run, gate, land, watch, and monitor live work right now (non-terminal items, live run leases, active holds, open alert episodes, materialized current-state projections, and a bounded recent event tail).

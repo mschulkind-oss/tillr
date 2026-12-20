@@ -17,7 +17,7 @@ Start with [task 1](#task-1-fixed-git-receipt-replay). No production change.
 
 **Gap confirmed by inspection:** `rg 'Fuzz.*Schedule|Replay.*Schedule|Schedule.*Replay|internal/dst' tools/tillr-drain -g '*.go'`
 returned no matches. The two restart tests below own separate scripts. Neither accepts a saved list of turns.
-The [roadmap](../tillr/roadmap.md) already orders fixed replay before generated schedules.
+The [roadmap](../roadmap.md) already orders fixed replay before generated schedules.
 
 **Precedence:** the design wins on behavior. Follow the tree for cosmetic drift only and report it in the
 commit and handoff. This map goes stale first. Never change product behavior to fit it. Directions below

@@ -83,7 +83,7 @@ enforces three steps:
 1. **Scope guard:** Reads `l.landedChangedPaths(ctx, candidate, trunkAfter)` and returns
    immediately without acquiring `l.actors.SyncMu` when no changed Markdown path is a design doc
    under `docs/design/`, a companion `*-plan.md`, a configured roadmap (`docs/roadmap.md`,
-   `docs/tillr/roadmap.md`, or `ProcessSteps.syncRoadmaps()`), or a `knownDocs` path already
+   `docs/roadmap.md`, or `ProcessSteps.syncRoadmaps()`), or a `knownDocs` path already
    recorded in `items.design_doc`. Ordinary non-doc landings incur zero extra sync work.
 2. **`l.syncedSHA` invalidation under `l.actors.SyncMu` ([`D-PLS1`](#D-PLS1)):** Acquires
    `l.actors.SyncMu.Lock()`, then acquires `l.mu.Lock()` to clear `l.syncedSHA = ""` and releases

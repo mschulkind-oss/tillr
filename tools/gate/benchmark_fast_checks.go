@@ -73,7 +73,7 @@ func cmdBenchmarkFastChecks(args []string) int {
 		fmt.Fprintf(os.Stderr, "benchmark-fast-checks: %v\n", err)
 		return 4
 	}
-	roadmap := "docs/tillr/roadmap.md"
+	roadmap := "docs/roadmap.md"
 	rawRoadmap, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(roadmap)))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "benchmark-fast-checks: %v\n", err)

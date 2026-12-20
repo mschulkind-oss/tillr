@@ -23,7 +23,7 @@ vantage:
 
 # Standalone AutoQA on the Tillr Contracts
 
-**Status:** Iceboxed by the owner: the design is parked on [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox), neither abandoned nor accepted, and nothing below is being built. No AutoQA code exists: `rg -il autoqa tools -g '*.go'` finds only the code and tests that refuse the retired store vocabulary. The owner has ruled on nothing in this document: every row of its [ledger](#decision-ledger) is a designer's decision.
+**Status:** Iceboxed by the owner: the design is parked on [the tillr roadmap's Icebox](../roadmap.md#icebox), neither abandoned nor accepted, and nothing below is being built. No AutoQA code exists: `rg -il autoqa tools -g '*.go'` finds only the code and tests that refuse the retired store vocabulary. The owner has ruled on nothing in this document: every row of its [ledger](#decision-ledger) is a designer's decision.
 
 > **In short.** Do not embed AutoQA inside `tillr` and do not write a second queue, runner, or UI beside `tillr`. Build AutoQA as a standalone, self-gated tool (`autoqa`) that runs its **own** isolated `tillr` store and lane pool, bangs cheap agents against read-only snapshots of a System Under Test (SUT), starting with `tillr` itself, and exports only deduplicated, deterministically reproducible, independently judged bugs under a hard false-positive governor.
 
@@ -248,7 +248,7 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
    <!-- vantage: question id=OQ-AQ2 blocked-on="the owner taking this design out of the Icebox" leaning="A — a person admits each finding until AutoQA's findings have proved accurate, because a wrong finding filed as admitted costs a build run and a full gate before anyone has looked at it." -->
 
-   Blocked on the owner picking this design up. No AutoQA code exists, and nothing can file a finding. It becomes a question to answer when the design leaves [the Icebox](../tillr/roadmap.md#icebox).
+   Blocked on the owner picking this design up. No AutoQA code exists, and nothing can file a finding. It becomes a question to answer when the design leaves [the Icebox](../roadmap.md#icebox).
 
    What it will ask: AutoQA confirms a bug in tillr and files an item for it in this repository's queue. Filed as admitted, the drain starts a build run on it unasked, and a wrong finding costs that run and a full gate. Filed as a draft, it waits until a person admits it with one command.
 
@@ -286,7 +286,7 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
    <!-- vantage: question id=OQ-FQ8 blocked-on="the owner taking this design out of the Icebox" -->
 
-   Waits on this AutoQA design leaving [the Icebox](../tillr/roadmap.md#icebox).
+   Waits on this AutoQA design leaving [the Icebox](../roadmap.md#icebox).
 
    **Answer:**
 
@@ -298,7 +298,7 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
 ## Queue item
 
-This design is in [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox), and it keeps one item for
+This design is in [the tillr roadmap's Icebox](../roadmap.md#icebox), and it keeps one item for
 the work of cutting it into build items. The item is `not-started`: it has not been admitted to the
 queue, so the drain never dispatches it. Picking the design up means admitting the item; its first
 criterion then requires [OQ-AQ2](#OQ-AQ2) to be answered, which only the owner can do.
@@ -324,7 +324,7 @@ the parked design on its own.
 - **Ref:** [Decisions and open questions](#6-decisions-open-questions-and-amendments-owed)
   and [dogfood rollout](#52-dogfood-rollout-against-tillr).
 - **Where:** This document's frontmatter, decision ledger, and closing item blocks;
-  [the tillr roadmap](../tillr/roadmap.md).
+  [the tillr roadmap](../roadmap.md).
 - **Verify:** Check the four criteria below, including each build item's path fence,
   testable criteria, and `blocked_by` dependencies. Run `uvx vantage-check` on this
   document after settling the questions.
@@ -334,5 +334,5 @@ the parked design on its own.
 - **c1:** Every question in this document is answered and folded into its body and decision ledger, its frontmatter says `status: accepted` and `stage: DECIDED`, and `uvx vantage-check` on it reports nothing.
 - **c2:** The document ends with a build order of item blocks, each small enough for one run inside one path fence, each with criteria a test can check, and each naming the items it waits on in `blocked_by`.
 - **c3:** The first block proves the smallest end-to-end slice of the design and waits on nothing in this document.
-- **c4:** [The tillr roadmap](../tillr/roadmap.md) no longer lists this design as waiting on a ruling.
+- **c4:** [The tillr roadmap](../roadmap.md) no longer lists this design as waiting on a ruling.
 

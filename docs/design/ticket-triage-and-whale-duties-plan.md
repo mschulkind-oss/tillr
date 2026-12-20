@@ -56,7 +56,7 @@ its scope, stop and report without committing. Do not twist the tree to preserve
 | `tools/tillr-item/schema/schema.go` | Add generic route and whale-duty state tables plus migrations through registered DDL. |
 | `tools/tillr-item/item/lifecycle.go` and `tools/tillr-drain/internal/ticketbridge/bridge.go` | Enqueue lifecycle transitions atomically from durable route and item facts. |
 | `tools/tillr-bridge/outbox/` | Enforce legal transition order and reject invalid closed-loop payloads. |
-| `docs/bugs/<slug>.md` and `docs/tillr/roadmap.md` | Add canonical bug records and concise ranked links; no example is created by the plan slice itself. |
+| `docs/bugs/<slug>.md` and `docs/roadmap.md` | Add canonical bug records and concise ranked links; no example is created by the plan slice itself. |
 | `tools/tillr-item/item/sync_bug.go` (new) and sync tests | Parse plain bug records, create or update deterministic bug items, and rank them with roadmap entries. |
 | `tools/tillr-drain/internal/dutysched/` (new) and tests | Generalize scheduling into one pure duty planner and one state writer. |
 | `tools/tillr-drain/drain/post_landing.go`, `internal/bgactors/state.go`, and loop tests | Replace the bug-class-only actor with the unified duty actor. |

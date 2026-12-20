@@ -1,5 +1,7 @@
 # tillr agent guide
 
+Docs: [charter](docs/charter.md), [operating principles](docs/operating-principles.md), [roadmap](docs/roadmap.md), [glossary](docs/glossary.md).
+
 **The whale** ([defined in the authority reference](./docs/reference/authority-not-approval.md#terms)) is the coordinating AI session that operates tillr on the owner's behalf — steering the drain, filing items, and clearing faults — distinct from a lane worker, which builds one item in one lane.
 
 Standing owner rulings and core decision principles live in [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md); read them before changing queue priority, holds, dispatch, or escalation.
@@ -37,4 +39,4 @@ The gate's `scratch`, `citations` and `documents` checks refuse four kinds of ev
 
 ## Flapboard
 
-- Project: `tillr` — run the `flapboard` skill to check in and absorb accepted tickets into [`docs/tillr/roadmap.md`](./docs/tillr/roadmap.md).
+- Project: `tillr` — run the `flapboard` skill to check in and absorb accepted tickets into [`docs/roadmap.md`](./docs/roadmap.md).

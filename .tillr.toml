@@ -35,7 +35,7 @@ what = "after-land"
 
 [sync]
 # Scopes item sync to the listed roadmaps and their direct tracked Markdown links.
-roadmaps = ["docs/tillr/roadmap.md"]
+roadmaps = ["docs/roadmap.md"]
 
 [gate]
 # Keeps the tracked list of disabled tests beside the other gate data files.

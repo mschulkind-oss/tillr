@@ -60,7 +60,7 @@ Create `tools/tillr-drain/internal/contextdag/` implementing the Tier-2 content-
 Implement built-in, zero-config deterministic context leaf builders in `tools/tillr-drain/internal/contextdag/` ([`OQ-PC1`](./precomputed-context-and-incremental-digests.md#OQ-PC1)) grounded in [`node-log-context-analysis.md`](../research/node-log-context-analysis.md):
 - `repo:build-contract`: detects root taskfile (`.justfile` / `justfile` / `Makefile`), lists available recipes (`format`, `fast-checks`, `pack-sync`), reports `git config user.name`/`user.email` status, and summarizes `tools/gate/` / `config/tillr/gate-policy.json`.
 - `repo:tree-and-packages`: compact directory tree, Go modules (`go.mod`), and per-package symbol/test-name index (`*_test.go` test names + exported/key symbols).
-- `docs:index`: frontmatter (`status`, `stage`), title, H2 anchors, and `OQ-*` ledger IDs across `docs/` (including `docs/reference/operating-rulings.md` TOC and `docs/tillr/roadmap.md` priority summary).
+- `docs:index`: frontmatter (`status`, `stage`), title, H2 anchors, and `OQ-*` ledger IDs across `docs/` (including `docs/reference/operating-rulings.md` TOC and `docs/roadmap.md` priority summary).
 - `seat:intake-rules`: compact digest of `config/tillr/request-flaws.json` and `config/tillr/deny-list.json` when present.
 - `ops:open-defects`: bounded list of open `in-queue` / `blocked` items and active alarms from the store.
 
@@ -301,7 +301,7 @@ Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and
 
 ### Task pc17: Inherit epic and milestone slugs on synced items
 
-Extend document topic inheritance in `tools/tillr-item/item/` (`topics.go`, `sync.go`, `sync_design.go`, `companion_plan.go`) so items synced from `docs/tillr/roadmap.md` (or configured roadmaps), design documents, and companion plans inherit both frontmatter `tags` and the epic/milestone slug of their source document ([Section 2 item 1](./precomputed-context-and-incremental-digests.md#2-topics-tags-and-epics-for-context-preloading)).
+Extend document topic inheritance in `tools/tillr-item/item/` (`topics.go`, `sync.go`, `sync_design.go`, `companion_plan.go`) so items synced from `docs/roadmap.md` (or configured roadmaps), design documents, and companion plans inherit both frontmatter `tags` and the epic/milestone slug of their source document ([Section 2 item 1](./precomputed-context-and-incremental-digests.md#2-topics-tags-and-epics-for-context-preloading)).
 
 **Designer's mechanism (2026-12-16; the owner may overturn it).**
 - **Roadmap items** (`parseItemBlocks` / `parseItemBlocksScoped` in `sync.go`): merge frontmatter `tags`, any frontmatter `epic` values (`frontmatterValues(content, "epic")`), and the normalized slug (`headingSlug`) of the enclosing level-2 roadmap heading (`syncBlock.milestone`) when non-empty.

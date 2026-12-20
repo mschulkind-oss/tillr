@@ -300,7 +300,7 @@ plans from filing duplicate build items:
   item-graph nodes governed by a charter's policy table**: owned by
   [tillr-graph-is-the-path.md](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own).
 - **Declaring repository-specific landing steps and removing fork-specific code from the core**:
-  tracked as [Roadmap entry 3](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code), which
+  tracked as [Roadmap entry 3](../roadmap.md#2-a-core-that-carries-only-its-own-code), which
   awaits its own design starting from this document.
 - **Consumer packaging, single-dispatcher recipes, and the `tillr-watch` non-landing rule pack**:
   tracked in [the separable-parts reference](../reference/tillr-separable-parts.md#3-proposed-work).

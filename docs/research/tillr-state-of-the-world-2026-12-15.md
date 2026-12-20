@@ -8,7 +8,7 @@ tags: [research, reliability, state-of-the-world]
 
 **Point-in-time record, not a roadmap or current plan.** This preserves the 24-hour review
 delivered at 17:36 UTC on December 15, 2026. Later changes and results are not reflected.
-Use the [roadmap](../tillr/roadmap.md) for current priorities and the
+Use the [roadmap](../roadmap.md) for current priorities and the
 [reliability campaign](../tasks/reliability-campaign.md) for active evidence and restart criteria.
 
 ---

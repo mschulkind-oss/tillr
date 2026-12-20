@@ -14,7 +14,7 @@ import (
 	"unicode"
 )
 
-const roadmapPath = "docs/tillr/roadmap.md"
+const roadmapPath = "docs/roadmap.md"
 
 var (
 	nonCanonicalATXRe    = regexp.MustCompile(`(?m)^ {1,3}#{1,6}(?:[ \t]|$)|^#{1,6}\t`)

@@ -26,7 +26,7 @@ vantage:
 
 **Needs your ruling:** None. All five questions ([`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5)) were settled by the owner on 2026-12-07 in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Companion implementation plan](./drain-quota-burn-and-scope-controls-plan.md) (accepted build plan for Controls 1 through 4, tasks `qb1` through `qb8`), [the roadmap](../tillr/roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
+**Reads with:** [Companion implementation plan](./drain-quota-burn-and-scope-controls-plan.md) (accepted build plan for Controls 1 through 4, tasks `qb1` through `qb8`), [the roadmap](../roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
 
 ---
 

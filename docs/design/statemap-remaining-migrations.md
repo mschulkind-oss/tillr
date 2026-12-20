@@ -20,4 +20,4 @@ Start with runs and lanes in `tools/tillr-run/run/machines.go`. Compare old and 
 
 Inventory bridge delivery, conflict and rewrite calls, audit cycles and post-gate review. For each, identify the remaining handwritten transitions, check whether a generated router already governs them, and test parity before retiring a second implementation. Include recurring checks for drift. Do not regenerate the 15 existing specifications as new work.
 
-**Reads with:** [Core migration inventory](../tillr/roadmap.md#milestone-statemap-core-drain-migrations) and [liveness plan](./statemap-liveness-plan.md).
+**Reads with:** [Core migration inventory](../roadmap.md#milestone-statemap-core-drain-migrations) and [liveness plan](./statemap-liveness-plan.md).

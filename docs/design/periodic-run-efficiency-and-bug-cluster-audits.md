@@ -29,7 +29,7 @@ vantage:
 
 **Needs your ruling:** None: no question is open in this document. It holds 4 designer's decisions ([`D-PEA1`](#D-PEA1) through [`D-PEA4`](#D-PEA4) in [the Decision Ledger](#decision-ledger)), none of which is an owner ruling, and the owner may overturn any of them.
 
-**Reads with:** [Composable audit and meta-loops](../reference/composable-audit-loops.md) (`tillr-audit` verifier, `audit_cycles` receipts, and `bug-class-audit`), [Scheduled tasks](./scheduled-tasks.md) and [Scheduled tasks plan](./scheduled-tasks-plan.md) (`st4` in-place `--every` recurrence and `no_change` re-arm), [Operating rulings](../reference/operating-rulings.md) (whale optionality and Principle Zero), [Adaptive model routing and cache preservation](./adaptive-model-routing-and-cache-preservation.md) (`tillr-trace` efficiency rollups), and [the roadmap](../tillr/roadmap.md) (priority placement).
+**Reads with:** [Composable audit and meta-loops](../reference/composable-audit-loops.md) (`tillr-audit` verifier, `audit_cycles` receipts, and `bug-class-audit`), [Scheduled tasks](./scheduled-tasks.md) and [Scheduled tasks plan](./scheduled-tasks-plan.md) (`st4` in-place `--every` recurrence and `no_change` re-arm), [Operating rulings](../reference/operating-rulings.md) (whale optionality and Principle Zero), [Adaptive model routing and cache preservation](./adaptive-model-routing-and-cache-preservation.md) (`tillr-trace` efficiency rollups), and [the roadmap](../roadmap.md) (priority placement).
 
 ---
 

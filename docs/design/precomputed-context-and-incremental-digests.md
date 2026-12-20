@@ -22,7 +22,7 @@ vantage:
 
 # Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction
 
-**Status:** 2026-12-10. Accepted / `DECIDED` (see the [current priority sequence](../tillr/roadmap.md#current-priority-sequence)). Tree surveyed at `54e7ba32`.
+**Status:** 2026-12-10. Accepted / `DECIDED` (see the [current priority sequence](../roadmap.md#ordering-basis)). Tree surveyed at `54e7ba32`.
 
 > **In short.** Decision seats (`classify`, `triage`, `review`, `compliance`) currently start cold on every run and spend 3x more turns running read-only `rg`/`bash` archaeology than `build` spends writing code. Instead of rediscovering the repository on every item, `tillr` should maintain a DAG of parameterized, concrete context questions keyed by topic/epic/tag, serve cached digests plus exact git-commit deltas (`base_sha..head_sha`) on demand, compact deltas incrementally when they cross a threshold, and enforce strict turn caps on decision seats.
 
@@ -60,7 +60,7 @@ Today an item enters `classify` or `build` with only its title, body, and option
 Under this design, every item carries an ordered list of **topic tags** (empty allowed):
 
 1. **Deterministic inheritance (zero LLM cost):**
-   - Items synced from `docs/tillr/roadmap.md` or a design/plan doc automatically inherit the frontmatter `tags` and epic/milestone slug of their source document.
+   - Items synced from `docs/roadmap.md` or a design/plan doc automatically inherit the frontmatter `tags` and epic/milestone slug of their source document.
    - Items filed from `tillr-item request` or `tillr-item idea` accept optional `--topic <tag>` (repeatable) and also match deterministic path-prefix rules (for example, mentions of `tools/statemap` map to topic `statemap`).
    - Watch alerts inherit the topic tags of their subject item, plus the alert rule family (for example, `gate-timing`, `trunk-red`, `retry-loop`).
 2. **Preload resolution:** Before launching a seat, the drain resolves the item's topic tags against the **Context DAG** to select the exact set of context nodes to attach (always including the tiny repo-wide Repo Digest, plus matched topic digests up to a hard byte budget, default `24 KiB` total).
@@ -87,7 +87,7 @@ max_bytes:        4096
 1. **Deterministic leaf nodes (`kind: "deterministic"`, zero LLM cost, sub-second):**
    - `repo-map`: Go module and package directory tree with 1-line package doc comments and binary entry points.
    - `design-index`: active `docs/design/` frontmatter index (`title`, `status`, `stage`, `tags`, `summary`, open `OQ-*` count), filterable by `{topic}`.
-   - `roadmap-index`: `docs/tillr/roadmap.md` milestone headings and priority order.
+   - `roadmap-index`: `docs/roadmap.md` milestone headings and priority order.
    - `open-defects`: active `in-queue`/`blocked` defects and recent trunk proof status from `.tillr/state.db`.
 2. **Synthesized digest nodes (`kind: "llm-digest"`, incrementally maintained):**
    - Answer higher-order architectural questions ("what invariants govern `{topic}`?", "what are the known test traps in `{module}`?", "what is the current state of epic `{epic}`?") by reading their `depends_on` leaf nodes and `watch_paths`.

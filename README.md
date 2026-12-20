@@ -34,7 +34,7 @@ While `tillr` runs, you talk to **the whale**—the coordinating AI session that
 - `tools/gate` — the declared checks `tillr-gate` runs (`tools/gate/checks/*.json`); `just done` runs the full local gate.
 - `tools/observatory`, `tools/tillr-view` — the web view (`just observatory`).
 - `config/tillr`, [`.tillr.toml`](.tillr.toml) — policy and per-repository configuration.
-- `docs/design`, `docs/reference`, `docs/tillr` — designs, references, and [the roadmap](docs/tillr/roadmap.md).
+- `docs/design`, `docs/reference`, `docs/tillr` — designs, references, and [the roadmap](docs/roadmap.md).
 - `yolo-packs/tillr` — the yolo pack that puts the eleven `tillr*` launchers on `PATH` and ships the skills and a docs snapshot.
 - `.agents/skills`, `hooks`, `tests` — agent skills, git hooks, and repository-level tests.
 

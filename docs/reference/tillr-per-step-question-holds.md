@@ -184,7 +184,7 @@ Four layers catch or recover from a missed dependency (in addition to the pre-la
 
 ### 4.3 Live roadmap projection
 
-Tracked `docs/tillr/roadmap.md` and `<topic>.md` receive zero per-landing churn commits as tasks finish. Live per-entry progress is projected on demand by `tillr view waiting --by-roadmap` and `GET /api/v1/roadmap` (`tools/tillr-view/roadmap_payload.go`, `internal/roadmaporder/roadmap_order.go`), joining the mirrored roadmap's ordered design list (using the same `[sync] design_dirs`, `"reference"`, and `excludedSections` rules as `tillr item sync`) with `questionRollups` to report each entry's `status` (`partly built`, `built`, or `not planned`), `rollup`, and `waiting` tasks.
+Tracked `docs/roadmap.md` and `<topic>.md` receive zero per-landing churn commits as tasks finish. Live per-entry progress is projected on demand by `tillr view waiting --by-roadmap` and `GET /api/v1/roadmap` (`tools/tillr-view/roadmap_payload.go`, `internal/roadmaporder/roadmap_order.go`), joining the mirrored roadmap's ordered design list (using the same `[sync] design_dirs`, `"reference"`, and `excludedSections` rules as `tillr item sync`) with `questionRollups` to report each entry's `status` (`partly built`, `built`, or `not planned`), `rollup`, and `waiting` tasks.
 
 ---
 
