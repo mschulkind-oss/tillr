@@ -2,16 +2,15 @@
 title: "Preventative shell shims and run boundaries for tillr lane workers"
 status: implemented
 stage: CURRENT
-updated: 2026-12-09
+updated: 2026-12-20
 tags:
   - tillr
   - run
   - drain
   - safety
   - shims
-  - design
+  - reference
 summary: "Replaces post-hoc boundary crashes and advisory brief rules with preventative per-run command shims (PATH wrappers chained ahead of yolo-jail's block directory plus a BASH_ENV kill-builtin wrapper) injected by tillr-run, backed by per-run PID and mount isolation wherever the kernel permits it."
-next: "None — all seven implementation tasks (t1–t7) are built (t1–t5 in df35b7da94ec; t6 and t7 in a2f021683f3f)."
 depends-on:
   - ../tillr/decision-provenance-review.md
   - ../design/tillr-vocabulary.md
