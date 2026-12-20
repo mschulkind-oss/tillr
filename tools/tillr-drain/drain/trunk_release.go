@@ -483,6 +483,74 @@ func (l *Loop) closedBlockerLandedFix(ctx context.Context, r *store.Reader, bloc
 	return "", false, nil
 }
 
+// unansweredClaimRun returns the run id of an item's latest finished run when that run is a
+// claim-* run that neither a retry supersedes nor a trunk-already-red or tooling-defect refusal
+// acquits: the same rule tillr-item applies when it refuses a blocked item's move. It returns
+// "" for every other item.
+func unansweredClaimRun(r *store.Reader, itemID string) (string, error) {
+	var runID string
+	err := r.QueryRow(
+		`SELECT run_id FROM runs
+		  WHERE item_id = ? AND state IN ('exited', 'failed-to-start', 'timed-out', 'succeeded', 'failed', 'interrupted', 'cancelled')
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC
+		  LIMIT 1`,
+		itemID,
+	).Scan(&runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(runID, "claim-") {
+		return "", nil
+	}
+	var superseded bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM retries WHERE item_id = ? AND supersedes_run_id = ?)`, itemID, runID).Scan(&superseded); err != nil {
+		return "", err
+	}
+	if superseded {
+		return "", nil
+	}
+	// Only the latest refusal decides, as tillr-item's isRunAcquittedByRepair does.
+	var step sql.NullString
+	err = r.QueryRow(
+		`SELECT json_extract(payload, '$.step')
+		   FROM events
+		  WHERE kind = 'drain.refusal' AND object_type = 'run' AND object_id = ?
+		  ORDER BY seq DESC
+		  LIMIT 1`,
+		runID,
+	).Scan(&step)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if step.Valid && (step.String == "trunk-already-red" || step.String == "tooling-defect") {
+		return "", nil
+	}
+	return runID, nil
+}
+
+func claimHeldInTx(r *store.Reader, id string) (bool, error) {
+	var state string
+	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, id).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state != StateBlocked {
+		return false, nil
+	}
+	runID, err := unansweredClaimRun(r, id)
+	return runID != "", err
+}
+
+// releaseTrunkBeforeWrite is a test seam: it runs after the read phase and before the write
+// transaction, so a test can seed a claim run that only the write's recheck sees.
+var releaseTrunkBeforeWrite func()
+
 func trunkAcquittedWait(wait item.WaitingOn) bool {
 	fixer, ok := strings.CutPrefix(wait.Waiter, "item:")
 	return ok && IsTrunkFixer(fixer)
@@ -568,6 +636,16 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 		for _, row := range rows {
 			rowState[row.ItemID] = row.State
 			if row.State != StateBlocked {
+				continue
+			}
+			// A blocked item whose latest finished run is an unanswered claim-* run is held
+			// on its own: no release move is attempted, so the pass neither fails nor
+			// releases any other item.
+			claimed, err := unansweredClaimRun(r, row.ItemID)
+			if err != nil {
+				return err
+			}
+			if claimed != "" {
 				continue
 			}
 			state, err := l.releasableItemWait(gctx, r, row.ItemID)
@@ -660,6 +738,9 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 	var retired []missingCandidate
 	landedFixes := append([]landedTestFix(nil), preReleasedFixes...)
 	if len(ready) > 0 || len(missing) > 0 {
+		if releaseTrunkBeforeWrite != nil {
+			releaseTrunkBeforeWrite()
+		}
 		err = writeGatheredFrom(ctx, s, facts, func(ctx context.Context, tx *store.Tx) error {
 			var curWorks map[string]*pendingWork
 			if len(missing) > 0 {
@@ -672,6 +753,13 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			at := l.cfg.Now().UTC()
 			handledMissing := map[string]bool{}
 			for _, id := range ready {
+				claimed, err := claimHeldInTx(tx.Reader(), id)
+				if err != nil {
+					return err
+				}
+				if claimed {
+					continue
+				}
 				state, err := l.releasableItemWait(ctx, tx.Reader(), id)
 				if err != nil {
 					return err
@@ -731,6 +819,13 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			}
 			for id, m := range missing {
 				if handledMissing[id] {
+					continue
+				}
+				held, err := claimHeldInTx(tx.Reader(), id)
+				if err != nil {
+					return err
+				}
+				if held {
 					continue
 				}
 				if w := curWorks[id]; w != nil && !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == m.runID && w.Candidate != nil && w.Candidate.HeadSHA == m.headSHA {
