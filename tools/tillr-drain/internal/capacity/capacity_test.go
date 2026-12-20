@@ -99,7 +99,7 @@ func TestComputeAllSevenIdleReasonsAndSumInvariant(t *testing.T) {
 				ActiveOrdinary: 0,
 				HeldReasons: []string{
 					"trunk-rewritten: abc123",
-					"held behind release cutoff 2026-12-01",
+					"held behind milestone cutoff 2026-12-01",
 					"icebox: parked",
 					"backend-missing: codex",
 					"gate-stalled",

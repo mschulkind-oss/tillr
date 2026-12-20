@@ -1,10 +1,9 @@
 machine heavy_proof
   package heavy
   rationale:
-    Trunk-proof, green-ref, per-check watermark, and release-mode stabilization
-    lifecycle across tools/tillr/heavy, tools/tillr-drain/heavyrun, and
+    Trunk-proof, green-ref, and per-check watermark lifecycle across tools/tillr/heavy, tools/tillr-drain/heavyrun, and
     tools/tillr-drain/drain. Replaces scattered status, watermark, and
-    release-mode conditionals with a statically verified transition graph and
+    proof conditionals with a statically verified transition graph and
     compile-time checked Go Handlers/Step router.
 
 state unjudged initial
@@ -49,14 +48,8 @@ state green_ref_at_tip
 state green_ref_rewritten
   rationale: refs/tillr/green is not an ancestor of the trunk tip because trunk history was rewritten.
 
-state release_inactive initial
-  rationale: Release stabilization mode is disabled; ordinary landings proceed normally and heavy failures follow the configured decouple policy (whether a red heavy gate blocks ordinary landings or only files repair items).
-
-state release_active
-  rationale: Release stabilization mode is active; non-stabilization landings are held and heavy failures are not decoupled until heavy gate passes.
-
 state retired terminal
-  rationale: Proof, watermark, green-ref, or release-mode lifecycle is retired on shutdown; no outgoing transitions are permitted.
+  rationale: Proof, watermark, and green-ref lifecycle is retired on shutdown; no outgoing transitions are permitted.
 
 event begin_proof
   input  { TipSHA string, BaseSHA string, LockBusy bool, ExclusiveActive bool, RestartPending bool, CadenceDue bool, CleanupUnconfirmed bool, TipEqualsBase bool, ReusedRed bool }
@@ -64,7 +57,7 @@ event begin_proof
 
 event finish_proof
   input  { TipSHA string, RunResult string, Cancelled bool, Superseded bool, RunnerFault bool, Detail string }
-  output { Result string, ShouldClearReleaseMode bool, ShouldAdvanceGreen bool }
+  output { Result string, ShouldAdvanceGreen bool }
 
 event project_status
   input  { ActiveRunning bool, RunResult string, RunDetail string, RewriteDetail string, RunningTip string }
@@ -81,18 +74,6 @@ event evaluate_green_ref
 event advance_green_ref
   input  { OldGreen string, CandidateGreen string, TipCommit string, IsAncestorOfOld bool }
   output { ShouldAdvance bool, TargetCommit string, CASOld string }
-
-event set_release_mode
-  input  { Enabled bool, Source string, Actor string, Reason string }
-  output { Enabled bool, Changed bool }
-
-event clear_release_mode_on_green
-  input  { RunResult string, TipSHA string }
-  output { ShouldClear bool }
-
-event evaluate_release_gate
-  input  { IsStabilizationItem bool, DecoupleTrunkPolicy bool }
-  output { HoldLanding bool, DecoupleHeavyFailures bool }
 
 event retire_lifecycle
   input  { Reason string }
@@ -463,84 +444,9 @@ subsystem green_ref_lifecycle
     witness "green_ref_advance_blocked"
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
 
-subsystem release_mode_lifecycle
-  rationale:
-    Governs release stabilization mode activation, landing hold/admission,
-    decouple policy override, and automatic clearing when the heavy gate
-    passes on trunk.
-
-  from release_inactive on set_release_mode -> release_active
-    guard   WantReleaseModeEnabled
-    effect  EnableReleaseMode
-    actor   operator
-    witness "release_mode_enabled"
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"
-
-  from release_inactive on set_release_mode -> release_inactive
-    guard   WantReleaseModeDisabled
-    effect  KeepReleaseModeDisabled
-    actor   operator
-    witness "release_mode_unchanged_disabled"
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"
-
-  from release_active on set_release_mode -> release_inactive
-    guard   WantReleaseModeDisabled
-    effect  DisableReleaseMode
-    actor   operator
-    witness "release_mode_disabled"
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"
-
-  from release_active on set_release_mode -> release_active
-    guard   WantReleaseModeEnabled
-    effect  KeepReleaseModeEnabled
-    actor   operator
-    witness "release_mode_unchanged_enabled"
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"
-
-  from release_active on clear_release_mode_on_green -> release_inactive
-    guard   IsHeavyGreenForReleaseClear
-    effect  ClearReleaseModeOnGreen
-    actor   drain
-    witness "heavy_gate_green_cleared_release_mode"
-    code    "(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go"
-
-  from release_active on clear_release_mode_on_green -> release_active
-    guard   IsHeavyNotGreenForReleaseClear
-    effect  RetainReleaseModeOnNonGreen
-    actor   drain
-    witness "release_mode_retained_until_green"
-    code    "(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go"
-
-  from release_inactive on clear_release_mode_on_green -> release_inactive
-    effect  ReleaseModeAlreadyInactive
-    actor   drain
-    witness "release_mode_inactive"
-    code    "(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go"
-
-  from release_active on evaluate_release_gate -> release_active
-    guard   IsNonStabilizationItem
-    effect  HoldOrdinaryLandingInReleaseMode
-    actor   drain
-    witness "release_mode_holds_ordinary_landing"
-    code    "(*Loop).holdReleaseMode in tools/tillr-drain/drain/heavycadence_bridge.go"
-
-  from release_active on evaluate_release_gate -> release_active
-    guard   IsStabilizationItemAllowed
-    effect  AllowStabilizationLandingInReleaseMode
-    actor   drain
-    witness "release_mode_admits_stabilization"
-    code    "(*Loop).decoupleHeavyFailures in tools/tillr-drain/drain/heavycadence_bridge.go"
-
-  from release_inactive on evaluate_release_gate -> release_inactive
-    effect  AllowNormalLandingOutsideReleaseMode
-    actor   drain
-    witness "release_mode_inactive_normal_landing"
-    code    "(*Loop).decoupleHeavyFailures in tools/tillr-drain/drain/heavycadence_bridge.go"
-
 subsystem lifecycle_retirement
   rationale:
-    Retires non-terminal heavy-proof, watermark, green-ref, and release-mode
-    states cleanly to the terminal retired state.
+    Retires non-terminal heavy-proof, watermark, and green-ref states cleanly to the terminal retired state.
 
   from unjudged on retire_lifecycle -> retired
     effect  RetireLifecycle
@@ -606,13 +512,3 @@ subsystem lifecycle_retirement
     effect  RetireLifecycle
     actor   drain
     code    "DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go"
-
-  from release_inactive on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"
-
-  from release_active on retire_lifecycle -> retired
-    effect  RetireLifecycle
-    actor   drain
-    code    "SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go"

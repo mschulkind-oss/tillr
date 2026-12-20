@@ -79,7 +79,7 @@ func ShouldRun(
 	policy testbudgets.HeavyCadencePolicy,
 	st State,
 	greenSHA, tipSHA string,
-	releaseMode bool,
+	_ bool,
 	now time.Time,
 ) (bool, string, error) {
 	if tipSHA == "" || tipSHA == greenSHA {
@@ -87,9 +87,6 @@ func ShouldRun(
 	}
 	if skip, err := heavy.IsTrunkProofDisableCommit(ctx, root, tipSHA); err == nil && skip {
 		return false, "trunk-proof-disable-commit", nil
-	}
-	if releaseMode {
-		return true, "release-mode", nil
 	}
 	if !policy.Enabled() {
 		return true, "every-landing", nil

@@ -100,14 +100,14 @@ func ClassifyHoldReason(reason string) string {
 		return ReasonNoEligibleWork
 
 	case "trunk-broken", "trunk-unproved", "red-cap", "trunk-path-dirty",
-		"trunk-rewritten", "release-mode", "fixer-package-busy",
+		"trunk-rewritten", "fixer-package-busy",
 		"obstacle-trunk", "over-budget-throttle", "unrelated-failure-stop",
 		"conflict-repair-staging-failed":
 		return ReasonTrunkRepairLock
 
 	case "shared-path-held", "fence-overlap", "fork-held", "no-fence",
 		"boundary-scope-escape", "node-scope-outside-fence",
-		"held behind release cutoff", "exclusive-busy", "exclusive-active",
+		"held behind milestone cutoff", "exclusive-busy", "exclusive-active",
 		"exclusive-waiting", "worktree-bound", "waits on a desk",
 		"waits on the document's desk":
 		return ReasonPathFence
@@ -140,8 +140,8 @@ func ClassifyHoldReason(reason string) string {
 }
 
 func baseReason(reason string) string {
-	if strings.HasPrefix(reason, "held behind release cutoff ") {
-		return "held behind release cutoff"
+	if strings.HasPrefix(reason, "held behind milestone cutoff ") {
+		return "held behind milestone cutoff"
 	}
 	if i := strings.Index(reason, ": "); i >= 0 {
 		return reason[:i]

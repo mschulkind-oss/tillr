@@ -15,11 +15,11 @@ import (
 
 const cutoffRuntimeValue = `{"target":"v0.9","kind":"milestone","rank":"am","item_id":"item-2","milestone":"v0.9: Reliable local storage"}`
 
-// seedCutoff writes an active release cutoff into the harness store, as the drain's operator does.
+// seedCutoff writes an active milestone cutoff into the harness store, as the drain's operator does.
 func seedCutoff(h *serveHarness) {
 	h.exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`)
 	h.exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES(?,?,?,?,?)`,
-		heavy.ReleaseCutoffKey, cutoffRuntimeValue, "operator", "2026-12-03T12:00:00Z", "owner")
+		heavy.CutoffKey, cutoffRuntimeValue, "operator", "2026-12-03T12:00:00Z", "owner")
 }
 
 // fakeCutoffPlanner replaces the planner seam for one test. It answers raw, or err when err is set,

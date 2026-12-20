@@ -24,8 +24,8 @@ func cutoffSplitFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 				ELSE '' END`)
 		return err
 	})
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 	return f, l
 }

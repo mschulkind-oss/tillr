@@ -82,12 +82,9 @@ export function LoopSummary({ drain, passes, error, readError, snapshot, now = D
         {!alive && ended ? <span>Stop explanation not recorded. {STOP_GUIDANCE[drain?.last_stop_reason ?? ""] ?? "Owner updates the reader for this stop reason before restarting"}</span> : null}
       </>}
     </div>
-    {drain?.release_mode?.enabled ? <p className="loop-summary__release-mode" role="status">
-      <strong>Release stabilization mode (v1):</strong> holding new ordinary merges to trunk until the heavy gate passes cleanly.
-    </p> : null}
-    {drain?.release_mode?.cutoff ? <p className="loop-summary__release-mode" role="status">
-      <strong>Release cutoff ({drain.release_mode.cutoff.target}):</strong> holding ordinary items ranked after <code>{drain.release_mode.cutoff.rank}</code>
-      {drain.release_mode.cutoff.milestone ? <> (milestone {drain.release_mode.cutoff.milestone})</> : null}.
+    {drain?.cutoff?.cutoff ? <p className="loop-summary__cutoff" role="status">
+      <strong>Milestone cutoff ({drain.cutoff.cutoff.target}):</strong> holding ordinary items ranked after <code>{drain.cutoff.cutoff.rank}</code>
+      {drain.cutoff.cutoff.milestone ? <> (milestone {drain.cutoff.cutoff.milestone})</> : null}.
     </p> : null}
     {repeated ? <p className="loop-summary__repeated" role="status">
       <strong>{alive ? "Stuck drain (restarted after repeated exits)" : "Stuck drain"}:</strong>{" "}

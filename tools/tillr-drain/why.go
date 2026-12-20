@@ -223,9 +223,9 @@ func whyFace(args []string) int {
 						QuestionsIndexLine string                        `json:"questions_index_line,omitempty"`
 						QuestionsIndex     *drain.QuestionsIndexStatus   `json:"questions_index,omitempty"`
 						ProcessPriority    *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
-						ReleaseMode        *heavy.ReleaseModeState       `json:"release_mode,omitempty"`
+						Cutoff             *heavy.CutoffState            `json:"cutoff,omitempty"`
 						drain.WhyRow
-					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.ProcessPriority, answer.ReleaseMode, row}
+					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.ProcessPriority, answer.Cutoff, row}
 				}
 				if err := enc.Encode(report); err != nil {
 					return fail(drain.Externalf("writing why: %v", err))
@@ -241,7 +241,7 @@ func whyFace(args []string) int {
 					if line := formatWhyDraining(answer.Draining); line != "" {
 						fmt.Println(line)
 					}
-					if line := formatWhyReleaseMode(answer.ReleaseMode); line != "" {
+					if line := formatWhyCutoff(answer.Cutoff); line != "" {
 						fmt.Println(line)
 					}
 					fmt.Println(answer.Summary.String())
@@ -351,7 +351,7 @@ func whyFace(args []string) int {
 		if line := formatWhyDraining(answer.Draining); err == nil && line != "" {
 			_, err = fmt.Fprintln(os.Stdout, line)
 		}
-		if line := formatWhyReleaseMode(answer.ReleaseMode); err == nil && line != "" {
+		if line := formatWhyCutoff(answer.Cutoff); err == nil && line != "" {
 			_, err = fmt.Fprintln(os.Stdout, line)
 		}
 		if err == nil && answer.DispatchStopLine != "" {
@@ -613,26 +613,18 @@ func measureWhyWorktreesFromInputs(root, laneRoot string, inUse map[string]bool,
 	return snap
 }
 
-func formatWhyReleaseMode(rm *heavy.ReleaseModeState) string {
-	if rm == nil || (!rm.Enabled && rm.Cutoff == nil) {
+func formatWhyCutoff(state *heavy.CutoffState) string {
+	if state == nil || state.Cutoff == nil {
 		return ""
 	}
-	var parts []string
-	if rm.Enabled {
-		parts = append(parts, "stabilization=enabled")
+	c := fmt.Sprintf("milestone cutoff %s (kind=%s rank=%s", state.Cutoff.Target, state.Cutoff.Kind, state.Cutoff.Rank)
+	if state.Cutoff.ItemID != "" {
+		c += " item=" + state.Cutoff.ItemID
 	}
-	if rm.Cutoff != nil {
-		c := fmt.Sprintf("cutoff=%s (kind=%s rank=%s", rm.Cutoff.Target, rm.Cutoff.Kind, rm.Cutoff.Rank)
-		if rm.Cutoff.ItemID != "" {
-			c += " item=" + rm.Cutoff.ItemID
-		}
-		if rm.Cutoff.Milestone != "" {
-			c += fmt.Sprintf(" milestone=%q", rm.Cutoff.Milestone)
-		}
-		c += ")"
-		parts = append(parts, c)
+	if state.Cutoff.Milestone != "" {
+		c += fmt.Sprintf(" milestone=%q", state.Cutoff.Milestone)
 	}
-	return "release mode: " + strings.Join(parts, "; ")
+	return c + ")"
 }
 
 func formatWhyWorktrees(w *worktreebudget.Snapshot) string {

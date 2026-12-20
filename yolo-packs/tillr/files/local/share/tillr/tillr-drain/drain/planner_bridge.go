@@ -479,12 +479,12 @@ func heldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	return internalplanner.HeldByDispatchScope(r, itemID)
 }
 
-func heldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error) {
-	return internalplanner.HeldBehindReleaseCutoffByID(r, itemID)
+func heldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, error) {
+	return internalplanner.HeldBehindMilestoneCutoffByID(r, itemID)
 }
 
-// BelowReleaseCutoffIDs names the items the active release cutoff holds behind it (see
-// internal/planner.BelowReleaseCutoffIDs).
-func BelowReleaseCutoffIDs(r *store.Reader) (map[string]bool, bool, error) {
-	return internalplanner.BelowReleaseCutoffIDs(r)
+// BelowMilestoneCutoffIDs names the items the active milestone cutoff holds behind it (see
+// internal/planner.BelowMilestoneCutoffIDs).
+func BelowMilestoneCutoffIDs(r *store.Reader) (map[string]bool, bool, error) {
+	return internalplanner.BelowMilestoneCutoffIDs(r)
 }

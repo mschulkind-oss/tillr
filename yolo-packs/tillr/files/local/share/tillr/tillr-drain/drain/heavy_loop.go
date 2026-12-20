@@ -225,17 +225,6 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	if tip != "" {
 		l.heavyState.Wanted = tip
 	}
-	if !l.heavyState.Running && tip != "" && l.heavyState.Attempted == tip {
-		l.heavyState.Mu.Unlock()
-		if l.unjudgedReleaseNeedsProof(ctx, tip) {
-			l.heavyState.Mu.Lock()
-			if !l.heavyState.Running && l.heavyState.Attempted == tip {
-				l.heavyState.Attempted = ""
-			}
-		} else {
-			l.heavyState.Mu.Lock()
-		}
-	}
 	defer l.heavyState.Mu.Unlock()
 	if l.heavyState.Running || (tip != "" && l.heavyState.Attempted == tip) || exclusiveActive {
 		return nil
@@ -494,7 +483,6 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 	l.recordHeavyCadenceRun(ctx, run)
 	if run.Result == "green" || run.Result == "passed" {
 		l.offerGreenAdvance(ctx, run.TipSHA)
-		l.clearReleaseModeOnGreen(ctx, run.TipSHA)
 	}
 	if disabled := disabledByRun(run); len(disabled) > 0 {
 		selectors := make([]string, 0, len(disabled))

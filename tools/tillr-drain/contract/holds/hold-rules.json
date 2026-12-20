@@ -472,10 +472,10 @@
     "handler_id": "drain:dispatchReady"
   },
   {
-    "reason": "held behind release cutoff",
+    "reason": "held behind milestone cutoff",
     "class": "parked",
     "where": "queue",
-    "mover": "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff",
+    "mover": "the owner; clear or advance the milestone cutoff with tillr-drain cutoff --clear",
     "handler_kind": "owner",
     "handler_id": "rung:owner:parked"
   },
@@ -958,14 +958,6 @@
     "mover": "the heavy runner; prove trunk or file its fixer",
     "handler_kind": "drain",
     "handler_id": "drain:proveTrunkOrFileFixer"
-  },
-  {
-    "reason": "release-mode",
-    "class": "waits on work",
-    "where": "queue",
-    "mover": "release mode stabilization; wait for the heavy gate to turn green or disable release mode",
-    "handler_kind": "owner",
-    "handler_id": "rung:owner:parked"
   },
   {
     "reason": "repeated-unfixed-criterion",

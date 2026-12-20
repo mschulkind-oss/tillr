@@ -288,8 +288,8 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 		payload.Profile = prof
 	}
 	if *src.store != "" {
-		if rm, err := heavy.ReadReleaseMode(context.Background(), *src.store); err == nil && (rm.Enabled || rm.Cutoff != nil) {
-			payload.ReleaseMode = &rm
+		if rm, err := heavy.ReadCutoff(context.Background(), *src.store); err == nil && rm.Cutoff != nil {
+			payload.Cutoff = &rm
 			if cutoffActive(rm) {
 				// The planner's split is read only while a cutoff is active. A split the planner
 				// cannot give is reported as a fault; the status still answers.

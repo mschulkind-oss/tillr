@@ -134,7 +134,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("waiting")
 	path := fs.String("store", "", "the store to read (required)")
 	asJSON := fs.Bool("json", false, "print the waiting rows as JSON instead of a table")
-	history := fs.Bool("history", false, "read recorded decisions instead of the current planner (also supports older stores); the planner is asked only for the cutoff split while a release cutoff is active")
+	history := fs.Bool("history", false, "read recorded decisions instead of the current planner (also supports older stores); the planner is asked only for the cutoff split while a milestone cutoff is active")
 	policyRef := fs.String("policy", "", "the loop's policy file; absent means no-policy")
 	lanesArg := fs.String("lanes", "", "comma-separated lanes offered by the loop (default: all store lanes)")
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")

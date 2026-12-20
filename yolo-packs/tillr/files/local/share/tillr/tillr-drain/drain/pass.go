@@ -367,9 +367,9 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			identifyDecision(&d)
 			return d, nil
 		}
-		// A release cutoff holds continuations too: a loop restart resumes Ready work without
+		// A milestone cutoff holds continuations too: a loop restart resumes Ready work without
 		// fresh planning, so the same predicate `tillr-drain why` uses must gate it here.
-		if holdReason, err := heldBehindReleaseCutoffByID(r, d.ItemID); err != nil {
+		if holdReason, err := heldBehindMilestoneCutoffByID(r, d.ItemID); err != nil {
 			return Decision{}, err
 		} else if holdReason != "" {
 			d.Action, d.Reason, d.From, d.To = ActionHold, holdReason, "held", ""
@@ -2306,14 +2306,14 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if holdReason != "" {
 				return decline(holdReason, "change or clear dispatch_intake_sources with tillr-drain dispatch-scope")
 			}
-			// The release cutoff is re-read in this claim transaction too: a cutoff set after
+			// The milestone cutoff is re-read in this claim transaction too: a cutoff set after
 			// planning must hold the dispatch, as `tillr-drain why` would report it now.
-			cutoffHold, cutoffErr := heldBehindReleaseCutoffByID(tx.Reader(), d.ItemID)
+			cutoffHold, cutoffErr := heldBehindMilestoneCutoffByID(tx.Reader(), d.ItemID)
 			if cutoffErr != nil {
 				return cutoffErr
 			}
 			if cutoffHold != "" {
-				return decline(cutoffHold, "clear the release cutoff with tillr-drain release-mode --clear-cutoff, or move --stop-after past this item")
+				return decline(cutoffHold, "clear the milestone cutoff with tillr-drain cutoff --clear, or move --stop-after past this item")
 			}
 		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && d.RunRequest != nil {
@@ -5600,7 +5600,7 @@ var effectfulPassSteps = []effectfulPassStep{
 	},
 }
 
-// observeCutoffStalled records whether the drain is stalled above an active release cutoff:
+// observeCutoffStalled records whether the drain is stalled above an active milestone cutoff:
 // stuck holds remain above it while nothing runs or is ready anywhere in the loop. A running or
 // ready item below the cutoff keeps the condition clear. It classifies the same plans
 // the why summary does (cutoffsplit.Classify over the planner's membership), so the alert and
@@ -5620,11 +5620,11 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 		return err
 	}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		var rm heavy.ReleaseModeState
-		if err := heavy.ReadReleaseModeFromReader(r, &rm); err != nil {
+		var rm heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &rm); err != nil {
 			return err
 		}
-		membership, active, err := BelowReleaseCutoffIDs(r)
+		membership, active, err := BelowMilestoneCutoffIDs(r)
 		if err != nil || !active {
 			return err
 		}

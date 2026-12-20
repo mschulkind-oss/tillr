@@ -57,7 +57,7 @@ gate-replay
 gate-stall-rerun
 gate-stalled
 harness-refused
-held behind release cutoff
+held behind milestone cutoff
 host-boundary-violation
 icebox
 idea-no-outcome
@@ -118,7 +118,6 @@ questions-unknown
 readmission-exhausted
 ready
 red-cap
-release-mode
 repeated-unfixed-criterion
 repeating-call
 report-missing

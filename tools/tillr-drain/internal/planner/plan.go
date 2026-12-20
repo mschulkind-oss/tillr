@@ -878,7 +878,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var backendCaps, seatCaps map[string]int
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
-	var releaseState heavy.ReleaseModeState
+	var cutoffState heavy.CutoffState
 	var dispatchScopeActive bool
 	var dispatchSources []string
 	var dispatchRules runtimeconfig.ResolvedDispatchScopeRules
@@ -907,7 +907,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return storelog.ReadFailure(err)
 			}
 		}
-		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
+		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
 			return storelog.ReadFailure(err)
 		}
 		storedSources, sourcesSet, err := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(r)
@@ -1178,8 +1178,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:                unproved,
 			liveFailed:              liveFailed,
-			releaseMode:             releaseState.Enabled,
-			releaseCutoff:           releaseState.Cutoff,
+			milestoneCutoff:         cutoffState.Cutoff,
 			dispatchScopeActive:     dispatchScopeActive,
 			dispatchIntakeSources:   dispatchScopeSet,
 			admittedByDispatchScope: admittedByDispatchScope,
@@ -1891,10 +1890,6 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 			if err != nil {
 				return nil, nil, storelog.ReadFailure(err)
-			}
-			if p.releaseMode && decision.Action == runhistory.ActionJudge && work.Candidate != nil && work.Gated && !work.JudgeLanded && !drainmodel.IsReleaseStabilizationItem(item.ItemID) {
-				decision.From, decision.To, decision.Action, decision.Reason = "candidate", "", drainmodel.ActionHold, drainmodel.ReasonReleaseMode
-				identifyDecision(&decision)
 			}
 			if p.pausedBlocked[item.ItemID] && (decision.Action == runhistory.ActionSettle || decision.Action == runhistory.ActionJudge) && !decision.WorkflowRelease {
 				from := "running"
@@ -2675,8 +2670,7 @@ type Planner struct {
 	MaskedWorkers           map[string]Decision
 	Definition              *definition.Definition
 	charterSyncError        string
-	releaseMode             bool
-	releaseCutoff           *heavy.ReleaseCutoff
+	milestoneCutoff         *heavy.MilestoneCutoff
 	dispatchScopeActive     bool
 	dispatchIntakeSources   map[string]bool
 	admittedByDispatchScope map[string]bool
@@ -2923,14 +2917,14 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 //
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
-func (p *planner) heldBehindReleaseCutoff(item ItemRow) string {
-	return releaseCutoffHold(p.releaseCutoff, item)
+func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
+	return milestoneCutoffHold(p.milestoneCutoff, item)
 }
 
-// releaseCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
-// continuation gate (pendingDecisionInternal, via HeldBehindReleaseCutoffByID) both answer
+// milestoneCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
+// continuation gate (pendingDecisionInternal, via HeldBehindMilestoneCutoffByID) both answer
 // through it, so a restarted loop holds exactly what `tillr-drain why` reports.
-func releaseCutoffHold(cutoff *heavy.ReleaseCutoff, item ItemRow) string {
+func milestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
 	if cutoff == nil || cutoff.Rank == "" {
 		return ""
 	}
@@ -2952,18 +2946,18 @@ func releaseCutoffHold(cutoff *heavy.ReleaseCutoff, item ItemRow) string {
 	if item.Rank != "" && item.Rank <= cutoff.Rank {
 		return ""
 	}
-	return drainmodel.ReasonHeldBehindReleaseCutoff + " " + cutoff.Target
+	return drainmodel.ReasonHeldBehindMilestoneCutoff + " " + cutoff.Target
 }
 
-// HeldBehindReleaseCutoffByID evaluates the stored release cutoff for one item with the same
+// HeldBehindMilestoneCutoffByID evaluates the stored milestone cutoff for one item with the same
 // predicate as the planner. It is the dispatch gate for pending continuations, which bypass
 // fresh planning (and so survive a loop restart unchecked) unless this is consulted.
-func HeldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error) {
+func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, error) {
 	if r == nil || itemID == "" {
 		return "", nil
 	}
-	var state heavy.ReleaseModeState
-	if err := heavy.ReadReleaseModeFromReader(r, &state); err != nil {
+	var state heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &state); err != nil {
 		return "", storelog.ReadFailure(err)
 	}
 	if state.Cutoff == nil || state.Cutoff.Rank == "" {
@@ -2975,19 +2969,19 @@ func HeldBehindReleaseCutoffByID(r *store.Reader, itemID string) (string, error)
 	}
 	for _, it := range items {
 		if it.ItemID == itemID {
-			return releaseCutoffHold(state.Cutoff, it), nil
+			return milestoneCutoffHold(state.Cutoff, it), nil
 		}
 	}
 	return "", nil
 }
 
-// BelowReleaseCutoffIDs returns the IDs of the items the active release cutoff holds behind it,
+// BelowMilestoneCutoffIDs returns the IDs of the items the active milestone cutoff holds behind it,
 // by the same predicate the planner uses. active is false when no cutoff is set. Membership is
 // decided here, not by the hold reason the planner reports, so the why summary and the
 // cutoff-stalled telemetry split items the same way.
-func BelowReleaseCutoffIDs(r *store.Reader) (below map[string]bool, active bool, err error) {
-	var state heavy.ReleaseModeState
-	if err := heavy.ReadReleaseModeFromReader(r, &state); err != nil {
+func BelowMilestoneCutoffIDs(r *store.Reader) (below map[string]bool, active bool, err error) {
+	var state heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &state); err != nil {
 		return nil, false, storelog.ReadFailure(err)
 	}
 	if state.Cutoff == nil || state.Cutoff.Rank == "" {
@@ -2999,7 +2993,7 @@ func BelowReleaseCutoffIDs(r *store.Reader) (below map[string]bool, active bool,
 	}
 	below = map[string]bool{}
 	for _, it := range items {
-		if releaseCutoffHold(state.Cutoff, it) != "" {
+		if milestoneCutoffHold(state.Cutoff, it) != "" {
 			below[it.ItemID] = true
 		}
 	}
@@ -3358,7 +3352,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.Attempt = p.nextAttempt(item.ItemID)
 			return decision
 		}
-		if cutoff := p.heldBehindReleaseCutoff(item); cutoff != "" {
+		if cutoff := p.heldBehindMilestoneCutoff(item); cutoff != "" {
 			decision.Action, decision.Reason, decision.From = drainmodel.ActionHold, cutoff, "held"
 			decision.Attempt = p.nextAttempt(item.ItemID)
 			return decision
@@ -3366,9 +3360,9 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		return p.conflictDecision(item, conflict)
 	}
 	// These design and filing runs dispatch before the switch below, so they must honor the
-	// release cutoff here: claimDispatch declines any dispatch the cutoff holds, and a planned
+	// milestone cutoff here: claimDispatch declines any dispatch the cutoff holds, and a planned
 	// dispatch it declines is replanned every pass.
-	cutoffHeld := p.heldBehindReleaseCutoff(item) != ""
+	cutoffHeld := p.heldBehindMilestoneCutoff(item) != ""
 	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
 		return p.splitCallDecision(item, sc)
 	}
@@ -3526,8 +3520,8 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNotReady
 	case p.heldByDispatchScope(item) != "":
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldByDispatchScope(item)
-	case p.heldBehindReleaseCutoff(item) != "":
-		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldBehindReleaseCutoff(item)
+	case p.heldBehindMilestoneCutoff(item) != "":
+		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldBehindMilestoneCutoff(item)
 	case docintake.HasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !desk.ItemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)] != "":
 		decision.Action, decision.Reason = drainmodel.ActionHold, docintake.ReasonDesignUnderComment
 		decision.DeferredBy = p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)]

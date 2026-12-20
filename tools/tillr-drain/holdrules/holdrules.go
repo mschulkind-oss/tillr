@@ -191,7 +191,6 @@ var Rules = map[string]Rule{
 	"red-cap":                      {"waits on work", "land", "the heavy runner; prove trunk or file its fixer", HandlerDrain, "drain:proveTrunkOrFileFixer", "Waiting for main branch checks to turn green"},
 	"over-budget-throttle":         {"waits on work", "queue", "over-budget check speedup to land so ordinary dispatch resumes", HandlerDrain, "drain:awaitDependency", "Paused while an over-budget check speedup lands"},
 	"unrelated-failure-stop":       {"waits on work", "queue", "the defect item the stop names to land so dispatch resumes", HandlerDrain, "drain:awaitDependency", "Paused while an unrelated trunk defect is fixed"},
-	"release-mode":                 {"waits on work", "queue", "release mode stabilization; wait for the heavy gate to turn green or disable release mode", HandlerOwner, "rung:owner:parked", "Paused during release stabilization"},
 	"land-refused":                 {"needs you", "land", "inspect the refused landing and authorize a retry", HandlerWhale, "rung:whale", "Merge to main was refused"},
 	"delivery-order":               {"waits on work", "land", "the worker lands the fork before offering the repository candidate", HandlerWorker, "seat:worker", "Waiting for fork changes to land first"},
 	"no-policy":                    {"needs you", "queue", "the owner", HandlerOwner, "rung:owner:decision", "No model policy configured for this work"},
@@ -299,19 +298,19 @@ var Rules = map[string]Rule{
 	"retry-stale":           {"needs you", "lane", "the owner", HandlerOwner, "rung:owner:decision", "Retry refers to an outdated run"},
 	// A conflict now returns to its producer through policy row 11, so an item parked under
 	// this reason is history and is returned at the next pass.
-	"conflict-fix":               {"ready", "land", "the next pass", HandlerDrain, "drain:dispatchConflictFix", "Merge conflict returned to worker"},
-	"conflict-exhausted":         {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolution attempts exhausted; ready to retry"},
-	"held behind release cutoff": {"parked", "queue", "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff", HandlerOwner, "rung:owner:parked", "Held behind the release cutoff"},
-	"live-proof-owed":            {"waits on work", "live", "the live runner or owner to record the owed live-run proof on the blocker", HandlerWorker, "seat:live-runner", "Waiting for live verification on a prerequisite"},
-	"upstream-live-failed":       {"waits on work", "land", "reopened blocker to land its fix and pass live proof", HandlerDrain, "drain:awaitDependency", "Waiting for a prerequisite to fix its live check failure"},
+	"conflict-fix":                 {"ready", "land", "the next pass", HandlerDrain, "drain:dispatchConflictFix", "Merge conflict returned to worker"},
+	"conflict-exhausted":           {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolution attempts exhausted; ready to retry"},
+	"held behind milestone cutoff": {"parked", "queue", "the owner; clear or advance the milestone cutoff with tillr-drain cutoff --clear", HandlerOwner, "rung:owner:parked", "Held behind the milestone cutoff"},
+	"live-proof-owed":              {"waits on work", "live", "the live runner or owner to record the owed live-run proof on the blocker", HandlerWorker, "seat:live-runner", "Waiting for live verification on a prerequisite"},
+	"upstream-live-failed":         {"waits on work", "land", "reopened blocker to land its fix and pass live proof", HandlerDrain, "drain:awaitDependency", "Waiting for a prerequisite to fix its live check failure"},
 }
 
 // For resolves a recorded reason to its rule. Drain appends detail to a few reasons
 // ("node-failed: <node>"), so a declared prefix resolves to its base row; any other
 // unrecognized reason is Unknown, never guessed.
 func For(reason string) Rule {
-	if strings.HasPrefix(reason, "held behind release cutoff ") {
-		return Rules["held behind release cutoff"]
+	if strings.HasPrefix(reason, "held behind milestone cutoff ") {
+		return Rules["held behind milestone cutoff"]
 	}
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]

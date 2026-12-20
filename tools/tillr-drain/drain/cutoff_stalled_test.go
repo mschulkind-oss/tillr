@@ -26,8 +26,8 @@ func cutoffStalledFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 				ELSE '' END`)
 		return err
 	})
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 	return f, l
 }
@@ -59,7 +59,7 @@ func TestObserveCutoffStalledWhenStuckHoldsRemainAboveCutoff(t *testing.T) {
 	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	plans := []plannedApplication{
 		{decision: Decision{ItemID: "item-m2", Action: ActionHold, Reason: ReasonConflictWhale, Position: "queued"}},
-		{decision: Decision{ItemID: "item-post", Action: ActionHold, Reason: ReasonHeldBehindReleaseCutoff + " v0.9", Position: "queued"}},
+		{decision: Decision{ItemID: "item-post", Action: ActionHold, Reason: ReasonHeldBehindMilestoneCutoff + " v0.9", Position: "queued"}},
 	}
 	if err := l.observeCutoffStalled(ctx, plans, at); err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestObserveCutoffStalledSilentWithoutCutoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := latestCutoffStalledSample(t, ctx, f.storePath); ok {
-		t.Fatal("cutoff-stalled sample written with no release cutoff set")
+		t.Fatal("cutoff-stalled sample written with no milestone cutoff set")
 	}
 }
 
@@ -339,7 +339,7 @@ func TestObserveCutoffStalledClearsWhenBelowCutoffRunStartsAndRecordsWhenItEnds(
 	f, l := cutoffStalledFixture(t)
 	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	stuck := plannedApplication{decision: Decision{ItemID: "item-m2", Action: ActionHold, Reason: ReasonConflictWhale, Position: "queued"}}
-	held := plannedApplication{decision: Decision{ItemID: "item-post", Action: ActionHold, Reason: ReasonHeldBehindReleaseCutoff + " v0.9", Position: "queued"}}
+	held := plannedApplication{decision: Decision{ItemID: "item-post", Action: ActionHold, Reason: ReasonHeldBehindMilestoneCutoff + " v0.9", Position: "queued"}}
 	if err := l.observeCutoffStalled(ctx, []plannedApplication{stuck, held}, t0); err != nil {
 		t.Fatal(err)
 	}

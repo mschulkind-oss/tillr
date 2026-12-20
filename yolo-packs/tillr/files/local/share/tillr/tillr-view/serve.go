@@ -847,7 +847,7 @@ type drainSummary struct {
 	Stop                  *stopExplanation           `json:"stop"`
 	RepeatedStop          *repeatedStop              `json:"repeated_stop,omitempty"`
 	Profile               *profileSummary            `json:"profile,omitempty"`
-	ReleaseMode           *heavy.ReleaseModeState    `json:"release_mode,omitempty"`
+	Cutoff                *heavy.CutoffState         `json:"cutoff,omitempty"`
 	DispatchIntakeSources []string                   `json:"dispatch_intake_sources,omitempty"`
 	HeartbeatIntervalMS   int64                      `json:"heartbeat_interval_ms"`
 	StopNote              string                     `json:"stop_note"`
@@ -1827,9 +1827,9 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if prof, _, err := readProfileState(s.root); err == nil && prof != nil {
 		out.Drain.Profile = prof
 	}
-	var rm heavy.ReleaseModeState
-	if err := heavy.ReadReleaseModeFromReader(r, &rm); err == nil && (rm.Enabled || rm.Cutoff != nil) {
-		out.Drain.ReleaseMode = &rm
+	var rm heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &rm); err == nil && rm.Cutoff != nil {
+		out.Drain.Cutoff = &rm
 	}
 	if ds, err := readDispatchIntakeSourcesFromReader(r); err == nil && len(ds) > 0 {
 		out.Drain.DispatchIntakeSources = ds

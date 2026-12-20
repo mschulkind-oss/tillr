@@ -119,10 +119,10 @@ type statusPayload struct {
 	// HostedCI is each hosted CI target's latest completed run, in-flight commit count and
 	// active probe error (read-only); absent when no [ci] target is configured and no CI
 	// event exists.
-	HostedCI              []hostedci.Target       `json:"hosted_ci,omitempty"`
-	Profile               *profileSummary         `json:"profile,omitempty"`
-	ReleaseMode           *heavy.ReleaseModeState `json:"release_mode,omitempty"`
-	DispatchIntakeSources []string                `json:"dispatch_intake_sources,omitempty"`
+	HostedCI              []hostedci.Target  `json:"hosted_ci,omitempty"`
+	Profile               *profileSummary    `json:"profile,omitempty"`
+	Cutoff                *heavy.CutoffState `json:"cutoff,omitempty"`
+	DispatchIntakeSources []string           `json:"dispatch_intake_sources,omitempty"`
 	// HandActions counts the operator hand actions recorded in the UTC day of
 	// GeneratedAt, by kind number "1" to "7" (design operator-decisions-inside-tillr §5).
 	// Only a report read from a store carries it; a kind with none is absent.

@@ -1,8 +1,8 @@
 Green
 HeavyStatus
 ProofAge
-ReadReleaseMode
-ReadReleaseModeFromReader
+ReadCutoff
+ReadCutoffFromReader
 ReadStatus
-ReleaseModeState
+CutoffState
 UnprovedLine

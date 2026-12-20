@@ -11,9 +11,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// releaseCutoffFixture ranks item-m2 (inside v0.9) and item-post (behind it), then sets the
+// milestoneCutoffFixture ranks item-m2 (inside v0.9) and item-post (behind it), then sets the
 // v0.9 cutoff. It returns the why reason the drain reports for item-post.
-func releaseCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
+func milestoneCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 	t.Helper()
 	f, l := passFixture(t, "item-m2", "item-post")
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
@@ -26,8 +26,8 @@ func releaseCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 				ELSE '' END`)
 		return err
 	})
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4"}
 	s := openFixture(t, f.storePath)
@@ -47,18 +47,18 @@ func releaseCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 	}); err != nil {
 		t.Fatalf("Why: %v", err)
 	}
-	const wantReason = "held behind release cutoff v0.9"
+	const wantReason = "held behind milestone cutoff v0.9"
 	if whyReason != wantReason {
 		t.Fatalf("why reason for item-post = %q, want %q", whyReason, wantReason)
 	}
 	return f, l, whyReason
 }
 
-// TestReleaseCutoffBlocksDispatchAfterRestart pins that an ordinary item the drain
-// reports as "held behind release cutoff" is not dispatched by a pass run after a
+// TestMilestoneCutoffBlocksDispatchAfterRestart pins that an ordinary item the drain
+// reports as "held behind milestone cutoff" is not dispatched by a pass run after a
 // loop restart, and that the pass decision agrees with `tillr-drain why`.
-func TestReleaseCutoffBlocksDispatchAfterRestart(t *testing.T) {
-	f, l, whyReason := releaseCutoffFixture(t)
+func TestMilestoneCutoffBlocksDispatchAfterRestart(t *testing.T) {
+	f, l, whyReason := milestoneCutoffFixture(t)
 
 	// A fresh loop over the same store stands in for the restarted drain: a real dispatch
 	// pass must run the in-cutoff item and never claim or run the held one.
@@ -81,12 +81,12 @@ func TestReleaseCutoffBlocksDispatchAfterRestart(t *testing.T) {
 	}
 }
 
-// TestReleaseCutoffHoldsPersistedContinuationAfterRestart pins the restart path fresh
+// TestMilestoneCutoffHoldsPersistedContinuationAfterRestart pins the restart path fresh
 // planning never sees: a Ready continuation persisted before a loop restart is resumed by
 // the restarted loop's pass. Under the active cutoff that pass must hold it with the reason
 // `tillr-drain why` reports, not dispatch it.
-func TestReleaseCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
-	f, l, whyReason := releaseCutoffFixture(t)
+func TestMilestoneCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
+	f, l, whyReason := milestoneCutoffFixture(t)
 	at := l.cfg.Now().UTC()
 
 	buildReq := &run.Request{RunID: "run-item-post-a1-n2", ItemID: "item-post", LaneID: "lane-1", Backend: "fixture", NodeID: "build"}
@@ -117,10 +117,10 @@ func TestReleaseCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
 	}
 }
 
-// TestReleaseCutoffSetAfterPlanningDeclinesApply pins the claim-time recheck: a dispatch
+// TestMilestoneCutoffSetAfterPlanningDeclinesApply pins the claim-time recheck: a dispatch
 // planned before a cutoff was set is declined when applied, with the reason `why` reports,
 // and nothing is written for it.
-func TestReleaseCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
+func TestMilestoneCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
 	f, l := passFixture(t, "item-m2", "item-post")
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -143,10 +143,10 @@ func TestReleaseCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
 		t.Fatal("pre-cutoff plan did not dispatch item-post; the apply assertion would be vacuous")
 	}
 
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
-	const wantReason = "held behind release cutoff v0.9"
+	const wantReason = "held behind milestone cutoff v0.9"
 	before := eventCount(t, f.storePath)
 	ok, _, err := l.applyPlan(context.Background(), plan, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now().UTC())
 	if err != nil || ok {
@@ -156,7 +156,7 @@ func TestReleaseCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
 }
 
 // cutoffDesignRetryFixture raises item-a's conflict again through the design retry face, the
-// queued design retry TILLR-306 reports, then sets a release cutoff that holds item-a. The
+// queued design retry TILLR-306 reports, then sets a milestone cutoff that holds item-a. The
 // cutoff target item-m2 is inside the cutoff and item-a sits behind it.
 func cutoffDesignRetryFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	t.Helper()
@@ -185,30 +185,30 @@ func cutoffDesignRetryFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 				ELSE '' END`)
 		return err
 	})
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 	return f, l
 }
 
 // TestCutoffHoldsQueuedDesignRetryAsHold pins that a queued design retry for an item behind
-// an active release cutoff plans as a hold with the cutoff reason, not as a design dispatch
+// an active milestone cutoff plans as a hold with the cutoff reason, not as a design dispatch
 // that the claim-time recheck would decline on every pass.
 func TestCutoffHoldsQueuedDesignRetryAsHold(t *testing.T) {
 	_, l := cutoffDesignRetryFixture(t)
-	const wantReason = "held behind release cutoff v0.9"
+	const wantReason = "held behind milestone cutoff v0.9"
 	p := decisionFor(t, l, "item-a")
 	if p.decision.Action != ActionHold || p.decision.Reason != wantReason {
 		t.Fatalf("queued design retry behind the cutoff planned as (%s, %q), want (hold, %q): %+v", p.decision.Action, p.decision.Reason, wantReason, p.decision)
 	}
 }
 
-// TestReleaseCutoffHoldsRewriteCallDesignDispatch pins the fresh-planning path that bypasses
+// TestMilestoneCutoffHoldsRewriteCallDesignDispatch pins the fresh-planning path that bypasses
 // the release-cutoff predicate: a pending rewrite call dispatches a design run before the
 // item's cutoff check runs, so the planner emitted a dispatch that the claim-time recheck
-// then declined as "held behind release cutoff", spinning every pass. The planner must hold
+// then declined as "held behind milestone cutoff", spinning every pass. The planner must hold
 // the item with the reason the claim gate reports.
-func TestReleaseCutoffHoldsRewriteCallDesignDispatch(t *testing.T) {
+func TestMilestoneCutoffHoldsRewriteCallDesignDispatch(t *testing.T) {
 	f, l, itemID := splitFixture(t)
 	recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F2"}, "c5 asks for unrecorded cause")
 	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
@@ -216,10 +216,10 @@ func TestReleaseCutoffHoldsRewriteCallDesignDispatch(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET rank = CASE item_id WHEN 'queue-before' THEN 'a' ELSE '' END WHERE item_id IN ('queue-before', ?)`, itemID)
 		return err
 	})
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "queue-before"); err != nil {
-		t.Fatalf("SetReleaseCutoff(queue-before): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "queue-before"); err != nil {
+		t.Fatalf("SetCutoff(queue-before): %v", err)
 	}
-	const wantReason = "held behind release cutoff queue-before"
+	const wantReason = "held behind milestone cutoff queue-before"
 	d := decisionFor(t, l, itemID).decision
 	if d.Action == ActionDispatch {
 		t.Fatalf("planner dispatched %s (%s) under the cutoff; claimDispatch declines it as %q", itemID, d.Reason, wantReason)

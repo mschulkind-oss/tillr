@@ -13,18 +13,18 @@ import (
 // askPlannerAt; a test replaces it with a fake planner and records the calls it receives.
 var cutoffPlannerAsk = askPlannerAt
 
-// cutoffActive is the one test for a release cutoff being active: the status face and the
+// cutoffActive is the one test for a milestone cutoff being active: the status face and the
 // waiting --history face both read the split only while it holds.
-func cutoffActive(rm heavy.ReleaseModeState) bool {
+func cutoffActive(rm heavy.CutoffState) bool {
 	return rm.Cutoff != nil && rm.Cutoff.Rank != ""
 }
 
 // historyCutoffSplit reads the cutoff split for `waiting --history`. The rows still come from
-// recorded decisions. Only while a release cutoff is active is the planner asked; without one it
+// recorded decisions. Only while a milestone cutoff is active is the planner asked; without one it
 // makes no planner call and returns neither a split nor a fault. A split the planner cannot give
 // is returned as a fault reason, so the face prints it rather than dropping it silently.
 func historyCutoffSplit(ctx context.Context, storePath string, ask func() (json.RawMessage, []waitingRow, error)) (*cutoffSplit, string) {
-	rm, err := heavy.ReadReleaseMode(ctx, storePath)
+	rm, err := heavy.ReadCutoff(ctx, storePath)
 	if err != nil || !cutoffActive(rm) {
 		return nil, ""
 	}
@@ -80,7 +80,7 @@ type cutoffBelow struct {
 	Held int `json:"held"`
 }
 
-// cutoffSplit is the split a planner `why --json` summary carries while a release cutoff is active.
+// cutoffSplit is the split a planner `why --json` summary carries while a milestone cutoff is active.
 // Banner is the Cutoff NOT reached line, set only while stuck holds remain above the cutoff.
 type cutoffSplit struct {
 	AboveCutoff *cutoffAbove `json:"above_cutoff"`
@@ -99,7 +99,7 @@ func stuckBanner(n int) string {
 }
 
 // cutoffSplitOf reads summary.above_cutoff and summary.below_cutoff from a planner `why --json`
-// answer. It is nil when no release cutoff is active (the keys are absent) or on a malformed answer.
+// answer. It is nil when no milestone cutoff is active (the keys are absent) or on a malformed answer.
 func cutoffSplitOf(raw json.RawMessage) *cutoffSplit {
 	var answer struct {
 		Summary struct {
@@ -125,7 +125,7 @@ func cutoffSplitOf(raw json.RawMessage) *cutoffSplit {
 }
 
 // aboveCutoffStuckHeld reads summary.above_cutoff.stuck_held from a planner `why --json`
-// answer. It is 0 when no release cutoff is active or on a malformed answer.
+// answer. It is 0 when no milestone cutoff is active or on a malformed answer.
 func aboveCutoffStuckHeld(raw json.RawMessage) int {
 	if split := cutoffSplitOf(raw); split != nil {
 		return split.AboveCutoff.StuckHeld
@@ -150,7 +150,7 @@ func (c *cutoffSplit) banner() string {
 	return stuckBanner(c.AboveCutoff.StuckHeld)
 }
 
-// waitingCutoffEnvelope is the `waiting --json` answer while a release cutoff is active: the
+// waitingCutoffEnvelope is the `waiting --json` answer while a milestone cutoff is active: the
 // waiting rows plus the above- and below-cutoff split, or the reason the split is unavailable.
 type waitingCutoffEnvelope struct {
 	CutoffSplit      *cutoffSplit `json:"cutoff_split"`

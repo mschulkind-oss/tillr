@@ -64,7 +64,7 @@ func TestStateRoundTrip(t *testing.T) {
 	}
 }
 
-func TestShouldRunCadenceAndReleaseMode(t *testing.T) {
+func TestShouldRunCadence(t *testing.T) {
 	t.Parallel()
 	root, shas := initTestRepo(t, 5)
 	ctx := context.Background()
@@ -76,14 +76,14 @@ func TestShouldRunCadenceAndReleaseMode(t *testing.T) {
 		DecoupleTrunk:   true,
 	}
 
-	// At green: never due even in release mode.
+	// At green: never due.
 	if due, _, err := ShouldRun(ctx, root, policy, State{}, shas[4], shas[4], true, now); err != nil || due {
 		t.Fatalf("at green: due=%v err=%v", due, err)
 	}
 
-	// Release mode: always due when tip != green.
-	if due, reason, err := ShouldRun(ctx, root, policy, State{LastRunAt: now, LastTipSHA: shas[4]}, shas[0], shas[4], true, now); err != nil || !due || reason != "release-mode" {
-		t.Fatalf("release mode: due=%v reason=%q err=%v", due, reason, err)
+	// The former stabilization override no longer bypasses the already-judged tip.
+	if due, reason, err := ShouldRun(ctx, root, policy, State{LastRunAt: now, LastTipSHA: shas[4]}, shas[0], shas[4], true, now); err != nil || due || reason != "already-judged-tip" {
+		t.Fatalf("retired stabilization override: due=%v reason=%q err=%v", due, reason, err)
 	}
 
 	// Already judged this exact tip in normal mode: not due.
@@ -140,12 +140,12 @@ func TestShouldRunAndCheckDueSkipTrunkProofDisableCommit(t *testing.T) {
 	quarantineSHA := git("rev-parse", "HEAD")
 	quarantineSHA = quarantineSHA[:len(quarantineSHA)-1]
 
-	// Quarantine tip is skipped under every-landing and release-mode in both ShouldRun and CheckDue.
+	// Quarantine tip is skipped regardless of cadence mode in both ShouldRun and CheckDue.
 	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{}, State{}, shas[1], quarantineSHA, false, now); err != nil || due || reason != "trunk-proof-disable-commit" {
 		t.Fatalf("ShouldRun(every-landing, quarantine): due=%v reason=%q err=%v", due, reason, err)
 	}
 	if due, reason, err := ShouldRun(ctx, root, testbudgets.HeavyCadencePolicy{Present: true, IntervalMinutes: 60, DecoupleTrunk: true}, State{}, shas[1], quarantineSHA, true, now); err != nil || due || reason != "trunk-proof-disable-commit" {
-		t.Fatalf("ShouldRun(release-mode, quarantine): due=%v reason=%q err=%v", due, reason, err)
+		t.Fatalf("ShouldRun(cadence, quarantine): due=%v reason=%q err=%v", due, reason, err)
 	}
 	if due, reason := CheckDue(ctx, root, "", testbudgets.HeavyCadencePolicy{}, quarantineSHA, now); due || reason != "trunk-proof-disable-commit" {
 		t.Fatalf("CheckDue(every-landing, quarantine): due=%v reason=%q", due, reason)

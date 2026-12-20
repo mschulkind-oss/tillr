@@ -11,7 +11,7 @@ CheckQuotaGroups
 CheckTrunkWorktree
 CheckWorkflows
 ClearItemFaultHoldBy
-ClearReleaseCutoff
+ClearCutoff
 CommandOnlyWorkflows
 Compare
 ComparePlain
@@ -71,7 +71,7 @@ ReadBuildStamp
 ReadGatePolicy
 ReadItemFaults
 ReadPolicyState
-ReadReleaseMode
+ReadCutoff
 ReadSeatProfile
 ReadWhyDocPrereqInputs
 ReasonQuestionsUnknown
@@ -102,8 +102,7 @@ ScaleResult
 ScaleTargets
 SchemaRollCheckLine
 SeatProfileSelection
-SetReleaseCutoff
-SetReleaseMode
+SetCutoff
 StartOption
 Stop
 StopConfig

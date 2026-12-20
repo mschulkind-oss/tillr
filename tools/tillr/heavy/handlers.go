@@ -84,9 +84,8 @@ func (DefaultHandlers) CompleteProofGreen(_ context.Context, in FinishProofInput
 		res = "green"
 	}
 	return FinishProofOutput{
-		Result:                 res,
-		ShouldClearReleaseMode: true,
-		ShouldAdvanceGreen:     true,
+		Result:             res,
+		ShouldAdvanceGreen: true,
 	}, nil
 }
 
@@ -368,75 +367,9 @@ func (DefaultHandlers) SkipGreenRefAdvance(_ context.Context, _ AdvanceGreenRefI
 
 // --- Release-mode guards & effects ---
 
-func (DefaultHandlers) WantReleaseModeEnabled(_ context.Context, in SetReleaseModeInput) (bool, error) {
-	return in.Enabled, nil
-}
-
-func (DefaultHandlers) WantReleaseModeDisabled(_ context.Context, in SetReleaseModeInput) (bool, error) {
-	return !in.Enabled, nil
-}
-
-func (DefaultHandlers) EnableReleaseMode(_ context.Context, _ SetReleaseModeInput) (SetReleaseModeOutput, error) {
-	return SetReleaseModeOutput{Enabled: true, Changed: true}, nil
-}
-
-func (DefaultHandlers) KeepReleaseModeDisabled(_ context.Context, _ SetReleaseModeInput) (SetReleaseModeOutput, error) {
-	return SetReleaseModeOutput{Enabled: false, Changed: false}, nil
-}
-
-func (DefaultHandlers) DisableReleaseMode(_ context.Context, _ SetReleaseModeInput) (SetReleaseModeOutput, error) {
-	return SetReleaseModeOutput{Enabled: false, Changed: true}, nil
-}
-
-func (DefaultHandlers) KeepReleaseModeEnabled(_ context.Context, _ SetReleaseModeInput) (SetReleaseModeOutput, error) {
-	return SetReleaseModeOutput{Enabled: true, Changed: false}, nil
-}
-
-func (DefaultHandlers) IsHeavyGreenForReleaseClear(_ context.Context, in ClearReleaseModeOnGreenInput) (bool, error) {
-	return in.RunResult == "green" || in.RunResult == "passed", nil
-}
-
-func (DefaultHandlers) IsHeavyNotGreenForReleaseClear(_ context.Context, in ClearReleaseModeOnGreenInput) (bool, error) {
-	return in.RunResult != "green" && in.RunResult != "passed", nil
-}
-
-func (DefaultHandlers) ClearReleaseModeOnGreen(_ context.Context, _ ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error) {
-	return ClearReleaseModeOnGreenOutput{ShouldClear: true}, nil
-}
-
-func (DefaultHandlers) RetainReleaseModeOnNonGreen(_ context.Context, _ ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error) {
-	return ClearReleaseModeOnGreenOutput{ShouldClear: false}, nil
-}
-
-func (DefaultHandlers) ReleaseModeAlreadyInactive(_ context.Context, _ ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error) {
-	return ClearReleaseModeOnGreenOutput{ShouldClear: false}, nil
-}
-
-func (DefaultHandlers) IsNonStabilizationItem(_ context.Context, in EvaluateReleaseGateInput) (bool, error) {
-	return !in.IsStabilizationItem, nil
-}
-
-func (DefaultHandlers) IsStabilizationItemAllowed(_ context.Context, in EvaluateReleaseGateInput) (bool, error) {
-	return in.IsStabilizationItem, nil
-}
-
-func (DefaultHandlers) HoldOrdinaryLandingInReleaseMode(_ context.Context, _ EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error) {
-	return EvaluateReleaseGateOutput{HoldLanding: true, DecoupleHeavyFailures: false}, nil
-}
-
-func (DefaultHandlers) AllowStabilizationLandingInReleaseMode(_ context.Context, _ EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error) {
-	return EvaluateReleaseGateOutput{HoldLanding: false, DecoupleHeavyFailures: false}, nil
-}
-
-func (DefaultHandlers) AllowNormalLandingOutsideReleaseMode(_ context.Context, in EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error) {
-	return EvaluateReleaseGateOutput{HoldLanding: false, DecoupleHeavyFailures: in.DecoupleTrunkPolicy}, nil
-}
-
 func (DefaultHandlers) RetireLifecycle(_ context.Context, _ RetireLifecycleInput) (RetireLifecycleOutput, error) {
 	return RetireLifecycleOutput{Retired: true}, nil
 }
-
-// --- Convenience state mappers & Step wrappers ---
 
 // WatermarkStateForStatus maps a CheckWatermark.Status string to its statemap State.
 func WatermarkStateForStatus(status string) State {
@@ -448,14 +381,6 @@ func WatermarkStateForStatus(status string) State {
 	default:
 		return StateWmUnknown
 	}
-}
-
-// ReleaseModeStateForEnabled maps a boolean release-mode flag to its statemap State.
-func ReleaseModeStateForEnabled(enabled bool) State {
-	if enabled {
-		return StateReleaseActive
-	}
-	return StateReleaseInactive
 }
 
 // GreenRefStateForCommit maps current green-ref status to its statemap State.

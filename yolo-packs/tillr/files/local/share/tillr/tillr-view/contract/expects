@@ -47,10 +47,10 @@ symbol faults ReadForItems
 symbol heavy Green
 symbol heavy HeavyStatus
 symbol heavy ProofAge
-symbol heavy ReadReleaseMode
-symbol heavy ReadReleaseModeFromReader
+symbol heavy ReadCutoff
+symbol heavy ReadCutoffFromReader
 symbol heavy ReadStatus
-symbol heavy ReleaseModeState
+symbol heavy CutoffState
 symbol heavy UnprovedLine
 symbol hostedci Read
 symbol hostedci Target

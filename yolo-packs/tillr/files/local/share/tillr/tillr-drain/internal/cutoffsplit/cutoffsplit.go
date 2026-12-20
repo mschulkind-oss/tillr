@@ -1,6 +1,6 @@
 // Package cutoffsplit splits the drain's planned items into those above an active release
 // cutoff and those held behind it. Cutoff membership is decided by the planner's rank predicate
-// (planner.BelowReleaseCutoffIDs), never by the hold reason the planner reports, so an item
+// (planner.BelowMilestoneCutoffIDs), never by the hold reason the planner reports, so an item
 // below the cutoff that carries a competing hold still counts as below. `tillr-drain why`
 // summaries and the stalled-drain telemetry both classify through Add, so they cannot disagree.
 package cutoffsplit
@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 )
 
-// Outcome names where one planned item falls relative to an active release cutoff.
+// Outcome names where one planned item falls relative to an active milestone cutoff.
 type Outcome string
 
 const (

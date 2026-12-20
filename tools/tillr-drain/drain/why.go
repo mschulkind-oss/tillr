@@ -419,14 +419,14 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		return answer, readFailure(err)
 	}
 	answer.EventHeadSeq = head
-	var rm heavy.ReleaseModeState
-	if err := heavy.ReadReleaseModeFromReader(r, &rm); err != nil {
+	var rm heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &rm); err != nil {
 		return answer, readFailure(err)
 	}
-	if rm.Enabled || rm.Cutoff != nil {
-		answer.ReleaseMode = &rm
+	if rm.Cutoff != nil {
+		answer.Cutoff = &rm
 	}
-	belowCutoff, cutoffActive, err := BelowReleaseCutoffIDs(r)
+	belowCutoff, cutoffActive, err := BelowMilestoneCutoffIDs(r)
 	if err != nil {
 		return answer, readFailure(err)
 	}
@@ -1376,7 +1376,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			}
 		case d.RunRequest != nil && d.From == "running":
 			row.WaitingOn = append(row.WaitingOn, d.RunRequest.RunID)
-		case d.From == "candidate" && d.Reason != ReasonGateReplay && d.Reason != ReasonReleaseMode:
+		case d.From == "candidate" && d.Reason != ReasonGateReplay:
 			row.WaitingOn = append(row.WaitingOn, candidateWaitingFor(work, d, it.JudgeMode))
 		case (d.Reason == ReasonRetryJudged || d.Reason == ReasonRetryUnjudged) && d.SupersedesRunID != "":
 			exp := explainHoldRetryStatus(holdlifecycle.StateRetryRefused, d, work, false)
@@ -2058,10 +2058,10 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	return answer, nil
 }
 
-// releaseGoal states the active release cutoff for the summary banner. The drain is stalled
+// releaseGoal states the active milestone cutoff for the summary banner. The drain is stalled
 // above the cutoff when nothing runs or is ready there and holds or blocks remain; the primary
 // blocker is then the first stuck item by ID with the reason it is held, or the blocked count.
-func releaseGoal(rm heavy.ReleaseModeState, above *cutoffsplit.AboveCounts, rows []WhyRow) *WhyGoal {
+func releaseGoal(rm heavy.CutoffState, above *cutoffsplit.AboveCounts, rows []WhyRow) *WhyGoal {
 	if rm.Cutoff == nil || above == nil {
 		return nil
 	}

@@ -106,8 +106,7 @@ const (
 	ReasonStagingFailed             = drainmodel.ReasonStagingFailed
 	ReasonLandRecordMissing         = drainmodel.ReasonLandRecordMissing
 	ReasonCandidateLost             = drainmodel.ReasonCandidateLost
-	ReasonReleaseMode               = drainmodel.ReasonReleaseMode
-	ReasonHeldBehindReleaseCutoff   = drainmodel.ReasonHeldBehindReleaseCutoff
+	ReasonHeldBehindMilestoneCutoff = drainmodel.ReasonHeldBehindMilestoneCutoff
 	ReasonIntakeSourcePaused        = drainmodel.ReasonIntakeSourcePaused
 	ReasonRetryCircuitBreaker       = drainmodel.ReasonRetryCircuitBreaker
 	ReasonLiveProofOwed             = drainmodel.ReasonLiveProofOwed

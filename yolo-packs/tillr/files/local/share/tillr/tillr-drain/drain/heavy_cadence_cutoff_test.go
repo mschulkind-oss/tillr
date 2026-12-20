@@ -13,11 +13,8 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
-	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
-	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -208,100 +205,7 @@ func TestHeavyFailureDecoupledInNormalModeFilesDeduplicatedBestEffortRepair(t *t
 	}
 }
 
-func TestReleaseModeHoldsOrdinaryMergesUntilHeavyGateGreen(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	root, base := heavyRepo(t)
-	heavyGit(t, root, "update-ref", GreenRef, base)
-	tip := heavyCommit(t, root, "unproved")
-
-	storePath := filepath.Join(t.TempDir(), "state.db")
-	s, err := store.Open(ctx, storePath, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-
-	// Enable release mode.
-	changed, err := SetReleaseMode(ctx, storePath, true)
-	if err != nil || !changed {
-		t.Fatalf("SetReleaseMode(true): changed=%v err=%v", changed, err)
-	}
-	st, err := ReadReleaseMode(ctx, storePath)
-	if err != nil || !st.Enabled {
-		t.Fatalf("ReadReleaseMode: st=%+v err=%v", st, err)
-	}
-
-	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
-		"landing_strategy": "after-merge",
-		"heavy_cadence": {
-			"interval_minutes": 120,
-			"commit_threshold": 10
-		}
-	}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var heavyCalls atomic.Int32
-	steps := heavyTestSteps{
-		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
-			heavyCalls.Add(1)
-			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
-		},
-	}
-	gp, _, err := ReadGatePolicy(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := &Loop{
-		gatePolicy: gp,
-		cfg: LoopConfig{
-			Root: root, Store: storePath, LaneRoot: t.TempDir(),
-			Lanes: []string{"lane-1"}, Steps: steps, Report: io.Discard, Now: time.Now,
-		},
-	}
-
-	// Ordinary candidate is held by release mode.
-	_, _, landErr := l.landCandidate(ctx, Candidate{ItemID: "item-ordinary-1", RunID: "run-1"}, &LoopResult{}, nil)
-	if !strings.Contains(landErr.Error(), "release stabilization mode") {
-		t.Fatalf("ordinary landCandidate err = %v, want release stabilization mode hold", landErr)
-	}
-
-	// Stabilization items are permitted during release mode.
-	if !IsReleaseStabilizationItem("fixer-main-abcdef123456") || !IsReleaseStabilizationItem("heavy-repair-e2e") {
-		t.Fatalf("expected stabilization items to be permitted")
-	}
-	if IsReleaseStabilizationItem("item-ordinary-1") {
-		t.Fatalf("ordinary item must not be treated as stabilization item")
-	}
-
-	// Running heavy proof in release mode bypasses cadence (even with threshold=10, interval=120m)
-	// and clears release mode once the heavy gate passes!
-	if err := l.startHeavy(ctx, tip); err != nil {
-		t.Fatalf("startHeavy in release mode: %v", err)
-	}
-	l.heavyState.WG.Wait()
-	if got := heavyCalls.Load(); got != 1 {
-		t.Fatalf("heavyCalls = %d, want 1 (release mode bypasses cadence)", got)
-	}
-
-	// Release mode must now be cleared because heavy gate passed!
-	stAfter, err := ReadReleaseMode(ctx, storePath)
-	if err != nil {
-		t.Fatalf("ReadReleaseMode after green: %v", err)
-	}
-	if stAfter.Enabled {
-		t.Fatalf("release_mode still enabled after green heavy gate")
-	}
-	if gotGreen, err := heavy.Green(ctx, root); err != nil || gotGreen != tip {
-		t.Fatalf("refs/tillr/green = %q, want %q (err=%v)", gotGreen, tip, err)
-	}
-}
-
-func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *testing.T) {
+func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *testing.T) {
 	f, l := passFixture(t, "item-m1", "item-m2", "item-post", "item-request-early", "item-exp", "fixer-main-abc123", "defect-xyz")
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -326,8 +230,8 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 	})
 
 	// Set cutoff by ## release milestone heading prefix "v0.9" (resolves to item-m2, rank "am").
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 
 	s := openFixture(t, f.storePath)
@@ -343,8 +247,8 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 	}); err != nil {
 		t.Fatalf("Why: %v", err)
 	}
-	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Target != "v0.9" {
-		t.Fatalf("WhyAnswer.ReleaseMode = %+v, want cutoff v0.9", ans.ReleaseMode)
+	if ans.Cutoff == nil || ans.Cutoff.Cutoff == nil || ans.Cutoff.Cutoff.Target != "v0.9" {
+		t.Fatalf("WhyAnswer.Cutoff = %+v, want cutoff v0.9", ans.Cutoff)
 	}
 
 	byID := map[string]WhyRow{}
@@ -357,13 +261,13 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 		}
 	}
 	post := byID["item-post"]
-	if post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff v0.9" || post.Class != "parked" {
-		t.Fatalf("item-post row = %+v, want hold(held behind release cutoff v0.9) class=parked", post)
+	if post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff v0.9" || post.Class != "parked" {
+		t.Fatalf("item-post row = %+v, want hold(held behind milestone cutoff v0.9) class=parked", post)
 	}
 
 	// Clear cutoff -> item-post dispatches normally.
-	if _, err := ClearReleaseCutoff(context.Background(), f.storePath); err != nil {
-		t.Fatalf("ClearReleaseCutoff: %v", err)
+	if _, err := ClearCutoff(context.Background(), f.storePath); err != nil {
+		t.Fatalf("ClearCutoff: %v", err)
 	}
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		var err error
@@ -379,7 +283,7 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 	}
 }
 
-func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.T) {
+func TestMilestoneCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.T) {
 	f, l := passFixture(t, "item-m1", "item-m2", "item-m3", "item-m4", "item-post")
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	const ms09 = "v0.9: Reliable local storage"
@@ -405,8 +309,8 @@ func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.
 	})
 
 	// 1. Activate milestone cutoff "v0.9" when its highest rank is "am" (item-m2).
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
-		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
 
 	// Add item-m3 (rank "an" > "am") and unranked item-m4 to v0.9, and re-rank item-m1 to "ao" (> "am").
@@ -441,8 +345,8 @@ func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.
 	}); err != nil {
 		t.Fatalf("Why (milestone dynamic): %v", err)
 	}
-	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Rank != "ao" || ans.ReleaseMode.Cutoff.ItemID != "item-m1" {
-		t.Fatalf("dynamic milestone cutoff = %+v, want rank=ao item_id=item-m1", ans.ReleaseMode)
+	if ans.Cutoff == nil || ans.Cutoff.Cutoff == nil || ans.Cutoff.Cutoff.Rank != "ao" || ans.Cutoff.Cutoff.ItemID != "item-m1" {
+		t.Fatalf("dynamic milestone cutoff = %+v, want rank=ao item_id=item-m1", ans.Cutoff)
 	}
 	byID := map[string]WhyRow{}
 	for _, row := range ans.Rows {
@@ -453,14 +357,14 @@ func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.
 			t.Fatalf("%s decision = %s (%s), want dispatch inside active milestone v0.9", id, row.Decision.Action, row.Reason)
 		}
 	}
-	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff v0.9" {
-		t.Fatalf("item-post = %+v, want hold(held behind release cutoff v0.9)", post)
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff v0.9" {
+		t.Fatalf("item-post = %+v, want hold(held behind milestone cutoff v0.9)", post)
 	}
 
 	// 2. Activate item cutoff on item-m2 (currently rank "am"), then re-rank item-m2 -> "aq"
 	//    and item-m3 -> "ap" (between old "am" and new "aq").
-	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "item-m2"); err != nil {
-		t.Fatalf("SetReleaseCutoff(item-m2): %v", err)
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "item-m2"); err != nil {
+		t.Fatalf("SetCutoff(item-m2): %v", err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET
@@ -478,8 +382,8 @@ func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.
 	}); err != nil {
 		t.Fatalf("Why (item dynamic): %v", err)
 	}
-	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Rank != "aq" {
-		t.Fatalf("dynamic item cutoff = %+v, want rank=aq", ans.ReleaseMode)
+	if ans.Cutoff == nil || ans.Cutoff.Cutoff == nil || ans.Cutoff.Cutoff.Rank != "aq" {
+		t.Fatalf("dynamic item cutoff = %+v, want rank=aq", ans.Cutoff)
 	}
 	byID = map[string]WhyRow{}
 	for _, row := range ans.Rows {
@@ -490,8 +394,8 @@ func TestReleaseCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testing.
 			t.Fatalf("%s decision = %s (%s), want dispatch before/at re-ranked anchor item-m2 (aq)", id, row.Decision.Action, row.Reason)
 		}
 	}
-	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff item-m2" {
-		t.Fatalf("item-post = %+v, want hold(held behind release cutoff item-m2)", post)
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff item-m2" {
+		t.Fatalf("item-post = %+v, want hold(held behind milestone cutoff item-m2)", post)
 	}
 }
 
@@ -744,28 +648,9 @@ func TestDecoupledHeavyTrunkObstacleDoesNotHoldHighPriorityItemAndFilesHeavyRepa
 		}
 	})
 
-	t.Run("release_mode_blocks_and_files_fixer_main", func(t *testing.T) {
-		f, l, work, steps := setup(t, []string{"heavy-e2e"})
-		if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
-			t.Fatal(err)
-		}
-		if l.decoupleHeavyFailures(ctx) {
-			t.Fatal("decoupleHeavyFailures = true in release mode, want false")
-		}
-		settleReport(t, f, l, work, "OBSTACLE: trunk\nCHECKS: heavy-e2e\nBASE: "+work.BaseSHA+"\nRESULT: blocked\n")
-		if len(steps.revs) == 0 {
-			t.Fatal("release mode did not replay trunk checks")
-		}
-		if got := countPrefix(t, f, TrunkFixerPrefix); got == 0 {
-			t.Fatal("release mode did not file fixer-main-*")
-		}
-		if p := refusalOf(t, f, work.Decision.RunRequest.RunID); p.Step != RefusalTrunkAlreadyRed || !IsTrunkFixer(p.FixerItem) {
-			t.Fatalf("release mode refusal = %+v, want RefusalTrunkAlreadyRed with fixer-main-*", p)
-		}
-	})
 }
 
-func TestReleaseTrunkObstacleHoldsClearsStaleHeavyOnlyHoldsInNormalMode(t *testing.T) {
+func TestDecoupledModeClearsStaleHeavyOnlyHolds(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	l := f.loop(t, &obstacleSteps{recordingSteps: &recordingSteps{}}, &itemContentStager{})
@@ -815,25 +700,8 @@ func TestReleaseTrunkObstacleHoldsClearsStaleHeavyOnlyHoldsInNormalMode(t *testi
 	recordHold("item-a", []string{"heavy-e2e"})
 	recordHold("item-b", []string{"heavy-e2e", "go-tool-unit"})
 
-	// In release mode (decoupleHeavyFailures == false) with no proofs, neither hold is cleared.
-	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.releaseTrunkObstacleHolds(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if d := planFor(t, l, "item-a"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
-		t.Fatalf("release mode cleared item-a hold unexpectedly: %+v", d)
-	}
-	if d := planFor(t, l, "item-b"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
-		t.Fatalf("release mode cleared item-b hold unexpectedly: %+v", d)
-	}
-
 	// In normal decoupled mode (decoupleHeavyFailures == true) even with no proofs,
 	// item-a (all heavy) is cleared, while item-b (mixed) remains held.
-	if _, err := SetReleaseMode(ctx, f.storePath, false); err != nil {
-		t.Fatal(err)
-	}
 	if err := l.releaseTrunkObstacleHolds(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -842,345 +710,5 @@ func TestReleaseTrunkObstacleHoldsClearsStaleHeavyOnlyHoldsInNormalMode(t *testi
 	}
 	if d := planFor(t, l, "item-b"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
 		t.Fatalf("normal mode cleared mixed-check hold on item-b: %+v", d)
-	}
-}
-
-func TestReleaseModeHoldsGatedOrdinaryCandidatesInPlannerAndWhyAndClearsOnGreen(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newRefusalLoopFixture(t, "item-ordinary-gated", "item-ordinary-ungated", "fixer-main-abc123", "heavy-repair-e2e")
-	base := commitBlock(t, f.root, "item-ordinary-gated", "- **c1:** ordinary")
-	runGit(t, f.root, "update-ref", GreenRef, base)
-
-	steps := heavyTestSteps{
-		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
-			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
-		},
-	}
-	l := f.loop(t, steps, &itemContentStager{})
-	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
-
-	now := l.cfg.Now().UTC()
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		type candSpec struct {
-			itemID string
-			runID  string
-			laneID string
-			gated  bool
-		}
-		specs := []candSpec{
-			{itemID: "item-ordinary-gated", runID: "run-ord-gated", laneID: "lane-1", gated: true},
-			{itemID: "item-ordinary-ungated", runID: "run-ord-ungated", laneID: "lane-2", gated: false},
-			{itemID: "fixer-main-abc123", runID: "run-fixer", laneID: "lane-3", gated: true},
-			{itemID: "heavy-repair-e2e", runID: "run-repair", laneID: "lane-4", gated: true},
-		}
-		for _, tc := range specs {
-			c := Candidate{
-				ItemID:  tc.itemID,
-				RunID:   tc.runID,
-				LaneID:  tc.laneID,
-				BaseSHA: base,
-				HeadSHA: base,
-				Request: &run.Request{
-					RunID:   tc.runID,
-					ItemID:  tc.itemID,
-					LaneID:  tc.laneID,
-					Backend: "fixture",
-				},
-			}
-			work := pendingWork{
-				Decision: Decision{
-					Action:     ActionDispatch,
-					ItemID:     tc.itemID,
-					LaneID:     tc.laneID,
-					RunRequest: c.Request,
-				},
-				BaseSHA:   base,
-				Candidate: &c,
-			}
-			if err := appendEffect(tx, dispatchStartedKind, tc.runID, work, now); err != nil {
-				return err
-			}
-			if tc.gated {
-				if err := appendEffect(tx, candidateGatedKind, tc.runID, c, now); err != nil {
-					return err
-				}
-			} else {
-				if err := appendEffect(tx, candidateReadyKind, tc.runID, c, now); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-
-	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
-		t.Fatalf("SetReleaseMode(true): %v", err)
-	}
-
-	s := openFixture(t, f.storePath)
-	defer s.Close()
-
-	runWhy := func() WhyAnswer {
-		var ans WhyAnswer
-		if err := s.ReadTx(ctx, func(r *store.Reader) error {
-			var err error
-			ans, err = Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
-			return err
-		}); err != nil {
-			t.Fatalf("Why: %v", err)
-		}
-		return ans
-	}
-
-	ans := runWhy()
-	if ans.ReleaseMode == nil || !ans.ReleaseMode.Enabled {
-		t.Fatalf("WhyAnswer.ReleaseMode = %+v, want enabled=true", ans.ReleaseMode)
-	}
-	byID := map[string]WhyRow{}
-	for _, row := range ans.Rows {
-		byID[row.ItemID] = row
-	}
-
-	// Gated ordinary candidate is held with ReasonReleaseMode and holdrules["release-mode"] presentation.
-	ordGated := byID["item-ordinary-gated"]
-	wantRule := holdrules.Rules[ReasonReleaseMode]
-	if ordGated.Decision.Action != ActionHold || ordGated.Reason != ReasonReleaseMode {
-		t.Fatalf("item-ordinary-gated decision = %s (%s), want hold(%s)", ordGated.Decision.Action, ordGated.Reason, ReasonReleaseMode)
-	}
-	if ordGated.Class != wantRule.Class || ordGated.Where != wantRule.Where || ordGated.Mover != "drain; "+wantRule.Mover {
-		t.Fatalf("item-ordinary-gated presentation = (%q, %q, %q), want (%q, %q, %q)",
-			ordGated.Class, ordGated.Where, ordGated.Mover, wantRule.Class, wantRule.Where, "drain; "+wantRule.Mover)
-	}
-
-	// Ungated ordinary candidate and gated stabilization items proceed normally (ActionJudge).
-	for _, id := range []string{"item-ordinary-ungated", "fixer-main-abc123", "heavy-repair-e2e"} {
-		row := byID[id]
-		if row.Decision.Action != ActionJudge {
-			t.Fatalf("%s decision = %s (%s), want judge", id, row.Decision.Action, row.Reason)
-		}
-	}
-
-	// Heavy proof passes -> release_mode auto-clears on green -> gated ordinary candidate proceeds to judge.
-	tip := heavyCommit(t, f.root, "green-tip")
-	if err := l.startHeavy(ctx, tip); err != nil {
-		t.Fatalf("startHeavy: %v", err)
-	}
-	l.heavyState.WG.Wait()
-
-	ansAfter := runWhy()
-	if ansAfter.ReleaseMode != nil && ansAfter.ReleaseMode.Enabled {
-		t.Fatalf("WhyAnswer.ReleaseMode still enabled after green heavy gate: %+v", ansAfter.ReleaseMode)
-	}
-	for _, row := range ansAfter.Rows {
-		if row.ItemID == "item-ordinary-gated" && row.Decision.Action != ActionJudge {
-			t.Fatalf("item-ordinary-gated after green = %s (%s), want judge", row.Decision.Action, row.Reason)
-		}
-	}
-}
-
-func TestReleaseModeUnjudgedHeavyWatermarkTriggersProofAndAllowsRequestAndInterruptLandings(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newRefusalLoopFixture(t, "item-ordinary-1", "item-request-2049d4f40f", "item-interrupt-urgent", "item-express-1", "item-comment-src", "fixer-main-abc123", "heavy-repair-e2e")
-	base := commitBlock(t, f.root, "item-ordinary-1", "- **c1:** base")
-	runGit(t, f.root, "update-ref", GreenRef, base)
-	tip := heavyCommit(t, f.root, "unjudged-tip")
-
-	if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.root, "config", "tillr", "gate-policy.json"), []byte(`{
-		"landing_strategy": "after-merge",
-		"heavy_cadence": {
-			"interval_minutes": 120,
-			"commit_threshold": 30
-		}
-	}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gp, _, err := ReadGatePolicy(f.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var heavyCalls atomic.Int32
-	steps := heavyTestSteps{
-		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
-			heavyCalls.Add(1)
-			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
-		},
-	}
-	l := f.loop(t, steps, &itemContentStager{})
-	l.gatePolicy = gp
-	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7"}
-
-	now := l.cfg.Now().UTC()
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET express = 1 WHERE item_id = 'item-express-1'`); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = 'item-comment-src'`, item.IntakeSourceComment); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = 'item-request-2049d4f40f'`, item.IntakeSourceRequest); err != nil {
-			return err
-		}
-		type spec struct {
-			itemID, runID, laneID, source string
-		}
-		specs := []spec{
-			{"item-ordinary-1", "run-ord-1", "lane-1", ""},
-			{"item-request-2049d4f40f", "run-req-1", "lane-2", item.IntakeSourceRequest},
-			{"item-interrupt-urgent", "run-int-1", "lane-3", ""},
-			{"item-express-1", "run-exp-1", "lane-4", ""},
-			{"item-comment-src", "run-cmt-1", "lane-5", item.IntakeSourceComment},
-			{"fixer-main-abc123", "run-fix-1", "lane-6", ""},
-			{"heavy-repair-e2e", "run-rep-1", "lane-7", ""},
-		}
-		for _, tc := range specs {
-			c := Candidate{
-				ItemID:       tc.itemID,
-				IntakeSource: tc.source,
-				RunID:        tc.runID,
-				LaneID:       tc.laneID,
-				BaseSHA:      base,
-				HeadSHA:      base,
-				Request: &run.Request{
-					RunID:   tc.runID,
-					ItemID:  tc.itemID,
-					LaneID:  tc.laneID,
-					Backend: "fixture",
-				},
-			}
-			work := pendingWork{
-				Decision: Decision{
-					Action:       ActionDispatch,
-					ItemID:       tc.itemID,
-					IntakeSource: tc.source,
-					LaneID:       tc.laneID,
-					RunRequest:   c.Request,
-				},
-				BaseSHA:   base,
-				Candidate: &c,
-			}
-			if err := appendEffect(tx, dispatchStartedKind, tc.runID, work, now); err != nil {
-				return err
-			}
-			if err := appendEffect(tx, candidateGatedKind, tc.runID, c, now); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-
-	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
-		t.Fatalf("SetReleaseMode(true): %v", err)
-	}
-
-	status, err := ReadHeavyStatusForBranch(ctx, f.root, f.storePath, l.trunkRef())
-	if err != nil {
-		t.Fatalf("ReadHeavyStatusForBranch: %v", err)
-	}
-	if status.Result != "unjudged" || len(status.FailingChecks) != 0 {
-		t.Fatalf("heavy status = %+v, want result=unjudged with 0 failing checks", status)
-	}
-
-	// Under unjudged heavy watermark with zero failing checks, stabilization, request, and
-	// interrupt candidates are eligible to land, while ordinary candidates remain held.
-	eligible, err := l.findLandableCandidates(ctx)
-	if err != nil {
-		t.Fatalf("findLandableCandidates: %v", err)
-	}
-	gotEligible := map[string]bool{}
-	for _, c := range eligible {
-		gotEligible[c.ItemID] = true
-	}
-	for _, want := range []string{"item-request-2049d4f40f", "item-interrupt-urgent", "item-express-1", "item-comment-src", "fixer-main-abc123", "heavy-repair-e2e"} {
-		if !gotEligible[want] {
-			t.Fatalf("expected %s to be eligible for landing while heavy watermark is unjudged with 0 failures; eligible=%v", want, gotEligible)
-		}
-	}
-	if gotEligible["item-ordinary-1"] {
-		t.Fatalf("ordinary item must remain held by release-mode; eligible=%v", gotEligible)
-	}
-
-	// landCandidate also holds ordinary items, while not holding request/interrupt items on release-mode.
-	_, _, ordErr := l.landCandidate(ctx, Candidate{ItemID: "item-ordinary-1", RunID: "run-ord-1"}, &LoopResult{}, nil)
-	if ordErr == nil || !strings.Contains(ordErr.Error(), "release stabilization mode") {
-		t.Fatalf("ordinary landCandidate err = %v, want release stabilization mode hold", ordErr)
-	}
-	if l.releaseModeHoldsLanding(ctx, nil, "item-request-2049d4f40f", item.IntakeSourceRequest) {
-		t.Fatalf("request item must not be held by release-mode when heavy watermark is unjudged with 0 failures")
-	}
-	if l.releaseModeHoldsLanding(ctx, nil, "item-interrupt-urgent", "") {
-		t.Fatalf("interrupt item must not be held by release-mode when heavy watermark is unjudged with 0 failures")
-	}
-
-	// When heavy.json reports a failing check (red), request/interrupt items ARE held by release-mode.
-	dir, err := heavyDirectory(ctx, f.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	redRaw, _ := json.Marshal(HeavyRun{
-		BaseSHA: base,
-		TipSHA:  tip,
-		Result:  "red",
-		Checks:  []HeavyCheck{{CheckID: "e2e", Result: "fail"}},
-	})
-	if err := os.WriteFile(filepath.Join(dir, "heavy.json"), redRaw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !l.releaseModeHoldsLanding(ctx, nil, "item-request-2049d4f40f", item.IntakeSourceRequest) {
-		t.Fatalf("request item must be held by release-mode when heavy check is red")
-	}
-	if !l.releaseModeHoldsLanding(ctx, nil, "item-interrupt-urgent", "") {
-		t.Fatalf("interrupt item must be held by release-mode when heavy check is red")
-	}
-	if l.releaseModeHoldsLanding(ctx, nil, "fixer-main-abc123", "") {
-		t.Fatalf("stabilization fixer must still be allowed when heavy check is red")
-	}
-	if err := os.Remove(filepath.Join(dir, "heavy.json")); err != nil {
-		t.Fatal(err)
-	}
-
-	// Even if heavyState.Attempted already equals tip, maybeRolling immediately triggers
-	// the missing heavy proof when release-mode is enabled and heavy.result == "unjudged".
-	l.heavyState.Attempted = tip
-	if err := l.maybeRolling(ctx, tip, false, &LoopResult{}); err != nil {
-		t.Fatalf("maybeRolling in release-mode with unjudged watermark: %v", err)
-	}
-	l.heavyState.WG.Wait()
-	if got := heavyCalls.Load(); got != 1 {
-		t.Fatalf("heavyCalls = %d, want 1 (missing heavy proof immediately scheduled)", got)
-	}
-	stAfter, err := ReadReleaseMode(ctx, f.storePath)
-	if err != nil {
-		t.Fatalf("ReadReleaseMode after proof: %v", err)
-	}
-	if stAfter.Enabled {
-		t.Fatalf("release_mode still enabled after scheduled heavy proof passed")
-	}
-
-	// If refs/tillr/green is already at tip while heavy.json is absent (unjudged, 0 failures),
-	// maybeRolling clears release-mode instead of stalling indefinitely.
-	if err := os.Remove(filepath.Join(dir, "heavy.json")); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
-		t.Fatalf("SetReleaseMode(true) at green tip: %v", err)
-	}
-	if err := l.maybeRolling(ctx, tip, false, &LoopResult{}); err != nil {
-		t.Fatalf("maybeRolling at green tip with unjudged heavy.json: %v", err)
-	}
-	stGreenTip, err := ReadReleaseMode(ctx, f.storePath)
-	if err != nil {
-		t.Fatalf("ReadReleaseMode at green tip: %v", err)
-	}
-	if stGreenTip.Enabled {
-		t.Fatalf("release_mode still enabled at already-green tip with unjudged heavy.json")
 	}
 }

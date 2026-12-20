@@ -75,14 +75,12 @@ func TestHeavyProofStatemapTrunkProofLifecycle(t *testing.T) {
 		in        FinishProofInput
 		wantState State
 		wantRes   string
-		wantClear bool
 	}{
 		{
 			name:      "green",
 			in:        FinishProofInput{TipSHA: "tip-1", RunResult: "green"},
 			wantState: StateGreen,
 			wantRes:   "green",
-			wantClear: true,
 		},
 		{
 			name:      "red",
@@ -119,7 +117,7 @@ func TestHeavyProofStatemapTrunkProofLifecycle(t *testing.T) {
 				t.Fatalf("finish_proof %s To = %s, want %s", tc.name, tr.To, tc.wantState)
 			}
 			out := tr.Output.(FinishProofOutput)
-			if out.Result != tc.wantRes || out.ShouldClearReleaseMode != tc.wantClear {
+			if out.Result != tc.wantRes {
 				t.Fatalf("finish_proof %s output = %+v", tc.name, out)
 			}
 		})
@@ -218,60 +216,6 @@ func TestHeavyProofStatemapGreenRefLifecycle(t *testing.T) {
 	}
 	if out := tr.Output.(AdvanceGreenRefOutput); out.ShouldAdvance {
 		t.Fatalf("expected ShouldAdvance=false for non-ancestor")
-	}
-}
-
-func TestHeavyProofStatemapReleaseModeLifecycle(t *testing.T) {
-	ctx := context.Background()
-
-	// Enable release mode from inactive.
-	out, next, err := TransitionReleaseMode(ctx, false, true, "operator", "alice", "")
-	if err != nil {
-		t.Fatalf("enable release mode: %v", err)
-	}
-	if next != StateReleaseActive || !out.Enabled || !out.Changed {
-		t.Fatalf("enable got next=%s out=%+v", next, out)
-	}
-
-	// Idempotent enable while already active.
-	out, next, err = TransitionReleaseMode(ctx, true, true, "operator", "alice", "")
-	if err != nil {
-		t.Fatalf("idempotent enable: %v", err)
-	}
-	if next != StateReleaseActive || !out.Enabled || out.Changed {
-		t.Fatalf("idempotent enable got next=%s out=%+v", next, out)
-	}
-
-	// Evaluate gate while active: ordinary held, stabilization allowed, decouple disabled.
-	gateOrd, err := EvaluateReleaseGate(ctx, true, false, true)
-	if err != nil {
-		t.Fatalf("evaluate ordinary gate: %v", err)
-	}
-	if !gateOrd.HoldLanding || gateOrd.DecoupleHeavyFailures {
-		t.Fatalf("ordinary gate while active = %+v", gateOrd)
-	}
-	gateStab, err := EvaluateReleaseGate(ctx, true, true, true)
-	if err != nil {
-		t.Fatalf("evaluate stabilization gate: %v", err)
-	}
-	if gateStab.HoldLanding || gateStab.DecoupleHeavyFailures {
-		t.Fatalf("stabilization gate while active = %+v", gateStab)
-	}
-
-	// Clear on green vs retain on red.
-	shouldClear, next, err := ShouldClearReleaseModeOnGreen(ctx, true, "red", "tip-1")
-	if err != nil || shouldClear || next != StateReleaseActive {
-		t.Fatalf("clear on red got clear=%v next=%s err=%v", shouldClear, next, err)
-	}
-	shouldClear, next, err = ShouldClearReleaseModeOnGreen(ctx, true, "green", "tip-1")
-	if err != nil || !shouldClear || next != StateReleaseInactive {
-		t.Fatalf("clear on green got clear=%v next=%s err=%v", shouldClear, next, err)
-	}
-
-	// Outside release mode, decouple follows policy.
-	gateInactive, err := EvaluateReleaseGate(ctx, false, false, true)
-	if err != nil || gateInactive.HoldLanding || !gateInactive.DecoupleHeavyFailures {
-		t.Fatalf("inactive gate = %+v err=%v", gateInactive, err)
 	}
 }
 

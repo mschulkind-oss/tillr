@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// CutoffStalledKind records that a release cutoff is active while stuck holds remain above it
+	// CutoffStalledKind records that a milestone cutoff is active while stuck holds remain above it
 	// and nothing runs or is ready anywhere in the loop.
 	CutoffStalledKind = "drain.cutoff-stalled"
 	// CutoffStalledClearedKind records that the cutoff-stalled condition cleared.

@@ -163,8 +163,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return configFace(rest)
 	case "dispatch-scope":
 		return dispatchScopeFace(rest)
-	case "release-mode":
-		return releaseModeFace(rest)
+	case "cutoff":
+		return cutoffFace(rest)
 	case "stop":
 		return stopFace(rest)
 	case "build-facts":
@@ -1057,7 +1057,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, dispatch-scope, release-mode, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -1155,54 +1155,46 @@ func scaleFace(args []string) int {
 	return record.ExitOK
 }
 
-func releaseModeFace(args []string) int {
-	fs := newFlagSet("release-mode")
-	root := fs.String("root", "", "the repository whose release stabilization mode should be read or changed")
+func cutoffFace(args []string) int {
+	fs := newFlagSet("cutoff")
+	root := fs.String("root", "", "the repository whose milestone cutoff should be read or changed")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
-	enable := fs.Bool("enable", false, "enable v1 release stabilization mode (hold ordinary merges until heavy gate is green)")
-	disable := fs.Bool("disable", false, "disable v1 release stabilization mode")
-	stopAfter := fs.String("stop-after", "", "set Stage 1 release priority cutoff (<item-id|rank|milestone>)")
-	clearCutoff := fs.Bool("clear-cutoff", false, "clear any active Stage 1 release priority cutoff")
-	status := fs.Bool("status", false, "print current release stabilization mode state")
+	stopAfter := fs.String("stop-after", "", "hold work after this item, rank, or synced milestone")
+	clear := fs.Bool("clear", false, "clear the active milestone cutoff")
+	clearAlias := fs.Bool("clear-cutoff", false, "alias for --clear")
+	status := fs.Bool("status", false, "print the current milestone cutoff")
 	asJSON := fs.Bool("json", false, "emit state as JSON")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *enable && *disable {
-		return fail(drain.Usagef("release-mode: --enable and --disable are mutually exclusive"))
+	clearing := *clear || *clearAlias
+	if *stopAfter != "" && clearing {
+		return fail(drain.Usagef("cutoff: --stop-after and --clear are mutually exclusive"))
 	}
-	if *stopAfter != "" && *clearCutoff {
-		return fail(drain.Usagef("release-mode: --stop-after and --clear-cutoff are mutually exclusive"))
+	if *clear && *clearAlias {
+		return fail(drain.Usagef("cutoff: pass --clear or its --clear-cutoff alias, not both"))
 	}
-	if *stopAfter != "" && *disable {
-		return fail(drain.Usagef("release-mode: --stop-after and --disable are mutually exclusive"))
-	}
-	if *status && (*enable || *disable || *stopAfter != "" || *clearCutoff) {
-		return fail(drain.Usagef("release-mode: --status cannot be combined with --enable, --disable, --stop-after, or --clear-cutoff"))
+	if *status && (*stopAfter != "" || clearing) {
+		return fail(drain.Usagef("cutoff: --status cannot be combined with --stop-after or --clear"))
 	}
 	if *path == "" {
 		if *root == "" {
-			return fail(drain.Usagef("release-mode needs --root <repository> or --store <path>"))
+			return fail(drain.Usagef("cutoff needs --root <repository> or --store <path>"))
 		}
 		*path = filepath.Join(*root, ".tillr", "state.db")
 	}
 	ctx := context.Background()
-	if *enable || *disable {
-		if _, err := drain.SetReleaseMode(ctx, *path, *enable); err != nil {
-			return fail(err)
-		}
-	}
 	if *stopAfter != "" {
-		if _, _, err := drain.SetReleaseCutoff(ctx, *path, *stopAfter); err != nil {
+		if _, _, err := drain.SetCutoff(ctx, *path, *stopAfter); err != nil {
 			return fail(err)
 		}
 	}
-	if *clearCutoff {
-		if _, err := drain.ClearReleaseCutoff(ctx, *path); err != nil {
+	if clearing {
+		if _, err := drain.ClearCutoff(ctx, *path); err != nil {
 			return fail(err)
 		}
 	}
-	st, err := drain.ReadReleaseMode(ctx, *path)
+	st, err := drain.ReadCutoff(ctx, *path)
 	if err != nil {
 		return fail(err)
 	}
@@ -1214,26 +1206,22 @@ func releaseModeFace(args []string) int {
 		fmt.Println(string(raw))
 		return record.ExitOK
 	}
-	stateWord := "disabled"
-	if st.Enabled {
-		stateWord = "enabled"
+	if st.Cutoff == nil {
+		fmt.Println("loop: milestone cutoff inactive")
+		return record.ExitOK
 	}
-	cutoffText := ""
-	if st.Cutoff != nil {
-		cutoffText = fmt.Sprintf(" cutoff=%s (kind=%s rank=%s", st.Cutoff.Target, st.Cutoff.Kind, st.Cutoff.Rank)
-		if st.Cutoff.ItemID != "" {
-			cutoffText += " item=" + st.Cutoff.ItemID
-		}
-		if st.Cutoff.Milestone != "" {
-			cutoffText += fmt.Sprintf(" milestone=%q", st.Cutoff.Milestone)
-		}
-		cutoffText += ")"
+	line := fmt.Sprintf("loop: milestone cutoff %s (kind=%s rank=%s", st.Cutoff.Target, st.Cutoff.Kind, st.Cutoff.Rank)
+	if st.Cutoff.ItemID != "" {
+		line += " item=" + st.Cutoff.ItemID
 	}
-	if st.UpdatedAt != "" {
-		fmt.Printf("loop: release mode %s (updated_at=%s updated_by=%s)%s\n", stateWord, st.UpdatedAt, st.UpdatedBy, cutoffText)
-	} else {
-		fmt.Printf("loop: release mode %s%s\n", stateWord, cutoffText)
+	if st.Cutoff.Milestone != "" {
+		line += fmt.Sprintf(" milestone=%q", st.Cutoff.Milestone)
 	}
+	line += ")"
+	if st.Cutoff.UpdatedAt != "" {
+		line += fmt.Sprintf(" (updated_at=%s updated_by=%s)", st.Cutoff.UpdatedAt, st.Cutoff.UpdatedBy)
+	}
+	fmt.Println(line)
 	return record.ExitOK
 }
 

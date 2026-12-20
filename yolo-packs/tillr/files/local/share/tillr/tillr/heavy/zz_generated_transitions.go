@@ -26,15 +26,13 @@ const (
 	StateGreenRefBehind    State = "green_ref_behind"
 	StateGreenRefAtTip     State = "green_ref_at_tip"
 	StateGreenRefRewritten State = "green_ref_rewritten"
-	StateReleaseInactive   State = "release_inactive"
-	StateReleaseActive     State = "release_active"
 	StateRetired           State = "retired"
 )
 
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateUnjudged, StateRunning, StateGreen, StateRed, StateUnknown, StateSuperseded, StateFaulted, StateWmUnknown, StateWmGreen, StateWmRed, StateGreenRefAbsent, StateGreenRefBehind, StateGreenRefAtTip, StateGreenRefRewritten, StateReleaseInactive, StateReleaseActive, StateRetired:
+	case StateUnjudged, StateRunning, StateGreen, StateRed, StateUnknown, StateSuperseded, StateFaulted, StateWmUnknown, StateWmGreen, StateWmRed, StateGreenRefAbsent, StateGreenRefBehind, StateGreenRefAtTip, StateGreenRefRewritten, StateRetired:
 		return true
 	default:
 		return false
@@ -70,22 +68,19 @@ func (s State) HeldLocks() []string {
 type Event string
 
 const (
-	EventBeginProof              Event = "begin_proof"
-	EventFinishProof             Event = "finish_proof"
-	EventProjectStatus           Event = "project_status"
-	EventAdvanceWatermark        Event = "advance_watermark"
-	EventEvaluateGreenRef        Event = "evaluate_green_ref"
-	EventAdvanceGreenRef         Event = "advance_green_ref"
-	EventSetReleaseMode          Event = "set_release_mode"
-	EventClearReleaseModeOnGreen Event = "clear_release_mode_on_green"
-	EventEvaluateReleaseGate     Event = "evaluate_release_gate"
-	EventRetireLifecycle         Event = "retire_lifecycle"
+	EventBeginProof       Event = "begin_proof"
+	EventFinishProof      Event = "finish_proof"
+	EventProjectStatus    Event = "project_status"
+	EventAdvanceWatermark Event = "advance_watermark"
+	EventEvaluateGreenRef Event = "evaluate_green_ref"
+	EventAdvanceGreenRef  Event = "advance_green_ref"
+	EventRetireLifecycle  Event = "retire_lifecycle"
 )
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventBeginProof, EventFinishProof, EventProjectStatus, EventAdvanceWatermark, EventEvaluateGreenRef, EventAdvanceGreenRef, EventSetReleaseMode, EventClearReleaseModeOnGreen, EventEvaluateReleaseGate, EventRetireLifecycle:
+	case EventBeginProof, EventFinishProof, EventProjectStatus, EventAdvanceWatermark, EventEvaluateGreenRef, EventAdvanceGreenRef, EventRetireLifecycle:
 		return true
 	default:
 		return false
@@ -120,9 +115,8 @@ type FinishProofInput struct {
 }
 
 type FinishProofOutput struct {
-	Result                 string
-	ShouldClearReleaseMode bool
-	ShouldAdvanceGreen     bool
+	Result             string
+	ShouldAdvanceGreen bool
 }
 
 type ProjectStatusInput struct {
@@ -173,37 +167,6 @@ type AdvanceGreenRefOutput struct {
 	ShouldAdvance bool
 	TargetCommit  string
 	CASOld        string
-}
-
-type SetReleaseModeInput struct {
-	Enabled bool
-	Source  string
-	Actor   string
-	Reason  string
-}
-
-type SetReleaseModeOutput struct {
-	Enabled bool
-	Changed bool
-}
-
-type ClearReleaseModeOnGreenInput struct {
-	RunResult string
-	TipSHA    string
-}
-
-type ClearReleaseModeOnGreenOutput struct {
-	ShouldClear bool
-}
-
-type EvaluateReleaseGateInput struct {
-	IsStabilizationItem bool
-	DecoupleTrunkPolicy bool
-}
-
-type EvaluateReleaseGateOutput struct {
-	HoldLanding           bool
-	DecoupleHeavyFailures bool
 }
 
 type RetireLifecycleInput struct {
@@ -273,12 +236,6 @@ type Handlers interface {
 	CanAdvanceGreenToTip(ctx context.Context, in AdvanceGreenRefInput) (bool, error)
 	CanAdvanceGreenBehindTip(ctx context.Context, in AdvanceGreenRefInput) (bool, error)
 	CannotAdvanceGreenRef(ctx context.Context, in AdvanceGreenRefInput) (bool, error)
-	WantReleaseModeEnabled(ctx context.Context, in SetReleaseModeInput) (bool, error)
-	WantReleaseModeDisabled(ctx context.Context, in SetReleaseModeInput) (bool, error)
-	IsHeavyGreenForReleaseClear(ctx context.Context, in ClearReleaseModeOnGreenInput) (bool, error)
-	IsHeavyNotGreenForReleaseClear(ctx context.Context, in ClearReleaseModeOnGreenInput) (bool, error)
-	IsNonStabilizationItem(ctx context.Context, in EvaluateReleaseGateInput) (bool, error)
-	IsStabilizationItemAllowed(ctx context.Context, in EvaluateReleaseGateInput) (bool, error)
 	StartProofAttempt(ctx context.Context, in BeginProofInput) (BeginProofOutput, error)
 	RecordCleanupFault(ctx context.Context, in BeginProofInput) (BeginProofOutput, error)
 	ReuseCompletedRed(ctx context.Context, in BeginProofInput) (BeginProofOutput, error)
@@ -303,16 +260,6 @@ type Handlers interface {
 	MarkGreenRewritten(ctx context.Context, in EvaluateGreenRefInput) (EvaluateGreenRefOutput, error)
 	AdvanceGreenRef(ctx context.Context, in AdvanceGreenRefInput) (AdvanceGreenRefOutput, error)
 	SkipGreenRefAdvance(ctx context.Context, in AdvanceGreenRefInput) (AdvanceGreenRefOutput, error)
-	EnableReleaseMode(ctx context.Context, in SetReleaseModeInput) (SetReleaseModeOutput, error)
-	KeepReleaseModeDisabled(ctx context.Context, in SetReleaseModeInput) (SetReleaseModeOutput, error)
-	DisableReleaseMode(ctx context.Context, in SetReleaseModeInput) (SetReleaseModeOutput, error)
-	KeepReleaseModeEnabled(ctx context.Context, in SetReleaseModeInput) (SetReleaseModeOutput, error)
-	ClearReleaseModeOnGreen(ctx context.Context, in ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error)
-	RetainReleaseModeOnNonGreen(ctx context.Context, in ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error)
-	ReleaseModeAlreadyInactive(ctx context.Context, in ClearReleaseModeOnGreenInput) (ClearReleaseModeOnGreenOutput, error)
-	HoldOrdinaryLandingInReleaseMode(ctx context.Context, in EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error)
-	AllowStabilizationLandingInReleaseMode(ctx context.Context, in EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error)
-	AllowNormalLandingOutsideReleaseMode(ctx context.Context, in EvaluateReleaseGateInput) (EvaluateReleaseGateOutput, error)
 	RetireLifecycle(ctx context.Context, in RetireLifecycleInput) (RetireLifecycleOutput, error)
 }
 
@@ -415,57 +362,6 @@ func asAdvanceGreenRefInput(input any) (AdvanceGreenRefInput, error) {
 		return *v, nil
 	default:
 		return AdvanceGreenRefInput{}, fmt.Errorf("event %q expects AdvanceGreenRefInput, got %T", EventAdvanceGreenRef, input)
-	}
-}
-
-func asSetReleaseModeInput(input any) (SetReleaseModeInput, error) {
-	if input == nil {
-		return SetReleaseModeInput{}, nil
-	}
-	switch v := input.(type) {
-	case SetReleaseModeInput:
-		return v, nil
-	case *SetReleaseModeInput:
-		if v == nil {
-			return SetReleaseModeInput{}, nil
-		}
-		return *v, nil
-	default:
-		return SetReleaseModeInput{}, fmt.Errorf("event %q expects SetReleaseModeInput, got %T", EventSetReleaseMode, input)
-	}
-}
-
-func asClearReleaseModeOnGreenInput(input any) (ClearReleaseModeOnGreenInput, error) {
-	if input == nil {
-		return ClearReleaseModeOnGreenInput{}, nil
-	}
-	switch v := input.(type) {
-	case ClearReleaseModeOnGreenInput:
-		return v, nil
-	case *ClearReleaseModeOnGreenInput:
-		if v == nil {
-			return ClearReleaseModeOnGreenInput{}, nil
-		}
-		return *v, nil
-	default:
-		return ClearReleaseModeOnGreenInput{}, fmt.Errorf("event %q expects ClearReleaseModeOnGreenInput, got %T", EventClearReleaseModeOnGreen, input)
-	}
-}
-
-func asEvaluateReleaseGateInput(input any) (EvaluateReleaseGateInput, error) {
-	if input == nil {
-		return EvaluateReleaseGateInput{}, nil
-	}
-	switch v := input.(type) {
-	case EvaluateReleaseGateInput:
-		return v, nil
-	case *EvaluateReleaseGateInput:
-		if v == nil {
-			return EvaluateReleaseGateInput{}, nil
-		}
-		return *v, nil
-	default:
-		return EvaluateReleaseGateInput{}, fmt.Errorf("event %q expects EvaluateReleaseGateInput, got %T", EventEvaluateReleaseGate, input)
 	}
 }
 
@@ -1163,144 +1059,6 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateGreenRefRewritten, Guard: "CannotAdvanceGreenRef", Effect: "SkipGreenRefAdvance", Actor: "drain", Output: out}, nil
-			}
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
-	case StateReleaseInactive:
-		switch event {
-		case EventSetReleaseMode:
-			in, err := asSetReleaseModeInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.WantReleaseModeEnabled(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.EnableReleaseMode(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseActive, Guard: "WantReleaseModeEnabled", Effect: "EnableReleaseMode", Actor: "operator", Output: out}, nil
-			}
-			if ok, err := h.WantReleaseModeDisabled(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.KeepReleaseModeDisabled(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseInactive, Guard: "WantReleaseModeDisabled", Effect: "KeepReleaseModeDisabled", Actor: "operator", Output: out}, nil
-			}
-		case EventClearReleaseModeOnGreen:
-			in, err := asClearReleaseModeOnGreenInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.ReleaseModeAlreadyInactive(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateReleaseInactive, Guard: "", Effect: "ReleaseModeAlreadyInactive", Actor: "drain", Output: out}, nil
-		case EventEvaluateReleaseGate:
-			in, err := asEvaluateReleaseGateInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.AllowNormalLandingOutsideReleaseMode(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateReleaseInactive, Guard: "", Effect: "AllowNormalLandingOutsideReleaseMode", Actor: "drain", Output: out}, nil
-		case EventRetireLifecycle:
-			in, err := asRetireLifecycleInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			out, err := h.RetireLifecycle(ctx, in)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			return TransitionResult{From: state, Event: event, To: StateRetired, Guard: "", Effect: "RetireLifecycle", Actor: "drain", Output: out}, nil
-		}
-	case StateReleaseActive:
-		switch event {
-		case EventSetReleaseMode:
-			in, err := asSetReleaseModeInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.WantReleaseModeDisabled(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.DisableReleaseMode(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseInactive, Guard: "WantReleaseModeDisabled", Effect: "DisableReleaseMode", Actor: "operator", Output: out}, nil
-			}
-			if ok, err := h.WantReleaseModeEnabled(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.KeepReleaseModeEnabled(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseActive, Guard: "WantReleaseModeEnabled", Effect: "KeepReleaseModeEnabled", Actor: "operator", Output: out}, nil
-			}
-		case EventClearReleaseModeOnGreen:
-			in, err := asClearReleaseModeOnGreenInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.IsHeavyGreenForReleaseClear(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.ClearReleaseModeOnGreen(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseInactive, Guard: "IsHeavyGreenForReleaseClear", Effect: "ClearReleaseModeOnGreen", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.IsHeavyNotGreenForReleaseClear(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.RetainReleaseModeOnNonGreen(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseActive, Guard: "IsHeavyNotGreenForReleaseClear", Effect: "RetainReleaseModeOnNonGreen", Actor: "drain", Output: out}, nil
-			}
-		case EventEvaluateReleaseGate:
-			in, err := asEvaluateReleaseGateInput(input)
-			if err != nil {
-				return TransitionResult{}, err
-			}
-			if ok, err := h.IsNonStabilizationItem(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.HoldOrdinaryLandingInReleaseMode(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseActive, Guard: "IsNonStabilizationItem", Effect: "HoldOrdinaryLandingInReleaseMode", Actor: "drain", Output: out}, nil
-			}
-			if ok, err := h.IsStabilizationItemAllowed(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				out, err := h.AllowStabilizationLandingInReleaseMode(ctx, in)
-				if err != nil {
-					return TransitionResult{}, err
-				}
-				return TransitionResult{From: state, Event: event, To: StateReleaseActive, Guard: "IsStabilizationItemAllowed", Effect: "AllowStabilizationLandingInReleaseMode", Actor: "drain", Output: out}, nil
 			}
 		case EventRetireLifecycle:
 			in, err := asRetireLifecycleInput(input)

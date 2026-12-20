@@ -9,7 +9,7 @@ import (
 // blocker only when it is stalled.
 func TestWhyGoalLineNamesStateAndBlocker(t *testing.T) {
 	stalled := WhyGoal{Cutoff: "v0.9", State: "stalled", ReadyAboveCutoff: 0, PrimaryBlocker: "item-m2 held by conflict"}
-	want := "goal: release cutoff v0.9 is stalled; ready above cutoff 0; primary blocker: item-m2 held by conflict"
+	want := "goal: milestone cutoff v0.9 is stalled; ready above cutoff 0; primary blocker: item-m2 held by conflict"
 	if got := stalled.Line(); got != want {
 		t.Fatalf("stalled goal line = %q, want %q", got, want)
 	}

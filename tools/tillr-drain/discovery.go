@@ -266,11 +266,11 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain dispatch-scope --root . --only item-a,item-b",
 			},
 			{
-				Name:    "release-mode",
+				Name:    "cutoff",
 				Group:   "Policy & Config",
-				Short:   "Set or inspect release mode on the loop",
-				Usage:   "tillr-drain release-mode (--root DIR | --store PATH) [flags]",
-				Example: "tillr-drain release-mode --root .",
+				Short:   "Set or inspect the milestone cutoff on the loop",
+				Usage:   "tillr-drain cutoff (--root DIR | --store PATH) (--stop-after MILESTONE | --clear | --status)",
+				Example: "tillr-drain cutoff --root . --stop-after v0.9",
 			},
 			{
 				Name:    "method",

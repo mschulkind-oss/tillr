@@ -353,14 +353,8 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 		l.mu.Lock()
 		busy := l.busyRunIDsLocked()
 		l.mu.Unlock()
-		releaseMode := l.isReleaseMode(ctx)
-		releaseUnjudged := releaseMode && l.heavyWatermarkUnjudged(ctx)
-
 		for itemID, work := range works {
 			if !isCandidateLandEligible(work, "") {
-				continue
-			}
-			if releaseMode && l.releaseModeHoldsItemWithStatus(r, itemID, workCandidateIntakeSource(work), releaseUnjudged) {
 				continue
 			}
 			runID := work.Decision.RunRequest.RunID
@@ -438,9 +432,6 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 	}
 	defer s.Close()
 
-	releaseMode := l.isReleaseMode(claimCtx)
-	releaseUnjudged := releaseMode && l.heavyWatermarkUnjudged(claimCtx)
-
 	var preDirtyHold *dirtyHold
 	var preEligible bool
 	if err := s.ReadTx(claimCtx, func(r *store.Reader) error {
@@ -483,9 +474,6 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		}
 		work := works[itemID]
 		if !isCandidateLandEligible(work, runID) {
-			return nil
-		}
-		if releaseMode && l.releaseModeHoldsItemWithStatus(r, itemID, workCandidateIntakeSource(work), releaseUnjudged) {
 			return nil
 		}
 		if work.RedCapHold != nil {

@@ -196,19 +196,19 @@ type WhySummary struct {
 	// kind number "1" to "7"; a kind with none is absent.
 	HandActions  map[string]int `json:"hand_actions"`
 	BucketCounts map[string]int `json:"bucket_counts,omitempty"`
-	// AboveCutoff and BelowCutoff split the planned items around an active release cutoff. They
+	// AboveCutoff and BelowCutoff split the planned items around an active milestone cutoff. They
 	// are nil when no cutoff is active, so the summary keeps its existing shape.
 	AboveCutoff *cutoffsplit.AboveCounts `json:"above_cutoff,omitempty"`
 	BelowCutoff *cutoffsplit.BelowCounts `json:"below_cutoff,omitempty"`
 	// CutoffBanner is the Cutoff NOT reached line, set only while stuck holds remain above an
 	// active cutoff. It is produced by cutoffsplit.AboveCounts.Banner, the same text the Line uses.
 	CutoffBanner string `json:"cutoff_banner,omitempty"`
-	// Goal states the active release cutoff in one line: whether the drain progresses toward it
+	// Goal states the active milestone cutoff in one line: whether the drain progresses toward it
 	// and, while nothing is ready above it, the blocker. It is nil when no cutoff is active.
 	Goal *WhyGoal `json:"goal,omitempty"`
 }
 
-// WhyGoal is the release cutoff the drain is working toward. State is "progressing" while an
+// WhyGoal is the milestone cutoff the drain is working toward. State is "progressing" while an
 // item runs or is ready above the cutoff, "stalled" while only stuck holds remain there, and
 // "reached" when nothing is left above it. PrimaryBlocker is set only when stalled.
 type WhyGoal struct {
@@ -220,7 +220,7 @@ type WhyGoal struct {
 
 // Line is the one-line goal banner for the human summary.
 func (g WhyGoal) Line() string {
-	line := fmt.Sprintf("goal: release cutoff %s is %s; ready above cutoff %d", g.Cutoff, g.State, g.ReadyAboveCutoff)
+	line := fmt.Sprintf("goal: milestone cutoff %s is %s; ready above cutoff %d", g.Cutoff, g.State, g.ReadyAboveCutoff)
 	if g.PrimaryBlocker != "" {
 		line += "; primary blocker: " + g.PrimaryBlocker
 	}
@@ -305,7 +305,7 @@ type WhyAnswer struct {
 	NoOrderedWork         *noorderedwork.Status          `json:"no_ordered_work,omitempty"`
 	DependencyNotices     []item.DocumentChangeNotice    `json:"dependency_notices,omitempty"`
 	SkippedRoadmapEntries []item.SyncSkippedRoadmapEntry `json:"skipped_roadmap_entries,omitempty"`
-	ReleaseMode           *heavy.ReleaseModeState        `json:"release_mode,omitempty"`
+	Cutoff                *heavy.CutoffState             `json:"cutoff,omitempty"`
 	// HostedCI is each hosted CI target's latest completed run, in-flight commit count
 	// and active probe error, read-only; absent when no [ci] target is configured and no
 	// CI event exists.
@@ -369,7 +369,7 @@ func WhyPresentation(d planner.Decision) (class, where, mover string) {
 	if strings.HasPrefix(d.Reason, drainmodel.ReasonRedCap+": ") {
 		return "waits on work", "land", "the heavy runner; prove trunk or file its fixer"
 	}
-	if d.Action == drainmodel.ActionHold && (d.Reason == drainmodel.ReasonBackendClosed || d.Reason == drainmodel.ReasonBackendWindow || d.Reason == drainmodel.ReasonReleaseMode || strings.HasPrefix(d.Reason, drainmodel.ReasonBackendMissing)) {
+	if d.Action == drainmodel.ActionHold && (d.Reason == drainmodel.ReasonBackendClosed || d.Reason == drainmodel.ReasonBackendWindow || strings.HasPrefix(d.Reason, drainmodel.ReasonBackendMissing)) {
 		rule := holdrules.For(d.Reason)
 		return rule.Class, rule.Where, rule.Mover
 	}
