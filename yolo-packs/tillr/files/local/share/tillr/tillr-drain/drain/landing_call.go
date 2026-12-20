@@ -1988,7 +1988,7 @@ func reconcileStagedLandingAnswerForResume(ctx context.Context, storePath, durab
 // Reconcile from the adapter's delivery marker or Pi's persisted transcript.
 // Settlement can be retried after the result is saved but before this transaction.
 func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {
-	if !d.RunRequest.SessionTurn || d.Returned == nil || d.Returned.WorkerSession == nil {
+	if !d.RunRequest.SessionTurn || d.Returned == nil || d.Returned.WorkerSession == nil || d.Returned.WorkerSession.SessionID == "" {
 		return nil
 	}
 	dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
@@ -1998,7 +1998,7 @@ func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {
 	}
 	session := d.Returned.WorkerSession.SessionID
 	if call.SessionID != session || call.Worktree != l.laneTarget(d.LaneID) || call.ItemID != d.ItemID {
-		return Externalf("landing delivery identity changed for %s", d.RunRequest.RunID)
+		return Externalf("landing delivery identity changed for %s: call=(session %q, worktree %q, item %q), returned=(session %q, worktree %q, item %q)", d.RunRequest.RunID, call.SessionID, call.Worktree, call.ItemID, session, l.laneTarget(d.LaneID), d.ItemID)
 	}
 	marker, err := os.ReadFile(filepath.Join(dir, "landing-delivery"))
 	if err != nil && !os.IsNotExist(err) {
