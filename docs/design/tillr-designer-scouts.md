@@ -2,7 +2,7 @@
 title: "What a designer reads, checks, and measures itself, and what goes to cheaper scouts"
 status: accepted
 stage: DECIDED
-updated: 2026-12-17
+updated: 2026-12-20
 tags:
   - tillr
   - drain
@@ -11,8 +11,8 @@ tags:
   - subagents
   - planning
   - seats
-summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs3 in tillr-designer-scouts-plan.md (D-RD1 through D-RD5) are built on HEAD; OQ-RD1 (Option A), OQ-RD2 (Option B), and OQ-RD3 (Option A) are settled as designer's decisions under the open-question gate (owner may overturn), unblocking Tasks rs4 through rs6."
-next: "Build Tasks rs4, rs5, and rs6 in tillr-designer-scouts-plan.md (Tasks rs1 through rs3 and D-RD1 through D-RD5 are built; OQ-RD1 through OQ-RD3 are settled under the open-question gate)."
+summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs3 in tillr-designer-scouts-plan.md (D-RD1 through D-RD5) are built on HEAD except Pi's child-role allowlist and read-only tool ceiling, settled as D-RD7 and still owed; OQ-RD1 (Option A), OQ-RD2 (Option B), and OQ-RD3 (Option A) are settled as designer's decisions under the open-question gate (owner may overturn), unblocking Tasks rs4 through rs6."
+next: "Build D-RD7 (the Pi child-role allowlist and read-only tool ceiling), D-RD6, and Task rs6 in tillr-designer-scouts-plan.md; OQ-RD1 through OQ-RD3 are settled under the open-question gate."
 depends-on:
   - tillr-planning-node-model-tiering.md
   - tillr-seat-profiles.md
@@ -27,7 +27,7 @@ vantage:
 
 # Designers draft, read named files, and check their own page; broad search, test runs, and store measurements go to cheap scouts
 
-**Status:** Partly built on `HEAD` (`3e35c17dc7d5`, 2026-12-03). All five earlier designer decisions ([`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5), Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md)) are built: [`D-RD3`](#D-RD3) (`6237e76a`) rolls Pi and Claude child-session models, tokens, tool counts and USD plus parent read and non-check shell counts into `run.child-session`, `run.record`, `runs`, `tillr drain why` ([`item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go)) and `tillr-view`; [`D-RD1`](#D-RD1) and [`D-RD2`](#D-RD2) (`f998e4cf`) compile run-scoped `subagent-policy.json` ([`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go)) enforced in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) and load installed authoring skills on `design` runs; [`D-RD4`](#D-RD4) (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) forwards proposal-only predecessor reports; and [`D-RD5`](#D-RD5) (`a29ecca3`) wires Tier-1 scouts and the two-step triage brief ([`conflict_triage.go`](../../tools/tillr-drain/internal/policy/conflict_triage.go), [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) onto `conflict-design` runs. [`OQ-RD1`](#OQ-RD1) (Option A), [`OQ-RD2`](#OQ-RD2) (Option B), and [`OQ-RD3`](#OQ-RD3) (Option A) are settled as designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), unblocking the remaining three tasks on `HEAD`: Task `rs4` (`RequestDefaultWorkflow["design"]` in [`request.go`](../../tools/tillr-item/item/request.go) is still `"scouted-design@v1"`), Task `rs5` (`rg 'scout_fallback' tools/` returns nothing), and Task `rs6`. [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) and [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are the designer's decisions, which the owner may overturn.
+**Status:** Partly built on `HEAD` (`3e35c17dc7d5`, 2026-12-03). All five earlier designer decisions ([`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5), Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md)) are built: [`D-RD3`](#D-RD3) (`6237e76a`) rolls Pi and Claude child-session models, tokens, tool counts and USD plus parent read and non-check shell counts into `run.child-session`, `run.record`, `runs`, `tillr drain why` ([`item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go)) and `tillr-view`; [`D-RD1`](#D-RD1) and [`D-RD2`](#D-RD2) (`f998e4cf`) compile run-scoped `subagent-policy.json` ([`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go)) enforced in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) and load installed authoring skills on `design` runs, except that Pi's child-role allowlist and read-only tool ceiling are still owed under [`D-RD7`](#D-RD7) ([Section 4.4](#44-how-the-pi-adapter-enforces-the-child-allowlist-and-read-only-overrides-d-rd7)); [`D-RD4`](#D-RD4) (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) forwards proposal-only predecessor reports; and [`D-RD5`](#D-RD5) (`a29ecca3`) wires Tier-1 scouts and the two-step triage brief ([`conflict_triage.go`](../../tools/tillr-drain/internal/policy/conflict_triage.go), [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) onto `conflict-design` runs. [`OQ-RD1`](#OQ-RD1) (Option A), [`OQ-RD2`](#OQ-RD2) (Option B), and [`OQ-RD3`](#OQ-RD3) (Option A) are settled as designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), unblocking the remaining three tasks on `HEAD`: Task `rs4` (`RequestDefaultWorkflow["design"]` in [`request.go`](../../tools/tillr-item/item/request.go) is still `"scouted-design@v1"`), Task `rs5` (`rg 'scout_fallback' tools/` returns nothing), and Task `rs6`. [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) and [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are the designer's decisions, which the owner may overturn.
 
 > **In short.** A drain designer starts with unrestricted shell and search tools and no
 > scout defaults, so it almost never delegates and does its searching at the price of the
@@ -262,6 +262,86 @@ Pipelines (`|`) continue to split into separate segments that must each be uncap
   child token and cost totals, the number of child runs, and the parent's read and non-check
   shell counts, so both too little and too much delegation are visible.
 
+### 4.4 How the Pi adapter enforces the child allowlist and read-only overrides (`D-RD7`)
+
+This section settles how [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) delivers the
+staged child-role allowlist and per-role overrides to Pi. It is the designer's decision
+([`D-RD7`](#D-RD7)), which the owner may overturn.
+
+**What `HEAD` does (`7a0bf0076c4c`, 2026-12-20).** `run-pi` turns the staged
+`subagent-policy.json` into the `--subagents-model-settings` value (per-role model pins,
+thinking levels and strict `modelScope`). It writes `allowedAgents` only into a scratch copy,
+`subagent-run-settings.json`, which Pi never reads. The only Pi extension that reads the
+staged policy, [`design-guard.ts`](../../tools/tillr-run/backends/pi/design-guard.ts), loads
+only when the policy carries `parent_limits`, and `CompileSubagentPolicy` in
+[`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go) sets those
+limits on `design` runs only. So a read-only `plan` run has no child-role restriction at all.
+The roles themselves are not all read-only either: in the installed pi-subagents builtin
+agent files, `scout` lists `write` and `bash` among its tools and `researcher` lists `write`.
+`rg -c "agentOverrides|CapabilityCeiling" tools/tillr-run/backends/pi/` returns nothing on
+`HEAD`.
+
+**The channels Pi offers.** pi-subagents' `docs/extension-api.md` and `docs/agents.md`
+describe four ways to shape a child:
+
+| Channel | What it carries | Verdict |
+| :--- | :--- | :--- |
+| `--subagents-model-settings` ("Session-local model settings") | Per-role model pins, per-role thinking levels and strict `modelScope`. The decoder is strict and rejects unknown keys. The public page lists five required keys; the installed decoder's key list, `SESSION_MODEL_SETTINGS_KEYS` in pi-subagents `src/shared/session-model-settings.ts`, also accepts an optional sixth key, `thinking`, typed on `SessionModelSettingsV1` as optional per-role thinking levels. Strict scope is checked first when pi-subagents resolves a child's model at launch, before the child starts (`enforceModelScopes` in `src/runs/shared/model-resolution.ts` throws on a strict violation), and again when the child session opens and at every SDK dispatch. | **Kept** for model and thinking. No `agentOverrides` key is ever added to this value; `assertSessionModelSettingsV1` in [`backends_subagent_policy_test.go`](../../tools/tillr-run/backends_subagent_policy_test.go) already asserts its absence there, and that assertion stays true. |
+| A session capability ceiling (`registerSubagentCapabilityCeiling`, "Capability ceilings") | `allowedAgents` and `allowedTools`, applied when pi-subagents resolves each child launch, carried to nested, background and workflow children, and refusing a role outside the list before spawn. | **Chosen** for the role allowlist and the read-only tool list. |
+| `subagents.agentOverrides` in Pi settings files | Per-agent `model`, `thinking`, `tools` and other fields. | **Rejected:** the user settings file must not change, and a project `.pi/settings.json` would write into the lane worktree. |
+| Runtime-registered agents ("Runtime agent registration") | New agent definitions, taking only model fields from overrides. | **Rejected:** the allowed names `scout`, `researcher` and `evidence-auditor` would collide with the builtins. |
+
+**The decision.**
+
+1. **The generated `agentOverrides` map.** For each staged allowed role that has a usable Pi
+   route, `run-pi` generates an entry with `model` (the role's first Pi route, the Tier-1
+   `scout` seat), `thinking` (that route's effort, when set) and `tools` (the read-only child
+   tool list below). The map is written into the run-scoped document beside `allowedAgents`.
+   It reaches Pi through two channels. `model` goes into the model-settings value's `roles`
+   and `thinking` into its optional `thinking` key, as `run-pi` already does; the key is
+   emitted only when some role's route sets an effort, and
+   `TestPiAdapterSubagentPolicyAndDesignSkills` asserts both cases. `tools` goes through the
+   capability ceiling's `allowedTools`. A Pi whose decoder lacks the `thinking` key rejects
+   the whole value with a repair hint, so the run stops rather than running unpinned.
+2. **The read-only child tool list.** The adapter owns one fixed list: `read`, `grep`,
+   `find`, `ls`, `bash`, `web_search`, `fetch_content`, `get_search_content`,
+   `source_check` and `contact_supervisor`. It excludes every file-editing and delegation
+   tool (`write`, `edit`, `subagent`). pi-subagents intersects this list with each role's
+   own tools at launch, so `scout` loses `write` and `researcher` loses `write`. `bash` stays
+   because [Section 3.1](#31-the-five-activities-split-cleanly) sends test suites and
+   measurement scripts to scouts. A shell can still write files, so for shell commands the
+   one-writer rule of [Section 4.3](#43-edge-cases-invariants-and-observable-completion)
+   rests on the scout's instructions, as it does for the read-only `test-run` seat.
+3. **Where the check runs.** A small run-scoped Pi extension, separate from
+   `design-guard.ts`, registers the ceiling at session start under the session id with
+   source `tillr-subagent-policy`. `run-pi` loads it on every run with a readable
+   `subagent-policy.json`, whether or not the policy carries `parent_limits`. `allowedAgents`
+   is the set of roles that received a model pin. When no role has a usable Pi route, the
+   list is empty and the run launches no children; the scout-failure unlock of
+   [`OQ-RD2`](#OQ-RD2) still returns reads to a `design` parent. The role check therefore runs
+   where pi-subagents resolves the child, so a scripted workflow that picks `worker` is
+   refused before spawn. The model check runs at the same point: pi-subagents resolves each
+   child's model against the strict per-role and global `modelScope` before it starts the
+   child, so a workflow child that names or inherits an out-of-scope model is refused before
+   launch and before any API call. The session-opening and SDK-dispatch checks stay as later
+   layers and are not what this item relies on. A check that inspects only the fields of a
+   `subagent` call is not the enforcement point, because a workflow script picks its children
+   itself. If the build finds a workflow launch path in the installed pi-subagents that starts
+   a child before resolving its model, that gap is fixed in the pi-subagents fork, not
+   accepted here.
+4. **No silent fallback.** When pi-subagents is active and the ceiling cannot be registered,
+   the extension stops the run before its first model turn with a named error. A host
+   without pi-subagents has no child launch to restrict and runs as before. Nothing writes
+   `$PI_CODING_AGENT_DIR/settings.json`.
+5. **What the build proves.** Hermetic tests in [`tools/tillr-run`](../../tools/tillr-run/)
+   with no live model: a staged read-only `plan` policy with no `parent_limits` loads the
+   ceiling extension and writes `allowedAgents` and `agentOverrides` into the run-scoped
+   document; a scripted workflow child selecting a role outside the list is refused before
+   launch; a scripted workflow child selecting a model outside scope is refused before launch,
+   with no child process started and no provider call made; the settings
+   file's bytes are unchanged; and the model-settings value still has no `agentOverrides`
+   key. `TestArchitecture`, the design-lane adapter tests and `just pack-sync` keep passing.
+
 ---
 
 ## 5. How this fits the plan-step and seat-selection design, and the rule for the `plan` seat
@@ -390,18 +470,19 @@ documents hold no build steps, so no cheap model rewrites wording inside them"*)
 (2026-11-19: *"A: it matches what you said on 2026-11-18, that you decide product direction
 and trade-offs and the agent decides engineering detail"*), and
 [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27: *"B: today a step waits
-on a question that is not about it"*). [`D-RD1`](#D-RD1) through [`D-RD6`](#D-RD6) and
+on a question that is not about it"*). [`D-RD1`](#D-RD1) through [`D-RD7`](#D-RD7) and
 [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are engineering decisions marked as the
 designer's; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-RD1"></a>`D-RD1` | **Designer's decision; the owner may overturn this.** The drain compiles run-scoped subagent settings from the active seat policy and both [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 `scout` model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes (`f998e4cf`: `CompileSubagentPolicy` in [`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go), staged by [`stage.go`](../../tools/tillr-drain/drain/stage.go), enforced in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude)) |
+| <a id="D-RD1"></a>`D-RD1` | **Designer's decision; the owner may overturn this.** The drain compiles run-scoped subagent settings from the active seat policy and both [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 `scout` model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Partly (`f998e4cf`: `CompileSubagentPolicy` in [`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go), staged by [`stage.go`](../../tools/tillr-drain/drain/stage.go), with model pins and strict `modelScope` in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and `--agents` in [`run-claude`](../../tools/tillr-run/backends/claude/run-claude); Pi's child-role allowlist and read-only tool ceiling are owed under [`D-RD7`](#D-RD7)) |
 | <a id="D-RD2"></a>`D-RD2` | **Designer's decision; the owner may overturn this.** `design`-seat runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) load installed design, Markdown authoring, and [`tillr-designs`](../../yolo-packs/tillr/skills/tillr-designs/SKILL.md) skills explicitly instead of running with no skills, skipping any skill absent on a standalone host. | 2026-11-20, designer | [Section 2](#2-todays-drain-workflow-compared-with-interactive-design), [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | Yes (`f998e4cf`: explicit `--skill` flags on `design` runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi)) |
 | <a id="D-RD3"></a>`D-RD3` | **Designer's decision; the owner may overturn this.** Child-session token counts, models, tool-call counts and estimated cost are rolled into the run record, the store, `tillr drain why` and `tillr-view`, so subagent spend is visible alongside parent spend. | 2026-11-20, designer | [Section 1.4](#14-what-could-not-be-measured), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | Yes (`6237e76a`: [`child_usage.go`](../../tools/tillr-run/run/child_usage.go), [`progress.go`](../../tools/tillr-run/run/progress.go), [`parent_calls.go`](../../tools/tillr-run/extract/parent_calls.go), [`schema.go`](../../tools/tillr-run/run/schema.go), [`item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go), and `tillr-view`) |
 | <a id="D-RD4"></a>`D-RD4` | **Designer's decision; the owner may overturn this.** A stage with no wired inputs receives its predecessor's report when that predecessor proposed no graph replacement. | 2026-11-20, designer | [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) |
 | <a id="D-RD5"></a>`D-RD5` | **Designer's decision; the owner may overturn this.** `conflict-design` runs (both single-turn dispatches and the `answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) get the same Tier-1 scouts and the two-step triage. | 2026-11-20, designer | [Section 3.2](#32-applying-the-split-to-conflict-design-60-of-design-spend) | Yes (`a29ecca3`: `ConflictDesignTriage` in [`conflict_triage.go`](../../tools/tillr-drain/internal/policy/conflict_triage.go), [`stage.go`](../../tools/tillr-drain/drain/stage.go), and [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) |
 | <a id="D-RD6"></a>`D-RD6` | **Designer's decision (from an operator request); the owner may overturn this.** Within [`OQ-RD2`](#OQ-RD2) Option B, `isUncappedCommand` ([`design-guard.ts`](../../tools/tillr-run/backends/pi/design-guard.ts)) and `IsUncappedShellCommand` ([`design_guard.go`](../../tools/tillr-run/claude/design_guard.go)) treat `git status`/`diff`/`add`/`commit` as a built-in uncapped floor, skip leading git global options (`-C`, `-c`, `--no-pager`, `--git-dir`, `--work-tree`, etc.) before matching `git <subcommand>`, keep heredoc bodies attached in `splitShellSegments`/`SplitShellSegments`, and exempt pure literal file-write segments (`cat` with `>`/`>>` + heredoc and no input file args, `tee` with heredoc, `printf`/`echo` with `>`/`>>`, and no command substitution) standalone or chained via `&&`/`||`/`;`/`\n` with uncapped commands, while keeping pipes into non-uncapped tools (`git status \| rg ...`), script/search chains (`python3 -c ... > file && git commit`, `rg ... > file && git add`), disk-reading `cat <file> > ...`, and command substitutions capped. | 2026-12-17, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | No |
+| <a id="D-RD7"></a>`D-RD7` | **Designer's decision; the owner may overturn this.** On every run with a staged `subagent-policy.json`, including read-only `plan` runs without `parent_limits`, [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) loads a run-scoped Pi extension that registers a pi-subagents session capability ceiling: `allowedAgents` is the roles that received a model pin, and `allowedTools` is a fixed read-only child tool list (`read`, `grep`, `find`, `ls`, `bash`, `web_search`, `fetch_content`, `get_search_content`, `source_check`, `contact_supervisor`). The generated per-role `agentOverrides` map (`model`, `thinking`, `tools`) is recorded in the run-scoped document and delivered through the model-settings value (`roles` for model, its optional `thinking` key, accepted by the installed decoder's `SESSION_MODEL_SETTINGS_KEYS`) and the ceiling (tools), never as an `agentOverrides` key of `--subagents-model-settings` and never in a Pi settings file. Both the role and the model are refused at child-launch resolution, before the child starts or any API call, including for scripted workflow children. A failed registration while pi-subagents is active stops the run. Saved settings overrides and runtime-registered agents are rejected. | 2026-12-20, designer | [Section 4.4](#44-how-the-pi-adapter-enforces-the-child-allowlist-and-read-only-overrides-d-rd7) | No |
 | <a id="OQ-RD1"></a>[`OQ-RD1`](#OQ-RD1) | **Designer's decision (Option A; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — aligned with [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), and [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1)'s 97.3%-no-op measurement; owner may overturn).** Start design requests directly in one warm writing `design` session (`RequestDefaultWorkflow["design"] = "single-worker@v1"`, matching [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1)) that launches parallel Tier-1 scouts mid-session, keeping [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and `workflowProposalOnlyPredecessors` intact for in-flight and opt-in graphs. | 2026-12-03, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | No (Task `rs4`) |
 | <a id="OQ-RD2"></a>[`OQ-RD2`](#OQ-RD2) | **Designer's decision (Option B; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — internal harness enforcement under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) after Option C failed empirically on 177/178 measured runs; owner may overturn).** Keep shell on `design` runs, strip dedicated search/script/background tools (`grep`, `find`, `ls`, `codemode`, `background_task`), leave document checks (`uvx vantage-check`, fast doc gate checks) and `git status`/`diff`/`add`/`commit`/`hash-object` uncapped, warn at 6 and refuse after 10 other shell calls with parallel `scout` syntax, warn at 15 and cap at 30 direct `read` calls (`+15` per completed scout batch), and unlock parent `read` and `bash` with `scout_fallback: true` if a scout fails after one fallback-chain retry. | 2026-12-03, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | No (Task `rs5`) |
 | <a id="OQ-RD3"></a>[`OQ-RD3`](#OQ-RD3) | **Designer's decision (Option A; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — internal cost-tiering engineering under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) following [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2); owner may overturn).** Match planning bounds to model tier: Tier-2 companion-plan writers and orienting builders read code and run targeted tests directly with no parent read/shell cap (calling Tier-1 scouts for 3+-package surveys under `D-RD1`'s ceiling), while any retained Tier-3 `plan` run in `planned-build@v1` gets [`OQ-RD2`](#OQ-RD2) Option B's parent bounds and Tier-1 scouts. | 2026-12-03, designer | [Section 5.2](#52-answering-the-same-question-for-the-plan-seat-oq-rd3) | No (Task `rs6`) |
