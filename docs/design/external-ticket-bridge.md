@@ -33,7 +33,7 @@ vantage:
 
 **Cost.** Three additive SQLite tables (`external_ticket_links`, `external_ticket_cursors`, `external_ticket_outbox`), one new Unix utility (`tools/tillr-bridge`), one new `.tillr.toml` table family (`[[tickets.bridge]]`), and one reference adapter executable (`tillr-bridge-flapboard`). No existing item table column or intake door changes semantics.
 
-**Start at [§3](#3-the-clijson-adapter-contract-d-etb2)** — the adapter boundary. Everything else falls out of it.
+**Start at [§3](#3-the-clijson-adapter-contract-d-etb2)** - the adapter boundary. Everything else falls out of it.
 
 **Needs your ruling:** None. Every choice below is recorded as a designer's decision under standing rulings and standard engineering practice, and the owner may overturn any of them: `D-ETB1`–`D-ETB9` implement the 2026-12-07 operator request, and `D-ETB10` implements the 2026-12-20 filed request for machine-local activation.
 
@@ -57,7 +57,7 @@ vantage:
 Two standing owner rulings and one core request invariant bound this design:
 
 1. **Unix utility boundaries ([`tillr-utility-contracts.md`, Section 1](./tillr-utility-contracts.md#1-the-ruling)):**
-   > "Build tillr as a set of Unix utilities with clear, strong boundaries and contracts — CLI flags, exit codes, versioned records, table ownership. Not a monolith. Pin the contracts with contract examples so that when one side changes, tests fail on both sides before landing."
+   > "Build tillr as a set of Unix utilities with clear, strong boundaries and contracts - CLI flags, exit codes, versioned records, table ownership. Not a monolith. Pin the contracts with contract examples so that when one side changes, tests fail on both sides before landing."
 2. **Generic core and Principle Zero ([`operating-rulings.md`, Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next) and [Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light)):** Steady-state ticket intake and lifecycle sync must run unattended without waking the whale or requiring manual CLI check-ins, and no tracker-specific types, statuses, CLI flags, or URL templates may appear in `tools/tillr-item`, `tools/tillr-drain`, or `tools/tillr-view`.
 3. **No silent fallbacks ([`operating-rulings.md`, Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)):** Transport selection (`watch` vs. `list` polling) is declared explicitly by `capabilities`, and delivery failures retry with bounded backoff and surface alerts rather than silently dropping updates.
 
@@ -203,11 +203,11 @@ All tracker-specific schemas are normalized at the adapter boundary into three m
   }
   ```
 - **Canonical bridge statuses** (the closed set core uses in `update` requests; adapters translate these to/from native tracker states/labels):
-  - `triaged` — accepted into `tillr` with a linked `item_id`.
-  - `in_progress` — active worker dispatched (only emitted when `sync_in_progress = true`).
-  - `needs_info` — blocked waiting on requester/owner clarification.
-  - `resolved` — landed on trunk (carries `commit_sha`) or already satisfied.
-  - `declined` — closed without landing (`no_change`, `defective`, or duplicate).
+  - `triaged` - accepted into `tillr` with a linked `item_id`.
+  - `in_progress` - active worker dispatched (only emitted when `sync_in_progress = true`).
+  - `needs_info` - blocked waiting on requester/owner clarification.
+  - `resolved` - landed on trunk (carries `commit_sha`) or already satisfied.
+  - `declined` - closed without landing (`no_change`, `defective`, or duplicate).
 
 ### 3.2 Operation payloads
 
@@ -256,7 +256,7 @@ Exit codes follow [`tools/tillr/record/exit.go`](../../tools/tillr/record/exit.g
 
 **Routing into existing intake doors (`D-ETB4`, *designer's decision; owner may overturn*):**
 
-Inbound tickets enter `tillr` strictly through the existing doors defined in [`tillr-intake-paths.md`](./tillr-intake-paths.md#2-the-doors) — never through hidden item comments and never through bare `tillr item apply`:
+Inbound tickets enter `tillr` strictly through the existing doors defined in [`tillr-intake-paths.md`](./tillr-intake-paths.md#2-the-doors) - never through hidden item comments and never through bare `tillr item apply`:
 
 | Inbound ticket signal | Target door | Resulting `items.intake_source` | First seat |
 | :--- | :--- | :--- | :--- |
@@ -287,12 +287,12 @@ When `default_door = "triage"`, `tillr-bridge` dispatches a read-only `triage` s
     "criteria": ["<optional acceptance criteria when action=request>"]
   }
   ```
-- **Execution, process hygiene, and fail-loud error handling:** `tillr-bridge` invokes `tillr-run exec --store <store> --lane-root <lane-root> --input <lane-root>/.requests/<run-id>.request.json --now <RFC3339-UTC>` in its own process group (`Setpgid: true`) with `TILLR_REPO_ROOT=<abs-repo-root>` set in the child environment, enforcing the wall timeout and context cancellation via `SIGTERM` to the process group, `5s` grace, then `SIGKILL` (`tools/tillr/procgroup`). After a zero exit (and terminal `run.record` state `"exited"` with `exit_code == 0` when emitted on stdout), `tillr-bridge` strictly decodes `<scratch>/triage-decision.json`, validates `action` is in `{"request", "idea", "duplicate", "decline"}` (and `reason` is non-empty for `"duplicate"`/`"decline"`), and settles that decision deterministically. Missing `--policy`/`TILLR_POLICY` when `door == "triage"`, an example/held/invalid policy, a non-zero `tillr-run` exit or timeout, or a missing/malformed `triage-decision.json` returns an explicit error naming the run ID and cause — never silently falling back to `"idea"` or `"request"`.
+- **Execution, process hygiene, and fail-loud error handling:** `tillr-bridge` invokes `tillr-run exec --store <store> --lane-root <lane-root> --input <lane-root>/.requests/<run-id>.request.json --now <RFC3339-UTC>` in its own process group (`Setpgid: true`) with `TILLR_REPO_ROOT=<abs-repo-root>` set in the child environment, enforcing the wall timeout and context cancellation via `SIGTERM` to the process group, `5s` grace, then `SIGKILL` (`tools/tillr/procgroup`). After a zero exit (and terminal `run.record` state `"exited"` with `exit_code == 0` when emitted on stdout), `tillr-bridge` strictly decodes `<scratch>/triage-decision.json`, validates `action` is in `{"request", "idea", "duplicate", "decline"}` (and `reason` is non-empty for `"duplicate"`/`"decline"`), and settles that decision deterministically. Missing `--policy`/`TILLR_POLICY` when `door == "triage"`, an example/held/invalid policy, a non-zero `tillr-run` exit or timeout, or a missing/malformed `triage-decision.json` returns an explicit error naming the run ID and cause - never silently falling back to `"idea"` or `"request"`.
 
 **Atomic intake + upstream `triaged` mark:**
 
 In a single SQLite transaction, `tillr-bridge`:
-1. Fetches the full ticket and comments via `get`, composing the verbatim request/idea words (header with bridge name, external ID, URL, reporter, plus ticket body and relevant thread context — capped at `256 KiB` to match `tillr item request` / `tillr item idea` limits, truncating oldest non-root comments with an explicit notice if exceeded).
+1. Fetches the full ticket and comments via `get`, composing the verbatim request/idea words (header with bridge name, external ID, URL, reporter, plus ticket body and relevant thread context - capped at `256 KiB` to match `tillr item request` / `tillr item idea` limits, truncating oldest non-root comments with an explicit notice if exceeded).
 2. Creates the `tillr` item via the chosen door (`FileRequest` or `IdeaWithDenyList`).
 3. Inserts the `external_ticket_links` row (`direction = "inbound"`, `active = 1`, recording `thread_id` if rooted at a comment thread).
 4. Enqueues an `external_ticket_outbox` row (`operation = "update"`, `status = "triaged"`, `tillr_item_id = <item_id>`, `comment = "Triaged into tillr as <item_id> (<door>)."`, `idempotency_key = "tillr:triage:<item_id>:<external_id>"`).
@@ -309,7 +309,7 @@ Under **`D-ETB5`** (*designer's decision; owner may overturn*), `tillr-drain` wr
 | Item reaches `StateLanded` (`landWithActions` / `completeItem`) | `resolved` | `commit_sha = landings.trunk_after`, concise landing summary comment | `tillr:resolved:<item_id>:<trunk_after>` |
 | Item closed without landing (`item.Close`: `no_change`, `defective`, duplicate) | `declined` | Comment naming the close reason (and duplicate item/commit if present) | `tillr:declined:<item_id>:<closed_at>` |
 
-**Closing the `needs_info` loop:** When a linked item is held in `needs_info` and a non-self comment arrives on the upstream ticket via `watch` or `list`, `tillr-bridge` records the requester's reply as an addendum/context update on the item (using the existing in-place item edit / amendment path), clears the `needs_info` wait, and — if `sync_in_progress = true` — enqueues `status = "in_progress"`.
+**Closing the `needs_info` loop:** When a linked item is held in `needs_info` and a non-self comment arrives on the upstream ticket via `watch` or `list`, `tillr-bridge` records the requester's reply as an addendum/context update on the item (using the existing in-place item edit / amendment path), clears the `needs_info` wait, and - if `sync_in_progress = true` - enqueues `status = "in_progress"`.
 
 **Concurrency and ordering:** Outbox delivery is serialized **per `(bridge_name, external_id)`** in `created_at` / `outbox_id` order so a `triaged` update can never overtake a fast `resolved` update for the same ticket. Different tickets deliver concurrently up to a bounded worker pool (default `4`). If an entry reaches `max_outbox_attempts` (default `10`) on `ExitExternal`/`ExitInternal`, it transitions to `state = 'dead'` and emits a `tillr-watch` alert (`bridge-outbox-stalled`) naming the `outbox_id`, `item_id`, and `last_error`.
 
@@ -376,7 +376,7 @@ CREATE INDEX IF NOT EXISTS external_ticket_outbox_ready
 
 ### 4.4 Outbound upstream ticket filing (`D-ETB7`)
 
-Under **`D-ETB7`** (*designer's decision; owner may overturn*), `tillr-watch`, the `triage` seat, and lane workers can file tickets against *other* projects (for example, `tillr` filing a bug against `vantage` or `flapboard` when a tool defect blocks work) through the same adapter contract — without ever running tracker CLIs directly from a lane or mutating SQLite from a worker:
+Under **`D-ETB7`** (*designer's decision; owner may overturn*), `tillr-watch`, the `triage` seat, and lane workers can file tickets against *other* projects (for example, `tillr` filing a bug against `vantage` or `flapboard` when a tool defect blocks work) through the same adapter contract - without ever running tracker CLIs directly from a lane or mutating SQLite from a worker:
 
 1. **Worker / `triage` declaration:** Workers and the `triage` seat emit an optional `upstream_ticket` block inside [`surface_work`](../reference/tillr-worker-outside-work.md#12-transport-across-suspending-tools-and-footer-harnesses) (the mid-run suspending worker tool for surfacing outside work, with `mode: "continue"` or `mode: "block"`) or [`outside_work`](../reference/tillr-worker-outside-work.md#11-structured-entry-shape-outsideworkentry) (the run-end outside-work list on `land` and `no_change`):
    ```json
@@ -464,7 +464,7 @@ Under **`D-ETB9`** (*designer's decision; owner may overturn*), no core code cha
 An operator can verify the built system end-to-end without reading code:
 
 1. `tillr-bridge doctor` reports green connectivity, capabilities, and config validation for every `[[tickets.bridge]]` entry in `.tillr.toml` and `.tillr/local.toml`.
-2. Filing an open ticket in Flapboard (`flapboard file --project tillr --kind bug ...`) causes `tillr-bridge` to create one deduplicated `tillr` item (routed to `request` or `idea`), record an `inbound` row in `external_ticket_links`, and mark the Flapboard ticket `triaged` with the `tillr` item ID — with zero whale or human intervention.
+2. Filing an open ticket in Flapboard (`flapboard file --project tillr --kind bug ...`) causes `tillr-bridge` to create one deduplicated `tillr` item (routed to `request` or `idea`), record an `inbound` row in `external_ticket_links`, and mark the Flapboard ticket `triaged` with the `tillr` item ID - with zero whale or human intervention.
 3. `tillr item show <id>` and the Observatory Item page display the external link (bridge name, direction, external ID, status, clickable URL) with zero Flapboard-specific code in `tools/tillr-item`, `tools/tillr-drain`, or `tools/tillr-view`.
 4. When the linked item blocks on a requester question, Flapboard receives a `needs_info` status update and question comment; when a human replies on that thread, the item unblocks.
 5. When the linked item lands on trunk, Flapboard automatically transitions to `resolved` with a comment naming the landed commit SHA (`trunk_after`).
@@ -476,14 +476,14 @@ An operator can verify the built system end-to-end without reading code:
 
 Work is staged into eight small, testable slices in [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md). Slices `etb1`–`etb6` implement the 2026-12-07 design; `etb7` and `etb8` were added on 2026-12-20 for the filed request behind [`D-ETB10`](#D-ETB10):
 
-1. **`etb1` — Settings and generic SQLite schema:** Add `[[tickets.bridge]]` to `tools/tillr/settings` and the three generic tables (`external_ticket_links`, `external_ticket_cursors`, `external_ticket_outbox`) to `tools/tillr-item/schema`.
-2. **`etb2` — Adapter wire contract, `tools/tillr-bridge` core, and conformance harness:** Implement `ticket.adapter.*` envelopes, subprocess supervisor, fake adapter, and `tillr-bridge doctor` / contract tests.
-3. **`etb3` — Inbound intake engine:** Implement `watch` + `list` cursor loop, echo suppression, 3-layer deduplication, `request` vs. `idea` door routing, atomic link creation, and `triaged` outbox enqueue.
-4. **`etb4` — Outbound lifecycle sync and `tillr-drain` integration:** Wire `internal/ticketbridge` in `tools/tillr-drain` to enqueue `in_progress`, `needs_info`, `resolved` (+ `trunk_after` SHA), and `declined` updates, drain the outbox with backoff/dead-letter alerts, and handle `needs_info` replies.
-5. **`etb5` — Outbound upstream filing and Observatory/`tillr item show` lineage:** Surface `external_links` in `tillr item show`, `tillr-view` API, and Observatory `ItemDetailPane.tsx`; wire worker/triage `upstream_ticket` settlement and `tillr-bridge file`.
-6. **`etb6` — Flapboard reference adapter (`tillr-bridge-flapboard`):** Implement and contract-test the Flapboard adapter (`--json`, `watch --json` SSE/catch-up, `--as project:<slug>/agent`, branching `--reply-to` threads) and mirror it into the tillr pack (`yolo-packs/tillr/files/local/share/tillr/`, synced from `tools/tillr*` via `just pack-sync`).
-7. **`etb7` — Rolled installation and automatic outbox flushing:** Make `tillr-roll` build and install `tillr-bridge` and `tillr-bridge-flapboard` beside the other rolled programs, so the drain's supervisor finds `tillr-bridge` beside the drain binary, and test that a drain whose `.tillr.toml` declares a bridge flushes a pending outbox row with no manual command.
-8. **`etb8` — Machine-local activation:** Accept `[[tickets.bridge]]` in the untracked `.tillr/local.toml` overlay and have every bridge reader use the merged list ([§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10), [`D-ETB10`](#D-ETB10)).
+1. **`etb1` - Settings and generic SQLite schema:** Add `[[tickets.bridge]]` to `tools/tillr/settings` and the three generic tables (`external_ticket_links`, `external_ticket_cursors`, `external_ticket_outbox`) to `tools/tillr-item/schema`.
+2. **`etb2` - Adapter wire contract, `tools/tillr-bridge` core, and conformance harness:** Implement `ticket.adapter.*` envelopes, subprocess supervisor, fake adapter, and `tillr-bridge doctor` / contract tests.
+3. **`etb3` - Inbound intake engine:** Implement `watch` + `list` cursor loop, echo suppression, 3-layer deduplication, `request` vs. `idea` door routing, atomic link creation, and `triaged` outbox enqueue.
+4. **`etb4` - Outbound lifecycle sync and `tillr-drain` integration:** Wire `internal/ticketbridge` in `tools/tillr-drain` to enqueue `in_progress`, `needs_info`, `resolved` (+ `trunk_after` SHA), and `declined` updates, drain the outbox with backoff/dead-letter alerts, and handle `needs_info` replies.
+5. **`etb5` - Outbound upstream filing and Observatory/`tillr item show` lineage:** Surface `external_links` in `tillr item show`, `tillr-view` API, and Observatory `ItemDetailPane.tsx`; wire worker/triage `upstream_ticket` settlement and `tillr-bridge file`.
+6. **`etb6` - Flapboard reference adapter (`tillr-bridge-flapboard`):** Implement and contract-test the Flapboard adapter (`--json`, `watch --json` SSE/catch-up, `--as project:<slug>/agent`, branching `--reply-to` threads) and mirror it into the tillr pack (`yolo-packs/tillr/files/local/share/tillr/`, synced from `tools/tillr*` via `just pack-sync`).
+7. **`etb7` - Rolled installation and automatic outbox flushing:** Make `tillr-roll` build and install `tillr-bridge` and `tillr-bridge-flapboard` beside the other rolled programs, so the drain's supervisor finds `tillr-bridge` beside the drain binary, and test that a drain whose `.tillr.toml` declares a bridge flushes a pending outbox row with no manual command.
+8. **`etb8` - Machine-local activation:** Accept `[[tickets.bridge]]` in the untracked `.tillr/local.toml` overlay and have every bridge reader use the merged list ([§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10), [`D-ETB10`](#D-ETB10)).
 
 ---
 
