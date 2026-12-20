@@ -2158,6 +2158,9 @@ func (l *Loop) stopPostGateForOwner(ctx context.Context, c Candidate, group stri
 			return err
 		}
 		err = db.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "post-gate"); err != nil {
+				return err
+			}
 			_, err := item.SetState(ctx, tx, c.ItemID, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: postGateOwnerWaiter, Reason: reason})
 			return err
 		})

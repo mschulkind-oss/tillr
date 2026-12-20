@@ -1142,6 +1142,11 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 		hookEvent, hookState := "", ""
 		err = db.WriteTx(ctx, func(tx *store.Tx) error {
 			if entry.Verdict == item.VerdictBlocked {
+				// The item may have reached a terminal state by another route while this
+				// run was judged; a blocked move out of it needs a reason the drain lacks.
+				if err := refuseTerminalItem(tx.Reader(), c.ItemID, "judge"); err != nil {
+					return err
+				}
 				blockedState := StateBlocked
 				if rec, defErr := definition.ForReader(tx.Reader()); defErr == nil && rec.Parsed.Blocked != "" {
 					blockedState = rec.Parsed.Blocked
