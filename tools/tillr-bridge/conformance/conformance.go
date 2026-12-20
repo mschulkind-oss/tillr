@@ -198,6 +198,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 			Actor:          opts.Actor,
 			ExternalID:     ticketID,
 			Status:         contract.StatusTriaged,
+			Route:          "canonical_bug",
 			Comment:        "Conformance triage check.",
 			TillrItemID:    "item-conformance",
 			IdempotencyKey: idemKey,

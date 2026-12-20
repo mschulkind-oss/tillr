@@ -98,19 +98,23 @@ func attachTriageRoute(tx *store.Tx, bridge, externalID, linkID, itemID string, 
 	return err
 }
 
-func enqueueTriageUpdate(tx *store.Tx, bridge, externalID, linkID, itemID string, dec TriageDecision, plan TriagePlan, now time.Time) error {
+func enqueueTriageUpdate(tx *store.Tx, bridge, externalID, linkID, itemID string, dec TriageDecision, now time.Time) error {
 	comment := dec.Reason
 	if dec.Question != "" {
 		comment = dec.Question
 	}
-	if plan.ExternalStatus == contract.StatusWontfix && dec.CanonicalRef != "" {
+	if (dec.Route == TriageRouteDuplicate || dec.Route == TriageRouteClosed) && dec.CanonicalRef != "" {
 		comment = fmt.Sprintf("%s (canonical: %s)", comment, dec.CanonicalRef)
 	}
-	idemKey := fmt.Sprintf("tillr:triage-route:%s:%s:%d", bridge, externalID, dec.RouteVersion)
-	payload, err := json.Marshal(contract.UpdateRequest{
-		ExternalID: externalID, Status: plan.ExternalStatus, Comment: comment,
-		TillrItemID: itemID, IdempotencyKey: idemKey,
-	})
+	idemKey := fmt.Sprintf("tillr:triage-route:%s:%s:%s:%s:%d", bridge, linkID, itemID, externalID, dec.RouteVersion)
+	update, err := ProjectTransition(LifecycleFact{Route: dec.Route, ItemID: itemID, Question: dec.Question})
+	if err != nil {
+		return err
+	}
+	update.ExternalID = externalID
+	update.Comment = comment
+	update.IdempotencyKey = idemKey
+	payload, err := json.Marshal(update)
 	if err != nil {
 		return err
 	}
@@ -140,7 +144,7 @@ func settleNoItemTriage(ctx context.Context, st *store.Store, bridge string, tic
 		if err := insertTriageRoute(tx, bridge, ticket.ExternalID, dec, now); err != nil {
 			return err
 		}
-		return enqueueTriageUpdate(tx, bridge, ticket.ExternalID, "", "", dec, plan, now)
+		return enqueueTriageUpdate(tx, bridge, ticket.ExternalID, "", "", dec, now)
 	})
 	if err != nil {
 		return ticketOutcome{}, err

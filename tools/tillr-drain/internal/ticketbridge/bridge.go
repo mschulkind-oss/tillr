@@ -289,7 +289,7 @@ func EnqueueInProgress(tx *store.Tx, repoRoot, itemID string, at time.Time) erro
 		if !syncEnabled[l.BridgeName] {
 			continue
 		}
-		idemKey := fmt.Sprintf("tillr:in-progress:%s:%s", itemID, l.ExternalID)
+		idemKey := fmt.Sprintf("tillr:in-progress:%s:%s:%s:%s:dispatch", l.BridgeName, l.LinkID, itemID, l.ExternalID)
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "in_progress",
@@ -322,7 +322,7 @@ func EnqueueNeedsInfo(tx *store.Tx, itemID, question, holdKey string, at time.Ti
 	}
 	comment := fmt.Sprintf("Needs info for %s:\n\n%s", itemID, cleaned)
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:needs-info:%s:%s", itemID, holdKey)
+		idemKey := fmt.Sprintf("tillr:needs-info:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, holdKey)
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "needs_info",
@@ -361,16 +361,16 @@ func EnqueueResolved(tx *store.Tx, itemID, trunkAfter string, at time.Time) erro
 		}
 		trunkAfter = sha
 	}
-	idemSuffix := trunkAfter
-	if idemSuffix == "" {
-		idemSuffix = fmt.Sprintf("%d", at.UTC().UnixMilli())
+	if trunkAfter == "" {
+		return errors.New("ticketbridge: resolved transition missing-commit-sha")
 	}
+	idemSuffix := trunkAfter
 	comment := "Landed on trunk."
 	if trunkAfter != "" {
 		comment = fmt.Sprintf("Landed on trunk in commit `%s`.", trunkAfter)
 	}
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:resolved:%s:%s", itemID, idemSuffix)
+		idemKey := fmt.Sprintf("tillr:resolved:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, idemSuffix)
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "resolved",
@@ -391,9 +391,9 @@ func EnqueueResolved(tx *store.Tx, itemID, trunkAfter string, at time.Time) erro
 	return nil
 }
 
-// EnqueueDeclined atomically enqueues a `declined` outbox update for each
+// EnqueueWontfix atomically enqueues a `wontfix` outbox update for each
 // active inbound link on itemID.
-func EnqueueDeclined(tx *store.Tx, itemID, reason string, at time.Time) error {
+func EnqueueWontfix(tx *store.Tx, itemID, reason string, at time.Time) error {
 	if tx == nil || itemID == "" {
 		return nil
 	}
@@ -403,10 +403,10 @@ func EnqueueDeclined(tx *store.Tx, itemID, reason string, at time.Time) error {
 	}
 	comment := fmt.Sprintf("Closed in tillr without landing: %s", strings.TrimSpace(reason))
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:declined:%s:%d", itemID, at.UTC().UnixMilli())
+		idemKey := fmt.Sprintf("tillr:wontfix:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, strings.TrimSpace(reason))
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
-			"status":          "declined",
+			"status":          "wontfix",
 			"comment":         comment,
 			"tillr_item_id":   itemID,
 			"idempotency_key": idemKey,

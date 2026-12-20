@@ -41,7 +41,7 @@ func TestResolvedElsewhereCommitWritesOneResolvedOutboxRow(t *testing.T) {
 	runSync(t, s, "", doc("docs/api.md", proseBlock))
 	eocLink(t, s, "item-read-api")
 	eocResolve(t, s, "item-read-api", "commit:"+eocSHA)
-	key := "tillr:resolved:item-read-api:" + eocSHA
+	key := "tillr:resolved:eoc-bridge:link-item-read-api:item-read-api:EXT-42:" + eocSHA
 	if n := count(t, s, `SELECT COUNT(*) FROM external_ticket_outbox WHERE idempotency_key=?`, key); n != 1 {
 		t.Fatalf("resolved rows = %d, want 1", n)
 	}

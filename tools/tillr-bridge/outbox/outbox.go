@@ -378,6 +378,11 @@ func (d *Drainer) processUpdate(ctx context.Context, row outboxRow) rowResult {
 		}
 		return rowResult{outcome: outcomeDead}
 	}
+	// Installed stores may contain the pre-cutover name. It is normalized only here,
+	// before the canonical adapter request is serialized again.
+	if req.Status == "declined" {
+		req.Status = contract.StatusWontfix
+	}
 	if req.Config == nil {
 		req.Config = d.bridge.Config
 	}
@@ -391,6 +396,12 @@ func (d *Drainer) processUpdate(ctx context.Context, row outboxRow) rowResult {
 		req.IdempotencyKey = row.IdempotencyKey
 	}
 	if err := req.Validate(); err != nil {
+		if merr := d.markDead(ctx, row, err.Error()); merr != nil {
+			return rowResult{outcome: outcomeError, err: merr}
+		}
+		return rowResult{outcome: outcomeDead}
+	}
+	if err := d.validateTransitionOrder(ctx, row, req.Status); err != nil {
 		if merr := d.markDead(ctx, row, err.Error()); merr != nil {
 			return rowResult{outcome: outcomeError, err: merr}
 		}
@@ -433,6 +444,49 @@ func (d *Drainer) processUpdate(ctx context.Context, row outboxRow) rowResult {
 		return rowResult{outcome: outcomeError, err: fmt.Errorf("outbox %d: persist sent update: %w", row.OutboxID, err)}
 	}
 	return rowResult{outcome: outcomeSent}
+}
+
+func (d *Drainer) validateTransitionOrder(ctx context.Context, row outboxRow, current string) error {
+	if current == "" {
+		return nil
+	}
+	var previous []string
+	if err := d.store.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`
+			SELECT json_extract(payload_json, '$.status')
+			FROM external_ticket_outbox
+			WHERE bridge_name = ? AND external_id = ? AND operation = 'update'
+			  AND (created_at < ? OR (created_at = ? AND outbox_id < ?))
+			ORDER BY created_at ASC, outbox_id ASC`,
+			row.BridgeName, row.ExternalID, row.CreatedAt, row.CreatedAt, row.OutboxID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var status string
+			if err := rows.Scan(&status); err != nil {
+				return err
+			}
+			if status == "declined" {
+				status = contract.StatusWontfix
+			}
+			previous = append(previous, status)
+		}
+		return rows.Err()
+	}); err != nil {
+		return fmt.Errorf("validate outbox transition order: %w", err)
+	}
+	for _, prior := range previous {
+		if prior == contract.StatusResolved || prior == contract.StatusWontfix {
+			return fmt.Errorf("contract: order-inversion: %s follows terminal %s", current, prior)
+		}
+		if current == contract.StatusTriaged &&
+			(prior == contract.StatusInProgress || prior == contract.StatusNeedsInfo) {
+			return fmt.Errorf("contract: order-inversion: %s follows %s", current, prior)
+		}
+	}
+	return nil
 }
 
 func (d *Drainer) processFile(ctx context.Context, row outboxRow) rowResult {

@@ -136,7 +136,7 @@ func TestTicketBridgeEnqueueLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 5. EnqueueDeclined on item.Close.
+	// 5. EnqueueWontfix on item.Close.
 	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
 		_, err := item.Close(context.Background(), tx, itemID, "duplicate of item-other", "owner", now.Add(time.Minute))
 		return err
@@ -170,7 +170,7 @@ func TestTicketBridgeEnqueueLifecycle(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("got %d outbox rows, want 4: %+v", len(rows), rows)
 	}
-	wantStatuses := []string{"in_progress", "needs_info", "resolved", "declined"}
+	wantStatuses := []string{"in_progress", "needs_info", "resolved", "wontfix"}
 	for i, w := range wantStatuses {
 		if rows[i].Status != w {
 			t.Fatalf("row %d status = %q, want %q", i, rows[i].Status, w)

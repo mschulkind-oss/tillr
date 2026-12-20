@@ -413,7 +413,8 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 	if linkDir != "inbound" || linkStatus != "open" || linkCursor != "c42" || linkActive != 1 {
 		t.Fatalf("unexpected link row: dir=%q status=%q cursor=%q active=%d", linkDir, linkStatus, linkCursor, linkActive)
 	}
-	if outboxOp != "update" || outboxState != "pending" || outboxIdem != fmt.Sprintf("tillr:triage:%s:42", out.ItemID) {
+	wantIdem := fmt.Sprintf("tillr:triage:gh:lnk-gh-42-%s:%s:42", out.ItemID, out.ItemID)
+	if outboxOp != "update" || outboxState != "pending" || outboxIdem != wantIdem {
 		t.Fatalf("unexpected outbox row: op=%q state=%q idem=%q", outboxOp, outboxState, outboxIdem)
 	}
 	var upd contract.UpdateRequest

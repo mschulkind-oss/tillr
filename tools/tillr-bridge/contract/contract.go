@@ -301,16 +301,26 @@ type UpdateRequest struct {
 	RemoveLabels     []string       `json:"remove_labels,omitempty"`
 	TillrItemID      string         `json:"tillr_item_id,omitempty"`
 	CommitSHA        string         `json:"commit_sha,omitempty"`
+	Route            string         `json:"route,omitempty"`
 	IdempotencyKey   string         `json:"idempotency_key"`
 }
 
 // Validate refuses closed-loop payloads that lack their required durable evidence.
 func (r UpdateRequest) Validate() error {
+	if r.Status != "" && !ValidStatus(r.Status) {
+		return fmt.Errorf("contract: unsupported status %q", r.Status)
+	}
+	if r.Status == StatusTriaged && strings.TrimSpace(r.Route) == "" {
+		return errors.New("contract: missing-route: triaged status requires route")
+	}
 	if r.Status == StatusResolved && strings.TrimSpace(r.CommitSHA) == "" {
-		return errors.New("contract: resolved status requires commit_sha")
+		return errors.New("contract: missing-commit-sha: resolved status requires commit_sha")
 	}
 	return nil
 }
+
+// ValidateUpdateRequest applies the closed-loop update contract at serialization and delivery boundaries.
+func ValidateUpdateRequest(req UpdateRequest) error { return req.Validate() }
 
 // UpdateResult is the payload for ticket.adapter.update-result.
 type UpdateResult struct {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
@@ -153,12 +154,22 @@ func TestExternalTicketDecodesPassedTrustAndOrigin(t *testing.T) {
 func TestResolvedUpdateRequiresCommitSHA(t *testing.T) {
 	if err := (contract.UpdateRequest{Status: contract.StatusResolved}).Validate(); err == nil {
 		t.Fatal("resolved update without commit_sha was accepted")
+	} else if !strings.Contains(err.Error(), "missing-commit-sha") {
+		t.Fatalf("resolved error = %v, want missing-commit-sha", err)
 	}
 	if err := (contract.UpdateRequest{Status: contract.StatusResolved, CommitSHA: "abc1234"}).Validate(); err != nil {
 		t.Fatalf("resolved update with commit_sha: %v", err)
 	}
 	if err := (contract.UpdateRequest{Status: contract.StatusWontfix}).Validate(); err != nil {
 		t.Fatalf("wontfix unexpectedly requires resolved evidence: %v", err)
+	}
+	if err := (contract.UpdateRequest{Status: contract.StatusTriaged}).Validate(); err == nil {
+		t.Fatal("triaged update without route was accepted")
+	} else if !strings.Contains(err.Error(), "missing-route") {
+		t.Fatalf("triaged error = %v, want missing-route", err)
+	}
+	if err := (contract.UpdateRequest{Status: contract.StatusTriaged, Route: "canonical_bug"}).Validate(); err != nil {
+		t.Fatalf("triaged update with route: %v", err)
 	}
 	if _, err := contract.EncodeEnvelope(contract.KindUpdateRequest, contract.UpdateRequest{Status: contract.StatusResolved}, contract.EnvelopeOptions{}); err == nil {
 		t.Fatal("EncodeEnvelope accepted resolved update without commit_sha")
