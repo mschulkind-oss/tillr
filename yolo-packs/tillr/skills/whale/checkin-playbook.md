@@ -29,6 +29,14 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 - **Zero-landing stall trigger:** If `0` commits landed since the previous check-in while runs are active or work is `in-queue`, treat it as an active stall and unstick it in the same turn — inspect `tillr-drain workers`, `pipeline.jsonl`, the keeper log, and `/proc/<loop-pid>/fd`, then fix, verify, and roll directly if the drain itself is deadlocked (or capture evidence, file the bug, and restart the wedged loop — never passively queue a fix behind a jammed drain).
 - Verify top-priority work is actually running and not starved behind queue floods, low-priority backfill items, or ranking bugs.
 
+#### Starved-Lane Root-Cause Audit (mandatory)
+
+Whenever `lanes_workers < lanes_offered` (any idle lane), the check-in must not stop at `ready_above_cutoff=0`, "N items held", or "1/6 lanes". Those are symptoms. Find the bugs that starve the drain, fix or file them in this turn, and name them in the report.
+
+1. **Reserved holders.** Inspect every `reserved_holders` entry (`lanes_reserved > 0` with no live worker). For each, state the item, its exact hold reason, and whether it is a leaked slot (reservation with no worker, run, or lease behind it). Release a leaked slot or file the leak as a drain defect.
+2. **Top held items.** For the top 3 held items above the priority cutoff, open the actual evidence: `.tillr/loop/run-<item>*/run.record.json`, `shim-refusals.jsonl`, and `artifacts/verdict`. Name the concrete bug, for example an `rm` shim refusal, a passing check tripping the retry breaker, or a non-owner `D-*` decision blocking a request. Copying the hold-reason label is not a finding.
+3. **Report.** Per audited item give the hold label, the concrete bug, the evidence file, and the action taken (fixed, filed, or released). If the evidence files are absent, say so and name where you looked.
+
 #### Standard idle reasons and queue runway
 
 Report ordinary and express capacity separately. Assign every idle berth exactly one primary reason from this set, backed by `tillr-drain why`, events, and worker/process evidence. Use `no-eligible-work` when no eligible work exists; if eligible work exists, diagnose the actual hold or dispatch failure instead.
