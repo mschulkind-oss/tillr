@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"maps"
 	"os"
@@ -360,10 +362,10 @@ func pendingOccupiesLane(tick Pass, w *pendingWork) bool {
 // reservationHolders names the items whose unfinished work holds lane's reservation, so a
 // reserved count can be traced without reading why --json. A busy lane with no unfinished
 // work is named by the lane itself, since item-worktree lanes are named for their item.
-func reservationHolders(works map[string]*pendingWork, tick Pass, lane string) []string {
+func reservationHolders(works map[string]*pendingWork, tick Pass, lane string, idle map[string]bool) []string {
 	var ids []string
 	for id, w := range works {
-		if !w.Done && !w.LaneReleased && w.Decision.LaneID == lane && pendingOccupiesLane(tick, w) {
+		if !idle[id] && !w.Done && !w.LaneReleased && w.Decision.LaneID == lane && pendingOccupiesLane(tick, w) {
 			ids = append(ids, id)
 		}
 	}
@@ -371,6 +373,38 @@ func reservationHolders(works map[string]*pendingWork, tick Pass, lane string) [
 		return []string{lane}
 	}
 	return ids
+}
+
+// idlePendingWork names the items whose unfinished work holds no lane because the item is
+// owner-blocked or fault-held with no run to continue and no examination under way, the
+// same rule the planner applies when it reserves lanes for pending work.
+func idlePendingWork(r *store.Reader, works map[string]*pendingWork) (map[string]bool, error) {
+	var ids []string
+	for _, w := range works {
+		if !w.Done && !w.LaneReleased && !w.Examining && w.Examiner == nil {
+			ids = append(ids, w.Decision.ItemID)
+		}
+	}
+	holds, err := faults.ReadForItems(r, ids, nil)
+	if err != nil {
+		return nil, readFailure(err)
+	}
+	idle := map[string]bool{}
+	for id, w := range works {
+		if w.Done || w.LaneReleased || w.Examining || w.Examiner != nil {
+			continue
+		}
+		runID := ""
+		if w.Decision.RunRequest != nil {
+			runID = w.Decision.RunRequest.RunID
+		}
+		abandoned, err := lanestate.AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, holds[w.Decision.ItemID].Reason)
+		if err != nil {
+			return nil, readFailure(err)
+		}
+		idle[id] = abandoned
+	}
+	return idle, nil
 }
 
 func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
@@ -639,8 +673,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	if err != nil {
 		return answer, err
 	}
-	for _, work := range works {
-		if !work.Done && !work.LaneReleased && pendingOccupiesLane(tick, work) {
+	idle, err := idlePendingWork(r, works)
+	if err != nil {
+		return answer, err
+	}
+	for id, work := range works {
+		if !idle[id] && !work.Done && !work.LaneReleased && pendingOccupiesLane(tick, work) {
 			busy[work.Decision.LaneID] = true
 		}
 	}
@@ -756,7 +794,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 					answer.Summary.LanesExamining++
 				} else {
 					answer.Summary.LanesReserved++
-					answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
+					answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane, idle)...)
 				}
 			}
 			seen[lane] = true
@@ -774,7 +812,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			answer.Summary.LanesExamining++
 		} else {
 			answer.Summary.LanesReserved++
-			answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane)...)
+			answer.Summary.ReservedHolders = append(answer.Summary.ReservedHolders, reservationHolders(works, tick, lane, idle)...)
 		}
 	}
 	sort.Strings(answer.Summary.ReservedHolders)

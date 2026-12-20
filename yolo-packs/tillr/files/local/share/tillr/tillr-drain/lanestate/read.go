@@ -447,8 +447,7 @@ func HeldByLane(r *store.Reader) (map[string]HeldLane, error) {
 		if w.Decision.RunRequest != nil {
 			runID = w.Decision.RunRequest.RunID
 		}
-		staleBase := holds[id].Reason == staleBaseReason
-		if abandoned, err := AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, staleBase); err != nil {
+		if abandoned, err := AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, holds[id].Reason); err != nil {
 			return nil, err
 		} else if abandoned {
 			continue
@@ -484,7 +483,8 @@ var settledRunEvents = []string{"drain.refusal", "drain.settled", "drain.examine
 // refused. A run that exited with a candidate awaiting examination still holds its lane, and
 // so does any staged, running, or stopping run. hasCandidate and staleBase describe the work's
 // recorded candidate and its item's fault.
-func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate, staleBase bool) (bool, error) {
+func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bool, faultReason string) (bool, error) {
+	staleBase := faultReason == staleBaseReason
 	var itemState string
 	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState)
 	if err != nil && err != sql.ErrNoRows && !strings.Contains(err.Error(), "no such table:") {
@@ -494,14 +494,17 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate, s
 	case "closed", "landed", "resolved-elsewhere", "abandoned", "deleted":
 		return true, nil
 	}
+	// An owner-blocked item, or one held for a record the drain cannot continue from, has
+	// no runnable work: with no live run it holds no lane.
+	idle := itemState == "blocked" || faultReason == "candidate-record-mismatch" || faultReason == "settle-failed"
 	if runID == "" {
-		return false, nil
+		return idle, nil
 	}
 	var runState, seat string
 	var rowID int64
 	err = r.QueryRow(`SELECT state, rowid, COALESCE(seat, '') FROM runs WHERE run_id = ?`, runID).Scan(&runState, &rowID, &seat)
 	if err == sql.ErrNoRows || (err != nil && strings.Contains(err.Error(), "no such table:")) {
-		return false, nil
+		return idle, nil
 	}
 	if err != nil {
 		return false, err
@@ -512,7 +515,7 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate, s
 	case "staged", "running", "stopping":
 		return false, nil
 	}
-	if staleBase {
+	if staleBase || idle {
 		return true, nil
 	}
 	if runState != "exited" {

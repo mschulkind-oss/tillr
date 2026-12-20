@@ -1,6 +1,7 @@
 package lanestate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -322,6 +323,8 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		runState     string
 		hasCandidate bool
 		staleBase    bool
+		faultReason  string
+		itemState    string
 		seat         string
 		newerRun     bool
 		settledKind  string
@@ -346,6 +349,11 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		{name: "exited with candidate awaiting examination", runState: "exited", hasCandidate: true, wantAbandon: false},
 		{name: "running stays held", runState: "running", hasCandidate: true, wantAbandon: false},
 		{name: "running stale-base stays held", runState: "running", staleBase: true, wantAbandon: false},
+		{name: "owner-blocked exited candidate", runState: "exited", hasCandidate: true, seat: "build", itemState: "blocked", wantAbandon: true},
+		{name: "owner-blocked running stays held", runState: "running", hasCandidate: true, seat: "build", itemState: "blocked", wantAbandon: false},
+		{name: "candidate-record-mismatch exited candidate", runState: "exited", hasCandidate: true, seat: "build", faultReason: "candidate-record-mismatch", wantAbandon: true},
+		{name: "settle-failed exited candidate", runState: "exited", hasCandidate: true, seat: "build", faultReason: "settle-failed", wantAbandon: true},
+		{name: "settle-failed running stays held", runState: "running", hasCandidate: true, seat: "build", faultReason: "settle-failed", wantAbandon: false},
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
@@ -356,7 +364,7 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		}
 		for _, c := range cases {
 			item := "item-" + strings.ReplaceAll(c.name, " ", "-")
-			if _, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES(?, 'in-progress')`, item); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES(?, ?)`, item, cmp.Or(c.itemState, "in-progress")); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, seat, state) VALUES(?, ?, 'lane', ?, ?)`, "run-"+item, item, c.seat, c.runState); err != nil {
@@ -380,7 +388,7 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		for _, c := range cases {
 			item := "item-" + strings.ReplaceAll(c.name, " ", "-")
-			got, err := AbandonedPendingWork(r, item, "run-"+item, c.hasCandidate, c.staleBase)
+			got, err := AbandonedPendingWork(r, item, "run-"+item, c.hasCandidate, cmp.Or(c.faultReason, map[bool]string{true: "stale-base"}[c.staleBase]))
 			if err != nil {
 				return err
 			}

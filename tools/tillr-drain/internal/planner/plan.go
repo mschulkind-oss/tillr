@@ -601,9 +601,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if work.Decision.RunRequest != nil {
 				runID = work.Decision.RunRequest.RunID
 			}
-			abandoned, err := lanestate.AbandonedPendingWork(r, work.Decision.ItemID, runID, work.Candidate != nil, holds[work.Decision.ItemID].Reason == "stale-base")
+			abandoned, err := lanestate.AbandonedPendingWork(r, work.Decision.ItemID, runID, work.Candidate != nil, holds[work.Decision.ItemID].Reason)
 			if err != nil {
 				return storelog.ReadFailure(err)
+			}
+			if abandoned && (work.Examining || work.Examiner != nil) && !leasedLanes[work.Decision.LaneID] {
+				abandoned = false
 			}
 			if abandoned || unleasedKeptWithoutWorktree(tick, work, leasedLanes[work.Decision.LaneID]) {
 				continue

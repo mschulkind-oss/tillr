@@ -35,6 +35,8 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		candidate  bool
 		newerRun   bool
 		settleKind string
+		itemState  string
+		faultKind  string
 		wantHeld   bool
 	}{
 		{name: "gate-failed releases", runState: "gate-failed", seat: "build", candidate: true},
@@ -44,6 +46,10 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		{name: "finished design releases", runState: "exited", seat: "design", candidate: true},
 		{name: "superseded by newer run releases", runState: "exited", seat: "build", candidate: true, newerRun: true},
 		{name: "already refused releases", runState: "exited", seat: "build", candidate: true, settleKind: "drain.refusal"},
+		{name: "owner-blocked item releases", runState: "exited", seat: "build", candidate: true, itemState: "blocked"},
+		{name: "candidate-record-mismatch hold releases", runState: "exited", seat: "build", candidate: true, faultKind: "candidate-record-mismatch"},
+		{name: "settle-failed hold releases", runState: "exited", seat: "build", candidate: true, faultKind: "settle-failed"},
+		{name: "settle-failed hold with live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, faultKind: "settle-failed", wantHeld: true},
 		{name: "live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, wantHeld: true},
 		{name: "exited build candidate awaiting land holds", runState: "exited", seat: "build", candidate: true, wantHeld: true},
 	}
@@ -115,6 +121,16 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 				}
 				if tc.settleKind != "" {
 					if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(?, ?, 'run', 'run-pend', '{}')`, nowMS, tc.settleKind); err != nil {
+						return err
+					}
+				}
+				if tc.itemState != "" {
+					if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-pend'`, tc.itemState); err != nil {
+						return err
+					}
+				}
+				if tc.faultKind != "" {
+					if err := runhistory.AppendEffectOn(tx, "drain.item-fault", "item", "item-pend", map[string]any{"item_id": "item-pend", "run_id": "run-pend", "reason": tc.faultKind, "detail": "test"}, now); err != nil {
 						return err
 					}
 				}
