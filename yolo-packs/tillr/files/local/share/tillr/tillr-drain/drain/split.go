@@ -478,44 +478,6 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 }
 
 func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) Decision {
-	if p.Policy != nil {
-		current := ru.PreviousBackend
-		if current == "" {
-			if list := p.Policy.SeatList("build"); len(list) > 0 {
-				current = list[0]
-			}
-		}
-		if next := p.Policy.NextSeatBackend("build", current); next != "" {
-			d := Decision{
-				ItemID: row.ItemID, Seat: "build", Attempt: p.NextAttempt(row.ItemID),
-				From: "held", Action: ActionDispatch, Reason: ReasonVerifyRepeatedUnfixed,
-				RepeatedUnfixed: &ru,
-			}
-			if !policyHasBackend(p.Policy, next) || !p.Policy.SeatMayStart(row.ItemID, "build", next, p.Shut) {
-				d.Action, d.From, d.DeferredBy = ActionHold, "held", next
-				identifyDecision(&d)
-				return d
-			}
-			if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
-				identifyDecision(&d)
-				return d
-			}
-			lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
-			if !ok {
-				identifyDecision(&d)
-				return d
-			}
-			p.AssignLane(lane)
-			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
-			d.SelectSeat = false
-			d.RunRequest = p.Request(row.ItemID, lane, next)
-			stampDecisionRequest(d, d.RunRequest)
-			p.ClaimAgentSlotFor(row.Express, false, false, lane, d.RunRequest.RunID, row.ItemID, next, "build")
-			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
-			identifyDecision(&d)
-			return d
-		}
-	}
 	d := Decision{
 		ItemID:          row.ItemID,
 		Seat:            "design",
