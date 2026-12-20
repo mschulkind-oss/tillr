@@ -148,7 +148,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log},
 		}
 		if err := l.startHeavy(ctx, tip); err != nil {
@@ -196,7 +196,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 		}
 		if err := l.startHeavy(ctx, tip); err != nil {
@@ -248,7 +248,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log},
 		}
 		if err := l.startHeavy(ctx, tip); err != nil {
@@ -293,7 +293,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 			return []HeavyCheck{{CheckID: goCheckID, Result: "fail", Detail: "one pass allocated multiple generations"}}, nil
 		}}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 		}
 		if err := l.startHeavy(ctx, tip); err != nil {
@@ -355,7 +355,7 @@ func TestHeavyProofLinksMatchingCheckAndFilesFixerForUnmatchedCheck(t *testing.T
 		}
 	}}
 	l := &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
 	if err := l.startHeavy(ctx, tip); err != nil {
@@ -412,7 +412,7 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}, LogPath: logUnit}}, err
 	}}
 	l := &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
 	if err := l.startHeavy(ctx, red); err != nil {
@@ -492,7 +492,7 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 		}
 	}}
 	l := &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
 	if err := l.startHeavy(ctx, second); err != nil {
@@ -587,7 +587,7 @@ func TestHeavyProofAttributedChecksLinkWhenFirstOpenItemFixesFailingTest(t *test
 		}
 	}}
 	l := &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
 	if err := l.startHeavy(ctx, second); err != nil {
@@ -654,7 +654,7 @@ func TestHeavyProofAttributedChecksFileFixerWhenMatchingItemNotFirstInQueue(t *t
 		return []HeavyCheck{{CheckID: "go-test-gate", Result: res, Reads: []string{"value"}, LogPath: logGate}}, err
 	}}
 	l := &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
 	if err := l.startHeavy(ctx, red); err != nil {
@@ -705,7 +705,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg: LoopConfig{
 				Root:     root,
 				Store:    s.Path(),
@@ -764,7 +764,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg: LoopConfig{
 				Root:     root,
 				Store:    s.Path(),
@@ -813,7 +813,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg: LoopConfig{
 				Root:     root,
 				Store:    s.Path(),
@@ -909,7 +909,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}}
 		log := &strings.Builder{}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg: LoopConfig{
 				Root:     root,
 				Store:    s.Path(),
@@ -959,7 +959,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
 		l := &Loop{
-			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			gatePolicy: GatePolicy{LandingStrategy: "before-merge"},
 			cfg: LoopConfig{
 				Root:     root,
 				Store:    s.Path(),

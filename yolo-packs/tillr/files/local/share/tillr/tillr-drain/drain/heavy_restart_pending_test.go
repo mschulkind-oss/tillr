@@ -524,7 +524,7 @@ func newDetachedProofLoopFixture(t *testing.T, root, work, storePath, gateBin st
 		HeavyGateBin: gateBin,
 	}
 	return &Loop{
-		gatePolicy: GatePolicy{LandingStrategy: "after-merge", LaneBase: "green"},
+		gatePolicy: GatePolicy{LandingStrategy: "before-merge", LaneBase: "green"},
 		cfg: LoopConfig{
 			Root:     root,
 			Store:    storePath,

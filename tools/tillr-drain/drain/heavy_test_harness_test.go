@@ -127,7 +127,7 @@ func newRevertHarness(t *testing.T, judge func(context.Context, string, string) 
 	s.Close()
 	steps := &revertSteps{heavyTestSteps: heavyTestSteps{judge: judge}, root: root, store: path, mu: &sync.Mutex{}, gated: &[]Candidate{}, returned: &[]string{}}
 	report := &bytes.Buffer{}
-	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: path, LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: report}}
+	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "before-merge"}, cfg: LoopConfig{Root: root, Store: path, LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: report}}
 	return &revertHarness{t: t, root: root, base: base, path: path, loop: l, steps: steps, report: report}
 }
 

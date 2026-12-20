@@ -543,6 +543,12 @@ func (l *Loop) populateHeavyRunCheckTiers(run *HeavyRun) {
 }
 
 func (l *Loop) repairHeavyRun(ctx context.Context, run HeavyRun) error {
+	// Ordinary after-merge proofs are incident evidence for the landed trunk.
+	// They do not rewrite the trunk or create repair items. Decoupled cadence
+	// mode is the explicit repair path and remains allowed to file repairs.
+	if l != nil && l.gatePolicy.LandingStrategy == "after-merge" && !l.decoupleHeavyFailures(ctx) {
+		return nil
+	}
 	checks := make([]HeavyCheck, 0, len(run.Checks))
 	for _, check := range run.Checks {
 		if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
