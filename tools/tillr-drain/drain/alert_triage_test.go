@@ -1344,6 +1344,7 @@ func TestAlertTriageStaleClaimReasonUsesRecordedState(t *testing.T) {
 		{name: "running and leased is not stale", runState: "running", leased: true},
 		{name: "running without lease is stale", runState: "running", wantStale: true, wantReason: "has no live lane lease"},
 		{name: "exited reports its real state", runState: "exited", wantStale: true, wantReason: "is terminal (exited)"},
+		{name: "empty state reports no recorded state", runState: "", wantStale: true, wantReason: "has no recorded state"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

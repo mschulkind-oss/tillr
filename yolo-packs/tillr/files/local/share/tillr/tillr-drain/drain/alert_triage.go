@@ -843,6 +843,8 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 			_ = rd.QueryRow(`SELECT COUNT(*) FROM lanes WHERE run_id = ? AND state = ?`, c.ActiveRunID, run.LaneStateLeased).Scan(&leased)
 			if !found {
 				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s is missing from runs table", c.ActiveRunID)})
+			} else if status.Run.State == "" {
+				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s has no recorded state", c.ActiveRunID)})
 			} else if status.Run.State != run.StateRunning {
 				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s is terminal (%s)", c.ActiveRunID, status.Run.State)})
 			} else if leased == 0 {
