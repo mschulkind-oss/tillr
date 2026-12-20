@@ -175,6 +175,7 @@ ReadSplitsForItems
 ReadStored
 ReadSyncDocuments
 ReadSyncSettings
+ReadSyncSkippedRoadmapEntries
 ReadSyncStoreState
 ReadWaitingOn
 ReadWorkflowSelection
@@ -274,6 +275,7 @@ SyncInput
 SyncNote
 SyncRecordKind
 SyncReport
+SyncSkippedRoadmapEntry
 SyncStoreState
 TopicSourceClassify
 UnacknowledgedNotices
