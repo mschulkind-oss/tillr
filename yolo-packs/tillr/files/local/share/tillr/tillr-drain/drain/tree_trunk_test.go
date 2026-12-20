@@ -77,13 +77,14 @@ func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy multi-lane/integration stress test; run without -short")
 	}
-	t.Parallel()
+	// These cases each drive real detached gates and loop fixtures. Keep them serial:
+	// this test is intentionally a stress case, but parallel copies compete for the same
+	// sharded process budget and can turn gate-supervisor startup into a harness failure.
 	// "landed" and "closed" take one release path, so each is paired with one check
 	// kind; the open fixer ("in-queue") keeps both.
 	for _, c := range [][2]string{{"landed", "scratch"}, {"closed", "unit"}, {"in-queue", "scratch"}, {"in-queue", "unit"}} {
 		state, check := c[0], c[1]
 		t.Run(state+"/"+check, func(t *testing.T) {
-			t.Parallel()
 			f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 			fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 			base := git(t, f.root, "rev-parse", "main")
