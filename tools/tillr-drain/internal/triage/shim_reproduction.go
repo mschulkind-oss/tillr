@@ -321,6 +321,14 @@ func commandRunsWholeSuiteRec(root, cwd, command string, seen map[string]bool, d
 		}
 		switch path.Base(toks[0]) {
 		case "just":
+			if argv, runDir, ok := justCommandArgv(root, dir, toks[1:]); ok {
+				// just runs the words after -c or --command without a shell, so the argv is
+				// classified as the simple command it is, quoted so that no word is re-split.
+				if commandRunsWholeSuiteRec(root, runDir, shimShellWords(argv), seen, depth+1, rec) {
+					found = true
+				}
+				return
+			}
 			for _, c := range justCalls(parseJustCall(root, dir, toks[1:])) {
 				if justRecipeReachesRec(root, c.ns, c.name, c.args, c.dir, seen, depth+1, rec) {
 					found = true
@@ -338,6 +346,125 @@ func commandRunsWholeSuiteRec(root, cwd, command string, seen map[string]bool, d
 		}
 	})
 	return found
+}
+
+// justCommandArgv answers the argv that a just call with -c or --command runs, and the directory
+// just runs it in, when the call gives one under root. The words after the option are the argv, taken
+// as just executes them without a shell; a single word with blanks is a program name. The directory
+// is the -d/--working-directory directory when given, else the directory of the justfile named by
+// -f/--justfile or found from dir. It answers false when no -c or --command comes before any recipe
+// word, when the argv is empty, when no justfile resolves under root, or when a path lies outside root.
+func justCommandArgv(root, dir string, words []string) (argv []string, runDir string, ok bool) {
+	if dir == shimNoDir {
+		return nil, "", false
+	}
+	var file, work string
+	for i := 0; i < len(words); i++ {
+		a := strings.Trim(words[i], "'\"`")
+		switch {
+		case a == "-c" || a == "--command":
+			argv = justTrimWords(words[i+1:])
+			i = len(words)
+		case strings.HasPrefix(a, "--command="):
+			argv = append([]string{strings.TrimPrefix(a, "--command=")}, justTrimWords(words[i+1:])...)
+			i = len(words)
+		case a == "--" || justRecipeWord(a):
+			return nil, "", false
+		case strings.HasPrefix(a, "--"):
+			opt, val, hasVal := strings.Cut(a, "=")
+			if justOptionsNoRecipe[opt] {
+				return nil, "", false
+			}
+			n, takesValue := justLongValueOpts[opt]
+			if !takesValue {
+				continue
+			}
+			vals := []string{}
+			if hasVal {
+				vals = append(vals, val)
+			}
+			for len(vals) < n && i+1 < len(words) {
+				i++
+				vals = append(vals, strings.Trim(words[i], "'\"`"))
+			}
+			if len(vals) > 0 {
+				switch opt {
+				case "--justfile":
+					file = vals[0]
+				case "--working-directory":
+					work = vals[0]
+				}
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			if justOptionsNoRecipe[a] {
+				return nil, "", false
+			}
+			long, takesValue := justShortValueOpts[a[:2]]
+			if !takesValue {
+				continue
+			}
+			var v string
+			if len(a) > 2 {
+				v = strings.TrimPrefix(a[2:], "=")
+			} else if i+1 < len(words) {
+				i++
+				v = strings.Trim(words[i], "'\"`")
+			}
+			switch long {
+			case "--justfile":
+				file = v
+			case "--working-directory":
+				work = v
+			}
+		}
+	}
+	if len(argv) == 0 {
+		return nil, "", false
+	}
+	at := dir
+	if work != "" {
+		at = shimJoinDir(dir, work)
+		if _, ok := relWithin(root, at); !ok {
+			return nil, "", false
+		}
+	}
+	justDir := at
+	if file != "" {
+		p := shimJoinDir(dir, file)
+		if _, ok := relWithin(root, p); !ok {
+			return nil, "", false
+		}
+		if _, ok := loadJustfileAt(p); !ok {
+			return nil, "", false
+		}
+		justDir = path.Dir(p)
+	} else {
+		ns, found, ok := findJustfile(root, at)
+		if !ok || ns == nil {
+			return nil, "", false
+		}
+		justDir = found
+	}
+	if work != "" {
+		return argv, at, true
+	}
+	return argv, justDir, true
+}
+
+// justRecipeWord reports whether a is a word that can only be a recipe: one that is neither an
+// option nor a NAME=value override.
+func justRecipeWord(a string) bool {
+	return !strings.HasPrefix(a, "-") && !justOverrideRe.MatchString(a)
+}
+
+// shimShellWords quotes each word of argv for a shell, so that the command the words make is read
+// back as exactly those words.
+func shimShellWords(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, w := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 // makeCallReaches reports whether the make call args, run from dir, builds a target that reaches a
