@@ -161,7 +161,7 @@ func TestBoundaryScopeEscapeNoSplitRecordsLadderConflict(t *testing.T) {
 		wantOwner string
 	}{
 		{"whale attached", true, true, "whale"},
-		{"no whale", false, true, "owner"},
+		{"no whale", false, true, "whale"},
 		{"no no-split answer", true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

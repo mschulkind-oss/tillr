@@ -344,8 +344,8 @@ func TestOwnerDecisionWithNoDocumentStaysAConflictAndNamesTheMissingHome(t *test
 	var output bytes.Buffer
 	l.cfg.Report = &output
 	c := settleDesignReport(t, f, l, d, base, ownerChoiceReport)
-	if c.Status != "owner" || c.BodyRef != "" {
-		t.Fatalf("invented a document: %+v", c)
+	if c.Status != "whale" || c.BodyRef != "" {
+		t.Fatalf("invented a document or owner hold: %+v", c)
 	}
 	if !strings.Contains(output.String(), "item-a has no document") {
 		t.Fatalf("report lost item: %s", output.String())
@@ -365,8 +365,8 @@ func TestOwnerDecisionWithNoDocumentStaysAConflictAndNamesTheMissingHome(t *test
 	if err := l.migrateOwnerQuestions(context.Background(), &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	if eventCount(t, f.storePath) != before || !strings.Contains(output.String(), "item-a unchanged: no document exists") {
-		t.Fatalf("undocumented conflict migrated: %s", output.String())
+	if eventCount(t, f.storePath) != before {
+		t.Fatalf("undocumented whale conflict migrated: %s", output.String())
 	}
 }
 

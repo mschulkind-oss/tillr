@@ -62,19 +62,19 @@ func TestRemoteSyncSeatAndOwnerObstacleEscalation(t *testing.T) {
 		if err := p.l.reportedBlock(ctx, d, report); err != nil {
 			t.Fatal(err)
 		}
-		if c, ok := conflictOf(t, p.f, st.ItemID); !ok || c.RunID != id || c.WaitingOn != "owner" {
+		if c, ok := conflictOf(t, p.f, st.ItemID); !ok || c.RunID != id || c.WaitingOn != "whale" {
 			t.Fatalf("%s conflict = %+v", id, c)
 		}
 		checkRemoteSyncMover(t, p, st, who, "escalated ("+o.Kind+")")
 	}
 	obstacle("run-seat", "OBSTACLE: seat\nTRIED: x\nMISSING: stronger model\nRESULT: blocked\n", false, "operator")
-	obstacle("run-owner", "OBSTACLE: owner\nQUESTION: which value wins?\nRESULT: blocked\n", false, "owner")
+	obstacle("run-owner", "OBSTACLE: owner\nQUESTION: which value wins?\nRESULT: blocked\n", false, "whale")
 }
 
 func checkRemoteSyncRepeat(t *testing.T, p *pushFixture, st remoteSyncState) {
 	t.Helper()
 	c, ok := conflictOf(t, p.f, st.ItemID)
-	if !ok || c.WaitingOn != "owner" || c.BodyRef != "" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || !strings.Contains(c.Text, "reconcile main with the staged remote tip") || strings.Contains(c.Text, "supply one") || strings.Contains(c.Text, "amend the item's block") {
+	if !ok || c.WaitingOn != "whale" || c.BodyRef != "" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || !strings.Contains(c.Text, "reconcile main with the staged remote tip") || strings.Contains(c.Text, "supply one") || strings.Contains(c.Text, "amend the item's block") {
 		t.Fatalf("repeat conflict = %+v, want operator reconciliation without a block", c)
 	}
 	checkRemoteSyncMover(t, p, st, "operator", "escalated (repeated ending)")

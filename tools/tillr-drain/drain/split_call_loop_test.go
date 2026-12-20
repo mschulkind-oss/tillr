@@ -624,8 +624,8 @@ func TestSplitCallUnansweredAndRepeatRoutesToOwnerWithDonorPinned(t *testing.T) 
 	}
 
 	d3 := decisionFor(t, l, parent).decision
-	if d3.Action != ActionHold || d3.Reason != ReasonConflictOwner || d3.Seat != "owner" {
-		t.Fatalf("expected owner hold on repeated unanswered design run, got %+v", d3)
+	if d3.Action != ActionHold || d3.Reason != ReasonConflictWhale || d3.Seat != "whale" {
+		t.Fatalf("expected whale hold on repeated unanswered design run, got %+v", d3)
 	}
 	if gotSHA := runGit(t, f.root, "rev-parse", pinRef("run-unans-1")); gotSHA != head {
 		t.Fatalf("donor pin lost after repeat: %s != %s", gotSHA, head)

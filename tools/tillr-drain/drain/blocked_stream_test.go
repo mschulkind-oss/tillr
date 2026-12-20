@@ -34,7 +34,7 @@ func TestPiStructuredBlockedReportsReachDesignAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Dispatched != 2 || !strings.Contains(result.Detail, "conflict-owner") {
+	if result.Dispatched != 2 || !strings.Contains(result.Detail, "conflict-whale") {
 		t.Fatalf("result %+v", result)
 	}
 	if countMatching(lines(t, f.count), "gate") != 0 {

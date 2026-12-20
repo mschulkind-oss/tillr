@@ -484,8 +484,8 @@ depends-on:
 			return err
 		}
 		c, ok := conflicts["item-other"]
-		if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("expected owner-held conflict for item-other, got %+v (ok=%v)", c, ok)
+		if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
+			t.Fatalf("expected whale-held conflict for item-other, got %+v (ok=%v)", c, ok)
 		}
 		if !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
 			t.Fatalf("expected conflict text to start with %q, got:\n%s", IdenticalRepeatPrefix, c.Text)

@@ -1740,10 +1740,11 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}); err != nil {
 						return nil, nil, storelog.ReadFailure(err)
 					}
-					// A conflict owns its wait, so waiting alone misses a legacy owner block.
+					// A conflict owns its wait, so waiting alone misses an escalation block.
 					// Neither review answers it. Let the workflow settle or release below.
-					ownerBlocked := item.State == lifecycleFor(def, item.Kind).Blocked && p.Conflicts[item.ItemID].WaitingOn == "owner"
-					canReview := !waiting && !ownerBlocked && p.lands() && p.heldByDispatchScope(item) == ""
+					conflictWait := p.Conflicts[item.ItemID].WaitingOn
+					escalationBlocked := item.State == lifecycleFor(def, item.Kind).Blocked && (conflictWait == "owner" || conflictWait == "whale")
+					canReview := !waiting && !escalationBlocked && p.lands() && p.heldByDispatchScope(item) == ""
 					if rc, ok := p.rewriteCalls[item.ItemID]; ok && canReview && work.Ready {
 						decision = p.rewriteCallDecision(item, rc, work)
 						if policyPkg.IsDispatchAction(decision.Action) {
@@ -1762,7 +1763,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					entries := p.pendingLeftUndone[item.ItemID]
 					// Without a workflow there is nothing to release below. Keep the
 					// candidate for design review rather than judging it before the owner answers.
-					if ownerBlocked && len(entries) > 0 && decision.Action == runhistory.ActionJudge && work.Decision.Workflow == nil {
+					if escalationBlocked && len(entries) > 0 && decision.Action == runhistory.ActionJudge && work.Decision.Workflow == nil {
 						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictWhale
 						identifyDecision(&decision)
 					}

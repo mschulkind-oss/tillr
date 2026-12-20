@@ -110,8 +110,8 @@ func putTrunkObstacleChecks(t *testing.T, root string) {
 }
 
 // TestRequestObstacleHoldsRecordKindAndFields covers every obstacle kind on a filed
-// request whose extracted report begins with `# run report`: only `owner` sets waiter
-// `owner` (with the QUESTION text), `fence` names PATHS with mover `operator`, `trunk`
+// request whose extracted report begins with `# run report`: access waits on the whale,
+// owner waits on the design seat, `fence` names PATHS with mover `operator`, `trunk`
 // names CHECKS with mover `drain`, and `seat` and `definition` name
 // `operator` with the evidence line. None ever shows `# run report` or missing-document
 // triage wording.
@@ -128,9 +128,10 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 		wantMoverPref string
 		wantMoverSub  string
 		wantClass     string
-		wantWherePref string
-		wantWaiter    string
-		wantState     string
+		wantWherePref  string
+		wantWaiter     string
+		wantWaitReason string
+		wantState      string
 		wantOwnerWait int
 		wantDrainNext int
 		wantOpNext    int
@@ -139,29 +140,28 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 			kind:          ObstacleAccess,
 			workflow:      "scout-then-build@v1",
 			body:          "OBSTACLE: access\nMISSING: AWS_PROFILE host credential for staging S3 bucket\nEVIDENCE: aws sts get-caller-identity exited 253: Unable to locate credentials\nRESULT: blocked\n",
-			wantReason:    ReasonObstacleAccess,
+			wantReason:    "blocked",
 			wantWhySub:    []string{"AWS_PROFILE host credential for staging S3 bucket (aws sts get-caller-identity exited 253: Unable to locate credentials)"},
-			wantMoverPref: "owner; ",
-			wantMoverSub:  "grant the access or answer with tillr drain retry",
-			wantClass:     "needs you",
+			wantMoverPref: "whale",
+			wantMoverSub:  "whale",
+			wantClass:     "waits on work",
 			wantWherePref: "queue",
-			wantWaiter:    "owner",
+			wantWaiter:    "whale",
 			wantState:     StateBlocked,
-			wantOwnerWait: 1,
 		},
 		{
 			kind:          ObstacleOwner,
 			workflow:      "scout-then-build@v1",
 			body:          "OBSTACLE: owner\nQUESTION: Should the CLI print JSON or plain text by default?\nRESULT: blocked\n",
-			wantReason:    ReasonObstacleOwner,
-			wantWhySub:    []string{"Should the CLI print JSON or plain text by default?"},
-			wantMoverPref: "owner; ",
-			wantMoverSub:  "answer the question",
-			wantClass:     "needs you",
-			wantWherePref: "queue",
-			wantWaiter:    "owner",
-			wantState:     StateBlocked,
-			wantOwnerWait: 1,
+			wantReason:    ReasonConflictDesign,
+			wantWhySub:    []string{"conflict-design"},
+			wantMoverPref: "the next pass",
+			wantMoverSub:  "the next pass",
+			wantClass:     "waits on work",
+			wantWherePref:  "queue",
+			wantWaiter:     "design",
+			wantWaitReason: "Should the CLI print JSON or plain text by default?",
+			wantState:      StateBlocked,
 		},
 		{
 			kind:          ObstacleTrunk,
@@ -263,8 +263,12 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 						t.Fatalf("non-owner obstacle set waiter %+v, want none", waiting)
 					}
 				} else {
-					if waiting == nil || waiting.Waiter != tc.wantWaiter || waiting.Reason != tc.wantWhySub[0] {
-						t.Fatalf("waiting_on = %+v, want waiter=%q reason=%q", waiting, tc.wantWaiter, tc.wantWhySub[0])
+					wantWaitReason := tc.wantWaitReason
+					if wantWaitReason == "" {
+						wantWaitReason = tc.wantWhySub[0]
+					}
+					if waiting == nil || waiting.Waiter != tc.wantWaiter || waiting.Reason != wantWaitReason {
+						t.Fatalf("waiting_on = %+v, want waiter=%q reason=%q", waiting, tc.wantWaiter, wantWaitReason)
 					}
 				}
 
@@ -581,8 +585,8 @@ func TestOwnerObstacleHoldRedispatchesWhenCleared(t *testing.T) {
 		})
 		return err
 	})
-	if d := planFor(t, l, id); d.Action != ActionRetry {
-		t.Fatalf("cleared owner obstacle did not retry: %+v", d)
+	if d := planFor(t, l, id); d.Action != ActionDispatch || d.Seat != "design" || d.Reason != ReasonConflictDesign {
+		t.Fatalf("owner obstacle did not route to design: %+v", d)
 	}
 }
 
@@ -850,8 +854,8 @@ func TestAccessObstacleHoldsForOwnerInSamePassWithNoDesignRun(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					if waiting == nil || waiting.Waiter != "owner" || waiting.Reason != wantQuestion {
-						t.Fatalf("waiting_on = %+v, want waiter=owner reason=%q", waiting, wantQuestion)
+					if waiting == nil || waiting.Waiter != "whale" || waiting.Reason != wantQuestion {
+						t.Fatalf("waiting_on = %+v, want waiter=whale reason=%q", waiting, wantQuestion)
 					}
 					active, _, err := obstacles.Read(r)
 					if err != nil {
@@ -861,22 +865,22 @@ func TestAccessObstacleHoldsForOwnerInSamePassWithNoDesignRun(t *testing.T) {
 					if !ok {
 						t.Fatalf("missing active obstacle hold for %s", id)
 					}
-					if h.Kind != ObstacleAccess || h.Mover != "owner" || h.ReasonCode() != ReasonObstacleAccess || h.Reason != wantQuestion {
-						t.Fatalf("hold = %+v, want kind=access mover=owner reason=%q", h, wantQuestion)
+					if h.Kind != ObstacleAccess || h.Mover != "drain" || h.ReasonCode() != ReasonObstacleAccess || h.Reason != wantQuestion {
+						t.Fatalf("hold = %+v, want kind=access mover=drain reason=%q", h, wantQuestion)
 					}
 					answer, err := Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
 					if err != nil {
 						return err
 					}
-					if answer.Summary.OwnerWaiting != 1 || answer.Summary.DesignNext != 0 {
-						t.Fatalf("why summary = %+v, want owner_waiting=1 design_next=0", answer.Summary)
+					if answer.Summary.OwnerWaiting != 0 || answer.Summary.DesignNext != 0 || answer.Summary.DrainNext != 0 || answer.Summary.Held["blocked"] != 1 {
+						t.Fatalf("why summary = %+v, want obstacle-access hold counted without an owner or seat move", answer.Summary)
 					}
 					for _, row := range answer.Rows {
 						if row.ItemID != id {
 							continue
 						}
-						if row.Reason != ReasonObstacleAccess || !strings.HasPrefix(row.Mover, "owner; ") || !strings.Contains(row.Why, wantQuestion) {
-							t.Fatalf("why row = %+v, want reason=%s mover=owner why~=%q", row, ReasonObstacleAccess, wantQuestion)
+						if row.Reason != "blocked" || row.Mover != "whale" || !strings.Contains(row.Why, wantQuestion) {
+							t.Fatalf("why row = %+v, want blocked whale waiter why~=%q", row, wantQuestion)
 						}
 						return nil
 					}

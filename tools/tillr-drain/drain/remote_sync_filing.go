@@ -232,7 +232,7 @@ func (l *Loop) fileRemoteSyncStep(ctx context.Context, tx *store.Tx, st remoteSy
 	}
 	if problem != "" {
 		if _, err := item.SetState(ctx, tx, st.ItemID, StateBlocked, at, item.WaitingOn{
-			Waiter: "owner", Reason: "rebase conflict onto " + remoteSyncDestination(st) + " includes " + problem,
+			Waiter: "whale", Reason: "rebase conflict onto " + remoteSyncDestination(st) + " includes " + problem,
 		}); err != nil {
 			return err
 		}
@@ -253,7 +253,7 @@ func (l *Loop) advanceRemoteSyncStep(ctx context.Context, tx *store.Tx, st remot
 	at := l.cfg.Now().UTC()
 	if problem := remoteSyncProtectedPaths(st.ConflictPaths); problem != "" {
 		if _, err := item.SetState(ctx, tx, st.ItemID, StateBlocked, at, item.WaitingOn{
-			Waiter: "owner", Reason: "rebase conflict onto " + remoteSyncDestination(st) + " includes " + problem,
+			Waiter: "whale", Reason: "rebase conflict onto " + remoteSyncDestination(st) + " includes " + problem,
 		}); err != nil {
 			return err
 		}

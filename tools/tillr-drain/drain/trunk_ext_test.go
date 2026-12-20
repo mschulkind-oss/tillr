@@ -740,7 +740,7 @@ func TestAGateFailureGreenOnTheBaseIsTheCandidatesRefusal(t *testing.T) {
 	if result.Rejected != 2 || result.Landed != 0 {
 		t.Fatalf("the loop rejected %d and landed %d, want 2 and 0", result.Rejected, result.Landed)
 	}
-	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 		t.Fatalf("the repeated refusal does not wait on its mover: %s", result.Detail)
 	}
 	if itemExists(t, f.store, drain.TrunkFixerID(base)) {

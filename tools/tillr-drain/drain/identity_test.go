@@ -55,7 +55,7 @@ if [ ! -e "$ATTEMPT_MARKER" ]; then touch "$ATTEMPT_MARKER"; echo 'harness crede
 				// The no-op goes back to its worker with the evidence, and the second, identical
 				// no-op waits on the owner (the owner's ruling of 2026-11-17; the fixture's policy
 				// names no design seat).
-				if !strings.Contains(first.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+				if !strings.Contains(first.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 					t.Fatalf("first stop: %+v", first)
 				}
 				if len(before) != wantFirst {

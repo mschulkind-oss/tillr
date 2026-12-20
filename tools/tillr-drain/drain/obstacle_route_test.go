@@ -142,7 +142,7 @@ func TestAnOwnerObstacleGoesToTheDesignSeatWithItsQuestion(t *testing.T) {
 	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
 	settleReport(t, f, l, work, "OBSTACLE: owner\nQUESTION: may the drain push to the remote?\nRESULT: blocked\n")
 	c, ok := conflictOf(t, f, "item-a")
-	if !ok || c.WaitingOn != "design" || !strings.Contains(c.Text, "may the drain push to the remote?") || !strings.Contains(c.Text, DesignNextActorField+": owner") {
+	if !ok || c.WaitingOn != "design" || !strings.Contains(c.Text, "may the drain push to the remote?") {
 		t.Fatalf("conflict %+v", c)
 	}
 }

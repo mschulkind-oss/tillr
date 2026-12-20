@@ -23,7 +23,7 @@ const remoteSyncOwnerReport = "OBSTACLE: owner\nQUESTION: which value wins?\nRES
 
 func TestRemoteSyncRetryPreservesObstacleEscalation(t *testing.T) {
 	for _, tc := range []struct{ who, reason, report string }{
-		{"owner", "owner", remoteSyncOwnerReport},
+		{"whale", "owner", remoteSyncOwnerReport},
 		{"operator", "tooling", "OBSTACLE: tooling\nCOMMAND: resolver\nEVIDENCE: cannot start\nPATHS: two.txt\nRESULT: blocked\n"},
 	} {
 		t.Run(tc.who, func(t *testing.T) {

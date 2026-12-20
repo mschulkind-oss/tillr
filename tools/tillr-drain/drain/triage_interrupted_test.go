@@ -77,8 +77,8 @@ func TestAnInterruptedTriageRunIsTriagedAgainNotSentToTheOwner(t *testing.T) {
 				// The hold the planner recorded before this fix: the request is with the
 				// owner, still naming the interrupted run.
 				hold := findTriagePlan(t, l, d.ItemID)
-				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictOwner {
-					t.Skipf("the planner no longer derives the owner hold to record: %+v", hold.decision)
+				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictWhale {
+					t.Skipf("the planner no longer derives the whale hold to record: %+v", hold.decision)
 				}
 				if _, _, err := l.applyPlan(context.Background(), hold, base, l.cfg.Now()); err != nil {
 					t.Fatal(err)
@@ -102,7 +102,7 @@ func TestAnInterruptedTriageRunIsTriagedAgainNotSentToTheOwner(t *testing.T) {
 			if err := l.markExamined(context.Background(), d2); err != nil {
 				t.Fatal(err)
 			}
-			if hold := findTriagePlan(t, l, d.ItemID).decision; hold.Action != ActionHold || hold.Reason != ReasonConflictOwner {
+			if hold := findTriagePlan(t, l, d.ItemID).decision; hold.Action != ActionHold || hold.Reason != ReasonConflictWhale {
 				t.Fatalf("a triage that ran was offered a second run: %+v", hold)
 			}
 		})

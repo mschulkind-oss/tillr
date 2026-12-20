@@ -61,12 +61,15 @@ func ReadRemoteSyncConflict(r *store.Reader, trunkRef string, st remotesync.Remo
 	if err != nil {
 		return nil, err
 	}
-	if wait == nil || (wait.Waiter != "owner" && wait.Waiter != "design" && wait.Waiter != "whale") {
+	if wait == nil || (wait.Waiter != "operator" && wait.Waiter != "owner" && wait.Waiter != "design" && wait.Waiter != "whale") {
 		return RemoteSyncConflictError(st, trunkRef, "", ""), nil
 	}
 	who, reason := wait.Waiter, wait.Reason
 	if who == "owner" {
 		who = "whale"
+	}
+	if who == "whale" && strings.HasPrefix(wait.Reason, "rebase conflict onto ") {
+		who = "operator"
 	}
 	if id, ok := strings.CutPrefix(wait.Source, "conflict:"); ok {
 		var raw []byte

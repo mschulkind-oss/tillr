@@ -159,7 +159,7 @@ func (c Conflict) ownsWait(waiting WaitingOn) bool {
 // record writes nothing. Criteria and verdicts are never written by this operation.
 func RecordConflict(tx *store.Tx, c Conflict, at time.Time) error {
 	noRunTriage := c.TriageVersion != "" && c.DesignRunID == "" &&
-		(c.Status == "owner" || c.Status == "answered" || c.Status == "closed")
+		(c.Status == "owner" || c.Status == "whale" || c.Status == "answered" || c.Status == "closed")
 	if c.ConflictID == "" || c.ItemID == "" || (c.RunID == "" && !noRunTriage) || c.Text == "" || c.WaitingOn == "" {
 		return Usagef("a conflict needs its identity, item, run, report, and waiting seat; owner triage with no run may omit the run")
 	}

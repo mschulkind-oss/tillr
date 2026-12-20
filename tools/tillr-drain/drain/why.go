@@ -1598,6 +1598,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				row.Mover = "triage on the design seat"
 			}
 		}
+		if c := d.BlockConflict; c != nil && d.Reason == ReasonConflictWhale && c.TriageVersion == "" && strings.TrimSpace(c.Text) != "" {
+			row.Why += ": " + c.Text
+			if c.BodyRef == "" && c.DesignRunID != "" {
+				row.Why += ": no document exists; record the missing home in the owning design or filed request"
+			}
+		}
 		if work != nil && !work.Done && d.Action == ActionHold && !liveWorker {
 			row.LaneStatus = "kept"
 			if work.LaneReleased {
@@ -1713,7 +1719,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") || d.Reason == ReasonNoPolicy || strings.HasPrefix(d.Reason, ReasonTrunkRewritten) {
 					actor = "owner"
 				}
-				if d.Reason == ReasonConflictOwner {
+				if d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale {
 					c := conflicts[it.ItemID]
 					isReq, _ := isFiledRequest(r, it.ItemID)
 					hasLanded := landedItems[it.ItemID]
@@ -1722,7 +1728,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 						// A generated item never has a document, so it is never triaged for one: it
 						// reaches the owner only by the loop's written question or an objection naming
 						// him (reportedBlock). Show that question, not triage wording.
-						actor = "owner"
+						actor = "drain"
 						if q := loopOwnerQuestion(c.Text); q != "" {
 							if hasLanded {
 								q = obstacles.StripCloseRemedy(q)
@@ -1746,7 +1752,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 						}
 					case len(c.CitedDecisions) > 0 && !IsGeneratedItem(it.ItemID):
 						actor = c.Mover
-						if actor == "operator" {
+						if actor == "operator" || actor == "whale" {
 							actor = "drain"
 						} else if actor != "drain" && actor != "owner" {
 							actor = "owner"

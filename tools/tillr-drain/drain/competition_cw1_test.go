@@ -64,7 +64,7 @@ func TestInputsFileWrittenWhenInputPathsPresent(t *testing.T) {
 	// Empty InputPaths writes no inputs.json.
 	specNoInputs := StageSpec{
 		RunID: "run-no-inputs",
-		Node:  &WorkflowStage{ID: "rubric", Seat: "review", Access: "read_only"},
+		Node:  &WorkflowStage{ID: "rubric", Seat: "build", Access: "read_only"},
 	}
 	if _, err := s.workflowNodeBrief(specNoInputs, "brief", true, ""); err != nil {
 		t.Fatal(err)

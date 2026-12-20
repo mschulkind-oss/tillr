@@ -204,12 +204,12 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		// it is held for the operator and no settle-failed fault is recorded.
 		settleReport(t, f, l, work2, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
 		next, ok := conflictOf(t, f, itemID)
-		if !ok || next.Status != "owner" || next.WaitingOn != "owner" || !strings.Contains(next.Text, "Held for the owner") {
-			t.Fatalf("repeated obstacle not held for operator: %+v", next)
+		if !ok || next.Status != "whale" || next.WaitingOn != "whale" || !strings.Contains(next.Text, "Held for the whale") {
+			t.Fatalf("repeated obstacle not held for the whale: %+v", next)
 		}
 		d := decisionFor(t, l, itemID).decision
-		if d.Action != ActionHold || d.Seat != "owner" {
-			t.Fatalf("expected hold for owner, got %+v", d)
+		if d.Action != ActionHold || d.Seat != "whale" || d.Reason != ReasonConflictWhale {
+			t.Fatalf("expected hold for whale, got %+v", d)
 		}
 		s := openFixture(t, f.storePath)
 		defer s.Close()

@@ -677,7 +677,7 @@ func noWorkflowOwnerFixtureForDST(t *testing.T) ownerNoWorkflowFixture {
 		cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: wt, BaseSHA: base, HeadSHA: head, Request: req}
 		return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req}, Candidate: &cand}, l.cfg.Now())
 	})
-	return ownerNoWorkflowFixture{f: f, l: l, base: base, head: head, itemID: itemID, quote: quote, conflict: item.Conflict{ConflictID: "conflict-lu", ItemID: itemID, RunID: runID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}}
+	return ownerNoWorkflowFixture{f: f, l: l, base: base, head: head, itemID: itemID, quote: quote, conflict: item.Conflict{ConflictID: "conflict-lu", ItemID: itemID, RunID: runID, Text: "requires whale decision", Status: "whale", WaitingOn: "whale"}}
 }
 
 func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
@@ -702,8 +702,8 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		before := countStoreEvents(t, f.storePath, dispatchStartedKind, "")
 		for range 2 {
 			p := decisionFor(t, l, itemID)
-			if p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictOwner {
-				t.Fatalf("expected owner hold, got %s %s", p.decision.Action, p.decision.Reason)
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictWhale {
+				t.Fatalf("expected whale hold, got %s %s", p.decision.Action, p.decision.Reason)
 			}
 			if p.work == nil || p.work.Candidate == nil || p.work.Candidate.HeadSHA != head || p.work.Candidate.RunID != runID {
 				t.Fatalf("lost pending candidate: %+v", p.work)
@@ -910,8 +910,8 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 				return err
 			}
 			c, ok := conflicts[itemID]
-			if !ok || c.WaitingOn != "owner" {
-				t.Fatalf("expected owner conflict hold, got %+v", conflicts)
+			if !ok || c.WaitingOn != "whale" {
+				t.Fatalf("expected whale conflict hold, got %+v", conflicts)
 			}
 			return nil
 		}); err != nil {

@@ -77,8 +77,8 @@ func TestPlannerKeepsConflictOwnerHoldAtUnchangedDigest(t *testing.T) {
 		return err
 	})
 	d := plan()
-	if d.Action != ActionHold || d.Reason != ReasonConflictOwner {
-		t.Fatalf("plan = %s %q, want hold %q", d.Action, d.Reason, ReasonConflictOwner)
+	if d.Action != ActionHold || d.Reason != ReasonConflictWhale {
+		t.Fatalf("plan = %s %q, want hold %q", d.Action, d.Reason, ReasonConflictWhale)
 	}
 	if strings.HasPrefix(d.Reason, ReasonSettleFailed) {
 		t.Fatalf("reason %q is settle-failed", d.Reason)

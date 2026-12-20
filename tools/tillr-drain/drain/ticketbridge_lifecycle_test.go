@@ -88,7 +88,7 @@ sync_in_progress = true
 		t.Fatalf("recordDispatchStaged = (%v, %v), want (true, nil)", committed, err)
 	}
 
-	// 2. recordObstacleHold (ObstacleOwner) enqueues needs_info with internal paths stripped.
+	// 2. A non-roadmap owner obstacle routes without enqueueing owner needs_info.
 	obs := parseObstacle("RESULT: blocked\nOBSTACLE: owner\nQUESTION: Check /workspace/.tillr/lanes/item-a/worktree/main.go — which port?\n")
 	if err := l.recordObstacleHold(ctx, d, obs); err != nil {
 		t.Fatalf("recordObstacleHold: %v", err)
@@ -105,7 +105,7 @@ sync_in_progress = true
 		}, now.Add(time.Second))
 	})
 
-	// 4. saveBlockConflictWithQuota (WaitingOn=owner, Status=owner) enqueues needs_info.
+	// 4. A legacy non-roadmap owner conflict no longer enqueues needs_info.
 	if err := l.saveBlockConflictWithQuota(ctx, item.Conflict{
 		ConflictID: "conf-1",
 		ItemID:     "item-a",
@@ -119,7 +119,7 @@ sync_in_progress = true
 	}
 
 	statuses, payloads := readOutboxStatusesAndPayloads(t, f, "item-a")
-	wantStatuses := []string{"in_progress", "needs_info", "needs_info", "needs_info"}
+	wantStatuses := []string{"in_progress", "needs_info"}
 	if len(statuses) != len(wantStatuses) {
 		t.Fatalf("outbox statuses = %v, want %v", statuses, wantStatuses)
 	}
@@ -128,8 +128,10 @@ sync_in_progress = true
 			t.Fatalf("status[%d] = %q, want %q", i, statuses[i], w)
 		}
 	}
-	if comment, _ := payloads[1]["comment"].(string); strings.Contains(comment, ".tillr/lanes") {
-		t.Fatalf("recordObstacleHold leaked internal path: %q", comment)
+	for _, payload := range payloads {
+		if comment, _ := payload["comment"].(string); strings.Contains(comment, ".tillr/lanes") {
+			t.Fatalf("lifecycle update leaked internal path: %q", comment)
+		}
 	}
 }
 

@@ -82,16 +82,16 @@ func TestDesignRepeatOf(t *testing.T) {
 func heldForOwnerOnRepeat(t *testing.T, f refusalLoopFixture, l *Loop, earlier, latest string) {
 	t.Helper()
 	c, _ := conflictOf(t, f, "item-a")
-	if c.Status != "owner" || c.WaitingOn != "owner" || c.DesignRunID != latest {
-		t.Fatalf("the repeat did not go to the owner naming %s: %+v", latest, c)
+	if c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != latest {
+		t.Fatalf("the repeat did not go to the whale naming %s: %+v", latest, c)
 	}
 	for _, want := range []string{"Question for the owner", earlier, latest, "tillr drain retry --item item-a --run " + latest, DesignNextActorField + ": owner"} {
 		if !strings.Contains(c.Text, want) {
 			t.Fatalf("the owner's question lacks %q:\n%s", want, c.Text)
 		}
 	}
-	if d := decisionFor(t, l, "item-a").decision; d.Action == ActionDispatch || d.Reason != ReasonConflictOwner {
-		t.Fatalf("the plan does not hold the repeat for the owner: %+v", d)
+	if d := decisionFor(t, l, "item-a").decision; d.Action == ActionDispatch || d.Reason != ReasonConflictWhale {
+		t.Fatalf("the plan does not hold the repeat for the whale: %+v", d)
 	}
 	if m := lastDesignMark(t, f, c.ConflictID); !m.Repeat || m.RepeatOf != earlier || m.Reraised || m.RunID != latest {
 		t.Fatalf("the repeat's record: %+v", m)

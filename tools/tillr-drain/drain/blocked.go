@@ -35,7 +35,7 @@ import (
 // from. A count of prior runs alone skips a judged run, so it once named run a13 under
 // attempt 12 and reused the a12 dispatch's decision id.
 func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
-	d := Decision{ItemID: row.ItemID, Seat: c.WaitingOn, ConflictID: c.ConflictID, Attempt: p.NextAttempt(row.ItemID), From: "held", Action: ActionHold, Reason: ReasonConflictDesign}
+	d := Decision{ItemID: row.ItemID, Seat: c.WaitingOn, ConflictID: c.ConflictID, Attempt: p.NextAttempt(row.ItemID), From: "held", Action: ActionHold, Reason: ReasonConflictDesign, BlockConflict: &c}
 	switch {
 	case c.Status == "question":
 		_, d.QuestionID, _ = strings.Cut(c.QuestionRef, "#")
@@ -43,6 +43,26 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		if c.QuestionRemovedHead != "" {
 			d.Reason = ReasonQuestionRemoved
 			d.Seat = "operator"
+		}
+	case c.WaitingOn == "owner" && p.Tick.OwnerMigration && (c.Mover == "" || c.Mover == "owner"):
+		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
+		// This deterministic conversion is a real command run, not an owner hold.
+		if lane, ok := p.FreeLaneForItem(row.ItemID, row.Express); ok {
+			p.AssignLane(lane)
+			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
+			d.Seat, d.BlockConflict = "design", &c
+			origin := c.DesignRunID
+			if origin == "" {
+				origin = c.RunID
+			}
+			report := "Original report from run `" + origin + "`:\n\n" + ownerReport(c) + "\nNEXT-ACTOR: owner\nRESULT: blocked\n"
+			d.RunRequest = commandRequest(WorkflowStage{Command: []string{"sh", "-c", "printf '%s' \"$1\"", "owner-question", report}}, row.ItemID, lane, attemptRunID(row.ItemID, d.Attempt))
+			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+		} else {
+			d.Reason = ReasonNoLane
 		}
 	case c.WaitingOn == "owner" && c.Status != "question":
 		c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
