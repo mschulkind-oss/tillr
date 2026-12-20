@@ -1,4 +1,4 @@
-# The momentum principle — the pile is the only throttle
+# The momentum principle - the pile is the only throttle
 
 Status: owner ruling, 2026-11-12. Applies to the tillr loop and to anything that supervises it.
 

@@ -1,5 +1,5 @@
 ---
-title: "Diagnosing a Repeated Failure in Tillr — implementation plan"
+title: "Diagnosing a Repeated Failure in Tillr - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Diagnosing a Repeated Failure in Tillr — implementation plan
+# Diagnosing a Repeated Failure in Tillr - implementation plan
 
 **Design:** [`tillr-failure-diagnosis.md`](./tillr-failure-diagnosis.md)
 **Design stamped at:** `6ae7fa2bfa67b644766fa05757bdf3188eea82c6`

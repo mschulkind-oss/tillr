@@ -25,13 +25,13 @@ vantage:
 
 > **In short.** `TestNoDirectGroupKillOutsideHelper` in `tools/tillr/procgroup` currently skips every `*_test.go` file and checks only a single-line regex for `syscall.Kill`, leaving 17 test files under `tools/` free to call raw `syscall.Kill(-pgid, ...)` or unguarded `syscall.Kill(pid, ...)` where a `0`, `1`, or inner-namespace process ID (PID) can signal init (PID 1) or the entire container. Replacing that regex with a Go abstract syntax tree (AST) scanner covering both `syscall.Kill` and `unix.Kill` across production and `*_test.go` files, and migrating those 17 test files onto `procgroup` and `proctest`, closes the bypass permanently.
 
-**Why it matters.** A drain test signaling init (PID 1) killed the container jail. When `pgid` (process group ID) or `cmd.Process.Pid` is `0` or `1`, `syscall.Kill(-pgid, sig)` signals the caller's own process group (`0`) or every process the caller may signal (`-1` — the entire container as root). Likewise, when a test reads a PID emitted inside a private PID namespace (such as `7`) and passes it raw to `syscall.Kill`, it signals an unrelated outer process.
+**Why it matters.** A drain test signaling init (PID 1) killed the container jail. When `pgid` (process group ID) or `cmd.Process.Pid` is `0` or `1`, `syscall.Kill(-pgid, sig)` signals the caller's own process group (`0`) or every process the caller may signal (`-1` - the entire container as root). Likewise, when a test reads a PID emitted inside a private PID namespace (such as `7`) and passes it raw to `syscall.Kill`, it signals an unrelated outer process.
 
 **The shape.** One Go AST static scanner in [`tools/tillr/procgroup`](../../tools/tillr/procgroup/) enforced by `TestNoDirectGroupKillOutsideHelper` across all `.go` files (including `*_test.go`) under `tools/` outside `tools/tillr/procgroup` and `tools/tillr/proctest`, paired with a `testing.TB`-free helper in [`tools/tillr/proctest`](../../tools/tillr/proctest/proctest.go) and migration of all offending test call sites under `tools/`.
 
 **Cost.** Zero new binaries, zero store schema changes, zero `go.mod` dependency additions (`tools/tillr-drain`, `tools/tillr-gate`, `tools/tillr-land`, `tools/tillr-run`, and `tools/tillr-watch` already depend on `github.com/mschulkind-oss/tillr`), and zero weakening of Landlock (the Linux kernel filesystem-sandboxing mechanism used by the gate to restrict which paths a test may read) [`go-test-edges.json`](../../tools/gate/go-test-edges.json) scoping. Standalone root `tests/observatory_dev_test.go` (outside `tools/` with no `go.mod`) remains out of scope.
 
-**Start at [Section 2](#2-static-check-policy-and-ast-scanner)** — the exact forbidden/permitted call matrix and scanner design.
+**Start at [Section 2](#2-static-check-policy-and-ast-scanner)** - the exact forbidden/permitted call matrix and scanner design.
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), the request and the existing `procgroup` / `proctest` safety contracts settle every behavioral boundary; designer's decisions [`D-RK1`](#D-RK1)–[`D-RK5`](#D-RK5) remain open to owner review and overturn.
 
@@ -108,7 +108,7 @@ Every `syscall.Kill(pidArg, sigArg)` or `unix.Kill(pidArg, sigArg)` call outside
 
 [`tools/tillr/proctest/proctest.go`](../../tools/tillr/proctest/proctest.go) already pairs `Alive(t testing.TB, reported int) bool` with `IsAlive(reported int) bool`. Add the matching `testing.TB`-free signaling helper:
 
-- `SignalOwned(reported int, sig syscall.Signal) error` — resolves `reported` through `Resolve(reported)`; if `Resolve` returns `0` (including `reported <= 1`, `os.Getpid()`, `os.Getppid()`, exited processes, or unowned processes), sends no signal and returns `nil`; otherwise calls `syscall.Kill(pid, sig)` and treats `syscall.ESRCH` ("no such process") as `nil`.
+- `SignalOwned(reported int, sig syscall.Signal) error` - resolves `reported` through `Resolve(reported)`; if `Resolve` returns `0` (including `reported <= 1`, `os.Getpid()`, `os.Getppid()`, exited processes, or unowned processes), sends no signal and returns `nil`; otherwise calls `syscall.Kill(pid, sig)` and treats `syscall.ESRCH` ("no such process") as `nil`.
 - `Signal(t testing.TB, reported int, sig syscall.Signal) error` delegates to `SignalOwned` so both paths share one implementation.
 - **Rejected alternative:** Threading `testing.TB` through every test helper function that signals a child process was rejected because it adds signature churn across helpers when `proctest` already establishes the `testing.TB`-free pair (`IsAlive` alongside `Alive`).
 

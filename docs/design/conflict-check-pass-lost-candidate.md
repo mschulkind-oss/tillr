@@ -82,7 +82,7 @@ For a filed request, the receipt alone is not the whole answer, because the amen
 
 | Receipt | Conflict kind | Statement read once by the step, classified and validated | Branch |
 | :--- | :--- | :--- | :--- |
-| none | any | — | raise again ([Section 3.2](#32-raise-again)) |
+| none | any | - | raise again ([Section 3.2](#32-raise-again)) |
 | final, landed | triage conflict (`TriageVersion` set) with a non-empty `ObjectorHeadSHA` | not read | raise again: the recorder's block reading is unknown |
 | final, landed | owner-question conflict (`QuestionRef` set, excluding a triage conflict with a non-empty `ObjectorHeadSHA`) | not read | settle: publish the owner question (`question` on `owner`, `QuestionHead` set) |
 | final, landed | other non-filed-request conflict (`QuestionRef` empty; `BodyRef` set, or `TriageVersion` set with an empty `ObjectorHeadSHA`) | not read | settle: record a trunk answer (`answered` on `build`) |
@@ -95,11 +95,11 @@ The step builds a `Candidate` and settles the conflict through the same transact
 
 | Field | Value | Why |
 | :--- | :--- | :--- |
-| `ItemID` | the item | — |
+| `ItemID` | the item | - |
 | `RunID` | the conflict's `DesignRunID` (the `check` run) | The same value `finishWorkflow` uses. |
 | `LaneID` | the `check` run's terminal record `LaneID` | The lane the candidate was built in, so the step's one `readRewriteAnswerFiles` call searches the same two directories a normal pass searches. The step does not act when `LaneID` is empty ([Section 2](#2-the-state-and-when-the-loop-acts-d-ccpl1)). |
 | `BaseSHA`, `HeadSHA` | the receipt's `base_sha` and `head_sha` | What the lander landed. |
-| `BlockConflict` | the stored conflict, with its `ConflictID` | — |
+| `BlockConflict` | the stored conflict, with its `ConflictID` | - |
 | `LandingKind` | empty | The receipt is a final landing, and `finishWorkflow`'s candidate is not early either. |
 | `ConflictAnswerOnTrunk` | `true` | See below. |
 

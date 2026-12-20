@@ -1,5 +1,5 @@
 ---
-title: "Live Drain Capacity and Allocation Changes — implementation plan"
+title: "Live Drain Capacity and Allocation Changes - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Live Drain Capacity and Allocation Changes — implementation plan
+# Live Drain Capacity and Allocation Changes - implementation plan
 
 **Design:** [`tillr-live-drain-config.md`](./tillr-live-drain-config.md)
 **Design stamped at:** `e77af395d77161877e3c8b86e1fca9f81cf2887e`

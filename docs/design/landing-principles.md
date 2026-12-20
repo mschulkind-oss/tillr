@@ -1,5 +1,5 @@
 ---
-title: "Landing principles — the durable rulings, and what enforces each"
+title: "Landing principles - the durable rulings, and what enforces each"
 status: accepted
 stage: CURRENT
 tags: [tillr, landing, principles, rulings, library]
@@ -20,10 +20,10 @@ Read this to check a proposed change against what is settled.
 The tree has one lander: [`tools/tillr-land`](../../tools/tillr-land/). It is the only program that
 moves the trunk ref for a candidate. A scope line takes one of three shapes:
 
-- **`the landing transaction`** — the single publish path, `tools/tillr-land`.
-- **`not lander-scoped`** — the principle binds the dispatch side, `tillr-drain` and `tillr-loop`,
+- **`the landing transaction`** - the single publish path, `tools/tillr-land`.
+- **`not lander-scoped`** - the principle binds the dispatch side, `tillr-drain` and `tillr-loop`,
   and says nothing about the lander.
-- **a named program** — the entry binds that program and no other.
+- **a named program** - the entry binds that program and no other.
 
 ---
 
@@ -79,7 +79,7 @@ incoming change. Lanes run independently, landings must outpace them at ten lane
 twenty, and nothing a landing waits for may be shared between lanes except the squash itself
 (owner ruling [`D-GR2`](../reference/gate.md#D-GR2), 2026-11-15).
 
-*Basis:* re-gating on every trunk move makes landing a function of everyone else's velocity — the
+*Basis:* re-gating on every trunk move makes landing a function of everyone else's velocity - the
 inverted polarity of principle 2. The owner's stated model is a protected branch that does not
 require candidates to be up to date before they merge, paired with the 2026-11-15 ruling
 [`D-GR2`](../reference/gate.md#D-GR2) that landings must outpace independent lanes at ten lanes
@@ -161,7 +161,7 @@ by an **identical repeat** or an explicit **named obstacle**, not by a number of
 worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL9` and `D-JL10`,
 2026-11-17, in the
 [judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)),
-except where the owner has explicitly narrowed that rule — including the per-item retry circuit
+except where the owner has explicitly narrowed that rule - including the per-item retry circuit
 breaker of [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) (2026-12-07) and the
 3-refusal retry circuit breaker with cumulative refusal history on `split-closing-extend`
 ([`OQ-SP3`](./tillr-item-split.md#OQ-SP3), 2026-12-18; mechanism [`D-SP20`](./tillr-item-split.md#D-SP20)).
@@ -296,8 +296,8 @@ which program it binds is as incomplete as one with no measurement.
 ## 13. A held state names a mover that can still act
 
 A state that holds work out of the queue must name the act that will next change it, and that act
-must be one that can still happen. A mover that cannot act — a repair lane that does not exist, a
-session that is gone, a person nobody asked — is a hold with no exit. When the named mover cannot
+must be one that can still happen. A mover that cannot act - a repair lane that does not exist, a
+session that is gone, a person nobody asked - is a hold with no exit. When the named mover cannot
 act, the state either installs one that can or hands the work to a state whose mover can, and the
 surfaces say which.
 
@@ -341,8 +341,8 @@ one forbids waiting on an actor that is not there.
 ## 14. Convict a run on what it did, not on what happened while it ran
 
 A run is convicted only on evidence that the run itself made the change. A movement that merely
-happened inside the run's window — a worktree added or removed, a branch, a tag, a fetch, a stash, a
-hand commit, an operator's pin — can be the owner's or another agent's. It is recorded as
+happened inside the run's window - a worktree added or removed, a branch, a tag, a fetch, a stash, a
+hand commit, an operator's pin - can be the owner's or another agent's. It is recorded as
 information and never holds an item or stops the loop. Owner ruling, 2026-11-17: ordinary git use
 and ad hoc commits must not break the drain.
 
@@ -436,9 +436,9 @@ once in the trunk proof was disabled at once without rerun.
 Overnight evidence (2026-12-02/03) showed that unconditional single-failure disabling combined with
 after-merge-only Go testing let a single regression disable 100+ tests and spawn 52 duplicate fixers
 while advancing `refs/tillr/green`. Going forward: (1) changed-package unit/integration tests within
-the repository's pre-gate CPU budget run **pre-merge**, (2) **flakes are identified by judgment** —
+the repository's pre-gate CPU budget run **pre-merge**, (2) **flakes are identified by judgment** -
 inspecting the failing test against the change at hand to determine that the change could not
-reasonably be responsible, just as a human would — across **pre-gate, post-gate, and implementation
+reasonably be responsible, just as a human would - across **pre-gate, post-gate, and implementation
 workers** (who may raise a flake claim with evidence), under a bounded blast-radius cap (`<= 3`
 failing tests per proof run) and global quarantine cap, and (3) change-caused or multi-test
 regressions refuse the candidate pre-gate or **auto-revert** the culprit landing post-gate instead

@@ -31,7 +31,7 @@ vantage:
 
 **Cost.** Zero new binaries, zero store schema changes, zero widening of Landlock access for unrelated tests in `tillr-run/run`, and zero weakening of `go-edges` parity checks.
 
-**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** — the exact `builds`/`build_tests` additions and policy regression test.
+**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** - the exact `builds`/`build_tests` additions and policy regression test.
 
 **Needs your ruling:** None. Explicit `builds` and `build_tests` declarations in `tools/gate/go-test-edges.json` are settled under [`gate-test-caching.md`](../reference/gate-test-caching.md) ([`OQ-GC1`](../reference/gate-test-caching.md#OQ-GC1) Option A, `gc4`), [`D-GR44`](../reference/gate.md#D-GR44), [`D-GR51`](../reference/gate.md#D-GR51), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RWBE1`](#D-RWBE1)–[`D-RWBE3`](#D-RWBE3) remain open to owner review and overturn.
 

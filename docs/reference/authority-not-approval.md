@@ -1,5 +1,5 @@
 ---
-title: "Authority, not approval — who decides, who judges, and what the owner is asked"
+title: "Authority, not approval - who decides, who judges, and what the owner is asked"
 status: accepted
 stage: CURRENT
 verified: 2026-11-21

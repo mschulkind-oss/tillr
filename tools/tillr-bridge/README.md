@@ -1,4 +1,4 @@
-# tillr-bridge — external ticket bridge contract and supervisor
+# tillr-bridge - external ticket bridge contract and supervisor
 
 `tillr-bridge` supervises tracker adapters implementing the `record_version: 1`
 `ticket.adapter.*` CLI/JSON contract (`capabilities`, `list`, `watch`, `get`,

@@ -201,9 +201,9 @@ No run spends a retry budget ([`R-IN2`](#R-IN2)). Under **`D-IN6`** (*designer's
 
 Each slice lands alone, staged into tasks `in1`–`in5` in [`tillr-intake-paths-plan.md`](./tillr-intake-paths-plan.md). A slice that touches `tools/tillr*` carries the pack mirror in the same commit.
 
-1. **Slice 1 — stamp the door (`D-IN2`, tasks `in1`–`in2`, built in `364f5ad2` and `23e4a8c5`).** Add `items.intake_source`, write it at every creation site, apply the backfill rule to existing rows, and show it in `tillr item show` and on the item page.
-2. **Slice 2 — replace id-prefix readers, retire the route and change the idea turn (`D-IN2`, `D-IN4`, `D-IN5`, tasks `in3`–`in4`, unbuilt).** Replace the surviving id-prefix and side-table readers with `intake_source` (`in3`), then retire the missing-block triage route and replace the saved-idea turn's item-comment finishing rule (`in4`) so Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level) can delete the comment scanner cleanly.
-3. **Slice 3 — charter enforcement of bare `apply` (`D-IN3`, [`OQ-IN1`](#OQ-IN1), task `in5`, built in `894789dd`).** Add optional `intake_sources` to charters and exclude `apply` in `landing.json` ([`OQ-IN1`](#OQ-IN1) settled as Option A under the open-question gate).
+1. **Slice 1 - stamp the door (`D-IN2`, tasks `in1`–`in2`, built in `364f5ad2` and `23e4a8c5`).** Add `items.intake_source`, write it at every creation site, apply the backfill rule to existing rows, and show it in `tillr item show` and on the item page.
+2. **Slice 2 - replace id-prefix readers, retire the route and change the idea turn (`D-IN2`, `D-IN4`, `D-IN5`, tasks `in3`–`in4`, unbuilt).** Replace the surviving id-prefix and side-table readers with `intake_source` (`in3`), then retire the missing-block triage route and replace the saved-idea turn's item-comment finishing rule (`in4`) so Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level) can delete the comment scanner cleanly.
+3. **Slice 3 - charter enforcement of bare `apply` (`D-IN3`, [`OQ-IN1`](#OQ-IN1), task `in5`, built in `894789dd`).** Add optional `intake_sources` to charters and exclude `apply` in `landing.json` ([`OQ-IN1`](#OQ-IN1) settled as Option A under the open-question gate).
 
 ## 7. Charter enforcement of bare `apply` (`D-IN3`, [`OQ-IN1`](#OQ-IN1))
 

@@ -1,5 +1,5 @@
 ---
-title: "The gate — known gaps"
+title: "The gate - known gaps"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03

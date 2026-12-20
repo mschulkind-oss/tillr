@@ -1,5 +1,5 @@
 ---
-title: "Every tillr utility has a written contract — implementation plan"
+title: "Every tillr utility has a written contract - implementation plan"
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -8,7 +8,7 @@ depends-on:
 summary: "Stamps tillr-utility-contracts.md into nineteen unblocked tasks (t01 to t19, with t01, t04, and t05 already landed) covering Slices 1 through 14 after OQ-UC1 and OQ-UC2 were settled as Option A."
 ---
 
-# Every tillr utility has a written contract — implementation plan
+# Every tillr utility has a written contract - implementation plan
 
 **Design:** [`tillr-utility-contracts.md`](./tillr-utility-contracts.md)
 **Design stamped at:** `8e4b91f2d1ae594774e2f5bb9344261a68d12fe3`
@@ -33,7 +33,7 @@ summary: "Stamps tillr-utility-contracts.md into nineteen unblocked tasks (t01 t
 ## Map and traps
 
 1. **Drain `TestArchitecture` standing rules (`tools/tillr-drain/architecture_test.go`):**
-   - `checkDrainFiles` freezes the non-test `.go` filenames allowed in `tools/tillr-drain/drain/` — **add no new domain `.go` file to `tools/tillr-drain/drain/`**; place new domain packages under `tools/tillr-drain/internal/<pkg>` (with a `doc.go` header `// tillr-arch: layer=<N> imports=<csv>`) or in existing leaf packages.
+   - `checkDrainFiles` freezes the non-test `.go` filenames allowed in `tools/tillr-drain/drain/` - **add no new domain `.go` file to `tools/tillr-drain/drain/`**; place new domain packages under `tools/tillr-drain/internal/<pkg>` (with a `doc.go` header `// tillr-arch: layer=<N> imports=<csv>`) or in existing leaf packages.
    - `*_bridge.go` and `*_aliases.go` files in `drain/` may hold only type aliases, `const`/`var` re-exports, and forwarding wrappers of at most `10` lines.
    - `struct Loop` (`tools/tillr-drain/drain/loop.go`) must stay within `maxLoopFields` (`159`) and `maxLoopMutexes` (`26`).
    - Universal `D-GR47` isolation forbids any subpackage under `tools/tillr-drain/...` other than root `github.com/mschulkind-oss/tillr-drain` and `drain` itself from importing `drain` (even in `*_test.go`). Therefore `tools/tillr-drain/contract/` holds plain data/example files (or leaf-only builders that do not import `drain`), while in-process contract tests that call `drain` live in root `tools/tillr-drain/*_test.go`.
@@ -52,7 +52,7 @@ summary: "Stamps tillr-utility-contracts.md into nineteen unblocked tasks (t01 t
 
 Create `tools/tillr-drain/contract/` (`provides`, `expects`, plain name-set files for hold reasons, hold classes, mover owners, and obstacle kinds, listed symbols for the fourteen reader packages imported by `tillr-view`, and deterministic `why` JSON examples covering every hold class, every obstacle kind, an empty queue, and a full queue), pin them with fast in-process unit tests in root `tools/tillr-drain/contract_test.go` and leaf reader packages (`TestWaitingEveryDrainReasonHasARule` moved into `tillr-drain`, `RI-07`), declare `"tools/tillr-drain/contract/"` in `tools/gate/go-test-edges.json` under `github.com/mschulkind-oss/tillr-drain`, prove the negative controls of [`tillr-utility-contracts.md` §3](./tillr-utility-contracts.md#3-the-failures-this-answers), and record measured contract-test wall time (`D-UC14`).
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (place any helper code in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`), do not import `drain` from any subpackage under `tools/tillr-drain/...` (`D-GR47`; keep `drain`-calling contract tests in root `tools/tillr-drain/`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place any helper code in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`), do not import `drain` from any subpackage under `tools/tillr-drain/...` (`D-GR47`; keep `drain`-calling contract tests in root `tools/tillr-drain/`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** none
 - **Verify:** `go -C tools/tillr-drain test . ./holdrules/... ./obstacles/... -run 'TestArchitecture|TestContract'`
@@ -78,7 +78,7 @@ Create `tools/tillr-view/contract/` (`provides`, `expects` naming the `tools/til
 
 Expose `SessionGrace` from `tools/tillr-drain/stop` (re-aliased in `drain/stop.go` and listed in `tools/tillr-drain/contract/readers/stop.txt`), add the `drain.*` event-kind name set (`tools/tillr-drain/contract/names/event-kinds.txt`, listed in `tools/tillr-drain/contract/provides` and pinned against registered `drain.*` event kinds in `tools/tillr-drain/contract_test.go`), update `tools/tillr-view` (`heartbeat.go` `SessionGraceMS`, `serveread.go` `drain.*` event-kind literals, and `tools/tillr-view/contract/expects` + `contract_test.go`) to read those contracted `tillr-drain` entries (`RI-05`, `D-UC27`), and sync the pack mirror.
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, do not import `drain` from any subpackage under `tools/tillr-drain/...` (`D-GR47`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, do not import `drain` from any subpackage under `tools/tillr-drain/...` (`D-GR47`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t02
 - **Verify:** `go -C tools/tillr-drain test . ./stop/... -run 'TestArchitecture|TestContract' && go -C tools/tillr-view test ./... -run 'TestContract|TestStop|TestServe|TestPresence|TestHeartbeat'`
@@ -102,7 +102,7 @@ Create `tools/tillr-item/contract/` (`provides`, `expects`, item states name set
 
 List in `tools/tillr-drain/contract/` the exported symbols of `tools/tillr-drain/drain` that the root `tillr-drain` command package calls (`RI-14`), add structured fields/names beside command outputs where root tests inspect results, and rewrite root `tools/tillr-drain/*_test.go` command tests so they read `drain`'s contract examples and structured names instead of compiling the `tillr-drain` binary to compare human sentences (`RI-13`).
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (place any new helper in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place any new helper in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t01
 - **Verify:** `go -C tools/tillr-drain test . -run 'TestArchitecture|TestContract'`
@@ -138,7 +138,7 @@ Seed baseline `contract/provides` and `contract/expects` files in the remaining 
 
 Populate `tools/tillr-gate/contract/` with `gate.change`, `gate.plan`, and `gate.verdict` examples (`pass`, `fail`, `error`, `stalled`, and `pass-inherited`), exit codes (including stall `6`, `RI-36`), and output/shared places (`RI-35`, `RI-38`, replacing drain stderr text parsing on the gate with record fields), give `tillr-drain`'s wrapped store events distinct `drain.gate-*` event kinds so a binary can link both `tillr-gate` and `tillr-drain` while keeping historical `"gate.plan"` / `"gate.verdict"` store events readable in `lanestate`, `presence`, and `tools/tillr-watch/rules/*.toml` (`RI-37`), remove dead `land.candidate` and `land.attempt` models in `tools/tillr-view` (`RI-39`), and add consumer example-decoding tests in `tillr-land`, `tillr-drain`, `tillr-view`, `tillr-trace`, and `tillr-loop`, removing `RI-35`–`RI-39` from the conformance allowlist.
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t06
 - **Verify:** `go -C tools/tillr-gate test ./... && go -C tools/tillr test ./conformance/... ./watch/... && go -C tools/tillr-drain test . ./lanestate/... ./presence/... -run 'TestArchitecture|TestContract|TestGate'`
@@ -173,7 +173,7 @@ Populate `tools/tillr-loop/contract/` (`describe` and the step faces), replace p
 
 Populate `tools/tillr-roll/contract/`, replace `tools/tillr-roll`'s direct SQLite reads and writes (`drain.build-started`, `landings`, and `drain.roll-failed`) with `tillr-drain` and `tillr-land` CLI faces so `tillr-roll` opens no store and `modernc.org/sqlite` leaves `tools/tillr-roll/go.mod` (`RI-51` and the roller half of `RI-58`), replace human-line matching between `tillr-roll`, `tillr-drain`, and `tillr-view` (`schema migration required`, two-line `restart --wait` in `defaultRestart`, and `tillr-roll: ` prefix) with structured exit codes and `--json` records (`RI-52`), and contract shared roll files, exit code `3`, sharded module lists, and `tillr-drain keep` process/`stop` entries (`RI-53`, `RI-54`).
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain code in `tools/tillr-drain/internal/<pkg>` or `keep/`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain code in `tools/tillr-drain/internal/<pkg>` or `keep/`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t06
 - **Verify:** `go -C tools/tillr-roll test ./... && go -C tools/tillr-drain test . ./keep/... -run 'TestArchitecture|TestContract|TestKeep|TestRestart' && go -C tools/tillr test ./conformance/...`
@@ -208,7 +208,7 @@ Move the canonical program list into `tools/tillr` and read it from `tillr-cli`,
 
 Complete `tools/tillr-run/contract/` (`run.record`, run states, end causes, pause kinds, `landing-offer` and `ending-capability` place entries, and listed `tools/tillr-run/run` write functions) and eliminate raw SQL writes to `lanes`, `read_only_runs`, and `quota_pauses` plus duplicate `RESULT:` parsers and obstacle-field tables in `tools/tillr-drain` (`RI-16`, `RI-17`, `RI-19`, `RI-21`) per [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A: `tillr-drain` calls listed Go functions in `tools/tillr-run/run` pinned by `tools/tillr-run/contract/` instead of writing runner tables directly.
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t05, t06
 - **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run 'TestArchitecture|TestContract' && go -C tools/tillr test ./conformance/...`
@@ -221,7 +221,7 @@ Complete `tools/tillr-run/contract/` (`run.record`, run states, end causes, paus
 
 Eliminate raw SQL writes from `tools/tillr-drain` to `items`, `item_criteria`, `comment_intake`, and `comment_intake_documents` (`RI-22`), and settle `tillr-drain` ↔ `tillr-item` table reads, retry/acknowledgment name sets, unregistered event-kind matches, and `state` / `sync` face contracts (`RI-23`–`RI-26`) per [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A: `tillr-drain` calls listed Go functions in `tools/tillr-item/item` pinned in `tools/tillr-item/contract/` for item writes and derived reads, uses listed table entries only for plain rows, and reads contracted retry/acknowledgment name sets and `state` / `sync` face entries.
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t03, t06
 - **Verify:** `go -C tools/tillr-item test ./... && go -C tools/tillr-drain test . -run 'TestArchitecture|TestContract' && go -C tools/tillr test ./conformance/...`
@@ -234,7 +234,7 @@ Eliminate raw SQL writes from `tools/tillr-drain` to `items`, `item_criteria`, `
 
 Complete `tools/tillr-land/contract/` (`land.landing`, landing results, refusal reasons, ref prefixes, land lock, listed `tools/tillr-land/land` symbols, and landing row builder), remove `github.com/mschulkind-oss/tillr-drain` from `tools/tillr-land/go.mod` (`RI-27`), and settle `trunk_history` / `trunk_rewrites` ownership (`RI-28`), duplicate `trunk_lock.go` (`RI-29`), landing result/reason copies (`RI-30`), ref-prefix literals (`RI-31`), and `items` / `landing_claims` / `landings` reads (`RI-33`, plus `tillr-drain` / `tillr-item` half of `RI-32`) per [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A (`tillr-drain` links listed `tools/tillr-land/land` types and lock pinned in `tools/tillr-land/contract/`).
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t06
 - **Verify:** `go -C tools/tillr-land test ./... && go -C tools/tillr-drain test . -run 'TestArchitecture|TestContract' && go -C tools/tillr test ./conformance/...`
@@ -247,7 +247,7 @@ Complete `tools/tillr-land/contract/` (`land.landing`, landing results, refusal 
 
 Under [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A, extract shared gate record types and decoders into a listed `tools/tillr-gate/gate` package pinned by `tools/tillr-gate/contract/` examples and switch `tillr-land`, `tillr-drain`, `tillr-view`, and `tillr-trace` onto it (`RI-34`), settle the remaining `tillr-view` cross-utility reads over `tillr-drain`, `tillr-run`, `tillr-land`, and `tillr-item` using listed reader/record packages and contracted plain tables (`RI-03`, `RI-32`), replace the remaining hand-seeded drain/run/land test fixtures in `tools/tillr-view/*_test.go` with owner builders (`RI-02`, `RI-32`), and delete [`tools/tillr-view/testdata/serve-fixture.sql`](../../tools/tillr-view/testdata/serve-fixture.sql).
 
-**Standing `tools/tillr-drain` rules:** If `tools/tillr-drain` is modified, must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** If `tools/tillr-drain` is modified, must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t07, t11, t13, t14, t15
 - **Creates:** `tools/tillr-gate/gate/`
@@ -261,7 +261,7 @@ Under [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A, extract shared g
 
 Implement [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) Option A and [`OQ-UC2`](./tillr-utility-contracts.md#OQ-UC2) Option A (`D-UC27`, [`tillr-utility-contracts.md` §8.12](./tillr-utility-contracts.md#812-slice-1-splits-what-tillr-view-can-verify-today-from-new-drain-entries-and-store-only-readiness)): provide one store-only and `--at-seq` readiness/waiting reader in `tillr-drain` as a listed leaf Go package (not importing `drain`, `D-GR47`) with contract examples in `tools/tillr-drain/contract/`, delete `tools/tillr-view/dispatchable.go`, `tools/tillr-view/dispatchable_test.go`, and `tillr-view`'s local hold-derivation rules in `tools/tillr-view/waiting.go` and `tools/tillr-view/why_pass.go`, switch `status --store` (`status_store.go`, `counts.go`), Observatory `GET /api/v1/snapshot`, `GET /api/v1/waiting`, and `GET /api/v1/why` (`serve.go`, `waiting.go`, `why_pass.go`), `tillr-view waiting --history`, and the store-only waiting tests onto `tillr-drain`'s contracted reader package and examples (`RI-04`) so every existing store-only and `--at-seq` surface keeps working with one rule owned by the drain, and remove `RI-04` from the `tools/tillr/conformance` allowlist.
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain code in `tools/tillr-drain/internal/<pkg>` or a leaf reader package without importing `drain`, `D-GR47`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain code in `tools/tillr-drain/internal/<pkg>` or a leaf reader package without importing `drain`, `D-GR47`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t02, t06
 - **Verify:** `go -C tools/tillr-drain test . -run 'TestArchitecture|TestContract' && go -C tools/tillr-view test ./... && go -C tools/tillr test ./conformance/...`

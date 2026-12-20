@@ -1,4 +1,4 @@
-# The muse backend — `muse exec`
+# The muse backend - `muse exec`
 
 One `muse exec` run, from a staged brief to a stream a driver can check. Reference:
 [`docs/reference/tillr-muse-backend.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md).
@@ -8,7 +8,7 @@ One `muse exec` run, from a staged brief to a stream a driver can check. Referen
 | `run-muse` | The adapter. A `run.request`'s `Command[0]` names it. |
 | `extract-report` | The dialect: the JSONL stream in, `report.md` out. |
 | [`testdata/complete.jsonl`](./testdata/complete.jsonl) | A complete stream, with the non-JSON noise line every real one carries. |
-| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its `RESULT:` footer — the negative control. |
+| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its `RESULT:` footer - the negative control. |
 
 ## What the adapter does
 
@@ -36,7 +36,7 @@ a process start. The model half of that argv is the one thing the knob changes: 
 exec` refuses `--model` and `--reasoning-effort` under the echo provider (`--model
 requires --provider meta or local`), so the
 adapter passes the provider knob and withholds the pair. The driver's argv is the same
-in both forms — the model and the effort are always supplied — and the preflight's model
+in both forms - the model and the effort are always supplied - and the preflight's model
 resolution still runs under echo.
 
 Refusals (exit 2, nothing started, no model tokens spent): the `backend` field names
@@ -44,7 +44,7 @@ neither this adapter nor a seat alias of it (`muse` or `muse-<role>`); no model;
 the brief is missing, empty, unfilled or missing one of the template's ten sections; the
 target is not the directory the adapter runs in; the harness is not on `PATH`; the model id
 does not resolve through
-`muse model-profile show <id> --effort <tier>` — a check only as good as that resolver,
+`muse model-profile show <id> --effort <tier>` - a check only as good as that resolver,
 which exits 0 for any string and echoes it back, so a wrong id
 reaches the harness and is caught there as `does not exist or you lack access`.
 
@@ -93,7 +93,7 @@ candidate are unaffected.
   sandbox are ON by default", `muse exec --help`). The adapter never passes
   `--disable-sandbox` or `--yolo` and always roots `--workspace` at the named target, and
   the committed test asserts both from the argv the adapter actually execs. The
-  confinement is the vendor's, so a CLI change could widen its roots silently — which is
+  confinement is the vendor's, so a CLI change could widen its roots silently - which is
   why a live run carries the canary below.
 - **structured report:** available (`--output-schema`, Meta provider only) and not used:
   the `RESULT:` footer is a brief convention that works for every harness in this tree.

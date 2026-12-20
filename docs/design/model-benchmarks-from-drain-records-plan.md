@@ -1,5 +1,5 @@
 ---
-title: "Replaying the drain's recorded tasks against several models — build plan"
+title: "Replaying the drain's recorded tasks against several models - build plan"
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -8,7 +8,7 @@ depends-on:
 summary: "Companion build plan for docs/design/model-benchmarks-from-drain-records.md. Tasks s1 and s2 (shortlisting and freezing task records, and dry-running the gate in a disposable replay root with no model running) wait on no open question; Task s3 waits on OQ-MB1 and OQ-MB10, and Task s4 waits on OQ-MB5."
 ---
 
-# Replaying the drain's recorded tasks against several models — build plan
+# Replaying the drain's recorded tasks against several models - build plan
 
 **Design:** [`model-benchmarks-from-drain-records.md`](./model-benchmarks-from-drain-records.md)
 **Design stamped at:** `cc6ecf34f7832530fd773f4bf5d6040b0bc99689`
@@ -20,7 +20,7 @@ Companion build plan for [Replaying the drain's recorded tasks against several m
 - **Module placement ([`D-MB1`](./model-benchmarks-from-drain-records.md#D-MB1)):** Implement the benchmark packages under `tools/tillr/bench/` and the CLI binary under `tools/tillr/cmd/tillr-bench/` inside [`tools/tillr/go.mod`](../../tools/tillr/go.mod). Add no new `go.mod` under `tools/`, and modify neither `tools/tillr-drain` nor `tools/tillr-land`.
 - **Zero writes to live repository state ([Section 2](./model-benchmarks-from-drain-records.md#2-principles) P4, [Section 3.8](./model-benchmarks-from-drain-records.md#38-one-writer-for-each-thing)):** `shortlist` and `freeze` open the live SQLite store read-only (`store.OpenRead`) and create no refs or files inside the source repository; `dry-run` and `round` operate solely inside disposable replay roots and configured output directories outside the tracked tree.
 - **Formatting and pack mirror:** For every task touching `tools/tillr/`, stage new files first, run `just format`, then run `just pack-sync` and commit the synced mirror under `yolo-packs/tillr/files/local/share/tillr/` in the same commit.
-- **Hermetic unit tests:** Tests under `tools/tillr/bench/` and `tools/tillr/cmd/tillr-bench/` build synthetic Git repositories, SQLite stores, fake adapter scripts, and stub gate commands in `t.TempDir()` — never invoking live LLM providers or network `uvx` during `go test`.
+- **Hermetic unit tests:** Tests under `tools/tillr/bench/` and `tools/tillr/cmd/tillr-bench/` build synthetic Git repositories, SQLite stores, fake adapter scripts, and stub gate commands in `t.TempDir()` - never invoking live LLM providers or network `uvx` during `go test`.
 
 ## Tasks
 
@@ -59,8 +59,8 @@ Implement sequential replay-round execution (`tillr-bench round`) in `tools/till
 - **After:** s2
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB1`](./model-benchmarks-from-drain-records.md#OQ-MB1) — defines the first round's task count, candidate arms beside the control arm, control count, and round-level spending limit before any model replay runs
-  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB10`](./model-benchmarks-from-drain-records.md#OQ-MB10) — decides whether a replay passing three times its original's spend is stopped mid-run or allowed to finish and marked overspent within the round limit
+  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB1`](./model-benchmarks-from-drain-records.md#OQ-MB1) - defines the first round's task count, candidate arms beside the control arm, control count, and round-level spending limit before any model replay runs
+  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB10`](./model-benchmarks-from-drain-records.md#OQ-MB10) - decides whether a replay passing three times its original's spend is stopped mid-run or allowed to finish and marked overspent within the round limit
 - **Verify:** `go -C tools/tillr test ./bench/... ./cmd/tillr-bench/... -run 'Round|Spend|LeakCheck'`
 - **Criteria:**
   - **c1:** Before launching any arm, `tillr-bench round` enforces jail isolation preconditions ([Section 3.4](./model-benchmarks-from-drain-records.md#34-kept-from-landing-and-from-the-live-queue), [Section 3.5](./model-benchmarks-from-drain-records.md#35-kept-from-seeing-the-original), [`OQ-MB6`](./model-benchmarks-from-drain-records.md#OQ-MB6)): refuses to start if a live source `.tillr/state.db`, `refs/tillr/runs/`, or `<task>/sealed/` is mounted at `/workspace`, verifies `inputs/brief.md`'s `/workspace/.tillr/lanes/<lane>/...` paths resolve inside the replay root byte-for-byte without editing `brief.md` ([Section 2](./model-benchmarks-from-drain-records.md#2-principles) P2), requires a passing `dry-run.json` on every selected task, and isolates empty harness session and memory directories per arm.
@@ -75,10 +75,10 @@ Implement per-task reading packet assembly and `docs/` summary/notes export (`ti
 - **After:** s3
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB5`](./model-benchmarks-from-drain-records.md#OQ-MB5) — decides whether packets show adapter, model, effort, and inline cost from the start or blind them behind lettered labels and a separate key until notes are written
+  - [`docs/design/model-benchmarks-from-drain-records.md#OQ-MB5`](./model-benchmarks-from-drain-records.md#OQ-MB5) - decides whether packets show adapter, model, effort, and inline cost from the start or blind them behind lettered labels and a separate key until notes are written
 - **Verify:** `go -C tools/tillr test ./bench/... ./cmd/tillr-bench/... -run 'Packet|Export'`
 - **Criteria:**
   - **c1:** `tillr-bench packet` writes one scratch packet directory per task opening with `index.md` ([Section 5.1](./model-benchmarks-from-drain-records.md#51-the-page-every-packet-opens-with)): verbatim task and criteria from `brief.md`, `base_sha`, `fence.txt`, one row per arm in label order with Outcome, Gate check statuses and log links, Cost, Size, Fence violations, Surroundings system-prompt match indicator, and Leak check status, followed by the sealed original in a separate *History* row with its surroundings caveat, and emitting zero scores, rankings, winner styling, or cross-task sums ([Section 2](./model-benchmarks-from-drain-records.md#2-principles) P5), applying [`OQ-MB5`](./model-benchmarks-from-drain-records.md#OQ-MB5) (showing names/costs directly under Option A, blinding behind deterministic lettered labels with `key.md` and withheld raw logs under Option B, or blinding design packets only under Option C).
   - **c2:** For coding tasks ([Section 5.2](./model-benchmarks-from-drain-records.md#52-for-a-coding-task)), `packet` writes each arm's patch and report, initializes a local reading clone at `base_sha` with one branch per arm, renders the file-by-arm lines-added/removed matrix, and lists added test names per arm; for design tasks ([Section 5.3](./model-benchmarks-from-drain-records.md#53-for-a-design-task)), `packet` writes each arm's document tree in its own subdirectory so relative links resolve, renders an adjacent-column heading outline table, records plain line, word, open-question, and `vantage-check` counts without weighting, and writes non-design changes as a patch; every packet includes `notes.md` with one heading per arm and nothing else ([Section 5.4](./model-benchmarks-from-drain-records.md#54-the-notes-file)).
-  - **c3:** `tillr-bench packet --export-docs <target-dir>` ([Section 5.5](./model-benchmarks-from-drain-records.md#55-where-packets-and-notes-are-kept), [`OQ-MB9`](./model-benchmarks-from-drain-records.md#OQ-MB9)) copies only the owner's `notes.md` and a self-contained opening summary page into `<target-dir>` under `docs/` — never copying replayed design documents or work definitions — with all figures stated inline and zero durable-scratch path citations or unreachable commit SHAs so `tools/gate/repo-gate scratch` and `citations` pass.
+  - **c3:** `tillr-bench packet --export-docs <target-dir>` ([Section 5.5](./model-benchmarks-from-drain-records.md#55-where-packets-and-notes-are-kept), [`OQ-MB9`](./model-benchmarks-from-drain-records.md#OQ-MB9)) copies only the owner's `notes.md` and a self-contained opening summary page into `<target-dir>` under `docs/` - never copying replayed design documents or work definitions - with all figures stated inline and zero durable-scratch path citations or unreachable commit SHAs so `tools/gate/repo-gate scratch` and `citations` pass.
   - **c4:** Unit tests in `tools/tillr/bench/` and `tools/tillr/cmd/tillr-bench/` verify coding and design packet layouts, system-prompt mismatch detection, named and blinded rendering modes (ensuring blinded `index.md` leaks no model string, adapter name, or dollar figure), `notes.md` preservation, scratch-free `docs/` export passing `scratchCitations`, and clean `just pack-sync`.

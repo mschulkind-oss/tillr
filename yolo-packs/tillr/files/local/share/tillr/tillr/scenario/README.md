@@ -18,7 +18,7 @@ go run -C tools/tillr ./cmd/tillr-scenario <run|stage|check|list> [flags]
 
 ## Workflows
 
-### `list` — List built-in scenario bundles
+### `list` - List built-in scenario bundles
 
 ```sh
 just tillr-scenario list [--testdata <dir>]
@@ -26,7 +26,7 @@ just tillr-scenario list [--testdata <dir>]
 
 Lists available scenario bundles under `tools/tillr/scenario/testdata/` (or `--testdata <dir>`) with their descriptions.
 
-### `run` — Run a scenario end to end
+### `run` - Run a scenario end to end
 
 ```sh
 just tillr-scenario run --scenario <name-or-path> --backend <target|all> [--dir <path>] [--lanes <n>] [--keep]
@@ -44,7 +44,7 @@ Example:
 just tillr-scenario run --scenario planned-build-happy --backend native
 ```
 
-### `stage` — Stage a throwaway world for manual stepping and inspection
+### `stage` - Stage a throwaway world for manual stepping and inspection
 
 ```sh
 just tillr-scenario stage --scenario <name-or-path> --backend <target> --dir <path> [--serve]
@@ -66,7 +66,7 @@ tillr item list
 
 
 A world that was staged but never drained fails `check` on its first unmet assertion; run the drain (or use `run`) first.
-### `check` — Re-check assertions and dialect contracts on a world
+### `check` - Re-check assertions and dialect contracts on a world
 
 ```sh
 just tillr-scenario check --dir <path>

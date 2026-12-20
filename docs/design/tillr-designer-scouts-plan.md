@@ -1,5 +1,5 @@
 ---
-title: "What a designer reads, checks, and measures itself, and what goes to cheaper scouts — implementation plan"
+title: "What a designer reads, checks, and measures itself, and what goes to cheaper scouts - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-20
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# What a designer reads, checks, and measures itself, and what goes to cheaper scouts — implementation plan
+# What a designer reads, checks, and measures itself, and what goes to cheaper scouts - implementation plan
 
 **Design:** [`tillr-designer-scouts.md`](./tillr-designer-scouts.md)
 **Design stamped at:** `4c7d3890cd6a37e6811c02489b35ee175de5eede`

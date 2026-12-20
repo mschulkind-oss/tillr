@@ -1,12 +1,12 @@
-# tillr-cli — the `tillr` dispatcher
+# tillr-cli - the `tillr` dispatcher
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -62,9 +62,9 @@ tillr-gate plan
 
 ## What it refuses
 
-- **No noun** — names the nine.
-- **A noun outside the nine** — names the nine and the refused word.
-- **A noun whose binary is not on `PATH`** — the invocation was well formed and the artifact
+- **No noun** - names the nine.
+- **A noun outside the nine** - names the nine and the refused word.
+- **A noun whose binary is not on `PATH`** - the invocation was well formed and the artifact
   is missing, which is not a usage error.
 
 ## Test

@@ -1,5 +1,5 @@
 ---
-title: "Declared state machines for the queue — implementation plan"
+title: "Declared state machines for the queue - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-17
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit c926753ee84f (sm1 through sm7 built 2026-12-06) and 6e0c0d43342d (sm8 pending): sm1 through sm7 shipped the statemachine kernel, read-only reconciler and snapshot partition, epoch-guarded Run and Lane transitions, Candidate and scoped Landing machines, Hold/Trunk-proof/Backend-closure machines with why/view cutover, reconciler admission enforcement, and store adjudication plus SQLite trigger activation; follow-up task sm8 implements D11 by filtering reverted, reopened-past, design-item, and conflict-answer final receipts out of FaultFinalReceiptOpen in tools/tillr/statepartition."
 ---
 
-# Declared state machines for the queue — implementation plan
+# Declared state machines for the queue - implementation plan
 
 **Design:** [`tillr-state-machines.md`](./tillr-state-machines.md)
 **Tree surveyed at:** `c926753ee84f` (2026-11-29; `sm1`–`sm7` built 2026-12-06; `sm8` surveyed at `6e0c0d43342d` on 2026-12-17)
@@ -111,7 +111,7 @@ Wire `statepartition.ReconcileSnapshot` into `tillr-drain` admission and `tillr-
 - **Workflow:** `planned-build@v1`
 - **After:** sm5
 - **Waits on questions:**
-  - [`docs/design/tillr-state-machines.md#OQ-TSM3`](./tillr-state-machines.md#OQ-TSM3) — chooses whether a reconciliation fault stops all admission and publication globally across the queue (Option A) or quarantines the faulty item subgraph and lets proven-independent items continue (Option B).
+  - [`docs/design/tillr-state-machines.md#OQ-TSM3`](./tillr-state-machines.md#OQ-TSM3) - chooses whether a reconciliation fault stops all admission and publication globally across the queue (Option A) or quarantines the faulty item subgraph and lets proven-independent items continue (Option B).
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/statepartition/... ./drain -run 'TestReconcilerAdmissionRefusal'`
 - **Criteria:**
   - **c1:** Before admitting new runs and after startup landing recovery, `tillr-drain` and `tillr-land` evaluate `ReconcileSnapshot`, emit a structured reconciliation fault event (registered in `contract.json`), never mutate rows or kill live workers, and enforce the exact blast-radius rule ruled in [`OQ-TSM3`](./tillr-state-machines.md#OQ-TSM3).
@@ -125,7 +125,7 @@ Add explicit per-machine adjudication (`dry-run` and snapshot-checked `apply`) t
 - **Workflow:** `planned-build@v1`
 - **After:** sm6
 - **Waits on questions:**
-  - [`docs/design/tillr-state-machines.md#OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4) — chooses whether `apply` refuses activation until every unmapped existing row is adjudicated (Option A) or exports and quarantines unmapped rows read-only with no dispatch rights while activating triggers for clean rows (Option B).
+  - [`docs/design/tillr-state-machines.md#OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4) - chooses whether `apply` refuses activation until every unmapped existing row is adjudicated (Option A) or exports and quarantines unmapped rows read-only with no dispatch rights while activating triggers for clean rows (Option B).
 - **Verify:** `go -C tools/tillr-store test . -run 'TestMachineAdjudication|TestMachineActivation' && go -C tools/tillr test ./definition -run '^TestGitLandingLiteralValues$' && go -C tools/tillr-item test . -run '^TestTerminalStateMoves$' && go -C tools/tillr-item test ./item -run 'TestDeclaredItemMachineRejectsUndeclaredSQLMove|TestReopenFinishedDesignItemsAndWithdrawVerdicts' && go -C tools/tillr test ./tillrdocs -run 'Test' && go -C tools/tillr-item test ./item -run '^TestSyncOverThisRepositorysDocuments$' && tools/gate/repo-gate design-citations`
 - **Criteria:**
   - **c1:** `tillr-store` exposes machine adjudication `dry-run` (reporting every existing row's mapped state or unmapped column tuple with evidence) and `apply` (verifying the inspected store snapshot has not changed, recording adjudications, handling unmapped rows per [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4), and installing `statemachine.CompileSQLiteDDL` triggers per machine), while fresh stores install all eight machines' triggers at creation. Per [`D10`](./tillr-state-machines.md#D10), declare `{"from": "resolved-elsewhere", "to": "in-queue"}` in `tools/tillr/definition/landing.json`, remove the `receipt.reopenFinished` bypass of `!lc.Allows(from, to)` in `tools/tillr-item/item/lifecycle_policy.go` (`checkMove`) while keeping `receipt.reopenFinished` in `tools/tillr-item/item/state.go` only for `checkClosedTransition`, and update `tools/tillr/definition/definition_test.go` (`TestGitLandingLiteralValues`), `tools/tillr/definition/README.md`, and `tools/tillr-item/terminal_state_test.go` (`TestTerminalStateMoves`, expecting `transition-reason-missing` on receiptless `resolved-elsewhere -> in-queue`, matching `landed -> in-queue`, while keeping `state-terminal` for all other moves and `TestTerminalApplyChanges`) so `TestDeclaredItemMachineRejectsUndeclaredSQLMove` and `TestReopenFinishedDesignItemsAndWithdrawVerdicts` pass with `items_sm_update` active on fresh stores.

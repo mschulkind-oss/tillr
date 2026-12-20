@@ -22,7 +22,7 @@ vantage:
 
 **Status:** 2026-12-09. Decided; implementation has not started. Evidence verified at `571eea12bc08`. [`D-PWS1`](#D-PWS1) through [`D-PWS4`](#D-PWS4) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed investigation request and code inspection), not owner rulings; the owner may overturn any of them. The single implementation task `pws1` lives in [`parallel-writer-settlement-ordering-plan.md`](./parallel-writer-settlement-ordering-plan.md).
 
-> **In short.** `settleParallelWriters` iterates over `ParallelNodes(d)`, which clears `.Parallel` on every element, turning `settleNodeFormat`'s group guard into dead code. As a result, settling the first parallel writer prematurely releases the lane and wakes the scheduler before the second writer is pinned, while `runJoinStage` silently drops any sibling whose `NodePinRef` is missing — letting an incomplete commit pass verification and land.
+> **In short.** `settleParallelWriters` iterates over `ParallelNodes(d)`, which clears `.Parallel` on every element, turning `settleNodeFormat`'s group guard into dead code. As a result, settling the first parallel writer prematurely releases the lane and wakes the scheduler before the second writer is pinned, while `runJoinStage` silently drops any sibling whose `NodePinRef` is missing - letting an incomplete commit pass verification and land.
 
 **Why it matters.** Under concurrent scenario execution, `TestScenarioPieces/claude` failed with `main:pkg/b/b.go does not contain "new-b"` immediately after logging `lane item-scen-01 is out of rotation (lane-run-children-live)` and `declined dispatch of item-scen-01 on item-scen-01: item or lane state changed since planning`. Because `pkg/b/b.go` and `pkg/b/b_test.go` both remained at `"old-b"`, `go test ./...` and `verify` passed on the incomplete tree and the lander merged a partial change onto `main`. Any real multi-piece `build-pieces@v1` item under load can silently lose a writer piece the same way.
 
@@ -30,7 +30,7 @@ vantage:
 
 **Cost.** Zero schema changes, zero new binaries, and zero new config knobs. Any test or caller that invokes `runJoinStage` directly without pinning an incoming write sibling will now receive an explicit error instead of a silent fast-forward.
 
-**Start at [Section 2](#2-settlement-ordering-and-join-invariants)** — the three invariants and the exact state-transition boundary.
+**Start at [Section 2](#2-settlement-ordering-and-join-invariants)** - the three invariants and the exact state-transition boundary.
 
 **Needs your ruling:** None. All four decisions are pure concurrency-correctness invariants under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and standing no-silent-fallback rules; designer's decisions [`D-PWS1`](#D-PWS1)–[`D-PWS4`](#D-PWS4) remain open to owner review and overturn.
 
@@ -48,7 +48,7 @@ Verified on `571eea12bc08` on 2026-12-08 across [`tools/tillr-drain/internal/pla
    - Inside `settleNodeFormat` (and `settleSkippedNode`) in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go), the guard `if isParallelWriterDecision(d) && len(d.Parallel) > 0 { return true, nil }` is always false because `ParallelNodes` cleared `.Parallel`.
    - For `nodes[0]` (`work/piece-piece-a`), `nextWorkflowNode` returns `-1` because `nodes[1]` (`work/piece-piece-b`) is still `running` in `node_runs`. Execution falls into `if isParallelWriterDecision(d) { return true, l.markExamined(ctx, d) }`, which immediately calls `ensureRunReleased`, writes `drain.examined` for the primary run ID, releases the lane lease in `lanes`, and calls `signalPassWake()`.
    - Because the lane is now unleased while the parallel group's processes are still winding down, the woken main pass loop's `RecheckLaneChildren` observes a lingering process in the lane and logs `lane item-scen-01 is out of rotation (lane-run-children-live)`.
-   - For `nodes[1]` (`work/piece-piece-b`), `nextWorkflowNode` now sees both pieces `passed` and returns `work/join`, so `settleNodeFormat` calls `l.advanceNode(ctx, nodes[1], ...)` once, and `settleParallelWriters` calls `l.advanceNode(ctx, d, ...)` a second time after the loop — mutating pending history mid-claim and triggering `declined dispatch of item-scen-01 on item-scen-01: item or lane state changed since planning`.
+   - For `nodes[1]` (`work/piece-piece-b`), `nextWorkflowNode` now sees both pieces `passed` and returns `work/join`, so `settleNodeFormat` calls `l.advanceNode(ctx, nodes[1], ...)` once, and `settleParallelWriters` calls `l.advanceNode(ctx, d, ...)` a second time after the loop - mutating pending history mid-claim and triggering `declined dispatch of item-scen-01 on item-scen-01: item or lane state changed since planning`.
 
 2. **Visibility inversion: `node_runs.outcome = 'passed'` is committed before `pinNodeCommit`.**
    - In `settleNodeFormat` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), `acceptNodeSettlementWithExtras` updates `node_runs SET outcome='passed'` ([`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) *before* `pinNodeCommit` writes `refs/tillr/item-nodes/<item>/<node>`.
@@ -80,7 +80,7 @@ Verified on `571eea12bc08` on 2026-12-08 across [`tools/tillr-drain/internal/pla
 
 - In `settleNodeFormat`, for non-landing write stages that pass boundary, fence, format, and output validation:
   - Pin the commit in Git **before** `acceptNodeSettlementWithExtras` commits `node_runs.outcome = 'passed'` to SQLite.
-  - For parallel writers (`isParallelWriterDecision(d)`), always call `pinNodeCommit(ctx, d.LaneID, d.ItemID, stage.ID, rec.RunID, head)` whenever `head != ""` — including when `head == nodeBase` — so that every `passed` parallel writer has a resolvable `NodePinRef` in Git.
+  - For parallel writers (`isParallelWriterDecision(d)`), always call `pinNodeCommit(ctx, d.LaneID, d.ItemID, stage.ID, rec.RunID, head)` whenever `head != ""` - including when `head == nodeBase` - so that every `passed` parallel writer has a resolvable `NodePinRef` in Git.
   - For non-parallel writers, preserve the existing `head != nodeBase` guard on `pinLane`.
 - Concurrency and crash invariant: no reader (whether the main pass loop, `runJoinStage`, or a restarted supervisor) can ever observe `node_runs.outcome = 'passed'` for a parallel write piece without its `NodePinRef` already existing in Git.
 - **Rejected alternative:** Holding the SQLite write transaction open while shelling out to `git update-ref`, or leaving zero-change parallel writers unpinned (`head == nodeBase`) and inferring no-op status from `node_runs`. Rejected because holding SQLite's single writer lock across a Git subprocess stalls concurrent store writers across all lanes, and leaving zero-change writers unpinned makes a legitimate no-op indistinguishable from a missing pin during `runJoinStage`.

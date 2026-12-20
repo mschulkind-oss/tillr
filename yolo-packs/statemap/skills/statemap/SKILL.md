@@ -20,28 +20,28 @@ A `.sm` file is indentation-structured plain text (`#` starts a comment). Every 
 ### Top-level declarations
 
 - **`machine <name>`**: Required once at the top. Optional indented attributes:
-  - `package <go_pkg>` — default Go package name for `statemap gen --go`
-  - `rationale:` — prose description (inline or indented multi-line block)
+  - `package <go_pkg>` - default Go package name for `statemap gen --go`
+  - `rationale:` - prose description (inline or indented multi-line block)
 - **`state <name> [initial | terminal | wait | human_wait]`**: Declares a node in the transition graph.
-  - `initial` — entry state (at least one required)
-  - `terminal` — end state with no outgoing transitions (at least one required; cannot be `wait` or `human_wait`)
-  - `wait` — timed wait state; requires `owner <name>`, `timeout <Go duration>` (e.g. `5m`, `30s`), and `escalate <target_state>` (different from itself)
-  - `human_wait` — human-in-the-loop wait state; requires `owner <name>`
+  - `initial` - entry state (at least one required)
+  - `terminal` - end state with no outgoing transitions (at least one required; cannot be `wait` or `human_wait`)
+  - `wait` - timed wait state; requires `owner <name>`, `timeout <Go duration>` (e.g. `5m`, `30s`), and `escalate <target_state>` (different from itself)
+  - `human_wait` - human-in-the-loop wait state; requires `owner <name>`
   - Attributes can appear inline (`owner=worker timeout=5m escalate=failed`) or indented on subsequent lines, along with `rationale:`.
 - **`event <name>`**: Declares a trigger. Optional indented attributes:
-  - `input { Field1 Type1, Field2 Type2 }` — Go struct fields passed to the handler
-  - `output { Field1 Type1 }` — Go struct fields returned by the handler
-  - `rationale:` — prose description
+  - `input { Field1 Type1, Field2 Type2 }` - Go struct fields passed to the handler
+  - `output { Field1 Type1 }` - Go struct fields returned by the handler
+  - `rationale:` - prose description
 - **`struct <Name> { Field Type, ... }`** (or `type <Name> ...`): Optional shared Go struct emitted into generated Go code.
 - **`subsystem <name>`**: Optional grouping for transitions with a shared `rationale:`.
 - **`from <state> on <event> -> <next_state>`**: Declares a directed edge. Optional indented attributes:
-  - `guard <Identifier>` — predicate method name on the generated `Handlers` interface; required when two transitions share `(from, event)`
-  - `witness <text>` — progress witness justifying a cycle (e.g. `"attempt_incremented"`)
-  - `bounded <counter> max=<N> escalate=<state>` — bounded retry counter and exhaustion target state
-  - `effect <Identifier>` — side-effect method name on `Handlers`
-  - `actor <name>` — actor responsible for triggering the transition
-  - `code "<symbol or path>"` — implementation anchor for documentation
-  - `rationale:` — prose description
+  - `guard <Identifier>` - predicate method name on the generated `Handlers` interface; required when two transitions share `(from, event)`
+  - `witness <text>` - progress witness justifying a cycle (e.g. `"attempt_incremented"`)
+  - `bounded <counter> max=<N> escalate=<state>` - bounded retry counter and exhaustion target state
+  - `effect <Identifier>` - side-effect method name on `Handlers`
+  - `actor <name>` - actor responsible for triggering the transition
+  - `code "<symbol or path>"` - implementation anchor for documentation
+  - `rationale:` - prose description
 
 ### Complete example (`job.sm`)
 

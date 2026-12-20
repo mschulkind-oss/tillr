@@ -1,5 +1,5 @@
 ---
-title: "Drain Seat Profiles and One-Command Switching — implementation plan"
+title: "Drain Seat Profiles and One-Command Switching - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -9,7 +9,7 @@ depends-on:
 summary: "Slices 1 and 2 (e1590b4ecd38, d8d8fa65f79e), ordered profile lists (40a6ef03fa9c), D-DSP6 in-flight session safety (67086b705273, 8ee8f09ce437), initial active-profile read surfaces (b66f99ad3989), and tasks sp1 through sp6 (summary/hold/example, drain.json and sole-profile rungs, tillr drain profile list/show/use, seat_profile in drain_runtime_config, live pass-boundary reload, config/tillr/seats.json, tillr drain config, status/observatory refusal surfaces, and walkthrough/OQ-TC2 documentation) are built, and OQ-DSP1 and OQ-DSP2 govern only the owner's personal claude-sub file outside this repository. One sequential single-commit build task remains (sp7): fresh-session interrupted-run routing to the seat's current backend when old backend rows remain unmapped (D-DSP20)."
 ---
 
-# Drain Seat Profiles and One-Command Switching — implementation plan
+# Drain Seat Profiles and One-Command Switching - implementation plan
 
 **Design:** [`tillr-seat-profiles.md`](./tillr-seat-profiles.md)
 **Design stamped at:** `04635ee0acc44a51697f5b8517d64f22b0cdd898`
@@ -127,7 +127,7 @@ Update repository walkthroughs and cross-references that still describe `--polic
 
 ### Task sp7: Route fresh-session restarts of interrupted runs to the seat's current backend when the seat moved
 
-Implement [`D-DSP20`](./tillr-seat-profiles.md#D-DSP20) ([Section 5.2](./tillr-seat-profiles.md#52-exact-behavior-of-work-and-sessions-in-flight)) so an interrupted run with no resumable session is treated as a new attempt for routing: keep `prevBackend` while `SeatAllowsBackend` holds (preserving proportional-share draws per row `X10` of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#3-the-inventory)), and move to `SeatCurrentBackend` with a recorded `drain.backend-moved` event whenever `!SeatAllowsBackend` — even when `prevBackend` stays open and unmapped in `Policy.Backends` so earlier candidate repairs in [`conflict.go`](../../tools/tillr-drain/drain/conflict.go) can finish — while keeping same-session continuations (`state = 'paused'` or `resume_after_restart: true`) on `rec.Backend` and keeping `ResolveStepBackend` on candidate repairs, open-window quota pauses, `InfrastructureFrom != ""` retries, and `RepeatedCall != nil` retries. Obey `TestArchitecture` (place `ResolveInterruptedBackend` in [`tools/tillr-drain/internal/policy/backend_move.go`](../../tools/tillr-drain/internal/policy/backend_move.go), keep any wrapper in [`tools/tillr-drain/drain/policy_bridge.go`](../../tools/tillr-drain/drain/policy_bridge.go) to at most 10 lines, add no new domain `.go` file to `tools/tillr-drain/drain/`, and add zero fields or mutexes to `struct Loop`), run `just format`, and run `just pack-sync`.
+Implement [`D-DSP20`](./tillr-seat-profiles.md#D-DSP20) ([Section 5.2](./tillr-seat-profiles.md#52-exact-behavior-of-work-and-sessions-in-flight)) so an interrupted run with no resumable session is treated as a new attempt for routing: keep `prevBackend` while `SeatAllowsBackend` holds (preserving proportional-share draws per row `X10` of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#3-the-inventory)), and move to `SeatCurrentBackend` with a recorded `drain.backend-moved` event whenever `!SeatAllowsBackend` - even when `prevBackend` stays open and unmapped in `Policy.Backends` so earlier candidate repairs in [`conflict.go`](../../tools/tillr-drain/drain/conflict.go) can finish - while keeping same-session continuations (`state = 'paused'` or `resume_after_restart: true`) on `rec.Backend` and keeping `ResolveStepBackend` on candidate repairs, open-window quota pauses, `InfrastructureFrom != ""` retries, and `RepeatedCall != nil` retries. Obey `TestArchitecture` (place `ResolveInterruptedBackend` in [`tools/tillr-drain/internal/policy/backend_move.go`](../../tools/tillr-drain/internal/policy/backend_move.go), keep any wrapper in [`tools/tillr-drain/drain/policy_bridge.go`](../../tools/tillr-drain/drain/policy_bridge.go) to at most 10 lines, add no new domain `.go` file to `tools/tillr-drain/drain/`, and add zero fields or mutexes to `struct Loop`), run `just format`, and run `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`

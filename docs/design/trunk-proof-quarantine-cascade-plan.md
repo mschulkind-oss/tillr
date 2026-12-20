@@ -1,5 +1,5 @@
 ---
-title: "Prevent heavy trunk proof from self-triggering cascading quarantine commits — implementation plan"
+title: "Prevent heavy trunk proof from self-triggering cascading quarantine commits - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit d53651fb72a6: single-commit build slice (tpqc1) adding heavyproof.IsTrunkProofDisableCommit, skipping Tillr-Disabled-By: trunk-proof tips in heavy proof scheduling and Loop.landDisabledTests, and adding unit tests in tools/tillr-drain with zero open-question waits."
 ---
 
-# Prevent heavy trunk proof from self-triggering cascading quarantine commits — implementation plan
+# Prevent heavy trunk proof from self-triggering cascading quarantine commits - implementation plan
 
 **Design:** [`trunk-proof-quarantine-cascade.md`](./trunk-proof-quarantine-cascade.md)
 **Tree surveyed at:** `d53651fb72a6` (2026-12-08)

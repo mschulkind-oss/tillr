@@ -44,12 +44,12 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `not-started` | initial | — | — | — |
-| `blocked` | normal | — | — | — |
-| `in-queue` | initial | — | — | — |
-| `landed` | terminal | — | — | — |
-| `resolved-elsewhere` | terminal | — | — | — |
-| `closed` | terminal | — | — | — |
+| `not-started` | initial | - | - | - |
+| `blocked` | normal | - | - | - |
+| `in-queue` | initial | - | - | - |
+| `landed` | terminal | - | - | - |
+| `resolved-elsewhere` | terminal | - | - | - |
+| `closed` | terminal | - | - | - |
 
 ## Transitions
 
@@ -61,23 +61,23 @@ edges out of finished states.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `not-started` | `block(ItemID, Generation)` | — | `generation + 1` | — | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `not-started` | `enqueue(ItemID, Generation)` | — | `generation + 1` | — | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `not-started` | `land(ItemID, Generation)` | — | `generation + 1` | — | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `not-started` | `resolve_elsewhere(ItemID, Generation)` | — | `generation + 1` | — | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `not-started` | `close(ItemID, Generation)` | — | `generation + 1` | — | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `blocked` | `unstart(ItemID, Generation)` | — | `generation + 1` | — | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `blocked` | `enqueue(ItemID, Generation)` | — | `generation + 1` | — | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `blocked` | `land(ItemID, Generation)` | — | `generation + 1` | — | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `blocked` | `resolve_elsewhere(ItemID, Generation)` | — | `generation + 1` | — | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `blocked` | `close(ItemID, Generation)` | — | `generation + 1` | — | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `in-queue` | `unstart(ItemID, Generation)` | — | `generation + 1` | — | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `in-queue` | `block(ItemID, Generation)` | — | `generation + 1` | — | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `in-queue` | `land(ItemID, Generation)` | — | `generation + 1` | — | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `in-queue` | `resolve_elsewhere(ItemID, Generation)` | — | `generation + 1` | — | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `in-queue` | `close(ItemID, Generation)` | — | `generation + 1` | — | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `landed` | `enqueue(ItemID, Generation)` | — | `generation + 1` | — | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `resolved-elsewhere` | `enqueue(ItemID, Generation)` | — | `generation + 1` | — | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `closed` | `unstart(ItemID, Generation)` | — | `generation + 1` | — | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `closed` | `block(ItemID, Generation)` | — | `generation + 1` | — | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
-| `closed` | `enqueue(ItemID, Generation)` | — | `generation + 1` | — | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `not-started` | `block(ItemID, Generation)` | - | `generation + 1` | - | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `not-started` | `enqueue(ItemID, Generation)` | - | `generation + 1` | - | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `not-started` | `land(ItemID, Generation)` | - | `generation + 1` | - | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `not-started` | `resolve_elsewhere(ItemID, Generation)` | - | `generation + 1` | - | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `not-started` | `close(ItemID, Generation)` | - | `generation + 1` | - | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `blocked` | `unstart(ItemID, Generation)` | - | `generation + 1` | - | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `blocked` | `enqueue(ItemID, Generation)` | - | `generation + 1` | - | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `blocked` | `land(ItemID, Generation)` | - | `generation + 1` | - | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `blocked` | `resolve_elsewhere(ItemID, Generation)` | - | `generation + 1` | - | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `blocked` | `close(ItemID, Generation)` | - | `generation + 1` | - | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `in-queue` | `unstart(ItemID, Generation)` | - | `generation + 1` | - | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `in-queue` | `block(ItemID, Generation)` | - | `generation + 1` | - | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `in-queue` | `land(ItemID, Generation)` | - | `generation + 1` | - | `landed` | `land` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `in-queue` | `resolve_elsewhere(ItemID, Generation)` | - | `generation + 1` | - | `resolved-elsewhere` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `in-queue` | `close(ItemID, Generation)` | - | `generation + 1` | - | `closed` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `landed` | `enqueue(ItemID, Generation)` | - | `generation + 1` | - | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `resolved-elsewhere` | `enqueue(ItemID, Generation)` | - | `generation + 1` | - | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `closed` | `unstart(ItemID, Generation)` | - | `generation + 1` | - | `not-started` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `closed` | `block(ItemID, Generation)` | - | `generation + 1` | - | `blocked` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |
+| `closed` | `enqueue(ItemID, Generation)` | - | `generation + 1` | - | `in-queue` | `item_writer` | `DeclaredItemMachine in tools/tillr-item/item/machine.go` |

@@ -1,5 +1,5 @@
 ---
-title: "Alert triage seat — in-tillr investigation, boundaries, and escalation"
+title: "Alert triage seat - in-tillr investigation, boundaries, and escalation"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -30,7 +30,7 @@ vantage:
   status-chip: true
 ---
 
-# Alert triage seat — in-tillr investigation, boundaries, and escalation
+# Alert triage seat - in-tillr investigation, boundaries, and escalation
 
 **Status:** Verified 2026-12-03 against `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`.
 

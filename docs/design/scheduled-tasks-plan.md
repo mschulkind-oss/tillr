@@ -1,5 +1,5 @@
 ---
-title: "Scheduled items: an item not due yet is simply not ready — Companion Build Plan"
+title: "Scheduled items: an item not due yet is simply not ready - Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
 status: accepted
@@ -14,7 +14,7 @@ vantage:
   status-chip: true
 ---
 
-# Scheduled items: an item not due yet is simply not ready — Companion Build Plan
+# Scheduled items: an item not due yet is simply not ready - Companion Build Plan
 
 **Design:** [`scheduled-tasks.md`](./scheduled-tasks.md) | **Design stamped at:** `b82bb1c7f442ac54a5caa75c6914b5b487bec79e`
 
@@ -47,7 +47,7 @@ Implement [`D-1`](./scheduled-tasks.md#D-1), [`D-2`](./scheduled-tasks.md#D-2), 
 - **Criteria:**
   - **c1:** `ReasonNotDue = "not-due"` is exported from `tools/tillr-drain/internal/drainmodel/constants.go` and re-exported in `tools/tillr-drain/drain/model_aliases.go`, `itemRow`/`itemSelect`/`scanItemRow` load `due_at` and `recur_interval_ms` without excluding future items in SQL `WHERE`, and `(*planner).decide` returns `ActionHold`, `ReasonNotDue`, and `Decision.DueAt` for `in-queue` items with `work == nil` and `due_at > now` ahead of workflow, question-index, dependency, obstacle/retry, and lane checks, while finished, `not-started`, `blocked`, and in-flight items keep their own disposition.
   - **c2:** `ReasonNotDue` is report-only in `holdWriter` (`tools/tillr-drain/drain/pass.go`, not in `persistentHold`) so a pass writes neither `dispatches` nor `events` rows for a not-due item, and due or overdue items compete strictly by `items.rank` with no overdue boost and no preemption of running lanes.
-  - **c3:** `Rules["not-due"]` in `tools/tillr-drain/holdrules/holdrules.go` declares `Class: "waits on the loop"`, `Where: "queue"`, and `Mover: "the due time to arrive"`, `WhySummary` in `tools/tillr-drain/drain/why.go` counts not-due items exclusively in `NotDue` (`json:"not_due"` — never in `Held`, `OwnerWaiting`, `OperatorNext`, `DesignNext`, `DrainNext`, or `CouldRun`) with a short `Why` detail naming the due instant (and interval when recurring), and `TestEveryReasonConstantHasAHoldRule` and `TestWaitingEveryDrainReasonHasARule` pass.
+  - **c3:** `Rules["not-due"]` in `tools/tillr-drain/holdrules/holdrules.go` declares `Class: "waits on the loop"`, `Where: "queue"`, and `Mover: "the due time to arrive"`, `WhySummary` in `tools/tillr-drain/drain/why.go` counts not-due items exclusively in `NotDue` (`json:"not_due"` - never in `Held`, `OwnerWaiting`, `OperatorNext`, `DesignNext`, `DrainNext`, or `CouldRun`) with a short `Why` detail naming the due instant (and interval when recurring), and `TestEveryReasonConstantHasAHoldRule` and `TestWaitingEveryDrainReasonHasARule` pass.
   - **c4:** Clock-injected tests (with no sleeps and no elapsed-time assertions) verify future `due_at` holds as `not-due` with zero blocked/hold events written, past `due_at` dispatches, rank `a` not-due does not block rank `b` due, rank `a` due beats rank `b` due, `TestArchitecture` passes, and `just format` and `just pack-sync` pass.
 
 ### Task st3: Idle-cache `nextExpiry` wake clamping, `heldDetail` not-due clause, and `--exit-when-drained` wait

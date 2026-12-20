@@ -1,5 +1,5 @@
 ---
-title: "Tillr convergence: three structural causes, one target — implementation plan"
+title: "Tillr convergence: three structural causes, one target - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Tillr convergence: three structural causes, one target — implementation plan
+# Tillr convergence: three structural causes, one target - implementation plan
 
 **Design:** [`tillr-convergence.md`](./tillr-convergence.md)
 **Design stamped at:** `18c7fac53833857bd05d3abd1546b882fc0dc05f`
@@ -91,7 +91,7 @@ Once the design decision owed in [`tillr-convergence.md#decision-ledger`](./till
 - **After:** none
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-convergence.md#decision-ledger`](./tillr-convergence.md#decision-ledger) ("Which of the two rules stands is a design decision this document owes, so no item is filed for it") — decides whether a removed document block retires its open item in `tillr-item sync` or routes it to `triageDecision` via `UnsharedOpenIDs`
+  - [`docs/design/tillr-convergence.md#decision-ledger`](./tillr-convergence.md#decision-ledger) ("Which of the two rules stands is a design decision this document owes, so no item is filed for it") - decides whether a removed document block retires its open item in `tillr-item sync` or routes it to `triageDecision` via `UnsharedOpenIDs`
 - **Verify:** `go -C tools/tillr-item test ./item -run 'TestSync'`
 - **Criteria:**
   - **c1:** Removed-block behavior in `tillr-item sync` and [`tillr-convergence.md` Section 3.1](./tillr-convergence.md#31-the-queue-is-read-from-documents-and-from-nothing-else) match the settled `D-TC2` ruling, with live-leased items never modified if retirement applies.
@@ -104,7 +104,7 @@ Once harness profiles can answer for the design seat and [`tillr-planning-node-m
 - **After:** tc1, tc2, tc3, tc4
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-planning-node-model-tiering.md#OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) — tracks the remaining open planning-tiering question named by [`OQ-TC2`](./tillr-convergence.md#OQ-TC2) before removing model ids from tracked policy files and graduating [`tillr-convergence.md`](./tillr-convergence.md)
+  - [`docs/design/tillr-planning-node-model-tiering.md#OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) - tracks the remaining open planning-tiering question named by [`OQ-TC2`](./tillr-convergence.md#OQ-TC2) before removing model ids from tracked policy files and graduating [`tillr-convergence.md`](./tillr-convergence.md)
 - **Verify:** `uvx vantage-check docs/design/tillr-convergence.md docs/design/tillr-convergence-plan.md && tools/gate/repo-gate documents && tools/gate/repo-gate design-citations`
 - **Criteria:**
   - **c1:** Tracked `config/tillr/backend-policy*.json` files name seats and harnesses without model ids (or record the owner's overturn of [`OQ-TC2`](./tillr-convergence.md#OQ-TC2)).

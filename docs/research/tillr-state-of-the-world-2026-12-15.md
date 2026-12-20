@@ -8,12 +8,12 @@ tags: [research, reliability, state-of-the-world]
 
 **Point-in-time record, not a roadmap or current plan.** This preserves the 24-hour review
 delivered at 17:36 UTC on December 15, 2026. Later changes and results are not reflected.
-Use the [roadmap](../tillr/roadmap.md) for current priorities and the
+Use the [roadmap](../roadmap.md) for current priorities and the
 [reliability campaign](../tasks/reliability-campaign.md) for active evidence and restart criteria.
 
 ---
 
-## 🐋 Tillr — 24-hour campaign review
+## 🐋 Tillr - 24-hour campaign review
 
 **December 14–15 · Manual reliability campaign · ⏸️ Paused**
 
@@ -241,7 +241,7 @@ We demonstrated that enforcement gap with deliberately nonconforming charter beh
 
 ---
 
-## 🟣 4. B4 — Tillr beyond Git
+## 🟣 4. B4 - Tillr beyond Git
 
 This was a particularly successful part of the last day.
 
@@ -287,7 +287,7 @@ External systems must still support safe retry and recognize already-published r
 
 ---
 
-## 🧪 5. B5 and B6 — Moving beyond regression tests
+## 🧪 5. B5 and B6 - Moving beyond regression tests
 
 This is our investment in finding defects **before a consumer discovers them**.
 
@@ -371,7 +371,7 @@ That depends on finishing more of B5.
 
 These are related investments, but they have distinct objectives.
 
-### 📐 Statemap — strong progress
+### 📐 Statemap - strong progress
 
 ```text
 Structural liveness checks     🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩
@@ -389,7 +389,7 @@ Complete termination proof    🟨⬜⬜⬜⬜⬜⬜⬜⬜⬜
 
 However, structural checks do not prove that arbitrary real-world executions terminate. External failures, lock ordering, scheduling fairness and incomplete runtime enforcement remain separate concerns.
 
-### 🔭 Quint — promising, intentionally bounded
+### 🔭 Quint - promising, intentionally bounded
 
 We used Quint to explore small models of recovery behavior.
 
@@ -404,7 +404,7 @@ We then compared selected model observations with real production-backed executi
 
 The models helped distinguish *why* a particular ordering was safe or unsafe. They have not yet established a universal correctness proof.
 
-### 🧠 Context DAG — separate track
+### 🧠 Context DAG - separate track
 
 The precomputed-context and incremental-digest work remains valuable, particularly for cost and throughput.
 
@@ -459,14 +459,14 @@ This is where I think we need to improve our execution strategy.
 
 | Repair | Evidence | Delivery |
 |---|---|---|
-| TILLR-129 · Custom Go check silently skipped | Reproduced; repaired; four-case matrix | 🟡 Committed locally |
-| TILLR-72 · Whale escalation missed | Eight focused cases passed | 🟡 Candidate |
-| TILLR-227 · Parallel reader missing ending capability | Reproduced and fixed | 🟡 Candidate |
-| TILLR-61 · Quarantine disables entire suite | Reproduced; package tests passed | 🟡 Candidate; producer checks remain |
-| TILLR-83 · Authorized split closure falsely reported invalid | Ten differential test groups passed | 🟡 Candidate |
-| TILLR-235 · Quota continuation bypasses dispatch scope | Four current-source tests passed | 🟡 Candidate |
-| TILLR-238 · Collector deletes verifier artifacts | Six focused groups passed; transient cleanup flag | 🟡 Candidate |
-| TILLR-239 · Premature runner reaping | Production-shaped fixture prepared | 🟠 Not executed |
+|  · Custom Go check silently skipped | Reproduced; repaired; four-case matrix | 🟡 Committed locally |
+|  · Whale escalation missed | Eight focused cases passed | 🟡 Candidate |
+|  · Parallel reader missing ending capability | Reproduced and fixed | 🟡 Candidate |
+|  · Quarantine disables entire suite | Reproduced; package tests passed | 🟡 Candidate; producer checks remain |
+|  · Authorized split closure falsely reported invalid | Ten differential test groups passed | 🟡 Candidate |
+|  · Quota continuation bypasses dispatch scope | Four current-source tests passed | 🟡 Candidate |
+|  · Collector deletes verifier artifacts | Six focused groups passed; transient cleanup flag | 🟡 Candidate |
+|  · Premature runner reaping | Production-shaped fixture prepared | 🟠 Not executed |
 | R3 · Structured provider quota handling | Focused routing tests passed | 🟠 Outer recovery unresolved |
 | R4 · Exact publication and receipt recovery | Focused tests and negative controls passed | 🟡 Candidate |
 | Stored reader refusal and paused sibling | Scheduler path improved | 🟠 Two fixture failures being corrected |
@@ -554,7 +554,7 @@ We also corrected the earlier swap policy following your feedback. Swap is count
 
 ---
 
-## ⚡ 9. The gate speedup — where we are right now
+## ⚡ 9. The gate speedup - where we are right now
 
 This has become the immediate bottleneck.
 
@@ -643,8 +643,8 @@ Of 78 failed individual tests in the affected-package check, **77 reported an ex
 
 #### Latest verification results
 
-- ✅ Full affected-package suite — **285 seconds**, unchanged source fingerprint.
-- ✅ Full shard suite — **124 top-level tests**, 60 seconds.
+- ✅ Full affected-package suite - **285 seconds**, unchanged source fingerprint.
+- ✅ Full shard suite - **124 top-level tests**, 60 seconds.
 - ✅ Heavy-check scheduling regression.
 - ✅ Dependency-cycle and cancellation controls.
 - ✅ All four inherited build-flag regressions.
@@ -743,7 +743,7 @@ We've also been actively helping consumers distinguish Tillr failures from workf
 
 #### Particularly important recent threads
 
-**TILLR-235 — review, retry and wrong-checkout behavior**
+** - review, retry and wrong-checkout behavior**
 
 This has exposed several separate problems rather than one simple loop:
 
@@ -755,21 +755,21 @@ This has exposed several separate problems rather than one simple loop:
 
 The scope repair is now verified against current sources. The other issues remain separate.
 
-**TILLR-236 — candidate custody and malformed verdicts**
+** - candidate custody and malformed verdicts**
 
 The consumer successfully completed a manually verified landing and hosted CI. That resolved their immediate delivery problem, but it did not establish that Tillr's automatic recovery was correct.
 
-**TILLR-238 — verifier directory collected prematurely**
+** - verifier directory collected prematurely**
 
 We reproduced the original failure and now have a candidate that protects both the verifier's writes and the consumer reading its result.
 
 All six focused groups passed. The execution wrapper observed a transient populated resource group that cleared approximately two milliseconds later. We retained that qualification rather than silently declaring a completely clean run.
 
-**TILLR-239 — premature runner reaping**
+** - premature runner reaping**
 
 Our original test fixture represented an unrealistic ownership state. We replaced it with a more faithful fixture using real claim, staging and collection paths. Static review is encouraging; runtime verification remains outstanding.
 
-**DOTFILES-20 — compaction stalls**
+**DOTFILES-20 - compaction stalls**
 
 We identified two long failed compactions, approximately **10m54s** and **9m14s**, and passed along the retained aggregate evidence.
 
@@ -832,7 +832,7 @@ I would retain those disciplines.
 
 I would **change the campaign's delivery order**, not abandon its reliability goals.
 
-### Phase 1 — 🟢 Finish the verification bottleneck
+### Phase 1 - 🟢 Finish the verification bottleneck
 
 **Objective: one trustworthy, repeatable path to shipping changes.**
 
@@ -851,7 +851,7 @@ I would not begin another round of speculative performance optimization before a
 
 ---
 
-### Phase 2 — 🚑 Deliver the critical consumer repairs
+### Phase 2 - 🚑 Deliver the critical consumer repairs
 
 **Objective: convert existing evidence into delivered value.**
 
@@ -888,7 +888,7 @@ We should not wait for all eight before shipping the first.
 
 ---
 
-### Phase 3 — 🛡️ Establish the remaining restart blockers
+### Phase 3 - 🛡️ Establish the remaining restart blockers
 
 **Objective: determine exactly what prevents safe attended operation.**
 
@@ -912,7 +912,7 @@ I would focus heavily on:
 
 ---
 
-### Phase 4 — 🧪 Complete the reusable reliability machinery
+### Phase 4 - 🧪 Complete the reusable reliability machinery
 
 Finish:
 
@@ -926,7 +926,7 @@ Keep broader Context DAG, provider-reporting and performance work on their own t
 
 ---
 
-### Phase 5 — 🐋 Controlled attended restart
+### Phase 5 - 🐋 Controlled attended restart
 
 Only after the agreed restart requirements are satisfied and you explicitly authorize it.
 

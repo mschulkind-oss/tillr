@@ -1,5 +1,5 @@
 ---
-title: "Observatory actions — queue placement, idea intake, and browser writes"
+title: "Observatory actions - queue placement, idea intake, and browser writes"
 status: accepted
 stage: CURRENT
 verified: 2026-11-24
@@ -24,7 +24,7 @@ tags: [tillr, observatory, queue, intake, reference]
 summary: "How tillr numbers and moves items in the queue (`tillr-item place` and first-import placement), saves the owner's words verbatim as a queued design item and checks the design turn that answers them (`tillr-item idea`), and exposes both writes over HTTP when `tillr-view serve` runs with `--write`."
 ---
 
-# Observatory actions — queue placement, idea intake, and browser writes
+# Observatory actions - queue placement, idea intake, and browser writes
 
 **Status:** Verified 2026-11-24 against the tree. UNMEASURED: no use of the
 page's writes on a live queue is recorded here; verification rests on reading
@@ -67,7 +67,7 @@ the stored key.
 
 - **Membership (`InOrder`).** A parked item (`not-started`) and a finished one
   (`landed`, `closed`, `resolved-elsewhere`) are outside the order and have no
-  place: `null` in JSON, `—` in a table. Every other item has one.
+  place: `null` in JSON, `-` in a table. Every other item has one.
 - **Total order.** Items with a key come first, by key; items with no key
   follow, by item id. So an item has a place before sync has given it a key,
   and giving it one does not change any place.

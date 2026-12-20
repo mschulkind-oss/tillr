@@ -1,5 +1,5 @@
 ---
-title: "Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory"
+title: "Queue persistence - tracked document sync, roadmap placement, reconciliation, and store inventory"
 status: accepted
 stage: CURRENT
 verified: 2026-11-20
@@ -32,7 +32,7 @@ vantage:
   status-chip: true
 ---
 
-# Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory
+# Queue persistence - tracked document sync, roadmap placement, reconciliation, and store inventory
 
 **Status:** Verified 2026-11-20. UNMEASURED: the blocks' tests are the evidence.
 
@@ -145,7 +145,7 @@ ledger row, never a dead item block.
 
 ### First-import interleaved placement
 
-`Sync` assigns `items.rank` only to ordered items that currently hold `rank == ""` — newly created items, unparked items, and unranked rows (`keyMissingOrder`) — and never overwrites a non-empty `items.rank` except when `[order] record` applies an explicit order file or a `from` insertion respaces an exhausted sparse-key gap (`sync_from.go`).
+`Sync` assigns `items.rank` only to ordered items that currently hold `rank == ""` - newly created items, unparked items, and unranked rows (`keyMissingOrder`) - and never overwrites a non-empty `items.rank` except when `[order] record` applies an explicit order file or a `from` insertion respaces an exhausted sparse-key gap (`sync_from.go`).
 
 `roadmapOrder` (`tools/tillr-item/item/sync_roadmap.go`) determines initial import order across roadmaps:
 
@@ -228,7 +228,7 @@ No commit names a tillr item, and nothing scans commit trailers (`D-RS3`).
 
 Open questions live only in Markdown documents (`D-UT4`). `tillr-drain`, `tillr-view`, and `tillr-item show` all read them through `vantage.VantageQuestions` (`tools/tillr/vantage/vantage.go`), which executes `uvx vantage-check index --format json` once per `QuestionSource` instance (with a 30-second default timeout when caller context carries no deadline) and caches the parsed document map (`questions`, `ledgerIds`, `stage`, `status`, `roadmaps`, and document `links`).
 
-Every query for a `design_doc` returns one of three explicit `QuestionsState` values — never conflating a missing file or broken index tool with zero open questions:
+Every query for a `design_doc` returns one of three explicit `QuestionsState` values - never conflating a missing file or broken index tool with zero open questions:
 
 | `QuestionsState` | Condition | Planner (`drain/plan.go`) and observatory (`tillr-view`) behavior |
 | :--- | :--- | :--- |

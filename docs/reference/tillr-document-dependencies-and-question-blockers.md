@@ -197,12 +197,12 @@ edges and holds every item waiting on a cycle node with `dependency-cycle`.
 
 | Hold / advisory state | Reason code | `why` line shown to the owner | `mover` |
 | :--- | :--- | :--- | :--- |
-| Open question (own or `depends-on` fragment) | `question-open` | `waits on <doc>#<id> ("<title>")` (plus `— <reason>` when from companion plan) | `owner; answer <doc>#<id>` |
+| Open question (own or `depends-on` fragment) | `question-open` | `waits on <doc>#<id> ("<title>")` (plus `- <reason>` when from companion plan) | `owner; answer <doc>#<id>` |
 | Question blocked on upstream target | `question-blocked` | `<docA>#<qA> blocked on <docB>#<qB> ("<titleB>")` (appending `-> external: "<name>"` if `<qB>` is externally blocked) | `owner; answer <root-target>` (or satisfy external + answer) |
 | Question blocked on external name | `question-blocked-external` | `<doc>#<id> blocked on external "<name>"` | `owner; satisfy "<name>" and answer <doc>#<id>` |
 | Missing target document or fragment | `dependency-target-missing` | `<source-doc> references missing <target>[#<fragment>]` | `designer; fix broken reference in <source-doc>` (one `design`-seat repair turn under [`OQ-DDQ4`](#OQ-DDQ4) Option A, escalating to `owner` if intentionally deleted) |
 | Question dependency cycle | `dependency-cycle` | `cycle: <A#Q1> -> <B#Q2> -> <A#Q1>` | `owner; break question dependency cycle` |
-| Whole-document change (advisory, never a hold) | *(none — item stays runnable)* | `notice: dependency <dep-doc> changed at <short-sha>` | *(unchanged)* |
+| Whole-document change (advisory, never a hold) | *(none - item stays runnable)* | `notice: dependency <dep-doc> changed at <short-sha>` | *(unchanged)* |
 
 ---
 

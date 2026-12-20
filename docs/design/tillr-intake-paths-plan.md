@@ -1,5 +1,5 @@
 ---
-title: "Work reaches tillr through several doors, and every door ends in the same shape — implementation plan"
+title: "Work reaches tillr through several doors, and every door ends in the same shape - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Work reaches tillr through several doors, and every door ends in the same shape — implementation plan
+# Work reaches tillr through several doors, and every door ends in the same shape - implementation plan
 
 **Design:** [`tillr-intake-paths.md`](./tillr-intake-paths.md)
 **Design stamped at:** `8db2cbf5cd79800f47dd12fe6b230b6bb30cbb02`

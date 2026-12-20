@@ -1,12 +1,12 @@
-# tillr-store — the store every other utility's fixture starts from
+# tillr-store - the store every other utility's fixture starts from
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -119,9 +119,9 @@ walk is an error, not silently omitted.
   costs the log's length, and the log is mostly worker records (`run.child-session`), so
   a whole-log read inside a write makes every other writer wait for it against the
   5-second busy timeout. `Reader.EventsOfKind` and `Reader.EventsSelected` answer only the selected events.
-  In the drain loop they are answered from the committed-event cache — the copy of the
+  In the drain loop they are answered from the committed-event cache - the copy of the
   committed log the long-lived loop process keeps in memory, so a read reads from SQLite
-  only what was committed since ([`eventcache.go`](https://github.com/mschulkind-oss/tillr/blob/main/tillr/store/eventcache.go)) — through
+  only what was committed since ([`eventcache.go`](https://github.com/mschulkind-oss/tillr/blob/main/tillr/store/eventcache.go)) - through
   its index by kind and object type. `Reader.Events(0)` inside
   a write transaction is counted (`store.WholeLogReadsUnderWrite`) and, with
   `TILLR_SQLITE_TRACE=1`, reported as a `tillr-sqlite ... operation="log-read-under-write"`
@@ -483,15 +483,15 @@ machine. Run `tillr-store adjudicate --help` for the face's flags.
 
 ## What it refuses
 
-- **A store path it cannot open** — a missing file or one it may not read is the caller's
+- **A store path it cannot open** - a missing file or one it may not read is the caller's
   mistake about the path, not a schema mismatch.
-- **A schema version this binary does not support** — reported as a version, not as a
+- **A schema version this binary does not support** - reported as a version, not as a
   broken store.
-- **A `seed` against a live store** — refused before anything is written.
-- **A face it does not have** — refused, naming the faces it does.
-- **A `checkpoint` while a drain loop owns the store's checkpoints** — exit 1 with the
+- **A `seed` against a live store** - refused before anything is written.
+- **A face it does not have** - refused, naming the faces it does.
+- **A `checkpoint` while a drain loop owns the store's checkpoints** - exit 1 with the
   reason on stderr; the loop checkpoints every minute and when it stops.
-- **An `adjudicate apply` with a stale snapshot or unmapped rows** — exit 1 without
+- **An `adjudicate apply` with a stale snapshot or unmapped rows** - exit 1 without
   installing triggers until the snapshot matches and every unmapped row is adjudicated.
 
 ## Test

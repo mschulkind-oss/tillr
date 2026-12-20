@@ -14,18 +14,18 @@ $YOLO_DURABLE_DIR/...      .yolo/durable/...
 
 The gate's `scratch` check ([`tools/gate/checks/scratch.json`](../../tools/gate/checks/scratch.json))
 fails a tracked Markdown file that cites one in prose or inline code; a command in a fenced
-block is a specimen, not a citation, and is not read. A documented *location* — a tool's
-intended output directory — is the one exception, each named in the check's allowlist with the
+block is a specimen, not a citation, and is not read. A documented *location* - a tool's
+intended output directory - is the one exception, each named in the check's allowlist with the
 reason it stays.
 
 **A commit sha is evidence only when HEAD contains it.** A document that cites a commit
-as proof — "the suite counts are in commit X" — claims a reader can go and read that
+as proof - "the suite counts are in commit X" - claims a reader can go and read that
 commit. A sha that lived only on a lane branch, or that a history rewrite orphaned, cannot
 be checked, and a reader cannot tell it from a claim that was never true. The gate's
 `citations` check ([`tools/gate/checks/citations.json`](../../tools/gate/checks/citations.json))
 refuses a line added to tracked Markdown that cites one (`git merge-base --is-ancestor
-<sha> HEAD` says no). When the unlanded citation is the point — a record of what a lane
-did — mark the line `[unlanded]`; that marker is the reader-visible form, and a grep finds
+<sha> HEAD` says no). When the unlanded citation is the point - a record of what a lane
+did - mark the line `[unlanded]`; that marker is the reader-visible form, and a grep finds
 it. The guard judges added lines only.
 
 **A citation into the tree is an anchor or a quoted line, never a bare line number.**
@@ -36,7 +36,7 @@ quoted line. A **negative claim carries its command and its scope**: `rg 'x'
 
 **Name the file; a directory check skips what is hidden.** `uvx vantage-check <dir>` skips
 every entry whose name starts with `.` as it walks (`src/core/discover.ts`, `walk()`), so a
-green there says nothing about a document under a hidden subdirectory — name the file, and
+green there says nothing about a document under a hidden subdirectory - name the file, and
 keep a positive control at the real repo-relative path.
 
 **A letter-suffixed section is referenced by a labelled link, never a section sign.** Measured on
@@ -48,7 +48,7 @@ labelled link is accepted.
 §4a                                           rejected: read as §4, refused as unlinked
 [§4a](#4a-the-letter-suffixed-section)        rejected: §4 compared to the plain #4 heading
 [§4](#4a-the-letter-suffixed-section)         rejected: same finding, same reason
-[Section 4a](#4a-the-letter-suffixed-section) accepted — the only spelling that works
+[Section 4a](#4a-the-letter-suffixed-section) accepted - the only spelling that works
 ```
 
 That is the external checker's behaviour rather than a house preference, so a letter-suffixed

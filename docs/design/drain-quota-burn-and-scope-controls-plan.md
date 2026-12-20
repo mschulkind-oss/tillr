@@ -1,5 +1,5 @@
 ---
-title: "Drain quota-burn and scope controls — implementation plan"
+title: "Drain quota-burn and scope controls - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-16
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Drain quota-burn and scope controls — implementation plan
+# Drain quota-burn and scope controls - implementation plan
 
 **Design:** [`drain-quota-burn-and-scope-controls.md`](./drain-quota-burn-and-scope-controls.md)
 **Tree surveyed at:** `86cb0afbac86` (2026-12-08)

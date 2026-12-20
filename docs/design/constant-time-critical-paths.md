@@ -18,21 +18,21 @@ vantage:
 
 **Why it matters.** A store that runs fast on day one slows down linearly or quadratically as items land, events pile up into the millions, and `.tillr/lanes/` accumulates thousands of historical directories, burning CPU, holding SQLite read snapshots open during checkpoints, and starving the drain loop.
 
-**The shape.** Five mechanisms across SQLite, the filesystem, and Git — incremental materialized projections, `O(delta)` cursor readers, covering/partial indexes with Tier-2 telemetry isolation, active-set lane directory indexing with single-pass `/proc` snapshots, and bounded Git revision walks — plus keyset-paginated Observatory archives, all pinned by Principle Zero regression guards.
+**The shape.** Five mechanisms across SQLite, the filesystem, and Git - incremental materialized projections, `O(delta)` cursor readers, covering/partial indexes with Tier-2 telemetry isolation, active-set lane directory indexing with single-pass `/proc` snapshots, and bounded Git revision walks - plus keyset-paginated Observatory archives, all pinned by Principle Zero regression guards.
 
 **Cost.** Adds schema migrations (partial/covering indexes, projection tables, and `lane_dirs`), a deterministic projection rebuild verb, explicit keyset pagination for historical Observatory reads, and two new automated test suites.
 
 **Start at** [Section 2](#2-complexity-inventory-verified-wrong-scaling-offenders) for the verified audit, then [Section 3](#3-target-architecture-five-mechanisms-for-o1-and-odelta-critical-paths) and [Section 4](#4-principle-zero-mechanical-regression-guards).
 
-**Needs your ruling:** None — two owner rulings ([`OQ-CT1`](#OQ-CT1), [`OQ-CT5`](#OQ-CT5)) and three designer's decisions ([`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4); owner may overturn) are recorded in the [Decision Ledger](#decision-ledger).
+**Needs your ruling:** None - two owner rulings ([`OQ-CT1`](#OQ-CT1), [`OQ-CT5`](#OQ-CT5)) and three designer's decisions ([`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4); owner may overturn) are recorded in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Companion plan seed](./constant-time-critical-paths-plan.md) (parked implementation slices ready for the `plan` seat now that all decisions are settled), [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (accepted companion design owning `.tillr/telemetry.db`, `history.db`, and `.tillr/archive/`), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](../reference/tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../tillr/roadmap.md).
+**Reads with:** [Companion plan seed](./constant-time-critical-paths-plan.md) (parked implementation slices ready for the `plan` seat now that all decisions are settled), [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (accepted companion design owning `.tillr/telemetry.db`, `history.db`, and `.tillr/archive/`), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](../reference/tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../roadmap.md).
 
 ---
 
 ## 1. Terms, invariants, and scope
 
-Four existing terms keep their meanings from [the tillr roadmap](../tillr/roadmap.md), [the read-face timing design](../reference/tillr-read-face-timing.md#1-terms-rulings-and-non-goals), and [the Observatory reference](../reference/observatory-redesign.md): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`), and **Observatory** (the read-only `tillr-view` CLI and web UI). Five terms are defined here:
+Four existing terms keep their meanings from [the tillr roadmap](../roadmap.md), [the read-face timing design](../reference/tillr-read-face-timing.md#1-terms-rulings-and-non-goals), and [the Observatory reference](../reference/observatory-redesign.md): **drain** (the scheduling loop in [`tools/tillr-drain/`](../../tools/tillr-drain/)), **gate** (the check runner in [`tools/tillr-gate/`](../../tools/tillr-gate/)), **read face** (a read-only CLI command such as `tillr drain why` or `tillr watch status`), and **Observatory** (the read-only `tillr-view` CLI and web UI). Five terms are defined here:
 
 - **Critical path** *(coined here)*: any operation executed on every drain pass, every run start or finish, every landing attempt, every `tillr-watch` evaluation tick, every `tillr-view` live dashboard poll, or every interactive read face (`tillr drain why`, `tillr drain plan`, `tillr watch status`). One-off forensic exports and manual migrations are not critical paths.
 - **Wrong-scaling dimension** *(coined here)*: a growth variable (such as total historical events $E$, total historical items $I$, total historical runs $R$, total historical landings $L$, total historical lane directories $D$, or total commits on trunk $C$) that grows monotonically over the life of a repository and must not govern critical-path cost.
@@ -227,7 +227,7 @@ None. See the [Decision Ledger](#decision-ledger).
 
 ## Decision Ledger
 
-In the ledger below, [`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) are **owner rulings** (quoted verbatim from 2026-12-09). [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), and [`OQ-CT4`](#OQ-CT4) are **designer's decisions** applying standing operating rulings ([Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), the accepted [tiered storage design](./tiered-storage-and-event-compaction.md), and standard engineering practice — not owner rulings; the owner may overturn any of them.
+In the ledger below, [`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) are **owner rulings** (quoted verbatim from 2026-12-09). [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), and [`OQ-CT4`](#OQ-CT4) are **designer's decisions** applying standing operating rulings ([Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), the accepted [tiered storage design](./tiered-storage-and-event-compaction.md), and standard engineering practice - not owner rulings; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |

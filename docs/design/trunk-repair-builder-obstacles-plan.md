@@ -1,5 +1,5 @@
 ---
-title: "What a builder does on a trunk-repair task when the task text is wrong or the base is red — implementation plan"
+title: "What a builder does on a trunk-repair task when the task text is wrong or the base is red - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-02
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# What a builder does on a trunk-repair task when the task text is wrong or the base is red — implementation plan
+# What a builder does on a trunk-repair task when the task text is wrong or the base is red - implementation plan
 
 **Design:** [`trunk-repair-builder-obstacles.md`](./trunk-repair-builder-obstacles.md)
 **Design stamped at:** `eeb03443d125fa198376c74a10d4c4c8f7bcfc2c`
@@ -98,7 +98,7 @@ Every task below modifies `tools/tillr*` (and `trb5` also touches `config/tillr/
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
-- **Cancelled by ruling:** [`docs/design/trunk-repair-builder-obstacles.md#OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) — designer's decision (Option A, 2026-12-02): keep whole-file serialization for conflict-design answers for now and let the trunk-repair obstacle contract eliminate unnecessary disputes first
+- **Cancelled by ruling:** [`docs/design/trunk-repair-builder-obstacles.md#OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) - designer's decision (Option A, 2026-12-02): keep whole-file serialization for conflict-design answers for now and let the trunk-repair obstacle contract eliminate unnecessary disputes first
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/pathclaims ./drain -run 'ConflictDocPaths|StaticClaims|Conflict' && tools/gate/repo-gate pack-sync`
 - **Criteria:**

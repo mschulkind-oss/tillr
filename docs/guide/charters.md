@@ -37,7 +37,7 @@ You can also replace a store's charter later with `tillr store definition --stor
 
 ## 2. When to write a custom charter
 
-Write a custom charter when you want `tillr`'s queue, isolated lanes, workflow graphs, and append-only event log for work that **does not land a Git commit** — for example, verifying findings, triaging alerts, or running scheduled checks.
+Write a custom charter when you want `tillr`'s queue, isolated lanes, workflow graphs, and append-only event log for work that **does not land a Git commit** - for example, verifying findings, triaging alerts, or running scheduled checks.
 
 When a charter sets `"completes": "hook"` and names a hook program under `"hooks"`, `tillr drain loop` skips Git repository startup checks, item block syncing, trunk history, Git worktree staging, the gate, and the lander. Instead, once an item's workflow finishes, the loop calls your hook program's `complete-item` subcommand, which records criterion verdicts in the store and returns the finished state to move the item into.
 
@@ -267,7 +267,7 @@ loop: tick 1 dispatch check-hello -> command on lane-1
 ...
 loop: a full tick planned nothing dispatchable: 1 held item(s): check-hello (not-ready); 0 deferred item(s): 
 ...
-loop: stopped after 2 tick(s): queue-drained — a full tick planned nothing dispatchable: 1 held item(s): check-hello (not-ready); 0 deferred item(s): 
+loop: stopped after 2 tick(s): queue-drained - a full tick planned nothing dispatchable: 1 held item(s): check-hello (not-ready); 0 deferred item(s): 
 loop: dispatched 1, landed 0, rejected 0, infra failures 0
 ```
 
@@ -285,6 +285,6 @@ The item moved from `queued` to `verified`, `lifecycle_by` records `definition:f
 ## 4. Further reading
 
 - [Test a charter that compares two runs](./paired-charter-conformance.md): check receipts, retries and publication after a crash.
-- [Definition package README](../../tools/tillr/definition/README.md) — every key, type, default, prerequisite name, and hook flag contract.
-- [Recorded verdict example](../../tools/tillr/examples/recorded-verdict/README.md) — a fuller custom-charter example shipped in the repository with a `reproduce` command stage and an `investigate` agent stage.
-- [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md) — the design splitting `tillr`'s core from charters, including what is built today and what units remain unbuilt.
+- [Definition package README](../../tools/tillr/definition/README.md) - every key, type, default, prerequisite name, and hook flag contract.
+- [Recorded verdict example](../../tools/tillr/examples/recorded-verdict/README.md) - a fuller custom-charter example shipped in the repository with a `reproduce` command stage and an `investigate` agent stage.
+- [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md) - the design splitting `tillr`'s core from charters, including what is built today and what units remain unbuilt.

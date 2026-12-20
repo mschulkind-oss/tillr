@@ -30,7 +30,7 @@ Exit codes are the library's six. These faces are run or named by another utilit
 | `restart --wait` | `tillr-roll` | `--root --wait` | Two printed lines; the second holds the answer word `restarted` or `refused` |
 | `stop` | the keeper | `--root` | Exit 0, or 2 when there is nothing to stop |
 | `plan` | `tillr-view`'s tests | `--store --input --output` | A file holding an array of `drain.decision` records |
-| `retry`, `clear-fault`, `acknowledge-patch-move`, `push`, `probe-backend` | people; `tillr-item` and `tillr-view` print them as remedies | — | — |
+| `retry`, `clear-fault`, `acknowledge-patch-move`, `push`, `probe-backend` | people; `tillr-item` and `tillr-view` print them as remedies | - | - |
 
 `StopExitCode` maps the loop's stop reason to its exit: `queue-drained` and `operator-stop` are 0, `host-boundary-violation` and `lanes-leased` are 1, `gate-harness-error` is 4, anything else 5.
 

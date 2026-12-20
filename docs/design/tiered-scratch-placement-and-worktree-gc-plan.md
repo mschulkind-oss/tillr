@@ -1,20 +1,20 @@
 ---
-title: "Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC — implementation plan"
+title: "Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-20
 planning-actions: none
 depends-on:
   - tiered-scratch-placement-and-worktree-gc.md
-summary: "Surveyed at commit b71343e2b00d (building on 50ca72816780; updated at 30c2d74ff122 for D-TSP8): four build slices (tsp1 through tsp4) completing TILLR-86 and workspace disk retention, plus pending consumer-request work for D-TSP8 (over-budget clean idle worktree reclamation in dirgc / tillr-drain gc for blocked, intake-source-paused, ordinary non-preserve held, and idle desk-* items while honoring D-WBE4 and D-WBE5 and preserving worktrees with unlanded commits)."
+summary: "Surveyed at commit b71343e2b00d (building on 50ca72816780; updated at 30c2d74ff122 for D-TSP8): four build slices (tsp1 through tsp4) completing  and workspace disk retention, plus pending consumer-request work for D-TSP8 (over-budget clean idle worktree reclamation in dirgc / tillr-drain gc for blocked, intake-source-paused, ordinary non-preserve held, and idle desk-* items while honoring D-WBE4 and D-WBE5 and preserving worktrees with unlanded commits)."
 ---
 
-# Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC — implementation plan
+# Tiered scratch placement, Tier-1-to-2 spillover config, and settled lane worktree GC - implementation plan
 
 **Design:** [`tiered-scratch-placement-and-worktree-gc.md`](./tiered-scratch-placement-and-worktree-gc.md)
-**Tree surveyed at:** `b71343e2b00d` (2026-12-17; original `TILLR-86` survey at `50ca72816780`; [`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) reconciled on `30c2d74ff122`, 2026-12-20)
+**Tree surveyed at:** `b71343e2b00d` (2026-12-17; original `` survey at `50ca72816780`; [`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) reconciled on `30c2d74ff122`, 2026-12-20)
 
-Decisions [`D-TSP1`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP1)–[`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) are designer's decisions (synthesized from filed request `TILLR-86`, filed workspace-disk-retention and consumer requests, the warm-resource-pooling spec, and code inspection), which the owner may overturn. Tasks `tsp1` through `tsp4` wait on zero open questions; [`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) is pending implementation directly under the amended consumer request using the already-shipped `settings.Read` / `Settings.TrunkRef` helper (`trunk-proof` / `tillr-view waiting` configured-trunk resolution already landed at `de9b6cfad7f6`).
+Decisions [`D-TSP1`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP1)–[`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) are designer's decisions (synthesized from filed request ``, filed workspace-disk-retention and consumer requests, the warm-resource-pooling spec, and code inspection), which the owner may overturn. Tasks `tsp1` through `tsp4` wait on zero open questions; [`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) is pending implementation directly under the amended consumer request using the already-shipped `settings.Read` / `Settings.TrunkRef` helper (`trunk-proof` / `tillr-view waiting` configured-trunk resolution already landed at `de9b6cfad7f6`).
 
 ## Ground truth on HEAD (`b71343e2b00d`)
 

@@ -1,5 +1,5 @@
 ---
-title: "Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots — implementation plan"
+title: "Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-17
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 9ddbc54153dd (wbe1 landed at f34f64c6abe2) and 6e0c0d43342d (wbe2 pending): wbe1 updates collectIdleWorktrees and collectOnePoolRunScratch in tools/tillr-drain/drain/worktree_collect.go for largest-first overshoot eviction and protections; wbe2 shares one store-backed inUse helper with tools/tillr-drain/why.go (measureWhyWorktrees), ignores stale preserve holds on terminal or removed items, adds unit and CLI tests, and syncs yolo-packs/tillr."
 ---
 
-# Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots — implementation plan
+# Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots - implementation plan
 
 **Design:** [`worktree-budget-largest-eviction.md`](./worktree-budget-largest-eviction.md)
 **Tree surveyed at:** `9ddbc54153dd` (2026-12-09; `wbe1` landed at `f34f64c6abe2`; `wbe2` surveyed at `6e0c0d43342d` on 2026-12-17)

@@ -8,7 +8,7 @@ summary: "Eighteen landing principles, each with the measurement it rests on, wh
 
 # Landing principles
 
-> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/landing-principles.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/landing-principles.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 This is the library, not another ruling. Each entry is one durable principle, the measurement it
 rests on, **what enforces it**, what is not enforced, and a scope line naming the program it binds.
@@ -162,7 +162,11 @@ Work that keeps failing escalates; it never stalls silently and never loops. Esc
 by an **identical repeat** or an explicit **named obstacle**, not by a number of attempts: neither
 worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL9` and `D-JL10`,
 2026-11-17, in the
-[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)).
+[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)),
+except where the owner has explicitly narrowed that rule — including the per-item retry circuit
+breaker of [`OQ-QB5`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB5) (2026-12-07) and the
+3-refusal retry circuit breaker with cumulative refusal history on `split-closing-extend`
+([`OQ-SP3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP3), 2026-12-18; mechanism [`D-SP20`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#D-SP20)).
 
 *Enforced by:* [`tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/). A refused worker run returns to its worker
 until an ending repeats an earlier ending of the same producer, cause and normalized evidence
@@ -192,7 +196,7 @@ entries read as refused work when nothing had judged most of them.
 [reports why each unlanded item is not moving](../../tillr-view/README.md#why-each-unlanded-item-is-not-moving),
 with its next actor and required action. Every exported drain hold reason must have a display rule
 (`TestEveryReasonConstantHasAHoldRule` in
-[`hold_rules_test.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/hold_rules_test.go)), and every rule renders
+[`hold_rules_test.go`](../../tillr-drain/hold_rules_test.go)), and every rule renders
 with a class, reason and mover (`TestWaitingEveryDrainReasonHasARule` in
 [`waiting_internal_test.go`](../../tillr-view/waiting_internal_test.go)).
 

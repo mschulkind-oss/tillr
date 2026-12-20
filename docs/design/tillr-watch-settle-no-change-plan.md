@@ -1,5 +1,5 @@
 ---
-title: "Add --outcome no-change to tillr watch settle (TILLR-13) — implementation plan"
+title: "Add --outcome no-change to tillr watch settle () - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,12 +9,12 @@ depends-on:
 summary: "Surveyed at commit 4b411e361b62: single-commit build slice (wsnc1) implementing --outcome no-change across tools/tillr/watch and tools/tillr-watch with unit and CLI tests and pack-sync mirror, with zero open-question waits."
 ---
 
-# Add `--outcome no-change` to `tillr watch settle` (TILLR-13) — implementation plan
+# Add `--outcome no-change` to `tillr watch settle` () - implementation plan
 
 **Design:** [`tillr-watch-settle-no-change.md`](./tillr-watch-settle-no-change.md)
 **Tree surveyed at:** `4b411e361b62` (2026-12-08)
 
-The policy amendment to [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64)) comes from Flapboard `TILLR-13` (owner ruling 2026-12-07, as recorded in the filed request). Mechanism decisions [`D-WSNC1`](./tillr-watch-settle-no-change.md#D-WSNC1)–[`D-WSNC5`](./tillr-watch-settle-no-change.md#D-WSNC5) are designer's decisions, which the owner may overturn. Task `wsnc1` waits on zero open questions.
+The policy amendment to [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64)) comes from Flapboard `` (owner ruling 2026-12-07, as recorded in the filed request). Mechanism decisions [`D-WSNC1`](./tillr-watch-settle-no-change.md#D-WSNC1)–[`D-WSNC5`](./tillr-watch-settle-no-change.md#D-WSNC5) are designer's decisions, which the owner may overturn. Task `wsnc1` waits on zero open questions.
 
 ## Ground truth on HEAD (`4b411e361b62`)
 

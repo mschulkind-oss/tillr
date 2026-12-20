@@ -1,5 +1,5 @@
 ---
-title: "Precomputed context DAG and incremental digests — implementation plan"
+title: "Precomputed context DAG and incremental digests - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-16
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Precomputed context DAG and incremental digests — implementation plan
+# Precomputed context DAG and incremental digests - implementation plan
 
 **Design:** [`precomputed-context-and-incremental-digests.md`](./precomputed-context-and-incremental-digests.md)
 **Empirical baseline:** [`node-log-context-analysis.md`](../research/node-log-context-analysis.md) (`K = 323` transcripts, `81.0%` non-orchestration discovery overhead)
@@ -60,7 +60,7 @@ Create `tools/tillr-drain/internal/contextdag/` implementing the Tier-2 content-
 Implement built-in, zero-config deterministic context leaf builders in `tools/tillr-drain/internal/contextdag/` ([`OQ-PC1`](./precomputed-context-and-incremental-digests.md#OQ-PC1)) grounded in [`node-log-context-analysis.md`](../research/node-log-context-analysis.md):
 - `repo:build-contract`: detects root taskfile (`.justfile` / `justfile` / `Makefile`), lists available recipes (`format`, `fast-checks`, `pack-sync`), reports `git config user.name`/`user.email` status, and summarizes `tools/gate/` / `config/tillr/gate-policy.json`.
 - `repo:tree-and-packages`: compact directory tree, Go modules (`go.mod`), and per-package symbol/test-name index (`*_test.go` test names + exported/key symbols).
-- `docs:index`: frontmatter (`status`, `stage`), title, H2 anchors, and `OQ-*` ledger IDs across `docs/` (including `docs/reference/operating-rulings.md` TOC and `docs/tillr/roadmap.md` priority summary).
+- `docs:index`: frontmatter (`status`, `stage`), title, H2 anchors, and `OQ-*` ledger IDs across `docs/` (including `docs/reference/operating-rulings.md` TOC and `docs/roadmap.md` priority summary).
 - `seat:intake-rules`: compact digest of `config/tillr/request-flaws.json` and `config/tillr/deny-list.json` when present.
 - `ops:open-defects`: bounded list of open `in-queue` / `blocked` items and active alarms from the store.
 
@@ -301,7 +301,7 @@ Build the seat-facing expansion surface the [`OQ-PC3`](./precomputed-context-and
 
 ### Task pc17: Inherit epic and milestone slugs on synced items
 
-Extend document topic inheritance in `tools/tillr-item/item/` (`topics.go`, `sync.go`, `sync_design.go`, `companion_plan.go`) so items synced from `docs/tillr/roadmap.md` (or configured roadmaps), design documents, and companion plans inherit both frontmatter `tags` and the epic/milestone slug of their source document ([Section 2 item 1](./precomputed-context-and-incremental-digests.md#2-topics-tags-and-epics-for-context-preloading)).
+Extend document topic inheritance in `tools/tillr-item/item/` (`topics.go`, `sync.go`, `sync_design.go`, `companion_plan.go`) so items synced from `docs/roadmap.md` (or configured roadmaps), design documents, and companion plans inherit both frontmatter `tags` and the epic/milestone slug of their source document ([Section 2 item 1](./precomputed-context-and-incremental-digests.md#2-topics-tags-and-epics-for-context-preloading)).
 
 **Designer's mechanism (2026-12-16; the owner may overturn it).**
 - **Roadmap items** (`parseItemBlocks` / `parseItemBlocksScoped` in `sync.go`): merge frontmatter `tags`, any frontmatter `epic` values (`frontmatterValues(content, "epic")`), and the normalized slug (`headingSlug`) of the enclosing level-2 roadmap heading (`syncBlock.milestone`) when non-empty.
@@ -326,7 +326,7 @@ Add explicit `"no-decision"` bail-out support for the `triage` seat as required 
 **Designer's mechanism (2026-12-16; the owner may overturn it).**
 - Extend `watch.RecordTriageOptions` and `validateRecordTriageOptions` (`tools/tillr/watch/triage.go`) plus `runRecordTriage` (`tools/tillr-watch/triage.go`) to accept `--outcome no-decision` (normalizing `needs-more-context` to `no-decision`, matching `NoDecisionOutcome` in `tools/tillr-drain/internal/contextdag/seat_inject.go` and `IsNoDecision` in `tools/tillr-drain/internal/boundary/delivery.go`) with a required non-empty `--finding` naming the missing context. Keep `expected` strictly refused (`ErrInvalidTriageOutcome`; no evidence-only dismissal).
 - Recording `no-decision` persists `triage_outcome = "no-decision"` and `triage_finding` without dismissing or resolving the alert episode. In `tools/tillr-drain/drain/alert_triage.go`, handle a `no-decision` outcome as a bounded bail-out (not a crash and not a silent dismissal): surface the episode and its missing-context finding for `operator-session` attention without filing a speculative item or entering a retry loop.
-- Update `BuildAlertEvidenceBundle` (`tools/tillr-drain/internal/contextdag/seat_inject.go`) and [`brief-template-triage.md`](../../tools/tillr-run/backends/brief-template-triage.md) to instruct `triage`: when the Alert Evidence Bundle and targeted `tillr-drain context query <node_id> [--param k=v]` expansion still leave root cause or item match unresolved, do not guess and do not run broad shell archaeology — record `--outcome no-decision --finding "<missing context>"` via `tillr watch record-triage`.
+- Update `BuildAlertEvidenceBundle` (`tools/tillr-drain/internal/contextdag/seat_inject.go`) and [`brief-template-triage.md`](../../tools/tillr-run/backends/brief-template-triage.md) to instruct `triage`: when the Alert Evidence Bundle and targeted `tillr-drain context query <node_id> [--param k=v]` expansion still leave root cause or item match unresolved, do not guess and do not run broad shell archaeology - record `--outcome no-decision --finding "<missing context>"` via `tillr watch record-triage`.
 - Drain rules: add no new domain `.go` file in `drain/` (put reusable logic in `internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` to aliases and forwarders of at most 10 lines, keep `struct Loop` under its field and mutex ceilings, and never weaken `TestArchitecture`.
 
 - **Seat:** build

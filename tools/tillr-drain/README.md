@@ -1,12 +1,12 @@
-# tillr-drain — the pass, and the loop that advances items
+# tillr-drain - the pass, and the loop that advances items
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -1580,12 +1580,12 @@ prefix in `holdrules.For` when it carries detail after a colon, and run
 
 ## What it refuses
 
-- **A loop with no gate, land or verdict program** — it judges nothing itself.
-- **A root it cannot write a record under** — the record is the answer.
-- **A re-dispatch of a held run nobody authorized** — a retry is an operator's act.
-- **A resume with no session to continue, or of a judged run** — continuing judged work is
+- **A loop with no gate, land or verdict program** - it judges nothing itself.
+- **A root it cannot write a record under** - the record is the answer.
+- **A re-dispatch of a held run nobody authorized** - a retry is an operator's act.
+- **A resume with no session to continue, or of a judged run** - continuing judged work is
   a retry.
-- **A seat it cannot route** — the refusal names the requested seat, the mapped seats and
+- **A seat it cannot route** - the refusal names the requested seat, the mapped seats and
   the policy file.
 
 ## Known gaps

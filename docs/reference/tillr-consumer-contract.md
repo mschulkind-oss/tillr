@@ -20,7 +20,7 @@ tags: [tillr, contract, consumer, reference]
 [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs/).
 
 This reference defines the stable surface between tillr and any external consumer program. A
-consumer interacts with tillr solely through CLI commands and versioned JSON records — never
+consumer interacts with tillr solely through CLI commands and versioned JSON records - never
 through Go packages or direct SQLite queries. Every breaking or additive change to this surface
 adds a dated entry under [Changes](#changes) in the same commit.
 
@@ -73,15 +73,15 @@ from `--input` as either an add or an update and records `item.add` or `item.upd
 Store access is always explicit: no standalone face opens a live store on its own. The stable
 flags across the consumer-callable faces are:
 
-- `--store` — SQLite store path
-- `--input` — input JSON record path
-- `--now` — injected RFC 3339 timestamp
-- `--root` — repository or workspace root
-- `--item` — item identifier
-- `--lane-root` — directory holding leased run lanes
-- `--backends-dir` — directory holding backend adapters
-- `--since` — event sequence cursor
-- `--definition` — lifecycle definition (charter) file on `tillr-store init`
+- `--store` - SQLite store path
+- `--input` - input JSON record path
+- `--now` - injected RFC 3339 timestamp
+- `--root` - repository or workspace root
+- `--item` - item identifier
+- `--lane-root` - directory holding leased run lanes
+- `--backends-dir` - directory holding backend adapters
+- `--since` - event sequence cursor
+- `--definition` - lifecycle definition (charter) file on `tillr-store init`
 
 No face defines a format flag; JSON records are the default output.
 

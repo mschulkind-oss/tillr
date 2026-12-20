@@ -30,7 +30,7 @@ vantage:
 
 **Cost.** One predicate clause and comment update in one TOML rule file, targeted unit tests in one existing test file, and a `just pack-sync` mirror update. Zero changes to `tools/tillr-drain`, `tools/tillr-item`, `tools/tillr/watch`, or store schemas.
 
-**Start at [Section 2](#2-rule-predicate-exclusion-and-scope-d-wpg1-d-wpg2)** — the exact `match` predicate, why `waiting_on == "design"` is coupled with `^post-gate-`, and why the drain's conflict event recording stays untouched.
+**Start at [Section 2](#2-rule-predicate-exclusion-and-scope-d-wpg1-d-wpg2)** - the exact `match` predicate, why `waiting_on == "design"` is coupled with `^post-gate-`, and why the drain's conflict event recording stays untouched.
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), the filed request and existing `tillr-watch` / `tillr-drain` contracts settle every behavioral boundary; designer's decisions [`D-WPG1`](#D-WPG1)–[`D-WPG3`](#D-WPG3) remain open to owner review and overturn.
 
@@ -57,7 +57,7 @@ Verified on `8d715a30c7de` on 2026-12-09 across [`tools/tillr-watch/rules/drain-
 
 ### 2.1 Narrow `match` in `drain-repeated-item-conflicts.toml` (`D-WPG1`)
 
-Amend [`D-TW51`](./tillr-watch.md#D-TW51) (and [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only — with zero edits to [`tillr-watch.md`](./tillr-watch.md) — by updating `match` under `[rule.when]` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) to:
+Amend [`D-TW51`](./tillr-watch.md#D-TW51) (and [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only - with zero edits to [`tillr-watch.md`](./tillr-watch.md) - by updating `match` under `[rule.when]` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) to:
 
 ```toml
 match = 'event.status == "raised" and not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design") and item.state != charter.closed and item.state not in charter.finished'

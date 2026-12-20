@@ -1,5 +1,5 @@
 ---
-title: "Composable audit and meta-loops — pluggable configs, prose + mechanical checkpoints, and built-in loops"
+title: "Composable audit and meta-loops - pluggable configs, prose + mechanical checkpoints, and built-in loops"
 status: in-review
 stage: CURRENT
 updated: 2026-12-05
@@ -31,7 +31,7 @@ summary: "Specifies a pluggable config/tillr/loops/*.json format that attaches c
 
 Today, `tillr`'s supervisory meta-loops live inside prose skills for one operator session ([`yolo-packs/tillr/skills/whale/SKILL.md`](../../yolo-packs/tillr/skills/whale/SKILL.md), [`checkin-playbook.md`](../../yolo-packs/tillr/skills/whale/checkin-playbook.md), and [`alert-playbook.md`](../../yolo-packs/tillr/skills/whale/alert-playbook.md)). That leaves three structural gaps:
 
-1. **No mechanical refusal on skipped steps.** A coordinating session can forget to spawn a fresh check-in subagent, omit stratified load-invariant CPU readings, leave a fired `alert_id` unsettled, or fail to re-arm the next monitor — and nothing refuses to close the turn.
+1. **No mechanical refusal on skipped steps.** A coordinating session can forget to spawn a fresh check-in subagent, omit stratified load-invariant CPU readings, leave a fired `alert_id` unsettled, or fail to re-arm the next monitor - and nothing refuses to close the turn.
 2. **No cross-incident bug-class clustering.** Instance loops patch one defect at a time. When four routing self-loops or three `pi-*` subprocess environment leaks happen in the same week, nothing automatically clusters them by failure shape or brings a structural-impossibility Brainstorm Brief to the owner.
 3. **Not composable across charters or repos.** Supervisory loops are hardcoded in whale prose rather than declared as data configs that attach to `git-landing` or any non-software charter.
 
@@ -46,9 +46,9 @@ Each composable meta-loop is declared as a standalone JSON file under `config/ti
 ### Charter attachment
 
 A loop declares `"charters"` naming which active charters it attaches to:
-- `["git-landing"]` — attaches only when the store's active charter is `git-landing`.
-- `["*"]` — attaches to every charter (charter-agnostic loops such as `bug-class-audit` or `watch-alert-response`).
-- `["triage", "compliance"]` — attaches to specific non-software charters.
+- `["git-landing"]` - attaches only when the store's active charter is `git-landing`.
+- `["*"]` - attaches to every charter (charter-agnostic loops such as `bug-class-audit` or `watch-alert-response`).
+- `["triage", "compliance"]` - attaches to specific non-software charters.
 
 ### Schema overview
 
@@ -111,17 +111,17 @@ A loop declares `"charters"` naming which active charters it attaches to:
 
 Every composable loop separates **what requires judgment** from **what must never be skipped**:
 
-1. **Prose layer:** natural-language guidance telling the executing agent what to inspect, compare, and decide. The agent keeps full reasoning flexibility inside this layer — diagnosing novel faults, reading run reports, deciding whether a failure is a flake, or drafting structural options.
+1. **Prose layer:** natural-language guidance telling the executing agent what to inspect, compare, and decide. The agent keeps full reasoning flexibility inside this layer - diagnosing novel faults, reading run reports, deciding whether a failure is a flake, or drafting structural options.
 2. **Mechanical enforcement layer:** a deterministic verifier (`tillr-audit`) that manages cycle state (`open -> verified -> closed | escalated`) in `.tillr/state.db` and refuses to close a cycle until every required evidence artifact is recorded and every postcondition evaluates to `true`.
 
 ### Shared CLI verifier (`tillr-audit`)
 
 All harnesses delegate to one canonical CLI surface so predicate logic is never duplicated ([`D-CAL2`](#D-CAL2)):
 
-- `tillr-audit start --store .tillr/state.db --loop <id> [--trigger-payload <json>] --json` — validates preconditions, creates a `cycle_id`, and returns the bound prose playbook plus required checkpoints.
-- `tillr-audit record --store .tillr/state.db --cycle <id> --kind <evidence_kind> --payload <json>` — validates the artifact schema and appends it to the cycle's evidence packet.
-- `tillr-audit verify --store .tillr/state.db --cycle <id> --json` — evaluates all postconditions against recorded evidence and live store state (`items`, `alert_episodes`, `runs`), returning `{"ok": true}` or a deterministic list of missing/failed checkpoint IDs and remediation hints.
-- `tillr-audit close --store .tillr/state.db --cycle <id> --by <actor>` — runs `verify`; exits `0` and marks the cycle `closed` only if `ok == true`, otherwise exits non-zero and leaves the cycle `open`.
+- `tillr-audit start --store .tillr/state.db --loop <id> [--trigger-payload <json>] --json` - validates preconditions, creates a `cycle_id`, and returns the bound prose playbook plus required checkpoints.
+- `tillr-audit record --store .tillr/state.db --cycle <id> --kind <evidence_kind> --payload <json>` - validates the artifact schema and appends it to the cycle's evidence packet.
+- `tillr-audit verify --store .tillr/state.db --cycle <id> --json` - evaluates all postconditions against recorded evidence and live store state (`items`, `alert_episodes`, `runs`), returning `{"ok": true}` or a deterministic list of missing/failed checkpoint IDs and remediation hints.
+- `tillr-audit close --store .tillr/state.db --cycle <id> --by <actor>` - runs `verify`; exits `0` and marks the cycle `closed` only if `ok == true`, otherwise exits non-zero and leaves the cycle `open`.
 
 ### Cross-harness adapters
 

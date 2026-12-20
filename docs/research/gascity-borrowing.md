@@ -22,12 +22,12 @@ vantage:
 
 ## 1. Scope and Framing
 
-This research answers one question: **what ideas should `tillr` borrow from [`gastownhall/gascity`](https://github.com/gastownhall/gascity) — and in what order — to make `tillr`'s workflows, escalation ladders, review loops, and domain packs cleanly declarative and cleanly separated from Git-landing specifics?**
+This research answers one question: **what ideas should `tillr` borrow from [`gastownhall/gascity`](https://github.com/gastownhall/gascity) - and in what order - to make `tillr`'s workflows, escalation ladders, review loops, and domain packs cleanly declarative and cleanly separated from Git-landing specifics?**
 
 Two boundaries govern every verdict below:
 
 1. **Good ideas only; no bi-directional `gc` coupling.** `tillr` remains its own orchestrator, with its ephemeral single-file SQLite store, worktree isolation, three-way mechanical gate (`tillr-gate`), verdict-bound squash lander (`tillr-land`), `parked-tool-calls` refusal delivery, and `statemap`-verified transition routers. We do **not** adopt `gc` as an outer runner, do **not** compile `gc` bead graphs into Dolt, and do **not** constrain `tillr`'s schema to track upstream `gc` runtime internals.
-2. **Core vs. domain separation is first-class.** Everything Git-landing-specific — diff review, compliance checking, trunk-red holds, merge-conflict repair, fork-drift handling — must move out of `tillr` core into a customizable domain pack so non-Git consumers such as **`chart`** *(a non-Git consuming pipeline on `tillr` core; see [`tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md))* can define their own lifecycles, loops, ladders, and packs without touching core Go code.
+2. **Core vs. domain separation is first-class.** Everything Git-landing-specific - diff review, compliance checking, trunk-red holds, merge-conflict repair, fork-drift handling - must move out of `tillr` core into a customizable domain pack so non-Git consumers such as **`chart`** *(a non-Git consuming pipeline on `tillr` core; see [`tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md))* can define their own lifecycles, loops, ladders, and packs without touching core Go code.
 
 ---
 
@@ -37,7 +37,7 @@ All facts below were verified from source on 2026-12-06 against [`gastownhall/ga
 
 ### 2.1 Formulas v2 (`docs/reference/specs/formula-spec-v2.md`)
 
-In Gas City, a **formula** *(defined in [`formula-spec-v2.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/formula-spec-v2.md))* is a TOML file specifying *how* work is carried out — its steps, dependencies, and control flow — compiled into a flat graph of independently routable work beads plus orchestrator-owned control beads (`check`, `retry`, `fanout`, `drain`, `scope-check`, `workflow-finalize`). Agents execute only plain work beads; the orchestrator drives all control flow outside agent sessions.
+In Gas City, a **formula** *(defined in [`formula-spec-v2.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/formula-spec-v2.md))* is a TOML file specifying *how* work is carried out - its steps, dependencies, and control flow - compiled into a flat graph of independently routable work beads plus orchestrator-owned control beads (`check`, `retry`, `fanout`, `drain`, `scope-check`, `workflow-finalize`). Agents execute only plain work beads; the orchestrator drives all control flow outside agent sessions.
 
 Key primitives verified from source:
 
@@ -101,9 +101,9 @@ Every Gas City primitive evaluated against `tillr`'s architecture (`de776483884a
 | **Prompt `template-fragments/` + `append_fragments`** | **Borrow** | P1 & P3 | Composes brief/review rules cleanly across core and domain packs instead of duplicating policy boilerplate across every stage prompt. |
 | **`[steps.drain]` convoy fan-out** | **Defer** | Future (post-P3) | `tillr` already has `build-pieces@v1` DAG fan-out and `tillr-competition-workflow.md`; evaluate only if batch-convoy workflows emerge for `chart`. |
 | **Orders (`cooldown`/`cron`/`condition`/`event`)** | **Skip / Defer** | Already covered by [`scheduled-tasks.md`](../design/scheduled-tasks.md) & `tools/tillr-watch` | `tillr` already has a settled scheduled-tasks design and TOML watch rules (`tools/tillr-watch/rules/*.toml`); borrowing `event`/`condition` trigger ideas can happen incrementally there without a new Order subsystem. |
-| **Bi-directional `gc` runtime / formula compiler coupling** | **Skip** | — | Explicitly rejected by owner direction: couples `tillr` to `gc` internal bead metadata (`gc.kind`, `gc.routed_to`), Dolt storage, and upstream churn. |
-| **`beads` / Dolt persistence & tmux session runtime** | **Skip** | — | Violates `tillr`'s zero-daemon ephemeral SQLite core, `parked-tool-calls` suspend/resume, and headless run-adapter architecture. |
-| **Implicit `until` loops & `advice`/`pointcuts` AOP** | **Skip** | — | Even Gas City's own v2 spec warns `until` has no runtime consumer and `extends` drops `advice`/`pointcuts`. Avoid dead complexity. |
+| **Bi-directional `gc` runtime / formula compiler coupling** | **Skip** | - | Explicitly rejected by owner direction: couples `tillr` to `gc` internal bead metadata (`gc.kind`, `gc.routed_to`), Dolt storage, and upstream churn. |
+| **`beads` / Dolt persistence & tmux session runtime** | **Skip** | - | Violates `tillr`'s zero-daemon ephemeral SQLite core, `parked-tool-calls` suspend/resume, and headless run-adapter architecture. |
+| **Implicit `until` loops & `advice`/`pointcuts` AOP** | **Skip** | - | Even Gas City's own v2 spec warns `until` has no runtime consumer and `extends` drops `advice`/`pointcuts`. Avoid dead complexity. |
 
 ---
 
@@ -118,19 +118,19 @@ Evaluating all three for authoring escalation ladders, review/iteration loops, w
 
 | Criterion | Strict JSON | Strict TOML | `.sm` DSL (`statemap`) |
 | :--- | :--- | :--- | :--- |
-| **Agent authoring accuracy** | High for flat records; **poor** for multi-line prompts (escaped `\n`, `\"` as seen in [`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json)) and nested control flow. | **Very high** — native multi-line strings (`"""`), comments, clean table headers (`[vars]`, `[[steps]]`, `[[patches.loop]]`), zero trailing-comma syntax errors. | **High** for small transition graphs (~120 LOC grammar); **poor** for arbitrary nested maps, lists of tables, and config metadata. |
+| **Agent authoring accuracy** | High for flat records; **poor** for multi-line prompts (escaped `\n`, `\"` as seen in [`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json)) and nested control flow. | **Very high** - native multi-line strings (`"""`), comments, clean table headers (`[vars]`, `[[steps]]`, `[[patches.loop]]`), zero trailing-comma syntax errors. | **High** for small transition graphs (~120 LOC grammar); **poor** for arbitrary nested maps, lists of tables, and config metadata. |
 | **Comments & rationale** | None (forces fake `"_comment"` keys or external prose). | Native `#` comments beside every rule and threshold. | Native `#` comments and indented `rationale:` blocks. |
 | **Git diff clarity** | Noisy on brace/comma churn; single-line prompt edits produce unreadable 1-line diffs. | Clean line-oriented diffs; `description_file` keeps prompts in `.md`. | Cleanest possible diffs for state/event/edge graphs. |
 | **Strict validation in Go** | `encoding/json` + custom duplicate-key/unknown-key decoder (already in `tools/tillr/definition`). | `BurntSushi/toml` (`MetaData.Undecoded()` rejects unknown keys strictly; already a Go dependency in `tillr`). | Custom zero-dependency parser + 4-defect static verifier + Go codegen (`tools/statemap`). |
-| **Machine emission / wire safety** | **Best** — canonical, unambiguous, universal across Go/TS/CLI `--json`. | Weak for streaming/wire envelopes (not line-delimited, weaker cross-language schema tooling). | Not a wire format. |
+| **Machine emission / wire safety** | **Best** - canonical, unambiguous, universal across Go/TS/CLI `--json`. | Weak for streaming/wire envelopes (not line-delimited, weaker cross-language schema tooling). | Not a wire format. |
 
 ### Verdict: Three-layer format split (adopt for v1)
 
 Do **not** force one format onto three different jobs. Adopt a crisp three-layer split:
 
-1. **`.sm` DSL (`tools/statemap`)** — *Topology only.* Owns state sets, events, guards, witnesses, terminal monotonicity, and generated Go `Handlers` + `Step()` routers. Never carries prompts, credentials, or pack metadata.
-2. **Strict TOML** — *Human- and agent-authored declarative domain policy.* Owns review/iteration loops, workflow inheritance (`extends`, `[vars]`, `condition`), escalation ladders & hold rules, domain pack manifests (`pack.toml`), lockfiles (`packs.lock`), `[[patches.*]]` overrides, and secret-by-pointer `credentials.toml`. Every loader rejects unknown keys (`Undecoded()`), duplicate keys, and invalid UTF-8 — matching `tools/tillr/definition`'s strictness.
-3. **Strict JSON** — *Machine contracts and wire envelopes.* Keeps `record_version: 1` CLI/gate/verdict envelopes, `definition.json` (existing stable store contract in [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md)), and compiled/resolved runtime snapshots (e.g., `tillr pack resolve --json`). Existing `config/tillr/workflows/*.json` remain supported as compiled/legacy workflows while new authored workflows and loops use TOML.
+1. **`.sm` DSL (`tools/statemap`)** - *Topology only.* Owns state sets, events, guards, witnesses, terminal monotonicity, and generated Go `Handlers` + `Step()` routers. Never carries prompts, credentials, or pack metadata.
+2. **Strict TOML** - *Human- and agent-authored declarative domain policy.* Owns review/iteration loops, workflow inheritance (`extends`, `[vars]`, `condition`), escalation ladders & hold rules, domain pack manifests (`pack.toml`), lockfiles (`packs.lock`), `[[patches.*]]` overrides, and secret-by-pointer `credentials.toml`. Every loader rejects unknown keys (`Undecoded()`), duplicate keys, and invalid UTF-8 - matching `tools/tillr/definition`'s strictness.
+3. **Strict JSON** - *Machine contracts and wire envelopes.* Keeps `record_version: 1` CLI/gate/verdict envelopes, `definition.json` (existing stable store contract in [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md)), and compiled/resolved runtime snapshots (e.g., `tillr pack resolve --json`). Existing `config/tillr/workflows/*.json` remain supported as compiled/legacy workflows while new authored workflows and loops use TOML.
 
 ---
 
@@ -140,13 +140,13 @@ All Gas City borrowing work is explicitly sequenced **after** the `statemap` cor
 
 Once the `statemap` core migrations land, execute in this order (highest leverage and lowest dependency fan-in first):
 
-1. **P1 — Declarative Review & Iteration Loops ([`declarative-review-loops.md`](../design/declarative-review-loops.md)):** Highest immediate payoff. Replaces hardcoded post-gate review/retry loops in `tools/tillr-drain/drain/` and `internal/postgatereview/` with composable TOML loop/workflow definitions (`extends`, `[vars]`, `condition`, orchestrator `[check]` subtrees with `0`/`75`/`78`/nonzero exit semantics, and `description_file` shadowing), immediately separating Git-landing diff/compliance review from core loop execution.
-2. **P2 — Declarative Escalation Ladders & Retry/Exhaustion Policy ([`declarative-escalation-ladders.md`](../design/declarative-escalation-ladders.md)):** Builds on P1's loop outcomes and `statemap`'s verified graphs. Extracts `holdrules.Rules`, escalation rungs (`worker -> designer -> whale -> owner`), and transient retry `on_exhausted` policy into validated TOML checked statically against `.sm` states and live `HandlerKind`/`HandlerID` registries — moving Git-specific hold reasons out of core.
-3. **P3 — Portable Domain Packs & No-Fork Overrides ([`portable-domain-packs.md`](../design/portable-domain-packs.md)):** Bundles charters (`definition.json`), P1 workflows/loops, P2 escalation ladders, gate checks, watch rules, and prompt assets into lockfile-pinned (`packs.lock`) domain packs with `[[patches.*]]` no-fork overrides and secret-by-pointer `credentials.toml`. Extracts `git-landing` as the first-party built-in pack so `chart` and other non-Git consumers ship peer packs with zero core changes.
+1. **P1 - Declarative Review & Iteration Loops ([`declarative-review-loops.md`](../design/declarative-review-loops.md)):** Highest immediate payoff. Replaces hardcoded post-gate review/retry loops in `tools/tillr-drain/drain/` and `internal/postgatereview/` with composable TOML loop/workflow definitions (`extends`, `[vars]`, `condition`, orchestrator `[check]` subtrees with `0`/`75`/`78`/nonzero exit semantics, and `description_file` shadowing), immediately separating Git-landing diff/compliance review from core loop execution.
+2. **P2 - Declarative Escalation Ladders & Retry/Exhaustion Policy ([`declarative-escalation-ladders.md`](../design/declarative-escalation-ladders.md)):** Builds on P1's loop outcomes and `statemap`'s verified graphs. Extracts `holdrules.Rules`, escalation rungs (`worker -> designer -> whale -> owner`), and transient retry `on_exhausted` policy into validated TOML checked statically against `.sm` states and live `HandlerKind`/`HandlerID` registries - moving Git-specific hold reasons out of core.
+3. **P3 - Portable Domain Packs & No-Fork Overrides ([`portable-domain-packs.md`](../design/portable-domain-packs.md)):** Bundles charters (`definition.json`), P1 workflows/loops, P2 escalation ladders, gate checks, watch rules, and prompt assets into lockfile-pinned (`packs.lock`) domain packs with `[[patches.*]]` no-fork overrides and secret-by-pointer `credentials.toml`. Extracts `git-landing` as the first-party built-in pack so `chart` and other non-Git consumers ship peer packs with zero core changes.
 
 ---
 
-## 6. Fast-moving — verify before building
+## 6. Fast-moving - verify before building
 
 - **Gas City schema versions (`103913782818`, checked 2026-12-06):** `formula_compiler >=2.0.0`, `pack.toml` `schema = 2`, `packs.lock` `schema = 1`, `credential-provider/v1`. Because `tillr` is borrowing ideas rather than coupling to `gc`, upstream renames do not break `tillr`, but re-check `formula-spec-v2.md` and `pack-spec.md` before building P3 if we decide to keep field names aligned for optional export ([`OQ-PDP1`](../design/portable-domain-packs.md#OQ-PDP1)).
 - **Gas City `until` loops and `compose` inheritance:** As of 2026-12-06, `until` loops have no runtime consumer in `gc` and `extends` drops `advice`/`pointcuts`. Do not assume those are solved upstream.
@@ -156,12 +156,12 @@ Once the `statemap` core migrations land, execute in this order (highest leverag
 
 ## 7. Sources and See Also
 
-- [`gastownhall/gascity` `formula-spec-v2.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/formula-spec-v2.md) — Authoritative specification of Formulas v2 (`extends`, `[vars]`, `condition`, `[steps.check]`, `[steps.retry]`, `[steps.drain]`, scopes, and exit `0`/`75`/`78` semantics).
-- [`gastownhall/gascity` `pack-spec.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/pack-spec.md) — Authoritative specification of Packs v2 (`pack.toml`, well-known directories, `[[patches.agent]]`, `[agent_defaults]`, city vs. rig scoping).
-- [`gastownhall/gascity` `07-orders.md`](https://github.com/gastownhall/gascity/blob/main/docs/tutorials/07-orders.md) — Order trigger types (`cooldown`, `cron`, `condition`, `event`, `manual`) and tick dispatch.
-- [`gastownhall/gascity` `trust-boundaries.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/trust-boundaries.md) — Command execution trust boundaries and ambient secret-env stripping.
-- [`gastownhall/gascity` `cmd_import_credential.go`](https://github.com/gastownhall/gascity/blob/main/cmd/gc/cmd_import_credential.go) — Secret-by-pointer credential registration and literal-token refusal (`ghp_`/`github_pat_`).
-- [`docs/reference/statemap.md`](../reference/statemap.md) — `tillr`'s standalone `.sm` transition-graph verifier, doc exporter, and Go router generator (prerequisite substrate).
-- [`docs/design/tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md) — Founding core-vs.-charter boundary that this work extends to loops, ladders, and domain packs.
-- [`docs/design/escalation-ladder.md`](../design/escalation-ladder.md) — Unified `worker -> designer -> whale -> owner` escalation ladder and anti-prose-mover CI invariant.
-- [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md) — Current strict JSON charter (`definition.json`) and hook program contract.
+- [`gastownhall/gascity` `formula-spec-v2.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/formula-spec-v2.md) - Authoritative specification of Formulas v2 (`extends`, `[vars]`, `condition`, `[steps.check]`, `[steps.retry]`, `[steps.drain]`, scopes, and exit `0`/`75`/`78` semantics).
+- [`gastownhall/gascity` `pack-spec.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/specs/pack-spec.md) - Authoritative specification of Packs v2 (`pack.toml`, well-known directories, `[[patches.agent]]`, `[agent_defaults]`, city vs. rig scoping).
+- [`gastownhall/gascity` `07-orders.md`](https://github.com/gastownhall/gascity/blob/main/docs/tutorials/07-orders.md) - Order trigger types (`cooldown`, `cron`, `condition`, `event`, `manual`) and tick dispatch.
+- [`gastownhall/gascity` `trust-boundaries.md`](https://github.com/gastownhall/gascity/blob/main/docs/reference/trust-boundaries.md) - Command execution trust boundaries and ambient secret-env stripping.
+- [`gastownhall/gascity` `cmd_import_credential.go`](https://github.com/gastownhall/gascity/blob/main/cmd/gc/cmd_import_credential.go) - Secret-by-pointer credential registration and literal-token refusal (`ghp_`/`github_pat_`).
+- [`docs/reference/statemap.md`](../reference/statemap.md) - `tillr`'s standalone `.sm` transition-graph verifier, doc exporter, and Go router generator (prerequisite substrate).
+- [`docs/design/tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md) - Founding core-vs.-charter boundary that this work extends to loops, ladders, and domain packs.
+- [`docs/design/escalation-ladder.md`](../design/escalation-ladder.md) - Unified `worker -> designer -> whale -> owner` escalation ladder and anti-prose-mover CI invariant.
+- [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md) - Current strict JSON charter (`definition.json`) and hook program contract.

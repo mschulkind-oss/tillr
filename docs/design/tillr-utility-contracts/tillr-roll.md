@@ -15,7 +15,7 @@ depends-on:
 
 **What it is.** On `HEAD` as of 2026-11-25:
 
-- **The roller**, the Go module at `tools/tillr-roll` (`main.go` and `roll/`, tested by `tools/tillr-roll/roll/roll_test.go`, `tools/tillr-roll/main_test.go`, and four tests in `tools/tillr-drain/drain/`): builds every tillr program from a commit, tests what the landing did not prove, installs the programs, and asks the running drain and view to restart onto them. Ported from the former `tillr-roll.py` and `tests/tillr-roll.test.py` under `D-UC17` of [the overview](../tillr-utility-contracts.md#82-the-roller-moves-to-go) — the designer's decision from an operator request, which the owner may overturn.
+- **The roller**, the Go module at `tools/tillr-roll` (`main.go` and `roll/`, tested by `tools/tillr-roll/roll/roll_test.go`, `tools/tillr-roll/main_test.go`, and four tests in `tools/tillr-drain/drain/`): builds every tillr program from a commit, tests what the landing did not prove, installs the programs, and asks the running drain and view to restart onto them. Ported from the former `tillr-roll.py` and `tests/tillr-roll.test.py` under `D-UC17` of [the overview](../tillr-utility-contracts.md#82-the-roller-moves-to-go) - the designer's decision from an operator request, which the owner may overturn.
 - **The keeper** (formerly `tools/tillr-roll/tillr-keep` and `tests/tillr-keep.test.py`, measured here on 2026-11-24): moved on 2026-11-25 into `tillr-drain` as `tillr-drain keep` (`tools/tillr-drain/keep/keep.go`, `restart.go` and `keep_test.go`). The keeper rows below record the pre-move inventory until slice 12 reconciles them with [tillr-drain](./tillr-drain.md).
 
 ## 1. What it provides
@@ -41,12 +41,12 @@ No store tables. Under `D-UC17` of [the overview](../tillr-utility-contracts.md#
 
 | Place | Also written by | Read by |
 | :--- | :--- | :--- |
-| The installed programs under the live directory | — | everything |
+| The installed programs under the live directory | - | everything |
 | `tillr-roll.commit` beside the live directory | drain | the roller |
-| A staging directory named `.tillr-schema-roll-<digest>` holding the new programs and `roll.json` (`commit`, `store`) | — | drain |
-| `<store>.roll-alarm.json`: `commit step detail mover ts`, written when the event cannot be inserted | — | drain |
-| `tillr-watch.retire`, `tillr-roll.lock` | — | the roller |
-| `.tillr/keeper.lock`, `.tillr/keeper.launch.json`, the keeper's log | — | the keeper |
+| A staging directory named `.tillr-schema-roll-<digest>` holding the new programs and `roll.json` (`commit`, `store`) | - | drain |
+| `<store>.roll-alarm.json`: `commit step detail mover ts`, written when the event cannot be inserted | - | drain |
+| `tillr-watch.retire`, `tillr-roll.lock` | - | the roller |
+| `.tillr/keeper.lock`, `.tillr/keeper.launch.json`, the keeper's log | - | the keeper |
 
 ### 1.5 Names others match on
 

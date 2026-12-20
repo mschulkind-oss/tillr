@@ -1,5 +1,5 @@
 ---
-title: "The gate — decisions on Go tests, go-affected, sharding, and slots"
+title: "The gate - decisions on Go tests, go-affected, sharding, and slots"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# The gate — decisions on Go tests, go-affected, sharding, and slots
+# The gate - decisions on Go tests, go-affected, sharding, and slots
 
 Topic file extracted from [`docs/reference/gate.md`](../gate.md#the-designers-decisions).
 

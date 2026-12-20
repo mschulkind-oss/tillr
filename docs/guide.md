@@ -41,19 +41,19 @@ Today, the `tillr` programs solve those problems in six concrete ways:
 
 Eight terms carry the entire workflow (see [the vocabulary design](./design/tillr-vocabulary.md) for the full glossary):
 
-- **The store** — the single SQLite database (`.tillr/state.db` by default) that holds all queued tasks, their criteria, the append-only event log, lane leases, and landing records. Every `tillr` program reads and writes this store.
-- **An item** — one unit of work tracked in the store, with a title, request words or testable **criteria** (the conditions its result is judged against), and a lifecycle state (`in-queue`, `blocked`, `landed`, `closed`, and so on).
-- **A lane** — an item's leased working directory (under `.tillr/items/<item-id>/worktree` by default, or `.tillr/lanes/<item-id>/worktree` on existing checkouts where `.tillr/lanes` already exists) that holds a dedicated Git worktree where its agent runs work in isolation from your main checkout and from other items.
-- **The loop** — the long-running drain process (`tillr drain loop`) that scans the store, picks ready items in rank order, gives each item its own worktree directory up to the running-agent limit, starts agent runs, and routes finished candidates through checking and landing.
-- **The gate** — the automated check runner (`tillr-gate`) that runs your repository's declared JSON checks against a lane's committed candidate before anything touches the trunk.
-- **Landing** — the atomic squash (`tillr-land`) of a gated candidate onto your trunk branch as one commit under a lock, re-authored to your configured Git identity.
-- **The trunk proof** — the rolling check that runs on the trunk tip after landings to confirm the full suite still passes; when it fails, the loop files a fixer item and holds other landings until the trunk is green.
-- **The whale 🐋** — the coordinating AI session you talk to while `tillr` runs. Instead of typing every command yourself, you tell the whale what you want done: it files items, starts and watches the drain, clears faults, and records delegated decisions under `whale` (accepted beside `owner` in the store). A lane worker builds or checks **one item in one lane**; the whale steers the **whole drain** and never runs inside a lane. Under [Authority, not approval](./reference/authority-not-approval.md#terms), reversible actions stay with the whale while irreversible loss, spending, external publication, and policy choices stay with you.
+- **The store** - the single SQLite database (`.tillr/state.db` by default) that holds all queued tasks, their criteria, the append-only event log, lane leases, and landing records. Every `tillr` program reads and writes this store.
+- **An item** - one unit of work tracked in the store, with a title, request words or testable **criteria** (the conditions its result is judged against), and a lifecycle state (`in-queue`, `blocked`, `landed`, `closed`, and so on).
+- **A lane** - an item's leased working directory (under `.tillr/items/<item-id>/worktree` by default, or `.tillr/lanes/<item-id>/worktree` on existing checkouts where `.tillr/lanes` already exists) that holds a dedicated Git worktree where its agent runs work in isolation from your main checkout and from other items.
+- **The loop** - the long-running drain process (`tillr drain loop`) that scans the store, picks ready items in rank order, gives each item its own worktree directory up to the running-agent limit, starts agent runs, and routes finished candidates through checking and landing.
+- **The gate** - the automated check runner (`tillr-gate`) that runs your repository's declared JSON checks against a lane's committed candidate before anything touches the trunk.
+- **Landing** - the atomic squash (`tillr-land`) of a gated candidate onto your trunk branch as one commit under a lock, re-authored to your configured Git identity.
+- **The trunk proof** - the rolling check that runs on the trunk tip after landings to confirm the full suite still passes; when it fails, the loop files a fixer item and holds other landings until the trunk is green.
+- **The whale 🐋** - the coordinating AI session you talk to while `tillr` runs. Instead of typing every command yourself, you tell the whale what you want done: it files items, starts and watches the drain, clears faults, and records delegated decisions under `whale` (accepted beside `owner` in the store). A lane worker builds or checks **one item in one lane**; the whale steers the **whole drain** and never runs inside a lane. Under [Authority, not approval](./reference/authority-not-approval.md#terms), reversible actions stay with the whale while irreversible loss, spending, external publication, and policy choices stay with you.
 
 Two smaller terms also appear in configuration:
 
-- **A seat** — the role a run plays (`build`, `design`, `plan`, `review`, `verify`), independent of which agent program or model fills it.
-- **A backend policy** — a JSON file that maps each seat to a backend entry (an adapter program, a model name, and an effort level).
+- **A seat** - the role a run plays (`build`, `design`, `plan`, `review`, `verify`), independent of which agent program or model fills it.
+- **A backend policy** - a JSON file that maps each seat to a backend entry (an adapter program, a model name, and an effort level).
 
 ---
 
@@ -63,7 +63,7 @@ A **charter** is the layer that turns `tillr`'s core queue and workflow engine i
 
 When you initialize a store without `--definition`, `tillr` uses the built-in **`git-landing`** charter. That default charter sets up six states (`not-started`, `blocked`, `in-queue`, `landed`, `resolved-elsewhere`, `closed`), dispatches items from `in-queue`, checks prerequisites (`design-document`, `design-questions`, `owner-clean`), and finishes items by landing a commit on your trunk branch.
 
-You write a **custom charter** when you want `tillr`'s queue, isolated lanes, workflow graphs, and event tracking for work that does not land in Git — for example, triaging bug reports, running scheduled investigations, or verifying findings through a hook program (`completes: "hook"`). See [Charters: how they work and how to write your own](./guide/charters.md) for a step-by-step walkthrough and a runnable example.
+You write a **custom charter** when you want `tillr`'s queue, isolated lanes, workflow graphs, and event tracking for work that does not land in Git - for example, triaging bug reports, running scheduled investigations, or verifying findings through a hook program (`completes: "hook"`). See [Charters: how they work and how to write your own](./guide/charters.md) for a step-by-step walkthrough and a runnable example.
 
 ---
 
@@ -85,10 +85,10 @@ If you already use `yolo` (`yolo-jail`) on your host machine, you do not need to
 
 Four terms apply to this setup:
 
-- **A `yolo` jail** — an isolated container environment launched by `yolo` where coding agents work against a bind-mounted repository without direct access to your host credentials or home directory.
-- **A pack** — a directory of jail configuration (files, lazy program launchers, and agent skills) that `yolo` delivers into a jail at launch.
-- **User scope vs. workspace scope** — `yolo` keeps pack selection in **user scope** (`~/.config/yolo-jail/config.toml`), never in a repository's `yolo-jail.toml`. Because a workspace config travels with the repository and is agent-editable, `yolo check` refuses a `packs` key in `yolo-jail.toml`. Selecting `yolo-packs/tillr` in user scope makes it available in every workspace you launch, and nothing in the pack runs `tillr` unasked.
-- **A skill** — a `SKILL.md` instruction file delivered into each agent's skill directory that teaches the agent how to follow a specific workflow.
+- **A `yolo` jail** - an isolated container environment launched by `yolo` where coding agents work against a bind-mounted repository without direct access to your host credentials or home directory.
+- **A pack** - a directory of jail configuration (files, lazy program launchers, and agent skills) that `yolo` delivers into a jail at launch.
+- **User scope vs. workspace scope** - `yolo` keeps pack selection in **user scope** (`~/.config/yolo-jail/config.toml`), never in a repository's `yolo-jail.toml`. Because a workspace config travels with the repository and is agent-editable, `yolo check` refuses a `packs` key in `yolo-jail.toml`. Selecting `yolo-packs/tillr` in user scope makes it available in every workspace you launch, and nothing in the pack runs `tillr` unasked.
+- **A skill** - a `SKILL.md` instruction file delivered into each agent's skill directory that teaches the agent how to follow a specific workflow.
 
 ### Selecting `yolo-packs/tillr` on the host
 
@@ -98,7 +98,7 @@ First, inspect what the pack claims before selecting it. From a local clone of `
 
 ```console
 $ yolo pack lint yolo-packs/tillr
-✓ pack ok — 2123 file(s) stage
+✓ pack ok - 2123 file(s) stage
 delivers:
   skills         skills/ → every agent (declared broadcast)  (contributes[12])
 declares 14 claim(s):
@@ -115,7 +115,7 @@ declares 14 claim(s):
   program        tillr-trace  pack tree: programs/tillr-trace
   program        tillr-view  pack tree: programs/tillr-view
   program        tillr-watch  pack tree: programs/tillr-watch
-  skills         → every agent  from skills/ — merged (workspace < built-in < packs < your local pack)
+  skills         → every agent  from skills/ - merged (workspace < built-in < packs < your local pack)
 ```
 
 Next, add the pack on the host in one of two ways:
@@ -184,17 +184,17 @@ tillr-watch  Usage:
 
 *(Observed in this jail on 2026-11-25. In this verification jail, `tillr-loop` and `tillr-trace` were served from the repository's `PATH`-prepended build because the host's rendered pack predated those two launchers; on a freshly applied pack all eleven resolve from `~/.local/bin/`.)*
 
-### Skills delivered by the pack — and skills not in the pack yet
+### Skills delivered by the pack - and skills not in the pack yet
 
 `yolo-packs/tillr` delivers **two** skills into every agent's skill directory:
 
-- **`tillr-operating`** ([`yolo-packs/tillr/skills/tillr-operating/SKILL.md`](../yolo-packs/tillr/skills/tillr-operating/SKILL.md)) — how to operate and recover the drain loop: how the binaries compose across the seven-step loop (`plan → stage → run → judge → land → verify → audit`), which exit code means what, and how to learn flags from each binary's `--help`.
-- **`tillr-designs`** ([`yolo-packs/tillr/skills/tillr-designs/SKILL.md`](../yolo-packs/tillr/skills/tillr-designs/SKILL.md)) — how to read the delivered design documentation snapshot (`~/.local/share/tillr/docs/`), tell what is built versus designed, open, or parked, see which surfaces are stable, and send requests or comments from another repository.
+- **`tillr-operating`** ([`yolo-packs/tillr/skills/tillr-operating/SKILL.md`](../yolo-packs/tillr/skills/tillr-operating/SKILL.md)) - how to operate and recover the drain loop: how the binaries compose across the seven-step loop (`plan → stage → run → judge → land → verify → audit`), which exit code means what, and how to learn flags from each binary's `--help`.
+- **`tillr-designs`** ([`yolo-packs/tillr/skills/tillr-designs/SKILL.md`](../yolo-packs/tillr/skills/tillr-designs/SKILL.md)) - how to read the delivered design documentation snapshot (`~/.local/share/tillr/docs/`), tell what is built versus designed, open, or parked, see which surfaces are stable, and send requests or comments from another repository.
 
 Two things are **not** delivered by the pack today:
 
-- **Other operator skills** — skills an operating agent uses for timed drain check-ins and lane work are not in `yolo-packs/tillr` yet.
-- **Repository-local skills** — [`tillr-prose-style`](../.agents/skills/tillr-prose-style/SKILL.md) (writing readable queue item prose) lives in this repository's `.agents/skills/` directory rather than in the pack.
+- **Other operator skills** - skills an operating agent uses for timed drain check-ins and lane work are not in `yolo-packs/tillr` yet.
+- **Repository-local skills** - [`tillr-prose-style`](../.agents/skills/tillr-prose-style/SKILL.md) (writing readable queue item prose) lives in this repository's `.agents/skills/` directory rather than in the pack.
 
 ### Getting a `pi` with `parked-tool-calls` inside a jail
 
@@ -213,10 +213,10 @@ If `parked-tool-calls` is missing, build `mschulkind-oss/tillr-pi` from its `mai
 
 With the eleven `tillr*` binaries and a compatible `pi` on `PATH`, the existing walkthrough below covers the rest of the setup:
 
-1. **Create a store** in your repository — follow [Creating a store in your own repository](#creating-a-store-in-your-own-repository) (`tillr store init --store .tillr/state.db`).
-2. **Write a backend policy** — follow [Writing a backend policy](#writing-a-backend-policy). When running from the pack without a `tillr` clone, point `adapter` at `~/.local/share/tillr/tillr-run/backends/pi/run-pi` (and pass `--brief-template ~/.local/share/tillr/tillr-run/backends/brief-template.md` if your repository does not carry its own template).
-3. **Probe a backend** before relying on it — run `tillr drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-command>` (see [Three things most likely to go wrong first](#three-things-most-likely-to-go-wrong-first)).
-4. **Start the keeper** — a **keeper** (`tillr drain keep`) is the lightweight supervisor that keeps `tillr drain loop` alive for a checkout without changing any item decision. Start it with `tillr drain keep -- --policy ~/.config/tillr/my-policy.json --lanes 1` (or `just tillr-keep -- --policy ~/.config/tillr/my-policy.json --lanes 1` inside a `tillr` clone), and see [Starting the loop and reading what it prints](#starting-the-loop-and-reading-what-it-prints) and [Where a landed item ends up](#where-a-landed-item-ends-up) to read loop output and inspect landed work.
+1. **Create a store** in your repository - follow [Creating a store in your own repository](#creating-a-store-in-your-own-repository) (`tillr store init --store .tillr/state.db`).
+2. **Write a backend policy** - follow [Writing a backend policy](#writing-a-backend-policy). When running from the pack without a `tillr` clone, point `adapter` at `~/.local/share/tillr/tillr-run/backends/pi/run-pi` (and pass `--brief-template ~/.local/share/tillr/tillr-run/backends/brief-template.md` if your repository does not carry its own template).
+3. **Probe a backend** before relying on it - run `tillr drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-command>` (see [Three things most likely to go wrong first](#three-things-most-likely-to-go-wrong-first)).
+4. **Start the keeper** - a **keeper** (`tillr drain keep`) is the lightweight supervisor that keeps `tillr drain loop` alive for a checkout without changing any item decision. Start it with `tillr drain keep -- --policy ~/.config/tillr/my-policy.json --lanes 1` (or `just tillr-keep -- --policy ~/.config/tillr/my-policy.json --lanes 1` inside a `tillr` clone), and see [Starting the loop and reading what it prints](#starting-the-loop-and-reading-what-it-prints) and [Where a landed item ends up](#where-a-landed-item-ends-up) to read loop output and inspect landed work.
 
 ---
 
@@ -298,11 +298,11 @@ Run `tillr <noun> --help` for one noun's faces.
 
 Two environment variables are required on a fresh clone:
 
-- `TILLR_BUILD_UNPROVED=HEAD` — `just tillr-build` normally builds from `refs/tillr/green`, a
+- `TILLR_BUILD_UNPROVED=HEAD` - `just tillr-build` normally builds from `refs/tillr/green`, a
   ref the loop creates after proving the trunk. A fresh clone has no `refs/tillr/green`, so
   `TILLR_BUILD_UNPROVED=HEAD` bootstraps the first build.
 - **The build output directory variable** (shown above set to
-  `"$HOME/.local/share/tillr-build"`) — the directory where `just tillr-build` writes its `bin/`
+  `"$HOME/.local/share/tillr-build"`) - the directory where `just tillr-build` writes its `bin/`
   output and temporary build clone. Outside a `yolo` jail, point it at any writable directory you
   want to keep the binaries in, then prepend its `bin/` subdirectory to `PATH` so `tillr` and
   `tillr-drain` find their sibling binaries.
@@ -484,19 +484,19 @@ loop: tick 1 dispatch item-request-4aec62684b -> pi-build on item-request-4aec62
 loop: tick gen-1 gate 0.0s over 0 run(s), longest 0.0s of a 330.0s per-run budget (...)
 loop: landed item-request-4aec62684b (<candidate-sha>)
 loop: tick gen-2 gate 0.3s over 1 run(s), longest 0.3s of a 330.0s per-run budget (...)
-loop: stopped after 2 tick(s): queue-drained — ...
+loop: stopped after 2 tick(s): queue-drained - ...
 loop: dispatched 1, landed 1, rejected 0, infra failures 0
 ```
 
-- **`loop: build ...`** — the exact `tillr-drain` build running (`green unknown` is expected for
+- **`loop: build ...`** - the exact `tillr-drain` build running (`green unknown` is expected for
   a `TILLR_BUILD_UNPROVED=HEAD` bootstrap build).
-- **`loop: policy in force ...`** — the SHA-256 digest of your backend policy and which backend
+- **`loop: policy in force ...`** - the SHA-256 digest of your backend policy and which backend
   fills each seat.
-- **`loop: tick 1 dispatch <item-id> -> <backend> on <item-id>`** — the loop staged a worktree in
+- **`loop: tick 1 dispatch <item-id> -> <backend> on <item-id>`** - the loop staged a worktree in
   `.tillr/items/<item-id>/worktree` (or `.tillr/lanes/<item-id>/worktree` on existing checkouts) and started the worker.
-- **`loop: landed <item-id> (<sha>)`** — the candidate passed the gate and was squashed onto your
+- **`loop: landed <item-id> (<sha>)`** - the candidate passed the gate and was squashed onto your
   trunk branch.
-- **`loop: stopped after 2 tick(s): queue-drained`** — nothing else is dispatchable and
+- **`loop: stopped after 2 tick(s): queue-drained`** - nothing else is dispatchable and
   `--exit-when-drained` ended the loop with exit `0`.
 
 *(Known gap: this end-to-end landing output was verified with a local stub `pi` in a temporary
@@ -555,29 +555,29 @@ A landed item leaves three durable traces:
 
 ## 7. Where to go next
 
-- **Charters:** [Charters: how they work and how to write your own](./guide/charters.md) — how
+- **Charters:** [Charters: how they work and how to write your own](./guide/charters.md) - how
   to define custom item states and finish items through a hook without Git landing, with a
   runnable worked example.
-- **For agents:** [Agent operating guide](./guide/agent-guide.md) — exact `tillr` commands,
+- **For agents:** [Agent operating guide](./guide/agent-guide.md) - exact `tillr` commands,
   exit codes, and the rules an agent operating `tillr` must follow.
-- **Design and implementation status:** [tillr designs: what is built, what is designed, and what is still open](./tillr/design-status.md) — the index of every design and reference document and whether each piece is built today.
+- **Design and implementation status:** [tillr designs: what is built, what is designed, and what is still open](./tillr/design-status.md) - the index of every design and reference document and whether each piece is built today.
 - **Reference documents:**
-  - [Authority, not approval](./reference/authority-not-approval.md) — which decisions belong to the whale, which belong to the owner, and why a judge never judges its own work.
-  - [Gate](./reference/gate.md) — how check declarations, fast and heavy tiers, remembered passes, and the trunk fixer work.
-  - [Gate check rules](./reference/gate-check-rules.md) — the rules for red checks, recorded assertions, set-aside checks, and commit citations.
-  - [Item graphs](./reference/tillr-item-graphs.md) — how tracked JSON workflows expand into graphs of agent and command nodes.
-  - [Item states](./reference/tillr-item-states.md) — the item lifecycle states and frozen criteria.
-  - [Queue persistence](./reference/tillr-queue-persistence.md) — how `tillr item sync` reads item blocks from Markdown documents and retires them on landing.
-  - [Drain successor](./reference/tillr-drain-successor.md) — how the planner derives each item's next step from the store without clocks.
-  - [Build-commit continuation](./reference/tillr-build-commit.md) — how the drain resumes a build run that exits with uncommitted changes.
-  - [Run wall](./reference/run-wall-ruling.md) — why runs have no default wall-clock timeout and committed candidates are always judged.
-  - [Restart](./reference/tillr-restart.md) — how `.tillr.toml`, in-place restarts, and post-landing roll and push work.
-  - [Refused push](./reference/tillr-refused-push.md) — how the drain handles a rejected push and replays unpublished landings.
-  - [Store contention](./reference/tillr-store-contention.md) — why write transactions avoid Git or file I/O and how contention is traced.
-  - [Designer sessions](./reference/tillr-designer-sessions.md) — how review comments enter design sessions and receive replies.
-  - [Claude backend](./reference/tillr-claude-backend.md) — how the `run-claude` adapter runs headless sessions and handles quota windows.
-  - [Backend adapters and the Muse backend](./reference/tillr-muse-backend.md) — the adapter contract, brief staging, write-boundary snapshots, and failover.
-  - [Distribution](./reference/tillr-distribution.md) — how the `yolo` pack delivers the `tillr` binaries and documentation snapshot.
-  - [Observatory truthfulness and primitives](./reference/observatory-design.md) — how the read-only observatory server maintains count parity with the CLI.
-  - [Observatory pages and read faces](./reference/observatory-redesign.md) — the observatory web routes, waiting classes, and run waterfalls.
-  - [Observatory actions](./reference/observatory-actions.md) — how queue reordering and idea intake work over HTTP.
+  - [Authority, not approval](./reference/authority-not-approval.md) - which decisions belong to the whale, which belong to the owner, and why a judge never judges its own work.
+  - [Gate](./reference/gate.md) - how check declarations, fast and heavy tiers, remembered passes, and the trunk fixer work.
+  - [Gate check rules](./reference/gate-check-rules.md) - the rules for red checks, recorded assertions, set-aside checks, and commit citations.
+  - [Item graphs](./reference/tillr-item-graphs.md) - how tracked JSON workflows expand into graphs of agent and command nodes.
+  - [Item states](./reference/tillr-item-states.md) - the item lifecycle states and frozen criteria.
+  - [Queue persistence](./reference/tillr-queue-persistence.md) - how `tillr item sync` reads item blocks from Markdown documents and retires them on landing.
+  - [Drain successor](./reference/tillr-drain-successor.md) - how the planner derives each item's next step from the store without clocks.
+  - [Build-commit continuation](./reference/tillr-build-commit.md) - how the drain resumes a build run that exits with uncommitted changes.
+  - [Run wall](./reference/run-wall-ruling.md) - why runs have no default wall-clock timeout and committed candidates are always judged.
+  - [Restart](./reference/tillr-restart.md) - how `.tillr.toml`, in-place restarts, and post-landing roll and push work.
+  - [Refused push](./reference/tillr-refused-push.md) - how the drain handles a rejected push and replays unpublished landings.
+  - [Store contention](./reference/tillr-store-contention.md) - why write transactions avoid Git or file I/O and how contention is traced.
+  - [Designer sessions](./reference/tillr-designer-sessions.md) - how review comments enter design sessions and receive replies.
+  - [Claude backend](./reference/tillr-claude-backend.md) - how the `run-claude` adapter runs headless sessions and handles quota windows.
+  - [Backend adapters and the Muse backend](./reference/tillr-muse-backend.md) - the adapter contract, brief staging, write-boundary snapshots, and failover.
+  - [Distribution](./reference/tillr-distribution.md) - how the `yolo` pack delivers the `tillr` binaries and documentation snapshot.
+  - [Observatory truthfulness and primitives](./reference/observatory-design.md) - how the read-only observatory server maintains count parity with the CLI.
+  - [Observatory pages and read faces](./reference/observatory-redesign.md) - the observatory web routes, waiting classes, and run waterfalls.
+  - [Observatory actions](./reference/observatory-actions.md) - how queue reordering and idea intake work over HTTP.

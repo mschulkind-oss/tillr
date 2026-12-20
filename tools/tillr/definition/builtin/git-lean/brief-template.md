@@ -1,4 +1,4 @@
-# {{ITEM_ID}} — {{TITLE}}
+# {{ITEM_ID}} - {{TITLE}}
 
 You are running unattended: nobody reads or answers your messages while you work. Keep
 working with tools until the goal in **Report shape** is met or one of the obstacles it

@@ -25,13 +25,13 @@ vantage:
 
 > **In short.** Before `conflict-answer@v1` spends a `review`-seat LLM run on `check`, `(*Loop).settleConflictAnswerMechanical` runs a fourth free mechanical stage: a pure, language-agnostic diff linter in `tools/tillr-drain/internal/conflictcheck/` that checks non-carved-out backticked repository file paths and file-anchored or repo-package-qualified symbol references against the candidate worktree at `head_sha`. Any contradiction fails fast through the existing `answer-contradiction` settlement path (resuming `answer`'s warm session and escalating identical repeats); zero findings pass through unchanged to the full LLM `check` stage.
 
-**Why it matters.** Factual errors in committed `docs/` conflict answers — citing nonexistent repository paths or wrong symbol/type names — can be caught deterministically in milliseconds before invoking an LLM `review` session, while keeping the LLM `check` node as the complete semantic safety net for all five closed categories.
+**Why it matters.** Factual errors in committed `docs/` conflict answers - citing nonexistent repository paths or wrong symbol/type names - can be caught deterministically in milliseconds before invoking an LLM `review` session, while keeping the LLM `check` node as the complete semantic safety net for all five closed categories.
 
 **The shape.** Add new pure linting types and functions (`LintInputs`, `RootLintInputs`, `LintAnswerDiff`) in [`tools/tillr-drain/internal/conflictcheck/`](../../tools/tillr-drain/internal/conflictcheck/) reusing `NormalizePath`, `RootExists`, `RootReadFile`, `RootSymbolExists`, `containsSymbol`, `Contradiction`, `ContradictionKey`, and `FormatContradictions`, and invoke `LintAnswerDiff` from `(*Loop).settleConflictAnswerMechanical` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go).
 
 **Cost.** Zero new binaries, zero store schema changes, zero workflow JSON schema changes in [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json), zero new domain `.go` files in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/) (preserving `TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)), and zero Go-only AST dependencies in `tillr-drain` core.
 
-**Start at [Section 1](#1-placement-in-conflict-answerv1-d-capsl1)** — where the pre-check sits in the `answer`-stage settlement sequence and why it fails open to the LLM `check` node on pass.
+**Start at [Section 1](#1-placement-in-conflict-answerv1-d-capsl1)** - where the pre-check sits in the `answer`-stage settlement sequence and why it fails open to the LLM `check` node on pass.
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), standing owner rulings ([language-agnostic core and markup-light design docs](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), [no tillr leakage into tracked documents](../reference/operating-rulings.md#39-no-tillr-leakage-into-repository-documents)) and the settled [`conflict-answer@v1`](../reference/tillr-conflict-answer-check.md) contract prune every incompatible option and settle all design boundaries; designer's decisions [`D-CAPSL1`](#D-CAPSL1)–[`D-CAPSL5`](#D-CAPSL5) remain open to owner review and overturn.
 
@@ -66,11 +66,11 @@ Under [Section 2.2 of Operating rulings](../reference/operating-rulings.md#22-ke
 Add the following new types and functions for the builder to implement in `tools/tillr-drain/internal/conflictcheck/` (in `conflictcheck.go` or a new `lint.go` file in the same package):
 
 - **`LintInputs` (new struct):**
-  - `Exists func(string) bool` — reports whether a normalized repo-relative path exists at `head_sha` (defaults to `RootExists(root)`).
-  - `ReadFile func(string) ([]byte, error)` — reads a normalized repo-relative file at `head_sha` (defaults to `RootReadFile(root)`).
-  - `SymbolExists func(string) bool` — reports whether a qualified symbol exists in non-`docs/` repository files at `head_sha` (defaults to a single-pass cached lookup with `RootSymbolExists` semantics).
-  - `RootDirs map[string]bool` — existing top-level directory names at `head_sha` (excluding `.git`, `.tillr`, `.forks`, `node_modules`, `vendor`).
-  - `PackageDirs map[string][]string` — maps each non-`docs/` directory basename (such as `conflictcheck`, `drain`, `item`, `store`, `run`, `workflow`) to its repo-relative directory path(s) at `head_sha`.
+  - `Exists func(string) bool` - reports whether a normalized repo-relative path exists at `head_sha` (defaults to `RootExists(root)`).
+  - `ReadFile func(string) ([]byte, error)` - reads a normalized repo-relative file at `head_sha` (defaults to `RootReadFile(root)`).
+  - `SymbolExists func(string) bool` - reports whether a qualified symbol exists in non-`docs/` repository files at `head_sha` (defaults to a single-pass cached lookup with `RootSymbolExists` semantics).
+  - `RootDirs map[string]bool` - existing top-level directory names at `head_sha` (excluding `.git`, `.tillr`, `.forks`, `node_modules`, `vendor`).
+  - `PackageDirs map[string][]string` - maps each non-`docs/` directory basename (such as `conflictcheck`, `drain`, `item`, `store`, `run`, `workflow`) to its repo-relative directory path(s) at `head_sha`.
 - **`RootLintInputs(root string) LintInputs` (new function):** Walks `root` once (skipping `.git`, `.tillr`, `.forks`, `node_modules`, `vendor`) to populate `RootDirs`, `PackageDirs`, `Exists`, `ReadFile`, and a cached `SymbolExists` closure so linting a diff with many cited symbols performs one filesystem pass rather than re-walking the tree per symbol.
 - **`LintAnswerDiff(diff string, in LintInputs) []Contradiction` (new function):** Parses the unified diff `candBase..head` file by file (`+++ b/<docPath>`) and inspects only **added lines** (`+` prefix, excluding `+++` headers) in changed `docs/` files.
 
@@ -79,7 +79,7 @@ Add the following new types and functions for the builder to implement in `tools
 - **Fenced code block exclusion:** For each changed `docs/` file in the diff, resolve each added line's 1-based target line number from its `@@ -oldStart,oldCount +newStart,newCount @@` hunk header. When `in.ReadFile(docPath)` succeeds, scan the file once for triple-backtick (```` ``` ````) and triple-tilde (`~~~`) fence toggles so added lines inside fenced code blocks (example payloads, proposed code snippets, shell commands) are skipped even when a diff hunk begins mid-fence. If `in.ReadFile` is nil or returns an error (such as in a pure diff-only unit test), fall back to tracking fence toggles across the hunk's context and added lines.
 - **Inline code extraction:** On each non-fenced added line, extract inline single-backtick spans (`` `...` ``). Ignore empty spans, spans containing whitespace (multi-word commands or prose), URLs (`http://`, `https://`, `mailto:`), CLI flags starting with `-`, environment variables starting with `$`, and spans containing placeholder or glob characters (`<`, `>`, `*`, `?`, `{`, `}`, `...`, `[`, `]`, `~`).
 
-### 2.3 Rule A — Backticked repository file paths (`missing-path`)
+### 2.3 Rule A - Backticked repository file paths (`missing-path`)
 
 A backticked token is checked as a repository file path candidate when, after splitting off any trailing `#fragment` or `:line` suffix (preserving `#fragment` for Rule B):
 
@@ -97,7 +97,7 @@ Each failing candidate emits a `Contradiction` with:
 - `SymbolOrKey`: `cleanPath`
 - `Actual`: `"path <cleanPath> does not exist at head_sha (if this is a new file to create, state explicitly on the line that it is new or to be created)"`
 
-### 2.4 Rule B — Referenced symbols and types (`wrong-symbol-or-type`)
+### 2.4 Rule B - Referenced symbols and types (`wrong-symbol-or-type`)
 
 Because the pre-check fails fast before the LLM `check` stage, symbol linting must have near-zero false positives. It therefore checks **two high-precision citation forms** on non-fenced, non-carved-out added lines:
 
@@ -130,7 +130,7 @@ Because the pre-check fails fast before the LLM `check` stage, symbol linting mu
 - **Rejected alternatives (from the conflict brief):**
   1. *Exempt paths/symbols added in the answer's own diff:* rejected because `answer` is write-fenced to `docs/` and does not commit Go/source files (while newly added `docs/` files already exist at `head_sha` and pass `Exists`).
   2. *Require an explicit fixed marker syntax for new files/symbols:* rejected as forbidden by standing rulings [Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light) and [Section 3.9](../reference/operating-rulings.md#39-no-tillr-leakage-into-repository-documents).
-  3. *Flag every absent path/symbol unconditionally and leave false positives to the LLM `check` stage:* rejected as self-contradictory — failing fast prevents `check` from running, and [`D-CA6`](../reference/tillr-conflict-answer-check.md#D-CA6) escalates an identical repeat to `owner`.
+  3. *Flag every absent path/symbol unconditionally and leave false positives to the LLM `check` stage:* rejected as self-contradictory - failing fast prevents `check` from running, and [`D-CA6`](../reference/tillr-conflict-answer-check.md#D-CA6) escalates an identical repeat to `owner`.
 
 ---
 

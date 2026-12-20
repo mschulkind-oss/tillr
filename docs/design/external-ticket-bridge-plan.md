@@ -1,5 +1,5 @@
 ---
-title: "External ticket bridge — implementation plan"
+title: "External ticket bridge - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-20
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# External ticket bridge — implementation plan
+# External ticket bridge - implementation plan
 
 **Design:** [`external-ticket-bridge.md`](./external-ticket-bridge.md)
 
@@ -76,7 +76,7 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
 - **Creates:** `tools/tillr-drain/internal/ticketbridge`
 - **Verify:** `go -C tools/tillr-bridge test ./... -timeout 60s && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/ticketbridge ./drain -run 'TicketBridge|Outbox|NeedsInfo|Land' && go -C tools/tillr run ./cmd/pack-sync-check`
 - **Criteria:**
-  - **c1:** Add `tools/tillr-drain/internal/ticketbridge` (with `doc.go` `// tillr-arch:` header) to supervise `tillr-bridge` when `[[tickets.bridge]]` is configured — forwarding `--policy` (from `LoopConfig.PolicyRef`), `--lane-root` (from `LoopConfig.LaneRoot`), and `--run-bin` (from `ProcessSteps.RunBin` / `TILLR_RUN_BIN`) when non-empty to `tillr-bridge watch` — and atomically enqueue `external_ticket_outbox` updates on item lifecycle transitions: optional `in_progress` (`sync_in_progress`), `needs_info` (on `ObstacleOwner`, `ObstacleAccess`, or blocking open question), `resolved` (with `landings.trunk_after` commit SHA), and `declined` (on `item.Close`) ([`D-ETB5`](./external-ticket-bridge.md#D-ETB5), [`D-ETB4`](./external-ticket-bridge.md#D-ETB4)).
+  - **c1:** Add `tools/tillr-drain/internal/ticketbridge` (with `doc.go` `// tillr-arch:` header) to supervise `tillr-bridge` when `[[tickets.bridge]]` is configured - forwarding `--policy` (from `LoopConfig.PolicyRef`), `--lane-root` (from `LoopConfig.LaneRoot`), and `--run-bin` (from `ProcessSteps.RunBin` / `TILLR_RUN_BIN`) when non-empty to `tillr-bridge watch` - and atomically enqueue `external_ticket_outbox` updates on item lifecycle transitions: optional `in_progress` (`sync_in_progress`), `needs_info` (on `ObstacleOwner`, `ObstacleAccess`, or blocking open question), `resolved` (with `landings.trunk_after` commit SHA), and `declined` (on `item.Close`) ([`D-ETB5`](./external-ticket-bridge.md#D-ETB5), [`D-ETB4`](./external-ticket-bridge.md#D-ETB4)).
   - **c2:** Implement per-`(bridge_name, external_id)` serialized outbox draining in `tillr-bridge` with exponential backoff (`5s`..`300s`), permanent-4xx immediate dead-lettering, `max_outbox_attempts` dead-lettering emitting a `bridge-outbox-stalled` watch alert, and inbound `needs_info` reply ingestion that appends requester context and unblocks the item.
   - **c3:** Tests verify ordering serialization, `trunk_after` SHA propagation, `needs_info` round-trip unblocking, dead-letter alerting, `ticketbridge` `--policy`/`--lane-root`/`--run-bin` forwarding, and `TestArchitecture`; `just format` and `just pack-sync` pass.
 

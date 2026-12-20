@@ -97,7 +97,7 @@ How a request is worded does not decide how hard the work is. When a filed reque
 | Filing reader | Report flaws in `filing-read.json` for requests skipping planning | Write repository files or record amendments | Read-only run |
 | Operator / whale | File; call `amend-call`; edit open items in place (single or batch) | Author an amendment record directly; edit terminal items | `RecordAmendment` accepts design-run output; `EditItem` rejects terminal items and requires `--by` |
 | Drain | Validate and record amendments, deferrals, and calls; cancel stale active runs on edit | Author amendment prose | Copies validated statements or refuses them whole |
-| Owner | Release a deferred case (`release-deferred`); overturn any decision here | — | Dated verbatim `--owner-words` required on release |
+| Owner | Release a deferred case (`release-deferred`); overturn any decision here | - | Dated verbatim `--owner-words` required on release |
 
 ### 1.3 What an amendment may not do
 
@@ -139,7 +139,7 @@ Calls arriving while another call is pending coalesce onto the pending call so o
 
 ### 2.3 Plan flaws go straight to the planner
 
-When any writing stage in a workflow with a reachable `plan` step — including a first-pass build worker with no prior return — ends `RESULT: blocked` with `OBSTACLE: definition` whose `EVIDENCE` begins `plan-wrong:` (case-insensitive) or includes a `PLAN-WRONG:` line, `builderPlanWrong` (`tools/tillr-drain/drain/verify_return.go`) routes directly to `RefusalPlanWrong` → `plan` without recording `item.conflict` or dispatching `design`. Node write-scope enforcement stays intact.
+When any writing stage in a workflow with a reachable `plan` step - including a first-pass build worker with no prior return - ends `RESULT: blocked` with `OBSTACLE: definition` whose `EVIDENCE` begins `plan-wrong:` (case-insensitive) or includes a `PLAN-WRONG:` line, `builderPlanWrong` (`tools/tillr-drain/drain/verify_return.go`) routes directly to `RefusalPlanWrong` → `plan` without recording `item.conflict` or dispatching `design`. Node write-scope enforcement stays intact.
 
 ---
 
@@ -155,7 +155,7 @@ An `AmendmentStatement` (`tools/tillr-item/item/amendment.go`) contains:
 4. **Criteria:** per-criterion action (`keep`, `replace`, or `move`) covering every filer criterion.
 5. **Design sections:** cited `docs/` sections when a design document also changed.
 
-When a filed request on a non-`design` seat (`build`, `edit`, `docs`, `test-write`, or `tricky`) asks to edit or delete files under `docs/design/` — which `DesignDocumentRule` and `CarriesDesignDocumentRule` (`tools/tillr-drain/internal/stager/stage.go`) reserve to the `design` seat, matching `planDesignGraduations` assigning `Seat: "design"` (`tools/tillr-item/item/sync_design.go`) — an `F1` amendment keeps non-`docs/design/` deliverables (such as `docs/reference/`, `docs/tillr/`, `tools/`, and synced mirrors) on the item and records the `docs/design/` edits or deletions under `readings[].share_seat: "design"` (per `P3`).
+When a filed request on a non-`design` seat (`build`, `edit`, `docs`, `test-write`, or `tricky`) asks to edit or delete files under `docs/design/` - which `DesignDocumentRule` and `CarriesDesignDocumentRule` (`tools/tillr-drain/internal/stager/stage.go`) reserve to the `design` seat, matching `planDesignGraduations` assigning `Seat: "design"` (`tools/tillr-item/item/sync_design.go`) - an `F1` amendment keeps non-`docs/design/` deliverables (such as `docs/reference/`, `docs/tillr/`, `tools/`, and synced mirrors) on the item and records the `docs/design/` edits or deletions under `readings[].share_seat: "design"` (per `P3`).
 
 Each amendment is the full current reading; later amendments supersede earlier ones while every prior amendment remains stored. Recording is atomic in one `store.Tx` and idempotent on `(item_id, content_hash)`.
 
@@ -186,7 +186,7 @@ When `RecordAmendment` includes `deferred_cases` (`tools/tillr-item/item/amendme
 
 ## 4. In-place editing of open items with audit history
 
-Under [`OQ-RA2`](#8-why-its-this-way), open (non-terminal) items may be edited in place — singly via `EditItem` or in batch via `EditItemsBatch` (`tools/tillr-item/item/edit.go`; CLI `tillr item edit`) — preserving the item's `item_id`, lane history, and dependency edges:
+Under [`OQ-RA2`](#8-why-its-this-way), open (non-terminal) items may be edited in place - singly via `EditItem` or in batch via `EditItemsBatch` (`tools/tillr-item/item/edit.go`; CLI `tillr item edit`) - preserving the item's `item_id`, lane history, and dependency edges:
 
 - **Editable fields:** `request_words` (recomputing `words_hash` and `input_hash`), `title`, `task`, non-standard `criteria`, `seat`, `allowed_paths`, `workflow`, and `express`.
 - **Refusals:** closed, landed, or withdrawn items; missing `--by` actor; forbidden actors (`worker`, `verifier`); edits to standard criteria (`c1`–`c4`); declared `allowed_paths` violating `config/tillr/deny-list.json` (`denied-path`); and edits exceeding `MaxRequestCriteria`.
@@ -239,7 +239,7 @@ Verified at `2107a1b865db213049fe5ca16885fd2a29306eac`.
 
 ## 8. Why it's this way
 
-`R-RA1`, [`OQ-RA1`](#8-why-its-this-way), and [`OQ-RA2`](#8-why-its-this-way) are owner rulings; `D-RA*` rows are designer decisions open to owner overturn. Only decisions a maintainer might otherwise undo — or IDs cited in code comments and sibling documents — are retained here.
+`R-RA1`, [`OQ-RA1`](#8-why-its-this-way), and [`OQ-RA2`](#8-why-its-this-way) are owner rulings; `D-RA*` rows are designer decisions open to owner overturn. Only decisions a maintainer might otherwise undo - or IDs cited in code comments and sibling documents - are retained here.
 
 | ID | Ruling / rationale |
 | :--- | :--- |

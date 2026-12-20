@@ -33,7 +33,7 @@ vantage:
 **Terms used here.**
 
 - *Lost history*: the old trunk tip the loop recorded before trunk moved to a commit that does not contain it. The *lost range* is every commit from `merge-base(lost, tip)` (exclusive) to the lost tip.
-- *Recorded trunk landing*: a commit in the set `(*Loop).reconcileRewrittenLandings` builds in `tools/tillr-drain/drain/trunk_rewrite.go` — `landings` rows with `result = 'landed'` and a non-empty `trunk_after`, patch-ref deliveries (`base_ref` under `refs/heads/patch/`) left out, each `trunk_after` resolved through `heavy.RewriteResolve`.
+- *Recorded trunk landing*: a commit in the set `(*Loop).reconcileRewrittenLandings` builds in `tools/tillr-drain/drain/trunk_rewrite.go` - `landings` rows with `result = 'landed'` and a non-empty `trunk_after`, patch-ref deliveries (`base_ref` under `refs/heads/patch/`) left out, each `trunk_after` resolved through `heavy.RewriteResolve`.
 - *Already-applied commit* (a term this document coins): a single-parent lost commit outside that set whose own change, replayed onto the new tip, leaves the tip's tree unchanged.
 - *Proved pointer*: the ref `refs/tillr/green` (`GreenRef`), which names the newest trunk commit the heavy checks passed on.
 

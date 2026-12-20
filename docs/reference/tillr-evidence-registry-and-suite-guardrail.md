@@ -32,7 +32,7 @@ tags:
   - guardrails
   - testing
   - reference
-summary: "How one input-bound evidence registry under <git-common-dir>/tillr-gate/evidence/ is shared by the gate, fixer gate, trunk proof, base replay, and worker briefs — paired with a two-seam guardrail in tillr-gate shards and the lane go shim that stops lane workers from running whole module suites."
+summary: "How one input-bound evidence registry under <git-common-dir>/tillr-gate/evidence/ is shared by the gate, fixer gate, trunk proof, base replay, and worker briefs - paired with a two-seam guardrail in tillr-gate shards and the lane go shim that stops lane workers from running whole module suites."
 related:
   - ./gate.md
   - ./tillr-judge-and-lifecycle.md
@@ -208,12 +208,12 @@ All stages honor contradicted checks ([`OQ-ER3`](#OQ-ER3)) and tracked `disabled
 
 The guardrail is active whenever `TILLR_RUN_ID` is set (every worker, verify, and review session; never set by the gate, trunk proof, or an operator's shell, `D-ER5`):
 
-1. **Seam A — `tillr-gate shards`** ([`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go), [`tools/tillr-gate/shards/cli.go`](../../tools/tillr-gate/shards/cli.go)):
+1. **Seam A - `tillr-gate shards`** ([`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go), [`tools/tillr-gate/shards/cli.go`](../../tools/tillr-gate/shards/cli.go)):
    - Synthetic modules outside the repository (such as `$TMPDIR` or scratch test fixtures) run normally.
    - `--slot-class proof` is refused.
    - Whole-module shard runs on a repository or `.forks` module exit `1` unless a loop-staged single-use grant authorizes `(run_id, module)` on the ordinary slot class ([Section 6.3](#63-single-use-grants-oq-er2)).
    - `--cache` is refused on a repository module (`D-ER9`, `CheckCachedWorkerRefusal` in [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go)), read before the child environment is scrubbed.
-2. **Seam B — `go` shim on lane `PATH`** ([`tools/tillr-run/shims/bin/go`](../../tools/tillr-run/shims/bin/go), [`tools/tillr-run/shims/lib/go.sh`](../../tools/tillr-run/shims/lib/go.sh)): shares the `tools/tillr-run/shims/` directory and `config.env` with [the lane-shim design](tillr-lane-shims.md) and refuses ungranted `go run ... tillr-gate shards`, unnarrowed `go test ./...`, and unnarrowed `> 25`-test package runs on repository modules.
+2. **Seam B - `go` shim on lane `PATH`** ([`tools/tillr-run/shims/bin/go`](../../tools/tillr-run/shims/bin/go), [`tools/tillr-run/shims/lib/go.sh`](../../tools/tillr-run/shims/lib/go.sh)): shares the `tools/tillr-run/shims/` directory and `config.env` with [the lane-shim design](tillr-lane-shims.md) and refuses ungranted `go run ... tillr-gate shards`, unnarrowed `go test ./...`, and unnarrowed `> 25`-test package runs on repository modules.
 
 | Invocation inside a lane (`TILLR_RUN_ID` set) | Verdict | Reason |
 | :--- | :--- | :--- |
@@ -272,7 +272,7 @@ Verified at `e8603fc98c08470a05190aca5a20b2320b62eb31`.
 | ID | Ruling / rationale | Date |
 | :--- | :--- | :--- |
 | <a id="OQ-ER1"></a>[`OQ-ER1`](#OQ-ER1) | **Owner ruling (Option A):** Keep evidence-registry write authority strictly outside worker lanes (no agent session can mark a gate check as passed); if a workflow feels tempted to rely on in-lane proof publication (Option B), surface that as a tooling gap to fix so lanes have simple, efficient tools instead. Owner's verbatim words: *"A, and if there's a reason why we'd be tempted to go for B, we need to surface this for fixing because something else is wrong. we should be able to provide simple and efficient tools for these lanes."* Closed Phase 6 with no code changes beyond `TILLR_RUN_ID` write skipping. | 2026-12-02, owner |
-| <a id="OQ-ER2"></a>[`OQ-ER2`](#OQ-ER2) | **Owner ruling:** Whole-suite runs are never self-served in lanes — compile-check for the whole module, the gate with return to the warm session for full suites, and explicit loop-written single-use item or operator grants only. | 2026-11-20, owner |
+| <a id="OQ-ER2"></a>[`OQ-ER2`](#OQ-ER2) | **Owner ruling:** Whole-suite runs are never self-served in lanes - compile-check for the whole module, the gate with return to the warm session for full suites, and explicit loop-written single-use item or operator grants only. | 2026-11-20, owner |
 | <a id="OQ-ER3"></a>[`OQ-ER3`](#OQ-ER3) | **Owner ruling:** A contradicted check is disabled, one repair item is filed for it, and it blocks nothing: *"The correct move for a flaky test is disable it, file an item to fix it, and don't let it block anything. It is not considered green, but it also doesn't let you block other things."* Mechanism in [the gate reference](./gate.md#a-contradicted-check-is-disabled). | 2026-11-21, owner |
 | <a id="D-ER1"></a>**D-ER1** | **Designer's decision (owner may overturn):** Entries are check evidence written outside a worker run on a clean checkout, or review evidence handed back to the writer and never used to skip a check; a worker's claims never enter the registry. | 2026-11-20, designer |
 | <a id="D-ER2"></a>**D-ER2** | **Designer's decision (owner may overturn):** Tree checks bind to an input fingerprint and change checks to `(base, head_tree)`; observed timestamps are for ordering and audit, never wall-clock expiry. | 2026-11-20, designer |

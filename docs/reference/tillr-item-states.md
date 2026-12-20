@@ -122,7 +122,7 @@ or withdraws a candidate.
 
 ## What freezes
 
-Three state names — `abandoned`, `deleted` and `in-progress` — are frozen:
+Three state names - `abandoned`, `deleted` and `in-progress` - are frozen:
 a stored row holding one stays readable and can move to a declared state, and
 no write may produce one (`checkState` in
 [`lifecycle_policy.go`](../../tools/tillr-item/item/lifecycle_policy.go)). A

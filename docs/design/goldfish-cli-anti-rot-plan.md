@@ -1,5 +1,5 @@
 ---
-title: "Goldfish CLI Anti-Rot: Starter goldfish.json Probes, Level-2 Verification Tests, and Gate Wiring — implementation plan"
+title: "Goldfish CLI Anti-Rot: Starter goldfish.json Probes, Level-2 Verification Tests, and Gate Wiring - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-10
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit cfe2d632891b: single-commit build slice (gar1) adding repository-root goldfish.json starter probes for statemap and all 14 tillr* CLIs, fast manifest test TestGoldfishManifestValid (with scoped Landlock read_tests edge), build-tagged black-box test TestGoldfishCLIAntiRot (Layer A pure-Go probes plus Layer B goldfish check --level N), and heavy gate check tools/gate/checks/goldfish-cli.json, with zero open-question waits."
 ---
 
-# Goldfish CLI Anti-Rot: Starter `goldfish.json` Probes, Level-2 Verification Tests, and Gate Wiring — implementation plan
+# Goldfish CLI Anti-Rot: Starter `goldfish.json` Probes, Level-2 Verification Tests, and Gate Wiring - implementation plan
 
 **Design:** [`goldfish-cli-anti-rot.md`](./goldfish-cli-anti-rot.md)
 **Tree surveyed at:** `cfe2d632891b` (2026-12-10)
@@ -26,7 +26,7 @@ All decisions ([`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](./gold
 
 ## Map and traps
 
-- **Parent env for `goldfish` launcher shims:** When invoking `goldfish check <bin> --level <N> --probes <repo>/goldfish.json --output json` in Layer B, pass `os.Environ()` (do **not** strip `HOME` or `PATH` from the `goldfish` process itself — `~/.yolo/bin/launch/goldfish` needs parent `HOME`/`PATH` to locate its real binary, while `goldfish check` isolates `HOME` and `cwd` for the target binary internally). Only Layer A's direct invocations of the built `statemap`/`tillr*` binaries isolate `HOME` and `cwd` via `t.TempDir()`.
+- **Parent env for `goldfish` launcher shims:** When invoking `goldfish check <bin> --level <N> --probes <repo>/goldfish.json --output json` in Layer B, pass `os.Environ()` (do **not** strip `HOME` or `PATH` from the `goldfish` process itself - `~/.yolo/bin/goldfish` needs parent `HOME`/`PATH` to locate its real binary, while `goldfish check` isolates `HOME` and `cwd` for the target binary internally). Only Layer A's direct invocations of the built `statemap`/`tillr*` binaries isolate `HOME` and `cwd` via `t.TempDir()`.
 - **Build tag for Landlock hygiene:** Place `//go:build goldfish_cli` on `tools/gate/goldfish_cli_test.go` so `go-test-gate` shards stay fast and do not need Landlock read access to `tools/statemap/` or `tools/tillr-*`. Keep `tools/gate/goldfish_manifest_test.go` untagged, and add `"goldfish.json"` to `tools/gate/checks/go-test-gate.json` `reads` and to `tools/gate/go-test-edges.json` under `github.com/mschulkind-oss/tillr-repo-gate` (`reads` and `read_tests["goldfish.json"]: ["TestGoldfishManifestValid"]`).
 - **Verify actual `goldfish_level` on HEAD:** Do not edit production `tillr*` or `statemap` CLI code in `gar1`. Measure each `tillr*` binary against `goldfish check <bin> --level 1 --output json` (and `--level 2` if any binary has wired `__schema` by build time) and record the highest passing `goldfish_level` (`2`, `1`, or `0`), while keeping `statemap` locked at `goldfish_level: 2`.
 - **Keep `tools: ["sh", "go", "git"]` on `tools/gate/checks/goldfish-cli.json`:** Do not list `"goldfish"` in `tools` so environments without `goldfish` on `PATH` still run and judge Layer A instead of reporting `could not judge`.

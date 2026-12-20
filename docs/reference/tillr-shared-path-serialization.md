@@ -17,7 +17,7 @@ covers:
   - tools/tillr-run/native/fence.go
   - tools/tillr-view/waiting.go
 tags: [tillr, drain, dispatch, concurrency, landing, reference]
-summary: "How tillr-drain normalizes exact repository-relative write paths and 1-to-1 pack-mirror companions, resolves path claims across four sources, releases read-only prefix lanes and refreshes first-write bases to trunk tip, forbids do-it-now commits in read-only stages, mechanically pre-rebases ungated candidates only when trunk touched their files, and reclaims stranded same-owner examination claims and stale item-lane leases — while recording that pre-dispatch shared-path-held holds were removed in f2217ef5."
+summary: "How tillr-drain normalizes exact repository-relative write paths and 1-to-1 pack-mirror companions, resolves path claims across four sources, releases read-only prefix lanes and refreshes first-write bases to trunk tip, forbids do-it-now commits in read-only stages, mechanically pre-rebases ungated candidates only when trunk touched their files, and reclaims stranded same-owner examination claims and stale item-lane leases - while recording that pre-dispatch shared-path-held holds were removed in f2217ef5."
 vantage:
   status-chip: true
 ---

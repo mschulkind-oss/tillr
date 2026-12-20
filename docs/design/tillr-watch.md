@@ -58,9 +58,9 @@ for how `tillr` ships its own rules and merges a consumer's, and
 sorted rule catalog.
 
 **Needs your ruling:** None in [Section 8](#8-open-questions); the designer's decisions in the
-[decision ledger](#9-decision-ledger) — including [D-TW83](#D-TW83) to [D-TW88](#D-TW88) on shipped
+[decision ledger](#9-decision-ledger) - including [D-TW83](#D-TW83) to [D-TW88](#D-TW88) on shipped
 versus repository watch rules and [D-TW89](#D-TW89) on live processes under an ended run's scratch
-directory — have no owner ruling on the mechanism and may be overturned.
+directory - have no owner ruling on the mechanism and may be overturned.
 
 **Reads with:** [`tillr-state-machines.md`](./tillr-state-machines.md) (prevention),
 [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) and
@@ -430,11 +430,11 @@ Under the designer's classification ([D-TW83](#D-TW83), not yet built; the owner
 - **1 file (1 rule) describes one repository's own content and stays in that repository's
   `config/tillr/watch/`.** `drain-pi-build-stale.toml`
   (`drain-pi-build-stale`) watches `drain.pi-build-stale` and `drain.pi-build-current` and directs
-  the operator to `refs/heads/patch/pi`, `pi-builds/current.json` and `bin/pi-forks build-pi` —
+  the operator to `refs/heads/patch/pi`, `pi-builds/current.json` and `bin/pi-forks build-pi` -
   artifacts of the consumer repository that maintains the `pi` patch-series fork
   (`git for-each-ref refs/heads/patch/` and `fd pi-forks bin` return nothing in this repository,
   where fork handling is slated for removal under
-  [roadmap entry 4](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code)). It stays in
+  [roadmap entry 4](../roadmap.md#2-a-core-that-carries-only-its-own-code)). It stays in
   `<consumer>/config/tillr/watch/drain-pi-build-stale.toml` and is removed from `tillr`.
 
 | Rule | Home & target scope | Reads | Pattern | Subject | Limit |
@@ -686,7 +686,7 @@ together without running `tillr drain stop` or `endSession`. On the next session
 `publishDrainBuild` in [`tools/tillr-drain/drain/restart.go`](../../tools/tillr-drain/drain/restart.go)
 sees an earlier `drain.build-started` for `role == "drain"`, no `TILLR_RESTART_REQUEST`, and no
 newer `drain.stop-requested` (landed in commit `7afe7a37`), so it appends `drain.build-started`
-with `restart_request`, `stop_request` and `initial` all absent — matching
+with `restart_request`, `stop_request` and `initial` all absent - matching
 [`config/tillr/watch/drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml).
 
 #### Who leaves the record, and what was set aside *(designer's decisions)*
@@ -704,7 +704,7 @@ with `restart_request`, `stop_request` and `initial` all absent — matching
 - **Rejected: a wall-clock heartbeat-age threshold alone.** When `tillr-drain loop` crashes inside
   a live session, `tillr-keep` waits 60 seconds (`INITIAL_BACKOFF`, doubling up to 1,800 seconds)
   before spawning the replacement loop. During that backoff `drain_sessions.refreshed_at` is 60 to
-  1,800 seconds old — indistinguishable by age alone from a session closed for 1 to 30 minutes. A
+  1,800 seconds old - indistinguishable by age alone from a session closed for 1 to 30 minutes. A
   pure heartbeat-age threshold would silence real in-session crash restarts while still firing on a
   container relaunched within five seconds.
 - **Rejected: reading `/proc` or `drain_sessions` inside `tillr-watch`.**
@@ -749,7 +749,7 @@ with `restart_request`, `stop_request` and `initial` all absent — matching
      (the `.present` file exists and the kernel confirms through `F_SETLEASE` that no writer in any
      namespace holds it open), its `drain_sessions` row has `ended_at IS NOT NULL` (for example
      `SIGTERM` during container shutdown recorded `operator-stop` before the namespace vanished),
-     or — when `.present` is `StreamAbsent` on a pre-upgrade row — its `drain_sessions` heartbeat
+     or - when `.present` is `StreamAbsent` on a pre-upgrade row - its `drain_sessions` heartbeat
      is stale (`now.UnixMilli() > next_pass_at + SessionGrace.Milliseconds()`, matching
      `SessionGrace = 5s` in [`tools/tillr-drain/drain/stop.go`](../../tools/tillr-drain/drain/stop.go)).
      If the prior foreign loop is still live (`StreamWritten`, or `StreamAbsent` with a current
@@ -775,7 +775,7 @@ was still live.
 
 #### Build slices
 
-1. **Slice 1 — Loop-owner presence and `session_relaunch` provenance on `drain.build-started`**
+1. **Slice 1 - Loop-owner presence and `session_relaunch` provenance on `drain.build-started`**
    ([`tools/tillr-drain/restart/restart.go`](../../tools/tillr-drain/restart/restart.go),
    [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go),
    [`tools/tillr-drain/drain/restart.go`](../../tools/tillr-drain/drain/restart.go),
@@ -787,13 +787,13 @@ was still live.
    fallback) as `session_relaunch: true` while keeping same-domain unstopped restarts, prior
    `stop == "fault"` exits, and live foreign-loop collisions unrequested; test all six cases in
    `restart_build_fact_test.go`.
-2. **Slice 2 — `drain-unrequested-start` rule predicate and guidance**
+2. **Slice 2 - `drain-unrequested-start` rule predicate and guidance**
    ([`config/tillr/watch/drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml),
    [`tools/tillr-watch/drain_unrequested_start_rule_test.go`](../../tools/tillr-watch/drain_unrequested_start_rule_test.go);
    follows Slice 1): add `and not (event.session_relaunch == true)` to `match`, update
    `guidance.check` without calling any start `"expected"` ([D-TW73](#D-TW73)), and add the
    `session_relaunch` case to `TestDrainUnrequestedStartRule`.
-3. **Slice 3 — Pack mirror and reference update** (`yolo-packs/tillr/` via `just pack-sync`,
+3. **Slice 3 - Pack mirror and reference update** (`yolo-packs/tillr/` via `just pack-sync`,
    [`docs/reference/tillr-restart.md`](../reference/tillr-restart.md), `docs/design/tillr-watch.md`;
    follows Slices 1 and 2): mirror the updated `tillr-drain` source and
    `config/tillr/watch/drain-unrequested-start.toml` into `yolo-packs/tillr/` so consumer
@@ -811,8 +811,8 @@ before a worker ran because no recorded event or projection tracked live process
 scratch path. This section answers a follow-up operator request asking which recorded fact that
 alert reads, which landed rule pattern it uses, and what follow-up build items implement it. Every
 mechanism, event name, payload field, writer choice, rule configuration, rejected alternative and
-build split below is the designer's decision answering that operator request — not an owner ruling
-— and the owner may overturn any part of it.
+build split below is the designer's decision answering that operator request - not an owner ruling
+- and the owner may overturn any part of it.
 
 #### Why no existing recorded fact covers this state
 
@@ -874,7 +874,7 @@ build split below is the designer's decision answering that operator request —
      from `DurableDir` in [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) plus
      any `{Kind: "scratch"}` path recorded in `runs.artifact_refs`, matching both raw and
      symlink-resolved paths on a path-component boundary (next byte is `/`, end-of-argument,
-     whitespace, quote, `:`, or `;` — never `[A-Za-z0-9._-]`, so `run-1` never matches `run-10`).
+     whitespace, quote, `:`, or `;` - never `[A-Za-z0-9._-]`, so `run-1` never matches `run-10`).
   3. **Excluding processes of a live run:** scan live non-zombie (`state != 'Z' && state != 'X'`)
      same-UID `/proc/<pid>` entries (`pid != selfPID`). When `/proc/<pid>/cmdline` names an ended
      run's scratch directory, read `/proc/<pid>/environ` and skip the process if `TILLR_RUN_ID` or
@@ -889,8 +889,8 @@ build split below is the designer's decision answering that operator request —
     newly enters `activeScratchRuns` or its `process_keys` value changes.
   - Append `drain.run-scratch-process` (`live_count = 0`, `process_keys = ""`,
     `process_summary = ""`, `processes = []`) once when a `run_id` in `activeScratchRuns` has zero
-    matching processes on a scan — including on the first scan after a loop restart when a leaked
-    process exited while the loop was down, or when `run_id` resumed into the live-run set — then
+    matching processes on a scan - including on the first scan after a loop restart when a leaked
+    process exited while the loop was down, or when `run_id` resumed into the live-run set - then
     delete `run_id` from `activeScratchRuns`.
 
 | Field | JSON type | Meaning |
@@ -909,7 +909,7 @@ build split below is the designer's decision answering that operator request —
 
 `drain-run-scratch-process-live` uses the landed `predicate_match` pattern in
 [`tools/tillr/watch/rules.go`](../../tools/tillr/watch/rules.go) with `match`, `clear_when` and no
-`window` — holding until cleared like
+`window` - holding until cleared like
 [`drain-lane-refused.toml`](../../tools/tillr-watch/rules/drain-lane-refused.toml) and
 [`run-model-timeout.toml`](../../tools/tillr-watch/rules/run-model-timeout.toml), with zero changes to
 the rule language or evaluator:
@@ -968,7 +968,7 @@ also_notify = ["subscribers"]
 
 #### Follow-up build items *(designer's decision)*
 
-1. **Build item 1 — Record `drain.run-scratch-process` in `tillr-drain` (the event):** register
+1. **Build item 1 - Record `drain.run-scratch-process` in `tillr-drain` (the event):** register
    `drain.run-scratch-process` in `tools/tillr-drain/drain/`, scan `l.procRootPath()` once per
    minute from `Loop` and `keepSessionAlive` with startup seeding from un-cleared
    `drain.run-scratch-process` events, a `5s` post-`finished_at` grace, path-component-boundary
@@ -976,7 +976,7 @@ also_notify = ["subscribers"]
    symlink-resolved), and live-run exclusion across `lanes`, `read_only_runs`, in-flight `Loop`
    runs, and `/proc/<pid>/environ` (`TILLR_RUN_ID`, `TILLR_RUN_EXEC_ID`); add unit tests in
    `tools/tillr-drain/drain/run_scratch_process_test.go`; and run `just pack-sync`.
-2. **Build item 2 — Add watch rule `drain-run-scratch-process-live` (the rule, after Build item 1):**
+2. **Build item 2 - Add watch rule `drain-run-scratch-process-live` (the rule, after Build item 1):**
    add `drain-run-scratch-process-live.toml` in `config/tillr/watch/` (or `tools/tillr-watch/rules/`
    once [D-TW84](#D-TW84) lands) and `tools/tillr-watch/run_scratch_process_rule_test.go` covering
    `tillr watch lint`, opening on `live_count > 0`, staying open when `item_id` is `landed` or
@@ -1172,9 +1172,9 @@ misbehave at run time. It prints one finding per line and exits non-zero on any 
    layer, duplicate `id`s across `[[rule]]` and `[[override]]` entries, empty `[[override]]`
    blocks, or `[[override]]` entries naming a non-shipped `id` emit `watch-lint-rule-schema` naming
    the repository file.
-3. `lint` merges the two layers by `id` — replacing any shipped rule matched by a repository
+3. `lint` merges the two layers by `id` - replacing any shipped rule matched by a repository
    `[[rule]]` or overlaying any shipped rule matched by a repository `[[override]]`, attributing
-   the merged entry's `Source` to the repository file — and runs tuple-wide checks
+   the merged entry's `Source` to the repository file - and runs tuple-wide checks
    (`watch-lint-unbounded-return`, `watch-lint-unknown-signal`, `watch-lint-unknown-stage`) over
    the merged effective rule set. A consumer repository running `planned-build@v1` without a local
    copy of `drain-repeated-verifier-refusals.toml` passes `watch-lint-unbounded-return` through the
@@ -1292,7 +1292,7 @@ code was not read for that row.
 | <a id="D-TW85"></a>**D-TW85** | Designer (no owner ruling on mechanism; owner may overturn): a consumer's optional `<root>/config/tillr/watch/*.toml` adds rules via `[[rule]]`, patches leaf keys of shipped rules via `[[override]]`, or replaces a shipped rule in full via `[[rule]]` with the same `id`; duplicate `id`s within the repository layer or `[[override]]` on a non-shipped `id` are refused. | 2026-11-25 | [§4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87) | yes |
 | <a id="D-TW86"></a>**D-TW86** | Designer (no owner ruling on mechanism; owner may overturn): runtime precedence is `shipped` (`source=shipped`) < repository files (`source=file`) < `watch_rule_overrides` (`source=store`); `--rules` becomes optional (inferring `<root>` from `--root` or `<root>/.tillr/<file>`), explicit `--rules` still layers over shipped rules unless `--no-shipped-rules` is given, and charter scope is checked before requiring `--root` or reading `git_refs:`. | 2026-11-25 | [§4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87) | yes |
 | <a id="D-TW87"></a>**D-TW87** | Designer (no owner ruling on mechanism; owner may overturn): `tillr watch lint` validates shipped rules (unless `--no-shipped-rules`), validates repository `[[rule]]` and `[[override]]` files, merges by `id` attributing overridden entries to the repository file, and runs workflow and charter cross-checks over the merged set. | 2026-11-25 | [§7.2](#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10) | yes |
-| <a id="D-TW88"></a>**D-TW88** | Designer (no owner ruling on mechanism; owner may overturn): land the shipped-and-repository rule split in three slices — library layering and lint merge, embedded rules and pack launcher stamp, then duplicate removal and cross-reference updates — so consumer repositories have no flag day. | 2026-11-25 | [§10](#10-build-slices-for-shipped-and-repository-watch-rules) | yes |
+| <a id="D-TW88"></a>**D-TW88** | Designer (no owner ruling on mechanism; owner may overturn): land the shipped-and-repository rule split in three slices - library layering and lint merge, embedded rules and pack launcher stamp, then duplicate removal and cross-reference updates - so consumer repositories have no flag day. | 2026-11-25 | [§10](#10-build-slices-for-shipped-and-repository-watch-rules) | yes |
 | <a id="D-TW89"></a>**D-TW89** | Designer (answering a 2026-11-24 operator request; not an owner ruling, and the owner may overturn it): `tillr-drain` records state-change `drain.run-scratch-process` events (`session_id`, `run_id`, `item_id`, `lane_id`, `scratch_dir`, `live_count`, `process_keys`, `process_summary`, `processes`) from 1-minute `/proc` scans for live non-zombie processes naming an ended run's scratch directory (excluding live runs on `lanes`, `read_only_runs`, in-flight `Loop` runs and `/proc/<pid>/environ`), and `drain-run-scratch-process-live` uses unwindowed `predicate_match` grouped by `run_id` (`match = 'event.live_count > 0'`, `clear_when = 'event.live_count == 0'`, `fingerprint = ["process_keys"]`), built in two follow-up items (the event, then the rule). | 2026-11-25 | [§5.20](#520-process-left-alive-under-an-ended-runs-scratch-directory-d-tw89) | no |
 
 ## 10. Build Slices for Shipped and Repository Watch Rules
@@ -1305,4 +1305,4 @@ they delete their duplicate rule files.
 | :--- | :--- | :--- |
 | **1. Layered loader, `[[override]]`, charter-first Git gating, and merged lint in `tools/tillr/watch`** | Add `LoadRuleLayers` over an `fs.FS` of shipped `.toml` files plus an optional repository directory; tag unoverridden shipped rules `Source: "shipped"` and repository additions, `[[override]]` patches and wholesale `[[rule]]` replacements `Source: "file"` (`watch_rule_overrides` stays `Source: "store"`). Refuse duplicate `id`s within the repository layer and `[[override]]` entries that are empty or name a non-shipped `id`. Check `charter:<name>` scope against `definition.ForReader` before `requireRoot` and `gitRequirements`. Add `ShippedFS` and `NoShippedRules` to `LintOptions` so `Lint` validates both layers, merges by `id` with repository attribution, and runs `lintWorkflowsWithRules` and `lintRulesWithContext` on the merged set. | Unit tests in `tools/tillr/watch` cover `source=shipped\|file\|store`, `rule tune` and `rule reset` fallback (`store` -> `file` -> `shipped`), baseline-hash stability when an unchanged rule moves from `file` to `shipped`, `[[override]]` leaf overlays and refusals, wholesale `[[rule]]` replacement, non-landing charter evaluation without `--root`, and `Lint` passing `watch-lint-unbounded-return` via a shipped rule and failing when disabled by `[[override]]`. |
 | **2. Embed the 32 shipped files in `tools/tillr-watch/rules/`, wire CLI defaults, and update pack launcher hashing** | Copy the 32 `tillr`-owned `.toml` files into `tools/tillr-watch/rules/`, setting `scope = "charter:git-landing"` on `trunk-proof-lag` in `trunk-proof-lag.toml`; embed `rules/*.toml` in `tools/tillr-watch`. Make `--rules` optional on `eval`, `daemon`, `wait`, `status` and `rule` (adding optional `--root` to `rule` and `--no-shipped-rules` across rule-loading commands and `lint`); infer `<root>` from `<root>/.tillr/<file>` when `--root` is omitted; layer `<root>/config/tillr/watch` or explicit `--rules` over embedded rules unless `--no-shipped-rules` is passed. Add `*.toml` and `*.json` to `list_inputs()` in `yolo-packs/tillr/programs/*/run` and `tools/tillr/packsync`, and run `just pack-sync`. | CLI tests in `tools/tillr-watch` cover zero-flag-day coexistence (when `<root>/config/tillr/watch/` still holds copies of the 32 files), a consumer repository with no `config/tillr/watch/`, a consumer repository with an added rule plus `[[override]]`, `recorded-verdict` lint and `eval --once` without `--root`, and `go run -C tools/tillr ./cmd/pack-sync-check`. |
-| **3. Remove `config/tillr/watch/*.toml` from `tillr`, convert `pi_build_stale_rule_test.go`, and update links** | Remove the 32 duplicated files and `drain-pi-build-stale.toml` from `tillr`'s `config/tillr/watch/` (leaving `drain-pi-build-stale.toml` solely in the `pi`-fork consumer repository's `config/tillr/watch/`). Point `tools/tillr-watch/*_rule_test.go` at `rules/`, convert `pi_build_stale_rule_test.go` into a consumer-repository fixture test (`<temp-root>/config/tillr/watch/drain-pi-build-stale.toml` alongside the 35 shipped rules), update `tools/gate/checks/workflows.test.py`, `tools/gate/checks/go-affected.json`, `tools/gate/go-test-edges.json`, `tests/go-affected.test.py`, `yolo-packs/tillr/skills/tillr-operating/SKILL.md` and the file links in `docs/design/tillr-closed-backend-probe.md`, `docs/reference/tillr-read-face-timing.md`, `docs/tillr/roadmap.md` and `docs/reference/gate.md` (followed by `just pack-sync` and `just pack-docs` if shipped docs change). | `tillr watch lint` passes on `tillr` and `recorded-verdict`; Go tests, `workflows`, `go-affected`, `pack-sync` and `documents` gate checks pass; a consumer fixture carrying only `config/tillr/watch/drain-pi-build-stale.toml` loads 35 `source=shipped` rules and 1 `source=file` rule. |
+| **3. Remove `config/tillr/watch/*.toml` from `tillr`, convert `pi_build_stale_rule_test.go`, and update links** | Remove the 32 duplicated files and `drain-pi-build-stale.toml` from `tillr`'s `config/tillr/watch/` (leaving `drain-pi-build-stale.toml` solely in the `pi`-fork consumer repository's `config/tillr/watch/`). Point `tools/tillr-watch/*_rule_test.go` at `rules/`, convert `pi_build_stale_rule_test.go` into a consumer-repository fixture test (`<temp-root>/config/tillr/watch/drain-pi-build-stale.toml` alongside the 35 shipped rules), update `tools/gate/checks/workflows.test.py`, `tools/gate/checks/go-affected.json`, `tools/gate/go-test-edges.json`, `tests/go-affected.test.py`, `yolo-packs/tillr/skills/tillr-operating/SKILL.md` and the file links in `docs/design/tillr-closed-backend-probe.md`, `docs/reference/tillr-read-face-timing.md`, `docs/roadmap.md` and `docs/reference/gate.md` (followed by `just pack-sync` and `just pack-docs` if shipped docs change). | `tillr watch lint` passes on `tillr` and `recorded-verdict`; Go tests, `workflows`, `go-affected`, `pack-sync` and `documents` gate checks pass; a consumer fixture carrying only `config/tillr/watch/drain-pi-build-stale.toml` loads 35 `source=shipped` rules and 1 `source=file` rule. |

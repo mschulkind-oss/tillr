@@ -1,13 +1,13 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "e244d681d4c699872aa94d10b6432976d047319c",
-  "date": "2026-12-17",
+  "commit": "08ff2da928d35341c13aa49a57ac4783e2df297e",
+  "date": "2026-12-20",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
   "documents": [
     {
       "source": "docs/tillr/design-status.md",
-      "blob": "bf46a504fd53a95cdcd3f04b9421b412d421c713",
+      "blob": "706db74c9a7543d547aaf3353aa24add7e7b7bc2",
       "delivered": "docs/tillr/design-status.md"
     },
     {
@@ -17,12 +17,17 @@
     },
     {
       "source": "docs/reference/tillr-consumer-contract.md",
-      "blob": "dd0036b8fcc6daa970a445571af22ecb938731b0",
+      "blob": "600e94726830471324f064dfa692764d3bf7d110",
       "delivered": "docs/reference/tillr-consumer-contract.md"
     },
     {
+      "source": "docs/reference/tillr-separable-parts.md",
+      "blob": "a47903fa0d90443e09751a89ab6797faf3efbc15",
+      "delivered": "docs/reference/tillr-separable-parts.md"
+    },
+    {
       "source": "docs/reference/gate.md",
-      "blob": "4bcfe6c16038a671c3ece8529dc21965c27d47ce",
+      "blob": "bda500d8e0369ef28dcd979c6c4752b72f4cd7c7",
       "delivered": "docs/reference/gate.md"
     },
     {
@@ -37,7 +42,7 @@
     },
     {
       "source": "docs/reference/tillr-judge-and-lifecycle.md",
-      "blob": "5514d5c4e68b2a0e41257e1f03d671d562bd2f45",
+      "blob": "bc2f8c9a8b33f8c8b0ad2e042db5d0b79d817f8b",
       "delivered": "docs/reference/tillr-judge-and-lifecycle.md"
     },
     {
@@ -62,7 +67,7 @@
     },
     {
       "source": "docs/reference/tillr-restart.md",
-      "blob": "cd902b17a520b132b93874c28bca0c6964776801",
+      "blob": "c6c53a240140b1f3fa5959edf73ed324588051e6",
       "delivered": "docs/reference/tillr-restart.md"
     },
     {
@@ -82,7 +87,7 @@
     },
     {
       "source": "docs/reference/tillr-conflict-answer-check.md",
-      "blob": "dfe33add109e9142bdf0efc040f499eed86931ed",
+      "blob": "337da50fa9e2272033acd79b2dc4ffd5b2489c0e",
       "delivered": "docs/reference/tillr-conflict-answer-check.md"
     },
     {
@@ -132,7 +137,7 @@
     },
     {
       "source": "docs/reference/tillr-alert-triage-seat.md",
-      "blob": "0e822cf12d161f8bf9423c426dd25bddc07e3aa1",
+      "blob": "56f17e231ce23476eb3fb58afb62ecc2c39092e0",
       "delivered": "docs/reference/tillr-alert-triage-seat.md"
     },
     {
@@ -142,7 +147,7 @@
     },
     {
       "source": "docs/reference/composable-audit-loops.md",
-      "blob": "7e4db539cf2e7f35f6b0947a75fb297037ef3278",
+      "blob": "68e20783218eeba82d34d08ce748b2d11fc0844b",
       "delivered": "docs/reference/composable-audit-loops.md"
     },
     {
@@ -152,52 +157,47 @@
     },
     {
       "source": "docs/reference/fast-gate-same-tool-proof-misses.md",
-      "blob": "25c2938cf0568104b43ce7dae64dced8d36158a5",
+      "blob": "5250ab16acc04cede4703fc8fbfc12d4b32bb45c",
       "delivered": "docs/reference/fast-gate-same-tool-proof-misses.md"
     },
     {
       "source": "docs/reference/gate-test-caching.md",
-      "blob": "01e46f220aa4ccbf14f18f314a7795e2e2ad631d",
+      "blob": "37e32ad0f8d393012f04d6f862fa138d4b594ae9",
       "delivered": "docs/reference/gate-test-caching.md"
     },
     {
       "source": "docs/reference/statemap.md",
-      "blob": "3b5eadd3ccdc8bee000c427ce830a98430488153",
+      "blob": "ebd347840ce05209c2d62b4cf4ad8f938ed25c2a",
       "delivered": "docs/reference/statemap.md"
     },
     {
       "source": "docs/reference/tillr-drain-package-decomposition.md",
-      "blob": "922257d234f0806c2390ecdaa9321e440c42db97",
+      "blob": "c4c9415295c5b5ed535a49eb09bd7c4a2eead1a6",
       "delivered": "docs/reference/tillr-drain-package-decomposition.md"
     },
     {
       "source": "docs/reference/tillr-trunk-conflict-cost.md",
-      "blob": "e9d8360d71fe7e6ab6a87206af68acd2e3be4dc6",
+      "blob": "709607203eabc9cb15a457e0d80071ca9213e4f2",
       "delivered": "docs/reference/tillr-trunk-conflict-cost.md"
     },
     {
       "source": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md",
-      "blob": "83ac8a9445f41163223a8f71e324383fb33aa57e",
+      "blob": "781e252c5d73dc9f95fc647d8f7a7b884501f78f",
       "delivered": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md"
     },
     {
       "source": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md",
-      "blob": "7626d93ba3bf0fb7167aca65f89a3431a83a7042",
+      "blob": "08e7c6a291e618dbec89bfc819054a77d45cf00a",
       "delivered": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md"
     },
     {
       "source": "docs/design/tillr-core-and-git-landing.md",
-      "blob": "3a483b774e60b58c39e085406cbccf53fec174f7",
+      "blob": "c834b2fbe5d01eaab6a61a0ce7157a03c65f09f6",
       "delivered": "docs/design/tillr-core-and-git-landing.md"
     },
     {
-      "source": "docs/design/tillr-separable-parts.md",
-      "blob": "6681d4d148f02aed341c3587ffee956c8fb6197b",
-      "delivered": "docs/design/tillr-separable-parts.md"
-    },
-    {
       "source": "docs/design/landing-principles.md",
-      "blob": "5eea34c15f9168cd3b826e587ef688f60e1ce178",
+      "blob": "d2b092d0364cdb34bf87da1e57d9b51eec4dd64c",
       "delivered": "docs/design/landing-principles.md"
     },
     {
@@ -222,7 +222,7 @@
     },
     {
       "source": "docs/reference/tillr-lane-shims.md",
-      "blob": "2f45b6e5b4a5f1cab6282315bdda758ec6352e88",
+      "blob": "892e81f1cdbb5d214be10443352620ddf018cd4f",
       "delivered": "docs/reference/tillr-lane-shims.md"
     },
     {
@@ -232,7 +232,7 @@
     },
     {
       "source": "docs/reference/tillr-read-face-timing.md",
-      "blob": "63f1c5ee2b5b36ec586f7df1a9e01dfeef728843",
+      "blob": "4947f21a86268972164212a74e40ede64b27707f",
       "delivered": "docs/reference/tillr-read-face-timing.md"
     },
     {
@@ -247,12 +247,12 @@
     },
     {
       "source": "docs/design/tillr-autoqa.md",
-      "blob": "0dbabdd180db91337083ed228e6892be5ce46a8e",
+      "blob": "9df7088677648090856becc30fe1ce8ce456f519",
       "delivered": "docs/design/tillr-autoqa.md"
     },
     {
       "source": "docs/tillr/roadmap.md",
-      "blob": "a261c8e5952863a7bf726bf71acff39a8bbace21",
+      "blob": "8669bdc2aa743b004a49c4932f755921b4c211eb",
       "delivered": "docs/tillr/roadmap.md"
     }
   ],

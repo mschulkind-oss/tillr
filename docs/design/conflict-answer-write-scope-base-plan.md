@@ -1,5 +1,5 @@
 ---
-title: "Prevent conflict-answer write_scope from diffing a sibling objector head — implementation plan"
+title: "Prevent conflict-answer write_scope from diffing a sibling objector head - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,12 +9,12 @@ depends-on:
 summary: "Surveyed at commit 083b3e65ef80: one trunk-green build slice (caw1) aligning conflict-answer@v1 NodeBaseSHA with the checked-out worktree commit in planner.planItems and stageDispatches, guarding fenceDiffBase, settleNodeFormat, settleConflictAnswerMechanical, and settle against non-ancestor bases, and adding regression tests in tools/tillr-drain, with zero open-question waits."
 ---
 
-# Prevent `conflict-answer` `write_scope` from diffing a sibling objector head — implementation plan
+# Prevent `conflict-answer` `write_scope` from diffing a sibling objector head - implementation plan
 
 **Design:** [`conflict-answer-write-scope-base.md`](./conflict-answer-write-scope-base.md)
 **Tree surveyed at:** `083b3e65ef80` (2026-12-08)
 
-All decisions ([`D-CAW1`](./conflict-answer-write-scope-base.md#D-CAW1)–[`D-CAW4`](./conflict-answer-write-scope-base.md#D-CAW4)) are designer's decisions (synthesized from Flapboard `TILLR-21` and existing `tools/tillr-drain` contracts), which the owner may overturn. The task waits on zero open questions.
+All decisions ([`D-CAW1`](./conflict-answer-write-scope-base.md#D-CAW1)–[`D-CAW4`](./conflict-answer-write-scope-base.md#D-CAW4)) are designer's decisions (synthesized from Flapboard `` and existing `tools/tillr-drain` contracts), which the owner may overturn. The task waits on zero open questions.
 
 ## Ground truth on HEAD (`083b3e65ef80`)
 

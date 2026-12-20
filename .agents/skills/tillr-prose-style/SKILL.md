@@ -14,14 +14,14 @@ Write for two audiences in two separate layers: a **Human View** for scanning an
   - Use **component and conceptual names** (*the drain planner*, *the observatory board*, *the model policy*, *the repo gate*), never raw file paths, symbol names, or shell commands.
 - **Agent Details** (`Ref`, `Where`, `Verify`):
   - Holds the exact technical anchors an implementing agent needs: design-doc references, file paths, flags, commands, and test assertions.
-  - Do not repeat the Human View sentences word-for-word—just list the concrete locations and checks.
+  - Do not repeat the Human View sentences word-for-word-just list the concrete locations and checks.
 
 ## 2. Title
 
 - Start with an **imperative verb** from this list: *Add, Move, Route, Prevent, Isolate, Hold, Test*.
 - The sync check allows at most 12 words; the shorter target below is preferred.
 - Keep it **short (~5–9 words)** and **single-purpose**.
-- A title only needs to read nicely, point in the right direction, and jog the owner's memory—it does not need to be 100% self-contained. Leave edge cases for the description.
+- A title only needs to read nicely, point in the right direction, and jog the owner's memory-it does not need to be 100% self-contained. Leave edge cases for the description.
 
 ## 3. Description (motivation first)
 

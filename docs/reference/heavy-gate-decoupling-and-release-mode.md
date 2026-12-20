@@ -51,10 +51,10 @@ vantage:
 # Heavy-gate decoupling and release mode
 
 **Status:** Verified 2026-12-07 against `e86b7bbe6df24945639f9d658e3250bf5e78b1be`. All
-capabilities — heavy cadence (`85752e75`), snapshot proof completion without ordinary-landing
+capabilities - heavy cadence (`85752e75`), snapshot proof completion without ordinary-landing
 supersession (`85752e75`), normal-mode obstacle decoupling (`8e1ccde6`), release mode v1 Stage 1
 cutoff and Stage 2 stabilization with `ReasonReleaseMode` planner holds (`8c12e893`), statemap
-transition wiring (`70f4035f`), and `[push]` publish modes — are built on `main`. Standing owner
+transition wiring (`70f4035f`), and `[push]` publish modes - are built on `main`. Standing owner
 rulings ([`R-HGD1`](#R-HGD1)–[`R-HGD5`](#R-HGD5)) and designer's decisions
 ([`D-HGD1`](#D-HGD1)–[`D-HGD3`](#D-HGD3), open to owner overturn) are preserved in
 [Why it's this way](#5-why-its-this-way).
@@ -203,7 +203,7 @@ two-stage release stabilization backed by `drain_runtime_config` (`release_mode`
 [`tools/tillr-drain/internal/heavycadence/release_mode.go`](../../tools/tillr-drain/internal/heavycadence/release_mode.go)),
 with no alternate landing branch:
 
-1. **Stage 1 — Priority cutoff (`--stop-after <item-id|rank|milestone>` / `--clear-cutoff`):**
+1. **Stage 1 - Priority cutoff (`--stop-after <item-id|rank|milestone>` / `--clear-cutoff`):**
    `SetReleaseCutoff` resolves an item ID, a synced roadmap `##` milestone heading/prefix, or a raw
    rank token into a `ReleaseCutoff` rank. `planner.heldBehindReleaseCutoff`
    ([`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go))
@@ -212,7 +212,7 @@ with no alternate landing branch:
    [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)),
    while ordinary items at or ahead of the cutoff, express items at or ahead of the cutoff (or
    unranked), `fixer-*`, `defect-*`, generated repairs, and stabilization items dispatch normally.
-2. **Stage 2 — Stabilization (`--enable` / `--disable` / `--status`):** Enabling `release_mode`:
+2. **Stage 2 - Stabilization (`--enable` / `--disable` / `--status`):** Enabling `release_mode`:
    - causes `Loop.decoupleHeavyFailures(ctx)` to return `false`, so heavy failures file
      `fixer-main-*` items and drive stabilization;
    - bypasses `heavy_cadence` in `heavycadence.ShouldRun` so the heavy gate runs immediately against

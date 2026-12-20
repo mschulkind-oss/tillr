@@ -1,5 +1,5 @@
 ---
-title: "tillr principles — composable agentic loops, the two-loop rule, and mechanical checkpoints"
+title: "tillr principles - composable agentic loops, the two-loop rule, and mechanical checkpoints"
 status: accepted
 stage: CURRENT
 updated: 2026-12-05
@@ -20,15 +20,15 @@ summary: "Establishes tillr's north star as a composable agentic-loop toolkit wh
 
 ## 1. North star: a composable agentic-loop toolkit
 
-`tillr` is a **composable agentic-loop toolkit**, not a Go PR merger. Its core machinery — queues,
-work-item graphs, leases, run records, independent verdicts, and event streams — knows nothing about
+`tillr` is a **composable agentic-loop toolkit**, not a Go PR merger. Its core machinery - queues,
+work-item graphs, leases, run records, independent verdicts, and event streams - knows nothing about
 Git, Go, or pull requests.
 
 **`git-landing` is one charter plugged into the loop engine**, defined by a data file
 ([`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json)) and a hook
 program ([`tools/tillr-loop`](../../tools/tillr-loop/)). Any non-software or cross-functional
-agentic workflow — incident triage, research synthesis, security/compliance audits, release
-coordination, or design convergence — plugs in its own charter (`version: 1` definition plus
+agentic workflow - incident triage, research synthesis, security/compliance audits, release
+coordination, or design convergence - plugs in its own charter (`version: 1` definition plus
 optional hook program) and inherits the same queue, verification, authority, and meta-loop
 machinery without asking the core for special cases.
 
@@ -63,7 +63,7 @@ contract so teams can swap charters, transition specs, gates, or meta-loops inde
 | 2 | **Charter / Definition** | Pluggable domain contract (`git-landing`, triage, research, etc.) declaring state vocabularies, role states (`ready`, `blocked`, `closed`, `finished`), prerequisites, default criteria, and completion hooks. | `tools/tillr/definition`, [Core & `git-landing`](../design/tillr-core-and-git-landing.md) |
 | 3 | **Declared Transition Graph** | Declarative `.sm` state-machine specification that statically rejects dead-ends, unowned waits without timeouts, unguarded self-loops, and terminal escapes, while generating docs and compile-time routers. | [`statemap`](statemap.md) |
 | 4 | **Evidence & Verification Gate** | Independent, evidence-backed verdicts and load-invariant checks. No agent judges its own work ([Authority, not approval](./authority-not-approval.md#a-judge-never-judges-its-own-work)); "could not run" and "ran and said no" never share a class ([Landing principle 8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which)). | `tools/tillr-gate`, [Authority, not approval](./authority-not-approval.md) |
-| 5 | **Composable Meta-Loops** | Pluggable supervisory loops — Audit, Watch-Response, Check-In, and Deep-Dive — that attach to any active charter to monitor health, settle alerts, surface recurring bug classes, and tighten invariants. | [Composable audit loops](composable-audit-loops.md) |
+| 5 | **Composable Meta-Loops** | Pluggable supervisory loops - Audit, Watch-Response, Check-In, and Deep-Dive - that attach to any active charter to monitor health, settle alerts, surface recurring bug classes, and tighten invariants. | [Composable audit loops](composable-audit-loops.md) |
 
 ---
 
@@ -73,7 +73,7 @@ Autonomous systems that only run work items accumulate structural debt: they pat
 shape ten times in ten tickets while burning spend and operator attention. `tillr` separates work
 into two distinct loops:
 
-- **Instance loops** execute individual work items and repair single faults — staging lanes, running
+- **Instance loops** execute individual work items and repair single faults - staging lanes, running
   workers, evaluating gates, landing changes, triaging individual alerts, and running targeted
   fixers. Instance loops optimize for throughput, isolation, and fast local recovery
   ([Operating rulings §1.3](./operating-rulings.md#13-throughput-over-latency)).
@@ -100,7 +100,7 @@ flake.
 
 1. **Flexible prose guidance** stating *what* to inspect, compare, reason about, and judge in
    context (playbooks, briefs, and diagnostic checklists).
-2. **Non-bypassable mechanical checkpoints** at specific points in the cycle — typed preconditions,
+2. **Non-bypassable mechanical checkpoints** at specific points in the cycle - typed preconditions,
    required evidence artifacts, and postconditions verified by code rather than self-report.
 
 Mechanical checkpoints are enforced **across harnesses** through a shared verifier contract:

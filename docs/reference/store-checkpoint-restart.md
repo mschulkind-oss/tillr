@@ -1,5 +1,5 @@
 ---
-title: "Store checkpoint restart — two-beat read fencing and WAL catch-up"
+title: "Store checkpoint restart - two-beat read fencing and WAL catch-up"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -17,7 +17,7 @@ vantage:
   status-chip: true
 ---
 
-# Store checkpoint restart — two-beat read fencing and WAL catch-up
+# Store checkpoint restart - two-beat read fencing and WAL catch-up
 
 **Status:** Verified 2026-12-03 against `79e3712f38245a5e6e97a40e727e5c0fcc991062`. Designer's decisions [`D-SCR1`](#D-SCR1)–[`D-SCR5`](#D-SCR5) (from an operator-filed request) are recorded in [Why it's this way](#6-why-its-this-way); the owner may overturn any of them.
 

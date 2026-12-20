@@ -26,7 +26,7 @@ depends-on:
 | `tillr --help`, `tillr -h` (alone) | Prints the nouns | 0 |
 | `tillr` with no noun, or a word that is no noun | Prints the nouns on standard error | 2 |
 | a noun whose program is not on the path, or cannot be started | Prints which program is missing | 4 |
-| any other error | — | 5 |
+| any other error | - | 5 |
 
 ### 1.2 Go packages
 

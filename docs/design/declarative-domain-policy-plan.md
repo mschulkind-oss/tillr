@@ -1,5 +1,5 @@
 ---
-title: "Declarative domain policy — implementation plan"
+title: "Declarative domain policy - implementation plan"
 author: "Agent"
 date: 2026-12-07
 status: accepted
@@ -17,7 +17,7 @@ vantage:
   status-chip: true
 ---
 
-# Declarative domain policy — implementation plan
+# Declarative domain policy - implementation plan
 
 **Design:** [`declarative-domain-policy.md`](./declarative-domain-policy.md)
 **Tree surveyed at:** `d5a7f2185731` (2026-12-07)
@@ -33,7 +33,7 @@ All five designer decisions ([`D-DDP1`](./declarative-domain-policy.md#D-DDP1)�
 
 ## Map and traps
 
-- **Package naming boundaries:** Put the umbrella policy loader, validator interfaces (`reviewloops`, `escalation`, `pack`), and `EffectivePolicy` compiler in a new `tools/tillr/domainpolicy` package — never overload `tools/tillr/loops`, `tools/tillr/packsync`, or `tools/tillr/packmirror`.
+- **Package naming boundaries:** Put the umbrella policy loader, validator interfaces (`reviewloops`, `escalation`, `pack`), and `EffectivePolicy` compiler in a new `tools/tillr/domainpolicy` package - never overload `tools/tillr/loops`, `tools/tillr/packsync`, or `tools/tillr/packmirror`.
 - **Drain architecture rules (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Add no new domain `.go` files to `tools/tillr-drain/drain/`; place new drain-side policy loading and pass-boundary snapshot wiring in an internal package under `tools/tillr-drain/internal/` with a valid `// tillr-arch: layer=<N> imports=<csv>` header in `doc.go`, and keep `struct Loop` within `maxLoopFields` and `maxLoopMutexes`. Run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before committing.
 - **Pack mirror synchronization:** Every commit touching `tools/tillr*` must run `just format` (after `git add`) and `just pack-sync`, committing the `yolo-packs/tillr/` mirror updates in the same commit.
 - **Three-format contract ([`D-DDP2`](./declarative-domain-policy.md#D-DDP2), [`D-DDP5`](./declarative-domain-policy.md#D-DDP5)):** Authored domain policy uses strict TOML with `DisallowUnknownFields()` and zero silent fallbacks; compiled snapshots (`tillr policy check --json`) emit strict JSON carrying `record_version: 1`; `.sm` specs remain owned by `tools/statemap`.

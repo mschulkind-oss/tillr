@@ -31,7 +31,7 @@ vantage:
 
 **Cost.** Zero new binaries, zero store schema changes, zero new domain `.go` files in `tools/tillr-drain/drain/`, and zero weakening of `t.Parallel()`, `-race`, or `TestArchitecture` ceilings.
 
-**Start at [Section 2](#2-fix-contract-and-constraints)** — the exact constraints, candidate timing surfaces, and verification rules.
+**Start at [Section 2](#2-fix-contract-and-constraints)** - the exact constraints, candidate timing surfaces, and verification rules.
 
 **Needs your ruling:** None. Treating flakes as defects, preserving native `t.Parallel()` isolation ([`OQ-DPT2`](./drain-subpackages-and-parallel-tests.md#OQ-DPT2)), and preserving `TestArchitecture` ceilings are settled standing rulings under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-DPL1`](#D-DPL1)–[`D-DPL4`](#D-DPL4) remain open to owner review and overturn.
 

@@ -42,7 +42,7 @@ vantage:
 
 **Status:** Verified 2026-12-03 against `3e35c17dc7d551d7614db508948a12e2ad1e18a4`. Designer's decisions [`D-SDC1`](#D-SDC1)–[`D-SDC7`](#D-SDC7) (from a 2026-11-25 operator request) and gate-settled [`OQ-SDC1`](#OQ-SDC1) / [`OQ-SDC2`](#OQ-SDC2) (settled under [Section 2.2a](./operating-rulings.md#22a-open-question-gate-for-design-documents)) are recorded in [Why it's this way](#5-why-its-this-way) and remain open to owner overturn.
 
-When a worker stops with `OBSTACLE: definition` citing a settled decision — and either the filed request did not name that decision or a non-owner request collides with an owner ruling — the drain bypasses the `design` seat on the **first** conflict, snapshots the filer and the broken decisions onto `item.conflict`, fires an immediate foreground watch alert, and renders both what was asked and which settled decisions it broke across `tillr drain why`, `tillr view waiting`, `tillr item show`, and Observatory.
+When a worker stops with `OBSTACLE: definition` citing a settled decision - and either the filed request did not name that decision or a non-owner request collides with an owner ruling - the drain bypasses the `design` seat on the **first** conflict, snapshots the filer and the broken decisions onto `item.conflict`, fires an immediate foreground watch alert, and renders both what was asked and which settled decisions it broke across `tillr drain why`, `tillr view waiting`, `tillr item show`, and Observatory.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -57,7 +57,7 @@ When a worker stops with `OBSTACLE: definition` citing a settled decision — an
 **Reads with:** [Authority, not approval](./authority-not-approval.md), [Operating rulings](./operating-rulings.md#22a-open-question-gate-for-design-documents), [Operator decisions inside tillr](../design/operator-decisions-inside-tillr.md), [Request amendment](./tillr-request-amendment.md), [The escalation ladder](../design/escalation-ladder.md), [Judge and lifecycle](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11), and [Landing principles](../design/landing-principles.md).
 
 **Terms:**
-- **Settled decision:** any of three recorded entries — an active row in the store's `decisions` table (`status = 'active'`), an unsuperseded row in an `ID`-first `Decision Ledger` table in tracked Markdown under `docs/`, or an in-place `OQ-*` directive in tracked Markdown under `docs/` carrying a non-placeholder owner answer. Open `💬 OQ-*` questions, `superseded` or `revoked` store rows, and unindexed prose are not settled decisions.
+- **Settled decision:** any of three recorded entries - an active row in the store's `decisions` table (`status = 'active'`), an unsuperseded row in an `ID`-first `Decision Ledger` table in tracked Markdown under `docs/`, or an in-place `OQ-*` directive in tracked Markdown under `docs/` carrying a non-placeholder owner answer. Open `💬 OQ-*` questions, `superseded` or `revoked` store rows, and unindexed prose are not settled decisions.
 - **Decision authority:** `"owner"` when `decided_by == "owner"`, an `R-*` ledger row, a ledger row marked `, owner` / `**Owner ruling.**` / `**Owner direction.**`, or an answered `OQ-*` question; `"designer"` otherwise.
 - **Blind collision:** a conflict on a filed request that cites at least one settled decision whose ID does not appear in the item's saved `request_words`.
 

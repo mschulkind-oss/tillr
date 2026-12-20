@@ -1,5 +1,5 @@
 ---
-title: "The Idea Pipeline: From Owner Sentence to Landed Commit — implementation plan"
+title: "The Idea Pipeline: From Owner Sentence to Landed Commit - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# The Idea Pipeline: From Owner Sentence to Landed Commit — implementation plan
+# The Idea Pipeline: From Owner Sentence to Landed Commit - implementation plan
 
 **Design:** [`tillr-idea-pipeline.md`](./tillr-idea-pipeline.md)
 **Design stamped at:** `47222e3d8fcf6d5902709194b86cd25cbd02aa93`

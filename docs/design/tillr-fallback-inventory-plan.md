@@ -24,7 +24,7 @@ depends-on:
 
 **Design stamped at:** a1452c42a44793b2a85a88c28a10705c1c0cc415
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` - eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria - while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
 ## Already built or owned elsewhere on `HEAD`
 
@@ -123,7 +123,7 @@ Implements class 5 and the remaining gate **Remove** rows (`D6`, `G1`, `G10`, `G
 - **Scope:** `tools/tillr-drain/heavyrun/heavy.go`, `tools/tillr-drain/internal/gatespans/heavy_steps.go`, `tools/tillr-gate/memory.go`, `tools/tillr-gate/needs.go`, `tools/tillr-gate/run.go`, `tools/tillr-gate/registry.go`, `tools/gate/tree_common.go`, `tools/gate/elapsed_time.go`
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Heavy proof (`D6`) distinguishes landing-tier checks not owed by the heavy tier — recording them as `not-owed` — from checks that are quarantined or missing a required tool, which fail red without advancing `refs/tillr/green`.
+  - **c1:** Heavy proof (`D6`) distinguishes landing-tier checks not owed by the heavy tier - recording them as `not-owed` - from checks that are quarantined or missing a required tool, which fail red without advancing `refs/tillr/green`.
   - **c2:** A gate check needing a git ref absent from the clone (`G1`) fails red printing the exact `git fetch` command; `Pattern.Matches` (`G10`) treats only `os.ErrNotExist` as absent and fails the plan on any other `stat` error; and unused `ApplyInheritedFailures` (`G25`) is deleted.
   - **c3:** `designCitationFindings` in `tools/gate/tree_common.go` (`G14`) reports unreadable tracked Markdown files as findings, and `elapsedTimeFindings` in `tools/gate/elapsed_time.go` (`G15`) reports malformed base timing declarations as findings, with tests in `tools/tillr-drain`, `tools/tillr-gate`, and `tools/gate` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-gate test ./... && go -C tools/gate test ./... && go -C tools/tillr-drain test ./heavyrun ./internal/gatespans . -run 'TestArchitecture|Test.*Heavy'`
@@ -208,7 +208,7 @@ Implements class 8 (`D38`, `S9`, `S11` absent-table half, `S31`, `D23`, `D27`, `
 - **Waits on questions:** none
 - **Criteria:**
   - **c1:** Every read-write and read-only face across `tillr-drain` and `tillr-run` refuses a store whose schema version is older than the binary, printing both versions (`D38`), and `nodeSourceAttempt` drops its absent-table fallback while still treating an absent row in the present table as `"this attempt"` (`S11`).
-  - **c2:** Legacy drain readers are removed — pre-worker-session candidate handling (`S9`, holding items that still depend on such a record), display-line restart matching (`S31`), lane-fence fallback when `item-fence` is missing (`D23`), pre-commit hold lookups (`D27`), and bare-PID non-JSON lock holders (`D31`) — paired with recorded one-time migrations where live store records require them.
+  - **c2:** Legacy drain readers are removed - pre-worker-session candidate handling (`S9`, holding items that still depend on such a record), display-line restart matching (`S31`), lane-fence fallback when `item-fence` is missing (`D23`), pre-commit hold lookups (`D27`), and bare-PID non-JSON lock holders (`D31`) - paired with recorded one-time migrations where live store records require them.
   - **c3:** `keep-going.ts` drops the pre-`OBSTACLE:` `trunk-broken` footer reader (`P19`), `Request.effectiveNode` drops its `node_id` fallback (`R4`), and `tillr-gate` `tierOf` rejects registry entries with no declared tier (`G11`), with tests across `tillr-drain`, `tillr-run`, and `tillr-gate` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./... && go -C tools/tillr-run test ./... && go -C tools/tillr-gate test ./...`
 
@@ -320,7 +320,7 @@ Implements settled [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) (Option A) a
 
 ### Task escalation-target-missing-hold: Remove remaining escalation target lookup in planner.firstBackend
 
-Implements row `B6` under settled [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) (Option A — stop automatic escalation to a stronger model on a `seat` obstacle and route to the `design` seat instead; primary `seat` obstacle routing landed in `3ec96100`). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements row `B6` under settled [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) (Option A - stop automatic escalation to a stronger model on a `seat` obstacle and route to the `design` seat instead; primary `seat` obstacle routing landed in `3ec96100`). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** store-and-git-read-errors
@@ -339,7 +339,7 @@ Implements row `D7` once [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-P
 - **After:** gate-and-heavy-unavailable-red
 - **Scope:** `tools/tillr-drain/heavyrun/heavy.go`, `tools/tillr-drain/alarms/`
 - **Waits on questions:**
-  - [`docs/tillr/decision-provenance-review.md#OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) — whether a stalled check routes to agent diagnosis/repair without counting a blind retry pass or hands a second hang to the owner
+  - [`docs/tillr/decision-provenance-review.md#OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) - whether a stalled check routes to agent diagnosis/repair without counting a blind retry pass or hands a second hang to the owner
 - **Criteria:**
   - **c1:** Implement the owner's ruling on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) in `HeavyRunner.judgeTip` (`D7`) so an undiagnosed stall is never hidden behind a silent retry pass, routing either to agent diagnosis/repair (Option A) or to an owner/operator stop on a second hang (Option B).
   - **c2:** Update row `D7` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `HeavyRunner.judgeTip` stall handling with unit tests in `tools/tillr-drain/heavyrun` plus `just format` and `just pack-sync`.

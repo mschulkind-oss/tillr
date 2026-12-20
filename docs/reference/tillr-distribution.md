@@ -93,7 +93,7 @@ Every fact about `tillr` has one home across three layers:
 1. **Prose cites `<bin> <face> --help` instead of listing flags.** Neither a module `README.md` nor the composition skill states flag names beyond the bare `<bin> <face>` verb needed to show control flow.
 2. **Mechanical `--help` conformance check.** [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs) extracts every `tillr` and `tillr-<noun>` invocation from the module `README.md` files and the skill, runs the binary built from the tree with `--help`, and fails when a documented noun or face does not exist or when a document carries a flag table (a table whose header names a flag, or an option-list line).
 
-### How a reader knows which is current — and what is unfinished
+### How a reader knows which is current - and what is unfinished
 
 - **The binary on `PATH` wins on surface syntax** because the launcher compiles it from the current source digest.
 - **Every module `README.md` opens with a Known gaps callout** listing the gaps a caller will meet. The same test fails a README without it.
@@ -105,13 +105,13 @@ Every fact about `tillr` has one home across three layers:
 The `tillr-operating` skill's loop body has seven sections, in order (`plan → stage → run → judge → land → verify → audit`), each pairing one step with one binary noun:
 
 ```markdown
-## 1. Plan — preview dispatchable work
-## 2. Stage — sync documents or file store-declared work
-## 3. Run — execute a candidate in an isolated lane
-## 4. Judge — evaluate the candidate against the gate
-## 5. Land — squash the passing candidate onto the trunk
-## 6. Verify — check store and invariant integrity
-## 7. Audit — inspect recorded status and events
+## 1. Plan - preview dispatchable work
+## 2. Stage - sync documents or file store-declared work
+## 3. Run - execute a candidate in an isolated lane
+## 4. Judge - evaluate the candidate against the gate
+## 5. Land - squash the passing candidate onto the trunk
+## 6. Verify - check store and invariant integrity
+## 7. Audit - inspect recorded status and events
 ```
 
 The skill names one command per step and which exit code means what; every flag is learned from the binary.

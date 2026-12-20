@@ -102,9 +102,9 @@ through three append-only event kinds and no table of its own:
 ### Resolving and comparing the candidate binary
 
 `LauncherCandidate` resolves the executable a fresh launch would run. When
-`TILLR_LAUNCHER` is set — the pack's launchers, such as
+`TILLR_LAUNCHER` is set - the pack's launchers, such as
 [`yolo-packs/tillr/programs/tillr-drain/run`](../../yolo-packs/tillr/programs/tillr-drain/run),
-export it — it runs that launcher with `TILLR_LAUNCHER_RESOLVE=1`, and the
+export it - it runs that launcher with `TILLR_LAUNCHER_RESOLVE=1`, and the
 launcher prints the binary it would run without running it. Otherwise it
 resolves the process's own executable path through symlinks.
 
@@ -143,8 +143,8 @@ when:
    running. An active trunk proof never defers a restart
    ([`OQ-TPS1`](#OQ-TPS1); `rg -n 'restartProofActive|allowDuringProof' tools/tillr-drain`
    returns nothing).
-2. **Never queued behind a gate or landing.** Short mechanical steps — claiming,
-   store judgment, the landing — hold a shared lock (`restartMechanical`). The
+2. **Never queued behind a gate or landing.** Short mechanical steps - claiming,
+   store judgment, the landing - hold a shared lock (`restartMechanical`). The
    restart takes that lock only if it is free at that moment (`TryLock`);
    otherwise the request waits for a later pass. Long waits (model sessions,
    whole-tree checks, a detached gate, a detached trunk proof) release the
@@ -178,7 +178,7 @@ when:
 
 ### Candidate gates across a loop fault vs. an operator stop
 
-When `tillr-drain loop` ends on a fault (`StopFault` — an unhandled pass or step
+When `tillr-drain loop` ends on a fault (`StopFault` - an unhandled pass or step
 error, or a failed session heartbeat), an in-flight candidate gate
 (`--tillr-gate-supervisor`) stays running instead of being terminated, its
 candidate's lane lease stays held, and the next loop reattaches to its live
@@ -632,5 +632,5 @@ read from `<store>.roll-alarm.json` instead.
 | D-RT10 | This repository sets `push.what = "after-land"`; `after-post-gate` (replacing `green`) and `tip` stay available *(owner decision, 2026-11-18; updated 2026-12-03 in [operating-rulings.md](./operating-rulings.md#23-edit-items-in-place-and-publish-only-proved-commits))* | Explicit modes `after-land` (push after every landing, with guarantee strength governed by pre-gate settings) and `after-post-gate` (push after a heavy post-gate run passes) replace the `green` spelling with no alias. |
 | D-RT11 | `.tillr.toml` defines `[gate] checks_dir` (default `"tools/gate/checks"`), validated as a clean repository-relative subdirectory outside `.git` with unknown keys, invalid paths and malformed `.tillr.toml` files refused under `D-RT7`, and reloaded in place on landing *(designer decision from an operator request, 2026-11-25; not an owner ruling, and the owner may overturn it; see [`D-UC23`](../design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml))* | A consumer repository that keeps its check declarations outside `tools/gate/checks` configures the path once for the fast gate, trunk proof, fixer gate and format check without per-invocation flags or silent fallbacks. |
 | <a id="D-RT12"></a>D-RT12 | When `tillr-drain loop` exits on `StopFault`, an in-flight detached candidate gate (`--tillr-gate-supervisor`) is released via `gate.detached.json` instead of stopped, keeps its candidate's lane leased, remains bounded without a wall-clock limit by `tillr-gate`'s finite check plan, 60-second silent-progress watchdog ([`D-GR15`](./gate.md#D-GR15)) and subreaper cleanup ([`D-GR17`](./gate.md#D-GR17)), and has its `gate.done.json` (or live `gate.face.json`) consumed by the next loop without running the gate again; `tillr-drain stop`, `SIGINT`/`SIGTERM` and unhanded `SIGKILL` still terminate and reap the gate tree *(designer decision from an operator request, 2026-11-30; not an owner ruling, and the owner may overturn it)* | A loop fault in unrelated machinery (such as nine busy-store loop exits observed in a consumer repository on 2026-11-26 that cancelled three gates in flight, one 62 minutes in, at ~100 gate-minutes lost) says nothing about the candidate being gated ([`D-GR2`](./gate.md#D-GR2), [Landing Principle §3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)), whereas an operator stop or `SIGKILL` must still bound every test process cleanly ([`D-RT4`](#why-its-this-way), [`D-GR17`](./gate.md#D-GR17)). |
-| <a id="OQ-TPS1"></a>[`OQ-TPS1`](#OQ-TPS1) | Build Option A — run the trunk proof in a detached `--tillr-heavy-proof` supervisor bound to `(OwnerPID, OwnerStartTicks)` and re-attached across `syscall.Exec` like `--tillr-gate-supervisor`, removing `restartProofActive()` from `gateRestartWith` *(owner ruling, 2026-11-27: `"A. let's see how it works in practice"`)* | Waiting for an in-process trunk proof held pending restarts, gate starts, and worker dispatches for 11–35 minutes per proof (`682.69 min` total pending-restart wall time on 2026-11-25) and provoked hand restarts that killed active proofs. Option A preserves [`D-RT3`](#why-its-this-way), [`D-RT4`](#why-its-this-way), [`D-RT6`](#why-its-this-way), [`D-GR2`](./gate.md#D-GR2), [`D-GR5`](./gate.md#D-GR5), [`D-GR15`](./gate.md#D-GR15), [`D-GR17`](./gate.md#D-GR17), and [`D-GR47`](./gate.md#D-GR47), rejecting headless survival across `tillr-drain stop` (Option B, which pulled against [`D-GR17`](./gate.md#D-GR17)), in-process per-check yields (Option C), and full-proof deferral (Option D / `D-RTP1`). |
+| <a id="OQ-TPS1"></a>[`OQ-TPS1`](#OQ-TPS1) | Build Option A - run the trunk proof in a detached `--tillr-heavy-proof` supervisor bound to `(OwnerPID, OwnerStartTicks)` and re-attached across `syscall.Exec` like `--tillr-gate-supervisor`, removing `restartProofActive()` from `gateRestartWith` *(owner ruling, 2026-11-27: `"A. let's see how it works in practice"`)* | Waiting for an in-process trunk proof held pending restarts, gate starts, and worker dispatches for 11–35 minutes per proof (`682.69 min` total pending-restart wall time on 2026-11-25) and provoked hand restarts that killed active proofs. Option A preserves [`D-RT3`](#why-its-this-way), [`D-RT4`](#why-its-this-way), [`D-RT6`](#why-its-this-way), [`D-GR2`](./gate.md#D-GR2), [`D-GR5`](./gate.md#D-GR5), [`D-GR15`](./gate.md#D-GR15), [`D-GR17`](./gate.md#D-GR17), and [`D-GR47`](./gate.md#D-GR47), rejecting headless survival across `tillr-drain stop` (Option B, which pulled against [`D-GR17`](./gate.md#D-GR17)), in-process per-check yields (Option C), and full-proof deferral (Option D / `D-RTP1`). |
 | <a id="D-TPS2"></a>D-TPS2 | Run the detached proof in `tillr-drain --tillr-heavy-proof <spec>` (`heavyrun.SuperviseHeavyProof`), exchange `heavy-attempt.{spec,face,done}.json` and legacy `heavy-early.{request,answer}.json` under `<git-common-dir>/tillr-gate/`, inject drain hooks via `HeavyProofCallbacks` ([`D-GR47`](./gate.md#D-GR47)), poll owner liveness every `50ms` with `OwnerGoneGrace` (`1s`) to reap descendants on owner exit ([`D-GR17`](./gate.md#D-GR17)) without emitting `drain.heavy-fault` on cancellation (`9e1ceb92`), keep `refs/tillr/green`, `PublishHeavy`, `landDisabledTests`, and fixer filing authoritative in `Loop` (`settleDetachedHeavyProof`), and delete `restartProofActive()` and `allowDuringProof` (`745c6cba`, `dcbe14c0`) *(designer decision, 2026-11-27; not an owner ruling, and the owner may overturn it)* | Reuses the `--tillr-gate-supervisor` process-supervision contract without importing `drain` into `heavyrun` or allowing a detached helper to mutate `refs/tillr/green` or store fixer rows outside `Loop`. |

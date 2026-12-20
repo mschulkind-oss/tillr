@@ -30,7 +30,7 @@ vantage:
 
 # The gate
 
-> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-12-03 against commit `3e35c17dc7d5`. On 2026-11-25 the owner ruled
 [`OQ-GR4`](#OQ-GR4) (Option B), [`OQ-GR5`](#OQ-GR5) (Option A), [`OQ-GR6`](#OQ-GR6)
@@ -1283,3 +1283,9 @@ Full 2026-11-05 rulings and kept-or-overturned readings live in [owner-rulings.m
 | <a id="D-LV-1"></a>`D-LV-1` | Trunk may move before behavior suites pass; watermark (`refs/tillr/green`) | [owner-rulings.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/owner-rulings.md#D-LV-1) |
 | <a id="D-LV-3"></a>`D-LV-3` | Gate-code exemption and separate counting | [owner-rulings.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/owner-rulings.md#D-LV-3) |
 | <a id="I3"></a>`I3` | Gate code never lands on deferred proof | [owner-rulings.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/owner-rulings.md#I3) |
+
+## Open owner decision: trunk replay deadline
+
+| ID | Decision | Date | Section | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-GT1"></a>[`OQ-GT1`](#OQ-GT1) | **Open owner decision.** What a trunk replay that exceeds its deadline does. A: give the replay a deadline that fits the gate on a busy host. B: route a deadline miss to a retry instead of raising `trunk-replay-unknown`. | 2026-12-18 | [Budgets and the stall watchdog](#budgets-and-the-stall-watchdog) | No |

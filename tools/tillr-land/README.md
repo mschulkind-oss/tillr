@@ -1,12 +1,12 @@
-# tillr-land — the only path the trunk moves through
+# tillr-land - the only path the trunk moves through
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -50,8 +50,8 @@ the `red-cap` reason remain in the code and can be removed.
   A close before the claim prevents the landing. A close during publication is refused,
   but can be retried after the receipt if the item is still open. Closing it then does
   not undo the landing. Standalone stores with no item table remain usable.
-- **One ordinary trunk landing, one squash.** `Trunk.Squash` writes exactly one commit —
-  `git merge-tree --write-tree` to compute the tree, `git commit-tree` to write the commit —
+- **One ordinary trunk landing, one squash.** `Trunk.Squash` writes exactly one commit -
+  `git merge-tree --write-tree` to compute the tree, `git commit-tree` to write the commit -
   with the repository's scope-checked identity and the candidate's message: a single-commit
   change keeps its message unchanged, while a multi-commit change uses the first commit's
   subject and lists the remaining commits' subjects in the body. The commit
@@ -161,7 +161,7 @@ by hand produces the same row as an unattended one.
 
 ## What it refuses
 
-- **A trunk that no longer contains the loop's observed tip** — `pass --observed-trunk`
+- **A trunk that no longer contains the loop's observed tip** - `pass --observed-trunk`
   checks ancestry under the landing lock and records `trunk-rewritten`. For a drain
   store it also reconciles the durable observation and lost tip, then revalidates that
   snapshot in the claim's write, so a stale request cannot bypass a newly
@@ -172,19 +172,19 @@ by hand produces the same row as an unattended one.
   the loop observed later. The drain retains the candidate and its verdict until history
   is restored; ordinary forward movement is reapplied without another gate. Manual
   callers that omit the observation do not claim to detect a loop's lost history.
-- **A candidate that changes a path outside its scope** — when the drain passes `--scope-owns`
+- **A candidate that changes a path outside its scope** - when the drain passes `--scope-owns`
   (the `[scope] owns` globs) and `--shared-path` (the item's `shared_paths`), any changed path that
   matches neither is refused as `scope-violation` with those paths in place of conflict paths.
   The check runs before the squash, so an out-of-scope candidate that also conflicts with the
   trunk is refused as `scope-violation`, not `squash-conflict`, and the trunk does not move. An
   unscoped landing (no `--scope-owns`) is not checked.
-- **A verdict that does not bind the head's tree and the base sha** — there is no judgment
+- **A verdict that does not bind the head's tree and the base sha** - there is no judgment
   about this change to act on.
-- **A candidate whose tree equals its base's tree** — refused as `unchanged-tree` (rather than
+- **A candidate whose tree equals its base's tree** - refused as `unchanged-tree` (rather than
   `already-on-trunk` on a trunk squash).
-- **A head that does not squash onto the trunk** — the row records `squash-conflict` and the
+- **A head that does not squash onto the trunk** - the row records `squash-conflict` and the
   paths git reported; the head is pinned and the verdict stands.
-- **A squash whose tree does not build** — when the squash differs from the tree the gate judged
+- **A squash whose tree does not build** - when the squash differs from the tree the gate judged
   (the trunk moved), the lander extracts the squashed tree with `git archive` and runs `go build`
   and `go vet` (which compiles test packages) in every Go module the candidate's `base..head`
   touches, plus the sibling modules their `replace` lines name, before the trunk moves. Two changes
@@ -193,10 +193,10 @@ by hand produces the same row as an unattended one.
   bounded by the candidate's own modules, not by the landings since the gate ran; a landing whose
   squash is the gated tree is not checked, because the gate built that tree.
 - **A predicted conflict between the owner's content and the landed result, or a main checkout
-  in the middle of a merge, rebase, cherry-pick or revert** — see
+  in the middle of a merge, rebase, cherry-pick or revert** - see
   [the owner's working tree](#the-owners-working-tree). Uncommitted content that restores
   cleanly is not a refusal.
-- **A repository that states no landing identity, or states one a lane can write** — the
+- **A repository that states no landing identity, or states one a lane can write** - the
   identity a commit carries is not a value a lane may choose.
 
 ## The owner's working tree

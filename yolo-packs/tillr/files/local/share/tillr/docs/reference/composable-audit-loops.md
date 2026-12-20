@@ -22,9 +22,8 @@ summary: "Specifies a pluggable config/tillr/loops/*.json format that attaches c
 
 # Composable audit and meta-loops
 
-> **Delivered copy.** This is `docs/reference/composable-audit-loops.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/composable-audit-loops.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/composable-audit-loops.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/composable-audit-loops.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Companion plan:** [`composable-audit-loops-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/composable-audit-loops-plan.md)
 **Reads with:** [tillr principles](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-principles.md) (five loop primitives, Two-Loop Rule, and Prose + Mechanical Enforcement Principle), [Authority, not approval](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/authority-not-approval.md) (owner questions with real options), [Operating rulings](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md) (whale optionality and alert/check-in rulings), [`statemap`](statemap.md) (declarative transition-graph verification), [Core and `git-landing`](../design/tillr-core-and-git-landing.md) (pluggable charters), and [Whale playbooks](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/skills/whale/SKILL.md).
 **Status:** Built across `cal1`–`cal5` (loop config schema and `tillr-audit` verifier, `bug-class-audit` clusterer and Owner Brainstorm Brief emitter, `periodic-checkin` and `watch-alert-response` configs with Pi/Claude Code hook adapters, `deep-dive-audit` runner, and `tillr-view audits` / Observatory Audit Loops panel + `tillr-watch` rules `loop-cycle-unverified` and `loop-brief-ready`). Decisions [`D-CAL1`](#D-CAL1) through [`D-CAL6`](#D-CAL6) remain designer decisions open to owner overturn.
 
@@ -236,10 +235,16 @@ All entries below are **designer's decisions**, which the owner may overturn. Un
 
 ## 7. Build order
 
-The [companion implementation plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/composable-audit-loops-plan.md) stages five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
+Implementation landed across five sequential single-commit tasks (`cal1` through `cal5`) with zero open-question waits:
 
 1. **`cal1`:** Loop config schema (`config/tillr/loops/*.json`), store tables, and `tillr-audit` mechanical checkpoint verifier (`start`, `record`, `verify`, `close`).
 2. **`cal2`:** `bug-class-audit` failure-shape clusterer and 1-page Owner Brainstorm Brief emitter (seeded with fixtures for the 4 routing self-loops and 3 `pi-*` env/PATH leaks).
 3. **`cal3`:** Built-in `periodic-checkin` and `watch-alert-response` loop configs plus Pi extension and Claude Code hook adapters.
 4. **`cal4`:** `deep-dive-audit` loop config and runner (code-vs-reference + `statemap` transition audit + deduplicated finding filing).
 5. **`cal5`:** Observatory (`tillr-view audits`) and `tillr-watch` integration for cycle health and owner Brainstorm Briefs.
+
+## Open owner decision: cal3 verification-only commit and hook-enforced check-in
+
+| ID | Decision | Date | Section | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-CAL1"></a>[`OQ-CAL1`](#OQ-CAL1) | **Open owner decision.** Whether the `cal3` check-in hooks block a check-in when `tillr-audit verify` fails (enforced, as the Claude Code and Pi adapters describe above), or only report the result and let the commit proceed (verification-only). | 2026-12-18 | [Cross-harness adapters](#cross-harness-adapters) | No |

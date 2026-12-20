@@ -158,7 +158,7 @@ disk, [`OQ-WT2`](#OQ-WT2) Option A):
 | `.tillr/lanes/<item-or-lane>/scratch/<run-id>/` (and legacy `durable/<run-id>/`) | Worker transcripts (`events.jsonl`), `landing-state.json`, `node-report.md` | **Disk (`D-WT6`)** (ephemeral worker `tmp/` uses `/tmp/tr-<pid>-<seq>`) |
 | `.tillr/lanes/.requests`, `.fixers`, `.replay`, `.revert`, and `<git-common-dir>/tillr-gate/` | Detached check requests/verdicts and remembered gate verdicts | **Disk (`D-WT6`)** |
 | `<durable-root>/bin/` and `<durable-root>/tillr-observatory/<key>/` | Content-addressed built binaries and Observatory web bundles | **Disk (`D-WT6`)** |
-| `.go-affected-scratch`, `go-test-shards` slots, and `TestMain` `scratch()` across `tools/tillr*` | Short-lived per-test / per-slot compiler and fixture directories | **Per-check `/tmp` ([`OQ-WT2`](#OQ-WT2) Option A)** — zero steady-state disk churn; failing checks preserve `<= 16 MiB` of diagnostic artifacts onto disk before `/tmp` teardown (`preserveCheckTmpArtifacts`) |
+| `.go-affected-scratch`, `go-test-shards` slots, and `TestMain` `scratch()` across `tools/tillr*` | Short-lived per-test / per-slot compiler and fixture directories | **Per-check `/tmp` ([`OQ-WT2`](#OQ-WT2) Option A)** - zero steady-state disk churn; failing checks preserve `<= 16 MiB` of diagnostic artifacts onto disk before `/tmp` teardown (`preserveCheckTmpArtifacts`) |
 
 ---
 
@@ -229,7 +229,7 @@ in `/tmp/tillr-0`). Measuring all 15 candidate-gate checks and all 28 trunk-proo
 isolated Linux mount namespace (`CLONE_NEWNS`) showed a `1,142,629,379`-byte (`1.06 GiB`) serial
 trunk-proof peak (`go-test-tillr-drain`), a `258.38 MB` `go-test-tillr-watch` peak (`242.71 MB`
 synthetic WAL burst), a `137.28 MB` cold `go-build` peak, and `13,307,888` bytes across `2,117`
-files leaked per clean proof pass — alongside `~1.80 GiB` of ephemeral `.go-affected-scratch`,
+files leaked per clean proof pass - alongside `~1.80 GiB` of ephemeral `.go-affected-scratch`,
 `sibling-cache-*`, and `TestMain` churn on `/workspace` btrfs.
 
 ### Settled by the owner

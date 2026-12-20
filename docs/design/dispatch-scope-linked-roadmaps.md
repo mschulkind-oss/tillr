@@ -23,7 +23,7 @@ vantage:
 
 # Traverse linked child roadmaps in dispatch-scope --roadmap focus
 
-**Status:** 2026-12-16. Decided; nothing specified here is built yet (verified at `95f4102bb80a`, building on `33dcaeb9`). [`D-DLR1`](#D-DLR1) through [`D-DLR4`](#D-DLR4) in the [Decision Ledger](#5-decision-ledger) are the designer's engineering decisions (answering `conflict-run-item-request-df202abd5d-a1-n1` on filed request `item-request-df202abd5d`, follow-up to TILLR-182), not owner rulings; the owner may overturn any entry.
+**Status:** 2026-12-16. Decided; nothing specified here is built yet (verified at `95f4102bb80a`, building on `33dcaeb9`). [`D-DLR1`](#D-DLR1) through [`D-DLR4`](#D-DLR4) in the [Decision Ledger](#5-decision-ledger) are the designer's engineering decisions (answering `conflict-run-item-request-df202abd5d-a1-n1` on filed request `item-request-df202abd5d`, follow-up to ), not owner rulings; the owner may overturn any entry.
 
 > **In short.** During `tillr-item sync`, tillr projects active Markdown links between synced roadmaps into a new SQLite sync-observation table (a table rebuilt from tracked Markdown rather than storing operator-mutated item state) named `roadmap_links(parent_roadmap, child_roadmap)`. `planner.Plan`, `HeldByDispatchScope`, and `tillr-drain dispatch-scope --status` read `roadmap_links` from `*store.Reader` and compute the cycle-safe transitive closure (every roadmap reachable by following one or more directed links from a focused root) starting from `dispatch_roadmap_focus`.
 

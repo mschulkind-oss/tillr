@@ -1,5 +1,5 @@
 ---
-title: "Turn an idea into a provisional design doc in minutes, then work the design later — implementation plan"
+title: "Turn an idea into a provisional design doc in minutes, then work the design later - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 4e08b1eb81f5: nothing from provisional-design-docs.md is built yet. Four ordered single-commit build tasks (pd1 through pd4) add provisional marker detection and sync guards across docquestions/vantage, tillr-item, and tillr-view, enforce ReasonDesignProvisional and Step 2 scheduling in tillr-drain, wire the Step 1 capture workflow and mechanical contract validator, and surface provisional badges across tillr-view and docs, each held on the exact OQ-PD1..OQ-PD4 rulings it depends on."
 ---
 
-# Turn an idea into a provisional design doc in minutes, then work the design later — implementation plan
+# Turn an idea into a provisional design doc in minutes, then work the design later - implementation plan
 
 **Design:** [`provisional-design-docs.md`](./provisional-design-docs.md)
 **Design stamped at:** `0ce16c3e35c18e7e6a3e248d8872063a63661af2`
@@ -41,7 +41,7 @@ Implement the provisional document marker settled in [`OQ-PD2`](./provisional-de
 - **Workflow:** `planned-build@v1`
 - **After:** none
 - **Waits on questions:**
-  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) — decides whether provisional documents use `stage: PROVISIONAL` (`PROVISIONAL = "open"` in `.vantage.toml` and `docquestions.DefaultStages`, Option B) or a `PROVISIONAL` status-line marker under `stage: DESIGN` / `SKETCH` (Option A / Option C)
+  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) - decides whether provisional documents use `stage: PROVISIONAL` (`PROVISIONAL = "open"` in `.vantage.toml` and `docquestions.DefaultStages`, Option B) or a `PROVISIONAL` status-line marker under `stage: DESIGN` / `SKETCH` (Option A / Option C)
 - **Verify:** `go -C tools/tillr test ./docquestions/... ./vantage/... && go -C tools/tillr-item test ./item -run 'TestProvisional|TestDesignMirror|TestCompanionPlanSync|TestSyncOverThisRepositorysDocuments' && go -C tools/tillr-view test ./internal/frontmatter -run 'TestParseFrontmatter|TestProvisional'`
 - **Criteria:**
   - **c1:** `tools/tillr/docquestions/docquestions.go` (`Index.Stage` / `TreeQuestions.Stage` and provisional helper, plus `PROVISIONAL = "open"` in `DefaultStages` and `.vantage.toml` when Option B is ruled), its re-exports in `tools/tillr/vantage/vantage.go`, and `tools/tillr-view/internal/frontmatter/frontmatter.go` (`DocumentFrontmatter.Provisional bool` / `IsProvisionalDocument` matching the exact marker ruled in [`OQ-PD2`](./provisional-design-docs.md#OQ-PD2)) detect provisional design documents consistently from frontmatter/index or opening status prose without misclassifying ordinary `DESIGN` or `SKETCH` documents that merely mention the word `"provisional"` in body sections.
@@ -56,11 +56,11 @@ Add `ReasonDesignProvisional = "design-provisional"` to `tools/tillr-drain/inter
 - **Workflow:** `planned-build@v1`
 - **After:** pd1
 - **Waits on questions:**
-  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) — determines how `tools/tillr-drain` reads the provisional marker on `item.DesignDoc`
-  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) — decides whether `item-design-<slug>` dispatches Step 2 automatically at ordinary priority (`Express: false`, with `--provisional-only` opt-out, Option A) or holds after Step 1 until the owner answers/comments or releases Step 2 (Option B)
+  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) - determines how `tools/tillr-drain` reads the provisional marker on `item.DesignDoc`
+  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) - decides whether `item-design-<slug>` dispatches Step 2 automatically at ordinary priority (`Express: false`, with `--provisional-only` opt-out, Option A) or holds after Step 1 until the owner answers/comments or releases Step 2 (Option B)
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./holdrules/... ./internal/provisional/... ./drain -run 'TestEveryReasonConstantHasAHoldRule|TestProvisionalDesign|TestOpenDesign'`
 - **Criteria:**
-  - **c1:** `ReasonDesignProvisional = "design-provisional"` is declared in `tools/tillr-drain/internal/drainmodel/constants.go` (aliased in `drain/model_aliases.go`) with its matching rule in `tools/tillr-drain/holdrules/holdrules.go` (`TestEveryReasonConstantHasAHoldRule` passes), and `planner.questionState` in `tools/tillr-drain/drain/plan.go` holds every non-comment item other than `item-design-<slug>` whose `design_doc` is provisional on `design-provisional` (`waits on work`, naming `item-design-<slug>` in `tillr drain why` — after checking `questions-unknown` and `design-doc-missing`).
+  - **c1:** `ReasonDesignProvisional = "design-provisional"` is declared in `tools/tillr-drain/internal/drainmodel/constants.go` (aliased in `drain/model_aliases.go`) with its matching rule in `tools/tillr-drain/holdrules/holdrules.go` (`TestEveryReasonConstantHasAHoldRule` passes), and `planner.questionState` in `tools/tillr-drain/drain/plan.go` holds every non-comment item other than `item-design-<slug>` whose `design_doc` is provisional on `design-provisional` (`waits on work`, naming `item-design-<slug>` in `tillr drain why` - after checking `questions-unknown` and `design-doc-missing`).
   - **c2:** On `item-design-<slug>` for an unparked provisional `<topic>.md`, `planner.questionState` / `openDesignState` schedules or holds Step 2 (`seat = "design"`, `Express: false`, serialized behind `ReasonDesignUnderComment` when an owner review comment is active per [`D-PD5`](./provisional-design-docs.md#D-PD5)) strictly per the option ruled in [`OQ-PD3`](./provisional-design-docs.md#OQ-PD3), staging Step 2's brief with promotion instructions (`D-PD2`: research the tree, preserve `## Owner prompt` verbatim, remove the provisional marker, set `status: in-review` + `stage: DESIGN` or `status: accepted` + `stage: DECIDED`, and stamp `<topic>-plan.md` when open questions hold subset tasks).
   - **c3:** Pre-gate candidate validation in `tools/tillr-drain` exempts Step 1 provisional captures from zero-question stage-mismatch refusal (`D-PD4`) while refusing a Step 2 promotion candidate that removes the provisional marker while leaving `status: draft`; `go -C tools/tillr-drain test . -run '^TestArchitecture$'` passes and `just pack-sync` is clean.
 
@@ -72,9 +72,9 @@ Implement the Step 1 writer path ruled in [`OQ-PD1`](./provisional-design-docs.m
 - **Workflow:** `planned-build@v1`
 - **After:** pd1, pd2
 - **Waits on questions:**
-  - [`docs/design/provisional-design-docs.md#OQ-PD1`](./provisional-design-docs.md#OQ-PD1) — chooses Step 1's writer path: one-node `provisional-design@v1` on `design` (Option A), dedicated mid-tier `provisional` seat (Option B), or foreground capture helper serialized through `tillr-land` (Option C)
-  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) — specifies the exact provisional marker Step 1 writes and the pre-gate contract check validates
-  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) — specifies whether intake exposes `--provisional-only` (Option A) or holds Step 2 by default (Option B)
+  - [`docs/design/provisional-design-docs.md#OQ-PD1`](./provisional-design-docs.md#OQ-PD1) - chooses Step 1's writer path: one-node `provisional-design@v1` on `design` (Option A), dedicated mid-tier `provisional` seat (Option B), or foreground capture helper serialized through `tillr-land` (Option C)
+  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) - specifies the exact provisional marker Step 1 writes and the pre-gate contract check validates
+  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) - specifies whether intake exposes `--provisional-only` (Option A) or holds Step 2 by default (Option B)
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-item test ./item -run 'TestRequest|TestProvisional' && go -C tools/tillr-drain test ./internal/provisional/... ./drain -run 'TestProvisionalCapture|TestBriefDesignDocumentRuleBySeat' && go -C tools/gate test . -run 'TestWorkflows'`
 - **Criteria:**
   - **c1:** Step 1 capture is wired for the writer path ruled in [`OQ-PD1`](./provisional-design-docs.md#OQ-PD1) (`config/tillr/workflows/provisional-design@v1.json` + `tillr item request --seat design --provisional` under Option A, adding the `provisional` seat with `carriesDesignDocumentRule` carve-out for new provisional files and skipping `last_designers` writes under Option B per [`D-PD5`](./provisional-design-docs.md#D-PD5), or adding the foreground capture helper serialized through `tillr-land` under Option C, plus `--provisional-only` when ruled in [`OQ-PD3`](./provisional-design-docs.md#OQ-PD3)), running with `Express: true` and `JudgeMode: "mechanical"` (zero LLM `review` turn).
@@ -89,10 +89,10 @@ Surface the `provisional` document state across `tools/tillr-view` (`waiting.go`
 - **Workflow:** `planned-build@v1`
 - **After:** pd2, pd3
 - **Waits on questions:**
-  - [`docs/design/provisional-design-docs.md#OQ-PD1`](./provisional-design-docs.md#OQ-PD1) — determines which Step 1 intake commands/workflows the module READMEs and `SKILL.md` document
-  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) — determines whether `tillr-view` and docs display `stage: PROVISIONAL` or the `PROVISIONAL` status-line badge
-  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) — determines whether `waiting` / Observatory render post-Step-1 `item-design-<slug>` rows as `draining` by default or `needs you` (`--provisional-only`)
-  - [`docs/design/provisional-design-docs.md#OQ-PD4`](./provisional-design-docs.md#OQ-PD4) — determines whether tillr's documentation describes provisional capture as an official `design-doc` operation or a tillr-local convention
+  - [`docs/design/provisional-design-docs.md#OQ-PD1`](./provisional-design-docs.md#OQ-PD1) - determines which Step 1 intake commands/workflows the module READMEs and `SKILL.md` document
+  - [`docs/design/provisional-design-docs.md#OQ-PD2`](./provisional-design-docs.md#OQ-PD2) - determines whether `tillr-view` and docs display `stage: PROVISIONAL` or the `PROVISIONAL` status-line badge
+  - [`docs/design/provisional-design-docs.md#OQ-PD3`](./provisional-design-docs.md#OQ-PD3) - determines whether `waiting` / Observatory render post-Step-1 `item-design-<slug>` rows as `draining` by default or `needs you` (`--provisional-only`)
+  - [`docs/design/provisional-design-docs.md#OQ-PD4`](./provisional-design-docs.md#OQ-PD4) - determines whether tillr's documentation describes provisional capture as an official `design-doc` operation or a tillr-local convention
 - **Verify:** `go -C tools/tillr-view test ./... -run 'TestProvisional|TestWaiting|TestStatus|TestServe' && cd tools/tillr-view/web && npx vitest run && cd ../../.. && go -C tools/tillr test ./tillrdocs && go run -C tools/tillr ./cmd/tillr-docs-check && uvx vantage-check docs/design/provisional-design-docs.md docs/design/provisional-design-docs-plan.md && tools/gate/repo-gate design-citations`
 - **Criteria:**
   - **c1:** `tillr view waiting`, `tillr view status`, `/api/v1/waiting`, `/api/v1/snapshot`, `/api/v1/items/{id}`, and the Observatory queue/item components (`tools/tillr-view/web/src/`) distinguish `design-doc-missing`, `provisional` (`draining` when Step 2 is queued vs `needs you` when held for the owner), and worked `question-open` designs with a visible `provisional` badge and truthful mover text, covered by Go and Vitest tests.

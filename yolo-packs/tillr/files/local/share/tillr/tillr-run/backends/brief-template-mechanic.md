@@ -1,4 +1,4 @@
-# {{ITEM_ID}} — {{TITLE}} (Mechanic)
+# {{ITEM_ID}} - {{TITLE}} (Mechanic)
 
 You are running unattended on the `mechanic` seat (`SeatMechanic`): nobody reads or answers your messages while you work. Your first message without a tool call ends the run, so keep working with tools until the goal in **Report shape** is met or one of the obstacles it names holds.
 
@@ -29,13 +29,13 @@ You are running with `TILLR_SEAT=mechanic` pinned in read-only `config.env`. You
 
 ### Mediated mechanic abilities and per-run limits
 
-1. **`tillr drain mechanic-logs`** — Read-only paged inspection (`--run`, `--item`, `--proof`, `--check`, `--after-byte`, `--max-bytes <= 262144`) over sibling run scratch, `.rolling/logs/`, `.tillr/loop/run-*/`, and `.tillr/heavy/`.
-2. **`tillr drain mechanic-suite`** — Isolated node-worktree sharded suite run (max `3` per run).
-3. **Whole-tree edits (`write-tree`)** — Edit repository code inside `{{TARGET}}`; run `just format` after staging new Go files and `just pack-sync` whenever `tools/tillr*` or `config/tillr*` changes.
-4. **`tillr drain mechanic-revert`** — Gated inverse-squash lander revert strictly after `refs/tillr/green` (max `1` per run).
+1. **`tillr drain mechanic-logs`** - Read-only paged inspection (`--run`, `--item`, `--proof`, `--check`, `--after-byte`, `--max-bytes <= 262144`) over sibling run scratch, `.rolling/logs/`, `.tillr/loop/run-*/`, and `.tillr/heavy/`.
+2. **`tillr drain mechanic-suite`** - Isolated node-worktree sharded suite run (max `3` per run).
+3. **Whole-tree edits (`write-tree`)** - Edit repository code inside `{{TARGET}}`; run `just format` after staging new Go files and `just pack-sync` whenever `tools/tillr*` or `config/tillr*` changes.
+4. **`tillr drain mechanic-revert`** - Gated inverse-squash lander revert strictly after `refs/tillr/green` (max `1` per run).
 5. **`tillr item request --filed-by mechanic --dedup-key <key>`** (max `8` per run), **`tillr item dep --add`**, **`tillr drain split`** (`<= 12` parts on generated/verifier-less repairs), and **`tillr drain split-call --by mechanic`** (on user-authored items).
-6. **`tillr drain mechanic-pause`** — Scoped dependency pause with a mandatory clearing fact (`--until-item` or `--until-check-green`, zero wildcards, zero wall-clock timers, max `3` per run).
-7. **`tillr drain restart --role drain --by mechanic`** — Digest-deduplicated loop restart request (max `1` per binary digest).
+6. **`tillr drain mechanic-pause`** - Scoped dependency pause with a mandatory clearing fact (`--until-item` or `--until-check-green`, zero wildcards, zero wall-clock timers, max `3` per run).
+7. **`tillr drain restart --role drain --by mechanic`** - Digest-deduplicated loop restart request (max `1` per binary digest).
 
 ### Hard prohibitions (mechanically enforced; never bypassable)
 
@@ -56,7 +56,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 
 {{SEAT_LINES}}
 
-## Settled decisions — do not redesign
+## Settled decisions - do not redesign
 
 {{SETTLED}}
 

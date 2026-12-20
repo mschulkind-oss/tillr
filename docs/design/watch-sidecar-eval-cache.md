@@ -30,7 +30,7 @@ vantage:
 
 **Cost.** Scoped to `tools/tillr/watch` (`state_eval.go` and targeted tests) plus `just pack-sync`; zero schema changes to `state.db` or `watch.db`, and standalone `--state` mode (`Store == nil`) keeps its existing source-driven path untouched.
 
-**Start at [Section 2](#2-sidecar-evaluation-planning-and-cursor-write-policy)** — the three architectural changes (`D-WSC1`–`D-WSC3`) and concurrency rules (`D-WSC4`).
+**Start at [Section 2](#2-sidecar-evaluation-planning-and-cursor-write-policy)** - the three architectural changes (`D-WSC1`–`D-WSC3`) and concurrency rules (`D-WSC4`).
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), the filed request and existing `tools/tillr/watch` contracts settle every behavioral boundary; designer's decisions [`D-WSC1`](#D-WSC1)–[`D-WSC4`](#D-WSC4) remain open to owner review and overturn.
 

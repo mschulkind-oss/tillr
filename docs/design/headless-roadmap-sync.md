@@ -110,7 +110,7 @@ interval = "5m"                         # conditional ETag poll; 304 costs 0 quo
 
 ## 4. What done looks like
 
-- `flapboard watch` wakes the whale on new inbound tickets/issues; the whale judges scope and edits `docs/tillr/roadmap.md` directly.
+- `flapboard watch` wakes the whale on new inbound tickets/issues; the whale judges scope and edits `docs/roadmap.md` directly.
 - When any machine pushes a commit referencing or resolving a linked item to `origin/main`, `tillr-bridge origin-watch` emits `origin.pushed` on the next ETag change (`304` while unchanged), triggering a pull, `resolved-elsewhere` reconciliation, and external lifecycle advancement (commenting/closing the linked Flapboard ticket or GitHub issue).
 - The exact same `origin-watch` binary and coordination pattern runs in `yolo-jail`.
 

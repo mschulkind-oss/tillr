@@ -1,12 +1,12 @@
-# tillr-view — the observatory, with opt-in owner writes
+# tillr-view - the observatory, with opt-in owner writes
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -139,13 +139,13 @@ decisions with the agent's transcript entries on one clock.
 
 `timing` splits `wall_ms` into:
 
-- `model_ms` — the union of recorded model-turn intervals;
-- `tool_ms` — the union of tool execution spans, or `proc-exec.jsonl` subprocess
+- `model_ms` - the union of recorded model-turn intervals;
+- `tool_ms` - the union of tool execution spans, or `proc-exec.jsonl` subprocess
   intervals;
-- `slot_wait_ms` — the union of test-slot wait intervals clipped to the run's window;
-- `tool_active_ms` — `tool_ms` minus overlapping `slot_wait_ms` when slot wait is
+- `slot_wait_ms` - the union of test-slot wait intervals clipped to the run's window;
+- `tool_active_ms` - `tool_ms` minus overlapping `slot_wait_ms` when slot wait is
   `observed`, or `null` when slot wait is `absent` or only a `lower_bound`;
-- `uncovered_ms` — the remaining harness and supervisor wall time outside recorded model
+- `uncovered_ms` - the remaining harness and supervisor wall time outside recorded model
   and tool intervals.
 
 `tillr-gate shards` appends `slot.wait` records to `slot-waits.jsonl` inside
@@ -454,23 +454,23 @@ board itself answers.
   because a bind mount may not carry one).
 - **What.** One JSON line per record, each with `v` (the record shape, 1), `kind`, `ts` and
   `rev` (the build revision):
-  - `start` — the root, store, build, planner, the recipe's phases (`npm_ci`, `web_build`,
+  - `start` - the root, store, build, planner, the recipe's phases (`npm_ci`, `web_build`,
     `go_build_view`, `go_build_drain`, in milliseconds) and `listening_ms`, the time from the
     recipe's start to the listening socket;
-  - `request` — one per HTTP request: request id (also the `X-Request-Id` response header),
+  - `request` - one per HTTP request: request id (also the `X-Request-Id` response header),
     route, status, body and wire bytes, total milliseconds and the handler's `phases`
     (`payload_ms`, `encode_ms`, and where they apply `vantage`, `planner` and `lane_logs`).
     Query values are never written, only their names;
-  - `ws` — per live connection, one line per ten-second window that sent frames: polls,
+  - `ws` - per live connection, one line per ten-second window that sent frames: polls,
     slowest poll, frames and which subjects changed;
-  - `client` — a batch of the browser's own timings, posted to `POST /api/v1/client-timing`
+  - `client` - a batch of the browser's own timings, posted to `POST /api/v1/client-timing`
     every ten seconds and with `sendBeacon` when the page is hidden: each page view's time to
     first data and to settled, every API fetch as the browser waited for it (joined to the
     server's line by request id), long main-thread tasks and renders over 50 ms. The route
     accepts only this board's own origin;
-  - `summary` — every minute while requests arrive and at shutdown: per-route count, p50, p95
+  - `summary` - every minute while requests arrive and at shutdown: per-route count, p50, p95
     and maximum;
-  - `dropped` — how many lines were lost. A request never waits for the disk: one writer
+  - `dropped` - how many lines were lost. A request never waits for the disk: one writer
     drains a bounded queue, and a full queue drops and counts rather than blocking.
 - **Retention.** A day's file is capped at 32 MiB (it rolls to `server-YYYYMMDD.N.jsonl`),
   files older than seven days are deleted, and the directory is capped at 128 MiB, oldest
@@ -539,7 +539,7 @@ configured lanes (`lane-1..N` and `express-1..M`), `tillr-view lanes`, `GET /api
 and `GET /api/v1/snapshot` stamp each row's `group` (`configured`, `draining`, `desk`, or
 `idle`) alongside any unfinished, unreleased reservation (`held_item_id`, `held_run_id`,
 `held_reason`). Home's lane strip and the Runs page separate those rows into three labeled
-groups — the loop's configured lanes, draining lanes above the count still finishing
+groups - the loop's configured lanes, draining lanes above the count still finishing
 earlier work (marked `finishing old work, gets no new work`), and idle lanes
 holding nothing folded behind a count. Without a recorded session lane
 list, the header, lane strip, and waiting face count ordinary and
@@ -563,7 +563,7 @@ node started a worker) and `verify_refusals` (`drain.refusal` events with step
 
 A settling row carries only the last finished step and its finish clock. Home
 draws `after gate ~40s`; `~` marks elapsed time calculated from a recorded clock,
-not a recorded step in progress. No finished step means `step —`.
+not a recorded step in progress. No finished step means `step -`.
 
 The live action reader recognizes pi and claude stream records, independent of
 policy backend aliases. It reads at most the newest 256 KiB on each refresh and
@@ -825,22 +825,22 @@ reading.
 `running` is the one command an operator runs before deciding whether to touch a live
 drain. It prints three blocks:
 
-1. **The loop and lane header** — `lanes leased: M/K` and the loop's last stop reason from
+1. **The loop and lane header** - `lanes leased: M/K` and the loop's last stop reason from
 the newest `.tillr/loop/drain-*.json`. When an event was appended after that file, the
-header says `stale stop record — newer run exists at seq <N>`. When the trailing
+header says `stale stop record - newer run exists at seq <N>`. When the trailing
 `drain-*.json` records show two or more consecutive abnormal exits for the same cause,
 `running` (both text and `loop.repeated_stop` JSON) and `/api/v1/snapshot`
 (`drain_summary.repeated_stop`) report the streak, its time window, and the next
 action even while a newly restarted session is active.
-2. **The active runs** — the lane, run, item, seat, place, title, elapsed (the viewer's clock from
+2. **The active runs** - the lane, run, item, seat, place, title, elapsed (the viewer's clock from
 the run's start), turns and spend so far, in-run loop recoveries (`RECOVERIES`, summarizing
 `loop_detected` events with `action: "recovered"` by count, shape, and tokens before and
 after), lease left, and the run's `.log` path. The store has no spend or recovery record
 for a run until its terminal write, so turns, spend, and live loop recoveries come from the
 run's own stream (`turn_end` and `loop_detected` events). A log that is not there yet, a
-turn with no cost reported, or a run with no recovery shows `—`. With no live run it says
+turn with no cost reported, or a run with no recovery shows `-`. With no live run it says
 `0 live runs; lanes idle: lane-1` rather than drawing an empty table.
-3. **The last five finished runs** — the outcome (`landed <sha>`, `gate-failed`,
+3. **The last five finished runs** - the outcome (`landed <sha>`, `gate-failed`,
 `exited <code>`, `timed-out`, or `repeating-call: <tool> ×<streak>` for a session pi ended
 for a loop), seat, in-run loop recoveries (`RECOVERIES`), duration and cost. Both active and
 finished rows display each run's seat. The JSON row carries `end_cause`, `loop_recovery`
@@ -951,7 +951,7 @@ the companion plan. The faces show it without writing anything
 ([reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-per-step-question-holds.md), Section 4):
 
 - `tillr view waiting` and `GET /api/v1/waiting`: a question-held task row reads
-  `question-open: waits on <doc>#<id> ("title") — reason`, with `Mover` `owner; answer <refs>`.
+  `question-open: waits on <doc>#<id> ("title") - reason`, with `Mover` `owner; answer <refs>`.
   Rows gain `question_refs` (task) and `rollup` (the design's own `item-design-*` row).
   The parent row's why reads `waits-on-pieces: 2/5 landed, 1 draining (t3), 2 waiting on
   questions (t4 -> a, t5 -> b)`, or `question-open: partly built (...)` once only
@@ -1011,10 +1011,10 @@ after a recorded change and shows the server's message after a refusal.
   rollback-mode writer is diagnosed as `SQLITE_READONLY_ROLLBACK` (extended code 776)
   with `tillr-store recover --store <path>` as the remedy; this face never performs
   recovery or changes journal mode itself. A healthy read-only handle is retained.
-- **A store it cannot read** — reported as the version or the path it found, never as an
+- **A store it cannot read** - reported as the version or the path it found, never as an
   empty board.
-- **A subject that is not there** — a negative answer with a record, not an error.
-- **A database on a stream source** — the two sources are distinct and a caller names one.
+- **A subject that is not there** - a negative answer with a record, not an error.
+- **A database on a stream source** - the two sources are distinct and a caller names one.
 
 ## Test
 

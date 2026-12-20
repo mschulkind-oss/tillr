@@ -32,7 +32,7 @@ vantage:
 
 **Cost.** Zero new binaries, zero store schema changes, zero new files in `tools/tillr-drain/drain/`, zero cooldowns, timers, or counters, and no change to how manual commits touching `disabled-tests.json` (such as re-enabling a test) are proved.
 
-**Start at [Section 2](#2-trailer-based-anti-cascade-guard)** — the shared predicate, scheduling seam, quarantine-commit guard, and test coverage.
+**Start at [Section 2](#2-trailer-based-anti-cascade-guard)** - the shared predicate, scheduling seam, quarantine-commit guard, and test coverage.
 
 **Needs your ruling:** None. Avoiding cooldowns, timers, and counters in favor of a single recorded commit fact is settled by [Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [`D-FD1`](./tillr-failure-diagnosis.md#D-FD1), [Rule T4](./operator-decisions-inside-tillr.md#4-the-rules), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-TPQC1`](#D-TPQC1)–[`D-TPQC4`](#D-TPQC4) remain open to owner review and overturn.
 
@@ -86,7 +86,7 @@ At the top of [`Loop.landDisabledTests`](../../tools/tillr-drain/drain/heavy_rev
 - Check `heavyproof.IsTrunkProofDisableCommit(ctx, l.cfg.Root, run.TipSHA)`.
 - When `true`, log a clear single-line report (`loop: heavy %s is itself a trunk-proof disable commit; refusing cascading disable commit\n`) and return `nil` without filing a mechanic job (`fixer-main-*`) or landing a new `chore(gate): disable tests...` commit.
 
-This provides structural defense-in-depth keyed strictly on a recorded Git commit fact: even if `landDisabledTests` is invoked directly on a `HeavyRun` whose `TipSHA` is a quarantine commit, it refuses to cascade — with zero cooldown, zero timer, and zero landing counter ([Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [`D-FD1`](./tillr-failure-diagnosis.md#D-FD1), [Rule T4](./operator-decisions-inside-tillr.md#4-the-rules)).
+This provides structural defense-in-depth keyed strictly on a recorded Git commit fact: even if `landDisabledTests` is invoked directly on a `HeavyRun` whose `TipSHA` is a quarantine commit, it refuses to cascade - with zero cooldown, zero timer, and zero landing counter ([Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [`D-FD1`](./tillr-failure-diagnosis.md#D-FD1), [Rule T4](./operator-decisions-inside-tillr.md#4-the-rules)).
 
 ### 2.4 Unit tests and existing test alignment (`D-TPQC4`)
 

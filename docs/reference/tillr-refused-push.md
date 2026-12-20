@@ -235,7 +235,7 @@ When a repair item closes without landing, no push happened, so the drain writes
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="OQ-RP1"></a>[OQ-RP1](#OQ-RP1) | Rebase unpublished local commits onto the fetched remote tip; do not merge the remote into the trunk. | 2026-11-20 | [Section 4](#4-rebasing-unpublished-commits-onto-the-moved-remote) | Yes |
 | <a id="OQ-RP2"></a>[OQ-RP2](#OQ-RP2) | A rebase conflict is repaired by a fenced worker behind the gate and proof, with obstacles escalated as for any other item and no owner step in the ordinary case. | 2026-11-20 | [Section 6](#6-when-rebasing-onto-the-remote-conflicts) | Yes |
-| <a id="OQ-RP3"></a>[OQ-RP3](#OQ-RP3) | Superseded by [OQ-RP4](#OQ-RP4): it exempted fetched commits from an identity check that tillr does not have. | 2026-11-20 | [Section 4.3](#43-tillr-checks-identity-only-on-the-commits-it-makes) | — |
+| <a id="OQ-RP3"></a>[OQ-RP3](#OQ-RP3) | Superseded by [OQ-RP4](#OQ-RP4): it exempted fetched commits from an identity check that tillr does not have. | 2026-11-20 | [Section 4.3](#43-tillr-checks-identity-only-on-the-commits-it-makes) | - |
 | <a id="OQ-RP4"></a>[OQ-RP4](#OQ-RP4) | Tillr makes the commits it produces follow the identity git config states, and enforces nothing else about identities. | 2026-11-20 | [Section 4.3](#43-tillr-checks-identity-only-on-the-commits-it-makes) | Yes |
 
 ### The designer's decisions

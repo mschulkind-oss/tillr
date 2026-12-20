@@ -1,5 +1,5 @@
 ---
-title: "Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner — implementation plan"
+title: "Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-17
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner — implementation plan
+# Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner - implementation plan
 
 **Design:** [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md)
 **Design stamped at:** `2001f83f22235cd4e6451067eab9817dade7a2d8`

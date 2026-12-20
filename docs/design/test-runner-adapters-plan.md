@@ -13,7 +13,7 @@ tags:
   - adapters
   - testing
   - plan
-summary: "Seven ordered build tasks (`tra1` through `tra7`) implementing `docs/design/test-runner-adapters.md` — wire contract and CLI (`tra1`), built-in `go-test` adapter (`tra2`), built-in `vitest` adapter (`tra3`), check-declaration migration (`tra4`), `tillr-drain` and `tillr-loop` structured-report integration (`tra5`), structured `test_selection` on items (`tra6`), and mechanical item `verify` plus verifier-less split closing checks (`tra7`) — all unheld under settled `OQ-TRA1`–`OQ-TRA3` Option A."
+summary: "Seven ordered build tasks (`tra1` through `tra7`) implementing `docs/design/test-runner-adapters.md` - wire contract and CLI (`tra1`), built-in `go-test` adapter (`tra2`), built-in `vitest` adapter (`tra3`), check-declaration migration (`tra4`), `tillr-drain` and `tillr-loop` structured-report integration (`tra5`), structured `test_selection` on items (`tra6`), and mechanical item `verify` plus verifier-less split closing checks (`tra7`) - all unheld under settled `OQ-TRA1`–`OQ-TRA3` Option A."
 next: "Dispatch `tra1` through `tra7` in order (`tra1` -> `tra2` -> `tra3` -> `tra4` -> `tra5` -> `tra6` -> `tra7`)."
 depends-on:
   - test-runner-adapters.md
@@ -91,7 +91,7 @@ vantage:
 
 ### Task tra5: Switch tillr-drain and tillr-loop onto test_report_ref and tillr-gate test-run
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -105,7 +105,7 @@ vantage:
 
 ### Task tra6: Persist structured test_selection on items and match exact TestIDs
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -119,7 +119,7 @@ vantage:
 
 ### Task tra7: Mechanical test_selection execution in verify and verifier-less split closing checks
 
-**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` — add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
+**Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`

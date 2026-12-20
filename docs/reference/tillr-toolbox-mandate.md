@@ -8,7 +8,7 @@ tags: [tillr, consumer, boundaries, reference]
 
 # tillr toolbox mandate
 
-**Status:** Published 2026-12-10 at a consumer's request (TILLR-35). It sorts work into what
+**Status:** Published 2026-12-10 at a consumer's request (). It sorts work into what
 tillr builds and what a consumer builds. The stable surface itself is in
 [the consumer contract](./tillr-consumer-contract.md); the reasons for the boundary are in
 [the separable-parts reference](./tillr-separable-parts.md#6-why-the-boundary-is-where-it-is).

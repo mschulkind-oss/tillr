@@ -1,12 +1,12 @@
-# tillr-run — one request to a terminal run record
+# tillr-run - one request to a terminal run record
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -18,8 +18,8 @@ root, and reads the lane and run state back. `exec` is the run itself; `request`
 request; `pause` requests a restart interruption; `lanes`, `status` and `release` inspect
 and clean up what a tick left behind. `copied-usage` detects repeated usage pairs;
 `mark-copied-usage` corrects one run whose usage came from an earlier run. Three Pi
-adapter helper faces — `pi-stop-at-gap`, `pi-compact`, and
-`pi-landing-call-held` — back the Pi adapter and drain compaction. `native-agent` backs
+adapter helper faces - `pi-stop-at-gap`, `pi-compact`, and
+`pi-landing-call-held` - back the Pi adapter and drain compaction. `native-agent` backs
 the built-in [`native`](./backends/native/README.md) adapter.
 
 The design that splits this surface into `--help`, this README and the composition
@@ -404,11 +404,11 @@ exclude pairs identified by the correction events.
 
 ## What it refuses
 
-- **A request whose lane root is not there** — refused before anything runs.
-- **A policy naming no backend** — refused, naming the backends the policy does have.
-- **A release of a lane a live run holds** — refused, so a release cannot pull the directory
+- **A request whose lane root is not there** - refused before anything runs.
+- **A policy naming no backend** - refused, naming the backends the policy does have.
+- **A release of a lane a live run holds** - refused, so a release cannot pull the directory
   out from under a process.
-- **A resume with no session to continue** — refused before the lane is claimed: a cold start
+- **A resume with no session to continue** - refused before the lane is claimed: a cold start
   wearing a continuation's name would pay for the whole transcript again.
 
 ## Test

@@ -101,23 +101,23 @@ The groups below name the failure to try to reproduce, not a shared verdict for 
 
 - **Gate and landing:** trunk-proof coverage that disables an entire Go test check, gate
   skips for custom Go-affected checks, stale-candidate new gate checks and rewrite-history
-  worktree mismatches — introduce a known failing second case and check which tests actually
+  worktree mismatches - introduce a known failing second case and check which tests actually
   run. Change the gate definition or remove the disposable checkout before recovery. Require
   current proof and preserve the candidate.
 - **Capacity and settlement:** workflow restart capacity deadlocks, missing run-link receipt
   conflicts, lanes holding unlanded changes, split-closing running-attempt faults and missing
-  preserved-ref refault loops — vary restart, release, closure and missing evidence. Check
+  preserved-ref refault loops - vary restart, release, closure and missing evidence. Check
   both the affected item and whether unrelated ready work can run.
 - **Conflict and retry:** conflict-answer ping-pong without a breaker, malformed amendments,
-  post-gate landing loops and repeated request-design fences — repeat unchanged answers or
+  post-gate landing loops and repeated request-design fences - repeat unchanged answers or
   refusals, then supply the missing prerequisite or corrected input. Count attempts and
   identify who can act next.
 - **Resources and monitoring:** WAL checkpoint starvation with open readers, missed owner
-  whale alerts and steady-state drain CPU or disk reads — measure SQLite checkpoint progress
+  whale alerts and steady-state drain CPU or disk reads - measure SQLite checkpoint progress
   with and without a held reader, alert delivery with a waiting subscriber, and processor use
   and bytes read over comparable idle intervals.
 - **Worker and workflow contracts:** unread-report loops, stalled runs without timeouts,
-  parallel groups missing ending capability and Principle-Zero classification write paths —
+  parallel groups missing ending capability and Principle-Zero classification write paths -
   exercise unreadable output, silent workers, parallel completion and design promotion. Check
   the documented recovery or alert, completion authority and permitted write paths, not just
   the exit status.

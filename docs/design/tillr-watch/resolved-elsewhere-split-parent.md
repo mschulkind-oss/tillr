@@ -62,7 +62,7 @@ vantage:
 - [`R-TW-DR2`](./decision-record-files.md#R-TW-DR2) (`2026-11-16`, `"Explicitly, we NEVER want fallbacks anywhere in this project."`): no heuristic or string-matching fallback on `resolves_via` or `lifecycle_reason`.
 - [`D-TW73`](../tillr-watch.md#D-TW73) (`2026-11-22`, `"I never want alerts for expected conditions."`): fix the rule predicate so expected split-parent completion never fires an alert, and never label a firing alert as expected in guidance.
 
-Everything in [`D-TW-RESP1`](#D-TW-RESP1) is **the designer's decision from a filed operator request — not an owner ruling — and the owner may overturn any part of it**.
+Everything in [`D-TW-RESP1`](#D-TW-RESP1) is **the designer's decision from a filed operator request - not an owner ruling - and the owner may overturn any part of it**.
 
 ---
 
@@ -77,7 +77,7 @@ Everything in [`D-TW-RESP1`](#D-TW-RESP1) is **the designer's decision from a fi
    - decoding `statement` yields at least one active required part (`required != nil && *required && len(replaced_by) == 0`), and
    - every active required part's deterministic item ID (`"item-part-" + sha256(parentID + "\x00" + label)` hex) exists in `items` with `state == "landed"`.
 
-   In all other cases — non-split items, stores without an `item_splits` table, split parents with zero active required parts, or split parents where any active required part is missing or in a state other than `"landed"` — `item.split_parts_landed` is `false`. Optional parts (`required == false`) and superseded parts (`len(replaced_by) > 0`) do not block `item.split_parts_landed` from being `true`.
+   In all other cases - non-split items, stores without an `item_splits` table, split parents with zero active required parts, or split parents where any active required part is missing or in a state other than `"landed"` - `item.split_parts_landed` is `false`. Optional parts (`required == false`) and superseded parts (`len(replaced_by) > 0`) do not block `item.split_parts_landed` from being `true`.
 
 2. **Watch core surfaces (`tools/tillr/watch/`):**
    - `watch.ItemRow` ([`tools/tillr/watch/table_readers.go`](../../../tools/tillr/watch/table_readers.go)): add `SplitPartsLanded bool`.

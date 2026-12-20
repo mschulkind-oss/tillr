@@ -1,5 +1,5 @@
 ---
-title: "Observatory Control Room — Companion Build Plan"
+title: "Observatory Control Room - Companion Build Plan"
 status: accepted
 stage: DECIDED
 created: 2026-12-05
@@ -16,7 +16,7 @@ vantage:
   status-chip: true
 ---
 
-# Observatory Control Room — Companion Build Plan
+# Observatory Control Room - Companion Build Plan
 
 **Design:** [`observatory-control-room.md`](./observatory-control-room.md) | **Design stamped at:** `49ef6ae9a892745784cf03cd9ceeb060bd6fa46d`
 **Tree surveyed at:** `9eecaeca` (2026-12-05)
@@ -96,7 +96,7 @@ Implement [`D-OCR5`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](
 - **Verify:** `go -C tools/tillr-view test . -run 'TestControlRoom|TestContract|TestArchitecture|TestPriceless' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
   - **c1:** `GET /api/v1/control-room` is registered in `tools/tillr-view/serve.go` and `tools/tillr-view/contract/provides`, runs strictly read-only (`store.OpenRead`, single snapshot per request), and emits zero USD price fields (`priceless.go` tests pass).
-  - **c2:** The projection computes `1h`, `24h`, `48h`, and `7d` throughput rows (landings split by `feature`/`fix`/`doc`/`maintenance`, items added, net queue change `start → now`), hourly queue-depth trend buckets (`24h`, `48h`, `7d`), and `24h`/`7d` efficiency metrics (load-invariant gate CPU median and over-budget rate, spend goodput, wheel-spin rate, rebase/rejudge contention) — each carrying its sample size and marking incomplete windows `partial: true` rather than fabricating `0`.
+  - **c2:** The projection computes `1h`, `24h`, `48h`, and `7d` throughput rows (landings split by `feature`/`fix`/`doc`/`maintenance`, items added, net queue change `start → now`), hourly queue-depth trend buckets (`24h`, `48h`, `7d`), and `24h`/`7d` efficiency metrics (load-invariant gate CPU median and over-budget rate, spend goodput, wheel-spin rate, rebase/rejudge contention) - each carrying its sample size and marking incomplete windows `partial: true` rather than fabricating `0`.
   - **c3:** The projection computes the three-part OQ runway (`before_first_skip`, `current_milestone_ready`, `total_queue_ready`, total held on open rulings, highest-impact blocker + Vantage link, explicit `vantage_unavailable` flag when the Vantage index cannot be read), plain-English alert handling rows (`Being fixed`, `Fix queued`, `Triaging`, `Unhandled` with age and linked fix item title/state), latest `drain.capacity` slot attribution, `drain.ci-run` hosted CI summary, and `anomalies` from `ocr3`.
   - **c4:** Tests verify populated stores, empty/fresh stores (explicit zeroed state, no `NaN`), historical stores missing `category` or `drain.capacity` (`partial: true` fallback), and unreadable-store `503` refusal; `TestContract`, `TestArchitecture`, `just format`, and `just pack-sync` pass.
 

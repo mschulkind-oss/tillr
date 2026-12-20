@@ -1,5 +1,5 @@
 ---
-title: "Prevent premature lane release and unpinned sibling drops in parallel writer settlement — implementation plan"
+title: "Prevent premature lane release and unpinned sibling drops in parallel writer settlement - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-09
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 571eea12bc08: single-commit build slice (pws1) fixing parallel-writer group settlement ownership, pin-before-passed ordering, and fail-loudly join pin resolution in tools/tillr-drain/drain, with deterministic regression tests and zero open-question waits."
 ---
 
-# Prevent premature lane release and unpinned sibling drops in parallel writer settlement — implementation plan
+# Prevent premature lane release and unpinned sibling drops in parallel writer settlement - implementation plan
 
 **Design:** [`parallel-writer-settlement-ordering.md`](./parallel-writer-settlement-ordering.md)
 **Tree surveyed at:** `571eea12bc08` (2026-12-08)

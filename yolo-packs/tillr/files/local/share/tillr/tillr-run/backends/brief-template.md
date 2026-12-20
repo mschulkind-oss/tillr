@@ -1,4 +1,4 @@
-# {{ITEM_ID}} — {{TITLE}}
+# {{ITEM_ID}} - {{TITLE}}
 
 You are running unattended: nobody reads or answers your messages while you work. Your
 first message without a tool call ends the run, so keep
@@ -34,8 +34,8 @@ Change what the work needs, and nothing the work does not need. Do not change fi
 
 Running commands is permitted: tests, builds, formatters and linters run freely inside the target, and only the paths the resulting *change* includes are judged.
 
-Writes land only inside the target named in the header. State outside it — the store,
-git refs, other lanes, and the main checkout whenever it is not the named target — is
+Writes land only inside the target named in the header. State outside it - the store,
+git refs, other lanes, and the main checkout whenever it is not the named target - is
 never yours to touch, whatever command you choose.
 
 Never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`,
@@ -47,7 +47,7 @@ When the work is done, **commit it in the target worktree** (the lane worktree f
 commit on the lane's branch, a conventional message, no attribution trailers. The message
 describes the change in repository terms and never names the queue item: no item id and no
 `Tillr-Item:` trailer, since the item is private queue state. The loop's
-candidate is the lane's HEAD, so an uncommitted change is no candidate — the tick records
+candidate is the lane's HEAD, so an uncommitted change is no candidate - the tick records
 `candidate-no-op` and a failing verdict against work that was in fact done. One commit: a
 second commit in the same lane is a second candidate the loop did not ask for. In the
 main-checkout form, commit nothing at all: the trunk is not a run's to move.
@@ -61,7 +61,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 Give mechanical searching, editing and checking to the cheaper sub-agents your own harness offers.
 Your harness's configuration chooses those sub-agents' models; tillr's policy does not.
 
-## Settled decisions — do not redesign
+## Settled decisions - do not redesign
 
 {{SETTLED}}
 
@@ -100,7 +100,7 @@ If a command may outlive the foreground limit (120s default on Claude Code `Bash
 default on Pi `bash`), pass `timeout` on the shell tool (`Bash` in milliseconds up to
 `600000`, never lowercase `bash`; `bash` in seconds). If a command is moved to the
 background, wait for its completion notification or use `Read` on its output file on Claude
-Code, or `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi —
+Code, or `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi -
 never poll with `sleep N; cat` or `until [ -s ... ]` loops, and never call `Monitor`
 without loading its schema via `ToolSearch` first.
 

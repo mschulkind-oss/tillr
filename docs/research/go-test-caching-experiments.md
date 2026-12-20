@@ -24,15 +24,15 @@ decision is settled here.
 
 All prototype code and its unit tests were recorded in ancestor commit `b9a403d7` (read with `git show b9a403d7:docs/research/go-test-caching-experiments/<file>.py`) and later retired once the production Go implementations landed:
 
-- `docs/research/go-test-caching-experiments/baseline_timings.py` (`b9a403d7`) — scans recorded
+- `docs/research/go-test-caching-experiments/baseline_timings.py` (`b9a403d7`) - scans recorded
   `gate.timing.jsonl` files and companion `go-affected` logs.
-- `docs/research/go-test-caching-experiments/proto_content_cache.py` (`b9a403d7`) — Prototype 1
+- `docs/research/go-test-caching-experiments/proto_content_cache.py` (`b9a403d7`) - Prototype 1
   (content-addressed result records keyed by compiled test binary, arguments, and declared inputs).
-- `docs/research/go-test-caching-experiments/proto_sandbox_inputs.py` (`b9a403d7`) — Prototype 2
+- `docs/research/go-test-caching-experiments/proto_sandbox_inputs.py` (`b9a403d7`) - Prototype 2
   (restricted filesystem view probing Landlock, `unshare`, `bwrap`, and `strace`).
-- `docs/research/go-test-caching-experiments/proto_fine_shards.py` (`b9a403d7`) — Prototype 3
+- `docs/research/go-test-caching-experiments/proto_fine_shards.py` (`b9a403d7`) - Prototype 3
   (duration-weighted fine shards backed by per-shard content-addressed result records).
-- `docs/research/go-test-caching-experiments/test_prototypes.py` (`b9a403d7`) — unit tests for the
+- `docs/research/go-test-caching-experiments/test_prototypes.py` (`b9a403d7`) - unit tests for the
   prototypes.
 
 Experiments were run in `podman-self` using two byte-identical checkouts (`wt-a` and `wt-b`)

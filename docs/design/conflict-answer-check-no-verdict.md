@@ -31,7 +31,7 @@ vantage:
 
 **Cost.** Zero new `item.Conflict` fields, zero new `Status` or `WaitingOn` enum values, zero new hold reasons in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), zero workflow JSON changes in [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json), and zero new domain `.go` files in `tools/tillr-drain/drain/` (preserving `TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)).
 
-**Start at [Section 1](#1-diagnosis-and-root-cause)** — the exact settlement path on `b5ed09e50d49` that misclassifies `check` as an empty design run.
+**Start at [Section 1](#1-diagnosis-and-root-cause)** - the exact settlement path on `b5ed09e50d49` that misclassifies `check` as an empty design run.
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), standing owner rulings ([`OQ-PT6`](./tillr-planning-node-model-tiering.md#OQ-PT6) forbidding numeric retry counts/budgets, [Landing principles Section 1](./landing-principles.md#1-a-refusal-must-be-a-verdict), [Section 5](./landing-principles.md#5-only-verdicts-charge), and [Section 6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop), and [`D-JL32`](../reference/tillr-judge-and-lifecycle.md#419-a-worker-returned-by-a-design-answer-starts-from-a-trunk-that-holds-the-answer-d-jl32)) plus parity with `conflict-answer@v1`'s existing `readonly-reset` and `D-CA4` malformed-verdict handlers prune every incompatible option; designer's decisions [`D-CACB1`](#D-CACB1)–[`D-CACB4`](#D-CACB4) remain open to owner review and overturn.
 

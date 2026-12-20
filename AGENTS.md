@@ -1,6 +1,8 @@
 # tillr agent guide
 
-**The whale** ([defined in the authority reference](./docs/reference/authority-not-approval.md#terms)) is the coordinating AI session that operates tillr on the owner's behalf — steering the drain, filing items, and clearing faults — distinct from a lane worker, which builds one item in one lane.
+Docs: [charter](docs/charter.md), [operating principles](docs/operating-principles.md), [roadmap](docs/roadmap.md), [glossary](docs/glossary.md).
+
+**The whale** ([defined in the authority reference](./docs/reference/authority-not-approval.md#terms)) is the coordinating AI session that operates tillr on the owner's behalf - steering the drain, filing items, and clearing faults - distinct from a lane worker, which builds one item in one lane.
 
 Standing owner rulings and core decision principles live in [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md); read them before changing queue priority, holds, dispatch, or escalation.
 
@@ -32,9 +34,9 @@ The gate's `scratch`, `citations` and `documents` checks refuse four kinds of ev
 - **Lanes:** Each item runs in its own item directory (`<lane-root>/<item-id>/worktree`) staged on dispatch; the loop stages no ordinary or express pool worktrees at start. Machine-local ordinary and express limits belong in `.tillr/state.db`, set with `tillr-drain scale`; do not commit them in [`.tillr.toml`](./.tillr.toml) (the retired lane-count keys are refused as unknown keys). Express work takes its own item directory outside the ordinary running-agent limit. A fresh `tillr-drain loop` defaults to `--lanes` / `--max-agents` `2`, with a saved ordinary scale target taking precedence.
 - **Backend policy:** The backend policy in force is passed with `--policy` from outside the repository; the tracked [`config/tillr/backend-policy.json`](./config/tillr/backend-policy.json) is only an example with placeholder model names.
 - **Watch rules:** [`config/tillr/watch`](./tools/tillr-watch/rules).
-- **Self-updating rolled binaries:** Because this repository dogfoods `tillr` on itself, the live drain executes rolled binaries installed by `just tillr-roll` rather than the checkout directly. Whenever `main` advances outside the drain's own post-land roll (such as after a relaunch, `git pull`, or upstream merges) and the running loop's rolled binary lags `HEAD`, roll the live binaries (`just tillr-roll --no-request`) and restart the loop (`just tillr-restart`) automatically — do not keep running a stale rolled binary against a newer tree and do not wait to be asked.
-- **Unrelated flakes during rolls or gates:** Under the global rule that a flake is a defect, never erase a red verdict with a silent re-run — instead, file a fix item (and quarantine the test if it keeps blocking under [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md)) so the defect is durably tracked, then re-run immediately to unblock unrelated work or binary rolls.
+- **Self-updating rolled binaries:** Because this repository dogfoods `tillr` on itself, the live drain executes rolled binaries installed by `just tillr-roll` rather than the checkout directly. Whenever `main` advances outside the drain's own post-land roll (such as after a relaunch, `git pull`, or upstream merges) and the running loop's rolled binary lags `HEAD`, roll the live binaries (`just tillr-roll --no-request`) and restart the loop (`just tillr-restart`) automatically - do not keep running a stale rolled binary against a newer tree and do not wait to be asked.
+- **Unrelated flakes during rolls or gates:** Under the global rule that a flake is a defect, never erase a red verdict with a silent re-run - instead, file a fix item (and quarantine the test if it keeps blocking under [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md)) so the defect is durably tracked, then re-run immediately to unblock unrelated work or binary rolls.
 
 ## Flapboard
 
-- Project: `tillr` — run the `flapboard` skill to check in and absorb accepted tickets into [`docs/tillr/roadmap.md`](./docs/tillr/roadmap.md).
+- Project: `tillr` - run the `flapboard` skill to check in and absorb accepted tickets into [`docs/roadmap.md`](./docs/roadmap.md).

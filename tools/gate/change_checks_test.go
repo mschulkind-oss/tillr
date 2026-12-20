@@ -405,7 +405,7 @@ func (f *changeFixture) check(kind, base, head string) (int, string, string) {
 
 func (f *changeFixture) roadmap(text string) string {
 	f.t.Helper()
-	p := filepath.Join(f.repo, "docs", "tillr", "roadmap.md")
+	p := filepath.Join(f.repo, "docs", "roadmap.md")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestDocumentsRoadmapRemembersUnchangedSectionsButNotChangedHeadings(t *test
 	if got := len(f.renders()); got != 5 {
 		t.Fatalf("expected 5 renders, got %d", got)
 	}
-	matches, _ := filepath.Glob(filepath.Join(f.repo, "docs", "tillr", ".gate-roadmap-*"))
+	matches, _ := filepath.Glob(filepath.Join(f.repo, "docs", ".gate-roadmap-*"))
 	if len(matches) != 0 {
 		t.Fatalf("leftover temp files: %v", matches)
 	}
@@ -466,7 +466,7 @@ func TestDocumentsRoadmapCrossSectionMarkupGetsFullRenderer(t *testing.T) {
 		t.Fatalf("expected 'checking the full file', got %q", errOut)
 	}
 	renders := f.renders()
-	if len(renders) != 1 || renders[0] != "vantage-check docs/tillr/roadmap.md" {
+	if len(renders) != 1 || renders[0] != "vantage-check docs/roadmap.md" {
 		t.Fatalf("renders = %v", renders)
 	}
 }
@@ -474,7 +474,7 @@ func TestDocumentsRoadmapCrossSectionMarkupGetsFullRenderer(t *testing.T) {
 func TestDocumentsRealRendererCatchesBrokenRoadmapLinkAndChangedTarget(t *testing.T) {
 	t.Parallel()
 	f := newChangeFixture(t, false)
-	target := filepath.Join(f.repo, "docs", "tillr", "target.md")
+	target := filepath.Join(f.repo, "docs", "target.md")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestDocumentsRealRendererCatchesBrokenRoadmapLinkAndChangedTarget(t *testin
 	}
 	f.roadmap(strings.ReplaceAll(text, "Two.", "[Broken](missing-roadmap-target.md)."))
 	code, out, errOut := f.check("documents", "", "")
-	if code != 1 || !strings.Contains(out, "link/missing-target") || !strings.Contains(out, "docs/tillr/roadmap.md:9:") {
+	if code != 1 || !strings.Contains(out, "link/missing-target") || !strings.Contains(out, "docs/roadmap.md:9:") {
 		t.Fatalf("broken: code=%d out=%s err=%s", code, out, errOut)
 	}
 	f.roadmap(text)
@@ -509,7 +509,7 @@ func TestDocumentsRoadmapDoesNotRememberMutableSymlinkTarget(t *testing.T) {
 	if err := os.WriteFile(target, []byte("# Target\n\n## Live\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	linked := filepath.Join(f.repo, "docs", "tillr", "linked.md")
+	linked := filepath.Join(f.repo, "docs", "linked.md")
 	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +604,7 @@ func TestDocumentsRealRendererInvalidatesHeaderOnlyDependencyTargets(t *testing.
 		t.Fatal(err)
 	}
 	base := f.commit()
-	text := "---\nstatus: draft\nstage: DESIGN\ndepends-on: [../design/target.md#OQ-X1]\n---\n\n# Roadmap\n\n## First\n\nOne.\n"
+	text := "---\nstatus: draft\nstage: DESIGN\ndepends-on: [design/target.md#OQ-X1]\n---\n\n# Roadmap\n\n## First\n\nOne.\n"
 	f.roadmap(text)
 	if code, out, errOut := f.check("documents", base, ""); code != 0 {
 		t.Fatalf("first: code=%d out=%s err=%s", code, out, errOut)
@@ -2482,7 +2482,7 @@ func TestDocumentsUnroutedQuestionRefusedUntilRoadmapLinksIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixtureFile(t, f.repo, ".vantage.toml", string(rawCfg))
-	writeFixtureFile(t, f.repo, "docs/tillr/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n")
+	writeFixtureFile(t, f.repo, "docs/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n")
 	base := f.commit()
 
 	designDoc := "---\ntitle: \"Sample design\"\nstatus: in-review\nstage: DESIGN\n---\n\n# Sample design\n\n## Open questions\n\n1. 💬 **OQ-SM1: Which option should we pick?**\n\n   <!-- vantage: question id=OQ-SM1 leaning=\"Option A\" -->\n\n   _Leaning:_ Option A.\n"
@@ -2493,11 +2493,11 @@ func TestDocumentsUnroutedQuestionRefusedUntilRoadmapLinksIt(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("expected unrouted question to fail documents check (exit 1), got code=%d out=%s err=%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "planning/unrouted") || !strings.Contains(out, "OQ-SM1") || !strings.Contains(out, "docs/tillr/roadmap.md") {
-		t.Fatalf("expected planning/unrouted finding naming OQ-SM1 and docs/tillr/roadmap.md, got out=%s err=%s", out, errOut)
+	if !strings.Contains(out, "planning/unrouted") || !strings.Contains(out, "OQ-SM1") || !strings.Contains(out, "docs/roadmap.md") {
+		t.Fatalf("expected planning/unrouted finding naming OQ-SM1 and docs/roadmap.md, got out=%s err=%s", out, errOut)
 	}
 
-	writeFixtureFile(t, f.repo, "docs/tillr/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n- [Sample design](../design/sample.md)\n")
+	writeFixtureFile(t, f.repo, "docs/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n- [Sample design](design/sample.md)\n")
 	routedHead := f.commit()
 
 	code, out, errOut = f.check("documents", base, routedHead)
@@ -2515,7 +2515,7 @@ func TestDocumentsUnroutedBacklogAllowedAndCannotGrow(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixtureFile(t, f.repo, ".vantage.toml", string(rawCfg))
-	writeFixtureFile(t, f.repo, "docs/tillr/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n")
+	writeFixtureFile(t, f.repo, "docs/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n\n## Icebox\n\n- Existing item.\n")
 	legacyDoc := "---\ntitle: \"Legacy design\"\nstatus: in-review\nstage: DESIGN\n---\n\n# Legacy design\n\nContext.\n\n## Open questions\n\n1. 💬 **OQ-LG1: Pre-existing unrouted question?**\n\n   <!-- vantage: question id=OQ-LG1 leaning=\"Option A\" -->\n\n   _Leaning:_ Option A.\n"
 	writeFixtureFile(t, f.repo, "docs/design/legacy.md", legacyDoc)
 	writeFixtureFile(t, f.repo, unroutedBacklogPath, "[\n  \"docs/design/legacy.md#OQ-LG1\"\n]\n")
@@ -2586,7 +2586,7 @@ func TestDocumentsDesignWorkflowPromptsRequireRoadmapLinkWithoutPriority(t *test
 			}
 			found = true
 			lower := strings.ToLower(s.Prompt)
-			for _, want := range []string{"do not edit", "docs/tillr/roadmap.md", "never place a design in the roadmap's icebox"} {
+			for _, want := range []string{"do not edit", "docs/roadmap.md", "never place a design in the roadmap's icebox"} {
 				if !strings.Contains(lower, want) {
 					t.Errorf("%s stage %s prompt missing %q: %s", tc.file, tc.stageID, want, s.Prompt)
 				}
@@ -2612,11 +2612,11 @@ func TestDocumentsPlanningIndexExcludesScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixtureFile(t, f.repo, ".vantage.toml", string(rawCfg))
-	writeFixtureFile(t, f.repo, "docs/tillr/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n")
+	writeFixtureFile(t, f.repo, "docs/roadmap.md", "---\ntitle: \"Roadmap\"\nstatus: accepted\n---\n\n# Roadmap\n")
 	f.commit()
 
 	// Create an untracked scratch roadmap and an unreadable scratch file.
-	writeFixtureFile(t, f.repo, "scratch/tillr-build-src/docs/tillr/roadmap.md", "---\ntitle: \"Scratch Roadmap\"\n---\n\n# Scratch Roadmap\n")
+	writeFixtureFile(t, f.repo, "scratch/tillr-build-src/docs/roadmap.md", "---\ntitle: \"Scratch Roadmap\"\n---\n\n# Scratch Roadmap\n")
 	if err := os.Symlink("/nonexistent-vantage-target", filepath.Join(f.repo, "scratch", "unreadable.md")); err != nil {
 		t.Fatal(err)
 	}

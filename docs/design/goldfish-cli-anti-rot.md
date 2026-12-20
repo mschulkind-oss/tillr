@@ -24,19 +24,19 @@ vantage:
 
 **Status:** 2026-12-10. Decided; implementation has not started. Evidence verified at `cfe2d632891b`. Decisions [`D-GAR1`](#D-GAR1) through [`D-GAR6`](#D-GAR6) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the filed request and standing gate rules in [`gate.md`](../reference/gate.md)), not owner rulings; the owner may overturn any of them. The single implementation task `gar1` lives in [`goldfish-cli-anti-rot-plan.md`](./goldfish-cli-anti-rot-plan.md).
 
-> **In short.** A single repository-root `goldfish.json` manifest paired with a two-layer Go verification test and a dedicated heavy gate check locks CLI ergonomics across `statemap` and `tillr*` against silent regressions — enforcing `goldfish check --level 2` wherever a binary has reached Level 2 (starting with `statemap`) and `goldfish check --level 1` wherever a binary has reached Level 1 (including `tillr-gate`, `tillr-land`, and `tillr-watch`), while unconditionally asserting zero side effects, no ANSI escape codes, expected exit codes, and valid JSON on every declared read-only verb and refusal path even when `goldfish` is absent from `PATH`.
+> **In short.** A single repository-root `goldfish.json` manifest paired with a two-layer Go verification test and a dedicated heavy gate check locks CLI ergonomics across `statemap` and `tillr*` against silent regressions - enforcing `goldfish check --level 2` wherever a binary has reached Level 2 (starting with `statemap`) and `goldfish check --level 1` wherever a binary has reached Level 1 (including `tillr-gate`, `tillr-land`, and `tillr-watch`), while unconditionally asserting zero side effects, no ANSI escape codes, expected exit codes, and valid JSON on every declared read-only verb and refusal path even when `goldfish` is absent from `PATH`.
 
 **Why it matters.** `statemap` already implements CLI Schema v1 (`__schema`, landed in `39944c02`) and passes `goldfish check --level 2` (7/7 checks), and `tillr-gate` (`b98934f7`), `tillr-land` (`4f7cbdd5`), and `tillr-watch` (`efc5ee54`) already pass `goldfish check --level 1` (5/5 checks), while shared `__schema` and `docs` helpers have landed in `tools/tillr/discovery/` (`9a2c6c44`, `f966e925`). Yet across the fourteen user-facing `tillr*` binaries and `statemap`, no shared mechanical gate prevents a subcommand or flag edit from reintroducing ANSI escapes on piped output, creating stray files in `HOME` or `cwd` on read-only invocations, emitting invalid JSON, or breaking `--help` / `__schema` discovery silently.
 
 **The shape.** Three cooperating artifacts:
 
 1. A starter `goldfish.json` manifest at repository root declaring top-level `discovery_args` plus per-binary `goldfish_level` and read-only/refusal `probes[]`.
-2. Two Go tests under `tools/gate/` — an untagged fast manifest validator (`TestGoldfishManifestValid`) and a build-tagged (`goldfish_cli`) black-box runner (`TestGoldfishCLIAntiRot`) that builds each binary into `t.TempDir()`, executes every probe in isolated `cwd`/`HOME` with `NO_COLOR=1`, and runs `goldfish check --level <N> --probes goldfish.json --output json` when `goldfish` is on `PATH`.
+2. Two Go tests under `tools/gate/` - an untagged fast manifest validator (`TestGoldfishManifestValid`) and a build-tagged (`goldfish_cli`) black-box runner (`TestGoldfishCLIAntiRot`) that builds each binary into `t.TempDir()`, executes every probe in isolated `cwd`/`HOME` with `NO_COLOR=1`, and runs `goldfish check --level <N> --probes goldfish.json --output json` when `goldfish` is on `PATH`.
 3. A dedicated heavy tree-scope gate check `tools/gate/checks/goldfish-cli.json` selected on changes to `goldfish.json`, `tools/statemap/`, or any covered `tools/tillr*/` module.
 
 **Cost.** Adds one root manifest (`goldfish.json`), two test files in `tools/gate/`, one heavy check declaration under `tools/gate/checks/`, and one `read_tests` edge entry in `tools/gate/go-test-edges.json`. Zero changes to production CLI code in `tools/tillr*` or `tools/statemap`, zero store schema changes, zero impact on the `9000 ms` fast-check budget, and zero widening of `go-test-gate`'s Landlock read policy.
 
-**Start at [Section 2](#2-manifest-and-two-layer-verification-contract)** — the `goldfish.json` schema, ratcheting conformance levels, and two-layer test semantics.
+**Start at [Section 2](#2-manifest-and-two-layer-verification-contract)** - the `goldfish.json` schema, ratcheting conformance levels, and two-layer test semantics.
 
 **Needs your ruling:** None. All decisions follow standing gate and architecture rulings ([`gate.md`](../reference/gate.md), [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)); designer's decisions [`D-GAR1`](#D-GAR1)–[`D-GAR6`](#D-GAR6) remain open to owner review and overturn.
 
@@ -49,9 +49,9 @@ vantage:
 Verified on `cfe2d632891b` (2026-12-10) with `goldfish 0.2.0-dev`:
 
 1. **`statemap` already passes `goldfish check --level 2`.** Building `tools/statemap/cmd/statemap` and running `goldfish check <bin> --level 2 --output json` passes all 7 checks (`l1-help-usage`, `l1-help-no-ansi`, `l1-help-no-side-effects`, `l1-help-examples`, `l1-unknown-subcommand-nonzero`, `l2-cli-schema-v1`, `l2-discovery-no-side-effects`).
-2. **`tillr*` binaries span Level 0 and Level 1 today, with Level-2 wiring pending.** Building and checking against `goldfish check <bin> --level 1 --output json` confirms that `tillr-gate` (`b98934f7`), `tillr-land` (`4f7cbdd5`), and `tillr-watch` (`efc5ee54`) already pass all 5 Level-1 checks, while `tillr` (`tools/tillr-cli`) currently fails `l1-help-usage` (`--help` omits case-insensitive `"usage"`). Shared discovery helpers exist in `tools/tillr/discovery/schema.go` (`9a2c6c44`) and `tools/tillr/discovery/docs.go` (`f966e925`), but `rg -n 'discovery\.HandleSchema|discovery\.HandleDocs' tools/` returns zero matches — no `tillr*` binary wires `__schema` yet.
+2. **`tillr*` binaries span Level 0 and Level 1 today, with Level-2 wiring pending.** Building and checking against `goldfish check <bin> --level 1 --output json` confirms that `tillr-gate` (`b98934f7`), `tillr-land` (`4f7cbdd5`), and `tillr-watch` (`efc5ee54`) already pass all 5 Level-1 checks, while `tillr` (`tools/tillr-cli`) currently fails `l1-help-usage` (`--help` omits case-insensitive `"usage"`). Shared discovery helpers exist in `tools/tillr/discovery/schema.go` (`9a2c6c44`) and `tools/tillr/discovery/docs.go` (`f966e925`), but `rg -n 'discovery\.HandleSchema|discovery\.HandleDocs' tools/` returns zero matches - no `tillr*` binary wires `__schema` yet.
 3. **`goldfish` Level 2 vs. Level 3 probe semantics.** Running `goldfish check <bin> --level 2 --probes <file> --output json` reads top-level `discovery_args` from the probe file (ignoring extra top-level keys) and runs Level 1 + Level 2 discovery checks; `goldfish` itself only executes `DecisionEnvelope` probes at `--level 3`. Therefore, verifying arbitrary read-only verbs and refusal paths across `statemap` and `tillr*` requires the Go test harness to execute the declared `probes[]` directly in addition to invoking `goldfish check --level <N>`.
-4. **Parent-environment requirement for `goldfish` wrappers.** When `goldfish` is invoked via a launcher shim (such as `~/.yolo/bin/launch/goldfish`), stripping `HOME` or `PATH` from the `goldfish` process itself causes the launcher to fail before reaching the target binary. `goldfish check` already isolates `HOME` and `cwd` for the target binary internally; only the Go harness's direct probe invocations isolate `HOME` and `cwd` on the child process.
+4. **Parent-environment requirement for `goldfish` wrappers.** When `goldfish` is invoked via a launcher shim (such as `~/.yolo/bin/goldfish`), stripping `HOME` or `PATH` from the `goldfish` process itself causes the launcher to fail before reaching the target binary. `goldfish check` already isolates `HOME` and `cwd` for the target binary internally; only the Go harness's direct probe invocations isolate `HOME` and `cwd` on the child process.
 
 ---
 
@@ -139,7 +139,7 @@ Split verification into two test files in `tools/gate/` (module `github.com/msch
 
 2. **Build-tagged black-box anti-rot runner (`tools/gate/goldfish_cli_test.go`, `//go:build goldfish_cli`, `TestGoldfishCLIAntiRot`, `D-GAR3`):**
    - Loads `../../goldfish.json` and builds each declared binary once into `t.TempDir()` using `CGO_ENABLED=0 go -C <module> build -o <bin> <pkg>` (sequential or bounded-parallel subtests with per-command timeout of `15s` for probes and `60s` for `goldfish check`).
-   - **Layer A (unconditional pure-Go probe assertions — runs whether or not `goldfish` is on `PATH`):** For every probe in `binary.probes`:
+   - **Layer A (unconditional pure-Go probe assertions - runs whether or not `goldfish` is on `PATH`):** For every probe in `binary.probes`:
      - Creates fresh `cwd := t.TempDir()` and `home := t.TempDir()`.
      - Runs the built binary with `cmd.Dir = cwd`, minimal isolated environment (`HOME=<home>`, `PATH=<parent PATH>`, `NO_COLOR=1`, `TERM=dumb`), and piped stdout/stderr buffers (non-TTY).
      - Asserts:
@@ -149,7 +149,7 @@ Split verification into two test files in `tools/gate/` (module `github.com/msch
        4. When `expect_json` is `true`, stdout is non-empty valid JSON (`json.Valid`).
        5. When `expect_schema_v1` is `true`, stdout decodes to a JSON object with `schemaVersion == 1`, non-empty `name`, non-empty `version`, and non-empty `commands`.
        6. Any `expect_stdout_contains` / `expect_stderr_contains` substrings match.
-   - **Layer B (`goldfish check --level <N>` — runs whenever `exec.LookPath("goldfish")` succeeds):**
+   - **Layer B (`goldfish check --level <N>` - runs whenever `exec.LookPath("goldfish")` succeeds):**
      - For every binary with `goldfish_level >= 1`:
        - Invokes `goldfish check <built-bin> --level <goldfish_level> --probes <repo-root>/goldfish.json --output json` inheriting `os.Environ()` (preserving `HOME` and `PATH` so launcher shims resolve the real `goldfish` binary; `goldfish` isolates the target binary's `HOME` and `cwd` internally).
        - Parses the JSON output (`ok`, `passed`, `failed`, `findings[]`).

@@ -1,4 +1,4 @@
-# The native agent backend — `native`
+# The native agent backend - `native`
 
 The first-party Go backend compiled into `tillr-run`. It preserves the same
 process-and-record boundary as the external CLI adapters while running the model

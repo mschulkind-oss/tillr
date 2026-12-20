@@ -29,7 +29,7 @@ vantage:
 
 **Cost.** One predicate simplification and doc comment update in one existing Go file under `tools/tillr-drain/drain/`, targeted regression tests in one existing test file, and a `just pack-sync` mirror update. Zero new Go files in `drain/`, zero changes to `struct Loop`, and zero changes to `tools/tillr-drain/internal/triage/` or `tools/tillr-drain/drain/blocked.go`.
 
-**Start at [Section 2](#2-relaxing-workercontract-and-boundary-invariants-d-nbor1-d-nbor2)** — the exact `workerContract` predicate, why `BlockConflict == nil`, `Backend != "command"`, and `!item.IsCommentItem(req.ItemID)` are the complete boundary, and how non-trunk obstacles and special runs continue to behave.
+**Start at [Section 2](#2-relaxing-workercontract-and-boundary-invariants-d-nbor1-d-nbor2)** - the exact `workerContract` predicate, why `BlockConflict == nil`, `Backend != "command"`, and `!item.IsCommentItem(req.ItemID)` are the complete boundary, and how non-trunk obstacles and special runs continue to behave.
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), the filed request and existing `tools/tillr-drain` obstacle-routing contract settle every behavioral boundary; designer's decisions [`D-NBOR1`](#D-NBOR1)–[`D-NBOR3`](#D-NBOR3) remain open to owner review and overturn.
 

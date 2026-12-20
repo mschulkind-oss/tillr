@@ -31,22 +31,22 @@ Those bugs share one root cause: **behavioral routing logic lives in scattered `
 
 ### Relationship to existing tillr designs
 
-`statemap` complements — rather than replaces — two sibling mechanisms:
+`statemap` complements - rather than replaces - two sibling mechanisms:
 
 | Layer | Design / Package | What it enforces | Coupling |
 | :--- | :--- | :--- | :--- |
 | **Persistence / SQLite** | [`tillr-state-machines.md`](../design/tillr-state-machines.md) (`tools/tillr/statemachine`) | `CHECK` constraints, `RAISE(ABORT)` triggers, CAS `generation`/`lease_epoch` on `state.db` | Tightly coupled to `tools/tillr/store` and SQLite |
 | **Runtime hold registry** | [`escalation-ladder.md`](../design/escalation-ladder.md) (`holdrules`, `LoopHandlerRegistry`) | Every `holdrules.Rule` binds a non-nil live Go handler function | Coupled to `tools/tillr-drain` |
-| **Behavioral routing & docs** | **`statemap`** (`tools/statemap`, this design) | Static 4-defect graph verification, generated Markdown + Mermaid docs, and compile-time Go `Handlers` + `Step()` router from one `.sm` spec | **Zero coupling** — standalone Go module usable on any Go repo |
+| **Behavioral routing & docs** | **`statemap`** (`tools/statemap`, this design) | Static 4-defect graph verification, generated Markdown + Mermaid docs, and compile-time Go `Handlers` + `Step()` router from one `.sm` spec | **Zero coupling** - standalone Go module usable on any Go repo |
 
 ### Prior art and why a small standalone Go tool fits best
 
 Four prior-art tools inform this design:
 
-- **`geml-statechart`** — demonstrates clean declarative statechart syntax with inline human prose and Mermaid export, but targets a different language/runtime ecosystem and does not generate idiomatic Go `Handlers` interfaces.
-- **`verispec-sdd`** — demonstrates binding specification documents directly to machine-checked verification artifacts, motivating our single-source-of-truth `.sm` -> Markdown + Go pipeline.
-- **`smcheck`** — demonstrates fast static graph checks for dead-ends, unreachable states, and missing guards without requiring a full model checker (TLA+/Spin).
-- **`statescope`** — demonstrates visual state-graph export and drift detection against checked-in documentation.
+- **`geml-statechart`** - demonstrates clean declarative statechart syntax with inline human prose and Mermaid export, but targets a different language/runtime ecosystem and does not generate idiomatic Go `Handlers` interfaces.
+- **`verispec-sdd`** - demonstrates binding specification documents directly to machine-checked verification artifacts, motivating our single-source-of-truth `.sm` -> Markdown + Go pipeline.
+- **`smcheck`** - demonstrates fast static graph checks for dead-ends, unreachable states, and missing guards without requiring a full model checker (TLA+/Spin).
+- **`statescope`** - demonstrates visual state-graph export and drift detection against checked-in documentation.
 
 Adopting an external non-Go toolchain or a heavy formal-methods solver would add runtime dependencies to CI and still leave a gap between the spec and Go compilation. Building `tools/statemap` as a **~400–600 LOC standalone zero-dependency Go module** gives any Go repository static graph checking, drift-checked Markdown/Mermaid docs, and compile-time Go router enforcement using only the Go standard library.
 
@@ -62,9 +62,9 @@ A `.sm` file has four top-level stanza kinds:
 
 1. **Header (`machine`):** machine name, optional `package` default, and optional multi-line `rationale` prose.
 2. **States (`state`):** state identifier plus attributes:
-   - `initial` — entry state (at least one required),
-   - `terminal` — end state (must have out-degree 0; any outgoing transition from a `terminal` state is a static error),
-   - `wait owner=<actor> timeout=<duration> escalate=<state>` — wait state with explicit owner and bounded timeout target, or `human_wait owner=<actor>` for genuine human-authority waits (e.g., `owner_decision`),
+   - `initial` - entry state (at least one required),
+   - `terminal` - end state (must have out-degree 0; any outgoing transition from a `terminal` state is a static error),
+   - `wait owner=<actor> timeout=<duration> escalate=<state>` - wait state with explicit owner and bounded timeout target, or `human_wait owner=<actor>` for genuine human-authority waits (e.g., `owner_decision`),
    - optional `rationale:` prose block.
 3. **Events (`event`):** event identifier plus typed `input { field type, ... }` and `output { field type, ... }` field lists (using Go scalar/slice types such as `string`, `int`, `bool`, `[]string`).
 4. **Transitions (`on`):** directed edge inside a `subsystem <name>` block (optional grouping for Markdown sections and Mermaid subgraphs):
@@ -161,7 +161,7 @@ Generates `zz_generated_transitions.go` (formatted via `go/format.Source`, prefi
   ```go
   func Step(ctx context.Context, current State, ev EventPayload, h Handlers) (State, any, error)
   ```
-  `Step` switches on `(current, ev)` in deterministic declaration order, evaluates declared guards via `h`, invokes the matching effect via `h`, and returns `(nextState, out, err)` — or a typed `*UnhandledTransitionError` if no edge/guard matched.
+  `Step` switches on `(current, ev)` in deterministic declaration order, evaluates declared guards via `h`, invokes the matching effect via `h`, and returns `(nextState, out, err)` - or a typed `*UnhandledTransitionError` if no edge/guard matched.
 - **Compile-time divergence detection:** adding, removing, or renaming any state, event, guard, effect, or input/output field in `<spec>` changes the generated `Handlers` interface and types; `go build` / `go test` fails immediately until the implementing Go code matches the spec.
 - **Drift check (`--check --out <file>`)** verifies the checked-in `zz_generated_transitions.go` matches freshly generated output byte-for-byte.
 

@@ -4,7 +4,7 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 
 ## Rules
 
-- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` — never open SQLite directly.
+- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` - never open SQLite directly.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Measure gate speed strictly in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs so fast doc runs never mask slow code gates.
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
@@ -26,7 +26,7 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 
 - Run `tillr-view status --store .tillr/state.db`, `tillr-view running --store .tillr/state.db`, `tillr-drain workers --store .tillr/state.db`, and `ps -eo etimes,pcpu,args | rg 'tillr-run exec'` (filtering out temp test binaries). `tillr-view running` alone only reports leased runs and masks `pid=- dead` workers wedged in `step=stage`.
 - Verify live ordinary OS workers match the configured lane target whenever schedulable `in-queue` work exists. If berths are idle or workers are `pid=- dead`, diagnose why **in this turn** (`tillr-drain workers`, `tillr-drain why --json`, keeper log, alarms) and clear the cause.
-- **Zero-landing stall trigger:** If `0` commits landed since the previous check-in while runs are active or work is `in-queue`, treat it as an active stall and unstick it in the same turn — inspect `tillr-drain workers`, `pipeline.jsonl`, the keeper log, and `/proc/<loop-pid>/fd`, then fix, verify, and roll directly if the drain itself is deadlocked (or capture evidence, file the bug, and restart the wedged loop — never passively queue a fix behind a jammed drain).
+- **Zero-landing stall trigger:** If `0` commits landed since the previous check-in while runs are active or work is `in-queue`, treat it as an active stall and unstick it in the same turn - inspect `tillr-drain workers`, `pipeline.jsonl`, the keeper log, and `/proc/<loop-pid>/fd`, then fix, verify, and roll directly if the drain itself is deadlocked (or capture evidence, file the bug, and restart the wedged loop - never passively queue a fix behind a jammed drain).
 - Verify top-priority work is actually running and not starved behind queue floods, low-priority backfill items, or ranking bugs.
 
 #### Starved-Lane Root-Cause Audit (mandatory)
@@ -72,14 +72,14 @@ Queue runway is the number of currently eligible queued items, not the total ope
 
 - Inspect the last 20 code-touching runs in `.tillr/loop/*/gate.timing.jsonl` separately from doc/config-only runs.
 - Report `p50`, `p90`, `max`, over-budget rate, and top per-check CPU consumers (for example build, vet, affected-test checks).
-- Whenever code-gate CPU, spend goodput, or wheel-spin fails the repository's lane-scaling bar, verify an active, unblocked fix targets the top offender — or file one at `--to first`.
+- Whenever code-gate CPU, spend goodput, or wheel-spin fails the repository's lane-scaling bar, verify an active, unblocked fix targets the top offender - or file one at `--to first`.
 
 ### 6. Concise Action-First Report
 
 Format the report using emoji-anchored Markdown headings and compact key-value lines (avoid indented ASCII boxes and wide 2-column tables, which render flat or overly stretched in terminal harnesses like `agy`; stick to native color emojis like `🔧` and avoid `U+FE0F` monochrome emojis):
 
 ```markdown
-### 🌊 Sea State — 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (1:44pm)
+### 🌊 Sea State - 🟢 Calm water / 🟡 Rising tide / 🔴 Ice jam (1:44pm)
 
 - 🧭 **Harbor:** `tillr-drain` loop + keeper live; Observatory `:4318`
 - 📈 **Pulse (30m / 2h):** `<n>` landed in 30m (`<m>` in 2h, last `<dur>` ago) · `<k>` lanes advancing · holds: `<by-type on open items, e.g. 1 item-fault, 0 owner>` (plus any stale holds on closed items flagged as bugs)
@@ -100,7 +100,7 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 - **Landed**: <plain-English summary> (`<sha>`); delivery `<pushed/rolled/consumer-confirmed/not-confirmed>`.
 - **Active**: <item summary> (`<item-id>`, attempt `<n>`); `<advancing/spinning>`.
 - **Idle / runway**: <counts by standardized reason; ready/blocked queue counts and runway label>.
-- **Linked consumer tickets**: <tracker> `<key>` — `<title>`, status `<exact tracker status>`, <URL if available>; report `none linked` or `not checked: <reason>` when applicable.
+- **Linked consumer tickets**: <tracker> `<key>` - `<title>`, status `<exact tracker status>`, <URL if available>; report `none linked` or `not checked: <reason>` when applicable.
 
 ### 🔔 Needs Owner (omit if none)
 - **<Decision or Brainstorm Brief>**: <question and options>.
@@ -109,10 +109,10 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 Ensure the report covers:
 
 1. **Check-in execution** (fresh asynchronous subagent for this tide; full six-step completion or explicit partial/failure and unchecked steps).
-2. **Signs of Life / Pulse** (landings in the last 30m / since last check-in and last 2h, time since last landing, whether lanes are advancing or spinning, and active holds broken down by type/cause on open items — never a bare total — with stale holds on closed/resolved items flagged as bugs to clear and fix).
+2. **Signs of Life / Pulse** (landings in the last 30m / since last check-in and last 2h, time since last landing, whether lanes are advancing or spinning, and active holds broken down by type/cause on open items - never a bare total - with stale holds on closed/resolved items flagged as bugs to clear and fix).
 3. **Actions Taken** (every unblock, retry, fault clear, closure, profile swap, or filed bug with item IDs).
 4. **Landings and Trunk** (`HEAD`, count landed, notable priority landings, `refs/tillr/green`, and linked-ticket delivery/status).
 5. **Idle berths and runway** (ordinary/express busy and target counts, standardized reason counts, ready/blocked queue counts, runway label, and capped examples).
 6. **Stratified Metrics and Scaling Verdict** (code-gate CPU `p50`/`p90`/over-budget + per-check breakdown, doc-gate `p50`, throughput, goodput, wheel-spin, contention).
 7. **Priority Queue and Active Lanes** (progress vs spin with attempt counts).
-8. **Needs Owner** (genuine product, priority, or architecture decisions only, plus any open **Owner Brainstorm Briefs** from `tillr-view audits` awaiting an owner decision — include brief ID, title, incident/spend summary, options, and decision question).
+8. **Needs Owner** (genuine product, priority, or architecture decisions only, plus any open **Owner Brainstorm Briefs** from `tillr-view audits` awaiting an owner decision - include brief ID, title, incident/spend summary, options, and decision question).

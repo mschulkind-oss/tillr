@@ -31,7 +31,7 @@ vantage:
 
 **Cost.** Zero new binaries, zero store schema changes, zero widening of whole-package `reads`, and zero weakening of Landlock enforcement. Changes to `tools/tillr-roll/` will now also select these three narrowed tests when `go-affected` evaluates `read_tests`, matching the actual `go list` dependency.
 
-**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** — the exact `read_tests` additions and policy regression tests.
+**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** - the exact `read_tests` additions and policy regression tests.
 
 **Needs your ruling:** None. Landlock edge declarations in `tools/gate/go-test-edges.json` are settled under [`gate-test-caching.md`](../reference/gate-test-caching.md) ([`OQ-GC1`](../reference/gate-test-caching.md#OQ-GC1) Option A, `gc4`), [`D-GR44`](../reference/gate.md#D-GR44), [`D-GR51`](../reference/gate.md#D-GR51), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-LDLE1`](#D-LDLE1)–[`D-LDLE3`](#D-LDLE3) remain open to owner review and overturn.
 
@@ -46,8 +46,8 @@ Verified on `fb29a880a1e8` on 2026-12-08:
 1. **`tools/tillr-drain/go.mod` replaces `tillr-roll` locally.** [`tools/tillr-drain/go.mod`](../../tools/tillr-drain/go.mod) declares `replace github.com/mschulkind-oss/tillr-roll => ../tillr-roll` alongside `../tillr`, `../tillr-gate`, `../tillr-item`, `../tillr-run`, `../tillr-land`, and `../tillr-loop`. Any `go list -json ./...` executed in `tools/tillr-drain` therefore reads `tools/tillr-roll/`.
 2. **Narrowed `--landlock` runs filter `reads` through `read_tests`.** Both [`tools/tillr-gate/goaffected/runner.go`](../../tools/tillr-gate/goaffected/runner.go) and [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go) (`ResolveLandlockEdgePaths`) inspect `edge.ReadTests[r]` whenever a package runs with a narrowed test set (`activeSet != nil`): if `r` has a `read_tests` entry and none of the active tests is listed, `r` is omitted from the Landlock policy's `ReadOnly` paths.
 3. **Three drain-listing tests are omitted from `read_tests["tools/tillr-roll/"]`.** In [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json):
-   - Under `github.com/mschulkind-oss/tillr-gate/goaffected`, `reads` already contains `"tools/tillr-roll/"`, but `read_tests["tools/tillr-roll/"]` lists only `TestCheckDeclarationsCoverSelectionInputs` and `TestEdgesFileHonestAndEnvRead` — omitting `TestOverBudgetPackageRunsTargetedTestsPreMerge` and `TestSelectionRules` (both defined in [`tools/tillr-gate/goaffected/selection_test.go`](../../tools/tillr-gate/goaffected/selection_test.go)).
-   - Under `github.com/mschulkind-oss/tillr-gate/shards`, `reads` already contains `"tools/tillr-roll/"`, but `read_tests["tools/tillr-roll/"]` lists only `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` and `TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders` — omitting `TestDrainNameParity` (defined in [`tools/tillr-gate/shards/shards_test.go`](../../tools/tillr-gate/shards/shards_test.go)).
+   - Under `github.com/mschulkind-oss/tillr-gate/goaffected`, `reads` already contains `"tools/tillr-roll/"`, but `read_tests["tools/tillr-roll/"]` lists only `TestCheckDeclarationsCoverSelectionInputs` and `TestEdgesFileHonestAndEnvRead` - omitting `TestOverBudgetPackageRunsTargetedTestsPreMerge` and `TestSelectionRules` (both defined in [`tools/tillr-gate/goaffected/selection_test.go`](../../tools/tillr-gate/goaffected/selection_test.go)).
+   - Under `github.com/mschulkind-oss/tillr-gate/shards`, `reads` already contains `"tools/tillr-roll/"`, but `read_tests["tools/tillr-roll/"]` lists only `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` and `TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders` - omitting `TestDrainNameParity` (defined in [`tools/tillr-gate/shards/shards_test.go`](../../tools/tillr-gate/shards/shards_test.go)).
 
 ---
 

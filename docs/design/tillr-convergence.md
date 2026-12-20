@@ -9,7 +9,7 @@ tags:
   - queue
   - observability
   - design
-summary: "Names three structural causes of a queue that stops — derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown — and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, and named per-user seat profiles (D-DSP9 revising OQ-TC2) are built; post-run cause statements, the two-unrelated-items stop, removed-block retirement, and derived-copy regeneration are unbuilt."
+summary: "Names three structural causes of a queue that stops - derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown - and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, and named per-user seat profiles (D-DSP9 revising OQ-TC2) are built; post-run cause statements, the two-unrelated-items stop, removed-block retirement, and derived-copy regeneration are unbuilt."
 next: "Build the two D-TC3 units in Section 4: the cause statement, then the stop on two unrelated items. Settle the removed-block retirement rule in D-TC2 against the triage of unshared open items; D-TC5 waits on OQ-SH2."
 depends-on:
   - ../reference/tillr-queue-persistence.md
@@ -35,10 +35,10 @@ owner may overturn.
 > account for it, and each has a principle written down in this tree. Enforce those three,
 > and the loop stops needing repair.
 
-**The shape.** One invariant to build toward — *delete `.tillr/`, sync, drain* — and three rules
+**The shape.** One invariant to build toward - *delete `.tillr/`, sync, drain* - and three rules
 that make it hold: derive every copy, give every hold a mover, show every decision.
 
-**Start at [Section 2](#2-the-three-causes)** — the causes. The target falls out of it.
+**Start at [Section 2](#2-the-three-causes)** - the causes. The target falls out of it.
 
 **Needs your ruling:** None; the designer's decisions `D-TC1` through `D-TC5` in
 the [Decision Ledger](#decision-ledger) remain open to the owner's review and overturn (tracked in
@@ -104,8 +104,8 @@ and [a failure is diagnosed, not waited out](landing-principles.md#11-a-failure-
 ### 2.3 A decision is recorded and not shown
 
 The store holds what the loop decided: `dispatches` has every dispatch and hold with its reason. A
-surface that shows only counts and a stop word leaves the question the owner actually asks — *why is
-this item not moving, and what moves it* — unanswered, and each wrong count is then fixed one field
+surface that shows only counts and a stop word leaves the question the owner actually asks - *why is
+this item not moving, and what moves it* - unanswered, and each wrong count is then fixed one field
 at a time.
 
 ## 3. The target
@@ -152,7 +152,7 @@ classes, and the class is part of the hold's record:
 | **Needs a cause** | the six post-run holds of [Section 2.2](#22-a-failure-becomes-a-hold-only-a-person-can-clear) | a named change to an input, or a diagnosis |
 
 The third class is the change. A post-run hold records a **cause statement**: the stage that
-failed, the normalized error, and the **inputs** the run had — the item's definition, the tillr
+failed, the normalized error, and the **inputs** the run had - the item's definition, the tillr
 build, the backend policy, and the base commit.
 
 - **Unchanged inputs never re-run.**
@@ -191,7 +191,7 @@ mirror; that document's questions stay there and are not reopened here.
 ### 3.5 A seat names its harness, and the harness names the model
 
 A **seat** is a role an item may ask for (design, build, review, scout). A **harness** is the
-backend adapter that runs a seat's work — pi, or the `claude -p` backend of
+backend adapter that runs a seat's work - pi, or the `claude -p` backend of
 [`tillr-claude-backend.md`](../reference/tillr-claude-backend.md).
 
 - **Tillr's tracked policy names seats and, for each, the harness that fills it.** Which harness
@@ -336,7 +336,7 @@ It waits on the cause statement unit above, whose normalized error it compares.
 | `D-TC2` | Sync is the only document intake, is idempotent, never rewrites rank, runs or `landed`, and treats a changed block as a changed item. A block may name a `seat` ([block grammar](../reference/tillr-queue-persistence.md#block-grammar-and-attributes)), which is part of the definition a changed block changes. **Rejected:** a cloned item as the way to revise a judged item. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | Partial. Built: `tillr-item sync`, which the loop runs at start and after each trunk change, is the only document-block intake (`tillr-item` also accepts store-declared CLI filings `idea`, `doc-triage` and `request`). Sync is idempotent, never moves state, rank or runs, and updates a changed definition through an `item.update` event; once a criterion carries a state, the row is left alone and reported `definition-frozen`. **Not built, and not filed:** a removed block retiring its item. An open item with no block (`UnsharedOpenIDs` in `tools/tillr-item/item/sync.go`) goes to triage on the design seat (`triageDecision` in `tools/tillr-drain/drain/document_prerequisite.go`, called from `tools/tillr-drain/drain/plan.go`) and is not retired. Which of the two rules stands is a design decision this document owes, so no item is filed for it |
 | `D-TC3` | Every hold carries one of three classes and a mover; a post-run hold records a cause statement with its inputs. **Rejected:** a retry door per hold reason. | 2026-11-15 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | Partial. Built: the classes and movers, in the definitions every hold reason is entered in (`tools/tillr-drain/drain/definition.go`, `TestAllDefinedHoldReasonsAreClassified`) and the waiting face that shows them (`tools/tillr-view/waiting.go`, `TestWaitingEveryDrainReasonHasARule`); worker refusals also return with normalized check-log digests (`tools/tillr-drain/drain/returned.go`) and worker `tooling` obstacles file defect items (`tools/tillr-drain/drain/defect.go`). Not built: the post-run hold cause statement and the two-unrelated-items rule, written as the last two units of [Section 4](#4-what-is-left-to-build) |
 | `D-TC4` | One read face answers why each unlanded item is not moving, text first; a new hold or stop ships its row in the same commit. **Rejected:** fixing the board one field at a time. | 2026-11-15 | [Section 3.3](#33-every-decision-is-shown-where-the-owner-looks) | ✅ (`tools/tillr-view/waiting.go` and `tools/tillr-view/why.go`) |
-| `D-TC5` | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | — Not filed. It waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2) in [the self-hosted build design](tillr-selfhosted-build.md), which [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) leaves there. That question decides what becomes of the pack mirror and its check. Until then the module list keeps multiple homes (`Modules` in `tools/tillr/packsync/packsync.go`, `MirroredModules` in `tools/tillr/packdocs/packdocs.go`, and `Modules` in `tools/tillr/tillrdocs/tillrdocs.go` and `tests/tillr-build.test.py`) |
+| `D-TC5` | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | - Not filed. It waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2) in [the self-hosted build design](tillr-selfhosted-build.md), which [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) leaves there. That question decides what becomes of the pack mirror and its check. Until then the module list keeps multiple homes (`Modules` in `tools/tillr/packsync/packsync.go`, `MirroredModules` in `tools/tillr/packdocs/packdocs.go`, and `Modules` in `tools/tillr/tillrdocs/tillrdocs.go` and `tests/tillr-build.test.py`) |
 | OQ-TC1 | Sync is the only intake: there is no seed file and no working `seed` face of `tillr-item`. Designer's decision on recorded principle: the owner's standing goal that state lives in documents, and [queue persistence](../reference/tillr-queue-persistence.md)'s ruling that documents are the only intake. The owner may overturn it. **Rejected:** a second intake file kept beside the documents. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item seed` refuses in `tools/tillr-item/main.go`) |
 | OQ-TC2 | **Revised and superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9).** Named per-user seat profiles (`backend-policy.<name>.json` in `~/.config/tillr/`, selected via `seat_profile` in `drain_runtime_config` and `tillr drain profile`) are a lasting control rather than a stopgap, keeping model ids out of the repository while `config/tillr/seats.json` declares the canonical seat catalog and `config/tillr/backend-policy.json` serves as an `"example": true` specimen. | 2026-11-15, revised by `D-DSP9` | [Section 3.5](#35-a-seat-names-its-harness-and-the-harness-names-the-model) | ✅ (`D-DSP9` built: `config/tillr/seats.json`, `tillr drain profile`, `tillr drain config`, `seat_profile`, and the seven-rung lookup) |
 | OQ-TC3 | **Withdrawn.** The proposal was that a held item is dispatched again by itself when an input it failed on has changed. Settled in `D-JL10` ([the judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#decision-ledger)): nothing re-runs because an input's hash changed, and no ending is counted. | 2026-11-17 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | ✅ as ruled: `tools/tillr-drain/drain/readmit.go` only records a run's inputs (`TestAChangedInputReDispatchesNothing` in `tools/tillr-drain/drain/readmit_test.go`) |

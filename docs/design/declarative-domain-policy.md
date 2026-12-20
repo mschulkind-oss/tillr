@@ -20,17 +20,17 @@ vantage:
 
 **Status:** 2026-12-06. Nothing built; grounded against `HEAD` (`fae4dc7d9a71`) and [`gascity-borrowing.md`](../research/gascity-borrowing.md). Sequenced **after** the `statemap` core migrations. Every `D-DDP` decision below is a designer decision (not an owner ruling; the owner may overturn any of them).
 
-> **In short.** `tillr` core should own only domain-agnostic execution machinery — queues, item graphs, `statemap`-verified transition routers, a generic loop engine, a generic escalation router, and a generic pack loader — while every Git-landing rule (diff review, compliance readers, trunk-broken holds, merge-conflict ladders) moves into a declarative `git-landing` domain pack so non-Git consumers like **`chart`** ship peer packs with zero core forks.
+> **In short.** `tillr` core should own only domain-agnostic execution machinery - queues, item graphs, `statemap`-verified transition routers, a generic loop engine, a generic escalation router, and a generic pack loader - while every Git-landing rule (diff review, compliance readers, trunk-broken holds, merge-conflict ladders) moves into a declarative `git-landing` domain pack so non-Git consumers like **`chart`** ship peer packs with zero core forks.
 
 **Why it matters.** Today [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) separates item states into `definition.json`, but post-gate review loops (`tools/tillr-drain/internal/postgatereview/`), escalation tables (`tools/tillr-drain/holdrules/holdrules.go`), and Git-specific hold reasons remain hardcoded in Go inside `tools/tillr-drain/`, forcing any non-Git consumer (`chart`) to work around Git assumptions baked into the drain.
 
-**The shape.** Three-layer separation — `statemap` `.sm` topology in core, strict TOML declarative policy in domain packs (P1 review loops, P2 escalation ladders, P3 portable packs), and strict JSON wire envelopes — with `git-landing` extracted as the first-party embedded default pack.
+**The shape.** Three-layer separation - `statemap` `.sm` topology in core, strict TOML declarative policy in domain packs (P1 review loops, P2 escalation ladders, P3 portable packs), and strict JSON wire envelopes - with `git-landing` extracted as the first-party embedded default pack.
 
-**Cost.** Adds a strict TOML policy loader (`github.com/pelletier/go-toml/v2` with `DisallowUnknownFields()`) and three schema validators (`reviewloops`, `escalation`, `pack` — kept distinct from the existing `tools/tillr/loops/` audit-loop package) in `tools/tillr`, and migrates hardcoded post-gate review and hold-rule tables out of `tools/tillr-drain/` into the embedded `git-landing` pack. Existing repositories with no pack config continue working unchanged via the embedded default.
+**Cost.** Adds a strict TOML policy loader (`github.com/pelletier/go-toml/v2` with `DisallowUnknownFields()`) and three schema validators (`reviewloops`, `escalation`, `pack` - kept distinct from the existing `tools/tillr/loops/` audit-loop package) in `tools/tillr`, and migrates hardcoded post-gate review and hold-rule tables out of `tools/tillr-drain/` into the embedded `git-landing` pack. Existing repositories with no pack config continue working unchanged via the embedded default.
 
 **Start at [§2](#2-the-core-vs-domain-boundary)** for the core-vs.-domain split, and [§4](#4-sub-design-map-and-sequencing) for the P1–P3 build order after `statemap`.
 
-**Needs your ruling:** None — [`OQ-DDP1`](#OQ-DDP1) is withdrawn and superseded by designer decision [`D-DDP5`](#D-DDP5) (all five designer's decisions [`D-DDP1`](#D-DDP1)–[`D-DDP5`](#D-DDP5) may be overturned by the owner). Downstream sub-design open questions live in P1 ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)) and P3 ([`OQ-PDP1`](./portable-domain-packs.md#OQ-PDP1)).
+**Needs your ruling:** None - [`OQ-DDP1`](#OQ-DDP1) is withdrawn and superseded by designer decision [`D-DDP5`](#D-DDP5) (all five designer's decisions [`D-DDP1`](#D-DDP1)–[`D-DDP5`](#D-DDP5) may be overturned by the owner). Downstream sub-design open questions live in P1 ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)) and P3 ([`OQ-PDP1`](./portable-domain-packs.md#OQ-PDP1)).
 
 **Reads with:** [`gascity-borrowing.md`](../research/gascity-borrowing.md) (source-verified Gas City inventory and format comparison), [`declarative-review-loops.md`](./declarative-review-loops.md) (P1), [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (P2), [`portable-domain-packs.md`](./portable-domain-packs.md) (P3), [`statemap.md`](../reference/statemap.md) (prerequisite `.sm` verifier/codegen), and [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding charter split).
 
@@ -105,7 +105,7 @@ flowchart TB
 
 - `statemap` proves statically that every core transition graph has zero dead-ends, zero unowned waits, zero unguarded self-loops, and zero terminal escapes, and generates compile-time Go `Handlers` interfaces.
 - P1 review loops emit structured outcomes (`pass`, `not-yet`, `infra-retry`, `config-hold`, `hard-fail`) that feed directly into `statemap` events.
-- P2 declarative escalation ladders bind every declared hold state and rung target to a real `.sm` state and a live registered Go handler — eliminating the prose-only mover failure mode statically at startup and in CI.
+- P2 declarative escalation ladders bind every declared hold state and rung target to a real `.sm` state and a live registered Go handler - eliminating the prose-only mover failure mode statically at startup and in CI.
 
 Building P1–P3 before `statemap` core migrations finish would bind declarative policy to legacy ad-hoc Go switches and force a second migration. Therefore, **all P1–P3 builds wait until the core drain routers are migrated to `.sm` specs.**
 
@@ -134,7 +134,7 @@ Each sub-design is independently shippable in strict priority order after `state
 ## 5. System-Wide Invariants and Failure Contract
 
 - **Pure planning, separate effects:** Pack resolution, `extends` inheritance, `[[patches.*]]` application, and schema/handler binding all compile into an immutable, validated in-memory `EffectivePolicy` struct **before** any SQLite transaction opens or any worker runs.
-- **Degenerate inputs:** An empty repo with no `pack.toml`, no `loops/`, and no `escalation/` loads the embedded `git-landing` default pack cleanly. Duplicate keys, unknown keys, cyclic `extends`, dangling handler IDs, or missing lockfile SHAs fail fast at startup (`tillr drain loop --check` exits 2) — never silently falling back to partial defaults.
+- **Degenerate inputs:** An empty repo with no `pack.toml`, no `loops/`, and no `escalation/` loads the embedded `git-landing` default pack cleanly. Duplicate keys, unknown keys, cyclic `extends`, dangling handler IDs, or missing lockfile SHAs fail fast at startup (`tillr drain loop --check` exits 2) - never silently falling back to partial defaults.
 - **Concurrency & one writer:** Compiled domain policy is read-only during a drain pass; live reload (when enabled) swaps an immutable `EffectivePolicy` pointer only at pass boundaries, never mid-transition.
 - **Existing state:** Existing stores with no `pack.toml` continue using the embedded `git-landing` charter and default loops/ladders with zero migration required.
 - **Forbidden behavior:** Core code must never branch on pack name (no `if pack.Name == "git-landing"` hacks in core), must never run network `git fetch` during an unattended drain pass, and must never log or interpolate raw secret values into shell commands or briefs.
@@ -144,7 +144,7 @@ Each sub-design is independently shippable in strict priority order after `state
 
 ## 6. Open Questions
 
-None — [`OQ-DDP1`](#OQ-DDP1) is withdrawn under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and superseded by designer decision [`D-DDP5`](#D-DDP5) in the [Decision Ledger](#decision-ledger) below (the owner may overturn it). Downstream sub-design open questions live in [`declarative-review-loops.md`](./declarative-review-loops.md) ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)) and [`portable-domain-packs.md`](./portable-domain-packs.md) ([`OQ-PDP1`](./portable-domain-packs.md#OQ-PDP1)).
+None - [`OQ-DDP1`](#OQ-DDP1) is withdrawn under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and superseded by designer decision [`D-DDP5`](#D-DDP5) in the [Decision Ledger](#decision-ledger) below (the owner may overturn it). Downstream sub-design open questions live in [`declarative-review-loops.md`](./declarative-review-loops.md) ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1)) and [`portable-domain-packs.md`](./portable-domain-packs.md) ([`OQ-PDP1`](./portable-domain-packs.md#OQ-PDP1)).
 
 ---
 

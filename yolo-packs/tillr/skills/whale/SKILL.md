@@ -3,7 +3,7 @@ name: whale
 description: 🐋 Operating a tillr drain under close watch (the whale's nautical operating guide). Use when the unified duty scheduler briefs the session, tillr-watch wakes it, or it resumes a drain, stalled lane, red trunk, or priority trap.
 ---
 
-# 🐋 The Whale — Operating an Attended `tillr` Drain
+# 🐋 The Whale - Operating an Attended `tillr` Drain
 
 The **whale** is the coordinating session that tends a repository's `tillr` drain. An **attended drain** has a concrete responder that receives coalesced duties when actionable work ages or an event wakes the scheduler. A **lane** is one worktree berth used by one worker at a time. Where this guide and a binary's `--help` disagree, the binary is right.
 

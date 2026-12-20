@@ -416,7 +416,7 @@ These land with the build once the owner reviews the `D-DR` rows.
 
    **Answer:**
 
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 2. 🔒 **OQ-DR3: Once a live review hits a repeated objection, what lasting rule settles a repeated disagreement between reviewer and worker?**
 
@@ -428,4 +428,4 @@ These land with the build once the owner reviews the `D-DR` rows.
 
    **Answer:**
 
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_

@@ -33,7 +33,7 @@ vantage:
 
 **The shape.** `Loop.verify` appends a run-scoped `drain.fixer-attached` (`kept_candidate: true`, carrying `item_id`) after `gate.finishJudgment()`, `predicate_match` gains optional `after` and `reset`, and `drain-fixer-held-new-attempt` arms on that hold, disarms on `gate.started` or `gate.verdict`, and fires if `run.allocate` starts a new attempt's worker run first ([§2](#2-producer-watch-engine-and-rule-contract-d-tw-fha1)).
 
-**Cost.** Four touched areas in one build — `tools/tillr-drain/drain/`, `tools/tillr/watch/`, `just pack-sync` mirrors, and `config/tillr/watch/drain-fixer-held-new-attempt.toml` plus scratch-store tests — with zero schema migrations and zero changes to `tillr-view` or `fixer_resolve.go` ([§3](#3-how-change-nothing-else-governs-build-scope-and-verification-d-tw-fha1)).
+**Cost.** Four touched areas in one build - `tools/tillr-drain/drain/`, `tools/tillr/watch/`, `just pack-sync` mirrors, and `config/tillr/watch/drain-fixer-held-new-attempt.toml` plus scratch-store tests - with zero schema migrations and zero changes to `tillr-view` or `fixer_resolve.go` ([§3](#3-how-change-nothing-else-governs-build-scope-and-verification-d-tw-fha1)).
 
 **Start at [§2](#2-producer-watch-engine-and-rule-contract-d-tw-fha1)** for the exact event payloads, watch-engine rules, and TOML file, and [§6](#6-decision-ledger) for the provenance of [`D-TW-FHA1`](#D-TW-FHA1).
 
@@ -62,7 +62,7 @@ This record obeys four standing owner rulings without altering them:
 - [`OQ-TW2`](../tillr-watch.md#OQ-TW2) (`2026-11-21`, `"We don't cover issues. We use this to find the issues and fix them."`): `tillr-watch` executes no automatic remedy.
 - [`D-TW73`](../tillr-watch.md#D-TW73) (`2026-11-22`, `"I never want alerts for expected conditions."`): `[rule.when]` excludes normal pre-gate rebase and post-gate retry flows, and `[rule.guidance]` never calls any firing expected.
 
-Everything else in this document — [`D-TW-FHA1`](#D-TW-FHA1), answering `conflict-run-item-request-8fdabc44ba-a1-n1` for operator request `item-request-8fdabc44ba`, expanding [`D-TW77`](../tillr-watch.md#D-TW77), and amending [`D-TW13`](../tillr-watch.md#D-TW13), [`D-TW16`](../tillr-watch.md#D-TW16), and [`D-TW42`](../tillr-watch.md#D-TW42) backward-only — is an **operator-request and designer decision (`2026-11-25`), not an owner ruling, and the owner may overturn any part of it**.
+Everything else in this document - [`D-TW-FHA1`](#D-TW-FHA1), answering `conflict-run-item-request-8fdabc44ba-a1-n1` for operator request `item-request-8fdabc44ba`, expanding [`D-TW77`](../tillr-watch.md#D-TW77), and amending [`D-TW13`](../tillr-watch.md#D-TW13), [`D-TW16`](../tillr-watch.md#D-TW16), and [`D-TW42`](../tillr-watch.md#D-TW42) backward-only - is an **operator-request and designer decision (`2026-11-25`), not an owner ruling, and the owner may overturn any part of it**.
 
 ---
 

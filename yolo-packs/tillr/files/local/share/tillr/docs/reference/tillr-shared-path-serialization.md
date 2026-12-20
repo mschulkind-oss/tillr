@@ -24,7 +24,7 @@ vantage:
 
 # Shared-path serialization and path-aware candidate preparation
 
-> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `f4459250caf921c8e2955786fcc020d98ee36533`. Designer's decisions [`D-SPS1`](#D-SPS1)–[`D-SPS9`](#D-SPS9) are recorded in [Why it's this way](#why-its-this-way); the owner may overturn any of them.
 

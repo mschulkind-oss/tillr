@@ -49,7 +49,7 @@ was not delivered points at the repository.
   Designer's decisions in its ledger may still be overturned.
 - **Open questions:** the design waits on the owner's rulings, named by question id. Nothing in it
   is promised until those are ruled.
-- **Parked:** on [the roadmap's Icebox](./roadmap.md#icebox). Nothing is being built, and its
+- **Parked:** on [the roadmap's Icebox](../roadmap.md#icebox). Nothing is being built, and its
   questions are blocked until it is picked up.
 
 **What is stable to build on.** tillr's seam for another program is processes and records: each
@@ -278,7 +278,7 @@ and the conformance contract check are not yet built.
 | :--- | :--- | :--- | :--- |
 | [Goal monitor](../design/tillr-goal-monitor.md) | A goal as a recurring item whose criteria are a property of the system, checked on a schedule. | Parked; [OQ-GM1](../design/tillr-goal-monitor.md#OQ-GM1) and [OQ-GM2](../design/tillr-goal-monitor.md#OQ-GM2) are blocked | shipped |
 | [AutoQA](../design/tillr-autoqa.md) | Exploratory testing of tillr with its own store, cheap probes and a judge that confirms bugs. | Parked; [OQ-AQ2](../design/tillr-autoqa.md#OQ-AQ2) is blocked | shipped |
-| [Roadmap](./roadmap.md) | The unfinished work, in order, with the reason for the order. | Kept current | shipped |
+| [Roadmap](../roadmap.md) | The unfinished work, in order, with the reason for the order. | Kept current | shipped |
 
 ## How this page is kept
 

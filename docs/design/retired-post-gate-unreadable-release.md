@@ -20,7 +20,7 @@ vantage:
 
 # Bulk retry for items held on post-gate reader `judge-unreadable` refusals
 
-**Status:** 2026-12-18. Decided; not built. No question is open. [`D-RPU1`](#D-RPU1) through [`D-RPU4`](#D-RPU4) in the [Decision Ledger](#4-decision-ledger) are the designer's decisions, made in answer to an operator-filed request (Flapboard ticket `TILLR-192-stale-reconciliation-and-judge-holds`), and the owner may overturn any of them. No owner ruling is quoted here.
+**Status:** 2026-12-18. Decided; not built. No question is open. [`D-RPU1`](#D-RPU1) through [`D-RPU4`](#D-RPU4) in the [Decision Ledger](#4-decision-ledger) are the designer's decisions, made in answer to an operator-filed request (Flapboard ticket ``), and the owner may overturn any of them. No owner ruling is quoted here.
 
 > **In short.** *Post-gate review* is the loop step that `postGateReview` runs on a candidate after the gate passes and before it lands. It loads the compliance rulebooks, then runs read-only reader sessions (`compliance`, `landing`, `audit:<doc>`). When a reader's output cannot be read even after a retry, the drain holds the item as `judge-unreadable`. The request reports 17 such items left held after a repository switched `[workflows.default]`, and offers two fixes: an automatic release or a bulk release path. This design takes the bulk path: `tillr-drain retry --all-matching judge-unreadable --by <who> --why <reason>` records, for every item held on a post-gate *reader* refusal, the same retry authorization the operator can already record one item at a time.
 

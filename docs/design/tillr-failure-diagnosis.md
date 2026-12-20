@@ -19,7 +19,7 @@ depends-on:
 
 # Diagnosing a Repeated Failure in Tillr
 
-**Status:** accepted, not built (`rg -n 'inputs_hash|InputsHash|inputsHash|fleetTrip|FleetTrip' tools -g '*.go'` returns nothing). Extracted from `tillr-judge-and-lifecycle.md` (Section 4.24) when the built judge and lifecycle rules graduated to [`docs/reference/tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md). Sequenced by [roadmap entry 16](../tillr/roadmap.md) after landing velocity, because it reads that tier's results.
+**Status:** accepted, not built (`rg -n 'inputs_hash|InputsHash|inputsHash|fleetTrip|FleetTrip' tools -g '*.go'` returns nothing). Extracted from `tillr-judge-and-lifecycle.md` (Section 4.24) when the built judge and lifecycle rules graduated to [`docs/reference/tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md). Sequenced by [roadmap entry 16](../roadmap.md) after landing velocity, because it reads that tier's results.
 
 **Reads with:** [Landing principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [The item judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), [The escalation ladder](./escalation-ladder.md), and [Convergence](./tillr-convergence.md).
 
@@ -35,7 +35,7 @@ a refusal goes back to the worker with its evidence, and only an identical repea
 design seat. This document holds the rest of the mechanism, none of which is built
 (`rg -n 'inputs_hash|InputsHash|inputsHash|fleetTrip|FleetTrip' tools -g '*.go'` returns
 nothing): the fingerprint store, the fleet trip, the drain's own probes and the diagnosis
-ticket. [Roadmap entry 16](../tillr/roadmap.md) sequences it.
+ticket. [Roadmap entry 16](../roadmap.md) sequences it.
 
 Two terms are coined here. The **fingerprint** is a hash over the failing stage and the
 normalized error lines, with timestamps, run ids, ports and paths containing uuids stripped, so

@@ -1,5 +1,5 @@
 ---
-title: "Declare tools/tillr-roll/ in read_tests for drain-listing tests under Landlock — implementation plan"
+title: "Declare tools/tillr-roll/ in read_tests for drain-listing tests under Landlock - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit fb29a880a1e8: single-commit build slice (ldle1) adding tools/tillr-roll/ read_tests entries for TestSelectionRules, TestOverBudgetPackageRunsTargetedTestsPreMerge, and TestDrainNameParity in tools/gate/go-test-edges.json plus Landlock policy regression tests, with zero open-question waits."
 ---
 
-# Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock — implementation plan
+# Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock - implementation plan
 
 **Design:** [`landlock-drain-listing-edges.md`](./landlock-drain-listing-edges.md)
 **Tree surveyed at:** `fb29a880a1e8` (2026-12-08)

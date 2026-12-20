@@ -1,5 +1,5 @@
 ---
-title: "Deflake drain loop tests that fail under heavy parallel load — implementation plan"
+title: "Deflake drain loop tests that fail under heavy parallel load - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 571eea12bc08: single cohesive build slice (dpl1) reproducing and eliminating the parallel -race timing dependence across five tools/tillr-drain/drain loop tests while preserving t.Parallel(), TestArchitecture ceilings, and pack-sync, with zero open-question waits."
 ---
 
-# Deflake drain loop tests that fail under heavy parallel load — implementation plan
+# Deflake drain loop tests that fail under heavy parallel load - implementation plan
 
 **Design:** [`drain-parallel-loop-test-deflake.md`](./drain-parallel-loop-test-deflake.md)
 **Tree surveyed at:** `571eea12bc08` (2026-12-08)

@@ -149,7 +149,7 @@ Placement occurs once at process spawn ([`D-GTC8`](#D-GTC8)):
 
 *Provenance: [`D-GTC12`](#D-GTC12)–[`D-GTC15`](#D-GTC15) are designer's decisions from a filed operator request; the owner may overturn any of them.*
 
-Ordinary items share the host under [`OQ-GTC1`](#OQ-GTC1) and [`OQ-GTC3`](#OQ-GTC3). When a specific item — such as a contention-free benchmark or solo reproduction — requires no other drain work alongside it, it declares the boolean item property `exclusive`.
+Ordinary items share the host under [`OQ-GTC1`](#OQ-GTC1) and [`OQ-GTC3`](#OQ-GTC3). When a specific item - such as a contention-free benchmark or solo reproduction - requires no other drain work alongside it, it declares the boolean item property `exclusive`.
 
 ### 4.1 The `exclusive` property
 
@@ -160,7 +160,7 @@ An item with `exclusive = true` (`false` by default) starts its nodes only when 
 
 ### 4.2 Store-derived active work and the active window
 
-Per [`R-GTC5`](#R-GTC5), `collectExclusiveState` ([`tools/tillr-drain/drain/running_agents.go`](../../tools/tillr-drain/drain/running_agents.go)) derives active work strictly from the drain's SQLite store and loop state — never from `/proc` or external host processes ([`D-GTC13`](#D-GTC13)). Four classes of store-recorded activity count as other running work:
+Per [`R-GTC5`](#R-GTC5), `collectExclusiveState` ([`tools/tillr-drain/drain/running_agents.go`](../../tools/tillr-drain/drain/running_agents.go)) derives active work strictly from the drain's SQLite store and loop state - never from `/proc` or external host processes ([`D-GTC13`](#D-GTC13)). Four classes of store-recorded activity count as other running work:
 
 1. **Active agent or command runs on other items:** unsettled runs on a different `item_id` across leased lanes (`lanes.current_run_id`), unsettled `read_only_runs` rows, active multi-node workflow stages (`WorkflowActiveItemsFromRows`), in-memory `pendingWork` runs, or live `desk-*`, repair, express, and command runs (`RunningAgentsFromRows`), named by `run_id`.
 2. **Candidate gates in flight on other items:** sibling items undergoing examination (`pendingWork` with `Examining` or a live `Examiner`, `tick.GatesInFlight`, or a live-session `gate.started` without a subsequent `gate.verdict`, `drain.examined`, or `drain.examination-released`), named `gate:<run_id>`.

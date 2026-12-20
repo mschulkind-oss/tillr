@@ -1,5 +1,5 @@
 ---
-title: "Agent Alerting and Process Watchdog (tillr-watch) — Companion Build Plan"
+title: "Agent Alerting and Process Watchdog (tillr-watch) - Companion Build Plan"
 author: "Agent"
 date: 2026-12-03
 status: accepted
@@ -14,7 +14,7 @@ vantage:
   status-chip: true
 ---
 
-# Agent Alerting and Process Watchdog (`tillr-watch`) — Companion Build Plan
+# Agent Alerting and Process Watchdog (`tillr-watch`) - Companion Build Plan
 
 **Design:** [`tillr-watch.md`](./tillr-watch.md) | **Design stamped at:** `9680d0bbbb99c42958b4ae353c456c262b8cc484`
 

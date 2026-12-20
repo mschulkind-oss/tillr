@@ -26,7 +26,7 @@ vantage:
 
 **Needs your ruling:** None. All five questions ([`OQ-QB1`](#OQ-QB1) through [`OQ-QB5`](#OQ-QB5)) were settled by the owner on 2026-12-07 in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Companion implementation plan](./drain-quota-burn-and-scope-controls-plan.md) (accepted build plan for Controls 1 through 4, tasks `qb1` through `qb8`), [the roadmap](../tillr/roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
+**Reads with:** [Companion implementation plan](./drain-quota-burn-and-scope-controls-plan.md) (accepted build plan for Controls 1 through 4, tasks `qb1` through `qb8`), [the roadmap](../roadmap.md) (top-priority sequencing), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
 
 ---
 
@@ -60,7 +60,7 @@ Across all `agy` logs, the 124.1M recorded tokens break down into 7.76M uncached
 
 ### Spend by item origin
 
-Here **the whale** (a coined term in tillr for the coordinating AI session that operates the drain on the owner's behalf; see [Authority, not approval — Terms](../reference/authority-not-approval.md#terms)) is counted separately from the human owner.
+Here **the whale** (a coined term in tillr for the coordinating AI session that operates the drain on the owner's behalf; see [Authority, not approval - Terms](../reference/authority-not-approval.md#terms)) is counted separately from the human owner.
 
 | Origin | Items | Runs | Recorded tokens | Share | Landed |
 |---|---:|---:|---:|---:|---|

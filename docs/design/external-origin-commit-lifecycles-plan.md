@@ -1,5 +1,5 @@
 ---
-title: "External origin-commit lifecycles — implementation plan"
+title: "External origin-commit lifecycles - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-11
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# External origin-commit lifecycles — implementation plan
+# External origin-commit lifecycles - implementation plan
 
 **Design:** [`external-origin-commit-lifecycles.md`](./external-origin-commit-lifecycles.md)
 
@@ -95,7 +95,7 @@ Wire the pass into `tillr-drain loop` ([design §2.2](./external-origin-commit-l
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/originreconcile && go -C tools/tillr-drain test ./drain -run 'OriginReconcile' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
-  - **c1:** A fixture repository fast-forwarded with a commit naming an open item id or `(TILLR-39)` for a linked item settles that item to `resolved-elsewhere` with `commit:<sha>` and `lifecycle_by` `tillr-drain/origin-reconcile`, ends its queued run, releases its waiting dependent, leaves a `resolved` outbox row, and records `land.external-observed`.
+  - **c1:** A fixture repository fast-forwarded with a commit naming an open item id or `()` for a linked item settles that item to `resolved-elsewhere` with `commit:<sha>` and `lifecycle_by` `tillr-drain/origin-reconcile`, ends its queued run, releases its waiting dependent, leaves a `resolved` outbox row, and records `land.external-observed`.
   - **c2:** A commit touching only an open item's fence paths leaves the item open and records one `drain.external-commit-candidate`; a commit that is a local landing settles nothing; an item with an active landing claim is skipped.
   - **c3:** The bootstrap, equal-tip, non-ancestor, over-50 and transient-error cases each behave as [design §2.3](./external-origin-commit-lifecycles.md#23-degenerate-inputs-and-failure-paths) states, and a second run of the pass after a restart writes no event, outbox row or state change.
   - **c4:** `TestArchitecture` passes with no new domain file in `drain/` and no new `struct Loop` field or mutex; `just format` and `just pack-sync` pass and the mirror is committed.

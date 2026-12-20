@@ -1,5 +1,5 @@
 ---
-title: "Who chooses an item's seat, what the plan step is for, and how builders fan out — implementation plan"
+title: "Who chooses an item's seat, what the plan step is for, and how builders fan out - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 49e90632: request-filing-defaults (fdb11592), classify-design-seat-routing (68f10dbe), and child-session-model-telemetry (6237e76a) are landed alongside D-PSS5, D-PSS6, D-PSS8, and design/plan subagent-policy.json staging (f998e4cf). Only subagent-policy-and-enforcement remains, held on OQ-PSS3 (strict parent-model ceiling vs one-shot read-only oracle exception)."
 ---
 
-# Who Chooses an Item's Seat, What the Plan Step Is For, and How Builders Fan Out — Implementation Plan
+# Who Chooses an Item's Seat, What the Plan Step Is For, and How Builders Fan Out - Implementation Plan
 
 Companion plan for [`tillr-plan-step-and-seat-selection.md`](./tillr-plan-step-and-seat-selection.md).
 
@@ -89,7 +89,7 @@ Companion plan for [`tillr-plan-step-and-seat-selection.md`](./tillr-plan-step-a
 - **Seat:** build
 - **After:** classify-design-seat-routing, child-session-model-telemetry
 - **Waits on questions:**
-  - [`docs/design/tillr-plan-step-and-seat-selection.md#OQ-PSS3`](./tillr-plan-step-and-seat-selection.md#OQ-PSS3) — settles whether `build` subagents cap strictly at the parent builder's model (Option A) or permit a bounded one-call read-only `oracle` above `parent_model` (Option B)
+  - [`docs/design/tillr-plan-step-and-seat-selection.md#OQ-PSS3`](./tillr-plan-step-and-seat-selection.md#OQ-PSS3) - settles whether `build` subagents cap strictly at the parent builder's model (Option A) or permit a bounded one-call read-only `oracle` above `parent_model` (Option B)
 - **Writes:** `tools/tillr-run/run/request.go`, `tools/tillr-run/run/request_test.go`, `tools/tillr-drain/internal/policy/policy.go`, `tools/tillr-drain/internal/policy/subagent_policy.go`, `tools/tillr-drain/internal/policy/subagent_policy_test.go`, `tools/tillr-drain/drain/policy_bridge.go`, `tools/tillr-drain/drain/stage.go`, `tools/tillr-drain/drain/plain_stage.go`, `tools/tillr-drain/drain/stage_subagent_policy_test.go`, `tools/tillr-run/backends/brief-template.md`, `tools/tillr-run/backends/pi/run-pi`, `tools/tillr-run/backends/pi/testdata/`, `tools/tillr-run/backends/claude/run-claude`, `tools/tillr-run/claude/landing.go`, `tools/tillr-run/claude/landing_test.go`, `tools/tillr-run/backends_subagent_policy_test.go`, `config/tillr/backend-policy.json`, `tools/tillr-drain/README.md`, `docs/reference/tillr-claude-backend.md`, plus `just pack-sync` mirrors under `yolo-packs/tillr/`
 - **Creates:** `tools/tillr-run/backends/pi/subagent-policy.ts`
 - **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . ./internal/policy ./drain -run 'TestArchitecture|TestPolicy|TestSubagent|TestStage.*Subagent|TestBrief' && go -C tools/tillr test ./tillrdocs`

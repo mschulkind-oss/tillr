@@ -300,14 +300,14 @@ plans from filing duplicate build items:
   item-graph nodes governed by a charter's policy table**: owned by
   [tillr-graph-is-the-path.md](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own).
 - **Declaring repository-specific landing steps and removing fork-specific code from the core**:
-  tracked as [Roadmap entry 3](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code), which
+  tracked as [Roadmap entry 3](../roadmap.md#2-a-core-that-carries-only-its-own-code), which
   awaits its own design starting from this document.
 - **Consumer packaging, single-dispatcher recipes, and the `tillr-watch` non-landing rule pack**:
   tracked in [the separable-parts reference](../reference/tillr-separable-parts.md#3-proposed-work).
 
-The five units that remain directly owned by *this* document — finishing the charter-driven views,
+The five units that remain directly owned by *this* document - finishing the charter-driven views,
 wiring the already-specified `detail` and `after-completion` hooks, adding charter-declared
-`graph_policy` and `max_expanded_nodes`, and pinning `blocked`-item waiting parity — are specified
+`graph_policy` and `max_expanded_nodes`, and pinning `blocked`-item waiting parity - are specified
 in [Section 8.5](#85-the-unbuilt-units).
 
 ---
@@ -449,8 +449,8 @@ planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)):
 1. **Count outcomes per charter finished state and gate landing-only views**
    ([R2-8](../reference/tillr-separable-parts.md#73-the-first-list), `D-CG6`). `rg -n 'finished_by_state' tools/tillr-view`
    returns nothing today. Add `completes: declared.Parsed.Completes` and
-   `finished_by_state: map[string]int` — seeded with `0` for every state in
-   `declared.Parsed.Finished` so zero-count outcomes remain countable — to `view.status`
+   `finished_by_state: map[string]int` - seeded with `0` for every state in
+   `declared.Parsed.Finished` so zero-count outcomes remain countable - to `view.status`
    ([main.go](../../tools/tillr-view/main.go)) and `/api/v1/snapshot`
    ([serve.go](../../tools/tillr-view/serve.go), [serveread.go](../../tools/tillr-view/serveread.go)),
    aligned with the base Observatory layout kept in [`OQ-PR5`](../tillr/decision-provenance-review.md#OQ-PR5).
@@ -484,7 +484,7 @@ planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)):
    allowing stages to be appended on reopen while keeping prior `node_runs` and `node_artifacts`
    immutable; and `max_expanded_nodes` (int, `0` = unlimited), which causes the planner in
    [plan.go](../../tools/tillr-drain/internal/planner/plan.go) to hold an item exceeding the charter's budget
-   as `workflow-size-budget` naming `owner` as mover — never a silent refusal. The four core
+   as `workflow-size-budget` naming `owner` as mover - never a silent refusal. The four core
    protections (single-writer store transaction with `graph_revisions` and `drain.graph-changed`,
    no started node altered, no self-replacement, and downstream input/output shape check) stay
    unconditional.
@@ -550,20 +550,20 @@ may overturn this).** Deleting the drifting top-level duplicates
    [config/tillr/charters/git-lean/workflows/single-worker@v1.json](../../config/tillr/charters/git-lean/workflows/single-worker@v1.json)
    and
    [config/tillr/charters/git-lean/workflows/work-then-judge@v1.json](../../config/tillr/charters/git-lean/workflows/work-then-judge@v1.json)
-   — together with their byte-identical embedded copies
+   - together with their byte-identical embedded copies
    [tools/tillr/definition/builtin/git-lean/workflows/single-worker@v1.json](../../tools/tillr/definition/builtin/git-lean/workflows/single-worker@v1.json)
    and
    [tools/tillr/definition/builtin/git-lean/workflows/work-then-judge@v1.json](../../tools/tillr/definition/builtin/git-lean/workflows/work-then-judge@v1.json)
    (pinned by `TestGitLeanEmbeddedMatchesConfig` in
-   [git_lean_test.go](../../tools/tillr/definition/git_lean_test.go)) — must declare the explicit
+   [git_lean_test.go](../../tools/tillr/definition/git_lean_test.go)) - must declare the explicit
    stage endings required by `EndingContractFor` ([ending.go](../../tools/tillr-drain/workflow/ending.go)):
    `"ending": "land"` on `work` stages and `"ending": "verdict"` on the `judge` stage.
 2. **Tier-4 built-in workflow fallback in `ResolveWorkflow` and `resolveWorkflowPath`.**
    `ResolveWorkflow` ([setupcheck.go](../../tools/tillr/setupcheck/setupcheck.go)) and
    `resolveWorkflowPath` ([workflow.go](../../tools/tillr-drain/workflow/workflow.go)) must preserve
-   their first three lookup tiers unchanged — configured or built-in charter workflows via
+   their first three lookup tiers unchanged - configured or built-in charter workflows via
    `ResolveCharterWorkflowFile`, repository workflows at `<root>/config/tillr/workflows/<ref>.json`,
-   and installed or checkout `workflows/<ref>.json` — and add a fourth fallback tier that resolves
+   and installed or checkout `workflows/<ref>.json` - and add a fourth fallback tier that resolves
    `<ref>.json` from the sole built-in charter's embedded bundle via
    `BuiltinWorkflowFile(GitLeanName, ref)` (materialized under `BuiltinAssetsDir(GitLeanName)` in
    [builtin.go](../../tools/tillr/definition/builtin.go)). When found there, `ResolveWorkflow`
@@ -587,16 +587,16 @@ which do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review
 | OQ-CG1 | The shape of the one file: closed by `D-CG1`. | 2026-11-17, designer | [Section 4](#4-what-one-file-could-mean) | ✅ |
 | OQ-CG2 | Item states belong to the definition: the core runs a generic lifecycle and each definition names its own states and moves. | 2026-11-16, owner | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
 | OQ-CG3 | Separation is not held behind a proof of the drain on the existing queue; it is built at once. | 2026-11-17, owner | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
-| OQ-CG4 | Closed without a decision: it asked how to brief another project's agent, not about this design. | 2026-11-17 | — | — |
+| OQ-CG4 | Closed without a decision: it asked how to brief another project's agent, not about this design. | 2026-11-17 | - | - |
 | OQ-CG5 | The kind of layer is a **charter** and the Git instance is **`git-landing`**, ruled in [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) and [`OQ-VO5`](./tillr-vocabulary.md#OQ-VO5). | 2026-11-18, owner | [The words](#the-words-this-document-uses) | ✅ |
 | `D-CG1` | **Designer's decision; the owner may overturn this.** The one file is a data file plus one hook program, and item graphs stay the inside of an item. It is the seam tillr already enforces, processes and records. **Rejected:** the data file alone; the hook program alone; a workflow graph as a rival shape. | 2026-11-17, designer | [Section 4](#4-what-one-file-could-mean) | ✅ |
 | `D-CG2` | **Designer's decision; the owner may overturn this.** The store records the definition it runs; every utility opens the store, so none can disagree. **Rejected:** a flag on each utility. | 2026-11-17, designer | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
 | `D-CG3` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** The safety rule for separating code the drain runs on. **Rejected:** a freeze on the drain while it is rebuilt. | 2026-11-17, designer | [Section 8](#8-building-it-the-owners-go-ahead-and-the-working-choices) | ✅ |
 | `D-CG4` | **Designer's decision; the owner may overturn this.** Whether an item may leave a finished state is each definition's policy, stated in its valid moves. **Rejected:** reopening refused core-wide. | 2026-11-17, designer | [Section 1.1](#11-positions-a-second-use-raised) | ✅ |
-| `D-CG5` | **Designer's decision; the owner may overturn this.** The Judgment column of Section 6: which declined requests are tensions a definition settles and which are protections every definition keeps. | 2026-11-17, designer | [Section 6](#6-what-this-changes-in-what-was-said-before) | — |
-| `D-CG6` | **Designer's decision; the owner may overturn this.** Expose `completes` and zero-seeded `finished_by_state` on `view.status` and `/api/v1/snapshot`, hide Landings/Trunk Observatory navigation when `completes != "landing"`, and keep `GET /api/v1/landings` returning `200 []` for API compatibility. **Rejected:** returning `404` on `/api/v1/landings` or omitting zero-count finished states. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
-| `D-CG7` | **Designer's decision; the owner may overturn this.** Serve `GET /api/v1/items/{id}/detail` by reading `body_ref` and `store.definition` in a short `ReadTx` and closing the SQLite reader before running `<argv> detail`, isolating non-landing stores with `GIT_CEILING_DIRECTORIES` and rendering hook faults inline without failing the Item page. **Rejected:** calling the hook inside `GET /api/v1/items/{id}` on every poll or holding a SQLite read lock across subprocess execution. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
-| `D-CG8` | **Designer's decision; the owner may overturn this.** Represent charter graph-reshaping and size policy as an optional `graph_policy` struct (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) enforced inside the core's four invariants, holding oversized expansions as `workflow-size-budget` with `owner` as mover. **Rejected:** arbitrary runtime rewrites of started nodes or silent workflow-expansion refusals. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
-| `D-CG9` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** Run `after-completion` outside SQLite write locks once per `(item_id, completion_event_seq)` via a `drain.after-completion` event, wrap post-landing roll/push in `tillr-loop after-completion` while keeping embedded `landing.json` `hooks: null`, and keep `retention: "keep"` as the sole store-retention value until a consumer or owner asks to prune history. **Rejected:** rolling back a completed item on `after-completion` fault or inventing unasked store-event deletion rules. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | — |
+| `D-CG5` | **Designer's decision; the owner may overturn this.** The Judgment column of Section 6: which declined requests are tensions a definition settles and which are protections every definition keeps. | 2026-11-17, designer | [Section 6](#6-what-this-changes-in-what-was-said-before) | - |
+| `D-CG6` | **Designer's decision; the owner may overturn this.** Expose `completes` and zero-seeded `finished_by_state` on `view.status` and `/api/v1/snapshot`, hide Landings/Trunk Observatory navigation when `completes != "landing"`, and keep `GET /api/v1/landings` returning `200 []` for API compatibility. **Rejected:** returning `404` on `/api/v1/landings` or omitting zero-count finished states. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
+| `D-CG7` | **Designer's decision; the owner may overturn this.** Serve `GET /api/v1/items/{id}/detail` by reading `body_ref` and `store.definition` in a short `ReadTx` and closing the SQLite reader before running `<argv> detail`, isolating non-landing stores with `GIT_CEILING_DIRECTORIES` and rendering hook faults inline without failing the Item page. **Rejected:** calling the hook inside `GET /api/v1/items/{id}` on every poll or holding a SQLite read lock across subprocess execution. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
+| `D-CG8` | **Designer's decision; the owner may overturn this.** Represent charter graph-reshaping and size policy as an optional `graph_policy` struct (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) enforced inside the core's four invariants, holding oversized expansions as `workflow-size-budget` with `owner` as mover. **Rejected:** arbitrary runtime rewrites of started nodes or silent workflow-expansion refusals. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
+| `D-CG9` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** Run `after-completion` outside SQLite write locks once per `(item_id, completion_event_seq)` via a `drain.after-completion` event, wrap post-landing roll/push in `tillr-loop after-completion` while keeping embedded `landing.json` `hooks: null`, and keep `retention: "keep"` as the sole store-retention value until a consumer or owner asks to prune history. **Rejected:** rolling back a completed item on `after-completion` fault or inventing unasked store-event deletion rules. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
 | `D-CG10` | **Designer's decision; the owner may overturn this.** The verdict check on a move into a finished state stays a flag the caller passes (`--require-verdicts`), which the drain passes on every `complete-item` move; no definition key makes it mandatory. **Rejected:** a definition key that refuses every unjudged move, which would also refuse the owner's hand moves and which no use has asked for. | 2026-11-27, designer | [Section 8.4](#84-completion-through-the-definitions-hook-for-items-that-never-land) | ✅ |
-| `D-CG11` | **Designer's decision; the owner may overturn this.** Carry typed `ending` contracts (`"land"` on `work`, `"verdict"` on `judge`) in `config/tillr/charters/git-lean/workflows/{single-worker,work-then-judge}@v1.json` and their embedded copies under `tools/tillr/definition/builtin/git-lean/workflows/`, add a Tier-4 fallback via `BuiltinWorkflowFile(GitLeanName, ref)` (returning `WorkflowOriginBuiltinCharter`) in `ResolveWorkflow` and `resolveWorkflowPath` when Tiers 1–3 do not find `<ref>.json`, and delete the drifting top-level `config/tillr/workflows/{single-worker,work-then-judge}@v1.json` duplicates and their pack mirrors. **Rejected:** keeping the drifting top-level workflow duplicates; requiring roots without `.tillr.toml [charter]` to declare `[charter]` explicitly. | 2026-12-17, designer | [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter) | — |
+| `D-CG11` | **Designer's decision; the owner may overturn this.** Carry typed `ending` contracts (`"land"` on `work`, `"verdict"` on `judge`) in `config/tillr/charters/git-lean/workflows/{single-worker,work-then-judge}@v1.json` and their embedded copies under `tools/tillr/definition/builtin/git-lean/workflows/`, add a Tier-4 fallback via `BuiltinWorkflowFile(GitLeanName, ref)` (returning `WorkflowOriginBuiltinCharter`) in `ResolveWorkflow` and `resolveWorkflowPath` when Tiers 1–3 do not find `<ref>.json`, and delete the drifting top-level `config/tillr/workflows/{single-worker,work-then-judge}@v1.json` duplicates and their pack mirrors. **Rejected:** keeping the drifting top-level workflow duplicates; requiring roots without `.tillr.toml [charter]` to declare `[charter]` explicitly. | 2026-12-17, designer | [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter) | - |

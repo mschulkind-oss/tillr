@@ -1,12 +1,12 @@
 ---
-title: "Store contention — the lander's write boundary and tracing a writer"
+title: "Store contention - the lander's write boundary and tracing a writer"
 status: accepted
 stage: CURRENT
 tags: [tillr, store, sqlite, reference]
 summary: "How tillr-land keeps Git work outside SQLite write transactions, how TILLR_SQLITE_TRACE=1 shows who waits for the store's writer and who holds it, and the one span the final landing write holds across Git."
 ---
 
-# Store contention — the lander's write boundary and tracing a writer
+# Store contention - the lander's write boundary and tracing a writer
 
 The store is one SQLite file with one writer at a time. This page says how long the lander
 holds that writer, how to see a writer and its waiters, and which span is held across

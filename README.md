@@ -1,6 +1,6 @@
 # tillr
 
-`tillr` is a work-queue toolchain for coding agents: a family of eleven command-line programs (`tillr`, `tillr-drain`, `tillr-gate`, `tillr-item`, `tillr-land`, `tillr-loop`, `tillr-run`, `tillr-store`, `tillr-trace`, `tillr-view`, `tillr-watch`) backed by one SQLite **store** (the database that holds all queued tasks, their states, and an append-only event log). You put tasks—called **items**—into the queue, and a background **drain loop** runs an agent for each item in its own isolated Git worktree (a **lane**), checks the result against your repository's tests (the **gate**), and squashes passing work onto your trunk branch as one clean commit (**landing**). It is built for developers and teams who want coding agents to work through a backlog in parallel without colliding with each other or leaving broken commits on the main branch.
+`tillr` is a work-queue toolchain for coding agents: a family of eleven command-line programs (`tillr`, `tillr-drain`, `tillr-gate`, `tillr-item`, `tillr-land`, `tillr-loop`, `tillr-run`, `tillr-store`, `tillr-trace`, `tillr-view`, `tillr-watch`) backed by one SQLite **store** (the database that holds all queued tasks, their states, and an append-only event log). You put tasks-called **items**-into the queue, and a background **drain loop** runs an agent for each item in its own isolated Git worktree (a **lane**), checks the result against your repository's tests (the **gate**), and squashes passing work onto your trunk branch as one clean commit (**landing**). It is built for developers and teams who want coding agents to work through a backlog in parallel without colliding with each other or leaving broken commits on the main branch.
 
 ## Why use tillr
 
@@ -26,17 +26,17 @@ A **charter** (called a **definition** in the CLI and Go code) is the rulebook t
 
 ## The whale 🐋
 
-While `tillr` runs, you talk to **the whale**—the coordinating AI session that operates `tillr` on your behalf. The whale files items, starts and watches the drain loop, clears faults, and records delegated decisions under `whale` beside `owner` in the store. A lane worker builds or checks one item inside one lane, whereas the whale steers the whole drain and never runs inside a lane. Reversible, delegated actions stay with the whale, while irreversible loss, spending, external publication, and policy choices stay with the owner (see [Authority, not approval](docs/reference/authority-not-approval.md#terms) and [the vocabulary design](docs/design/tillr-vocabulary.md#56-the-machinery)).
+While `tillr` runs, you talk to **the whale**-the coordinating AI session that operates `tillr` on your behalf. The whale files items, starts and watches the drain loop, clears faults, and records delegated decisions under `whale` beside `owner` in the store. A lane worker builds or checks one item inside one lane, whereas the whale steers the whole drain and never runs inside a lane. Reversible, delegated actions stay with the whale, while irreversible loss, spending, external publication, and policy choices stay with the owner (see [Authority, not approval](docs/reference/authority-not-approval.md#terms) and [the vocabulary design](docs/design/tillr-vocabulary.md#56-the-machinery)).
 
 ## Repository layout
 
-- `tools/tillr*` — the Go modules (one per program or library); `tools/tillr` holds shared packages.
-- `tools/gate` — the declared checks `tillr-gate` runs (`tools/gate/checks/*.json`); `just done` runs the full local gate.
-- `tools/observatory`, `tools/tillr-view` — the web view (`just observatory`).
-- `config/tillr`, [`.tillr.toml`](.tillr.toml) — policy and per-repository configuration.
-- `docs/design`, `docs/reference`, `docs/tillr` — designs, references, and [the roadmap](docs/tillr/roadmap.md).
-- `yolo-packs/tillr` — the yolo pack that puts the eleven `tillr*` launchers on `PATH` and ships the skills and a docs snapshot.
-- `.agents/skills`, `hooks`, `tests` — agent skills, git hooks, and repository-level tests.
+- `tools/tillr*` - the Go modules (one per program or library); `tools/tillr` holds shared packages.
+- `tools/gate` - the declared checks `tillr-gate` runs (`tools/gate/checks/*.json`); `just done` runs the full local gate.
+- `tools/observatory`, `tools/tillr-view` - the web view (`just observatory`).
+- `config/tillr`, [`.tillr.toml`](.tillr.toml) - policy and per-repository configuration.
+- `docs/design`, `docs/reference`, `docs/tillr` - designs, references, and [the roadmap](docs/roadmap.md).
+- `yolo-packs/tillr` - the yolo pack that puts the eleven `tillr*` launchers on `PATH` and ships the skills and a docs snapshot.
+- `.agents/skills`, `hooks`, `tests` - agent skills, git hooks, and repository-level tests.
 
 ## Build and test
 

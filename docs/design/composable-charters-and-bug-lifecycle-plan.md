@@ -1,5 +1,5 @@
 ---
-title: "Composable charters and post-landing bug lifecycle — implementation plan"
+title: "Composable charters and post-landing bug lifecycle - implementation plan"
 author: "Agent"
 date: 2026-12-08
 updated: 2026-12-09
@@ -25,7 +25,7 @@ vantage:
   status-chip: true
 ---
 
-# Composable charters and post-landing bug lifecycle — implementation plan
+# Composable charters and post-landing bug lifecycle - implementation plan
 
 **Design:** [`composable-charters-and-bug-lifecycle.md`](./composable-charters-and-bug-lifecycle.md)
 **Tree surveyed at:** `083b3e65ef80` (2026-12-08)

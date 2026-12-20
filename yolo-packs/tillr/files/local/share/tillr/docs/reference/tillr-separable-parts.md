@@ -1,33 +1,32 @@
 ---
 title: "What tillr promises a consumer, what it changes for one, and what it will not change"
 status: accepted
-stage: BUILT
-updated: 2026-12-03
+stage: CURRENT
+verified: 2026-12-20
 tags:
   - tillr
-  - design
+  - reference
   - store
   - boundaries
-summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr. All five unheld companion-plan tasks (s1 through s5 in tillr-separable-parts-plan.md: P3, P2, P4, the remaining D-FQ3 output/receipt surfaces, and P6) have landed on HEAD (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051) while OQ-FQ7 and OQ-FQ8 remain blocked on AutoQA leaving the Icebox."
-next: "None for unheld consumer work — tasks s1 through s5 in tillr-separable-parts-plan.md have landed (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051); OQ-FQ7 and OQ-FQ8 stay blocked until AutoQA leaves the Icebox."
+summary: "What tillr promises a program other than its own loop: the stable surface of commands and records, what is internal, how a breaking change is announced, and the state of each request an example consumer, a bug-finding pipeline that lands nothing, makes of tillr. All five unheld build tasks (s1 through s5: P3, P2, P4, the remaining D-FQ3 output/receipt surfaces, and P6) have landed on HEAD (7aca104c, e375b693, c988c8df, a3f0cb26, d6454051); OQ-FQ7 and OQ-FQ8 moved to docs/design/tillr-autoqa.md and remain blocked on AutoQA leaving the Icebox."
 depends-on:
-  - tillr-core-and-git-landing.md
-  - ../reference/tillr-item-graphs.md
-  - ../reference/tillr-judge-and-lifecycle.md
-  - tillr-idea-pipeline.md
+  - ../design/tillr-core-and-git-landing.md
+  - tillr-item-graphs.md
+  - tillr-judge-and-lifecycle.md
+  - ../design/tillr-idea-pipeline.md
 ---
 
 # What tillr promises a consumer, and what it will not change
 
-> **Delivered copy.** This is `docs/design/tillr-separable-parts.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-separable-parts.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** Built for all unheld consumer work, verified on `HEAD` (`3e35c17dc7d5`, 2026-12-03).
+**Status:** Graduated from `docs/design/tillr-separable-parts.md` to `docs/reference/tillr-separable-parts.md`
+on 2026-12-20; built for all unheld consumer work, verified on `3e35c17dc7d5` (2026-12-03).
 MEASURED: `go -C tools/tillr test ./tillrdocs -run 'TestExplicitStore|TestConsumerContract'` passed
 (exercising the explicit-store standalone recipe end to end on a fresh store outside Git and
 checking every face, flag, and record constant in
-[the consumer contract reference](../reference/tillr-consumer-contract.md)), and all five
-companion-plan slices in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)
-(`s1`–`s5`, [Section 3](#3-proposed-work)) landed with tests: standalone plain-command
+[the consumer contract reference](tillr-consumer-contract.md)), and all five
+implementation slices (`s1`–`s5`, [Section 3](#3-proposed-work)) landed with tests: standalone plain-command
 `tillr run exec` and stock `command` adapter (`s1` / `P3`, `7aca104c`), explicit-store standalone
 recipe (`s2` / `P2`, `e375b693`, `8035a56e`), published consumer contract and dated change feed
 (`s3` / `P4`, `c988c8df`), `drain.node-output-accepted` events and CLI output/receipt printing on
@@ -35,10 +34,16 @@ recipe (`s2` / `P2`, `e375b693`, `8035a56e`), published consumer contract and da
 reporting on `tillr run status` (`s5` / `P6`, `d6454051`), alongside `P1`
 ([`tools/tillr/examples/recorded-verdict/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/examples/recorded-verdict/)) and `P5`
 (terminal and charter-state guards). Remaining core charter units live in
-[the unbuilt charter units](tillr-core-and-git-landing.md#85-the-unbuilt-units). Only
+[the unbuilt charter units](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units).
+[The consumer contract reference](tillr-consumer-contract.md) holds the authoritative Section 2
+surface and change feed, [the toolbox mandate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-toolbox-mandate.md) holds the boundary
+mandate, and [non-landing workflow gaps](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) holds the
+non-landing workflow machinery; this reference retains the Section 6 boundary rationale, Section 7
+consumer-request record and 2026-11-17 graph-change owner ruling, Section 2.4 request/answer
+protocol, [`OQ-FQ1`](#decision-ledger), and `D-FQ1`–`D-FQ5`. Only
 [`OQ-FQ1`](#decision-ledger) and the 2026-11-17 graph-change ruling
 ([Section 7.2](#72-graph-change)) are owner rulings; `D-FQ1` through `D-FQ5` and the
-companion-plan slices are the designer's decisions, which the owner may overturn. The commands
+implementation slices are the designer's decisions, which the owner may overturn. The commands
 behind the behavior claims are in [Evidence](#evidence).
 
 > **In short.** tillr is a general core plus one definition per use, and Git landing is the first
@@ -55,23 +60,22 @@ every change to it.
 **Start at [Section 2](#2-the-contract-between-tillr-and-a-consumer)**, the contract, then
 [Section 7](#7-a-consumers-requests-and-the-state-of-each) for the fate of each request.
 
-**Needs your ruling:** None. [OQ-FQ7](#OQ-FQ7) and [OQ-FQ8](#OQ-FQ8) are blocked until
-[AutoQA](tillr-autoqa.md) leaves the Icebox, and hold none of Tasks `s1` through `s5` in
-[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md). `D-FQ1` through `D-FQ5` in
-[the ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
+**Needs your ruling:** None (designer's decisions `D-FQ1` through `D-FQ5` in [the ledger](#decision-ledger) may be overturned by the owner). [OQ-FQ7](../design/tillr-autoqa.md#OQ-FQ7) and
+[OQ-FQ8](../design/tillr-autoqa.md#OQ-FQ8) moved to
+[AutoQA](../design/tillr-autoqa.md#62-open-questions) and remain blocked until
+[AutoQA](../design/tillr-autoqa.md) leaves the Icebox, holding none of Tasks `s1` through `s5`.
 
-**Reads with:** [Implementation plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md),
-[the toolbox mandate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-toolbox-mandate.md) (the short list of what tillr builds and
+**Reads with:** [the toolbox mandate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-toolbox-mandate.md) (the short list of what tillr builds and
 what a consumer builds),
-[tillr-core-and-git-landing.md](tillr-core-and-git-landing.md) (the direction
+[tillr-core-and-git-landing.md](../design/tillr-core-and-git-landing.md) (the direction
 this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md)
 (two item kinds, decision moves and non-finishing owner handoffs),
 [tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot`,
 skippable preconditions, `release-run` and plain-directory boundaries),
-[tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
-one item), [tillr-judge-and-lifecycle.md](../reference/tillr-judge-and-lifecycle.md) (item states),
-[tillr-idea-pipeline.md](tillr-idea-pipeline.md) (item kinds and child items),
-[board-utilities.md](../reference/board-utilities.md) (the process-and-record seam),
+[tillr-item-graphs.md](tillr-item-graphs.md) (graphs inside
+one item), [tillr-judge-and-lifecycle.md](tillr-judge-and-lifecycle.md) (item states),
+[tillr-idea-pipeline.md](../design/tillr-idea-pipeline.md) (item kinds and child items),
+[board-utilities.md](board-utilities.md) (the process-and-record seam),
 [the vocabulary](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md) (which keeps this contract's lane names as aliases).
 
 ## For a consumer's agent
@@ -97,12 +101,12 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
 
 - **Product QA:** the example consumer this document uses: a bug-finding pipeline that runs tillr
   stores of its own and lands nothing.
-- **AutoQA:** not Product QA. [tillr-autoqa.md](tillr-autoqa.md) is tillr's own design for a
+- **AutoQA:** not Product QA. [tillr-autoqa.md](../design/tillr-autoqa.md) is tillr's own design for a
   standalone exploratory-testing tool, aimed first at tillr itself.
 - **Consumer:** a program other than tillr's own loop that uses tillr's commands on a store.
 - **Store:** tillr's SQLite database of items, runs and events.
 - **Face:** one subcommand of a tillr program, such as `tillr item apply`. **Record:** the JSON
-  document a face reads or writes, in the envelope [board-utilities.md](../reference/board-utilities.md)
+  document a face reads or writes, in the envelope [board-utilities.md](board-utilities.md)
   defines.
 - **Drain:** the loop that plans, runs, gates and lands items. **Keeper:** the program that restarts
   the drain when it exits ([`tillr-drain keep`](../../tillr-drain/keep/keep.go)).
@@ -110,7 +114,7 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
   lane.
 - **Gate:** the check run on a candidate commit. **Lander:** the program that puts a gated commit
   on the trunk.
-- **Workflow, graph and node:** as defined in [tillr-item-graphs.md](../reference/tillr-item-graphs.md).
+- **Workflow, graph and node:** as defined in [tillr-item-graphs.md](tillr-item-graphs.md).
 - **Criterion:** one testable condition on an item. **Verdict:** a ruling on one criterion.
 - **Hold:** the planner's named reason for not dispatching an item.
 - **`no_commit` exit:** a workflow's declaration that its item finishes without a commit, so no
@@ -145,8 +149,7 @@ called by `CompleteItem` in [`hook_completion.go`](../../tillr-drain/drain/hook_
   check the charter's terminal evidence.
 - **Not promised:** a check of *who* may write a state; actors are recorded, not authorized.
 
-**A3. The explicit-store route is written down.** Built (`e375b693`, `8035a56e`; Task `s2` / `P2`
-in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)). Every face takes `--store`,
+**A3. The explicit-store route is written down.** Built (`e375b693`, `8035a56e`; Task `s2` / `P2`). Every face takes `--store`,
 and a plain command runs as a leased run with an end cause on a store the drain never opened. A
 store has one dispatcher: the drain holds an item whose run it did not dispatch as
 `run-link-missing` (`retryHoldReason` in [`plan.go`](../../tillr-drain/internal/planner/plan.go)).
@@ -157,8 +160,7 @@ store has one dispatcher: the drain holds an item whose run it did not dispatch 
 - **Not promised:** two dispatchers on one store, ever.
 
 **A4. Plain commands run through `tillr run exec` without an agent adapter stub.** Built
-(`7aca104c`; Task `s1` / `P3` in
-[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)). `Exec` in
+(`7aca104c`; Task `s1` / `P3`). `Exec` in
 [`exec.go`](../../tillr-run/run/exec.go) executes `backend: "command"` (`command` and
 lane-relative `working_dir`) without `pause-kind` or `extract-report`, setting `route: ""` and
 `spend_status: "not-applicable"`; `execFace` in [`tools/tillr-run/main.go`](../../tillr-run/main.go)
@@ -172,10 +174,10 @@ report) for callers passing `--backends-dir`.
 - **Not promised:** resuming a plain command.
 
 **A5. The contract is published, and each change to it is recorded.** Built (`c988c8df`; Task `s3` /
-`P4` in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md)).
-[The consumer contract reference](../reference/tillr-consumer-contract.md) publishes
+`P4`).
+[The consumer contract reference](tillr-consumer-contract.md) publishes
 [Section 2](#2-the-contract-between-tillr-and-a-consumer) alongside a dated
-[Changes](../reference/tillr-consumer-contract.md#changes) feed.
+[Changes](tillr-consumer-contract.md#changes) feed.
 
 - **Promised:** the contract in a tracked reference (`docs/reference/tillr-consumer-contract.md`), a
   test in [`tools/tillr/tillrdocs`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/tillrdocs) that every face, flag and record
@@ -203,7 +205,7 @@ report) for callers passing `--backends-dir`.
   ([`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)) and records
   `lifecycle_reason`, `lifecycle_by` and `resolves_via` on the item; `tillr item show` prints those
   fields and the latest `drain.graph-completed` `no_commit` receipt (`a3f0cb26`; Task `s4`).
-  **Not promised:** child items from such an item ([OQ-FQ7](#OQ-FQ7)).
+  **Not promised:** child items from such an item ([OQ-FQ7](../design/tillr-autoqa.md#OQ-FQ7)).
 - **B4. The evaluator slot.** Built for both `git-landing` and `completes: "hook"` stores
   (digest-bound `evaluator_slot` before `complete-item` in
   [`tillr-non-landing-workflow-gaps.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#2-digest-bound-exitevaluator_slot-before-complete-item-d-nlw1)).
@@ -249,7 +251,7 @@ core, so several of these open up in a consumer's own definition. The reasons ar
 ## 2. The contract between tillr and a consumer
 
 The authoritative contract and its dated change feed live in
-[the consumer contract reference](../reference/tillr-consumer-contract.md). The subsections below
+[the consumer contract reference](tillr-consumer-contract.md). The subsections below
 summarize it and preserve existing section anchors.
 
 ### 2.1 The stable surface
@@ -293,7 +295,7 @@ A consumer may rely on these. A change to any of them is announced as
   `TILLR_CHILD_SESSIONS_ROOT` and `TILLR_CHILD_SESSIONS_MARKER`, plus `TILLR_WORKTREE_DIR` on
   worktree targets, `TILLR_NON_LANDING=1` when `non_landing` is set, and `TILLR_EVIDENCE_FILE` when
   staged (the authoritative list lives in
-  [the consumer contract reference](../reference/tillr-consumer-contract.md#environment-variables-set-by-tillr-run-exec)).
+  [the consumer contract reference](tillr-consumer-contract.md#environment-variables-set-by-tillr-run-exec)).
   Unless `scratch_env` is `false`, it also replaces any inherited durable-scratch variable with the
   run's own scratch directory, `<lane dir>/scratch/<run id>` (`ScratchDir`, aliased as
   `DurableDir`).
@@ -321,13 +323,13 @@ A consumer may rely on these. A change to any of them is announced as
 
 ### 2.3 How a consumer learns of a breaking change
 
-Published in [the consumer contract reference](../reference/tillr-consumer-contract.md#changes)
+Published in [the consumer contract reference](tillr-consumer-contract.md#changes)
 ([A5](#11-now-or-queued-at-once)):
 
 - A change to a record's fields gets a new `record_version`, and readers of the old version are kept
   for one round.
 - Every change to the stable surface adds a dated line to
-  [the consumer contract reference](../reference/tillr-consumer-contract.md#changes) in the same
+  [the consumer contract reference](tillr-consumer-contract.md#changes) in the same
   commit, so `git log` on that one file is the change feed.
 - The module READMEs' Known Gaps callouts keep saying what is unfinished.
 
@@ -338,7 +340,7 @@ Published in [the consumer contract reference](../reference/tillr-consumer-contr
   [Section 7](#7-a-consumers-requests-and-the-state-of-each) holds each with its state.
 - **tillr's answers** are this document: [Section 1](#1-what-tillr-will-change) and
   [Section 7](#7-a-consumers-requests-and-the-state-of-each) for each request's fate,
-  [the unbuilt units](tillr-core-and-git-landing.md#85-the-unbuilt-units) for what is next,
+  [the unbuilt units](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units) for what is next,
   [Section 2](#2-the-contract-between-tillr-and-a-consumer) for the contract, and the
   [Open Questions](#open-questions) and [the ledger](#decision-ledger) for what waits on the owner.
 - **tillr's designs** reach a consumer's agent through
@@ -349,8 +351,7 @@ Published in [the consumer contract reference](../reference/tillr-consumer-contr
 ## 3. Proposed work
 
 *Designer's sequencing decision ([`D-FQ1`](#D-FQ1), [`D-FQ3`](#D-FQ3)); the owner may overturn
-this.* All five question-independent build tasks (`s1` through `s5`) in
-[`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md) have landed on `HEAD`, alongside
+this.* All five question-independent build tasks (`s1` through `s5`) have landed on `HEAD`, alongside
 `P1` ([`tools/tillr/examples/recorded-verdict/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/examples/recorded-verdict/)) and
 `P5` ([`terminal_evidence.go`](../../tillr-item/item/terminal_evidence.go),
 [`hook_completion.go`](../../tillr-drain/drain/hook_completion.go)).
@@ -385,12 +386,12 @@ tillr on its own store.** *(A3.)*
 **P4 (`s3` — built in `c988c8df`). Publish tillr's consumer contract and record each change to
 it.** *(A5.)*
 
-- [The consumer contract reference](../reference/tillr-consumer-contract.md) holds the
+- [The consumer contract reference](tillr-consumer-contract.md) holds the
   authoritative contract for [Section 2](#2-the-contract-between-tillr-and-a-consumer), and this
   document links to it while keeping its section anchors stable for existing citations.
 - [`tools/tillr/tillrdocs`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/tillrdocs) fails when any face or flag it names does
   not answer `--help`, or when any record kind it names is not a constant in the code.
-- Its dated [Changes](../reference/tillr-consumer-contract.md#changes) list gains a line in the
+- Its dated [Changes](tillr-consumer-contract.md#changes) list gains a line in the
   same commit as any change to the stable surface.
 
 **D-FQ3 follow-up (`s4` — built in `a3f0cb26`). Record an event for each accepted node output and
@@ -424,19 +425,22 @@ print node outputs and `no_commit` receipts on `tillr item show`.** *(B2, B3,
 
 ## 4. Where the documents disagree
 
-[tillr-autoqa.md](tillr-autoqa.md), tillr's own design for exploratory testing of tillr, is
+[tillr-autoqa.md](../design/tillr-autoqa.md), tillr's own design for exploratory testing of tillr, is
 parked and differs from the code in these places. The code and
-[the item-graph reference](../reference/tillr-item-graphs.md) are right in each. None of this
+[the item-graph reference](tillr-item-graphs.md) are right in each. None of this
 concerns a consumer that files into stores of its own.
 
 1. It describes read faces failing on a fresh store, and a bootstrap that works around it. They do
    not fail (A1).
-2. It files confirmed bugs into the tested system's store "solely via `item apply`". Sync is the
-   only intake ([tillr-convergence.md](tillr-convergence.md)), and such an item goes to triage
-   for its block. Which is right is [OQ-FQ8](#OQ-FQ8).
+2. It files confirmed bugs into the tested system's store "solely via `item apply`". In the tree as
+   built, `tillr item sync` from landed document blocks is the only document-backed intake
+   ([tillr-convergence.md](../design/tillr-convergence.md)), alongside direct filed requests via
+   `tillr item request` (which carry no document block), and an undeclared item applied through
+   `item apply` goes to triage for its block. Which intake path AutoQA should use is
+   [OQ-FQ8](../design/tillr-autoqa.md#OQ-FQ8).
 3. Its `verify_repro` step files a child item from a `no_commit` graph through a `derived_from`
    edge. Those edges are not built, and the drain writes child items only after a landing, which a
-   `no_commit` graph never reaches ([OQ-FQ7](#OQ-FQ7)).
+   `no_commit` graph never reaches ([OQ-FQ7](../design/tillr-autoqa.md#OQ-FQ7)).
 4. Its judge stage names `role: "evaluator"`. An agent stage names a `seat` (`D-IG13`), and only
    the policy names a model.
 
@@ -522,7 +526,7 @@ tillr answers a consumer's requests by building ([OQ-FQ1](#decision-ledger)), so
 each request to what the tree does. Nothing is declined ([`D-FQ5`](#decision-ledger)): a tension
 between Git landing and another use puts the choice in the definition, so the answer is the
 extension point. "Next unit" is the unbuilt list in
-[the direction document](tillr-core-and-git-landing.md#85-the-unbuilt-units).
+[the direction document](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units).
 
 ### 7.1 The use the requests come from
 
@@ -638,7 +642,7 @@ a person works the queue by hand, so a request that serves only unattended opera
    `blocked` with waiter `owner`, the `question-open` hold and `conflict-owner`. A node whose result
    is the owner's recorded answer is not built; the nearest parts are a human verdict under a
    grant, the decision ledger, and the owner-criterion hold in
-   [the lifecycle design](../reference/tillr-judge-and-lifecycle.md).
+   [the lifecycle design](tillr-judge-and-lifecycle.md).
 2. **The concern behind the graph caps.** `D-IG4` gives one reason: runaway expansion, and the
    spend that follows it. Expansion is already finite another way, because a cycle among workflow
    files is refused. The guard proposed in its place is the graph's size shown before its first
@@ -716,9 +720,9 @@ go -C tools/tillr test ./tillrdocs \
   -run 'TestExplicitStore|TestConsumerContract'               ok (explicit-store recipe + consumer-contract check)
 ```
 
-**Verified on `HEAD` (`3e35c17dc7d5`, 2026-12-03):**
+**Verified on `3e35c17dc7d5` (2026-12-03):**
 
-- **All five companion-plan slices (`s1`–`s5`):** `s1` (`7aca104c`, standalone plain-command
+- **All five build slices (`s1`–`s5`):** `s1` (`7aca104c`, standalone plain-command
   `tillr run exec` and `tools/tillr-run/backends/command/`), `s2` (`e375b693`, `8035a56e`,
   explicit-store standalone recipe in `SKILL.md` and `tillrdocs` test), `s3` (`c988c8df`,
   `docs/reference/tillr-consumer-contract.md` and `tillrdocs` checks), `s4` (`a3f0cb26`,
@@ -738,47 +742,11 @@ go -C tools/tillr test ./tillrdocs \
 
 ## Open Questions
 
-Two questions, both blocked. Neither asks anything of the owner until what it waits on exists.
-
-7. 🔒 **OQ-FQ7: Should work that finishes without a commit be able to file child items inside tillr?**
-
-   A consumer's investigation finds that one reported finding is really two bugs. Its work never
-   lands a commit, and tillr files child items only after a landing, so tillr cannot file the two
-   bugs from that work. The consumer files them itself with `tillr item apply`, and that works.
-
-   - **A — Yes.** tillr files the children when the work settles, the same single-writer moment a
-     landing is.
-   - **B — No.** The consumer's own dispatcher files them.
-
-   <!-- vantage: question id=OQ-FQ7 blocked-on="the owner taking the AutoQA design out of the Icebox" -->
-
-   Waits on a consumer that needs tillr, and not its own dispatcher, to file the children. There is
-   none: the example consumer files them itself, and tillr's own [AutoQA](tillr-autoqa.md), which has the
-   same need, is parked. When one appears, the question belongs to
-   [the idea pipeline](tillr-idea-pipeline.md), whose ruling on child items it would amend.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-8. 🔒 **OQ-FQ8: How does a bug that tillr's own AutoQA confirms get into tillr's queue?**
-
-   tillr's own AutoQA design files the bugs it confirms into the store of the system it tests,
-   which for tillr is tillr's own queue. It is not a consumer's question: a consumer files only into stores of its own.
-
-   - **A — As a document block** that AutoQA writes and sync imports.
-   - **B — Through `tillr item apply`, with a store setting** that exempts such items from needing
-     a block.
-   - **C — Through `tillr item apply`,** so the bug arrives without a block and triage writes one.
-
-   <!-- vantage: question id=OQ-FQ8 blocked-on="the owner taking the AutoQA design out of the Icebox" -->
-
-   Waits on the AutoQA design, which is parked and has no code. When it is picked up, this question
-   moves to [tillr-autoqa.md](tillr-autoqa.md).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+None in this graduated reference. The two AutoQA-blocked questions
+([`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and
+[`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8)) moved to
+[`docs/design/tillr-autoqa.md` §6.2](../design/tillr-autoqa.md#62-open-questions) and remain
+blocked until [AutoQA](../design/tillr-autoqa.md) leaves the Icebox.
 
 ---
 
@@ -796,23 +764,22 @@ Three kinds of row, kept apart on purpose.
 
 None is the owner's ruling, and the owner may overturn any of them ([`D-PR2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#decision-ledger)).
 Under [`OQ-PR8`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27), all five unheld build
-tasks in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md) (`s1` through `s5`)
-have landed on `HEAD`.
+tasks (`s1` through `s5`) have landed on `HEAD`.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-FQ3 | "Are P1 to P4 queued now, and P6 after?" Closed by the designer's [`D-FQ1`](#D-FQ1). | 2026-11-18 | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
-| <a id="D-FQ1"></a>`D-FQ1` | **Designer's decision; the owner may overturn it.** P2, P3, P4 and P6 needed no ruling and were built (`s1`–`s3` and `s5` in [`tillr-separable-parts-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-separable-parts-plan.md): `7aca104c`, `e375b693`, `c988c8df`, `d6454051`), P6 last (`s5`). **Evidence:** each of the first three was hours of work, and nothing they waited on remained. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 (built 2026-12-02) | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
+| <a id="D-FQ1"></a>`D-FQ1` | **Designer's decision; the owner may overturn it.** P2, P3, P4 and P6 needed no ruling and were built (`s1`–`s3` and `s5`: `7aca104c`, `e375b693`, `c988c8df`, `d6454051`), P6 last (`s5`). **Evidence:** each of the first three was hours of work, and nothing they waited on remained. **Rejected:** holding them for the owner, who decides direction and leaves item filing to the engineer. | 2026-11-18 (built 2026-12-02) | [Section 3](#3-proposed-work) | ✅ (`s1`–`s3`, `s5`) |
 | OQ-FQ6 | "Should the raw state face stop moving items out of a finished state before the rest of the terminal-state block lands?" Closed by the designer's [`D-FQ2`](#D-FQ2). | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
 | <a id="D-FQ2"></a>`D-FQ2` | **Designer's decision; the owner may overturn it.** Moves out of and into finished states enforce charter transitions and terminal evidence on both `state` and `apply`. **Evidence:** finished work must neither quietly return to the queue nor enter a terminal state without its required verdict or receipt. **Rejected:** leaving finished states unguarded behind other lifecycle items; and an operator-only flag for writing `landed`, an authorization rule no design has. | 2026-11-17 | [Section 1.1](#11-now-or-queued-at-once) | ✅ |
 | <a id="D-FQ3"></a>`D-FQ3` | **Designer's decision; the owner may overturn it.** Three adjustments apply to command nodes (the registry is read from under the drain's `--root`), node outputs (each accepted output emits `drain.node-output-accepted` and `tillr item show` prints them) and the exit condition (`tillr item show` prints the charter receipt and the latest `drain.graph-completed` `no_commit` receipt). All three are built (`ResolveCommand`, `complete-item` receipts, and Task `s4` in `a3f0cb26`). | 2026-11-18 (built 2026-11-30) | [Section 1.2](#12-on-the-existing-design-path), [Section 3](#3-proposed-work) | ✅ (`s4`) |
 | <a id="D-FQ4"></a>`D-FQ4` | **Designer's decision; the owner may overturn it.** The face stays `tillr item apply`. **Evidence:** it adds or updates, and records which as the event. **Rejected:** `item add`, which misnames an update. | 2026-11-18 | [Section 2.1](#21-the-stable-surface) | ✅ |
-| <a id="D-FQ5"></a>`D-FQ5` | **Designer's decision; the owner may overturn it.** Every one of the fourteen requests of the first list is accepted, and none is declined. **Evidence:** the owner's decision rule, that a tension between Git landing and another use puts the choice in the definition. | 2026-11-17 | [Section 7.3](#73-the-first-list) | Partly (remaining charter units in [`tillr-core-and-git-landing.md`](tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
+| <a id="D-FQ5"></a>`D-FQ5` | **Designer's decision; the owner may overturn it.** Every one of the fourteen requests of the first list is accepted, and none is declined. **Evidence:** the owner's decision rule, that a tension between Git landing and another use puts the choice in the definition. | 2026-11-17 | [Section 7.3](#73-the-first-list) | Partly (remaining charter units in [`tillr-core-and-git-landing.md`](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
 
 ### Closed without a decision
 
 | ID | What happened | Date | Now lives in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Per-finished-state counts in the views are built (`finished_by_state` in [`status.go`](../../tillr-view/status.go) and [`serve.go`](../../tillr-view/serve.go), tested in [`non_landing_test.go`](../../tillr-view/non_landing_test.go)). | 2026-11-18 | [The direction](tillr-core-and-git-landing.md) | ✅ |
-| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](../reference/board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
+| OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Per-finished-state counts in the views are built (`finished_by_state` in [`status.go`](../../tillr-view/status.go) and [`serve.go`](../../tillr-view/serve.go), tested in [`non_landing_test.go`](../../tillr-view/non_landing_test.go)). | 2026-11-18 | [The direction](../design/tillr-core-and-git-landing.md) | ✅ |
+| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
 | OQ-FQ5 | "Does tillr hold a design round on an artifact recorded and judged as a second way an item completes?" Superseded: a definition may complete its items on a hook's recorded verdict, with no landing. Anything wider is not asked until a second definition shows a case the hook cannot express. | 2026-11-18 | [Section 1.3](#13-what-tillr-will-not-change) | ✅ |

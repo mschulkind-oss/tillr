@@ -76,7 +76,7 @@ Batching lost to per-candidate gates on two independent grounds:
    batch of six candidates passes together on the first combined run only 38% of the time
    (`0.85^6 ≈ 0.377`). The remaining 62% of batches hit at least one red check and need about three
    more rounds of bisection to isolate the failing candidate, stretching completion to 20 to 32
-   minutes — slower in expectation than six independent gates running concurrently (20 to 26
+   minutes - slower in expectation than six independent gates running concurrently (20 to 26
    minutes). Under staggered arrivals, assembling a batch also requires holding a finished candidate
    idle while waiting for others to finish, which violates the owner ruling against artificial
    barriers ([`R-GTC3`](../reference/gate-test-capacity.md#R-GTC3)).
@@ -109,7 +109,7 @@ process killed.
 
 On 2026-11-25, during an operating session on a 32-processor machine, six nearly finished
 candidates were refiled at the front of the queue at once after a store reset. Five of those six
-candidates reached the gate within about three minutes of each other — between 00:37 and 00:41 ET —
+candidates reached the gate within about three minutes of each other - between 00:37 and 00:41 ET -
 while the full after-merge trunk proof was also running:
 
 - **Machine load and process counts:** load average stood between 158 and 170 with 4 to 5 percent
@@ -135,9 +135,9 @@ This 2026-11-25 burst matches the `Start every ready gate` row of
 [the gate test capacity reference](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates)
 (18 to 21 minutes for the first done and 20 to 26 minutes across six gates together) and is
 somewhat slower on the first finishes (25.1 and 26.2 minutes alongside a running full trunk proof).
-Under ordinary operation without a store reset — and with the restart-wait hold already removed
+Under ordinary operation without a store reset - and with the restart-wait hold already removed
 ([unbatched per-candidate gates](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates))
-— candidates finish staggered rather than arriving five at once.
+- candidates finish staggered rather than arriving five at once.
 
 ---
 
@@ -155,9 +155,9 @@ ruling binding the owner):
    `0.98^6 ≈ 89%` of the time) so that expected time including bisection beats concurrent
    single-candidate gates.
 2. **Candidate-level attribution inside a combined tree.** If the gate could attribute a failing
-   check or failing test inside a combined tree directly to the candidate whose diff caused it —
+   check or failing test inside a combined tree directly to the candidate whose diff caused it -
    for instance when batched candidates touch disjoint package graphs so each failing check's read
-   set implicates one candidate alone — the gate could convict that candidate and issue passing
+   set implicates one candidate alone - the gate could convict that candidate and issue passing
    verdicts for the unaffected siblings without multi-round bisection and without breaking
    [landing principle 3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once) or
    [landing principle 14](../design/landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran).

@@ -1,4 +1,4 @@
-# {{ALERT_ID}} — Alert triage ({{RULE_ID}})
+# {{ALERT_ID}} - Alert triage ({{RULE_ID}})
 
 You are running unattended on the `triage` seat: nobody reads or answers your messages while you work. Keep working with tools until you have recorded one structured triage outcome for `{{ALERT_ID}}` via `tillr watch record-triage` and ended with `RESULT: done`.
 
@@ -58,7 +58,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 
 1. Read the episode metadata, timeline bundle, and correlation context above.
 2. Start from the Alert Evidence Bundle at the end of this brief (episode, store excerpt, failing log tail, attempts, recent trunk commits, matched topic digest). Inspect further (`tillr drain why`, `tillr item show`, logs, or read-only `git` / store inspection) only for evidence the bundle does not contain, to establish the exact cause.
-3. Search open and recently landed items for an existing item owning the exact same cause (matching failing check, conflicting paths, fault reason/step, or adapter error — never title similarity alone).
+3. Search open and recently landed items for an existing item owning the exact same cause (matching failing check, conflicting paths, fault reason/step, or adapter error - never title similarity alone).
 4. If the cause and item match are clear:
    - Link the existing item (`linked`), or
    - File one new `fix-fault` or `fix-rule` item with `tillr item request --filed-by tillr-triage --alert {{ALERT_ID}} --dedup-key {{RULE_ID}}:<cause_key>` and record `filed`.
@@ -67,7 +67,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 ### Hosted CI alerts (`ci-run-failed`, `ci-watch-unavailable`)
 
 - For `ci-run-failed`:
-  - Inspect the scrubbed failure log at `log_path` (readable inside the triage root view) and compare the hosted environment with the local proof — never revert the commit or hold `refs/tillr/green`.
+  - Inspect the scrubbed failure log at `log_path` (readable inside the triage root view) and compare the hosted environment with the local proof - never revert the commit or hold `refs/tillr/green`.
   - If the failure is an in-repository code, test, workflow, or local-gate-parity defect, link an existing open item (`linked`) or file one deduplicated `fix-fault` request with `tillr item request --filed-by tillr-triage --alert {{ALERT_ID}} --dedup-key ci:<target>:<workflow>:<failure_signature>` (pass `--ordinary` when `repair_priority` is `"ordinary"`, otherwise express by default; when `delivery_ref` is set, include `delivery_ref` in the request text) and record `filed`.
   - If the failure is an external host, runner image, billing/quota, or credential fault, record `escalated` (`operator-session` or `owner`) rather than filing a code-repair item.
 - For `ci-watch-unavailable`:

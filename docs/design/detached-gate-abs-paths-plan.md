@@ -1,5 +1,5 @@
 ---
-title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor (TILLR-8) — implementation plan"
+title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor () - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-09
@@ -9,12 +9,12 @@ depends-on:
 summary: "Surveyed at commit 5dfc0cb0fc0e: single-commit build slice (dga1) normalizing --root and --store in loopFace, normalizing gateDir, specPath, detachedGateSpec path fields, and s.Root-derived gate env paths in startOrAttachDetachedGate, adding regression tests in tools/tillr-drain, and syncing yolo-packs/tillr, with zero open-question waits."
 ---
 
-# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor (TILLR-8) — implementation plan
+# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor () - implementation plan
 
 **Design:** [`detached-gate-abs-paths.md`](./detached-gate-abs-paths.md)
 **Tree surveyed at:** `5dfc0cb0fc0e` (2026-12-09)
 
-Decisions [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-8`), which the owner may overturn. Task `dga1` waits on zero open questions.
+Decisions [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3) are designer's decisions (synthesized from the filed request for Flapboard ``), which the owner may overturn. Task `dga1` waits on zero open questions.
 
 ## Ground truth on HEAD (`5dfc0cb0fc0e`)
 

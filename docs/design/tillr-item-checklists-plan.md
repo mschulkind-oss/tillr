@@ -1,5 +1,5 @@
 ---
-title: "An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan"
+title: "An item names a tracked checklist, and each required step becomes a criterion at filing - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-19
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan
+# An item names a tracked checklist, and each required step becomes a criterion at filing - implementation plan
 
 **Design:** [`tillr-item-checklists.md`](./tillr-item-checklists.md)
 **Design stamped at:** `505c8a0af835826f7a2e069076ac9d60bb52e93c`
@@ -90,7 +90,7 @@ Already built on `main` in `3841c332` (`tillr-item: lock checklist-derived crite
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** ic1
-- **Cancelled by ruling:** `docs/design/tillr-item-checklists.md#D-IC2` — Already built in `3841c332` (designer's reconciliation of [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A and [`D-IC2`](./tillr-item-checklists.md#D-IC2), not an owner ruling; the owner may overturn it): `RecordAmendment` in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) permanently locks checklist-derived criteria (`AmendActionKeep` only, `criterion-checklist` referencing `c1-c4` and `keep only`) and `TestChecklistValidationAndCriteriaBudget` in [`tools/tillr-item/item/checklist_test.go`](../../tools/tillr-item/item/checklist_test.go) verifies `replace` and `move` refusal and `keep` allowance on `main`.
+- **Cancelled by ruling:** `docs/design/tillr-item-checklists.md#D-IC2` - Already built in `3841c332` (designer's reconciliation of [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A and [`D-IC2`](./tillr-item-checklists.md#D-IC2), not an owner ruling; the owner may overturn it): `RecordAmendment` in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) permanently locks checklist-derived criteria (`AmendActionKeep` only, `criterion-checklist` referencing `c1-c4` and `keep only`) and `TestChecklistValidationAndCriteriaBudget` in [`tools/tillr-item/item/checklist_test.go`](../../tools/tillr-item/item/checklist_test.go) verifies `replace` and `move` refusal and `keep` allowance on `main`.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test ./item -run 'Amend|Checklist' && tools/gate/repo-gate pack-sync`
 - **Criteria:**

@@ -1,5 +1,5 @@
 ---
-title: "Storage trials — Trials 1 to 6 of the repository storage design, as measured"
+title: "Storage trials - Trials 1 to 6 of the repository storage design, as measured"
 status: accepted
 stage: CURRENT
 verified: 2026-12-01
@@ -11,7 +11,7 @@ covers:
 summary: "What `tillr store trials` measured on 2026-11-30 for three storage structures behind graphstore: many processes over one SQLite file (A), one writer over SQLite (B) and one writer over a log per item (L). Correctness counts are zero lost acknowledged writes, zero double claims and zero counterexamples; every time is a measurement and none is judged."
 ---
 
-# Storage trials — Trials 1 to 6 of the repository storage design, as measured
+# Storage trials - Trials 1 to 6 of the repository storage design, as measured
 
 **Status:** Verified 2026-12-01 against `fe64192683ca8fcdad4d39e94b571dc41c96d9f2` by reading the code named in `covers`. Measurements below are from the 2026-11-30 run recorded in commit `984a6b76`.
 

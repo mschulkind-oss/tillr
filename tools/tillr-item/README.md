@@ -1,12 +1,12 @@
-# tillr-item — work items and the ledgers that hang off them
+# tillr-item - work items and the ledgers that hang off them
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -15,7 +15,7 @@
 
 `tillr-item` writes and reads work items, and the three ledgers that attach to them:
 decisions, mail deliveries, and criterion verdicts. `sync` materializes the item
-blocks of the repository's tracked documents — the only intake from documents.
+blocks of the repository's tracked documents - the only intake from documents.
 The `seed` command refuses with a pointer to `tillr item sync`. A fence entry
 that names a lane's fork checkout names a checkout staging materializes for the
 assigned lane, so `sync` does not warn that it is missing even on a fresh repository.
@@ -298,7 +298,7 @@ answers `item_id`, `place`, `count`, `event_seq` and `event_head_seq`. The
 
 ## Editing an open item in place
 
-Open (non-terminal) items — including [filed requests](#filing-a-request) — can be edited in place with full append-only audit history (`item_edit_history` and `item.edited` events) using `edit`:
+Open (non-terminal) items - including [filed requests](#filing-a-request) - can be edited in place with full append-only audit history (`item_edit_history` and `item.edited` events) using `edit`:
 
 ```sh
 tillr-item edit --item <id> --store .tillr/state.db --by whale --reason "clarify scope" --words "Updated request wording"
@@ -687,8 +687,8 @@ tillr item reopen --store .tillr/state.db --item item-042 --reason "wanted again
 `show` and the read verbs are what an external reviewer needs: they answer from one store,
 name what is not there rather than guessing, and write nothing. `sync --dry-run` is the same
 for the documents: it prints what a sync would create, update and refuse, with the two
-residue counters — `unshared_open`, the open store items no block declares, and
-`stale_doc_blocks`, the blocks whose item this store already holds as `landed` — and writes
+residue counters - `unshared_open`, the open store items no block declares, and
+`stale_doc_blocks`, the blocks whose item this store already holds as `landed` - and writes
 nothing. The sync report also carries `document_fed`: true when at least one
 stored item, in any state, has a document block. The drain uses this same comparison
 for its [document-fed workflow prerequisite](../tillr-drain/README.md#document-fed-workflow-prerequisite);
@@ -901,29 +901,29 @@ sync. Run `tillr-item stamp-audit --help` for all flags.
 
 ## What it refuses
 
-- **A record from another system** — `producer.system` must be `tillr`. Any other
+- **A record from another system** - `producer.system` must be `tillr`. Any other
   value is refused as a record from another system, with exit 2, before opening the
   store. The producer's utility need not be `item`: tillr's other programs also
   produce item records.
-- **An unknown item payload field** — `apply` refuses fields outside the item record's
+- **An unknown item payload field** - `apply` refuses fields outside the item record's
   supported payload shape, including fields inside criteria, with exit 1 and an
   `item.rejection` record whose rule is `unknown-field` and whose reason names the
   field. For example, `"kind": "finding"` inside the payload is refused, not silently
   discarded. The refusal changes no item, criterion, dependency, request or event,
   even when the record repeats an already applied request's idempotency key (the key
   that makes a repeated request return its original result without another write).
-- **A declared path under the repository's deny list** — `apply` (optional `--root`),
+- **A declared path under the repository's deny list** - `apply` (optional `--root`),
   `request` (`--path`), `idea` and `doc-triage` check structured declared paths against
   `<root>/config/tillr/deny-list.json` before opening a write transaction and refuse any
   match with exit 1 and `denied-path`, naming the matched entry and its `reason`
   ([the reference](../../docs/reference/tillr-request-amendment.md#5-filing-time-declared-path-deny-list-check)).
-- **A state move the item's own state machine does not allow** — refused, with the item
+- **A state move the item's own state machine does not allow** - refused, with the item
   unchanged and no event.
-- **A verdict with no criteria to move** — refused: an item with no criterion retires
+- **A verdict with no criteria to move** - refused: an item with no criterion retires
   nothing.
-- **An edge to an item that is not in the store** — refused, in the same transaction that
+- **An edge to an item that is not in the store** - refused, in the same transaction that
   would have written the item.
-- **A noun whose verb it does not have** — refused, naming the verbs it does.
+- **A noun whose verb it does not have** - refused, naming the verbs it does.
 
 ## Test
 

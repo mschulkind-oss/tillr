@@ -37,20 +37,20 @@ If you manage CLI tools with `yolo`, install the `yolo-packs/statemap` pack to p
 
 A `.sm` file is line-oriented, supports `#` comments and indented multi-line `rationale:` blocks, and declares four top-level stanza kinds:
 
-1. **`machine <name>`** — Machine identifier, optional `package <go_pkg>`, and optional `rationale:`.
-2. **`state <name> [attrs...]`** — State declaration:
-   - `initial` — entry state (at least one required).
-   - `terminal` — end state (must have out-degree 0; outgoing transitions are rejected).
-   - `wait owner=<actor> timeout=<duration> escalate=<state>` — timed wait state with an explicit owner and escalation target.
-   - `human_wait owner=<actor>` — human-authority wait state with an explicit owner.
-3. **`event <name>`** — Trigger declaration with optional `input { Field Type, ... }` and `output { Field Type, ... }` field lists (plus optional standalone `struct <name> { Field Type, ... }`).
-4. **`subsystem <name>` / `from <state> on <event> -> <next_state>`** — Directed transition edges with optional attributes:
-   - `guard <GuardName>` — predicate method on `Handlers` (required when multiple transitions share `(from, on)`).
-   - `witness <expr>` or `bounded <counter> max=<N> escalate=<state>` — **required** on any self-loop (`from == next_state`).
-   - `effect <EffectName>` — side-effect method on `Handlers`.
-   - `actor <actor_name>` — next actor / owner.
-   - `code "<symbol_anchor>"` — source code symbol reference for Markdown export.
-   - `rationale:` — prose contract explanation.
+1. **`machine <name>`** - Machine identifier, optional `package <go_pkg>`, and optional `rationale:`.
+2. **`state <name> [attrs...]`** - State declaration:
+   - `initial` - entry state (at least one required).
+   - `terminal` - end state (must have out-degree 0; outgoing transitions are rejected).
+   - `wait owner=<actor> timeout=<duration> escalate=<state>` - timed wait state with an explicit owner and escalation target.
+   - `human_wait owner=<actor>` - human-authority wait state with an explicit owner.
+3. **`event <name>`** - Trigger declaration with optional `input { Field Type, ... }` and `output { Field Type, ... }` field lists (plus optional standalone `struct <name> { Field Type, ... }`).
+4. **`subsystem <name>` / `from <state> on <event> -> <next_state>`** - Directed transition edges with optional attributes:
+   - `guard <GuardName>` - predicate method on `Handlers` (required when multiple transitions share `(from, on)`).
+   - `witness <expr>` or `bounded <counter> max=<N> escalate=<state>` - **required** on any self-loop (`from == next_state`).
+   - `effect <EffectName>` - side-effect method on `Handlers`.
+   - `actor <actor_name>` - next actor / owner.
+   - `code "<symbol_anchor>"` - source code symbol reference for Markdown export.
+   - `rationale:` - prose contract explanation.
 
 ### Minimal Example
 
@@ -173,11 +173,11 @@ statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <na
 
 Every package under `github.com/mschulkind-oss/tillr/tools/statemap` can be imported directly by external Go tools:
 
-- `github.com/mschulkind-oss/tillr/tools/statemap/spec` — `.sm` parser and AST (`ParseFile`, `Parse`, `ParseString`, `Machine`)
-- `github.com/mschulkind-oss/tillr/tools/statemap/check` — static analyzer (`Check`)
-- `github.com/mschulkind-oss/tillr/tools/statemap/export` — Markdown + Mermaid renderer and drift checker (`RenderMarkdown`, `CheckDrift`)
-- `github.com/mschulkind-oss/tillr/tools/statemap/codegen` — Go code generator and drift checker (`GenerateGo`, `CheckDrift`)
-- `github.com/mschulkind-oss/tillr/tools/statemap/verify` — repo-wide verification runner (`Run`, `Config`, `Options`, `Result`)
+- `github.com/mschulkind-oss/tillr/tools/statemap/spec` - `.sm` parser and AST (`ParseFile`, `Parse`, `ParseString`, `Machine`)
+- `github.com/mschulkind-oss/tillr/tools/statemap/check` - static analyzer (`Check`)
+- `github.com/mschulkind-oss/tillr/tools/statemap/export` - Markdown + Mermaid renderer and drift checker (`RenderMarkdown`, `CheckDrift`)
+- `github.com/mschulkind-oss/tillr/tools/statemap/codegen` - Go code generator and drift checker (`GenerateGo`, `CheckDrift`)
+- `github.com/mschulkind-oss/tillr/tools/statemap/verify` - repo-wide verification runner (`Run`, `Config`, `Options`, `Result`)
 
 ```go
 package main

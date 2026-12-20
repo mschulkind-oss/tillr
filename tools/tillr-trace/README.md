@@ -1,4 +1,4 @@
-# tillr-trace — the query side of a recorded run
+# tillr-trace - the query side of a recorded run
 
 `tillr-trace` turns artifacts a run already left on disk into four answers: what one
 tick did in order, what one run was asked / ran / changed / cost, what each lane and
@@ -29,8 +29,8 @@ no index, cache or other file is created anywhere:
 
 Two directories hold one run's artifacts, and both are read:
 
-- `<trace-root>/runs/<run-id>/` — the recorder directory;
-- `<root>/.tillr/loop/<run-id>/` — the drain's per-run record directory, which is where
+- `<trace-root>/runs/<run-id>/` - the recorder directory;
+- `<root>/.tillr/loop/<run-id>/` - the drain's per-run record directory, which is where
   the run adapters' emitters write (`proc-exec.jsonl`), where staging keeps the run's own
   `brief.md` / `fence.txt` / `base_sha`, and where the gate leaves `gate.plan.json` and
   `gate.verdict.json`.
@@ -60,7 +60,7 @@ command), saves `$?` as the trap's first instruction and returns it from the EXI
 caps each line's command text at 512 bytes, and swallows every write failure. A shell
 with no `TILLR_TRACE_DIR`, or a directory it cannot write, records nothing and behaves
 exactly as it would without the shim. A run's `proc_state` is computed from what is on
-disk, so a recorded run reads `ok` and one without the emitter reads `missing` — and so
+disk, so a recorded run reads `ok` and one without the emitter reads `missing` - and so
 does one whose `proc-exec.jsonl` exists but is empty: a writer that touched the path is
 not a run that ran nothing.
 
@@ -109,11 +109,11 @@ store copy and asserts a write on that connection fails.
 
 | Command | Answers |
 | --- | --- |
-| `tillr-trace tick <id\|--last>` | one unattended tick, in order — every `obs.event` carrying that `tick_id`, plus `tick.decision` rows lifted from the store's `dispatches`. An empty tick says so; it is not reported as a verified quiet one. |
+| `tillr-trace tick <id\|--last>` | one unattended tick, in order - every `obs.event` carrying that `tick_id`, plus `tick.decision` rows lifted from the store's `dispatches`. An empty tick says so; it is not reported as a verified quiet one. |
 | `tillr-trace audit <run-id>` | the run's lane/item/store state, its preserved `brief.md`/`fence.txt`/`base_sha` locations, its model turns with tokens and cost, the calls it made with exit codes, and every claim verdict. |
-| `tillr-trace run <run-id>` | the same run as one JSON document — `run` (its stream states and artifact paths), `events` (every row with its payload) `claims`, and `shim_refusals` / `shim_bypasses` (the `shim.refusal` and `shim.bypass` lines of the run's `shim-refusals.jsonl`, empty lists when absent) — which is what `tillr-view` reads. `--json` is accepted; the document is always JSON. `audit` lists the same refusals and bypasses as text. An unknown run answers `"run": null`. |
-| `tillr-trace refusals [--runs N] [--loop-dir DIR] [--json]` | lane-shim refusals per `(tool, rule)` — count, runs, lanes, items — and every `shim.bypass` with its `reason`, scanned on demand from `<loop-dir>/run-*/shim-refusals.jsonl` over the N most recent logs (default 100). It never opens `.tillr/state.db`. |
-| `tillr-trace cost [--runs N]` | per lane, per route, and per model — runs, retries, LLM wall time, tokens in / cache-read / out / reasoning, US dollars — over the N most recent runs. Tokens and dollars come from `run.record.json` (or the log when `run.record.json` is missing); multi-model runs are counted under `mixed` in the per-model table without splitting dollars, while counting in full under lane and route. |
+| `tillr-trace run <run-id>` | the same run as one JSON document - `run` (its stream states and artifact paths), `events` (every row with its payload) `claims`, and `shim_refusals` / `shim_bypasses` (the `shim.refusal` and `shim.bypass` lines of the run's `shim-refusals.jsonl`, empty lists when absent) - which is what `tillr-view` reads. `--json` is accepted; the document is always JSON. `audit` lists the same refusals and bypasses as text. An unknown run answers `"run": null`. |
+| `tillr-trace refusals [--runs N] [--loop-dir DIR] [--json]` | lane-shim refusals per `(tool, rule)` - count, runs, lanes, items - and every `shim.bypass` with its `reason`, scanned on demand from `<loop-dir>/run-*/shim-refusals.jsonl` over the N most recent logs (default 100). It never opens `.tillr/state.db`. |
+| `tillr-trace cost [--runs N]` | per lane, per route, and per model - runs, retries, LLM wall time, tokens in / cache-read / out / reasoning, US dollars - over the N most recent runs. Tokens and dollars come from `run.record.json` (or the log when `run.record.json` is missing); multi-model runs are counted under `mixed` in the per-model table without splitting dollars, while counting in full under lane and route. |
 | `tillr-trace discrepancies [--since T] [--all] [--runs N]` | every claim the record does not support, over the N most recent runs. `--all` adds `unverified` rows. `--since` keeps the claims of runs that finished at or after `T`; a claim's time is its run's finish time, not the time it was read. |
 
 Common inputs: `--trace-root`, the recorder directory whose `runs/<run-id>/` is read
@@ -191,7 +191,7 @@ Two shape facts the parser depends on:
    `session.timestamp`, `request_start.timestamp` and `turn_end.message.timestamp`. A
    `tool.call` row is therefore stamped with the last clock written before it, and its
    payload says `ts_source: "derived_from_preceding_clock"`. A tool call's time is good
-   to the turn, not to the millisecond — which is why the temporal join below compares
+   to the turn, not to the millisecond - which is why the temporal join below compares
    a tool call's derived time against a `proc.exec` row's own time only for *ordering*,
    and reports the anchor it used.
 2. **Tokens and cost live on the assistant message, not on a separate usage event.**
@@ -210,8 +210,8 @@ A test suite attests code only if it ran **after** the last edit to what it test
 each module the run edited (from `tool.call` rows of `edit`/`write`, mapped to a module
 directory by `module_of`), `verify_run` computes:
 
-- `T_edit(D)` — the latest `tool.call` edit timestamp under module `D`;
-- `E_test(D)` — the latest `proc.exec` whose `repo_rel_cwd` is `D` and whose argv is a
+- `T_edit(D)` - the latest `tool.call` edit timestamp under module `D`;
+- `E_test(D)` - the latest `proc.exec` whose `repo_rel_cwd` is `D` and whose argv is a
   test command (`go test`, `pytest`, `node --test`, `python3 …test…py`, `just done`,
   `uvx`, `npm test`), with `ts_start > T_edit(D)` and `exit_code == 0`.
 
@@ -223,7 +223,7 @@ claims, plus `RESULT: done` on a run whose `head_sha == base_sha` while its tree
 (the uncommitted-worktree contradiction).
 
 **Verdicts are exactly `verified`, `disproved`, `unverified`.** `unverified` is what a
-claim gets when the record cannot answer it — no `proc-exec.jsonl` at all, no recorded
+claim gets when the record cannot answer it - no `proc-exec.jsonl` at all, no recorded
 candidate shas, a log that would not parse. Absent evidence is never promoted to proof
 or to disproof.
 
@@ -239,7 +239,7 @@ What would fool the join:
   so per-module claims read it as "no suite ran for this module".
 - **A test command that is not one of the recognized forms.** It is invisible as a
   suite and the module reads as owed-but-untested, so the tool errs toward
-  `disproved` — never toward a false pass.
+  `disproved` - never toward a false pass.
 - **Clock skew between one process and another** within a turn: `tool.call` times are
   derived (above), so an edit and a test in the same second can order either way. The
   comparison is `>`, not `>=`, so a row that ties is not counted as "after".
@@ -266,8 +266,8 @@ What would fool the join:
   carry.
 
 One row kind is this tool's own: `unreadable`. It records an artifact that could not be
-read (missing log, unreadable store, corrupt `proc-exec.jsonl`), because the alternative —
-an empty result — reads as "nothing happened", and that is the one answer a recorder must
+read (missing log, unreadable store, corrupt `proc-exec.jsonl`), because the alternative -
+an empty result - reads as "nothing happened", and that is the one answer a recorder must
 never give by accident.
 
 ## Tests
@@ -280,7 +280,7 @@ The fixture [`testdata/canary-run.log`](./testdata/canary-run.log) is a `pi --mo
 stream recorded from a live run and trimmed to its `session`, `turn_end`,
 `tool_execution_start` and `tool_execution_end` lines (`message_start`, `message_update`
 and `agent_end` are dropped). The token, cost and tool-call totals it carries are that
-run's — 7 turns, 36196 input / 1917 output / 216192 cache-read / 438 reasoning tokens,
-`$0.004746410`, 6 tool calls — and the test asserts against those recorded numbers. Fixture
+run's - 7 turns, 36196 input / 1917 output / 216192 cache-read / 438 reasoning tokens,
+`$0.004746410`, 6 tool calls - and the test asserts against those recorded numbers. Fixture
 directories are created in the session's durable scratch directory, never in the system
 temporary one.

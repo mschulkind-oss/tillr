@@ -1,15 +1,15 @@
 ---
-title: "Multi-agent competition workflows — implementation plan"
+title: "Multi-agent competition workflows - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-competition-workflow.md
-summary: "Verified at commit 39a2a59eec54 (2026-12-03): Task cw1 is built (21a6e3df — bundle directory outputs, TILLR_INPUTS_FILE command inputs, competition SQLite DDL); OQ-CW1 (Option B), OQ-CW2 (Option A), OQ-CW4 (Option B), and OQ-CW6 (Option A) were pruned under the open-question gate (650205b2) as designer's decisions (which the owner may overturn). Task cw2 is ready to build now and cw7 has no remaining open-question waits once cw3 lands; cw3 through cw6 wait only on OQ-CW3 and OQ-CW5."
+summary: "Verified at commit 39a2a59eec54 (2026-12-03): Task cw1 is built (21a6e3df - bundle directory outputs, TILLR_INPUTS_FILE command inputs, competition SQLite DDL); OQ-CW1 (Option B), OQ-CW2 (Option A), OQ-CW4 (Option B), and OQ-CW6 (Option A) were pruned under the open-question gate (650205b2) as designer's decisions (which the owner may overturn). Task cw2 is ready to build now and cw7 has no remaining open-question waits once cw3 lands; cw3 through cw6 wait only on OQ-CW3 and OQ-CW5."
 ---
 
-# Multi-agent competition workflows — implementation plan
+# Multi-agent competition workflows - implementation plan
 
 **Design:** [`tillr-competition-workflow.md`](./tillr-competition-workflow.md)
 **Tree verified at:** `39a2a59eec54` (2026-12-03)
@@ -71,7 +71,7 @@ Implement deterministic blind-slot input remapping with head-to-head parent cali
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/competition ./internal/policy ./drain -run 'TestBlindSlot|TestJudgeOverlap|TestWithoutReplacement|TestCompeteSelect|TestCompetitionSettlement' && go -C tools/tillr-item test ./item -run 'TestCompeteSelect' && go -C tools/tillr test ./watch -run 'TestLint'`
 - **Criteria:**
-  - **c1:** Staging a competition `judge` node (`tools/tillr-drain/internal/competition/` + `node_brief.go`) maps entrant bundles — and, in Round `r >= 2`, advancing Round `r-1` parent bundles with Round `r-1` numeric scores stripped — to neutral `slot-1..slot-N` labels ordered by `sha256(item_id, round, entry_key)`, omits producer `seat`, `backend`, `model`, and run metadata from the judge's brief and `inputs.json`, and persists the `slot -> entry` map in `<loop-dir>/<run-id>/slot-map.json` for `compete-select`; entrant briefs note that static HTML bundles execute inside an opaque sandbox where `localStorage` throws `SecurityError`.
+  - **c1:** Staging a competition `judge` node (`tools/tillr-drain/internal/competition/` + `node_brief.go`) maps entrant bundles - and, in Round `r >= 2`, advancing Round `r-1` parent bundles with Round `r-1` numeric scores stripped - to neutral `slot-1..slot-N` labels ordered by `sha256(item_id, round, entry_key)`, omits producer `seat`, `backend`, `model`, and run metadata from the judge's brief and `inputs.json`, and persists the `slot -> entry` map in `<loop-dir>/<run-id>/slot-map.json` for `compete-select`; entrant briefs note that static HTML bundles execute inside an opaque sandbox where `localStorage` throws `SecurityError`.
   - **c2:** Policy helpers in `tools/tillr-drain/internal/policy/` enforce `competition-judge-overlap` whenever a competition `judge` stage's resolved `(adapter, model)` matches any entrant's resolved `(adapter, model)` in the item, and `claimParallelWithWorks` draws open backends **without replacement** before repeating any backend when sibling parallel entrants in the same round share a multi-backend `Policy.SeatLists` seat.
   - **c3:** `tillr-item compete-select` (registered as `"compete-select"` in `config/tillr/commands.json`) reads `TILLR_INPUTS_FILE` without opening `.tillr/state.db`, verifies `ratings.rubric_sha256 == rubric.sha256`, `uniqueJSON`, complete `slot-1..slot-N` coverage, integer `overall_stars` and `criterion_stars[*]` in `1..5`, strict permutation `rank` in `1..N`, `weighted_score`, `K' = min(K, viable)` advancement, and `parent_outscored_children` (`rank(parent) < min(rank(children))`), and writes canonical `outputs.selection` (`"json"`).
   - **c4:** `acceptNodeSettlementWithDelivery` (`node_outputs.go`) atomically projects `outputs.selection` into `competition_rounds`, `competition_entries`, and `competition_ratings` and appends `drain.competition-round-settled` inside the same `WriteTx` as `node_artifacts` and `settleProposal`, without retiring `item_criteria` (`D-CW6`); `TestArchitecture` passes and `just pack-sync` is clean.
@@ -84,7 +84,7 @@ Add the tracked competition workflow templates under `config/tillr/workflows/`, 
 - **Workflow:** `planned-build@v1`
 - **After:** cw2
 - **Waits on questions:**
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) — chooses the default workflow exit deliverable (`both` with landed Markdown index vs. `observatory` `no_commit` vs. index-only)
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) - chooses the default workflow exit deliverable (`both` with landed Markdown index vs. `observatory` `no_commit` vs. index-only)
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain run . workflow check config/tillr/workflows && go -C tools/tillr-drain test ./workflow ./internal/competition ./drain -run 'TestCompetitionWorkflow|TestCompeteProposal|TestMaxParallel' && go -C tools/tillr-item test ./item -run 'TestCompeteSelect.*Proposal|TestRenderCompetitionIndex' && go -C tools/tillr test ./watch -run 'TestLint'`
 - **Criteria:**
   - **c1:** Tracked workflow JSON files under `config/tillr/workflows/` (`competition-1r@v1`..`competition-4r@v1` and `competition-round@v1`) implement finite `1..4` unrolled rounds with `workflow-max-parallel` raised from `8` to `12` ([`OQ-CW1`](./tillr-competition-workflow.md#OQ-CW1) Option B) and the exit candidate rule from [`OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5), wiring `rubric` with zero incoming entrant edges, wrapping Round `r >= 2` `vary` + `judge` inside `competition-round@v1` (`exit.outputs` pointing to non-repeated `judge`), and passing both `tillr-drain workflow check` and `tillr-watch lint`.
@@ -99,8 +99,8 @@ Add `tillr item compete` (`tools/tillr-item` and `tools/tillr-cli` passthrough) 
 - **Workflow:** `planned-build@v1`
 - **After:** cw3
 - **Waits on questions:**
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) — sets `--between-rounds` availability and default (`judge` vs. `owner`, or end-only under Option B)
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) — sets `--deliverable` options and default (`both`, `observatory`, or `index`)
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) - sets `--between-rounds` availability and default (`judge` vs. `owner`, or end-only under Option B)
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) - sets `--deliverable` options and default (`both`, `observatory`, or `index`)
 - **Verify:** `go -C tools/tillr-item test . ./item -run 'TestCompeteIntake|TestCompeteDryRun|TestCompeteRunBudget|TestCompeteJudgeOverlap' && go -C tools/tillr-cli test . -run 'TestItemCompete' && go -C tools/tillr test ./tillrdocs`
 - **Criteria:**
   - **c1:** `tillr item compete` validates `--title`, `--brief` (inline or `@file`), `--entrants` (`2..12`), `--advance`, `--variations` (`K * V <= 12`), `--rounds` (`1..4`, [`OQ-CW1`](./tillr-competition-workflow.md#OQ-CW1) Option B), `--entrant-seats` / `--judge-seat` plus `--entrant-backends` / `--judge-backend` restricted to backend keys declared in `--policy` ([`OQ-CW4`](./tillr-competition-workflow.md#OQ-CW4) Option B), `--show-top`, optional `--criteria` (`@json` switching `rubric` to a zero-LLM lock step) and `--directions`, `--mode`, and `--between-rounds` / `--deliverable` per the rulings on [`OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) and [`OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5), refusing `competition-judge-overlap` before filing when `--policy` resolves overlapping entrant and judge models.
@@ -115,7 +115,7 @@ Add `/compete/<item-id>`, the competition panel on `/items/<item-id>`, the read-
 - **Workflow:** `planned-build@v1`
 - **After:** cw2
 - **Waits on questions:**
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) — decides whether the Observatory competition gallery and sandboxed preview route ship (`A`/`B`) or are omitted in favor of a landed Markdown index only (`C`, which cancels `cw5`)
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) - decides whether the Observatory competition gallery and sandboxed preview route ship (`A`/`B`) or are omitted in favor of a landed Markdown index only (`C`, which cancels `cw5`)
 - **Verify:** `go -C tools/tillr-view test . -run 'TestCompeteView|TestCompeteRawBundle|TestCompeteTerminal' && npm --prefix tools/tillr-view/web test -- --run Compete && go -C tools/tillr test ./tillrdocs`
 - **Criteria:**
   - **c1:** `GET /compete/<item-id>/entries/<entry-id>/raw/<path>` in `tools/tillr-view` resolves `<path>` strictly inside `competition_entries.bundle_location` (refusing `..`, symlinks, and missing/swept bundles with structured `404`/`403` responses), verifies the bundle's canonical manifest digest against `competition_entries.bundle_sha256`, sets accurate MIME types, and sends `Content-Security-Policy: sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'` (without `allow-same-origin`) plus `X-Frame-Options: SAMEORIGIN`.
@@ -130,8 +130,8 @@ Implement the derived `competition-pick` owner hold (releasing the lane immediat
 - **Workflow:** `planned-build@v1`
 - **After:** cw4, cw5
 - **Waits on questions:**
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) — decides whether between-round owner picks ship as opt-in (`A`), are omitted (`B`), or are the default (`C`)
-  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) — decides whether finale winner promotion (`--deliverable winner` / Option B) uses `compete-pick` and whether the Observatory UI form exists
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) - decides whether between-round owner picks ship as opt-in (`A`), are omitted (`B`), or are the default (`C`)
+  - [`docs/design/tillr-competition-workflow.md#OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5) - decides whether finale winner promotion (`--deliverable winner` / Option B) uses `compete-pick` and whether the Observatory UI form exists
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/competition ./drain -run 'TestCompetitionPick' && go -C tools/tillr-item test ./item -run 'TestCompetePick' && go -C tools/tillr-view test . -run 'TestCompetePickHandler' && go -C tools/tillr test ./eventcontract ./tillrdocs`
 - **Criteria:**
   - **c1:** When a round (`--between-rounds owner` under [`OQ-CW3`](./tillr-competition-workflow.md#OQ-CW3) Options A/C) or finale (`--deliverable winner` / Option B under [`OQ-CW5`](./tillr-competition-workflow.md#OQ-CW5)) requires an owner pick, settlement places the item on derived `owner` hold `competition-pick` and releases the lane immediately (`D-JL13` in [judge and lifecycle §4.6](../reference/tillr-judge-and-lifecycle.md#46-a-held-item-never-occupies-a-lane-d-jl13)).

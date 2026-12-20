@@ -1,5 +1,5 @@
 ---
-title: "tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr — build plan"
+title: "tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr - build plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr — build plan
+# tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr - build plan
 
 **Design:** [`tillr-hosted-ci-watch.md`](./tillr-hosted-ci-watch.md)
 **Design stamped at:** `485ee74e7228d94b5691b11ced5a5bed0c314fc2`

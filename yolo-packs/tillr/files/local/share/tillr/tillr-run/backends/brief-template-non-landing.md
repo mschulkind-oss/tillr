@@ -1,4 +1,4 @@
-# {{ITEM_ID}} — {{TITLE}}
+# {{ITEM_ID}} - {{TITLE}}
 
 You are running unattended: nobody reads or answers your messages while you work. Your
 first message without a tool call ends the run, so keep working with tools until the goal
@@ -53,7 +53,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 Give mechanical searching, editing and checking to the cheaper sub-agents your own harness offers.
 Your harness's configuration chooses those sub-agents' models; tillr's policy does not.
 
-## Settled decisions — do not redesign
+## Settled decisions - do not redesign
 
 {{SETTLED}}
 

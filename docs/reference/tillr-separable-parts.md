@@ -354,7 +354,7 @@ this.* All five question-independent build tasks (`s1` through `s5`) have landed
 `P5` ([`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go),
 [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)).
 
-**P3 (`s1` — built in `7aca104c`). Run plain commands through standalone `tillr run exec` and ship
+**P3 (`s1` - built in `7aca104c`). Run plain commands through standalone `tillr run exec` and ship
 a stock `command` adapter.** *(A4.)*
 
 - `execFace` in [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) skips
@@ -369,7 +369,7 @@ a stock `command` adapter.** *(A4.)*
   `run.usage` error events (`DescribeSpend` in [`spend.go`](../../tools/tillr-run/run/spend.go) and
   `writeTerminal` in [`exec.go`](../../tools/tillr-run/run/exec.go)).
 
-**P2 (`s2` — built in `e375b693`, `8035a56e`). Document how a program that is not the drain uses
+**P2 (`s2` - built in `e375b693`, `8035a56e`). Document how a program that is not the drain uses
 tillr on its own store.** *(A3.)*
 
 - [`yolo-packs/tillr/skills/tillr-operating/SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md)
@@ -381,7 +381,7 @@ tillr on its own store.** *(A3.)*
 - [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs) checks each command in it and runs the
   sequence hermetically on a fresh store outside Git.
 
-**P4 (`s3` — built in `c988c8df`). Publish tillr's consumer contract and record each change to
+**P4 (`s3` - built in `c988c8df`). Publish tillr's consumer contract and record each change to
 it.** *(A5.)*
 
 - [The consumer contract reference](./tillr-consumer-contract.md) holds the
@@ -392,7 +392,7 @@ it.** *(A5.)*
 - Its dated [Changes](./tillr-consumer-contract.md#changes) list gains a line in the
   same commit as any change to the stable surface.
 
-**D-FQ3 follow-up (`s4` — built in `a3f0cb26`). Record an event for each accepted node output and
+**D-FQ3 follow-up (`s4` - built in `a3f0cb26`). Record an event for each accepted node output and
 print node outputs and `no_commit` receipts on `tillr item show`.** *(B2, B3,
 [`D-FQ3`](#D-FQ3).)*
 
@@ -403,7 +403,7 @@ print node outputs and `no_commit` receipts on `tillr item show`.** *(B2, B3,
   (`node_outputs`) and the latest `drain.graph-completed` `no_commit` receipt (`graph_completed`),
   guarded for stores the drain never opened.
 
-**P6 (`s5` — built in `d6454051`). Let `tillr run status` say when a run's process is gone.**
+**P6 (`s5` - built in `d6454051`). Let `tillr run status` say when a run's process is gone.**
 *(B5, and
 [`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2).)*
 

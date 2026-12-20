@@ -1,5 +1,5 @@
 ---
-title: "Route non-build seat worker obstacles through routeObstacle — implementation plan"
+title: "Route non-build seat worker obstacles through routeObstacle - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-09
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit df859b45982c: one trunk-green build slice (nbor1) relaxing workerContract in tools/tillr-drain/drain/obstacle_route.go to cover non-build seat workers, adding regression tests in tools/tillr-drain/drain/obstacle_route_test.go, and syncing yolo-packs/tillr/, with zero open-question waits."
 ---
 
-# Route non-build seat worker obstacles through `routeObstacle` — implementation plan
+# Route non-build seat worker obstacles through `routeObstacle` - implementation plan
 
 **Design:** [`non-build-seat-obstacle-routing.md`](./non-build-seat-obstacle-routing.md)
 **Tree surveyed at:** `df859b45982c` (2026-12-09)

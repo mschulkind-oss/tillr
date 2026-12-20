@@ -103,23 +103,23 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `unjudged` | initial | — | — | This attempt has not yet started or reused a verdict. |
+| `unjudged` | initial | - | - | This attempt has not yet started or reused a verdict. |
 | `running` | wait, locks=heavy_lock,heavy_running_lock | drain | `30m` -> `faulted` | A trunk proof attempt holds heavy.lock and heavy-running.lock while judging the current tip. |
-| `green` | normal | — | — | The trunk proof run passed at the judged tip. |
-| `red` | normal | — | — | The trunk proof run failed on one or more required checks at the judged tip. |
-| `unknown` | normal | — | — | The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check). |
-| `superseded` | normal | — | — | The in-flight trunk proof was cancelled because the trunk tip advanced while running. |
-| `faulted` | held | — | — | The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation. |
-| `wm_unknown` | initial | — | — | Per-check watermark (the persisted per-check verdict record in check-watermarks.json) has no green or red verdict yet, or was marked unknown. |
-| `wm_green` | normal | — | — | Per-check watermark is green at GreenCommit, with its effective read scope (the union of declared and observed path patterns the check reads) recorded. |
-| `wm_red` | normal | — | — | Per-check watermark is red since RedSinceCommit, with its observed and effective read scope (the path patterns the check reads) recorded. |
-| `green_ref_absent` | initial | — | — | refs/tillr/green does not exist yet. |
-| `green_ref_behind` | normal | — | — | refs/tillr/green exists and is a strict ancestor of the trunk tip. |
-| `green_ref_at_tip` | normal | — | — | refs/tillr/green matches the trunk tip commit. |
-| `green_ref_rewritten` | normal | — | — | refs/tillr/green is not an ancestor of the trunk tip because trunk history was rewritten. |
-| `release_inactive` | initial | — | — | Release stabilization mode is disabled; ordinary landings proceed normally and heavy failures follow the configured decouple policy (whether a red heavy gate blocks ordinary landings or only files repair items). |
-| `release_active` | normal | — | — | Release stabilization mode is active; non-stabilization landings are held and heavy failures are not decoupled until heavy gate passes. |
-| `retired` | terminal | — | — | Proof, watermark, green-ref, or release-mode lifecycle is retired on shutdown; no outgoing transitions are permitted. |
+| `green` | normal | - | - | The trunk proof run passed at the judged tip. |
+| `red` | normal | - | - | The trunk proof run failed on one or more required checks at the judged tip. |
+| `unknown` | normal | - | - | The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check). |
+| `superseded` | normal | - | - | The in-flight trunk proof was cancelled because the trunk tip advanced while running. |
+| `faulted` | held | - | - | The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation. |
+| `wm_unknown` | initial | - | - | Per-check watermark (the persisted per-check verdict record in check-watermarks.json) has no green or red verdict yet, or was marked unknown. |
+| `wm_green` | normal | - | - | Per-check watermark is green at GreenCommit, with its effective read scope (the union of declared and observed path patterns the check reads) recorded. |
+| `wm_red` | normal | - | - | Per-check watermark is red since RedSinceCommit, with its observed and effective read scope (the path patterns the check reads) recorded. |
+| `green_ref_absent` | initial | - | - | refs/tillr/green does not exist yet. |
+| `green_ref_behind` | normal | - | - | refs/tillr/green exists and is a strict ancestor of the trunk tip. |
+| `green_ref_at_tip` | normal | - | - | refs/tillr/green matches the trunk tip commit. |
+| `green_ref_rewritten` | normal | - | - | refs/tillr/green is not an ancestor of the trunk tip because trunk history was rewritten. |
+| `release_inactive` | initial | - | - | Release stabilization mode is disabled; ordinary landings proceed normally and heavy failures follow the configured decouple policy (whether a red heavy gate blocks ordinary landings or only files repair items). |
+| `release_active` | normal | - | - | Release stabilization mode is active; non-stabilization landings are held and heavy failures are not decoupled until heavy gate passes. |
+| `retired` | terminal | - | - | Proof, watermark, green-ref, or release-mode lifecycle is retired on shutdown; no outgoing transitions are permitted. |
 
 ## Transitions
 
@@ -217,10 +217,10 @@ passes on trunk.
 | `release_active` | `set_release_mode(Enabled, Source, Actor, Reason)` | `WantReleaseModeEnabled` | `release_mode_unchanged_enabled` | `KeepReleaseModeEnabled` -> `{Enabled, Changed}` | `release_active` | `operator` | `SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go` |
 | `release_active` | `clear_release_mode_on_green(RunResult, TipSHA)` | `IsHeavyGreenForReleaseClear` | `heavy_gate_green_cleared_release_mode` | `ClearReleaseModeOnGreen` -> `{ShouldClear}` | `release_inactive` | `drain` | `(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go` |
 | `release_active` | `clear_release_mode_on_green(RunResult, TipSHA)` | `IsHeavyNotGreenForReleaseClear` | `release_mode_retained_until_green` | `RetainReleaseModeOnNonGreen` -> `{ShouldClear}` | `release_active` | `drain` | `(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go` |
-| `release_inactive` | `clear_release_mode_on_green(RunResult, TipSHA)` | — | `release_mode_inactive` | `ReleaseModeAlreadyInactive` -> `{ShouldClear}` | `release_inactive` | `drain` | `(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go` |
+| `release_inactive` | `clear_release_mode_on_green(RunResult, TipSHA)` | - | `release_mode_inactive` | `ReleaseModeAlreadyInactive` -> `{ShouldClear}` | `release_inactive` | `drain` | `(*Loop).clearReleaseModeOnGreen in tools/tillr-drain/drain/heavycadence_bridge.go` |
 | `release_active` | `evaluate_release_gate(IsStabilizationItem, DecoupleTrunkPolicy)` | `IsNonStabilizationItem` | `release_mode_holds_ordinary_landing` | `HoldOrdinaryLandingInReleaseMode` -> `{HoldLanding, DecoupleHeavyFailures}` | `release_active` | `drain` | `(*Loop).holdReleaseMode in tools/tillr-drain/drain/heavycadence_bridge.go` |
 | `release_active` | `evaluate_release_gate(IsStabilizationItem, DecoupleTrunkPolicy)` | `IsStabilizationItemAllowed` | `release_mode_admits_stabilization` | `AllowStabilizationLandingInReleaseMode` -> `{HoldLanding, DecoupleHeavyFailures}` | `release_active` | `drain` | `(*Loop).decoupleHeavyFailures in tools/tillr-drain/drain/heavycadence_bridge.go` |
-| `release_inactive` | `evaluate_release_gate(IsStabilizationItem, DecoupleTrunkPolicy)` | — | `release_mode_inactive_normal_landing` | `AllowNormalLandingOutsideReleaseMode` -> `{HoldLanding, DecoupleHeavyFailures}` | `release_inactive` | `drain` | `(*Loop).decoupleHeavyFailures in tools/tillr-drain/drain/heavycadence_bridge.go` |
+| `release_inactive` | `evaluate_release_gate(IsStabilizationItem, DecoupleTrunkPolicy)` | - | `release_mode_inactive_normal_landing` | `AllowNormalLandingOutsideReleaseMode` -> `{HoldLanding, DecoupleHeavyFailures}` | `release_inactive` | `drain` | `(*Loop).decoupleHeavyFailures in tools/tillr-drain/drain/heavycadence_bridge.go` |
 
 ### lifecycle_retirement
 
@@ -229,18 +229,18 @@ states cleanly to the terminal retired state.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `unjudged` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `green` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `red` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `unknown` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `superseded` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `faulted` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
-| `wm_unknown` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
-| `wm_green` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
-| `wm_red` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
-| `green_ref_absent` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
-| `green_ref_behind` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
-| `green_ref_at_tip` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
-| `green_ref_rewritten` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
-| `release_inactive` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go` |
-| `release_active` | `retire_lifecycle(Reason)` | — | — | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go` |
+| `unjudged` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `green` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `red` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `unknown` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `superseded` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `faulted` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `(*Loop).startHeavy in tools/tillr-drain/drain/heavy_loop.go` |
+| `wm_unknown` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
+| `wm_green` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
+| `wm_red` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `AdvanceWatermark in tools/tillr/heavy/watermarks.go` |
+| `green_ref_absent` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
+| `green_ref_behind` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
+| `green_ref_at_tip` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
+| `green_ref_rewritten` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `DeriveGlobalGreen in tools/tillr-drain/heavyrun/watermarks.go` |
+| `release_inactive` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go` |
+| `release_active` | `retire_lifecycle(Reason)` | - | - | `RetireLifecycle` -> `{Retired}` | `retired` | `drain` | `SetReleaseMode in tools/tillr-drain/internal/heavycadence/release_mode.go` |

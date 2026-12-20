@@ -73,7 +73,7 @@ One: `land`. Only the drain uses names from it.
 | `refs/tillr/trunk-history/observed` and `lost`, also written by the drain | drain |
 | `refs/tillr/published/<remote>/<branch>`: the name is land's constant; the only writer is the drain | drain, view |
 | `<git common directory>/land.lock` and `land.lock.guard` | drain |
-| `TILLR_LAND_OBSERVE`, which the drain sets and land reads | — |
+| `TILLR_LAND_OBSERVE`, which the drain sets and land reads | - |
 
 ### 1.6 Names others match on
 

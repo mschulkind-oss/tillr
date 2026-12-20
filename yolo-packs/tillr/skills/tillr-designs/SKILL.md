@@ -1,6 +1,6 @@
 ---
 name: tillr-designs
-description: Read tillr's design documentation from another repository — what tillr does today, what is built, partly built, designed or still open, and which surfaces are stable enough to depend on. Use when your project consumes tillr (a pipeline with its own store, or anything that calls its binaries, store, hooks or reports), when you need to check whether a behavior is live or still proposed, or when you want to send tillr comments or requests.
+description: Read tillr's design documentation from another repository - what tillr does today, what is built, partly built, designed or still open, and which surfaces are stable enough to depend on. Use when your project consumes tillr (a pipeline with its own store, or anything that calls its binaries, store, hooks or reports), when you need to check whether a behavior is live or still proposed, or when you want to send tillr comments or requests.
 ---
 
 # Reading tillr's designs from another repository

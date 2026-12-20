@@ -11,7 +11,7 @@ summary: "How tillr-trace benchmark wraps candidate arms and blind adjudicators 
 
 **Status:** 2026-12-19. Nothing built. Current isolation verified against `tools/tillr-trace` (`runBacktestCell`, `stageTempHome`, `MultiHarnessRunner`, `PiRunner`), and sandbox flags verified against live `/bin/yolo-sandbox --help`.
 
-> **In short.** Yes — `yolo-sandbox` replaces `/workspace` via `pivot_root` with the cell's isolated checkout and hides sibling trials and outer home directories inside a Linux user+mount namespace, eliminating the filesystem leaks left by env-only `HOME` staging without forcing the operator to launch a second jail.
+> **In short.** Yes - `yolo-sandbox` replaces `/workspace` via `pivot_root` with the cell's isolated checkout and hides sibling trials and outer home directories inside a Linux user+mount namespace, eliminating the filesystem leaks left by env-only `HOME` staging without forcing the operator to launch a second jail.
 
 **Why it matters.** Today's `tillr-trace benchmark` redirects `HOME` via environment variables, so any candidate arm or judge can still read landed solutions in `/workspace`, sibling `--work-root` cells, or prior session transcripts on disk.
 
@@ -19,7 +19,7 @@ summary: "How tillr-trace benchmark wraps candidate arms and blind adjudicators 
 
 **Cost.** Requires Linux user+mount namespaces and `yolo-sandbox` on `PATH` (or an explicit `--sandbox=none` opt-out); adds per-cell namespace setup and per-cell `GOCACHE` cold-build overhead.
 
-**Start at** [§4 Proposed architecture](#4-proposed-architecture) — the mount layouts and pure/effectful split.
+**Start at** [§4 Proposed architecture](#4-proposed-architecture) - the mount layouts and pure/effectful split.
 
 **Needs your ruling:** [OQ-SB1](#OQ-SB1), [OQ-SB2](#OQ-SB2), [OQ-SB3](#OQ-SB3).
 
@@ -53,7 +53,7 @@ In `tools/tillr-trace`, `runBacktestCell` (`backtest.go`) already materializes a
 
 Because all of that still executes inside the caller's own mount namespace, four leaks remain:
 
-1. **Live `/workspace` visibility.** A candidate can inspect `/workspace` directly — reading landed fixes on `main`, `.tillr/state.db`, or `.tillr/loop/` records from the original run.
+1. **Live `/workspace` visibility.** A candidate can inspect `/workspace` directly - reading landed fixes on `main`, `.tillr/state.db`, or `.tillr/loop/` records from the original run.
 2. **Sibling cell visibility.** All cells share `--work-root`, so arm B can inspect arm A's `worktrees/`, `artifacts/`, or `prompts/`.
 3. **Outer `$HOME` transcripts and memory.** Redirecting `HOME` via `env` does not prevent an agent or tool from reading `/home/agent/.pi`, `/home/agent/.claude`, `/home/agent/.gemini`, or `/home/agent/.codex` by absolute path.
 4. **Stem and label path leakage.** `runBacktestCell` frames the worktree as `<work-root>/worktrees/001-<run-id>-<label>`, exposing both the run ID and candidate label in `pwd` and the brief.
@@ -169,43 +169,43 @@ Every `BacktestCell`, `report.json`, and `--summary-out` carries:
 
    Mia runs `tillr-trace benchmark --candidate ...` inside a container or on a developer laptop where `yolo-sandbox` is missing from `PATH` or user namespaces are disabled. Today `tillr-trace` proceeds with env-only `HOME` staging and prints nothing about the leak. Either `tillr-trace` refuses unblinded runs by default, or it falls back with a warning.
 
-   - **A — Fail closed by default (require `--sandbox=none`).** `tillr-trace benchmark` exits non-zero if `yolo-sandbox` cannot start, unless the operator explicitly passes `--sandbox=none` (recording `isolation_mode: "env-home-only"`). No benchmark run can silently masquerade as blinded.
-   - **B — Auto-fallback with a stderr warning.** `tillr-trace` logs a warning, runs with `env-home-only`, and records `isolation_mode: "env-home-only"` in `report.json`. Convenient on macOS or restricted containers, but easy to miss in batch runs.
+   - **A - Fail closed by default (require `--sandbox=none`).** `tillr-trace benchmark` exits non-zero if `yolo-sandbox` cannot start, unless the operator explicitly passes `--sandbox=none` (recording `isolation_mode: "env-home-only"`). No benchmark run can silently masquerade as blinded.
+   - **B - Auto-fallback with a stderr warning.** `tillr-trace` logs a warning, runs with `env-home-only`, and records `isolation_mode: "env-home-only"` in `report.json`. Convenient on macOS or restricted containers, but easy to miss in batch runs.
 
-   <!-- vantage: question id=OQ-SB1 leaning="A (Fail closed by default) — unblinded runs invalidate A/B comparisons, so downgrading should require an explicit flag." -->
+   <!-- vantage: question id=OQ-SB1 leaning="A (Fail closed by default) - unblinded runs invalidate A/B comparisons, so downgrading should require an explicit flag." -->
 
-   _Leaning:_ A (Fail closed by default) — unblinded runs invalidate A/B comparisons, so downgrading should require an explicit flag.
+   _Leaning:_ A (Fail closed by default) - unblinded runs invalidate A/B comparisons, so downgrading should require an explicit flag.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 2. 💬 **OQ-SB2: How should `$HOME` and `tokenbadger` telemetry cross the sandbox boundary?**
 
    `runBacktestCell` currently stages a per-cell `0700` `runHome` via `stageTempHome`, lets the harness write session JSONL there, runs `tokenbadger` against `runHome` after exit, and then calls `scrubTempHome`. Inside `yolo-sandbox`, `--home-mode auth-only` creates an internal read-only/ephemeral home rather than writing back to `runHome`, whereas `--home-mode empty` lets `tillr-trace` bind-mount `runHome` read-write as `$HOME`.
 
-   - **A — Bind `stageTempHome`'s per-cell `runHome` RW with `--home-mode empty`.** Preserves `tillr-trace`'s credential allowlist, `0600` dereferencing, post-run `tokenbadger` telemetry, and `scrubTempHome` across all four harnesses (`pi`, `claude`, `codex`, `agy`).
-   - **B — Use `yolo-sandbox --home-mode auth-only` plus a separate RW state dir.** Delegates auth projection to `yolo-sandbox` and points XDG state/session dirs at a writable mount, requiring `tokenbadger` and `scrubTempHome` to read the new layout.
+   - **A - Bind `stageTempHome`'s per-cell `runHome` RW with `--home-mode empty`.** Preserves `tillr-trace`'s credential allowlist, `0600` dereferencing, post-run `tokenbadger` telemetry, and `scrubTempHome` across all four harnesses (`pi`, `claude`, `codex`, `agy`).
+   - **B - Use `yolo-sandbox --home-mode auth-only` plus a separate RW state dir.** Delegates auth projection to `yolo-sandbox` and points XDG state/session dirs at a writable mount, requiring `tokenbadger` and `scrubTempHome` to read the new layout.
 
-   <!-- vantage: question id=OQ-SB2 leaning="A (Bind runHome RW with --home-mode empty) — keeps one credential-staging and tokenbadger path across all harnesses." -->
+   <!-- vantage: question id=OQ-SB2 leaning="A (Bind runHome RW with --home-mode empty) - keeps one credential-staging and tokenbadger path across all harnesses." -->
 
-   _Leaning:_ A (Bind `runHome` RW with `--home-mode empty`) — keeps one credential-staging and `tokenbadger` path across all harnesses.
+   _Leaning:_ A (Bind `runHome` RW with `--home-mode empty`) - keeps one credential-staging and `tokenbadger` path across all harnesses.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 3. 💬 **OQ-SB3: How should Go build and module caches be mounted for sandboxed coding cells?**
 
    Today `buildIsolatedHomeEnv` inherits shared `GOCACHE` and `GOMODCACHE` so Go cells do not rebuild the standard library or re-download modules. Inside `yolo-sandbox`, a shared writable `GOCACHE` lets concurrent cells contend on cache locks or observe build artifacts from sibling runs, whereas an isolated empty `GOCACHE` adds cold-compile time to every cell.
 
-   - **A — RO `GOMODCACHE` plus a per-cell writable `GOCACHE`.** Modules stay fast and read-only, while each cell compiles into its own private build cache with zero cross-cell visibility or lock contention.
-   - **B — RO `GOMODCACHE` plus shared RW `GOCACHE`.** Keeps warm compile times across cells, at the cost of shared cache lock contention and a minor side-channel between concurrent arms.
+   - **A - RO `GOMODCACHE` plus a per-cell writable `GOCACHE`.** Modules stay fast and read-only, while each cell compiles into its own private build cache with zero cross-cell visibility or lock contention.
+   - **B - RO `GOMODCACHE` plus shared RW `GOCACHE`.** Keeps warm compile times across cells, at the cost of shared cache lock contention and a minor side-channel between concurrent arms.
 
-   <!-- vantage: question id=OQ-SB3 leaning="A (RO GOMODCACHE + per-cell writable GOCACHE) — prevents cross-cell side channels and lock contention while keeping module downloads off." -->
+   <!-- vantage: question id=OQ-SB3 leaning="A (RO GOMODCACHE + per-cell writable GOCACHE) - prevents cross-cell side channels and lock contention while keeping module downloads off." -->
 
-   _Leaning:_ A (RO `GOMODCACHE` + per-cell writable `GOCACHE`) — prevents cross-cell side channels and lock contention while keeping module downloads off.
+   _Leaning:_ A (RO `GOMODCACHE` + per-cell writable `GOCACHE`) - prevents cross-cell side channels and lock contention while keeping module downloads off.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 ---
 

@@ -69,7 +69,7 @@ query selects a prior `drain.build-started` (`role == "drain"`, rather than `dra
 or `session_relaunch` ([`D-TW82`](../tillr-watch.md#D-TW82)).
 
 **Cost.** One focused build across `tools/tillr-drain`, `tools/tillr-watch/rules/drain-unrequested-start.toml`,
-`docs/reference/tillr-restart.md`, `just pack-sync`, and unit/rule tests — with zero DDL
+`docs/reference/tillr-restart.md`, `just pack-sync`, and unit/rule tests - with zero DDL
 migrations, zero filesystem fallbacks, and zero watch-engine changes.
 
 **Start at [§2](#2-recorded-facts-and-provenance-contract-d-tw-os1)** for the store-event and
@@ -120,7 +120,7 @@ binary upgrade without running `tillr drain stop`):
    store events and `drain_sessions`. It sees the prior `drain.build-started` (not
    `drain.stop-requested`), `classifySessionRelaunchState` returns `false` at its first guard
    because `prevOwner.Domain == here.Domain`, and `drain.build-started` is published with all four
-   quiet provenance fields absent or false — firing `drain-unrequested-start`.
+   quiet provenance fields absent or false - firing `drain-unrequested-start`.
 
 ### 1.2 Authority boundary: owner rulings versus designer decision
 
@@ -145,16 +145,16 @@ Five standing owner rulings govern this record without modification:
   mechanism.
 
 The requirement to keep intentional stop-then-start relaunches quiet on `drain-unrequested-start`
-comes from **the filed operator request (2026-12-20)** — not from an owner ruling (while consistent
+comes from **the filed operator request (2026-12-20)** - not from an owner ruling (while consistent
 with the rationale of [`operating-rulings.md` Section 1.1](../../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next)
 and [Section 1.4](../../reference/operating-rulings.md#14-standing-restart-authority-and-lane-target-sanctity),
 which respectively keep steady-state drain activity including automatic `tillr-roll` upgrades from
 waking the whale and grant standing hand-restart permission to clear a jam or pick up a critical
 build, neither establishes a manual stop-then-start foreground-alert requirement as an owner
-ruling). Everything in [`D-TW-OS1`](#D-TW-OS1) — including emitting `drain.loop-ended` on
+ruling). Everything in [`D-TW-OS1`](#D-TW-OS1) - including emitting `drain.loop-ended` on
 `StopOperatorStop`, naming `prior_operator_stop` on `restart.BuildFact`, the correlation query in
 `publishDrainBuild`, the `drain-unrequested-start` predicate and guidance update, and the rejected
-alternatives — is **the designer's decision answering that filed operator request, not an owner
+alternatives - is **the designer's decision answering that filed operator request, not an owner
 ruling, and the owner may overturn any part of it**.
 
 ---
@@ -172,7 +172,7 @@ In [`tools/tillr-drain/drain/storelog_bridge.go`](../../../tools/tillr-drain/dra
 `Loop.recordLoopEnded` reads `l.sessionID` and `l.sessionInitialized` under `l.mu` and records
 `drain.loop-ended` via `storelog.RecordLoopEnded` for both `StopFault` and `StopOperatorStop`:
 
-- **`result.Stop == StopFault`:** unchanged — always appends `drain.loop-ended` with
+- **`result.Stop == StopFault`:** unchanged - always appends `drain.loop-ended` with
   `stop: "fault"` (even when `l.sessionID == ""`, using object ID `"loop"`).
 - **`result.Stop == StopOperatorStop`:** appends `drain.loop-ended` with `stop: "operator-stop"`
   and `session_id: l.sessionID` **only when `l.sessionID != ""`**. A process cancelled before
@@ -180,7 +180,7 @@ In [`tools/tillr-drain/drain/storelog_bridge.go`](../../../tools/tillr-drain/dra
   `CheckTrunkWorktree`) never started a loop session and writes no `drain.loop-ended` event, so it
   cannot mask an earlier crashed session.
 - **All other stop reasons** (such as `StopQueueDrained`, `StopQueueStalled`, `StopLanesLeased`,
-  `StopRestarted`, `StopHostBoundaryViolation`, and `StopGateHarnessError`): unchanged — do not
+  `StopRestarted`, `StopHostBoundaryViolation`, and `StopGateHarnessError`): unchanged - do not
   append `drain.loop-ended`.
 
 Update the doc comment on `LoopEndedKind` in
@@ -289,8 +289,8 @@ at sequence `prevSeq` decoded into `prevBuild`:
      `prevBuild.SessionID`): `prior_operator_stop` is `true` -> `drain-unrequested-start` stays
      quiet. Because `classifySessionRelaunchState` is unchanged (its `drain.loop-ended` query
      vetoes only `stop == "fault"` and does not treat a clean `drain.loop-ended` event as positive
-     death evidence), `session_relaunch` (with `prior_domain`) is set to `true` — and
-     `drain-loop-no-pass` clears via its `clear_when` predicate on `session_relaunch == true` — if
+     death evidence), `session_relaunch` (with `prior_domain`) is set to `true` - and
+     `drain-loop-no-pass` clears via its `clear_when` predicate on `session_relaunch == true` - if
      and only if the unchanged classifier independently proves the prior foreign domain dead
      (`!presence.SameBoot`, `drain_sessions.ended_at IS NOT NULL`, `.present` `streamUnwritten`, or
      `streamAbsent` with a stale `next_pass_at` heartbeat), in which case both
@@ -322,7 +322,7 @@ at sequence `prevSeq` decoded into `prevBuild`:
      - In the same domain, `classifySessionRelaunchState` returns `session_relaunch: false` at its
        domain check -> `drain-unrequested-start` fires.
      - In a foreign domain on the same boot (with an unended `drain_sessions` row),
-       `session_relaunch` is `false` — and `drain-unrequested-start` fires — when the prior loop's
+       `session_relaunch` is `false` - and `drain-unrequested-start` fires - when the prior loop's
        `.present` state is `streamWritten` (holding its `.present` lease) or when `.present` is
        `streamAbsent` and `next_pass_at` is `NULL` or within `SessionGrace`. (Under unchanged
        [`D-TW82`](../tillr-watch.md#D-TW82), if a foreign `.present` file is classified as
@@ -370,7 +370,7 @@ match = 'event.role == "drain" and empty(event.restart_request) and empty(event.
 Update the third entry of `[rule.guidance].check` to state what provenance is missing when the rule
 fires: starts carrying `restart_request`, `stop_request`, `initial=true`, `session_relaunch=true`,
 or `prior_operator_stop=true` stay quiet, so a firing notice means this `drain.build-started` event
-lacked all five provenance markers — check whether the prior loop exited with a fault, terminated
+lacked all five provenance markers - check whether the prior loop exited with a fault, terminated
 abruptly without a recorded `operator-stop`, is still running concurrently, or left an incomplete
 prior session record without `loop_owner` or dead-domain evidence. Keep
 [`D-TW73`](../tillr-watch.md#D-TW73) (no rule or alert text calls a firing alarm `"expected"`) and

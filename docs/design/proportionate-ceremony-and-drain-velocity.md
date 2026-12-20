@@ -30,7 +30,7 @@ design-audit:
 
 **Needs your ruling:** [`OQ-PCV3`](#OQ-PCV3) (narrows or preserves owner ruling [`OQ-RJ2`](./tillr-review-rules.md#OQ-RJ2)). Four engineering defaults ([`D-PCV1`](#D-PCV1), [`D-PCV2`](#D-PCV2), [`D-PCV4`](#D-PCV4), [`D-PCV5`](#D-PCV5)) are settled by the designer under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and remain overturnable by the owner in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [`proportionate-ceremony-and-drain-velocity-plan.md`](./proportionate-ceremony-and-drain-velocity-plan.md) (the implementation plan seed, waiting on [`OQ-PCV3`](#OQ-PCV3)), [the roadmap](../tillr/roadmap.md) (priority placement), [drain quota-burn and scope controls](./drain-quota-burn-and-scope-controls.md) (companion spend-control boundary), [review rules](./tillr-review-rules.md) (settled [`OQ-RJ2`](./tillr-review-rules.md#OQ-RJ2) landing-review scope), [constant-time critical paths](./constant-time-critical-paths.md) (store and query scaling), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
+**Reads with:** [`proportionate-ceremony-and-drain-velocity-plan.md`](./proportionate-ceremony-and-drain-velocity-plan.md) (the implementation plan seed, waiting on [`OQ-PCV3`](#OQ-PCV3)), [the roadmap](../roadmap.md) (priority placement), [drain quota-burn and scope controls](./drain-quota-burn-and-scope-controls.md) (companion spend-control boundary), [review rules](./tillr-review-rules.md) (settled [`OQ-RJ2`](./tillr-review-rules.md#OQ-RJ2) landing-review scope), [constant-time critical paths](./constant-time-critical-paths.md) (store and query scaling), and [landing principles](./landing-principles.md) (settled drain and gate invariants).
 
 ---
 
@@ -160,11 +160,11 @@ When multiple lanes simultaneously edit the same module or package root (in this
 - **Same-band soft tie-breaker, never a hold ([`D-PCV4`](#D-PCV4)):** when selecting the next item for an open ordinary slot, prefer an eligible item whose inferred module set is disjoint from the union of active lanes' inferred modules **only among items in the same priority band**. Never invert priority bands ([Operating Rulings Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional)).
 - **Zero idle-lane penalty:** if every eligible queued item in the highest priority band overlaps an active lane's module, dispatch the highest-priority overlapping item immediately. Disjoint-module admission never holds an item out of an idle lane.
 
-### 4.4 Store and worktree scale (`0001-scale-1` through `0001-scale-3`, with `TILLR-24` landed)
+### 4.4 Store and worktree scale (`0001-scale-1` through `0001-scale-3`, with `` landed)
 
 Fast review and smart scheduling still stall if the loop itself spends tens of seconds blocked on SQLite locks or bloated worktree scans:
 
-- **Worktree reclamation (`TILLR-24`, landed in `5ee7a7ee`):** terminal, parked, and per-node worktrees are now reclaimed under budget, removing unbounded worktree-directory accumulation.
+- **Worktree reclamation (``, landed in `5ee7a7ee`):** terminal, parked, and per-node worktrees are now reclaimed under budget, removing unbounded worktree-directory accumulation.
 - **Store scale (`0001-scale-1` through `0001-scale-3`):** eliminate the measured 97-second loop tick lag and `SQLITE_BUSY` write contention under concurrent multi-lane load by separating read snapshots from write transactions, tightening lock hold durations in the loop pass, and indexing hot event/item scans, coordinated with [constant-time critical paths](./constant-time-critical-paths.md) and [`tillr-storage.md`](./tillr-storage.md).
 
 ---

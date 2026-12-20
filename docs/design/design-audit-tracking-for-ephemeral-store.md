@@ -27,7 +27,7 @@ vantage:
 
 > **In short.** Because `.tillr/state.db` is ephemeral, the fact that a `design` audit already ran and parked a `DESIGN` or `PROVISIONAL` document on owner open questions must live in Git, not in the store. A mechanical top-level `design-audit` frontmatter stamp (`content-sha256` plus sorted `open-oqs`) lets a cold `tillr item sync` create already-audited items directly in `blocked` (`waiting_on: owner`) and re-activate them automatically the moment any OQ is answered or the document changes, while an allowlist-or-`stage:` routing rule keeps unstaged `docs/research/`, `docs/examples/`, and `docs/plans/` links out of the `design` queue.
 
-**Why it matters.** Today, clearing `.tillr/state.db` and running `tillr item sync` puts every unparked `DESIGN`, `PROVISIONAL`, `SKETCH`, or unstaged document with open OQs back into `in-queue` on `seat = "design"` — duplicating expensive `design`-seat runs across the whole backlog — and sweeps unstaged `docs/research/`, `docs/examples/`, and `docs/plans/` roadmap links into `item-design-*` items as well.
+**Why it matters.** Today, clearing `.tillr/state.db` and running `tillr item sync` puts every unparked `DESIGN`, `PROVISIONAL`, `SKETCH`, or unstaged document with open OQs back into `in-queue` on `seat = "design"` - duplicating expensive `design`-seat runs across the whole backlog - and sweeps unstaged `docs/research/`, `docs/examples/`, and `docs/plans/` roadmap links into `item-design-*` items as well.
 
 **The shape.** Three parts:
 - a **canonical `design-audit` frontmatter stamp** (`content-sha256`, `open-oqs`, optional `status`) written mechanically by `tillr` and verified by a pure function in [`tools/tillr/docquestions`](../../tools/tillr/docquestions/);
@@ -75,10 +75,10 @@ Three behaviors in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-it
 
 | Candidate home | Survives cold store rebuild? | Respects `D-QM3` & Vantage frontmatter? | Covers docs without a `DECIDED` `-plan.md` (e.g. `PROVISIONAL`, framing OQs)? | Verdict |
 | :--- | :--- | :--- | :--- | :--- |
-| **Store-only (`.tillr/state.db`)** | **No** — lost on `rm -rf .tillr` | Yes | Yes | **Rejected:** violates `R-DA1`. |
-| **Hidden HTML comment (`<!-- tillr: … -->`)** | Yes | **No** — rejected by `D-QM3` | Yes | **Rejected.** |
-| **Companion plan (`<topic>-plan.md`) alone** | Yes | Yes | **No** — forces dummy `-plan.md` files for `PROVISIONAL` docs and framing-OQ designs | **Rejected as sole mechanism** (still honored when present and current; [§3.2](#32-interaction-with-companion-plans-and-per-step-question-holds)). |
-| **Top-level YAML frontmatter key `design-audit:` on `<topic>.md`** | **Yes** | **Yes** — passes `vantage-check check --strict` with zero findings; never uses reserved `vantage:` | **Yes** | **Selected (`D-DA1`).** |
+| **Store-only (`.tillr/state.db`)** | **No** - lost on `rm -rf .tillr` | Yes | Yes | **Rejected:** violates `R-DA1`. |
+| **Hidden HTML comment (`<!-- tillr: … -->`)** | Yes | **No** - rejected by `D-QM3` | Yes | **Rejected.** |
+| **Companion plan (`<topic>-plan.md`) alone** | Yes | Yes | **No** - forces dummy `-plan.md` files for `PROVISIONAL` docs and framing-OQ designs | **Rejected as sole mechanism** (still honored when present and current; [§3.2](#32-interaction-with-companion-plans-and-per-step-question-holds)). |
+| **Top-level YAML frontmatter key `design-audit:` on `<topic>.md`** | **Yes** | **Yes** - passes `vantage-check check --strict` with zero findings; never uses reserved `vantage:` | **Yes** | **Selected (`D-DA1`).** |
 
 ### 2.2 Frontmatter schema and canonical digest
 
@@ -136,7 +136,7 @@ Both `planDesignMirror` (for roadmap-routed designs) and `SyncDesignLanding` (fo
 
 | Precedence | Condition | Desired `state` | Desired `seat` | Desired `waiting_on` |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `role` is `built` or `done` | Terminal (`resolved-elsewhere` if existing; omitted on cold sync) | — | — |
+| 1 | `role` is `built` or `done` | Terminal (`resolved-elsewhere` if existing; omitted on cold sync) | - | - |
 | 2 | `parkedOnly` (linked only under `## Icebox`) | `blocked` | `design` (or `plan` if `ready` + 0 OQs) | `{waiter: "owner", reason: "icebox"}` (`rank = ""`) |
 | 3 | `len(unanswered) == 0` and `role == ready` (`DECIDED`) | `in-queue` | `plan` | `nil` |
 | 4 | `len(unanswered) == 0` and `role` is `open` or `""` | `in-queue` | `design` | `nil` |
@@ -164,7 +164,7 @@ flowchart TD
 **Transitions on existing rows in `planDesignMirror` and `SyncDesignLanding`:**
 - **Cold create (`!exists`):** creates the row directly in the table's desired `state`, `seat`, `waiting_on`, and `rank` (`""` when `blocked`, interleaved roadmap order when `in-queue`). A fresh sync on an empty `.tillr/state.db` never creates an already-audited open-OQ design in `in-queue`.
 - **Automatic park (`in-queue` -> `blocked`):** when an existing `in-queue` `item-design-*` row transitions to row 6 (for example, after `tillr-drain` lands a `design` audit commit with `design-audit:`), sync moves it to `blocked` with `WaitingOn{Waiter: "owner", Reason: "open-questions: ...", Source: "design-audit"}` and clears `rank`.
-- **Automatic unpark (`blocked` -> `in-queue`):** when an existing `blocked` `item-design-*` row has `waiting_on.source == "design-audit"` and its desired state becomes `in-queue` (rows 3, 4, 5, 7, or 8 — because an OQ was answered, an upstream `depends-on` OQ was answered, or `<topic>.md` was edited substantively), sync unparks it to `in-queue`, updates `seat` (when no criterion is judged), clears `waiting_on`, and assigns a fresh rank — **with zero manual intervention**.
+- **Automatic unpark (`blocked` -> `in-queue`):** when an existing `blocked` `item-design-*` row has `waiting_on.source == "design-audit"` and its desired state becomes `in-queue` (rows 3, 4, 5, 7, or 8 - because an OQ was answered, an upstream `depends-on` OQ was answered, or `<topic>.md` was edited substantively), sync unparks it to `in-queue`, updates `seat` (when no criterion is judged), clears `waiting_on`, and assigns a fresh rank - **with zero manual intervention**.
 - **Respecting other holds:** sync **never** unparks a `blocked` row whose `waiting_on.source` is neither `"design-audit"` nor `"icebox"` (for example, an operator's manual `tillr item state blocked` hold or an active conflict hold).
 - **Icebox precedence:** moving an audited doc into `## Icebox` overwrites `waiting_on` to `icebox`; moving it back out of `## Icebox` while `design-audit` is still fresh transitions `waiting_on` to `source: "design-audit"` (staying `blocked`, never spuriously dispatching `seat: design`).
 
@@ -267,19 +267,19 @@ Ordinary codebase commits on `main` **do not** invalidate `design-audit` or re-a
 
 All four slices are trunk-green and wait on zero open questions. Every slice touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` (new code in `internal/<pkg>`, no new domain `.go` file in `drain/`).
 
-1. **Slice DA-B1 — Canonical `design-audit` reader, evaluator, and writer (`tools/tillr/docquestions`):**
+1. **Slice DA-B1 - Canonical `design-audit` reader, evaluator, and writer (`tools/tillr/docquestions`):**
    - Implement `CanonicalDesignAuditSHA256`, `EvaluateDesignAudit`, `StampDesignAudit`, and `ClearDesignAudit` in `tools/tillr/docquestions` (and re-export via `tools/tillr/vantage` if needed).
    - Parse `planning-actions` into `docquestions.DocumentInfo` / `Index`.
    - Unit tests covering CRLF normalization, fixed-point idempotency, malformed/empty stamps, upstream `depends-on` OQ key canonicalization, frontmatter-free refusal, and `vantage-check check --strict` compatibility.
-2. **Slice DA-B2 — Sync state machine and `tillr item stamp-audit` CLI (`tools/tillr-item`):**
+2. **Slice DA-B2 - Sync state machine and `tillr item stamp-audit` CLI (`tools/tillr-item`):**
    - Wire `desiredDesignMirrorState` into `planDesignMirror` and `SyncDesignLanding` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) for cold create (`blocked` + `source: "design-audit"`), automatic park, automatic unpark on content or OQ change, `icebox` precedence, and current `DECIDED` companion-plan parity.
    - Add `tillr item stamp-audit` (`<doc>...`, `--all-open-oqs`, `--clear`, `--dry-run`).
    - Targeted tests pinning cold sync on an empty store (zero `in-queue` / `seat: design` rows for audited open-OQ docs), partial OQ answer unpark, full OQ answer unpark to `plan`, upstream `depends-on` OQ answer unpark, substantive doc edit unpark, and preservation of unrelated manual `blocked` holds.
-3. **Slice DA-B3 — Strict non-design folder routing (`tools/tillr/settings`, `tools/tillr-item`):**
+3. **Slice DA-B3 - Strict non-design folder routing (`tools/tillr/settings`, `tools/tillr-item`):**
    - Add `[sync] design_dirs` (default `["docs/design/"]`) in [`tools/tillr/settings`](../../tools/tillr/settings/).
    - Update `collectRoutedDesigns`, `roadmapSections` (`## Reference` / `## References` + CommonMark `"reference"` link title), and `graduationCandidates` (`planning-actions: none`) in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) and [`sync_roadmap.go`](../../tools/tillr-item/item/sync_roadmap.go).
    - Pin all branches (unstaged `docs/research/`, `docs/examples/`, `docs/plans/`, `docs/reference/` skipped; unstaged `docs/design/` and configured `design_dirs` routed; staged opt-in routed; `"reference"`, `## Reference`, and `planning-actions: none` skipped; previously created unrouted rows closed cleanly on sync).
-4. **Slice DA-B4 — Mechanical stamping in `tillr-drain` (`tools/tillr-drain/internal/designsettle`, `tools/tillr-drain/drain`):**
+4. **Slice DA-B4 - Mechanical stamping in `tillr-drain` (`tools/tillr-drain/internal/designsettle`, `tools/tillr-drain/drain`):**
    - Add a mechanical stamp helper in `tools/tillr-drain/internal/designsettle` invoked before gate/landing on `design`-seat and `item-comment-*` candidates (stamping `design-audit:` when open OQs remain, clearing it when zero OQs remain) and on `no_change` / `OBSTACLE: owner` exits for open-OQ `item-design-*` runs.
    - Verify with targeted drain tests (cold store rebuild after a landed `design` audit dispatches zero `design` runs; answering an OQ wakes the item) and `TestArchitecture`.
 

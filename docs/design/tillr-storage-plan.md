@@ -1,5 +1,5 @@
 ---
-title: "The item graph's record is a log per item, written by one process — implementation plan"
+title: "The item graph's record is a log per item, written by one process - implementation plan"
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -8,7 +8,7 @@ depends-on:
 summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository storage trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md) have landed (52213689, ba0854e6, eda4a3df, 984a6b76), with t3 retired from active dispatch via designer reconciliation; tasks t5 to t7 remain held on OQ-TS1 (now open for owner ruling) and OQ-TS3 (blocked on OQ-TS1)."
 ---
 
-# The item graph's record is a log per item, written by one process — implementation plan
+# The item graph's record is a log per item, written by one process - implementation plan
 
 **Design:** [`tillr-storage.md`](./tillr-storage.md)
 **Design stamped at:** `d549e099e97c5dd0fa1d77a8c0e24e46b8d404fa`
@@ -31,7 +31,7 @@ The task cuts, package boundaries, cancellation reconciliation, and engineering 
 
 ## Standing architecture and mirror rules
 
-- **Drain architecture (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Every task touching `tools/tillr-drain` must run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before finishing. `drainAllowlist` freezes the `.go` filenames in `tools/tillr-drain/drain/` (add no new non-test domain `.go` file there; place new domain packages under `tools/tillr-drain/internal/<pkg>` with a valid `// tillr-arch: layer=<N> imports=<csv>` `doc.go`), `*_bridge.go` and `*_aliases.go` wrappers stay at most 10 lines, and `struct Loop` (`maxLoopFields = 159`, `maxLoopMutexes = 26`) is at its ceiling — add zero fields or mutexes to `struct Loop` (hold process-scoped store pooling inside `tools/tillr/store` or `bgactors.State`).
+- **Drain architecture (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Every task touching `tools/tillr-drain` must run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before finishing. `drainAllowlist` freezes the `.go` filenames in `tools/tillr-drain/drain/` (add no new non-test domain `.go` file there; place new domain packages under `tools/tillr-drain/internal/<pkg>` with a valid `// tillr-arch: layer=<N> imports=<csv>` `doc.go`), `*_bridge.go` and `*_aliases.go` wrappers stay at most 10 lines, and `struct Loop` (`maxLoopFields = 159`, `maxLoopMutexes = 26`) is at its ceiling - add zero fields or mutexes to `struct Loop` (hold process-scoped store pooling inside `tools/tillr/store` or `bgactors.State`).
 - **No Python (`tools/gate/checks/no-python.json`):** All trial harnesses, cursor readers, and utilities are written in Go.
 - **Formatting and pack mirror:** For every task touching `tools/tillr*`, stage new files first, run `just format`, then run `just pack-sync` and include the derived mirror under `yolo-packs/tillr/files/local/share/tillr/` in the same commit.
 - **No subprocess `uvx` under `go test`:** Any test exercising sync or question state must inject a stub `QuestionsCmd` or `vantage.ParseIndex`.
@@ -40,14 +40,14 @@ The task cuts, package boundaries, cancellation reconciliation, and engineering 
 
 ### Task t1: Share one reference-counted store handle per canonical path in each process
 
-**Landed in `52213689`:** process-scoped handle sharing is already implemented on `main` (`S1` in [`tillr-storage.md` §9.1](./tillr-storage.md#91-what-is-fixed-first-whatever-is-ruled)). In [`tools/tillr/store/share.go`](../../tools/tillr/store/share.go), non-owner, non-private `store.Open`, `store.OpenMigrated`, and `store.OpenRead` calls (with `preserveJournalMode == false` for writable opens and empty URI `params` for read opens) reuse one underlying writable `*sql.DB` (plus sidecar) per `shareKey` (`path`: `canonicalPath(path)`, `busy`: `cfg.busyTimeout`) and one read `*sql.DB` pool per `shareKey` (`path`: `canonicalPath(path)`, `read`: `true`, `busy`: `cfg.busyTimeout`, `readConns`: `cfg.readConns`) while a handle is open for the same file identity (`os.SameFile`) and — for migrating writable opens — an unchanged `schemaDigest()`. When the file identity at the path changes (or when a migrating writable open sees a different `schemaDigest()`), `openSharedWritable` / `openSharedRead` opens separate connections owned by that handle. When the last lease closes (`refs == 0`), the underlying connections close cleanly (so sequential `NewLoop` restarts and `t.TempDir()` cleanup in `go test` close cleanly) while keeping `CheckpointOwner`'s dedicated keeper handle compatible with [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md). At the top of `(*Loop).Run` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), the loop calls `store.Lease(ctx, l.cfg.Store)` and defers `release()` when `leaseErr == nil` (proceeding without a run-lifetime lease if `store.Lease` returns an error, and likewise calling `store.OpenRead(ctx, l.cfg.Store)` and deferring `rs.Close()` when `rerr == nil`), with zero new fields or mutexes on `struct Loop` so `TestArchitecture` stays green. If this task is dispatched against a trunk containing `52213689` and all four criteria and verification checks already pass on the unmodified tree, verify them and settle as `no_change` without making a synthetic edit.
+**Landed in `52213689`:** process-scoped handle sharing is already implemented on `main` (`S1` in [`tillr-storage.md` §9.1](./tillr-storage.md#91-what-is-fixed-first-whatever-is-ruled)). In [`tools/tillr/store/share.go`](../../tools/tillr/store/share.go), non-owner, non-private `store.Open`, `store.OpenMigrated`, and `store.OpenRead` calls (with `preserveJournalMode == false` for writable opens and empty URI `params` for read opens) reuse one underlying writable `*sql.DB` (plus sidecar) per `shareKey` (`path`: `canonicalPath(path)`, `busy`: `cfg.busyTimeout`) and one read `*sql.DB` pool per `shareKey` (`path`: `canonicalPath(path)`, `read`: `true`, `busy`: `cfg.busyTimeout`, `readConns`: `cfg.readConns`) while a handle is open for the same file identity (`os.SameFile`) and - for migrating writable opens - an unchanged `schemaDigest()`. When the file identity at the path changes (or when a migrating writable open sees a different `schemaDigest()`), `openSharedWritable` / `openSharedRead` opens separate connections owned by that handle. When the last lease closes (`refs == 0`), the underlying connections close cleanly (so sequential `NewLoop` restarts and `t.TempDir()` cleanup in `go test` close cleanly) while keeping `CheckpointOwner`'s dedicated keeper handle compatible with [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md). At the top of `(*Loop).Run` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), the loop calls `store.Lease(ctx, l.cfg.Store)` and defers `release()` when `leaseErr == nil` (proceeding without a run-lifetime lease if `store.Lease` returns an error, and likewise calling `store.OpenRead(ctx, l.cfg.Store)` and deferring `rs.Close()` when `rerr == nil`), with zero new fields or mutexes on `struct Loop` so `TestArchitecture` stays green. If this task is dispatched against a trunk containing `52213689` and all four criteria and verification checks already pass on the unmodified tree, verify them and settle as `no_change` without making a synthetic edit.
 
 - **After:** none
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./store/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestSharedStoreHandle|TestCheckpoint|TestRestart'`
 - **Criteria:**
-  - **c1:** `tools/tillr/store` ([`tools/tillr/store/share.go`](../../tools/tillr/store/share.go): `shareKey`, `openSharedWritable`, `openSharedRead`) shares one underlying writable `*sql.DB` (and sidecar) per `shareKey` (`canonicalPath(path)`, `busy` = `cfg.busyTimeout`) and one underlying read `*sql.DB` pool per `shareKey` (`canonicalPath(path)`, `read: true`, `busy` = `cfg.busyTimeout`, `readConns` = `cfg.readConns`) across concurrent non-owner, non-private `Open`, `OpenMigrated`, and `OpenRead` calls (with `preserveJournalMode == false` for writable opens and empty URI `params` for read opens) while an entry is live for the same file identity (`os.SameFile`) and — for migrating writable opens — an unchanged `schemaDigest()` (opening separate connections when file identity changes or a migrating writable open sees a different registered `schemaDigest()`), running schema migration at most once per live shared entry for a given schema digest and closing underlying descriptors when `refs` reaches zero.
+  - **c1:** `tools/tillr/store` ([`tools/tillr/store/share.go`](../../tools/tillr/store/share.go): `shareKey`, `openSharedWritable`, `openSharedRead`) shares one underlying writable `*sql.DB` (and sidecar) per `shareKey` (`canonicalPath(path)`, `busy` = `cfg.busyTimeout`) and one underlying read `*sql.DB` pool per `shareKey` (`canonicalPath(path)`, `read: true`, `busy` = `cfg.busyTimeout`, `readConns` = `cfg.readConns`) across concurrent non-owner, non-private `Open`, `OpenMigrated`, and `OpenRead` calls (with `preserveJournalMode == false` for writable opens and empty URI `params` for read opens) while an entry is live for the same file identity (`os.SameFile`) and - for migrating writable opens - an unchanged `schemaDigest()` (opening separate connections when file identity changes or a migrating writable open sees a different registered `schemaDigest()`), running schema migration at most once per live shared entry for a given schema digest and closing underlying descriptors when `refs` reaches zero.
   - **c2:** `tools/tillr/store` (`WritableOpens` and `SecondWriterOpens`, backed by `countWriterOpen` in `tools/tillr/store/share.go`) tracks non-owner, non-private writable pool opens per canonical path so tests detect and fail if a second concurrent non-owner, non-private writable `*sql.DB` opens on the same canonical store path while one is already live.
   - **c3:** `(*Loop).Run` in `tools/tillr-drain/drain/loop.go` calls `store.Lease(ctx, l.cfg.Store)` and defers `release()` when `leaseErr == nil` (proceeding without a run-lifetime lease if `store.Lease` returns an error; adding zero fields or mutexes to `struct Loop`), and `TestSharedStoreHandleLoopOpensOneWritablePoolAcrossPasses` in `tools/tillr-drain/drain/shared_store_handle_test.go` asserts `store.WritableOpens(f.store) - before <= 1` (`0` when `fixtureAt` in `tools/tillr-drain/drain/loop_test.go` already holds a live handle until `t.Cleanup`, or `1` when no prior handle is open) and `store.SecondWriterOpens() - secondBefore == 0` across a multi-pass run.
   - **c4:** Existing `tools/tillr/store` and targeted `tools/tillr-drain` restart/checkpoint tests pass with no change to stored schema, `TestArchitecture` passes, and `just pack-sync` is clean (or already clean on the unmodified base tree when settling as `no_change`).
@@ -71,7 +71,7 @@ Already implemented and verified on trunk at `a9baa665beb7` (landed in `eda4a3df
 
 - **After:** none
 - **Seat:** build
-- **Cancelled by ruling:** `docs/design/tillr-storage.md#D-TS11` — designer's reconciliation on 2026-12-20 (not an owner ruling; the owner may overturn it): all three criteria (`c1`–`c3`) for [`D-TS1`](./tillr-storage.md#D-TS1) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) already landed on trunk in `eda4a3df`, leaving no remaining repository diff for this task.
+- **Cancelled by ruling:** `docs/design/tillr-storage.md#D-TS11` - designer's reconciliation on 2026-12-20 (not an owner ruling; the owner may overturn it): all three criteria (`c1`–`c3`) for [`D-TS1`](./tillr-storage.md#D-TS1) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) already landed on trunk in `eda4a3df`, leaving no remaining repository diff for this task.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./graphstore/...`
 - **Criteria:**
@@ -100,7 +100,7 @@ If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S3` (one
 - **After:** t4
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) — decides whether tillr stops at S2 or builds a single writer process (S3 or S4) after the trials
+  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) - decides whether tillr stops at S2 or builds a single writer process (S3 or S4) after the trials
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-store test ./...`
 - **Criteria:**
   - **c1:** While a writer process holds `<store>/writer.lock`, no other process opens the store for writing; 20 clients starting concurrently elect one writer and complete all requests with zero lock errors.
@@ -114,7 +114,7 @@ If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S4` (the
 - **After:** t5
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) — decides whether tillr adopts the append-only log store (S4) or stops at S2 or S3
+  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) - decides whether tillr adopts the append-only log store (S4) or stops at S2 or S3
 - **Verify:** `go -C tools/tillr test ./graphstore/... ./store/... && go -C tools/tillr-store test ./... && go -C tools/tillr-view test ./...`
 - **Criteria:**
   - **c1:** Every item's log reproduces its exact graph at every revision (verified against the SQLite `graphstore` implementation across all conformance fixtures), and all 69 tables of [`tillr-storage.md` §9.3](./tillr-storage.md#93-how-existing-state-is-carried-over) are accounted for across `items/<id>.jsonl`, `queue.jsonl`, `watch.jsonl`, `intake.jsonl`, and in-memory/index projections.
@@ -124,12 +124,12 @@ If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S4` (the
 
 ### Task t7: Enforce the ruled stuck-writer policy on writer clients and `tillr store`
 
-Implement the owner's ruling on [`OQ-TS3`](./tillr-storage.md#OQ-TS3) in `tools/tillr/graphstore` and `tools/tillr-store` once a single writer (`t5`) is built — either keeping unbounded client waits paired with stuck-writer diagnostics only, or implementing the ruled kill/replacement command and cross-namespace reporting behavior. Run `just format` and `just pack-sync`.
+Implement the owner's ruling on [`OQ-TS3`](./tillr-storage.md#OQ-TS3) in `tools/tillr/graphstore` and `tools/tillr-store` once a single writer (`t5`) is built - either keeping unbounded client waits paired with stuck-writer diagnostics only, or implementing the ruled kill/replacement command and cross-namespace reporting behavior. Run `just format` and `just pack-sync`.
 
 - **After:** t5
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS3`](./tillr-storage.md#OQ-TS3) — decides whether a command may kill an unresponsive writer process or must wait and report only
+  - [`docs/design/tillr-storage.md#OQ-TS3`](./tillr-storage.md#OQ-TS3) - decides whether a command may kill an unresponsive writer process or must wait and report only
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-store test ./...`
 - **Criteria:**
   - **c1:** Writer clients and `tillr store` implement the exact stuck-writer wait, diagnostic, and (if authorized) kill behavior ruled in [`OQ-TS3`](./tillr-storage.md#OQ-TS3), including clear reporting when the writer lives in another PID namespace (`EPERM` / unaddressable PID).

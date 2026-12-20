@@ -20,7 +20,7 @@ vantage:
 
 # Skip gate and `judge-fresh` when a build run exits with `stated_ending=objection`
 
-> **Delivered copy.** This is `docs/reference/skip-gate-on-objection-ending.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/skip-gate-on-objection-ending.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/skip-gate-on-objection-ending.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/skip-gate-on-objection-ending.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-12-16. Built on `main` in `5c4477ef` and verified against `144b050ed5f0` (originally decided and surveyed against `ae50f358d397` on 2026-12-11). [`D-SO1`](#D-SO1) through [`D-SO4`](#D-SO4) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from filed request `TILLR-80` and the existing [`tools/tillr-drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain) settlement contract), not owner rulings; the owner may overturn any of them. The single implementation slice (`so1`) in the retired companion plan `skip-gate-on-objection-ending-plan.md` landed in `5c4477ef`.
 

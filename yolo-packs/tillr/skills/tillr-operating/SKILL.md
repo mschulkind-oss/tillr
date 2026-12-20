@@ -1,6 +1,6 @@
 ---
 name: tillr-operating
-description: Compose the eight `tillr*` binaries across the seven-step loop — plan, stage, run, judge, land, verify, audit — in a repository that has a tillr store. Covers the order, the one command per step, and which exit code means what; every face's flags are learned from the binary, not from this skill.
+description: Compose the eight `tillr*` binaries across the seven-step loop - plan, stage, run, judge, land, verify, audit - in a repository that has a tillr store. Covers the order, the one command per step, and which exit code means what; every face's flags are learned from the binary, not from this skill.
 ---
 
 # Operating the tillr loop
@@ -228,7 +228,7 @@ failure:
 | Code | Meaning |
 | :--- | :--- |
 | `0` | completed; where the face decides, the decision is positive |
-| `1` | completed with a negative decision — the record says why |
+| `1` | completed with a negative decision - the record says why |
 | `2` | usage error, or a malformed/unsupported input record; nothing ran |
 | `3` | store, schema or record version incompatible, or the store stayed locked past the bound |
 | `4` | an external dependency prevented a decision (distinct from a failed check) |
@@ -287,7 +287,7 @@ store, never both. The drain holds an item whose run it did not dispatch as
 to a drain or a keeper unless the drain is the sole dispatcher. The hold's recovery is under
 [recovery guidance](#recovery).
 
-## 1. Plan — preview dispatchable work
+## 1. Plan - preview dispatchable work
 `tillr drain why` and `tillr drain plan`
 
 `tillr drain why` asks the planner why each unlanded item is in its current place, naming
@@ -314,7 +314,7 @@ include active path-overlapping and repository-wide methods in cold briefs up to
 demote unpromoted store notes to `suspect` immediately while keeping tracked notes
 `active` with a contested warning until updated or retired (`failure_demotion = "suspect"`).
 
-## 2. Stage — sync documents or file store-declared work
+## 2. Stage - sync documents or file store-declared work
 `tillr item sync` and `tillr item request`
 
 The item state a pass will act on, read from the item blocks in the repository's tracked
@@ -408,7 +408,7 @@ An unsuccessful fork run's pins and preserved edits live inside its lane fork ch
 Before releasing that checkout, the drain saves the work, clears any rebase, and restores
 `main` to the delivered tip. Do not reset the checkout yourself to recover a run's edits.
 
-## 3. Run — execute a candidate in an isolated lane
+## 3. Run - execute a candidate in an isolated lane
 `tillr run exec`
 
 `tillr run pause` requests a pause without judging or retrying the attempt.
@@ -494,7 +494,7 @@ Before committing, run the full suite once for the modules the change reaches. W
 never run `just done`: the landing gate owns that check. In another repository,
 use that repository's documented test command, not this repository-specific runner.
 
-## 4. Judge — evaluate the candidate against the gate
+## 4. Judge - evaluate the candidate against the gate
 `tillr gate run`
 
 A working check keeps its own verdict past its measured target. The gate samples
@@ -526,14 +526,14 @@ fails only checks already red on its base and the trunk tip, the loop compares i
 paths against each red check's declared `reads`: if they do not intersect, the verdict
 promotes to `pass-inherited` and the candidate lands; if they intersect, the candidate is
 acquitted without charge (`trunk-already-red`) and blocked behind the fixer (`trunk-broken`
-in waiting views). Once the fixer lands and the selected lane base contains the repair — or once the fixer is
-closed, or a proof at or past the red commit passes the named checks — the next pass clears
+in waiting views). Once the fixer lands and the selected lane base contains the repair - or once the fixer is
+closed, or a proof at or past the red commit passes the named checks - the next pass clears
 the waiter and starts a fresh run from the repaired trunk without an authorized retry. A check green on the base, or a failure of the candidate's own, keeps the
 ordinary refusal.
 
 The verdict about the candidate.
 
-## 5. Land — squash the passing candidate onto the trunk
+## 5. Land - squash the passing candidate onto the trunk
 `tillr land pass`
 
 The trunk moves only through this step (`tillr land one` gates and lands a branch in one
@@ -542,8 +542,8 @@ hook). One landing is one stateless squashed commit for ordinary repository work
 delivery keeps the built fork head and refreshes its shared cache instead. A refused
 landing returns to the worker session with the lander's answer, uncounted
 (`returned-with-evidence`), except `already-on-trunk` (`resolved-elsewhere`) and boundary or
-author holds waiting on the operator. A land that conflicts — `squash-conflict`, because another
-landing moved the trunk first, or because the squashed tree does not build (its paths are then `go build` or `go vet` entries naming a module) — is not a refusal: the loop stages a conflict-fix run for
+author holds waiting on the operator. A land that conflicts - `squash-conflict`, because another
+landing moved the trunk first, or because the squashed tree does not build (its paths are then `go build` or `go vet` entries naming a module) - is not a refusal: the loop stages a conflict-fix run for
 the same candidate, carrying the conflicting paths and the three-way markers in its brief,
 and judges that run like any other change. Conflicts are not counted: each one goes back
 to the worker with its paths on the latest trunk. The second conflict with the same paths
@@ -568,7 +568,7 @@ tree causes is a predicted conflict (or a merge, rebase or cherry-pick in progre
 the edit, and the landing proceeds as soon as it no longer conflicts. A landing fault names a
 path and a `refs/tillr/owner-recovery/` ref that holds bytes the owner saved.
 
-## 6. Verify — check store and invariant integrity
+## 6. Verify - check store and invariant integrity
 `tillr store check`
 
 Whether the store still satisfies its own invariants (`tillr store inventory` summarizes its
@@ -585,7 +585,7 @@ open. Otherwise copy through SQLite (`.backup` or `VACUUM INTO` on a read-only
 connection). The supported ways are listed in tillr-store's README, under "Backing up or
 copying the store".
 
-## 7. Audit — inspect recorded status and events
+## 7. Audit - inspect recorded status and events
 `tillr view events`
 
 The record of what happened (`tillr store events` exports raw event envelopes by cursor),
@@ -597,7 +597,7 @@ for held items and lanes, `tillr view passes` for per-pass decisions and timings
 and `tillr view perf-log` for run spans and observatory latency logs, and `tillr view serve`
 for the read-only web observatory (where `/run/<id>` renders the same wall-time split,
 `slot_wait` spans, and interleaved time-order stream). Where an event was never recorded, the absence is the
-finding — never reconstruct history from memory.
+finding - never reconstruct history from memory.
 
 For a scheduled check-in, run `tillr view alarms --store <store>`. Exit 0 means no active
 alarms; exit 1 means at least one, and the output names the cause, affected items and
@@ -698,9 +698,9 @@ the store are not refused by this rule.
 
 Stop the loop and read the record, rather than retrying, when:
 
-- the gate answers `4` — it could not judge, and a retry does not make it able to;
-- `tillr store check` answers non-zero — nothing built on that store is trustworthy;
-- a land refuses — the loop records it and sends the item back to its worker with the
+- the gate answers `4` - it could not judge, and a retry does not make it able to;
+- `tillr store check` answers non-zero - nothing built on that store is trustworthy;
+- a land refuses - the loop records it and sends the item back to its worker with the
   lander's answer, as it does a gate refusal. Two negative land answers are not stops. A squash
   conflict goes back to the worker with its paths on the latest trunk, uncounted; an
   identical repeat (same paths, same hunks) discards the candidate and starts a fresh

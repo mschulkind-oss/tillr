@@ -1,5 +1,5 @@
 ---
-title: "Any agent can wait on structured conditions and wake on deduplicated episodes without tillr — build plan"
+title: "Any agent can wait on structured conditions and wake on deduplicated episodes without tillr - build plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-16
@@ -11,9 +11,9 @@ vantage:
   status-chip: true
 ---
 
-# Any agent can wait on structured conditions and wake on deduplicated episodes without tillr — build plan
+# Any agent can wait on structured conditions and wake on deduplicated episodes without tillr - build plan
 
-Companion build plan for [Any agent can wait on structured conditions and wake on deduplicated episodes without tillr](./general-agent-watch.md) ([Section 9](./general-agent-watch.md#9-the-build-in-slices-that-each-land-alone)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`) implementing [`D-GW1`](./general-agent-watch.md#D-GW1) through [`D-GW12`](./general-agent-watch.md#D-GW12), never an owner ruling, and the owner may overturn any of them. Per [`R-GW1`](./general-agent-watch.md#R-GW1) and [`D-GW11`](./general-agent-watch.md#D-GW11), these tasks sit at entry 68's priority behind active drain work on [`docs/tillr/roadmap.md`](../tillr/roadmap.md). Owner rulings on [`OQ-GW1`](./general-agent-watch.md#OQ-GW1) (Option B, 2026-12-07) and [`OQ-GW3`](./general-agent-watch.md#OQ-GW3) (Option A, 2026-12-07) live in the parent design's Decision Ledger, leaving [`OQ-GW2`](./general-agent-watch.md#OQ-GW2) as the sole open question: Slice 1 (`bdece543`) and Tasks `s2` through `s7` (`98459053`, `8cb9665e`, `067bb2ce`, `f4dc6cb2`, `d80d59f4`, `94ca672e`) are built on `HEAD`, Tasks `s8` and `s10` are unblocked, and Task `s9` waits on [`OQ-GW2`](./general-agent-watch.md#OQ-GW2) ([per-step question holds](../reference/tillr-per-step-question-holds.md)).
+Companion build plan for [Any agent can wait on structured conditions and wake on deduplicated episodes without tillr](./general-agent-watch.md) ([Section 9](./general-agent-watch.md#9-the-build-in-slices-that-each-land-alone)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`) implementing [`D-GW1`](./general-agent-watch.md#D-GW1) through [`D-GW12`](./general-agent-watch.md#D-GW12), never an owner ruling, and the owner may overturn any of them. Per [`R-GW1`](./general-agent-watch.md#R-GW1) and [`D-GW11`](./general-agent-watch.md#D-GW11), these tasks sit at entry 68's priority behind active drain work on [`docs/roadmap.md`](../roadmap.md). Owner rulings on [`OQ-GW1`](./general-agent-watch.md#OQ-GW1) (Option B, 2026-12-07) and [`OQ-GW3`](./general-agent-watch.md#OQ-GW3) (Option A, 2026-12-07) live in the parent design's Decision Ledger, leaving [`OQ-GW2`](./general-agent-watch.md#OQ-GW2) as the sole open question: Slice 1 (`bdece543`) and Tasks `s2` through `s7` (`98459053`, `8cb9665e`, `067bb2ce`, `f4dc6cb2`, `d80d59f4`, `94ca672e`) are built on `HEAD`, Tasks `s8` and `s10` are unblocked, and Task `s9` waits on [`OQ-GW2`](./general-agent-watch.md#OQ-GW2) ([per-step question holds](../reference/tillr-per-step-question-holds.md)).
 
 ## Orientation notes for builders
 
@@ -141,7 +141,7 @@ Carry out the owner's ruling on [`OQ-GW2`](./general-agent-watch.md#OQ-GW2) ([`g
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **Waits on questions:**
-  - [`docs/design/general-agent-watch.md#OQ-GW2`](./general-agent-watch.md#OQ-GW2) — decides whether watch rules read passive sources only or also allow a bounded shell-less command probe source
+  - [`docs/design/general-agent-watch.md#OQ-GW2`](./general-agent-watch.md#OQ-GW2) - decides whether watch rules read passive sources only or also allow a bounded shell-less command probe source
 - **Verify:** `go -C tools/tillr test ./watch -run 'SourceNeutral|CommandSource|Lint' && go -C tools/tillr-watch test ./... -run 'Command'`
 - **Criteria:**
   - **c1:** Under Option B of [`OQ-GW2`](./general-agent-watch.md#OQ-GW2), `[rule.source] type = "command"` executes `argv` directly via `exec.CommandContext` with no shell, enforces `every >= 5s`, `timeout <= 30s`, and `<= 256 KiB` output truncation, and emits structured `Observation` records (`exit_code`, parsed `json` fields or `lines`) that deduplicate into episodes like any passive source.

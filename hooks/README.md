@@ -21,7 +21,7 @@ hooks-install: drifted pre-commit (installed copy differed from /workspace/hooks
 
 Every executable here carries a `tillr-hook: <name>` line, and that line is the
 ownership test: a marked copy is ours to replace, and a copy without it belongs to
-somebody else — it is neither overwritten nor discarded, but moved to `<name>.local`,
+somebody else - it is neither overwritten nor discarded, but moved to `<name>.local`,
 which this repository's hook of that name runs first, with the same arguments and stdin
 git gave it. So a hook the machine already had (an attribution check, say) keeps running in
 front of ours, and the installer reports `left alone <name> (no tillr-hook marker;
@@ -34,7 +34,7 @@ marker is refused at install time, before anything is written.
 written where git never looks and every hook here is off. The installer checks for it and
 says so.
 
-## `pre-commit` — the main identity guard
+## `pre-commit` - the main identity guard
 
 The [pre-commit hook](./pre-commit) refuses an ordinary commit on `main` when its
 actual author or committer differs from the configured global Git name and email.

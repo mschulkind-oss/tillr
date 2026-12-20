@@ -80,18 +80,18 @@ Each term is used in this sense throughout this reference.
 
 | Term | Meaning | What it is not |
 | :--- | :--- | :--- |
-| **Item** | One unit of work in tillr's queue, with criteria and a fence (the paths it may write) | — |
+| **Item** | One unit of work in tillr's queue, with criteria and a fence (the paths it may write) | - |
 | **Worker session** | The saved conversation of the agent that builds an item's change: a transcript the harness keeps on disk, plus whatever the model provider has cached of it | Not a process. Between two turns nothing runs |
-| **Harness** | The agent program that runs a session: pi, Claude Code, `native`, muse, or agy. An **adapter** is tillr's wrapper around one | — |
+| **Harness** | The agent program that runs a session: pi, Claude Code, `native`, muse, or agy. An **adapter** is tillr's wrapper around one | - |
 | **Node** | One act on an item, recorded in the item's graph, with a stated ending ([the graph design](../design/tillr-graph-is-the-path.md)) | Not a session: several nodes can continue one session |
-| **Trunk** | The branch landings go to | — |
+| **Trunk** | The branch landings go to | - |
 | **Landing** | The lander ([`tillr-land`](../../tools/tillr-land/README.md)) putting an item's change on the trunk as one squashed commit | Not the push to a remote |
 | **Offer** | The commit at the head of the item's branch at the moment the worker calls `land` | Not the worktree's uncommitted state, and not a later commit |
 | **Landing call** | One invocation of `land` (or `obstacle` / `no_change`), identified by the tool call id the harness gave it | Not the item: an item may make several calls |
 | **Park** | The harness ends its process on purpose with a tool call that has no result yet | Not a kill, and not a process that waits |
 | **Answer** | The one result delivered to the worker for a landing call. A call has at most one | Not every outcome: a landing that holds is recorded and never delivered |
-| **Fast gate** | The checks that run on the offer before the merge | — |
-| **Proof** | The run of the whole suite on a trunk commit, after the merge. The **green pointer** is `refs/tillr/green`, the newest trunk commit whose proof passed ([the gate reference](./gate.md)) | — |
+| **Fast gate** | The checks that run on the offer before the merge | - |
+| **Proof** | The run of the whole suite on a trunk commit, after the merge. The **green pointer** is `refs/tillr/green`, the newest trunk commit whose proof passed ([the gate reference](./gate.md)) | - |
 | **Ending capability** | What an adapter declares about how its harness can end a worker's run: `call-suspends` or `footer` | Not the pause kind, which says how a run can be stopped and continued |
 
 **Landed** means the lander moved the trunk to a commit that contains the offer's change; the fact is the squash commit's sha. **Proven** means `refs/tillr/green` has reached or passed that commit and the landing has not been reverted. Both are facts about the trunk, written by the lander and the proof runner, never by the worker.

@@ -45,7 +45,7 @@ summary: "How tillr replaces `tillr-drain loop` and `tillr-view serve` in place 
 
 # Restarting tillr in place, pausing sessions, and post-landing roll and push
 
-> **Delivered copy.** This is `docs/reference/tillr-restart.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-restart.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-restart.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-restart.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-02 against `2127d3a570d1f25943697907ca7d3230364b2ff6`
 by reading the code named in `covers`. UNMEASURED: this reference records no
@@ -81,7 +81,11 @@ through three append-only event kinds and no table of its own:
   `restarted`, `already-current`, `refused` or `superseded`, with the builds it
   moved between and a detail line. The newest unanswered request for a role is
   the only one acted on; `Restarter.Settle` answers every older one
-  `superseded`.
+  `superseded`. Both kinds carry `oldest_pending_id`, written in the same
+  transaction as the event: on a request, the oldest request still unanswered
+  for its role when it was filed (its own ID when none was); on an answer, the
+  oldest request still unanswered for its role after it (omitted when none
+  remains). `drain-restart-unanswered` measures one stretch from that ID.
 - **`drain.build-started`** (`PublishBuild`, read by `ReadBuild`) records the
   build a loop or observatory is running each time one starts or completes a
   restart. For role `drain`, `publishDrainBuild` mints `session_id` and holds
@@ -359,7 +363,7 @@ value refuses loop startup and `tillr-drain loop --check`.
 | `[trunk] branch` | `"main"` | Short Git branch name where trunk landings go. Refuses `refs/` prefixes and invalid ref names. |
 | `[gate] checks_dir` | `"tools/gate/checks"` | Clean repository-relative subdirectory (outside `.git`) holding the repository's `*.json` check declarations and optional `format.json` ([`D-RT11`](#why-its-this-way); [`D-UC23`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml)). |
 | `[roll] command`, `paths`, `pause_timeout_seconds` | no command, no paths, `120` | `paths` may be empty when `command` is set: an empty list disables the trunk binary roll while still allowing fork (`--pi` / `--pi-extensions`) rolls. When `paths` is nonempty, the command also runs after a trunk landing that touches a matching path. The timeout bounds a pause the loop files. |
-| `[push] what`, `remote`, `ref` | `what = "none"` | `none`, `tip` or `green`. `after_landing = true` is an alternate spelling of `tip`, refused when `what` is also set. An empty `remote` or `ref` resolves from the trunk's configured upstream. |
+| `[push] what`, `remote`, `ref` | `what = "none"` | `none`, `after-land`, `after-post-gate` or `tip`. The retired `after_landing` key is refused as an unknown key. An empty `remote` or `ref` resolves from the trunk's configured upstream. |
 | `[lanes] protected_paths`, `[lanes.env]` | absent | Repository-shared lane protections and environment declarations. Lane counts are machine-local; use `tillr-drain scale` and `.tillr/state.db` instead. |
 | `[candidate_size] file_limit`, `added_line_limit` | `27`, `1200` | Advisory size limits for a candidate. |
 | `[preservation] max_untracked_files`, `max_untracked_file_bytes`, `max_untracked_total_bytes` | `256`, `2097152`, `16777216` | Bounds on the untracked files a lane save stages; past any bound only tracked edits are saved and the checkout is held. |

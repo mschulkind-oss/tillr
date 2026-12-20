@@ -50,9 +50,9 @@ not recorded ([Section 1.2](#12-what-is-not-kept-or-does-not-survive)).
 **Start at** [Section 3](#3-how-a-replay-is-kept-apart), the isolation. The shortlist and the
 packet follow from what it can and cannot hold fixed.
 
-**Needs your ruling:** Three open questions are blocked until you are ready to run a round —
+**Needs your ruling:** Three open questions are blocked until you are ready to run a round -
 [OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether you read the results blind)
-and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) — and six designer's decisions in
+and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) - and six designer's decisions in
 the [Decision Ledger](#decision-ledger) ([OQ-MB3](#OQ-MB3), [OQ-MB6](#OQ-MB6), [OQ-MB7](#OQ-MB7),
 [OQ-MB8](#OQ-MB8), [OQ-MB9](#OQ-MB9) and [D-MB1](#D-MB1)) await owner review and may be overturned.
 
@@ -475,23 +475,23 @@ control arms are most of the cost, because each costs about what its original di
 ## Decision Ledger
 
 The owner commissioned this exploration on 2026-11-17 (commit `0dbc35b6`, quoted verbatim under
-**Origin** above) — asking to isolate recorded coding and design tasks at their starting repository
+**Origin** above) - asking to isolate recorded coding and design tasks at their starting repository
 state, replay them against several models, judge implementations and side-by-side designs
 subjectively before defining a rubric ([P5](#2-principles)), and hold off on running rounds until
-ready — and has ruled on none of the open questions below. Every **designer's decision** row was
+ready - and has ruled on none of the open questions below. Every **designer's decision** row was
 made by a design seat from the evidence named, and the owner may overturn any of them. A **merged**
 row says where its question went.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| OQ-MB2 | **Merged into [OQ-MB1](#OQ-MB1).** How many tasks the first round replays is one of that question's choices, since the number of tasks, the models and the limit cannot be chosen apart | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | — |
-| OQ-MB3 | **Designer's decision; the owner may overturn this.** Every task has one control arm: the original's own model run again in the round. **Evidence:** the surroundings are not recorded, so a replay read against the recorded original cannot put a difference down to the model. **Rejected:** no control, which saves the control's cost and makes the comparison unreadable; two controls everywhere, kept as a paid extra on cheap coding tasks | 2026-11-18 | [Section 3.3](#33-varying-the-model-and-nothing-else) | — |
-| OQ-MB4 | **Merged.** The round's spending limit is part of [OQ-MB1](#OQ-MB1). Its second half, stopping one run at three times its original's cost, is asked on its own as [OQ-MB10](#OQ-MB10) | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | — |
-| OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command; the no-model gate dry run needs no separate jail because no model runs or reads `brief.md`. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | — |
-| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | — |
+| OQ-MB2 | **Merged into [OQ-MB1](#OQ-MB1).** How many tasks the first round replays is one of that question's choices, since the number of tasks, the models and the limit cannot be chosen apart | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
+| OQ-MB3 | **Designer's decision; the owner may overturn this.** Every task has one control arm: the original's own model run again in the round. **Evidence:** the surroundings are not recorded, so a replay read against the recorded original cannot put a difference down to the model. **Rejected:** no control, which saves the control's cost and makes the comparison unreadable; two controls everywhere, kept as a paid extra on cheap coding tasks | 2026-11-18 | [Section 3.3](#33-varying-the-model-and-nothing-else) | - |
+| OQ-MB4 | **Merged.** The round's spending limit is part of [OQ-MB1](#OQ-MB1). Its second half, stopping one run at three times its original's cost, is asked on its own as [OQ-MB10](#OQ-MB10) | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
+| OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command; the no-model gate dry run needs no separate jail because no model runs or reads `brief.md`. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | - |
+| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | - |
 | OQ-MB8 | **Designer's decision; the owner may overturn this.** This stays a separate document from planning and model tiering, each linking the other. **Evidence:** that design changes how the loop runs and this one only reads what it has done; side-by-side reading of design documents has nothing to do with routing. **Rejected:** folding this in as that design's measuring stage | 2026-11-18 | [Section 6](#6-how-this-relates-to-planning-and-model-tiering) | ✅ |
-| OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.5](#55-where-packets-and-notes-are-kept) | — |
-| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | — |
+| OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.5](#55-where-packets-and-notes-are-kept) | - |
+| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | - |
 
 ## Open Questions
 
@@ -502,9 +502,9 @@ wait on them.
 
    You decide to try a round. Each shortlisted task is run again from its starting commit, once on the model that originally did it, as a control, and once on each other model you want to see. You then read one packet per task. Nothing has been replayed yet, so nobody knows whether a replay reproduces a gate pass or whether a packet is readable.
 
-   - **A — Two tasks, a small limit.** The cheapest coding task and the cheapest design task, with one other model each. Two packets.
-   - **B — About half the shortlist.** Several packets, some holding long design documents.
-   - **C — The whole shortlist.** One packet for every task, and the largest bill.
+   - **A - Two tasks, a small limit.** The cheapest coding task and the cheapest design task, with one other model each. Two packets.
+   - **B - About half the shortlist.** Several packets, some holding long design documents.
+   - **C - The whole shortlist.** One packet for every task, and the largest bill.
 
    The other model is yours to name.
 
@@ -515,15 +515,15 @@ wait on them.
    Blocked until you are ready to run a round. The choices inside each option are in [Section 8.1](#81-what-a-first-round-can-be-made-of).
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 2. 🔒 **OQ-MB5: Do you want to read the results without knowing which model made which?**
 
    You open a packet with three results side by side. You already hold views on these models. If each result is named, those views read along with you. If they are lettered, the cost must be hidden too, because a cheap result beside a dear one gives the model away.
 
-   - **A — Names shown.** Model and cost sit beside each result from the start.
-   - **B — Hidden until your notes are written.** Results are lettered and cost is on a second page. You write your notes, then open the key. You may open it first.
-   - **C — Hidden for design tasks only**, where taste weighs most; coding packets show names.
+   - **A - Names shown.** Model and cost sit beside each result from the start.
+   - **B - Hidden until your notes are written.** Results are lettered and cost is on a second page. You write your notes, then open the key. You may open it first.
+   - **C - Hidden for design tasks only**, where taste weighs most; coding packets show names.
 
    <!-- vantage: question id=OQ-MB5 blocked-on="owner-ready-to-run-a-round" leaning="Hidden until your notes are written (B): a rubric found while knowing the names inherits the views you already hold." -->
 
@@ -532,14 +532,14 @@ wait on them.
    Blocked until a round is approved; no packet exists before then.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 3. 🔒 **OQ-MB10: Should a replay that spends far more than its original be stopped?**
 
    You start a round and leave it. One replay, on a model that loops, passes three times what the original run cost and is still going. A replay has no time limit, so only money bounds it. Your standing rule for the loop's own work is that a budget is a target and never fails work. A replay lands nothing, and it is spending your money.
 
-   - **A — Stop it.** The run ends at three times its original's cost. The packet shows what it had produced, marked as stopped.
-   - **B — Mark it and let it run.** The packet shows it went over. Only the round's limit ends it, and other tasks may then not run.
+   - **A - Stop it.** The run ends at three times its original's cost. The packet shows what it had produced, marked as stopped.
+   - **B - Mark it and let it run.** The packet shows it went over. Only the round's limit ends it, and other tasks may then not run.
 
    <!-- vantage: question id=OQ-MB10 blocked-on="owner-ready-to-run-a-round" leaning="Stop it (A): a replay is a measurement and not work to deliver, and one looping run should not use up the money for the tasks behind it." -->
 
@@ -548,4 +548,4 @@ wait on them.
    Blocked until a round is approved.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_

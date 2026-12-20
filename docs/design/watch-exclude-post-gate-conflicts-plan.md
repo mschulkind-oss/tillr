@@ -1,5 +1,5 @@
 ---
-title: "Exclude post-gate review objections from drain-repeated-item-conflicts — implementation plan"
+title: "Exclude post-gate review objections from drain-repeated-item-conflicts - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-09
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 8d715a30c7de: one trunk-green build slice (wpg1) updating tools/tillr-watch/rules/drain-repeated-item-conflicts.toml to exclude routine post-gate review objections routed to design, adding regression coverage in tools/tillr-watch/repeated_item_conflicts_rule_test.go, and syncing yolo-packs/tillr/, with zero open-question waits."
 ---
 
-# Exclude post-gate review objections from `drain-repeated-item-conflicts` — implementation plan
+# Exclude post-gate review objections from `drain-repeated-item-conflicts` - implementation plan
 
 **Design:** [`watch-exclude-post-gate-conflicts.md`](./watch-exclude-post-gate-conflicts.md)
 **Tree surveyed at:** `8d715a30c7de` (2026-12-09)

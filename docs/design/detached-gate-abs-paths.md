@@ -1,5 +1,5 @@
 ---
-title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor (TILLR-8)"
+title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor ()"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-09
@@ -17,9 +17,9 @@ vantage:
   status-chip: true
 ---
 
-# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor (TILLR-8)
+# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor ()
 
-**Status:** 2026-12-09. Decided; implementation has not started. Mechanism decisions [`D-DGA1`](#D-DGA1) through [`D-DGA3`](#D-DGA3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `TILLR-8` and existing `tools/tillr-drain` seams), not owner rulings; the owner may overturn any of them. The single implementation task `dga1` lives in [`detached-gate-abs-paths-plan.md`](./detached-gate-abs-paths-plan.md).
+**Status:** 2026-12-09. Decided; implementation has not started. Mechanism decisions [`D-DGA1`](#D-DGA1) through [`D-DGA3`](#D-DGA3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `` and existing `tools/tillr-drain` seams), not owner rulings; the owner may overturn any of them. The single implementation task `dga1` lives in [`detached-gate-abs-paths-plan.md`](./detached-gate-abs-paths-plan.md).
 
 > **In short.** Normalize `--root` and `--store` with `filepath.Abs` in `loopFace` ([`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)) and normalize `gateDir`, `specPath`, every path field in `detachedGateSpec`, and `s.Root`-derived gate output environment paths with `filepath.Abs` in `startOrAttachDetachedGate` ([`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go)) before launching `--tillr-gate-supervisor` with `cmd.Dir = candidate.Worktree`, so relative startup flags never break detached gate startup.
 
@@ -29,9 +29,9 @@ vantage:
 
 **Cost.** Zero new binaries, zero store schema changes, zero new domain `.go` files in `tools/tillr-drain/drain/` (keeping `TestArchitecture` green), and zero change to behavior when callers already pass absolute paths.
 
-**Start at [Section 2](#2-path-normalization-contract)** — the two normalization seams, error handling, and regression tests.
+**Start at [Section 2](#2-path-normalization-contract)** - the two normalization seams, error handling, and regression tests.
 
-**Needs your ruling:** None. The filed request (`TILLR-8`) specifies `filepath.Abs` normalization across `--root`, `--store`, `specPath`, and `detachedGateSpec` path fields plus the regression test, and the loud-failure behavior follows the no-silent-fallbacks rule under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-DGA1`](#D-DGA1)–[`D-DGA3`](#D-DGA3) remain open to owner review and overturn.
+**Needs your ruling:** None. The filed request (``) specifies `filepath.Abs` normalization across `--root`, `--store`, `specPath`, and `detachedGateSpec` path fields plus the regression test, and the loud-failure behavior follows the no-silent-fallbacks rule under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-DGA1`](#D-DGA1)–[`D-DGA3`](#D-DGA3) remain open to owner review and overturn.
 
 **Reads with:** [Companion build plan](./detached-gate-abs-paths-plan.md) (`dga1` implementation slice) and [Operating rulings](../reference/operating-rulings.md) (no silent fallbacks and open-question gate).
 
@@ -96,10 +96,10 @@ Verified on `5dfc0cb0fc0e` on 2026-12-09:
 
 ## 4. Decision Ledger
 
-All entries below are **designer's decisions** (2026-12-09, synthesized from the filed request for Flapboard `TILLR-8`), not owner rulings; the owner may overturn any entry.
+All entries below are **designer's decisions** (2026-12-09, synthesized from the filed request for Flapboard ``), not owner rulings; the owner may overturn any entry.
 
 | ID | Decision | Provenance | Basis | Rejected |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-DGA1"></a>`D-DGA1` | **Normalize `--root` and resolved `--store` with `filepath.Abs` in `loopFace` (`tools/tillr-drain/main.go`), failing startup loudly on error.** | Designer (from filed request / `TILLR-8`), 2026-12-09 | Ensures every downstream consumer (`ProcessSteps`, `LaneStager`, `LoopConfig`, subprocesses) receives absolute `root` and `store` paths even when the loop is launched with `--root . --store .tillr/state.db`. | Normalizing only in `steps.go` (leaves other subprocesses and stager paths relative) or calling `filepath.EvalSymlinks` (fails on not-yet-created store paths and alters symlinked temp roots). |
-| <a id="D-DGA2"></a>`D-DGA2` | **Normalize `s.Root`-derived gate env paths, `gateDir`, `specPath`, `cmd.Dir`, and all non-empty path fields on `detachedGateSpec` (`Store`, `Cwd`, `StdinFile`, `StdoutFile`, `StderrFile`, `FaceFile`, `DoneFile`, `DetachedFile`) with `filepath.Abs` in `startOrAttachDetachedGate` (`tools/tillr-drain/drain/steps.go`), failing with `Externalf` on error and leaving empty optional fields empty.** | Designer (from filed request / `TILLR-8`), 2026-12-09 | Protects both CLI and direct `ProcessSteps` callers when `--tillr-gate-supervisor` (`superviseDetachedGate`, dispatched from `init()`) runs with `cmd.Dir = candidate.Worktree`, ensuring `gate.spec.json`, `gate.face.json` (live face), `gate.done.json`, stdio logs, and span/verdict outputs resolve identically across working directories. | Setting `cmd.Dir` to `s.Root` (fails when `s.Root` is empty and leaves `Store`/env paths relative) or normalizing only `specPath` (supervisor would still write `gate.face.json` and `gate.done.json` into `candidate.Worktree` instead of `gateDir`). |
-| <a id="D-DGA3"></a>`D-DGA3` | **Verify with a detached-gate supervisor regression test using relative `Root` and `Store` in `tools/tillr-drain/drain/` plus a `loopFace` normalization test in `tools/tillr-drain/`.** | Designer (from filed request / `TILLR-8`), 2026-12-09 | Exercises the real `--tillr-gate-supervisor` (`superviseDetachedGate`) launch with `cmd.Dir = candidate.Worktree` and locks down both the CLI boundary and `ProcessSteps` defense-in-depth seam. | Testing only a pure helper without invoking `--tillr-gate-supervisor`, which would not reproduce the `cmd.Dir = candidate.Worktree` failure mode. |
+| <a id="D-DGA1"></a>`D-DGA1` | **Normalize `--root` and resolved `--store` with `filepath.Abs` in `loopFace` (`tools/tillr-drain/main.go`), failing startup loudly on error.** | Designer (from filed request / ``), 2026-12-09 | Ensures every downstream consumer (`ProcessSteps`, `LaneStager`, `LoopConfig`, subprocesses) receives absolute `root` and `store` paths even when the loop is launched with `--root . --store .tillr/state.db`. | Normalizing only in `steps.go` (leaves other subprocesses and stager paths relative) or calling `filepath.EvalSymlinks` (fails on not-yet-created store paths and alters symlinked temp roots). |
+| <a id="D-DGA2"></a>`D-DGA2` | **Normalize `s.Root`-derived gate env paths, `gateDir`, `specPath`, `cmd.Dir`, and all non-empty path fields on `detachedGateSpec` (`Store`, `Cwd`, `StdinFile`, `StdoutFile`, `StderrFile`, `FaceFile`, `DoneFile`, `DetachedFile`) with `filepath.Abs` in `startOrAttachDetachedGate` (`tools/tillr-drain/drain/steps.go`), failing with `Externalf` on error and leaving empty optional fields empty.** | Designer (from filed request / ``), 2026-12-09 | Protects both CLI and direct `ProcessSteps` callers when `--tillr-gate-supervisor` (`superviseDetachedGate`, dispatched from `init()`) runs with `cmd.Dir = candidate.Worktree`, ensuring `gate.spec.json`, `gate.face.json` (live face), `gate.done.json`, stdio logs, and span/verdict outputs resolve identically across working directories. | Setting `cmd.Dir` to `s.Root` (fails when `s.Root` is empty and leaves `Store`/env paths relative) or normalizing only `specPath` (supervisor would still write `gate.face.json` and `gate.done.json` into `candidate.Worktree` instead of `gateDir`). |
+| <a id="D-DGA3"></a>`D-DGA3` | **Verify with a detached-gate supervisor regression test using relative `Root` and `Store` in `tools/tillr-drain/drain/` plus a `loopFace` normalization test in `tools/tillr-drain/`.** | Designer (from filed request / ``), 2026-12-09 | Exercises the real `--tillr-gate-supervisor` (`superviseDetachedGate`) launch with `cmd.Dir = candidate.Worktree` and locks down both the CLI boundary and `ProcessSteps` defense-in-depth seam. | Testing only a pure helper without invoking `--tillr-gate-supervisor`, which would not reproduce the `cmd.Dir = candidate.Worktree` failure mode. |

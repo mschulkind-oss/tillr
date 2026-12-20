@@ -1,4 +1,4 @@
-# The Claude Code backend — `claude`
+# The Claude Code backend - `claude`
 
 The adapter that runs the Claude Code command line headless (`claude -p`). It is the only
 way a drain can spend a Claude subscription, which pi cannot reach. Reference:
@@ -13,7 +13,7 @@ the adapter contract every backend shares is
 | `tillr-run claude-landing` | The delivery call ([`../../claude/landing.go`](../../claude/landing.go)): a stdio MCP server, the `PreToolUse` and `Stop` hooks, the transcript check and the config writer. Tested by [`../../claude/landing_test.go`](../../claude/landing_test.go). |
 | `tillr-run claude-quota` | One authenticated usage GET ([`../../claude/quota.go`](../../claude/quota.go)), no model tokens; five-hour and seven-day fractions used and UTC reset times. |
 | [`testdata/complete.jsonl`](./testdata/complete.jsonl) | A complete stream, written by hand to the measured line shapes, ending in a `result` line whose text ends in the `RESULT:` footer. |
-| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its footer and its `result` line — the negative control. |
+| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its footer and its `result` line - the negative control. |
 
 The fixtures carry invented ids and no account data. They were written from the line
 shapes measured on Claude Code 2.1.325, not captured from a run.

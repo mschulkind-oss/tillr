@@ -1,5 +1,5 @@
 ---
-title: "Forbid raw syscall.Kill and unix.Kill outside procgroup and proctest — implementation plan"
+title: "Forbid raw syscall.Kill and unix.Kill outside procgroup and proctest - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-08
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 32b64aa36b7f: two trunk-green build slices (rk1 adding proctest.SignalOwned and the Go AST raw-kill scanner with unit tests; rk2 migrating all 17 offending *_test.go files under tools/ and enabling *_test.go enforcement in TestNoDirectGroupKillOutsideHelper), with zero open-question waits."
 ---
 
-# Forbid raw `syscall.Kill` and `unix.Kill` outside `procgroup` and `proctest` — implementation plan
+# Forbid raw `syscall.Kill` and `unix.Kill` outside `procgroup` and `proctest` - implementation plan
 
 **Design:** [`forbid-raw-kill-outside-procgroup.md`](./forbid-raw-kill-outside-procgroup.md)
 **Tree surveyed at:** `32b64aa36b7f` (2026-12-08)
@@ -29,8 +29,8 @@ All decisions ([`D-RK1`](./forbid-raw-kill-outside-procgroup.md#D-RK1)–[`D-RK5
 ## Map and traps
 
 - **Preserve `TestNoDirectGroupKillOutsideHelper` name:** [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) binds all 16 `tools/*` read edges to this exact test name; keeping it avoids edge-file drift.
-- **Env-scrubbed / custom-`Env` reparented orphans:** In `tools/tillr-drain/drain/lane_children_test.go`, `tools/tillr-drain/drain/surviving_processes_test.go`, and `tools/tillr-drain/internal/procguard/surviving_processes_test.go`, the test spawns a backgrounded child with `Env = []string{}` (or custom `Env` omitting `TILLR_PROCTEST_OWNER`) via `cmd.Output()`, reparenting the child to PID 1. `proctest.Owned` returns `false` for those processes, so `proctest.Signal` would silently no-op and leak the child. Set `cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}` on the launcher `exec.Cmd` and signal `procgroup.Signal(cmd.Process.Pid, ...)` / `procgroup.Kill(cmd.Process.Pid)` (passing `cmd.Process.Pid`, which is the spawned process group's PGID — not the inner child's PID).
-- **`tools/tillr-drain` architecture rules (`TestArchitecture`):** `rk2` only edits existing `*_test.go` files in `tools/tillr-drain/drain/` and `tools/tillr-drain/internal/procguard/` — never add a new non-test `.go` file in `tools/tillr-drain/drain/`. Run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` on `rk2`.
+- **Env-scrubbed / custom-`Env` reparented orphans:** In `tools/tillr-drain/drain/lane_children_test.go`, `tools/tillr-drain/drain/surviving_processes_test.go`, and `tools/tillr-drain/internal/procguard/surviving_processes_test.go`, the test spawns a backgrounded child with `Env = []string{}` (or custom `Env` omitting `TILLR_PROCTEST_OWNER`) via `cmd.Output()`, reparenting the child to PID 1. `proctest.Owned` returns `false` for those processes, so `proctest.Signal` would silently no-op and leak the child. Set `cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}` on the launcher `exec.Cmd` and signal `procgroup.Signal(cmd.Process.Pid, ...)` / `procgroup.Kill(cmd.Process.Pid)` (passing `cmd.Process.Pid`, which is the spawned process group's PGID - not the inner child's PID).
+- **`tools/tillr-drain` architecture rules (`TestArchitecture`):** `rk2` only edits existing `*_test.go` files in `tools/tillr-drain/drain/` and `tools/tillr-drain/internal/procguard/` - never add a new non-test `.go` file in `tools/tillr-drain/drain/`. Run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` on `rk2`.
 - **AST edge cases:** Unwrap `*ast.ParenExpr` around PID and signal expressions; detect both `"syscall"` and `"golang.org/x/sys/unix"` import aliases (ignoring `_` and `.`); treat `syscall.Signal(0)` / `unix.Signal(0)` / `0` as liveness probe `0`; treat `os.Getpid()` (using `"os"` import aliases) as allowed self-crash.
 - **Formatting and pack mirror:** Both slices touch `tools/tillr*`, so run `just format` (after `git add`) and `just pack-sync`, committing the synced [`yolo-packs/tillr`](../../yolo-packs/tillr/) mirror in the same commit.
 

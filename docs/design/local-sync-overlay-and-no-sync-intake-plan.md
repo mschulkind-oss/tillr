@@ -1,5 +1,5 @@
 ---
-title: "Per-drain .tillr/local.toml sync overlay and no-sync intake_sources — implementation plan"
+title: "Per-drain .tillr/local.toml sync overlay and no-sync intake_sources - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-10
@@ -9,12 +9,12 @@ depends-on:
 summary: "Surveyed at commit 477902f3f831: two sequential build slices (lso1 for settings overlay and tillr-item sync no-op/no-sync-* handling; lso2 for tillr-drain loop flags, skip behavior, and live-reload overlay preservation) with zero open-question waits."
 ---
 
-# Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources` — implementation plan
+# Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources` - implementation plan
 
 **Design:** [`local-sync-overlay-and-no-sync-intake.md`](./local-sync-overlay-and-no-sync-intake.md)
 **Tree surveyed at:** `477902f3f831` (2026-12-10)
 
-All decisions ([`D-LSO1`](./local-sync-overlay-and-no-sync-intake.md#D-LSO1)–[`D-LSO5`](./local-sync-overlay-and-no-sync-intake.md#D-LSO5)) are designer's decisions (synthesized from the `TILLR-38` operator request and code inspection), which the owner may overturn. Both tasks wait on zero open questions.
+All decisions ([`D-LSO1`](./local-sync-overlay-and-no-sync-intake.md#D-LSO1)–[`D-LSO5`](./local-sync-overlay-and-no-sync-intake.md#D-LSO5)) are designer's decisions (synthesized from the `` operator request and code inspection), which the owner may overturn. Both tasks wait on zero open questions.
 
 ## Ground truth on HEAD (`477902f3f831`)
 

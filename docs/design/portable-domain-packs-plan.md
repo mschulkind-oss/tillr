@@ -1,5 +1,5 @@
 ---
-title: "Portable domain packs — implementation plan"
+title: "Portable domain packs - implementation plan"
 author: "Agent"
 date: 2026-12-08
 status: accepted
@@ -17,7 +17,7 @@ vantage:
   status-chip: true
 ---
 
-# Portable domain packs — implementation plan
+# Portable domain packs - implementation plan
 
 **Design:** [`portable-domain-packs.md`](./portable-domain-packs.md)
 **Tree surveyed at:** `1124b867c124` (2026-12-08)

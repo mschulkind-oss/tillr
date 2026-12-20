@@ -1,4 +1,4 @@
-# The agy backend — `agy`
+# The agy backend - `agy`
 
 The adapter for a harness whose **effort is part of the model id** and whose stream is
 **one envelope, not a JSONL stream**. Those are the two properties a policy schema and a
@@ -11,7 +11,7 @@ stream-shaped extractor are most likely to assume by accident. Reference:
 | `ending-guard` | The node ending contract (`TILLR_NODE_ENDING_CONTRACT`): applicability, the nudge, the satisfied check, and the `record` helper an AGY seat runs. |
 | `extract-report` | The dialect: the envelope in, `report.md` out. |
 | [`testdata/complete.json`](./testdata/complete.json) | A complete envelope, ending in the `RESULT:` footer. |
-| [`testdata/truncated.json`](./testdata/truncated.json) | A valid envelope whose answer stops before the footer — the negative control. |
+| [`testdata/truncated.json`](./testdata/truncated.json) | A valid envelope whose answer stops before the footer - the negative control. |
 | [`testdata/ending-guard.test.sh`](./testdata/ending-guard.test.sh) | The guard's tests, run with `sh`, against [`testdata/fake-agy.sh`](./testdata/fake-agy.sh) as the harness. |
 
 ## What the adapter does
@@ -121,16 +121,16 @@ candidate are unaffected.
 
 ## Silent-failure signatures
 
-- **`status: SUCCESS`, empty `response`, zero usage** — a print timeout. The run reported
+- **`status: SUCCESS`, empty `response`, zero usage** - a print timeout. The run reported
   success and did nothing; the extractor says so on stderr.
-- **`status: SUCCESS`, empty `response`, real usage, non-empty `denied_actions`** — a tool
+- **`status: SUCCESS`, empty `response`, real usage, non-empty `denied_actions`** - a tool
   call the run could not ask permission for. The extractor names the denied actions on
   stderr.
-- **`status: SUCCESS` with no `RESULT:` line, exit 0, and a judge verdict** — a judge that wrote
+- **`status: SUCCESS` with no `RESULT:` line, exit 0, and a judge verdict** - a judge that wrote
   `artifacts/verdict.json` (a JSON object with an `outcome` or `verdict` key) is complete: the
   extractor takes `--verdict-file` and certifies the run. Any other exit-0 run without the
   footer, or a missing, malformed or keyless verdict, stays `complete: no`.
-- **An envelope that is not JSON at all** — a harness that died before answering. The
+- **An envelope that is not JSON at all** - a harness that died before answering. The
   extractor writes a report with `complete: no` and exits 4.
 - **A truncated answer** is a partial `response`, not a partial object: the whole envelope
   arrives at the end of the run, so this dialect's truncation is the context cap, which is

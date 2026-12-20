@@ -1,5 +1,5 @@
 ---
-title: "The gate — decisions on after-merge proof, lane bases, fixers, and drift"
+title: "The gate - decisions on after-merge proof, lane bases, fixers, and drift"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# The gate — decisions on after-merge proof, lane bases, fixers, and drift
+# The gate - decisions on after-merge proof, lane bases, fixers, and drift
 
 Topic file extracted from [`docs/reference/gate.md`](../gate.md#the-designers-decisions).
 

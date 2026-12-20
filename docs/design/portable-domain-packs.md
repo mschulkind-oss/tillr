@@ -30,7 +30,7 @@ vantage:
 
 **Start at [§2](#2-domain-pack-layout-and-packslock)** for the pack layout and pinning rules, and [§5](#5-peer-packs-git-landing-extracted-vs-chart) for the `git-landing` vs. `chart` comparison.
 
-**Needs your ruling:** None — [`OQ-PDP1`](#OQ-PDP1) is withdrawn and superseded by designer decision [`D-PDP4`](#D-PDP4) (all five designer's decisions [`D-PDP1`](#D-PDP1)–[`D-PDP5`](#D-PDP5) may be overturned by the owner); umbrella format choice [`OQ-DDP1`](./declarative-domain-policy.md#OQ-DDP1) is already settled in [`D-DDP5`](./declarative-domain-policy.md#D-DDP5).
+**Needs your ruling:** None - [`OQ-PDP1`](#OQ-PDP1) is withdrawn and superseded by designer decision [`D-PDP4`](#D-PDP4) (all five designer's decisions [`D-PDP1`](#D-PDP1)–[`D-PDP5`](#D-PDP5) may be overturned by the owner); umbrella format choice [`OQ-DDP1`](./declarative-domain-policy.md#OQ-DDP1) is already settled in [`D-DDP5`](./declarative-domain-policy.md#D-DDP5).
 
 **Reads with:** [`declarative-domain-policy.md`](./declarative-domain-policy.md) (umbrella boundary), [`gascity-borrowing.md`](../research/gascity-borrowing.md) (Gas City Packs v2 audit), [`declarative-review-loops.md`](./declarative-review-loops.md) (P1), [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (P2), and [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (charter split).
 
@@ -87,7 +87,7 @@ version = "sha:9f2c8b4e1a7d3c6e5b0a8f1d2e3c4b5a6d7e8f9a"
 - **Lockfile (`packs.lock`, committed to the repo):** Records the flattened transitive closure of every imported pack: `(binding, source, subpath, resolved_sha, tree_sha256)`.
 - **Zero silent network fetches ([`D-PDP3`](#D-PDP3)):** `tillr drain` and `tillr-gate` **never** run `git fetch` or float against a branch. Only explicit `tillr pack sync` / `tillr pack lock` touches the network, invoking the system `git` binary so `yolo-git` broker permissions apply transparently.
 - **Cache location:** Extracted content-addressed pack trees live under `$XDG_CACHE_HOME/tillr/packs/` on a host or the jail's configured durable cache root (never `/tmp`).
-- **Diamond conflict rule:** Two transitive imports naming the same `(source, subpath)` at different commit SHAs fail loudly at resolution time — never silently picking one.
+- **Diamond conflict rule:** Two transitive imports naming the same `(source, subpath)` at different commit SHAs fail loudly at resolution time - never silently picking one.
 
 ---
 
@@ -98,9 +98,9 @@ Borrowed from Gas City's binding-qualified namespacing and `[[patches.agent]]`:
 1. **Qualified identity (`<binding>.<name>`):** Every imported workflow, loop, escalation hold, check, and prompt fragment is addressed by its consumer-chosen binding (`org_review.security-check`). Two packs defining `reviewer` never collide.
 2. **Pack `[defaults]`:** Fills unset fields on discovered items in the pack (e.g., default `check_timeout = "5m"`, default `append_fragments = ["repo-conventions"]`) without repeating them on every file.
 3. **No-fork `[[patches.*]]` overrides:** Consumers customize an imported pack without copying or forking it:
-   - `[[patches.loop]]` — override `seat`, `check_timeout`, `infra_retry_max`, `description_file`, or `vars` on a target `<binding>.<loop-id>`.
-   - `[[patches.escalation]]` — override `on_timeout`, `timeout`, or append/reorder optional rungs on a target `<binding>.<ladder-id>`.
-   - `[[patches.check]]` — disable an optional check (`enabled = false`) or adjust timeout; `--strict` attestation mode forbids user-local overrides from disabling required org checks.
+   - `[[patches.loop]]` - override `seat`, `check_timeout`, `infra_retry_max`, `description_file`, or `vars` on a target `<binding>.<loop-id>`.
+   - `[[patches.escalation]]` - override `on_timeout`, `timeout`, or append/reorder optional rungs on a target `<binding>.<ladder-id>`.
+   - `[[patches.check]]` - disable an optional check (`enabled = false`) or adjust timeout; `--strict` attestation mode forbids user-local overrides from disabling required org checks.
    - Targeting a nonexistent `<binding>.<id>` is a hard validation error (catches silent drift when bumping a pack SHA).
 4. **Precedence (lowest to highest):** Transitive imports (lexicographical binding order) -> direct `[imports]` -> repo-local files and `[[patches.*]]` -> user-local seat policy (seat-to-model mapping only; packs never hijack local API keys or quota shares, [`D-PDP1`](#D-PDP1)).
 
@@ -175,7 +175,7 @@ Once P3 lands, `tillr` core ships **zero** Git-landing logic outside the embedde
 
 ## 7. Open Questions
 
-None — [`OQ-PDP1`](#OQ-PDP1) is withdrawn under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and superseded by designer decision [`D-PDP4`](#D-PDP4) in the [Decision Ledger](#decision-ledger) below (the owner may overturn it).
+None - [`OQ-PDP1`](#OQ-PDP1) is withdrawn under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and superseded by designer decision [`D-PDP4`](#D-PDP4) in the [Decision Ledger](#decision-ledger) below (the owner may overturn it).
 
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Declare tillr-watch build edge for tillr-run/run in go-test-edges.json — implementation plan"
+title: "Declare tillr-watch build edge for tillr-run/run in go-test-edges.json - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-10
@@ -9,7 +9,7 @@ depends-on:
 summary: "Surveyed at commit 55537542cb5f: single-commit build slice (rwbe1) adding github.com/mschulkind-oss/tillr-watch to builds and build_tests for TestTriageExecRecordTriageWritesToRelativeStore under github.com/mschulkind-oss/tillr-run/run in tools/gate/go-test-edges.json plus a Landlock policy regression subtest, with zero open-question waits."
 ---
 
-# Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json` — implementation plan
+# Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json` - implementation plan
 
 **Design:** [`tillr-run-watch-build-edge.md`](./tillr-run-watch-build-edge.md)
 **Tree surveyed at:** `55537542cb5f` (2026-12-10)

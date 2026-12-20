@@ -1,4 +1,4 @@
-# Request for comments — `tillr` for AutoQA and Product QA
+# Request for comments - `tillr` for AutoQA and Product QA
 
 > **This is a task brief, not a briefing.** Hand it to the agent dispatched to review these
 > surfaces and write comments, and to nothing else. It shipped as a pack briefing once, which
@@ -6,7 +6,7 @@
 > instead of doing its job; a briefing is a house rule, and this is one review assignment.
 
 You are reviewing `tillr` from the **Product QA** and **AutoQA** side. **Your deliverable is
-design comments and concrete integration requirements only — do not edit tillr source, do not
+design comments and concrete integration requirements only - do not edit tillr source, do not
 write tillr tests, and do not commit to tillr.** (If you are running inside your own project's
 repository, record your reply in a tracked design document there so the owner can relay it, as
 [`tillr-designs`](../skills/tillr-designs/SKILL.md) describes.)
@@ -20,7 +20,7 @@ needs from tillr now:
   (`~/.local/share/tillr/docs/design/tillr-separable-parts.md`).
 - **AutoQA** ([`docs/design/tillr-autoqa.md`](../../../docs/design/tillr-autoqa.md),
   `~/.local/share/tillr/docs/design/tillr-autoqa.md`) is tillr's own exploratory self-testing
-  design — currently iceboxed on the roadmap, while sharing the same standalone store, runner,
+  design - currently iceboxed on the roadmap, while sharing the same standalone store, runner,
   verdict, and inspection seams.
 
 ## What is settled and built today
@@ -68,7 +68,7 @@ What a reviewer can rely on:
    remain open (`deferJudge` two-pass settlement and `SQLITE_BUSY` lock-timeout retry/fault
    handling). Companion `<topic>-plan.md` files, mandatory code diff
    review, the compliance officer, whole-life item graphs, and log-per-item storage are proposed
-   only — do not assume them.
+   only - do not assume them.
 
 ## How to inspect and try the pieces
 
@@ -94,7 +94,7 @@ numbered comments on the five areas that matter now:
 1. **Store, events, and read views for your own gates and verdicts.** To drive your own
    reproduction commands, gates, `complete-item` hooks, or `tillr item verdict`, `judge`, and
    `decision` flows, what exact records, event kinds, correlation IDs, cursor guarantees, or
-   `tillr view` / `tillr store` read outputs do you still need — or find missing, underspecified,
+   `tillr view` / `tillr store` read outputs do you still need - or find missing, underspecified,
    or awkward when you run them? For agent verdicts, test against a selected workflow whose
    evaluator lists the stored criterion class in `judge_classes`. The verdict is bound to
    that step and the exact candidate, not to a renewable approval.
@@ -104,13 +104,13 @@ numbered comments on the five areas that matter now:
    private files or querying SQLite directly? Where do `tillr item apply`, `tillr item request`,
    `tillr item list`, `tillr item show`, `tillr item mail`, or `definition.json` hooks fall
    short?
-3. **Which parts you would depend on first.** In what order would you adopt tillr's pieces — for
+3. **Which parts you would depend on first.** In what order would you adopt tillr's pieces - for
    example, standalone `tillr-store` + `tillr-item` + `tillr-run`, `tillr-drain loop` under a
    custom non-landing charter like `recorded-verdict`, no-store `tillr-gate` checks, or
-   `tillr-view` — and which pieces can stay out of your first integration?
+   `tillr-view` - and which pieces can stay out of your first integration?
 4. **What would break you if it changed.** Which exact CLI flags, exit codes, record fields,
    event payloads, `TILLR_*` environment variables, directory paths, or state transitions would
-   break your pipeline if tillr changed them without a version bump — including anything
+   break your pipeline if tillr changed them without a version bump - including anything
    currently marked internal in `tillr-separable-parts.md` Section 2.2 that you find yourself
    forced or tempted to touch?
 5. **Running and debugging a drain in a repository without direct access.** The owner highlighted

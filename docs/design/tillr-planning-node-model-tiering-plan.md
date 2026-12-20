@@ -1,5 +1,5 @@
 ---
-title: "Plan first, then spend each model where it is enough — implementation plan"
+title: "Plan first, then spend each model where it is enough - implementation plan"
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -10,7 +10,7 @@ vantage:
   status-chip: true
 ---
 
-# Plan first, then spend each model where it is enough — implementation plan
+# Plan first, then spend each model where it is enough - implementation plan
 
 **Design:** [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)
 **Design stamped at:** `b6caf9926889d59165737593c0b9d7b409417cc5`
@@ -44,7 +44,7 @@ Already implemented and verified on trunk at `ff42e504b5a1` (landed in `8accdd53
 
 - **After:** none
 - **Seat:** build
-- **Cancelled by ruling:** `docs/design/tillr-planning-node-model-tiering.md#D-PT8` — designer's reconciliation on 2026-12-16 (not an owner ruling; owner may overturn): all three criteria (`c1`–`c3`) for [`D-PT8`](./tillr-planning-node-model-tiering.md#D-PT8) and [`OQ-PT3`](./tillr-planning-node-model-tiering.md#OQ-PT3) already landed on trunk in `8accdd53`, and subsequent trunk commits (`fa315f5b` and `planAllowsQuickWay` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) deliberately retired the stale `needs-companion-plan-slice:` and `do-it-now` strings formerly listed in `c2`, leaving no remaining repository diff for this task.
+- **Cancelled by ruling:** `docs/design/tillr-planning-node-model-tiering.md#D-PT8` - designer's reconciliation on 2026-12-16 (not an owner ruling; owner may overturn): all three criteria (`c1`–`c3`) for [`D-PT8`](./tillr-planning-node-model-tiering.md#D-PT8) and [`OQ-PT3`](./tillr-planning-node-model-tiering.md#OQ-PT3) already landed on trunk in `8accdd53`, and subsequent trunk commits (`fa315f5b` and `planAllowsQuickWay` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) deliberately retired the stale `needs-companion-plan-slice:` and `do-it-now` strings formerly listed in `c2`, leaving no remaining repository diff for this task.
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./packsync ./setupcheck && go -C tools/tillr-item test ./item -run 'TestRequestWorkflowCheck|TestBundledWorkflows' && go -C tools/tillr-drain test ./drain -run 'TestPlanBrief|TestPlannedVerifyReturnsThenHoldsForRepeatedFinding|TestPlannedRequestDesignAmendmentRoutesDesignBeforeBuild|TestDeliveryParse'`
 - **Criteria:**
@@ -54,12 +54,12 @@ Already implemented and verified on trunk at `ff42e504b5a1` (landed in `8accdd53
 
 ### Task t2: Reconcile runtime item-plan persistence and graduate the design after the open question settles
 
-Implement the owner's ruling on [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) ([`tillr-planning-node-model-tiering.md` Section 9](./tillr-planning-node-model-tiering.md#9-alternatives-considered)) and graduate [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md) and [`tillr-planning-node-model-tiering-plan.md`](./tillr-planning-node-model-tiering-plan.md) to `stage: BUILT`. Under Option A (designer leaning — the item's page only, as built), make no store or candidate-commit change beyond recording the owner's dated verbatim ruling in [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)'s Decision Ledger and closing [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7); under Option B (commit a short runtime plan document in the item's commit), write and stage the bounded runtime piece-plan document in `tools/tillr-drain` (keeping new domain code in `tools/tillr-drain/internal/`, zero new `.go` files in `drain/`, `<= 10`-line `*_bridge.go` wrappers, and `struct Loop` within `TestArchitecture` ceilings) with loop test coverage and `just pack-sync`. In both cases, confirm [`OQ-PT3`](./tillr-planning-node-model-tiering.md#OQ-PT3) and [`D-PT8`](./tillr-planning-node-model-tiering.md#D-PT8) remain marked `✅` in [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)'s Decision Ledger and stamp `stage: BUILT` (`status: implemented`) on both documents.
+Implement the owner's ruling on [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) ([`tillr-planning-node-model-tiering.md` Section 9](./tillr-planning-node-model-tiering.md#9-alternatives-considered)) and graduate [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md) and [`tillr-planning-node-model-tiering-plan.md`](./tillr-planning-node-model-tiering-plan.md) to `stage: BUILT`. Under Option A (designer leaning - the item's page only, as built), make no store or candidate-commit change beyond recording the owner's dated verbatim ruling in [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)'s Decision Ledger and closing [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7); under Option B (commit a short runtime plan document in the item's commit), write and stage the bounded runtime piece-plan document in `tools/tillr-drain` (keeping new domain code in `tools/tillr-drain/internal/`, zero new `.go` files in `drain/`, `<= 10`-line `*_bridge.go` wrappers, and `struct Loop` within `TestArchitecture` ceilings) with loop test coverage and `just pack-sync`. In both cases, confirm [`OQ-PT3`](./tillr-planning-node-model-tiering.md#OQ-PT3) and [`D-PT8`](./tillr-planning-node-model-tiering.md#D-PT8) remain marked `✅` in [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)'s Decision Ledger and stamp `stage: BUILT` (`status: implemented`) on both documents.
 
 - **After:** t1
 - **Seat:** build
 - **Waits on questions:**
-  - [`docs/design/tillr-planning-node-model-tiering.md#OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) — decides whether an item's runtime piece plan stays on the item's page from store records only (Option A) or is also committed as a document in the item's commit (Option B)
+  - [`docs/design/tillr-planning-node-model-tiering.md#OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) - decides whether an item's runtime piece plan stays on the item's page from store records only (Option A) or is also committed as a document in the item's commit (Option B)
 - **Verify:** `uvx vantage-check docs/design/tillr-planning-node-model-tiering.md docs/design/tillr-planning-node-model-tiering-plan.md && tools/gate/repo-gate documents && tools/gate/repo-gate design-citations`
 - **Criteria:**
   - **c1:** Runtime piece-plan persistence matches the option ruled in [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) (zero extra committed files per split item under Option A; a committed runtime plan document covered by `tools/tillr-drain` tests, `TestArchitecture`, and `just pack-sync` under Option B).

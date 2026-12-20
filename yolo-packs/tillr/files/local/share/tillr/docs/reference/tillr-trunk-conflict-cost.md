@@ -2,8 +2,7 @@
 title: "Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents"
 status: accepted
 stage: CURRENT
-updated: 2026-12-08
-next: "All three tasks (tcc1 in 95bd48b0, tcc2 in 93020db8, tcc3 in 4b9fecdb) are built on main and verified against 378b6576022d; ready to graduate to docs/reference/."
+updated: 2026-12-20
 depends-on:
   - ../design/landing-principles.md
   - ../design/tillr-conflict-avoidance-and-repair.md
@@ -18,7 +17,7 @@ tags:
   - gate
   - conflict
   - rebase
-  - design
+  - reference
 summary: "Reconciles the 2026-12-01 measurement (119 conflict refusals across 87 items, 7,970 minutes refusal-to-next-outcome) against HEAD (378b6576022d) and the eighteen landing principles. Rejects unconditional last-step build/verify rebases under the trunk-activity rule, ships in-place conflict repair on verified candidates instead of restarting planned builds at plan (tcc1 built in 95bd48b0 alongside non-cfix Go verdict inheritance), extends worktree-free pre-gate merge-tree checks to pre-verify with a live detached-gate reattach regression test (tcc2 built in 93020db8), and settles and ships shared-document append-tail splits under OQ-TCC1 Option A (12efcd7a; tcc3 built in 4b9fecdb) after pre-dispatch ReasonPathHeld removal (f2217ef5)."
 vantage:
   status-chip: true
@@ -26,9 +25,9 @@ vantage:
 
 # Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents
 
-> **Delivered copy.** This is `docs/reference/tillr-trunk-conflict-cost.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-trunk-conflict-cost.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-trunk-conflict-cost.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-trunk-conflict-cost.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** 2026-12-08, verified at `378b6576022d`. Decisions [`D-TCC1`](#D-TCC1) through [`D-TCC4`](#D-TCC4) and [`OQ-TCC1`](#OQ-TCC1) (Option A, pruned in `12efcd7a` under the [open-question gate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) in the [Decision Ledger](#decision-ledger) are designer's decisions from a filed operator request that the owner may overturn; zero open questions remain. Companion build plan: [`tillr-trunk-conflict-cost-plan.md``tillr-trunk-conflict-cost-plan.md` (all three tasks — `tcc1` in `95bd48b0`, `tcc2` in `93020db8`, and `tcc3` in `4b9fecdb` — are built on `main`).
+**Status:** 2026-12-08, verified at `378b6576022d`. Decisions [`D-TCC1`](#D-TCC1) through [`D-TCC4`](#D-TCC4) and [`OQ-TCC1`](#OQ-TCC1) (Option A, pruned in `12efcd7a` under the [open-question gate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) in the [Decision Ledger](#decision-ledger) are designer's decisions from a filed operator request that the owner may overturn; zero open questions remain. All three implementation tasks (`tcc1` in `95bd48b0`, `tcc2` in `93020db8`, and `tcc3` in `4b9fecdb`) are built on `main`.
 
 > **In short.** Unconditional last-step rebases inside `build` or `verify` fail the trunk-activity rule and are rejected; instead, verified candidates repair conflicts in place rather than restarting at `plan` (`tcc1`, built in `95bd48b0` with Go package verdict inheritance across non-`-cfix` conflict returns), existing worktree-free `merge-tree` checks extend to pre-verify (`tcc2`, built in `93020db8`), and shared-document append tails are split under [`OQ-TCC1`](#OQ-TCC1) Option A (`tcc3`, built in `4b9fecdb`, alongside `339795ff` for [`tillr-utility-contracts.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md)).
 
@@ -40,7 +39,7 @@ vantage:
 
 **Start at [§2](#2-no-last-step-rebase-in-build-or-verify-d-tcc1)** for the four decisions, [§6](#6-audit-against-landing-principles) for the principles audit, and [§7](#7-follow-up-build-items) for the build items.
 
-**Reads with:** [implementation plan`tillr-trunk-conflict-cost-plan.md` (all three tasks built: `tcc1` in `95bd48b0`, `tcc2` in `93020db8`, `tcc3` in `4b9fecdb`), [`landing-principles.md`](../design/landing-principles.md) (the eighteen standing principles), [`tillr-conflict-avoidance-and-repair.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md) (prior 2026-11-25 conflict audit; [`OQ-CAR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) built in `339795ff`, [`OQ-CAR2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2)–[`OQ-CAR3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) settled), [`tillr-shared-path-serialization.md`](tillr-shared-path-serialization.md) (first-write base refresh, overlap pre-gate rebase, and removal of pre-dispatch `ReasonPathHeld` in `f2217ef5`), [`tillr-verifier-judgment-across-rebase.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-verifier-judgment-across-rebase.md) ([Principle 18](../design/landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree) carry-over, built in `d90a0b77` and `d24bb8f0` and graduated to `CURRENT`), and [`tillr-green-trunk-worker-rebase.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-green-trunk-worker-rebase.md) (why raw worker `git rebase` causes `base_sha` drift, built and graduated in `2ebbeca8`).
+**Reads with:** [`landing-principles.md`](../design/landing-principles.md) (the eighteen standing principles), [`tillr-conflict-avoidance-and-repair.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md) (prior 2026-11-25 conflict audit; [`OQ-CAR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) built in `339795ff`, [`OQ-CAR2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2)–[`OQ-CAR3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) settled), [`tillr-shared-path-serialization.md`](tillr-shared-path-serialization.md) (first-write base refresh, overlap pre-gate rebase, and removal of pre-dispatch `ReasonPathHeld` in `f2217ef5`), [`tillr-verifier-judgment-across-rebase.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-verifier-judgment-across-rebase.md) ([Principle 18](../design/landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree) carry-over, built in `d90a0b77` and `d24bb8f0` and graduated to `CURRENT`), and [`tillr-green-trunk-worker-rebase.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-green-trunk-worker-rebase.md) (why raw worker `git rebase` causes `base_sha` drift, built and graduated in `2ebbeca8`).
 
 ---
 
@@ -172,7 +171,7 @@ Thirty-eight of the 119 conflicts touched **shared documents only**: [`docs/desi
 
 ## 7. Follow-up build items
 
-### 7.1 Net-new build items in [`tillr-trunk-conflict-cost-plan.md``tillr-trunk-conflict-cost-plan.md`
+### 7.1 Net-new build items (`tcc1`–`tcc3`, built)
 
 1. **`tcc1` — In-place conflict repair for workflow candidates and non-`-cfix` Go verdict inheritance (built in `95bd48b0`):**
    - Added `conflictBuildReturn(e)` and `buildStageForConflictReturn` in [`tools/tillr-drain/drain/worker_session.go`](../../tillr-drain/drain/worker_session.go), wired through [`plan.go`](../../tillr-drain/internal/planner/plan.go), [`returned.go`](../../tillr-drain/drain/returned.go), [`stage.go`](../../tillr-drain/drain/stage.go), and [`loop.go`](../../tillr-drain/drain/loop.go) so a first `RefusalConflict` (`!e.Restart`) retains the workflow graph at its build stage with the pinned candidate and conflict markers instead of restarting `planned-build@v1` at `plan`.

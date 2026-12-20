@@ -64,7 +64,7 @@ read sandboxing and caching architecture), and [Operating rulings](./operating-r
 - **`GOCACHEPROG`:** Go's external build-cache helper protocol (`cmd/go/internal/cacheprog`), a
   JSON-lines stdin/stdout protocol supporting `get`, `put`, and `close` commands.
 - **`modindex`:** Go's package-index cache (`cmd/go/internal/modindex`) that serializes scanned
-  package metadata — including directory `EACCES` errors — into `GOCACHE` keyed by directory path
+  package metadata - including directory `EACCES` errors - into `GOCACHE` keyed by directory path
   and metadata rather than Landlock policy.
 - **Read-through overlay:** A cache layer (`tillr-gate gocache-overlay`) that serves hits from a
   private read-write directory first, falls back read-only to a shared cache directory, and writes
@@ -215,7 +215,7 @@ Before `d5aa2486`, `landlock.BuildPolicy` added `opts.GoCacheDir` via `addRW` an
 passed `os.Environ()` unchanged to `syscall.Exec`. Whenever a Landlocked test binary invoked `go`
 (`go list`, `go build`, or `go test`) against a package outside its Landlock `ReadOnly` allowlist,
 Go's `cmd/go/internal/modindex` (`openIndexPackage`) serialized the resulting `permission denied`
-error into a shared `*-d` cache entry keyed only by directory path and mtime — poisoning later
+error into a shared `*-d` cache entry keyed only by directory path and mtime - poisoning later
 un-Landlocked `go-affected` and `go test` runs with `[setup failed]`.
 
 Two simpler alternatives were rejected:

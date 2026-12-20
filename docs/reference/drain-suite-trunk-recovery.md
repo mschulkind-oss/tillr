@@ -1,5 +1,5 @@
 ---
-title: "Drain suite trunk recovery — keeping the drain test suite hermetic, lock-safe, and diagnosable"
+title: "Drain suite trunk recovery - keeping the drain test suite hermetic, lock-safe, and diagnosable"
 status: accepted
 stage: CURRENT
 verified: 2026-12-01
@@ -16,7 +16,7 @@ tags: [tillr, drain, gate, testing, recovery, reference]
 summary: "How the tools/tillr-drain test suite stays hermetic, free of SQLite write-lock I/O, and aligned with current loop contracts, and how trunk-proof sharding, per-test pinning, and fixer linking behave when the suite runs under load."
 ---
 
-# Drain suite trunk recovery — keeping the drain test suite hermetic, lock-safe, and diagnosable
+# Drain suite trunk recovery - keeping the drain test suite hermetic, lock-safe, and diagnosable
 
 **Status:** Verified 2026-12-01 against `60b476c487c91764590354b50bcec0e65823ff93`.
 

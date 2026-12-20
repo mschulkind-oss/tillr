@@ -1,5 +1,5 @@
 ---
-title: "A red trunk proof is repaired even while newer landings keep touching the failing check's inputs — build plan"
+title: "A red trunk proof is repaired even while newer landings keep touching the failing check's inputs - build plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-05
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# A red trunk proof is repaired even while newer landings keep touching the failing check's inputs — build plan
+# A red trunk proof is repaired even while newer landings keep touching the failing check's inputs - build plan
 
 **Design:** [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md)
 **Design stamped at:** `6d2ab6b86240ad92c48ee590fc12015e595523f8`

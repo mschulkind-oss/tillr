@@ -35,7 +35,7 @@ vantage:
 **Status:** Verified 2026-12-08 against `9baf86462b8ad7b3d25e614118b7f18e0f4d8c4b`. Both defense
 layers are built on `main` (`5f367f4d` for exit-4 classification and non-retryable hold routing;
 `29c5d590` for the broadened pre-gate ancestry guard). Designer's decisions [`D-GNA1`](#D-GNA1)
-through [`D-GNA4`](#D-GNA4) (synthesized from Flapboard TILLR-15 and standing rulings; open to
+through [`D-GNA4`](#D-GNA4) (synthesized from Flapboard  and standing rulings; open to
 owner overturn) are preserved in [Why it's this way](#5-why-its-this-way).
 
 When a candidate's recorded `base_sha` is not an ancestor of its `head_sha`, `tillr-gate checks`
@@ -105,7 +105,7 @@ onto `BaseSHA`.
 
 ---
 
-## 2. Layer 1 — Pre-gate ancestry guard
+## 2. Layer 1 - Pre-gate ancestry guard
 
 Before `Loop.verifyStepOnce` ([`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go))
 invokes `Steps.Gate`, it enforces ancestry on every candidate with non-empty `Worktree`, `BaseSHA`,
@@ -127,9 +127,9 @@ and `HeadSHA` ([`D-GNA2`](#D-GNA2)):
      `Loop.verifyStepOnce` routes the candidate to `conflictFix`. On disjoint history or a
      non-conflict replay error, `Loop` holds immediately via `l.candidateFault`
      (`ReasonCandidateMismatch` = `candidate-record-mismatch`).
-2. **Immediate hold where replay is disallowed.** When mechanical replay is disallowed —
+2. **Immediate hold where replay is disallowed.** When mechanical replay is disallowed -
    `candidate.WorkerHeadSHA != ""` (bound maintenance tree) or `l.laneForkTarget(candidate.LaneID) != ""`
-   (fork delivery lane), identified by `Loop.disallowedReplayReason` — `replayOffBaseCandidate`
+   (fork delivery lane), identified by `Loop.disallowedReplayReason` - `replayOffBaseCandidate`
    does not invoke `Steps.Gate`. It holds the item immediately via `l.candidateFault` with
    `disallowedReplayDetail`, naming `base_sha`, `head_sha`, why mechanical replay was disallowed,
    and the remedy (`restage the lane or run tillr drain retry`).
@@ -142,7 +142,7 @@ and `HeadSHA` ([`D-GNA2`](#D-GNA2)):
 
 ---
 
-## 3. Layer 2 — Exit 4 non-ancestor classification and non-retryable hold
+## 3. Layer 2 - Exit 4 non-ancestor classification and non-retryable hold
 
 Layer 2 ensures that even if a non-ancestor `(base, head)` reaches a gate step (for example in fake
 step fixtures, a detached gate started before a lane reset, or any future code path), `tillr-drain`
@@ -211,19 +211,19 @@ Before `5f367f4d` and `29c5d590`, `replayOffBaseCandidate` skipped `nonLanding`,
 `ProcessSteps` left `tillr-gate` exit `4` (`--base must resolve to an ancestor of --head`)
 unclassified. Any off-base candidate hitting those paths looped indefinitely on `gate-no-verdict`
 because `acquitInstalledGateFault` re-ran direct checks on the same non-ancestor pair and failed
-the same check on every pass — violating
+the same check on every pass - violating
 [Landing principles §4](../design/landing-principles.md#4-every-outcome-is-state-changing),
 [§6](../design/landing-principles.md#6-a-budget-escalates-it-does-not-loop), and
 [§8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which).
 
 ### Designer's decisions (owner may overturn)
 
-All entries below are **designer's decisions** (synthesized from Flapboard TILLR-15 and standing
+All entries below are **designer's decisions** (synthesized from Flapboard  and standing
 rulings on 2026-12-07), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Provenance | Basis |
 | :--- | :--- | :--- | :--- |
-| <a id="D-GNA1"></a>`D-GNA1` | **Replay onto `BaseSHA`, never substitute `merge-base` as `--base`.** Recover off-base candidates by rebasing `fork..head` onto `BaseSHA`; never invoke `tillr-gate --base <merge-base>` for an un-rebased `head`. | Designer (from TILLR-15; owner may overturn), 2026-12-07 | Preserves `tillr-land`'s `(base_sha, head_sha^{tree})` verdict binding and prevents silent reverts of `fork..base` ([Landing principles §2](../design/landing-principles.md#2-re-application-preserves-the-change-not-the-patch) and [§3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)). |
-| <a id="D-GNA2"></a>`D-GNA2` | **Broaden pre-gate ancestry guard to all candidates.** Replay off-base candidates across `nonLanding`, `BaseRef != ""`, `early` (without `WorkerHeadSHA`), and `fixer`/`remote-sync` paths; for paths where replay is disallowed (`WorkerHeadSHA != ""`, fork lanes, reattach), check ancestry and hold immediately as `candidate-record-mismatch` without calling the gate. | Designer (from TILLR-15; owner may overturn), 2026-12-07 | Closes the bypasses that let consumer repos and resumed sessions reach `tillr-gate` with non-ancestor `(base, head)` pairs. |
-| <a id="D-GNA3"></a>`D-GNA3` | **Classify gate exit `4` non-ancestor refusal in `internal/gatespans` and `ProcessSteps.finishDetachedGate`.** Match `"--base must resolve to an ancestor of --head"` in stderr/triage and populate `GateOutcome.ErrorDetail` + `GateOutcome.PreconditionError = true`. | Designer (from TILLR-15; owner may overturn), 2026-12-07 | Defense in depth: guarantees no code path can loop on `gate-no-verdict` when `tillr-gate` rejects `--base`/`--head` ancestry ([Landing principles §4](../design/landing-principles.md#4-every-outcome-is-state-changing), [§6](../design/landing-principles.md#6-a-budget-escalates-it-does-not-loop), [§8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which)). |
-| <a id="D-GNA4"></a>`D-GNA4` | **Hold non-ancestor precondition faults as `candidate-record-mismatch` without installed-gate acquittal.** Route `GateOutcome.PreconditionError` to `l.candidateFault` (`ReasonCandidateMismatch`), skipping `acquitInstalledGateFault` and `gate-start-failed`. | Designer (from TILLR-15; owner may overturn), 2026-12-07 | Matches `replayOffBaseCandidate` fault semantics, avoids false gate-binary defect filings, and integrates with `HandlerWhale` (`rung:whale`) and `tillr drain retry`. |
+| <a id="D-GNA1"></a>`D-GNA1` | **Replay onto `BaseSHA`, never substitute `merge-base` as `--base`.** Recover off-base candidates by rebasing `fork..head` onto `BaseSHA`; never invoke `tillr-gate --base <merge-base>` for an un-rebased `head`. | Designer (from ; owner may overturn), 2026-12-07 | Preserves `tillr-land`'s `(base_sha, head_sha^{tree})` verdict binding and prevents silent reverts of `fork..base` ([Landing principles §2](../design/landing-principles.md#2-re-application-preserves-the-change-not-the-patch) and [§3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)). |
+| <a id="D-GNA2"></a>`D-GNA2` | **Broaden pre-gate ancestry guard to all candidates.** Replay off-base candidates across `nonLanding`, `BaseRef != ""`, `early` (without `WorkerHeadSHA`), and `fixer`/`remote-sync` paths; for paths where replay is disallowed (`WorkerHeadSHA != ""`, fork lanes, reattach), check ancestry and hold immediately as `candidate-record-mismatch` without calling the gate. | Designer (from ; owner may overturn), 2026-12-07 | Closes the bypasses that let consumer repos and resumed sessions reach `tillr-gate` with non-ancestor `(base, head)` pairs. |
+| <a id="D-GNA3"></a>`D-GNA3` | **Classify gate exit `4` non-ancestor refusal in `internal/gatespans` and `ProcessSteps.finishDetachedGate`.** Match `"--base must resolve to an ancestor of --head"` in stderr/triage and populate `GateOutcome.ErrorDetail` + `GateOutcome.PreconditionError = true`. | Designer (from ; owner may overturn), 2026-12-07 | Defense in depth: guarantees no code path can loop on `gate-no-verdict` when `tillr-gate` rejects `--base`/`--head` ancestry ([Landing principles §4](../design/landing-principles.md#4-every-outcome-is-state-changing), [§6](../design/landing-principles.md#6-a-budget-escalates-it-does-not-loop), [§8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which)). |
+| <a id="D-GNA4"></a>`D-GNA4` | **Hold non-ancestor precondition faults as `candidate-record-mismatch` without installed-gate acquittal.** Route `GateOutcome.PreconditionError` to `l.candidateFault` (`ReasonCandidateMismatch`), skipping `acquitInstalledGateFault` and `gate-start-failed`. | Designer (from ; owner may overturn), 2026-12-07 | Matches `replayOffBaseCandidate` fault semantics, avoids false gate-binary defect filings, and integrates with `HandlerWhale` (`rung:whale`) and `tillr drain retry`. |

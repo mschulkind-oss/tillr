@@ -148,12 +148,12 @@ Because `go-test-tillr-drain` cannot turn green until every failing test in `too
 
 ## 3. Causes ordered from most failing tests to fewest
 
-Under **`D-SBT2`** (*designer's decision from an operator request; the owner may overturn this*), the 16 causes are ordered from breaking the most tests (`11`) to the fewest (`1`), breaking ties by count in the `81bf66eb` proof list first and then by kind (`Kind 1` before `Kind 2` before `Kind 3`). Under **`D-SBT4`**, every fix repairs production code or test logic directly — never by adding retries, raising time limits, or skipping tests — and every edit under `tools/tillr*` runs `just pack-sync` in the same commit.
+Under **`D-SBT2`** (*designer's decision from an operator request; the owner may overturn this*), the 16 causes are ordered from breaking the most tests (`11`) to the fewest (`1`), breaking ties by count in the `81bf66eb` proof list first and then by kind (`Kind 1` before `Kind 2` before `Kind 3`). Under **`D-SBT4`**, every fix repairs production code or test logic directly - never by adding retries, raising time limits, or skipping tests - and every edit under `tools/tillr*` runs `just pack-sync` in the same commit.
 
 ### 3.1 C01 stale TrunkCache after returned conflicts and design amendments
 
 - **Failing tests:** `11` (`8` in `81bf66eb` + `3` at `83580e31504c`).
-- **Kind:** `1` — Broken by a landed code change (`10` pure Kind-1 tests plus `1` dual Kind-1 + Kind-3 test in `conflict_test.go` owned by `C01` under `D-SBT5`).
+- **Kind:** `1` - Broken by a landed code change (`10` pure Kind-1 tests plus `1` dual Kind-1 + Kind-3 test in `conflict_test.go` owned by `C01` under `D-SBT5`).
 - **Introduced by:** `1827b94da801` (`feat(tillr-drain): pure scheduling pass, background housekeeping actors, and retired-test manifest`), with a co-located un-migrated stub/assertion from `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`) in `TestSquashConflictRestagesOnTheTrunkTipWhenTheReplayConflicts` (`tools/tillr-drain/drain/conflict_test.go`).
 - **Mechanism:** Under `l.actorsActive()`, `passPlansMode` in `tools/tillr-drain/drain/pass.go` reads `l.cachedTrunkRefs()` instead of re-reading git refs inline. When `conflictFix` in `tools/tillr-drain/drain/conflict.go` returns a squash conflict under `isLandCoordinatorActive()` after `TrunkRef` moved (for instance via a test `Steps.Land` stub or concurrent landing) or `answerBlock` / `recordBlockAnswerThen` in `tools/tillr-drain/drain/blocked.go` (informally called `settleDesignAnswer` in the initial `2026-11-27` prose and filed `trunk-drain-20261127:c01` request words; `rg 'settleDesignAnswer' tools/tillr-drain/` returns nothing) settles a landed design amendment after `TrunkRef` moved, neither path updates `l.actors.SetCachedTrunk` before waking the scheduling pass. The returned or next run stages against the stale `BaseSHA` and immediately parks on `conflict-owner`. In addition, once `SetCachedTrunk` is refreshed, `10` of the `11` tests below turn green immediately while `TestSquashConflictRestagesOnTheTrunkTipWhenTheReplayConflicts` (`tools/tillr-drain/drain/conflict_test.go`) exposes an un-migrated `81cd910659bb` gap in the same file:
   1. `stageWorkerSession` (`tools/tillr-drain/drain/worker_session.go`) leaves `spec.Continue = false` on `RefusalConflict` so production `LaneStager.ensureWorktree` (`tools/tillr-drain/drain/stage.go`) resets the lane worktree to `spec.BaseSHA`, whereas stub `sessionConflictStager.Stage` (`tools/tillr-drain/drain/conflict_test.go`) wraps `passStager` without resetting `<lane>/worktree` to `spec.BaseSHA` (relying on the retired synchronous `-cfix` `l.resetLaneTo` call in `conflictFix`), leaving run 1's commit checked out so run 2's `echo candidate > base.txt` exits as a `no-op` candidate; and
@@ -178,7 +178,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.2 C02 empty LaneRoot in testRemoteSyncLandingEvidence pollutes package requests
 
 - **Failing tests:** `10` at `83580e31504c` (plus neighbor `TestRemoteSyncLandingSettlesRealItemEvidence`).
-- **Kind:** `2` — Fails only beside other tests in the same shard/working directory.
+- **Kind:** `2` - Fails only beside other tests in the same shard/working directory.
 - **Introduced by:** `19f56bb872f0` (`feat(tillr-loop): port loop adapter from Python to Go`), amplified across standalone staging in `345d995c4c22`.
 - **Mechanism:** `testRemoteSyncLandingEvidence` in `tools/tillr-drain/drain/remote_sync_landing_test.go` constructs `&ProcessSteps{Root: p.f.root, Store: p.f.storePath, Now: p.l.cfg.Now, ItemBin: bin, VerdictProgram: "tillr-loop verdict --tillr-item " + bin}` without `LaneRoot: p.l.cfg.LaneRoot`. When `ProcessSteps.Stage` (`tools/tillr-drain/drain/steps.go`) or `stageAssignedRun` (`tools/tillr-drain/drain/start_stage.go`) evaluates `filepath.Join("", ".requests")`, it writes `.requests/run-sync-remote-*.request.json` into the Go package directory (`tools/tillr-drain/drain/.requests/`), dirtying the checkout and failing boundary/worktree checks in sibling tests in the same shard.
 - **Fix:** Set `LaneRoot: p.l.cfg.LaneRoot` in `testRemoteSyncLandingEvidence` (`remote_sync_landing_test.go`) and reject an empty `LaneRoot` in `ProcessSteps.Stage` (`steps.go`) and `stageAssignedRun` (`start_stage.go`) with a unit test verifying no `.requests` directory is ever created under CWD when `LaneRoot` is unset, then run `just pack-sync`.
@@ -197,7 +197,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.3 C03 sibling conflict repair tests assert retired synchronous cfix runs
 
 - **Failing tests:** `8` (`6` in `81bf66eb` + `2` at `83580e31504c`).
-- **Kind:** `3` — Test expectation is stale.
+- **Kind:** `3` - Test expectation is stale.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`).
 - **Mechanism:** `81cd910659bb` (`conflictFix` in `tools/tillr-drain/drain/conflict.go` and `stageWorkerSession` in `tools/tillr-drain/drain/worker_session.go`) deliberately replaced synchronous `-cfix` runs under `isLandCoordinatorActive()` with returned resume nodes staged on current trunk (`Returned.Cause == RefusalConflict`, `spec.Continue = false`), updating the first two tests in `conflict_test.go` and `conflict_mirror_test.go` while leaving `TestSquashConflictRestagesOnTheTrunkTipWhenTheReplayConflicts` in `conflict_test.go` (repaired in `C01` under `D-SBT5` because it is also broken by `C01`'s stale `TrunkCache` and bound in `trunk-drain-20261127:c01`'s criteria) plus `8` tests in sibling files asserting `-cfix` run IDs, `ConflictFixes > 0`, synchronous `RepairHold`, or un-reset candidate `HEAD`.
 - **Fix:** Update those `8` tests to assert the returned-conflict resume contract (`Returned.Cause == RefusalConflict`, `ConflictFixes == 0`, trunk-reset checkout on `RefusalConflict`, and stage-failure holds on returned conflict runs), sequenced `--after-item` `C01` and mirrored with `just pack-sync`.
@@ -214,7 +214,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.4 C04 standalone coordinator generations counted in LoopResult Ticks
 
 - **Failing tests:** `7` (`5` in `81bf66eb` + `2` at `83580e31504c`).
-- **Kind:** `3` — Test expectation is stale.
+- **Kind:** `3` - Test expectation is stale.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`) and `345d995c4c22` (`feat(tillr-drain): extract standalone stage and launch coordinators`).
 - **Mechanism:** Standalone stage, gate, and land claims (`start_coordinator.go`, `worker_gate.go`, `settle_judge.go`, `judge_landing.go`) allocate store generations and call `countGeneration(result, generation)`, increasing `result.Ticks` (`8` instead of `4`, `11` instead of `8`) in `7` tests in `tools/tillr-drain/drain/loop_test.go` written when dispatch, gate, and land shared a single pass generation.
 - **Fix:** Update those `7` assertions in `loop_test.go` to check generation monotonicity, `FirstGeneration`/`LastGeneration` span, and landed/refused counts under standalone coordinator generations, sequenced `--after-item` `C01` (because `TestACandidateFailureDoesNotStopTheLoopAndDoesNotFailOver` exercises returned conflict staging) and mirrored with `just pack-sync`.
@@ -230,7 +230,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.5 C05 housekeeping actor extraction dropped four pre-actor pass contracts
 
 - **Failing tests:** `5` (`4` in `81bf66eb` + `1` at `83580e31504c`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `1827b94da801` (`feat(tillr-drain): pure scheduling pass, background housekeeping actors, and retired-test manifest`).
 - **Mechanism:** Extracting sync, trunk proof, and triage from `passPlansMode` into `seedActorCaches` and `runGCStep` (`tools/tillr-drain/drain/pass.go` and `tools/tillr-drain/drain/settle_judge.go`) dropped four pre-existing contracts:
   - `seedActorCaches` and `startBackgroundActors` probe git and sync even when `l.nonLanding` is true;
@@ -248,7 +248,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.6 C06 partial parallel reader restart skipped when first node finished
 
 - **Failing tests:** `4` (all in `81bf66eb`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `345d995c4c22` (`feat(tillr-drain): extract standalone stage and launch coordinators`).
 - **Mechanism:** `restartParallel` in `tools/tillr-drain/drain/parallel_restart.go` appends `-restart` only to interrupted reader nodes while keeping already-completed `nodes[0]` as `d.RunRequest.RunID`. Both `findStageableRuns` and `stageAssignedRun` in `tools/tillr-drain/drain/start_stage.go` check `stagelaunch.RunRecordExists(r, d.RunRequest.RunID)` alone, see `nodes[0]`'s terminal `runs` row, and skip staging and launching the restarted sibling readers.
 - **Fix:** Check `stagelaunch.RunRecordExists` across all nodes in `parallelNodes(d)` in `findStageableRuns` and `stageAssignedRun` (`start_stage.go`) so any parallel decision with an unrecorded restarted node is staged and launched, then run `just pack-sync`.
@@ -261,7 +261,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.7 C07 reapDeadAndExpired in runGCStep omits PassTiming and generation bounds
 
 - **Failing tests:** `3` (all in `81bf66eb`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `1827b94da801` (`feat(tillr-drain): pure scheduling pass, background housekeeping actors, and retired-test manifest`).
 - **Mechanism:** Moving `reapDeadAndExpired` (`tools/tillr-drain/drain/worktree_collect.go`) into `runGCStep` (`tools/tillr-drain/drain/pass.go`) stopped counting a reap-only generation as an applied pass before `queue-drained`, stopped appending a `PassTiming` entry per separate lease expiry, and left `FirstGeneration` and `LastGeneration` unset (`drain-0-0.json`).
 - **Fix:** Record `PassTiming`, `countGeneration(result, generation)`, and applied-pass progression whenever `reapDeadAndExpired` allocates a generation in `runGCStep` and direct `passPlansMode`, then run `just pack-sync`.
@@ -273,7 +273,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.8 C08 finishCandidateOutcome and coordinator gate faults leave lanes leased
 
 - **Failing tests:** `2` (both in `81bf66eb`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`).
 - **Mechanism:** In `tools/tillr-drain/drain/settle_judge.go`, when an item faults onto `settle-failed` or `gate-harness-error` without `stopLaneRetained`, `finishCandidateOutcome` and coordinator gate-error settlement hold the item while leaving the lane lease and examination reservation active, causing the loop to stop with `lanes-leased` instead of isolating the fault to the held item.
 - **Fix:** Release the lane lease and examination reservation in `finishCandidateOutcome` and coordinator gate-error settlement (`settle_judge.go`) whenever the candidate is preserved or abandoned rather than `stopLaneRetained`, then run `just pack-sync`.
@@ -284,7 +284,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.9 C09 coordinator fallback timers bypass triggerTimer and direct exit handoff
 
 - **Failing tests:** `2` (`1` in `81bf66eb` + `1` at `83580e31504c`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `345d995c4c22` (`feat(tillr-drain): extract standalone stage and launch coordinators`).
 - **Mechanism:** Standalone coordinators use wall-clock `time.NewTimer` fallback polls rather than `l.triggerTimer` and miss in-process coordinator wake signals under stepped clocks (`TestDrainNotifyAndNoNotifyParityUnderSteppedClock`), while direct `waitForTrigger` worker-exit handoff (when standalone examine/stage coordinators are inactive) stops after recording unsettled exit instead of settling the completed node and dispatching the next workflow node (`TestCompletionHandsOffWorkflowWithoutAnotherFullPass`).
 - **Fix:** Drive coordinator fallback timers through `l.triggerTimer` and signal coordinator wakes on in-process transitions, and let direct `waitForTrigger` completion handoff complete settlement and next-node dispatch when standalone coordinators are inactive, then run `just pack-sync`.
@@ -295,7 +295,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.10 C10 examination and worker gate tests assert deleted sub-phases
 
 - **Failing tests:** `2` (both in `81bf66eb`).
-- **Kind:** `3` — Test expectation is stale.
+- **Kind:** `3` - Test expectation is stale.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`).
 - **Mechanism:** `81cd910659bb` replaced `claim_settled_judge` and `claim_judge_plan` with `candidate_gate` and `post_gate`, leaving `TestExaminationRecordsSubPhasesAndAccountsForWallTime` (`handoff_test.go`) and `TestWorkerEndStartsGateWithoutPassOrSiblingLanding` (`worker_gate_test.go`) asserting the deleted sub-phase keys.
 - **Fix:** Update `handoff_test.go` and `worker_gate_test.go` to assert `candidate_gate` and `post_gate` sub-phases and wall-time accounting, then run `just pack-sync`.
@@ -306,7 +306,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.11 C11 direct pass unit tests omit runTrunkProofStep trunk observation
 
 - **Failing tests:** `2` (at `83580e31504c`).
-- **Kind:** `3` — Test expectation is stale.
+- **Kind:** `3` - Test expectation is stale.
 - **Introduced by:** `1827b94da801` (`feat(tillr-drain): pure scheduling pass, background housekeeping actors, and retired-test manifest`).
 - **Mechanism:** `1827b94da801` moved shared core-worktree recording and trunk observation out of synchronous `l.pass()` into `runTrunkProofStep`, leaving `TestPassRecordsSharedCoreWorktreeWithoutChangingConfig` (`trunk_worktree_test.go`) and `TestStopMidPassWhileUpdateRefHoldsLockLeavesNextLoopClean` (`stop_prompt_test.go`) calling `l.pass()` alone.
 - **Fix:** Update `trunk_worktree_test.go` and `stop_prompt_test.go` to exercise the trunk-observation / `runTrunkProofStep` step alongside `l.pass()`, then run `just pack-sync`.
@@ -317,7 +317,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.12 C12 infrastructure-recovered worker session turn misclassified as failedDesignerResume
 
 - **Failing tests:** `1` (in `81bf66eb`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `345d995c4c22` (`feat(tillr-drain): extract standalone stage and launch coordinators`), exposing an omission in `fda1a348c98a` (`fix(tillr-drain): hold failed runs on their recorded backend`). Misattributed in the initial `2026-11-27` `C12` filing to `1827b94da801` and a nonexistent `settleWorker` helper: `rg 'settleWorker' tools/tillr-drain/` returns nothing, and `examineClaimed` (`tools/tillr-drain/drain/pass.go`) already delegates to `l.settle` (`tools/tillr-drain/drain/loop.go`), which already calls `RecordBackendOutcomes(ctx, l.cfg.Store)`.
 - **Mechanism:** When run `a1` fails in the infrastructure class (`exit 4`, `harness credential failed`) on an adapter whose `pause-kind` is `stops-where-it-stands` or `pauses-at-turn-gap` (such as `stub` in `tools/tillr-drain/drain/loop_test.go`), reopening the backend and planning `a2` sets `Decision.InfrastructureFrom = a1` (`tools/tillr-drain/drain/plan.go`). During staging, `stageInfrastructureSession` (`tools/tillr-drain/drain/infrastructure_hold.go`) reads `a1`'s staged `session-id` and mutates `a2`'s `Decision` to set `d.RunRequest.SessionTurn = true` and `d.WorkerSessionReason = "resumed-worker"`. Before `345d995c4c22`, `stageAndLaunchClaimed` mutated `Decision` only in memory, so `work.Decision` folded at settlement still had `SessionTurn == false` and `WorkerSessionReason == ""`; starting in `345d995c4c22`, `recordDispatchStaged` (`tools/tillr-drain/drain/start_stage.go`) persists the staged `Decision` in `drain.staged`, and `readPendingHistory` (`tools/tillr-drain/drain/pass.go`) folds `staged.Decision` onto `work.Decision`. When `a2` exits nonzero (`exit 4`, `harness credential failed`) with `EndCause == run.EndNormalExit` and no assistant model output, `failedDesignerResume` (`tools/tillr-drain/drain/designer.go`) sees `workerTurn == true`, while `explicit` (`designTurn || quotaTurn`, added for `quotaTurn` in `efd1fcee35c2`) omits infrastructure-recovered session turns (`d.InfrastructureFrom != ""`). As a result, `failedDesignerResume` returns `true` without requiring `missingDesignSessionDiagnostic`, so `answeredByAnotherRule` (`tools/tillr-drain/drain/backend_outcomes.go`) suppresses backend closure (`closes: false` in `RecordBackendOutcomes`) and `l.settle` (`tools/tillr-drain/drain/loop.go`) invokes `l.replaceFailedDesigner` (`tools/tillr-drain/drain/designer.go`) instead of `recordInfrastructureFailure`, immediately launching a fresh `a3` on pass `1` (`want 2 runs on pi, got [a1, a2, a3]`).
 - **Fix (`D-SBT6`, *designer's decision from an operator request; the owner may overturn this*):**
@@ -330,7 +330,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.13 C13 gateland ReadGatedSeqs selects event kind without checking Kind
 
 - **Failing tests:** `1` (in `81bf66eb`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`).
 - **Mechanism:** `ReadGatedSeqs(r *store.Reader, kind string)` in `tools/tillr-drain/internal/gateland/coordinator.go` calls `r.EventsOfKind(0, kind)` and iterates `for _, e := range events` without checking `e.Kind == kind` (or selecting a concrete kind constant matched in a `switch`/condition), failing `TestEveryFoldReadsTheKindsItSelects` in `tools/tillr-drain/drain/whole_log_test.go` with `ReadGatedSeqs selects kind but never reads it`.
 - **Fix:** Guard `e.Kind == kind` (or bind the concrete `CandidateGatedKind` constant and read `e.Kind`) in `gateland.ReadGatedSeqs` (`tools/tillr-drain/internal/gateland/coordinator.go`), then run `just pack-sync`.
@@ -340,7 +340,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.14 C14 claimSettledCandidateDirect calls Now inside WriteTx
 
 - **Failing tests:** `1` (at `83580e31504c`).
-- **Kind:** `1` — Broken by a landed code change.
+- **Kind:** `1` - Broken by a landed code change.
 - **Introduced by:** `81cd910659bb` (`feat(tillr-drain): extract standalone gate and FIFO land coordinators`).
 - **Mechanism:** `claimSettledCandidateDirect` in `tools/tillr-drain/drain/settle_judge.go` invokes `l.cfg.Now()` inside `s.WriteTx(...)`. In `TestPendingRestartAnsweredDuringSlowExamination` (`tools/tillr-drain/drain/worker_gate_test.go`), the test's `Now` hook blocks to simulate a slow examination while `restartHarness.request` attempts a concurrent store write on the same SQLite store, deadlocking in `store.(*writeQueue).enter`.
 - **Fix:** Sample `now := l.cfg.Now()` before opening `s.WriteTx` in `claimSettledCandidateDirect` (and any sibling claim helper in `settle_judge.go`), then run `just pack-sync`.
@@ -350,7 +350,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.15 C15 TestEveryNonLandingOutcomeRecovers hardcodes synthetic recovery timestamp
 
 - **Failing tests:** `1` (in `81bf66eb`).
-- **Kind:** `2` — Fails only under machine load.
+- **Kind:** `2` - Fails only under machine load.
 - **Introduced by:** Synthetic per-call clock in `74afc09f` (`test(drain): vary candidate.txt per run in TestEveryNonLandingOutcomeRecovers`, present since `3973c2a0`), exposed under parallel shard load by background coordinator `Now()` calls in `81cd910659bb`, `345d995c4c22`, and `1827b94da801`.
 - **Mechanism:** `TestEveryNonLandingOutcomeRecovers` in `tools/tillr-drain/drain/loop_test.go` advances a shared synthetic clock `now()` by `1 s` on every `now()` invocation starting from `2026-11-12T00:00:00Z`, then hardcodes `"2026-11-12T00:00:30Z"` in `driveOK(t, item, "apply", ..., "--now", "2026-11-12T00:00:30Z")`, `authorizeRetryWith(..., "2026-11-12T00:00:30Z", ...)`, and `tick(t, "2026-11-12T00:00:30Z", ...)`. Solo (`12.99 s`), `first.Run` finishes in fewer than `30` `now()` calls; under parallel shard CPU and I/O contention, `first.Run`'s `6` serial subprocess executions take longer in wall time, so background coordinator poll ticks call `l.cfg.Now()` more than `30` times, stamping run and conflict timestamps after `2026-11-12T00:00:30Z` and invalidating the hardcoded recovery authorizations.
 - **Fix:** Sample `recoveryAt := now().UTC().Format(time.RFC3339)` from `TestEveryNonLandingOutcomeRecovers`'s own monotonic `now()` clock after `first.Run` returns (passing `recoveryAt` to `apply`, `authorizeRetryWith`, and `tick`), with **no retry, no longer time limit, and no skipped test**, then run `just pack-sync`.
@@ -360,7 +360,7 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 ### 3.16 C16 TestTrunkBranchFullLoopWithoutMain stub queries id instead of item_id
 
 - **Failing tests:** `1` (at `83580e31504c`).
-- **Kind:** `3` — Test expectation / inline SQL stub is broken.
+- **Kind:** `3` - Test expectation / inline SQL stub is broken.
 - **Introduced by:** `5ff3da946501` (`feat(settings,drain,land,view,run,watch): configure landing branch via [trunk] branch`).
 - **Mechanism:** In `TestTrunkBranchFullLoopWithoutMain` (`tools/tillr-drain/drain/trunk_branch_setting_test.go`), the inline `ItemState` test stub executes `UPDATE items SET state = ? WHERE id = ?`, failing with `no such column: id` because `items` uses primary key `item_id`.
 - **Fix:** Replace `WHERE id = ?` with `WHERE item_id = ?` in `TestTrunkBranchFullLoopWithoutMain` (`trunk_branch_setting_test.go`), then run `just pack-sync`.
@@ -374,8 +374,8 @@ Under **`D-SBT2`** (*designer's decision from an operator request; the owner may
 Under **`D-SBT3`** (*designer's decision from an operator request; the owner may overturn this*):
 
 1. **Do not continue `fixer-main-81cd910659bb` while multiple causes remain red.** In [`tools/tillr-drain/fixer/fixer.go`](../../tools/tillr-drain/fixer/fixer.go) (`TrunkFixerPrefix = "fixer-main-"`) and [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) (`queueOrderSQL`), an open `fixer-main-*` item ranks at `TrunkFixerRank` ahead of ordinary `build` items, absorbs check-overlapping red proofs via `fixerNamedChecks` ([`tools/tillr-drain/drain/fixer_rebase.go`](../../tools/tillr-drain/drain/fixer_rebase.go)), and must pass the entire `go-test-tillr-drain` check named in its `trunk-green` criterion in a single candidate commit. Because `345d995c4c22` and `1827b94da801` landed independent regressions after `81cd910659bb` (alongside `19f56bb872f0` and `5ff3da946501`), any single-cause candidate on `fixer-main-81cd910659bb` is guaranteed to fail `trunk-green` on the remaining `15` causes while starving the per-cause `build` items behind it.
-2. **Recommended action — close `fixer-main-81cd910659bb` now and drain `C01`–`C16` as ordinary `build` items:** Closing `fixer-main-81cd910659bb` (`tillr item close --item fixer-main-81cd910659bb --by operator --reason "split into 16 per-cause build items C01-C16"`) lets `C01` through `C16` dispatch and land one cause per commit under `go-affected` (`DeferredProofPackages` defers full `tools/tillr-drain/drain` to after-merge proof on ordinary `build` items), so each landed fix monotonically shrinks the failing set until the after-merge proof turns `refs/tillr/green` green.
-3. **If kept for a single cause at the end, run it only on `C13` (`gateland.ReadGatedSeqs`):** If the operator prefers to retain `fixer-main-81cd910659bb` rather than closing it, hold it parked until `C01`–`C12` and `C14`–`C16` have landed, then release `fixer-main-81cd910659bb` **solely for `C13`** (`TestEveryFoldReadsTheKindsItSelects` — a `1`-test landed regression introduced by `81cd910659bb` itself in `tools/tillr-drain/internal/gateland/coordinator.go`), at which point one narrow commit on `fixer-main-81cd910659bb` can turn the full `go-test-tillr-drain` check green.
+2. **Recommended action - close `fixer-main-81cd910659bb` now and drain `C01`–`C16` as ordinary `build` items:** Closing `fixer-main-81cd910659bb` (`tillr item close --item fixer-main-81cd910659bb --by operator --reason "split into 16 per-cause build items C01-C16"`) lets `C01` through `C16` dispatch and land one cause per commit under `go-affected` (`DeferredProofPackages` defers full `tools/tillr-drain/drain` to after-merge proof on ordinary `build` items), so each landed fix monotonically shrinks the failing set until the after-merge proof turns `refs/tillr/green` green.
+3. **If kept for a single cause at the end, run it only on `C13` (`gateland.ReadGatedSeqs`):** If the operator prefers to retain `fixer-main-81cd910659bb` rather than closing it, hold it parked until `C01`–`C12` and `C14`–`C16` have landed, then release `fixer-main-81cd910659bb` **solely for `C13`** (`TestEveryFoldReadsTheKindsItSelects` - a `1`-test landed regression introduced by `81cd910659bb` itself in `tools/tillr-drain/internal/gateland/coordinator.go`), at which point one narrow commit on `fixer-main-81cd910659bb` can turn the full `go-test-tillr-drain` check green.
 
 ---
 
@@ -397,7 +397,7 @@ tillr item close \
   --by operator \
   --reason "split into 16 per-cause build items C01-C16 (docs/design/split-broken-trunk-drain-repair.md)" || true
 
-# C01 (11 tests: 8 in 81bf66eb + 3 at tip) — Kind 1, introduced by 1827b94da801
+# C01 (11 tests: 8 in 81bf66eb + 3 at tip) - Kind 1, introduced by 1827b94da801
 C01_JSON=$(tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c01" \
@@ -412,7 +412,7 @@ EOF
 )
 C01_ID=$(printf '%s\n' "$C01_JSON" | sed -n 's/.*"item_id":"\([^"]*\)".*/\1/p' | head -n 1)
 
-# C02 (10 tests at tip) — Kind 2, introduced by 19f56bb872f0
+# C02 (10 tests at tip) - Kind 2, introduced by 19f56bb872f0
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c02" \
@@ -424,7 +424,7 @@ Fix Cause C02 in docs/design/split-broken-trunk-drain-repair.md (introduced by 1
 set LaneRoot: p.l.cfg.LaneRoot in testRemoteSyncLandingEvidence (tools/tillr-drain/drain/remote_sync_landing_test.go) and refuse an empty LaneRoot in ProcessSteps.Stage (tools/tillr-drain/drain/steps.go) and stageAssignedRun (tools/tillr-drain/drain/start_stage.go), then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C03 (8 tests: 6 in 81bf66eb + 2 at tip) — Kind 3, introduced by 81cd910659bb
+# C03 (8 tests: 6 in 81bf66eb + 2 at tip) - Kind 3, introduced by 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --after-item "$C01_ID" \
@@ -437,7 +437,7 @@ Fix Cause C03 in docs/design/split-broken-trunk-drain-repair.md (stale expectati
 update the 8 sibling conflict-repair tests (conflict_fix_restart_test.go, conflict_identity_test.go, landing_session_returns_test.go, conflict_recovery_restart_test.go, conflict_restart_e2e_test.go, conflict_hold_test.go, item_worktrees_restart_ext_test.go) to assert the returned-conflict resume contract (Returned.Cause == RefusalConflict, ConflictFixes == 0, trunk-reset checkout on RefusalConflict, and stage-failure holds on returned conflict runs), then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C04 (7 tests: 5 in 81bf66eb + 2 at tip) — Kind 3, introduced by 81cd910659bb & 345d995c4c22
+# C04 (7 tests: 5 in 81bf66eb + 2 at tip) - Kind 3, introduced by 81cd910659bb & 345d995c4c22
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --after-item "$C01_ID" \
@@ -450,7 +450,7 @@ Fix Cause C04 in docs/design/split-broken-trunk-drain-repair.md (stale LoopResul
 update the 7 tests in tools/tillr-drain/drain/loop_test.go to assert generation monotonicity, FirstGeneration/LastGeneration bounds, and landed/refused outcomes under standalone stage, gate, and land coordinator generations, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C05 (5 tests: 4 in 81bf66eb + 1 at tip) — Kind 1, introduced by 1827b94da801
+# C05 (5 tests: 4 in 81bf66eb + 1 at tip) - Kind 1, introduced by 1827b94da801
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c05" \
@@ -461,7 +461,7 @@ Fix Cause C05 in docs/design/split-broken-trunk-drain-repair.md (introduced by 1
 in tools/tillr-drain/drain/pass.go and tools/tillr-drain/drain/settle_judge.go, guard git/sync seeding when l.nonLanding is true, start after-merge trunk proof before returning a sync fault, invoke dispatchAlertTriage (or wake the GC actor) when consumeTriageWake fires, and preserve syncedTrunkSHA and saved questions across unchanged trunk SHAs, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C06 (4 tests in 81bf66eb) — Kind 1, introduced by 345d995c4c22
+# C06 (4 tests in 81bf66eb) - Kind 1, introduced by 345d995c4c22
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c06" \
@@ -472,7 +472,7 @@ Fix Cause C06 in docs/design/split-broken-trunk-drain-repair.md (introduced by 3
 in tools/tillr-drain/drain/start_stage.go (findStageableRuns and stageAssignedRun), check stagelaunch.RunRecordExists across parallelNodes(d) rather than d.RunRequest.RunID alone so restarted parallel sibling readers stage and launch when nodes[0] already has a terminal runs row, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C07 (3 tests in 81bf66eb) — Kind 1, introduced by 1827b94da801
+# C07 (3 tests in 81bf66eb) - Kind 1, introduced by 1827b94da801
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c07" \
@@ -483,7 +483,7 @@ Fix Cause C07 in docs/design/split-broken-trunk-drain-repair.md (introduced by 1
 when reapDeadAndExpired allocates a generation in runGCStep and direct passPlansMode (tools/tillr-drain/drain/pass.go and worktree_collect.go), record PassTiming, countGeneration(result, generation) for FirstGeneration/LastGeneration, and applied-pass progression before queue-drained, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C08 (2 tests in 81bf66eb) — Kind 1, introduced by 81cd910659bb
+# C08 (2 tests in 81bf66eb) - Kind 1, introduced by 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c08" \
@@ -494,7 +494,7 @@ Fix Cause C08 in docs/design/split-broken-trunk-drain-repair.md (introduced by 8
 in tools/tillr-drain/drain/settle_judge.go (finishCandidateOutcome and coordinator gate-error settlement), release the lane lease and examination reservation whenever an item holds on settle-failed or gate-harness-error without stopLaneRetained, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C09 (2 tests: 1 in 81bf66eb + 1 at tip) — Kind 1, introduced by 345d995c4c22
+# C09 (2 tests: 1 in 81bf66eb + 1 at tip) - Kind 1, introduced by 345d995c4c22
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c09" \
@@ -505,7 +505,7 @@ Fix Cause C09 in docs/design/split-broken-trunk-drain-repair.md (introduced by 3
 drive standalone coordinator fallback timers through l.triggerTimer (and signal coordinator wakes on in-process state transitions), and let direct waitForTrigger completion handoff settle and dispatch the next workflow node when standalone coordinators are inactive, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C10 (2 tests in 81bf66eb) — Kind 3, introduced by 81cd910659bb
+# C10 (2 tests in 81bf66eb) - Kind 3, introduced by 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c10" \
@@ -516,7 +516,7 @@ Fix Cause C10 in docs/design/split-broken-trunk-drain-repair.md (stale expectati
 update tools/tillr-drain/drain/handoff_test.go and tools/tillr-drain/drain/worker_gate_test.go to assert candidate_gate and post_gate instead of deleted claim_settled_judge and claim_judge_plan sub-phases, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C11 (2 tests at tip) — Kind 3, introduced by 1827b94da801
+# C11 (2 tests at tip) - Kind 3, introduced by 1827b94da801
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c11" \
@@ -527,7 +527,7 @@ Fix Cause C11 in docs/design/split-broken-trunk-drain-repair.md (stale direct l.
 update tools/tillr-drain/drain/trunk_worktree_test.go and tools/tillr-drain/drain/stop_prompt_test.go to invoke the trunk-observation / runTrunkProofStep step alongside l.pass(), then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C12 (1 test in 81bf66eb) — Kind 1, introduced by 345d995c4c22
+# C12 (1 test in 81bf66eb) - Kind 1, introduced by 345d995c4c22
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c12" \
@@ -538,7 +538,7 @@ Fix Cause C12 in docs/design/split-broken-trunk-drain-repair.md (introduced by 3
 in failedDesignerResume (tools/tillr-drain/drain/designer.go), require an explicit missingDesignSessionDiagnostic against the lane-root session-id when workerTurn && d.InfrastructureFrom != "" (matching designTurn and quotaTurn) and clear next.InfrastructureFrom in replaceFailedDesigner, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C13 (1 test in 81bf66eb) — Kind 1, introduced by 81cd910659bb
+# C13 (1 test in 81bf66eb) - Kind 1, introduced by 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c13" \
@@ -549,7 +549,7 @@ Fix Cause C13 in docs/design/split-broken-trunk-drain-repair.md (introduced by 8
 in tools/tillr-drain/internal/gateland/coordinator.go (ReadGatedSeqs), check e.Kind == kind (or select and switch on the concrete CandidateGatedKind constant) so TestEveryFoldReadsTheKindsItSelects passes, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C14 (1 test at tip) — Kind 1, introduced by 81cd910659bb
+# C14 (1 test at tip) - Kind 1, introduced by 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c14" \
@@ -560,7 +560,7 @@ Fix Cause C14 in docs/design/split-broken-trunk-drain-repair.md (introduced by 8
 sample l.cfg.Now() before opening s.WriteTx in claimSettledCandidateDirect (tools/tillr-drain/drain/settle_judge.go) so a blocking Now hook never holds the SQLite write lock against AnswerPendingRestart, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C15 (1 test in 81bf66eb) — Kind 2, synthetic clock in 74afc09f overtaken under load after 81cd910659bb
+# C15 (1 test in 81bf66eb) - Kind 2, synthetic clock in 74afc09f overtaken under load after 81cd910659bb
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c15" \
@@ -571,7 +571,7 @@ Fix Cause C15 in docs/design/split-broken-trunk-drain-repair.md (load-sensitive 
 sample recoveryAt := now().UTC().Format(time.RFC3339) after first.Run(context.Background()) completes instead of hardcoding "2026-11-12T00:00:30Z" for apply, authorizeRetryWith, and tick, then run just pack-sync. Do not add retries, raise time limits, or skip tests.
 EOF
 
-# C16 (1 test at tip) — Kind 3, introduced by 5ff3da946501
+# C16 (1 test at tip) - Kind 3, introduced by 5ff3da946501
 tillr item request --store "$STORE_DB" --root "$REPO_ROOT" \
   --seat build --ordinary --to last --by operator \
   --dedup-key "trunk-drain-20261127:c16" \

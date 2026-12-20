@@ -8,7 +8,7 @@
 
 ## 1. Intent and Why Now
 
-Running `tillr` at high concurrency (`--lanes 20`) was destroying host btrfs I/O performance: live host diagnostics (`TILLR-86`) caught 22 processes serialized in `D`-state on `btrfs_tree_lock_nested` while NVMe hardware was only 32% busy. The root cause was mass inode creation and deletion on the workspace btrfs filesystem, compounded by unbounded concurrent gate bursts and a 1.8 GB `state.db` / 358 MB WAL.
+Running `tillr` at high concurrency (`--lanes 20`) was destroying host btrfs I/O performance: live host diagnostics (``) caught 22 processes serialized in `D`-state on `btrfs_tree_lock_nested` while NVMe hardware was only 32% busy. The root cause was mass inode creation and deletion on the workspace btrfs filesystem, compounded by unbounded concurrent gate bursts and a 1.8 GB `state.db` / 358 MB WAL.
 
 Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) showed exactly where worktrees and mass file churn happen:
 
@@ -18,7 +18,7 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
    - `pi-subagents` also left finished worktrees under the jail's durable worktree directory.
 2. **Gate & Test Shards (btrfs + tmpfs churn):**
    - `tools/tillr-gate/shards/cached.go` and `cli.go` create and delete `.go-shards-bin-*`, `.go-bin-cache-*`, `.go-link-cache-*`, and `go-shards-*` under `durable/` (on btrfs) on every sharded gate.
-   - `tools/tillr-drain/drain/replay_pool.go` was already fixed in `f90ed6fe` (Phase 1 of `TILLR-86`) to pool warm replay worktrees in `/tmp/tillr-ephemeral`.
+   - `tools/tillr-drain/drain/replay_pool.go` was already fixed in `f90ed6fe` (Phase 1 of ``) to pool warm replay worktrees in `/tmp/tillr-ephemeral`.
    - `tools/tillr-drain/internal/mechanic/suite.go` still runs per-invocation `git worktree add/remove` on btrfs.
    - Unbounded concurrent `go-affected` gates spawned ~500 short-lived test-fixture processes at once when 20 lanes gated simultaneously.
 3. **Land (already clean):**
@@ -32,7 +32,7 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
 - **Eliminate steady-state mass file creation and deletion** on the workspace filesystem by pooling and reusing worktrees, dependency trees (`node_modules`, `.venv`, `target`), compiler/package caches, and `pi` backend startup artifacts.
 - **Reuse worktrees on every tier (including `tmpfs`)** via in-place `git reset --hard` + selective clean, because reusing a warm worktree is faster even in RAM.
 - **Enforce strict 3-tier storage placement with safe, conservative spillover** so the design works across machines with different disk/RAM sizes and different repository sizes.
-- **Roll out incrementally in `requests-only` mode** (`tillr-drain dispatch-scope --sources request`), landing one targeted fix at a time, rolling live, and verifying host I/O drops (with `@sysadmin` eBPF telemetry on `TILLR-86`) before advancing.
+- **Roll out incrementally in `requests-only` mode** (`tillr-drain dispatch-scope --sources request`), landing one targeted fix at a time, rolling live, and verifying host I/O drops (with `@sysadmin` eBPF telemetry on ``) before advancing.
 
 ### Non-Goals
 - Rewriting `tillr-land` (it already uses in-index git plumbing with no full worktree).
@@ -60,13 +60,13 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
 
 ## 4. Approaches Considered
 
-1. **Approach A — Incremental 5-Step Rollout in `requests-only` Mode (Chosen):**
-   Keep the full backlog paused via `tillr-drain dispatch-scope --sources request`, run a small controlled lane count (`4–6`), and land 5 targeted, independently verifiable fixes one by one — rolling live and measuring host I/O after each step.
+1. **Approach A - Incremental 5-Step Rollout in `requests-only` Mode (Chosen):**
+   Keep the full backlog paused via `tillr-drain dispatch-scope --sources request`, run a small controlled lane count (`4–6`), and land 5 targeted, independently verifiable fixes one by one - rolling live and measuring host I/O after each step.
    - *Trade-offs:* Each step is small, low-risk, and immediately makes the next step faster; avoids big-bang regressions across `boundary.check` and `ended_item_lane`.
-2. **Approach B — Big-Bang 3-Tier Storage & Lane-Pool Rewrite:**
+2. **Approach B - Big-Bang 3-Tier Storage & Lane-Pool Rewrite:**
    Rewrite `stage.go`, `worktreebudget`, `heavyrun`, and `tillr-gate` together before restarting the drain.
    - *Trade-offs:* Unified abstraction upfront, but too large to dogfood incrementally and high risk of subtle regressions.
-3. **Approach C — Move Per-Item `.tillr/lanes` to `/tmp` + Tight Eviction:**
+3. **Approach C - Move Per-Item `.tillr/lanes` to `/tmp` + Tight Eviction:**
    Leave per-item worktree creation intact and move everything into `/tmp`.
    - *Trade-offs:* Violates the durability anti-goal (loses lane work on jail restart), fails on smaller `/tmp` hosts, and loses cross-item dependency tree reuse.
 
@@ -74,7 +74,7 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
 
 ## 5. Decided 5-Step Rollout Sequence
 
-1. **Step 1 — Stabilize Gate Bursts & Baseline Hygiene (ready to land now):**
+1. **Step 1 - Stabilize Gate Bursts & Baseline Hygiene (ready to land now):**
    - Land the already-implemented 3-tier priority-ordered gate semaphore (`c3e3d164c725`):
      - Fast/tiny gates (docs/Markdown/config-only changes touching no code packages) bypass the heavy cap via dedicated fast slots so tiny changes are never buried behind 5-minute Go suites.
      - Express and trunk-repair gates get `2` dedicated reserved slots plus priority admission onto any released ordinary slot.
@@ -82,37 +82,37 @@ Auditing the full lifecycle of an item and its landing on `HEAD` (`26e07daf`) sh
    - Terminal worktree pruning (`218` dead lane worktrees + `12` old subagent worktrees already pruned, `492 -> 243`).
    - Roll binaries and restart the drain in `tillr-drain dispatch-scope --sources request` at `--lanes 4` (or `6`).
 
-2. **Step 2 — Move `tillr-gate/shards` Scratch Off btrfs to Tier 1 (`tmpfs`) with Reuse:**
+2. **Step 2 - Move `tillr-gate/shards` Scratch Off btrfs to Tier 1 (`tmpfs`) with Reuse:**
    - Relocate `.go-shards-bin-*`, `.go-bin-cache-*`, `.go-link-cache-*`, and `go-shards-*` out of btrfs `durable/` into Tier 1 (`TILLR_EPHEMERAL_DIR`, spilling to Tier 2 if headroom is low).
    - *(Builder-check call)* Reuse warm shard bin/link cache directories **1-to-1 per concurrent gate slot** (bounded by `--max-concurrent-gates`), avoiding cross-gate locking races and binary corruption while keeping Tier-1 RAM bounded.
 
-2b. **Step 2b — Automatic Startup Worktree Self-Cleanup Across All Jails:**
+2b. **Step 2b - Automatic Startup Worktree Self-Cleanup Across All Jails:**
    - On `tillr-drain loop` startup reconciliation, automatically sweep `<lane-root>/<item>/worktree`: remove all worktrees belonging to terminal items (`landed`, `closed`, `resolved-elsewhere`, or absent from store) and all non-running, git-clean idle worktrees (`in-queue`, `blocked`; dirty ones are `preserve`d to a git ref first, then removed), followed by `git worktree prune`.
    - Deploying this binary causes every consumer jail to clean up its own accumulated worktrees automatically on its next drain start with zero manual intervention (and doubles as the automatic migration hook into Step 4's warm lane pool).
 
-2c. **Step 2c — Eliminate `.git/tillr-gate/` `fsync()` Storms & Move `goaffected`/`tree_check` Scratch to Tier 1:**
+2c. **Step 2c - Eliminate `.git/tillr-gate/` `fsync()` Storms & Move `goaffected`/`tree_check` Scratch to Tier 1:**
    - Move rebuildable gate verdict and result caches (`tools/tillr-gate/internal/testverdicts/store.go` and `tools/tillr-gate/memory.go`) out of Tier-3 `.git/tillr-gate/` onto Tier 2 (`TILLR_SCRATCH_DIR`, falling back cleanly) and drop per-file `fsync()` (`tmp.Sync()` / `file.Sync()`) on rebuildable cache entries so concurrent gates stop triggering btrfs tree-log sync storms (`btrfs_tree_lock_nested`).
    - Route `tools/tillr-gate/tree_check.go` (`fast-tree-*`) and `tools/tillr-gate/goaffected/runner.go` (`go-affected-bincache-*`, `go-affected-linkcache-*`, `go-affected-sharded-bin-*`) onto Tier 1 (`TILLR_EPHEMERAL_DIR` / `os.TempDir()`, spilling conservatively to Tier 2) with warm per-slot reuse.
 
-3. **Step 3 — Unified Warm Detached-Worktree Pool (Tier 1 with Tier-2 Spillover):**
+3. **Step 3 - Unified Warm Detached-Worktree Pool (Tier 1 with Tier-2 Spillover):**
    - Generalize `drain/replay_pool.go` (`f90ed6fe`) into a single shared warm detached-worktree pool used by **every** non-lane checkout: `.replay`, `.rolling` (heavy proof), `.revert`, `.disable`, `fixer_gate`, `fixer_resolve`, `flaky_repair`, `owner_question`, `mechanic-suite`, and read-only/verification workflow nodes (`review`/`verify`/`audit`/`scout`).
    - Slots live in Tier 1 (`tmpfs`) with conservative spillover to Tier 2, are reset in place via `git checkout --detach` + `git reset --hard` + `git clean -ffdx`, and prune cleanly on shutdown.
    - Eliminates 100% of non-lane `git worktree add/remove` churn on btrfs.
 
-4. **Step 4 — Warm Lane Worktree Pool + Preserved Dependency Trees & Shared Caches (Tier 2):**
+4. **Step 4 - Warm Lane Worktree Pool + Preserved Dependency Trees & Shared Caches (Tier 2):**
    - Replace per-item `git worktree add` / `rm -rf` in `drain/stage.go` and `ended_item_lane.go` with a fixed Tier-2 warm pool (`slot-0..slot-N`) for writable build/edit lanes. *(Builder-check call: pool grows lazily up to `ordinary + express + 2` spare when `--lanes` scales up, shrinks excess idle slots on scale-down, and waits for release if all slots are momentarily leased.)*
-   - *(Builder-check call — WIP durability across restarts and `blocked`)* Non-active items (`in-queue`, `blocked`, `landed`, `closed`) keep only their git commit pin / branch ref and lightweight metadata; before releasing a slot on `blocked`/`in-queue`, `tillr` snapshots any uncommitted WIP via `preserve` to a git ref. On an unexpected jail crash/restart, because slots live on Tier 2, uncommitted files survive on disk and startup reconciliation runs `preserve` on each dirty slot before returning it to the pool.
+   - *(Builder-check call - WIP durability across restarts and `blocked`)* Non-active items (`in-queue`, `blocked`, `landed`, `closed`) keep only their git commit pin / branch ref and lightweight metadata; before releasing a slot on `blocked`/`in-queue`, `tillr` snapshots any uncommitted WIP via `preserve` to a git ref. On an unexpected jail crash/restart, because slots live on Tier 2, uncommitted files survive on disk and startup reconciliation runs `preserve` on each dirty slot before returning it to the pool.
    - Reassigning a slot resets it in place via `git checkout --force -B <lane-branch> <base>` + `git reset --hard` + **selective clean** (`git clean -fd` excluding declared `[pool] preserve_paths` in `.tillr.toml`, such as `node_modules`, `.venv`, `target`).
    - Lockfile-hash-gated sync (declared in `.tillr.toml` `[pool]`): only re-run dependency sync commands (`npm ci`, `uv sync`, etc.) when the declared lockfile SHA-256 changes or a preserved directory is missing. **Failure policy (owner-decided):** if sync fails or a preserved directory is corrupted, automatically wipe that slot's `preserve_paths` and retry sync once; if the retry still fails, escalate up the ladder (quarantine/hold the slot and surface the fault).
    - Propagate shared Tier-2 language caches (`GOCACHE`, `GOMODCACHE`, `UV_CACHE_DIR`, `NPM_CONFIG_CACHE`, `PNPM_STORE_DIR`, `CARGO_HOME`, `PIP_CACHE_DIR`) cleanly through `tillr-drain`, `tillr-run`, `tillr-gate`, and Landlock edges. *(Builder-check call: keep `GOCACHE` on the existing read-only + per-invocation overlay model, and expose shared non-Go package caches read-only to Landlocked test runs while writable during slot dependency sync.)*
    - Update `tools/tillr-drain/internal/worktreebudget/budget.go` (`MeasureLaneRoot()` / `dirBytes()`) to skip declared `preserve_paths` (or use `statfs` headroom checks) so GC ticks never recursively `WalkDir` preserved `node_modules`/`.venv`/`target` trees.
 
-5. **Step 5a — On-Disk `pi` Backend & Lane-Shim Reuse + Hot-Store WAL Relief (`TILLR-76` / `ts1`):**
+5. **Step 5a - On-Disk `pi` Backend & Lane-Shim Reuse + Hot-Store WAL Relief (`` / `ts1`):**
    - Eliminate redundant per-run directory staging/removal and repeated Node.js preflight probes in `tools/tillr-run/pihelper/build_agent_dir.go`, `tools/tillr-run/backends/pi/run-pi`, and `tools/tillr-run/run/lane_shims.go` (`stageShimTree`) by hoisting content-hashed read-only agent/extension/pack and shim dirs into Tier 2 (invalidated automatically by content hash when packs or configs change) and placing `lane-rebase-hooks-*` in Tier 1.
    - Land `tiered-storage-and-event-compaction` (`ts1`) to split high-frequency telemetry off `state.db` onto Tier-2 `telemetry.db`, ending the 358 MB WAL / `SQLITE_BUSY` stalls.
-   - Verify host I/O with `@sysadmin` on `TILLR-86`, then widen `dispatch-scope` back to `--all` and ramp lanes back up.
+   - Verify host I/O with `@sysadmin` on ``, then widen `dispatch-scope` back to `--all` and ramp lanes back up.
 
-6. **Step 5b (Stacked Follow-Up) — Long-Lived Warm `pi` Process/RPC Pool:**
+6. **Step 5b (Stacked Follow-Up) - Long-Lived Warm `pi` Process/RPC Pool:**
    - Keep a small pool of already-booted `pi` Node.js processes waiting in RPC/JSON mode (eliminating per-run Node.js startup, extension loading, and thousands of `stat`/`open` syscalls), hand each process a fresh session and `cwd` on run start, and recycle the process cleanly on exit/error or after `N` runs so memory and in-process state never leak.
 
 ## 6. Left to the Builder

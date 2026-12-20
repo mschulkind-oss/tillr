@@ -6,7 +6,7 @@ updated: 2026-12-19
 depends-on:
   - ../reference/statemap.md
   - tillr-state-machines.md
-summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like TILLR-34 (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and retrofits runtime lock, held-sink, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs. All planned slices (sml-1–sml-8, with sml-6 closed by D-SML8) have landed on main."
+summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like  (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and retrofits runtime lock, held-sink, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs. All planned slices (sml-1–sml-8, with sml-6 closed by D-SML8) have landed on main."
 ---
 
 # `statemap`: liveness, bounded-retry, and non-retryable-error checks
@@ -19,7 +19,7 @@ summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, a
 
 ## 1. Problem and Motivation
 
-After migrating 15 state machines under `tools/` to `.sm` specs (7 router-mode and 8 storage-mode specs), a live production bug (`TILLR-34`, fixed in commit `59f29bba2008`) exposed a class of liveness defects that `SM001`–`SM005` do not catch.
+After migrating 15 state machines under `tools/` to `.sm` specs (7 router-mode and 8 storage-mode specs), a live production bug (``, fixed in commit `59f29bba2008`) exposed a class of liveness defects that `SM001`–`SM005` do not catch.
 
 When `tools/tillr-land/land/landing.go` refused a landing with `ResultRefused` and `ReasonTrunkRewritten` (`"trunk-rewritten"`), `(*Loop).landCandidate` in `tools/tillr-drain/drain/loop.go` returned `errTrunkRewritten` whenever `readTrunkHistory` reported `h.Lost == ""` instead of calling `holdItemFault`. On each subsequent tick, `(*Loop).findLandableCandidates` (`func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandidate, error)`) and `(*Loop).claimCandidateLand` (`func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at time.Time) (landClaim, error)`) in `tools/tillr-drain/drain/judge_landing.go` re-selected and re-claimed the same gated candidate. Because `ReasonTrunkRewritten` is non-retryable, the item spun in an unbounded retry loop while holding a lane lock instead of transitioning directly to a `held` state.
 
@@ -81,7 +81,7 @@ AST additions in `tools/statemap/spec/model.go`:
 - For **router-mode** specs, `<counter>` must match a declared integer field (`int`, `int32`, `int64`, `uint`, `uint32`, `uint64`) on the transition's `event` `input { ... }` block.
 - For **storage-mode** specs, `storage:` gains optional `retry_column <col>` (repeatable, stored in `StorageConfig.RetryColumns []string`) and `error_column <col>` (`StorageConfig.ErrorColumn string`). A storage-mode `bounded <col> max=<N> escalate=<state>` references a declared `retry_column`.
 
-### 2.4 Concrete example: catching `TILLR-34` statically
+### 2.4 Concrete example: catching `` statically
 
 ```text
 machine candidate_landing
@@ -204,7 +204,7 @@ For storage-mode specs, `GenerateSQLDDL` and `GenerateSQL` remain **byte-identic
 
 ## 5. Retrofit Status and Remaining Plan for `tillr`'s 16 Tracked `.sm` Specs
 
-Every tracked `.sm` spec under `tools/` (8 router-mode, 8 storage-mode) is accounted for below. Earlier 2026-12-14 commits (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`) enabled `--liveness` in `tools/gate/checks/statemap.json` and completed the `TILLR-34` non-retryable routing in `candland`, while exposing places where the initial 2026-12-09 plan assumed wait states or retry loops that do not exist in production code; `sml-7` (`ff16bf2b`) and `sml-8` (`cc533acc`) then completed the remaining runtime-enforcement retrofit:
+Every tracked `.sm` spec under `tools/` (8 router-mode, 8 storage-mode) is accounted for below. Earlier 2026-12-14 commits (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`) enabled `--liveness` in `tools/gate/checks/statemap.json` and completed the `` non-retryable routing in `candland`, while exposing places where the initial 2026-12-09 plan assumed wait states or retry loops that do not exist in production code; `sml-7` (`ff16bf2b`) and `sml-8` (`cc533acc`) then completed the remaining runtime-enforcement retrofit:
 
 - **`candidate-landing.sm` conflict handoff (`dba1f548`) and split progress (`7010acfa`):** Each landing attempt ends at conflict handoff (`candidate_early_conflict_pending` and `candidate_final_conflict_pending` are `terminal`), and split extensions enforce monotonic progress (`PartCount > prev`, `RefusalSeq > prev`) rather than a fixed retry counter. This design does **not** add fictitious wait states or artificial `bounded` retry counts to `candidate-landing.sm`; `lane_lock` ownership lives in `lane-lease.sm` (`cc533acc`), and `(*Loop).landCandidate` already releases the lane lock on `StateCandidateHeld` (verified by `TestTrunkRewrittenRefusalStopsRetryingStepLandAndReleasesLaneLock` in `tools/tillr-drain/drain/trunk_history_test.go`).
 - **Honest `bounded` scope:** `tools/statemap` statically verifies (`SM008`) and generates Go (`in.<Counter> >= <N>`) and SQLite (`retry_column` `CHECK` + `BEFORE UPDATE` trigger) enforcement for `bounded` transitions (`68e92c94`–`ac51bdf2`), ready for any router or storage spec whose production logic enforces a fixed retry ceiling. None of the 16 existing specs use an in-router retry counter today, so no synthetic retry ceilings are fabricated onto specs that model single-attempt handoffs or monotonic witnesses.
@@ -257,6 +257,6 @@ All planned tasks in the [companion implementation plan](./statemap-liveness-pla
 3. **`sml-3` (`bf86d475`):** Go router codegen extensions (`IsHeld()`, `HeldLocks()`, `ErrorClass`, non-retryable precedence and runtime `bounded` escalation in `Step()`) in `tools/statemap/codegen/codegen.go`.
 4. **`sml-4` (`ac51bdf2`):** SQLite DDL/trigger codegen extensions (`retry_column` `CHECK`/trigger and `error_column` non-retryable trigger) in `tools/statemap/codegen/sql.go`.
 5. **`sml-5` (`c466e49d`, `dea0b38d`):** Markdown exporter (`tools/statemap/export`), repo verifier (`tools/statemap/verify`), and CLI wiring (`tools/statemap/cmd/statemap`, `tools/statemap/cmd/statemap-repo-check`) for `--liveness` and new annotations.
-6. **`sml-6`, closed by [`D-SML8`](#D-SML8) (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `TILLR-34` non-retryable trunk refusal routing and structured split witnesses in `candidate-landing.sm`, cycle cleanup in `heavy-proof.sm`, and `--liveness` enforcement in `tools/gate/checks/statemap.json`.
+6. **`sml-6`, closed by [`D-SML8`](#D-SML8) (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `` non-retryable trunk refusal routing and structured split witnesses in `candidate-landing.sm`, cycle cleanup in `heavy-proof.sm`, and `--liveness` enforcement in `tools/gate/checks/statemap.json`.
 7. **`sml-7` (`ff16bf2b`):** Retrofitted `locks=`, `held`, and `on_error` metadata and runtime tests across `candidate-landing.sm` (`split_held`), `alert-triage.sm` (`claimed`, `escalated`), `heavy-proof.sm` (`running`, `faulted`), `roll-lifecycle.sm` (`failed`), and `hold-lifecycle.sm` (fault-held states and non-retryable `raise_fault` errors).
 8. **`sml-8` (`cc533acc`):** Modeled `lane_lock` ownership (`leased` as timed `wait ... locks=lane_lock`) and structured monotonic `LeaseEpoch > prev` witness enforcement in `lane-lease.sm`, `TxHandlers`, and drain callers.

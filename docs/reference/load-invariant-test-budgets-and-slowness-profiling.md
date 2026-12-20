@@ -87,8 +87,8 @@ Tillr keeps test suites fast on a busy multi-lane host by separating two planes 
 
 Host CPU contention inflates wall-clock check duration without any candidate defect. Tillr enforces a strict two-plane split ([`D-TB1`](#D-TB1)):
 
-- **Plane 1 — Active pre-merge gate pressure (candidate-scoped, blocking):** Refuses a candidate only on deterministic diff-scoped AST violations in `mode: "block"`: explicit sleeps, redundant `go build` subprocesses, and unannotated serial tests in packages opted into `require_parallel_tests`. Neither `cpu_budget_ms` nor `wall_target_ms` ever fails a candidate gate ([`OQ-TB1`](#OQ-TB1), [`D-GR15`](./gate.md#D-GR15), [`R-GTC5`](./gate-test-capacity.md#R-GTC5)).
-- **Plane 2 — Asynchronous drift maintenance (check- and package-scoped, non-blocking):** Evaluates kernel-backed `cpu_time_ms` and rolling `wall_ms` across recent completed runs in `tillr-drain`. Over-target checks and over-`pre_gate_budget_ms` packages file or refresh one deduplicated `slow-check-<slug>` maintenance item with the latest slowness profile attached ([`OQ-TB3`](#OQ-TB3), [`OQ-TB4`](#OQ-TB4)).
+- **Plane 1 - Active pre-merge gate pressure (candidate-scoped, blocking):** Refuses a candidate only on deterministic diff-scoped AST violations in `mode: "block"`: explicit sleeps, redundant `go build` subprocesses, and unannotated serial tests in packages opted into `require_parallel_tests`. Neither `cpu_budget_ms` nor `wall_target_ms` ever fails a candidate gate ([`OQ-TB1`](#OQ-TB1), [`D-GR15`](./gate.md#D-GR15), [`R-GTC5`](./gate-test-capacity.md#R-GTC5)).
+- **Plane 2 - Asynchronous drift maintenance (check- and package-scoped, non-blocking):** Evaluates kernel-backed `cpu_time_ms` and rolling `wall_ms` across recent completed runs in `tillr-drain`. Over-target checks and over-`pre_gate_budget_ms` packages file or refresh one deduplicated `slow-check-<slug>` maintenance item with the latest slowness profile attached ([`OQ-TB3`](#OQ-TB3), [`OQ-TB4`](#OQ-TB4)).
 
 ### Kernel CPU accounting hierarchy
 

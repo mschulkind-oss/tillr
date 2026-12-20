@@ -40,7 +40,7 @@ vantage:
 
 **Start at [Section 2](#2-composable-charters)** for the composition model, [Section 4](#4-statemap-backed-bug-lifecycle-and-mandatory-post-mortem) for the `.sm`-backed lifecycle and mandatory `statemap` post-mortem, and [Section 5](#5-integrated-retrospective-bug-cluster-analysis) for inline cluster retrospectives.
 
-**Needs your ruling:** None — all eight engineering decisions ([`D-CB1`](#D-CB1)–[`D-CB8`](#D-CB8)) are designer's decisions that the owner may overturn.
+**Needs your ruling:** None - all eight engineering decisions ([`D-CB1`](#D-CB1)–[`D-CB8`](#D-CB8)) are designer's decisions that the owner may overturn.
 
 **Reads with:** [`composable-charters-and-bug-lifecycle-plan.md`](./composable-charters-and-bug-lifecycle-plan.md) (companion build plan staging tasks `cb1`–`cb6`), [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding core-vs.-charter split), [`declarative-domain-policy.md`](./declarative-domain-policy.md) (core-vs.-domain boundary and three-format contract), [`portable-domain-packs.md`](./portable-domain-packs.md) (`pack.toml` and `builtin://` pack resolution), [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md) (per-kind lifecycles and decision moves), [`statemap.md`](../reference/statemap.md) (`.sm` DSL, `SM001`–`SM005`, and `statemap verify`), and [`composable-audit-loops.md`](../reference/composable-audit-loops.md) (`bug-class-audit` and Owner Brainstorm Briefs).
 
@@ -127,7 +127,7 @@ On `Definition`:
 - **`companion_loops` (`[]string`, optional)** and **`companion_watch_rules` (`[]string`, optional):** Declares loop IDs and watch-rule filenames bundled with the fragment so `domainpolicy.Compile` activates them automatically if and only if the fragment is composed.
 
 On `Lifecycle`:
-- **`prerequisites` (`*[]string`, optional):** Pointer to a slice of prerequisite names from the closed vocabulary (`design-document`, `design-questions`, `owner-clean`, `fence`). When omitted (`nil`), the kind inherits the root charter's top-level `prerequisites`. When explicitly set (for example `"prerequisites": []` on `bug`), it overrides the root list for items of that kind — ensuring a post-landing `bug` filed in `git-landing` is never held for lacking a pre-existing `design-document`.
+- **`prerequisites` (`*[]string`, optional):** Pointer to a slice of prerequisite names from the closed vocabulary (`design-document`, `design-questions`, `owner-clean`, `fence`). When omitted (`nil`), the kind inherits the root charter's top-level `prerequisites`. When explicitly set (for example `"prerequisites": []` on `bug`), it overrides the root list for items of that kind - ensuring a post-landing `bug` filed in `git-landing` is never held for lacking a pre-existing `design-document`.
 - **`state_machine` (`string`, optional):** Pack-relative or repo-relative path to a `statemap` `.sm` spec (e.g., `"statemachines/bug-lifecycle.sm"`). When set, `definition.Compose` and `tillr policy check` verify both `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` spec and the `Lifecycle` JSON (rejecting non-binding `.sm` documentation that can silently drift and rejecting runtime-only generation that hides the effective lifecycle from static charter inspection).
 - **`intake_schema` (`*IntakeSchema`, optional):** Declares typed fields, enum sets, required-at-filing vs. required-before-transition constraints, and default deduplication key template for `tillr item file --kind <kind>` ([Section 3](#3-mechanical-post-landing-bug-filing)).
 - **`transition_guards` (`[]TransitionGuard`, optional):** Declares named mechanical predicates bound to `(from, to)` moves (such as requiring a verified `statemap_postmortem` artifact before exiting `statemap_postmortem`, or requiring `bug_type` before exiting `triaging`), evaluated deterministically by the core's transition validator without hardcoding domain names.
@@ -433,16 +433,16 @@ Whenever a confirmed bug is classified as `bug_type == "state-machine"`, **no pa
 1. **Mechanical routing:** `BugTypeIsStateMachine` and `BugTypeIsNotStateMachine` are mutually exclusive guards evaluated against the persisted `item_fields` row (`bug_type`). Neither a worker nor an operator calling `tillr item state` can jump `fixing -> resolved` or `fixing -> cluster_review` when `bug_type == "state-machine"`: the transition guard refuses with exit `2` (`guard-failed: BugTypeIsNotStateMachine`).
 2. **Required diagnosis artifact (`statemap_postmortem`):** Before `PostmortemResolutionVerified` allows `statemap_postmortem -> cluster_review`, the `design` seat must record a validated `statemap_postmortem` evidence packet (via `tillr item fields set` or `tillr-audit record`) containing:
    - **`missed_layer`** *(closed enum, required)*:
-     - `unmodeled-machine` — the buggy state machine had no `.sm` spec at all;
-     - `missing-spec-invariant` — a `.sm` spec existed, but omitted the state, guard, witness, or terminal constraint;
-     - `statemap-check-gap` — `statemap check` lacked a static rule capable of detecting this structural defect class;
-     - `codegen-or-test-gap` — `statemap gen` or the generated/conformance test suite failed to enforce or exercise the spec invariant.
+     - `unmodeled-machine` - the buggy state machine had no `.sm` spec at all;
+     - `missing-spec-invariant` - a `.sm` spec existed, but omitted the state, guard, witness, or terminal constraint;
+     - `statemap-check-gap` - `statemap check` lacked a static rule capable of detecting this structural defect class;
+     - `codegen-or-test-gap` - `statemap gen` or the generated/conformance test suite failed to enforce or exercise the spec invariant.
    - **`why_missed`** *(non-blank string, required)*: Concise root-cause diagnosis citing the exact `.sm` file (or unmodeled package), `statemap check` rule (`SM001`–`SM005`), or test symbol that failed to catch the bug.
-   - **`resolution_kind`** *(closed enum, required)* — exactly one of two verifiable closure paths:
+   - **`resolution_kind`** *(closed enum, required)* - exactly one of two verifiable closure paths:
      - **`spec-and-test-added`**: Requires `spec_paths` (non-empty list of tracked `.sm` / test paths) and `verify_command_passed: true` (mechanically verified by running `statemap verify` / targeted test on the landed fix or follow-up commit) proving the missing invariant/test now catches the defect class.
      - **`statemap-capability-filed`**: Requires `capability_item_id` naming an existing open (or already landed) item in `.tillr/state.db` whose scope adds the missing `statemap` rule, DSL construct, or codegen/test-gen capability.
 3. **Zero bypass on `resolved`:** Even from `owner_review`, the owner can close a bug as `closed` (waived, with mandatory `--by owner --reason`), or resume `statemap_postmortem`, but cannot mark an un-postmortemed `state-machine` bug `resolved`. Thus `state == "resolved" && bug_type == "state-machine"` is a hard, mechanically checkable store invariant.
-4. **Reclassification safety:** If during `fixing` a worker discovers that a bug initially triaged as `concurrency` or `contract` is actually a `state-machine` bug, updating `bug_type` to `state-machine` via `tillr item fields set` automatically activates `BugTypeIsStateMachine` when `fix_verified` fires — no manual re-routing required.
+4. **Reclassification safety:** If during `fixing` a worker discovers that a bug initially triaged as `concurrency` or `contract` is actually a `state-machine` bug, updating `bug_type` to `state-machine` via `tillr item fields set` automatically activates `BugTypeIsStateMachine` when `fix_verified` fires - no manual re-routing required.
 
 ---
 
@@ -500,7 +500,7 @@ When `ClusterThresholdCrossed` routes a bug into `cluster_action`, the `design` 
 
 ## 7. Open questions
 
-None — all four product directions are settled by the owner's 2026-12-07 ruling ([Section 1.1](#11-owner-ruling-2026-12-07-verbatim)), and all eight engineering decisions below are resolved under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as designer's decisions that the owner may overturn.
+None - all four product directions are settled by the owner's 2026-12-07 ruling ([Section 1.1](#11-owner-ruling-2026-12-07-verbatim)), and all eight engineering decisions below are resolved under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as designer's decisions that the owner may overturn.
 
 ---
 

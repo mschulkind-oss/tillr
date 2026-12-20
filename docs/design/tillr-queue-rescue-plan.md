@@ -1,17 +1,17 @@
 ---
-title: "One clean way to run only the rescue work, hold the rest, and put it all back — implementation plan"
+title: "One clean way to run only the rescue work, hold the rest, and put it all back - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-queue-rescue.md
-summary: "Seven-task implementation plan (qr1–qr7) for docs/design/tillr-queue-rescue.md: post-filing tillr item class edits (qr7, OQ-QR3) are built on main (ef2b8519); remaining tasks qr1–qr6 — non-closing single-item holds and pause retention (qr1), queue rescue overlay and exact state restoration (qr2), mechanical --until trunk-green and set-finished auto-exit (qr3), rescue status read face and Observatory banners (qr4), drain-native automatic red-trunk stall entry plus .tillr.toml overrides and mechanic-mediated entry (qr5, OQ-QR1), and scope-based non-interfering hold policy (qr6, OQ-QR2) — carry zero open-question waits."
+summary: "Seven-task implementation plan (qr1–qr7) for docs/design/tillr-queue-rescue.md: post-filing tillr item class edits (qr7, OQ-QR3) are built on main (ef2b8519); remaining tasks qr1–qr6 - non-closing single-item holds and pause retention (qr1), queue rescue overlay and exact state restoration (qr2), mechanical --until trunk-green and set-finished auto-exit (qr3), rescue status read face and Observatory banners (qr4), drain-native automatic red-trunk stall entry plus .tillr.toml overrides and mechanic-mediated entry (qr5, OQ-QR1), and scope-based non-interfering hold policy (qr6, OQ-QR2) - carry zero open-question waits."
 vantage:
   status-chip: true
 ---
 
-# One clean way to run only the rescue work, hold the rest, and put it all back — implementation plan
+# One clean way to run only the rescue work, hold the rest, and put it all back - implementation plan
 
 **Design:** [`tillr-queue-rescue.md`](./tillr-queue-rescue.md)
 **Design stamped at:** `5e4897b8025345ace16e33630cc1ac053d3e7cc8`

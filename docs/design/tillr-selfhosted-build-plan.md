@@ -1,5 +1,5 @@
 ---
-title: "Self-Hosted Tillr Building — build plan"
+title: "Self-Hosted Tillr Building - build plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-16
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Self-Hosted Tillr Building — build plan
+# Self-Hosted Tillr Building - build plan
 
 Companion build plan for [Self-Hosted Tillr Building, Watchable in the Observatory](./tillr-selfhosted-build.md) ([§2](./tillr-selfhosted-build.md#2-what-is-built-and-what-is-left) through [§5](./tillr-selfhosted-build.md#5-the-packs-copy-of-the-source-what-it-is-for-and-what-it-costs)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`), never an owner ruling, and the owner may overturn any of them. Owner rulings [`OQ-SH2`](./tillr-selfhosted-build.md#OQ-SH2) and `D-SH6` live in the parent design. Tasks `s2` ([`OQ-SH3`](./tillr-selfhosted-build.md#OQ-SH3), `aab7689f`) and `s3` (`D-SH2` and the launcher half of `D-SH3`, `9fac8114`, refined in `f7d77d5f` and `4bba6829`) are built on `HEAD`. Commit `b2277910` landed the shared `tools/tillr/siblings` package and wired `tools/tillr-cli`, `tools/tillr-loop`, and `tools/tillr-drain` `loop`/`resume`; Task `s1` below is scoped to finishing the remaining `tools/tillr-drain` `D-SH1` gaps on `HEAD` (`recovery.go` `examine` defaults added in `192c8504`, `ExitExternal` (`4`) partial-bundle exit codes via `drain.Externalf`, and `tools/tillr-drain` test coverage). On 2026-12-02 [`OQ-SH4`](./tillr-selfhosted-build.md#OQ-SH4) was settled as Option A (designer's decision, overturnable by the owner), leaving Task `s4` (Git-based pack delivery) as the remaining unbuilt task after Task `s1`, with no remaining open questions.
 

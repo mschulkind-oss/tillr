@@ -12,7 +12,7 @@ tags:
   - spend
   - working-methods
   - design
-summary: "Draft design framing owner rulings needed before splitting or building Flapboard TILLR-221: whether to revise D-WM3 and flake_claims caps from synchronous rejection to normalization/truncation (OQ-EMS1), how to attribute partial transcript usage and real model routes on lease-reclaimed and stream-silence runs while keeping unknown cost distinct from zero (OQ-EMS2), and how to split TILLR-221's four independently landable behaviors under F5 including the live-store context-cache investigation (OQ-EMS3)."
+summary: "Draft design framing owner rulings needed before splitting or building Flapboard : whether to revise D-WM3 and flake_claims caps from synchronous rejection to normalization/truncation (OQ-EMS1), how to attribute partial transcript usage and real model routes on lease-reclaimed and stream-silence runs while keeping unknown cost distinct from zero (OQ-EMS2), and how to split 's four independently landable behaviors under F5 including the live-store context-cache investigation (OQ-EMS3)."
 next: "Answer OQ-EMS1 (blocking-mcp-landing-tool.md), OQ-EMS2 (process-slot-bounds-and-run-reaping.md), and OQ-EMS3 (tillr-item-split.md), then split and build per the settled rulings."
 depends-on:
   - ./blocking-mcp-landing-tool.md#OQ-EMS1
@@ -21,7 +21,7 @@ depends-on:
   - ../reference/tillr-working-methods.md
   - ../reference/tillr-landing-call.md
   - ../reference/operating-rulings.md
-  - ../tillr/roadmap.md
+  - ../roadmap.md
 vantage:
   status-chip: true
 design-audit:
@@ -36,18 +36,18 @@ design-audit:
 
 **Status:** 2026-12-20. Draft (`stage: DESIGN`), awaiting owner rulings on [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1), [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2), and [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3). Codebase facts verified against `c2cf3983dd8e` and reconciled with trunk `7382f964a433`. Nothing in this document is built, and no recorded decision in [`docs/reference/tillr-working-methods.md`](../reference/tillr-working-methods.md) or [`docs/reference/tillr-landing-call.md`](../reference/tillr-landing-call.md) is altered here.
 
-> **In short.** Flapboard TILLR-221 bundles four independently landable behaviors (`F5` in [`config/tillr/request-flaws.json`](../../config/tillr/request-flaws.json)) and asks to replace over-limit `working_methods` and `flake_claims` rejection with normalization/truncation without naming [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) for revision. This draft records the verified codebase facts, specifies the candidate technical options for each clause, and points to three contextualized open questions in the owning routed designs — [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1), [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2), and [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) — so the owner rules on policy and split scope before build work proceeds.
+> **In short.** Flapboard  bundles four independently landable behaviors (`F5` in [`config/tillr/request-flaws.json`](../../config/tillr/request-flaws.json)) and asks to replace over-limit `working_methods` and `flake_claims` rejection with normalization/truncation without naming [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) for revision. This draft records the verified codebase facts, specifies the candidate technical options for each clause, and points to three contextualized open questions in the owning routed designs - [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1), [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2), and [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) - so the owner rules on policy and split scope before build work proceeds.
 
 **Needs your ruling:** Three open questions hosted in their already-routed owning designs:
 - [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1) (in [Blocking MCP landing tool](./blocking-mcp-landing-tool.md#9-open-questions)): whether worker ending-call ingestion revises [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) and the 3-entry `flake_claims` cap from rejection to normalization/truncation.
 - [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2) (in [Process slot bounds and run reaping](./process-slot-bounds-and-run-reaping.md#7-open-questions)): whether `EndLeaseReclaimed` reapers extract bounded partial transcript usage from disk alongside `Route` preservation, or remain store-only while preserving `Route`.
-- [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) (in [An oversized item lands in parts](./tillr-item-split.md#open-questions)): how to split TILLR-221's four independently landable behaviors (`F5`) and release/route clause 3's live-store context-cache investigation (`F1`/`F2`).
+- [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) (in [An oversized item lands in parts](./tillr-item-split.md#open-questions)): how to split 's four independently landable behaviors (`F5`) and release/route clause 3's live-store context-cache investigation (`F1`/`F2`).
 
-**Reads with:** [Working methods reference](../reference/tillr-working-methods.md), [The landing call reference](../reference/tillr-landing-call.md), [Blocking MCP landing tool](./blocking-mcp-landing-tool.md), [Process slot bounds and run reaping](./process-slot-bounds-and-run-reaping.md), [An oversized item lands in parts](./tillr-item-split.md), [Operating rulings](../reference/operating-rulings.md), [Roadmap](../tillr/roadmap.md), and [Adaptive model routing and prompt-cache preservation](./adaptive-model-routing-and-cache-preservation.md).
+**Reads with:** [Working methods reference](../reference/tillr-working-methods.md), [The landing call reference](../reference/tillr-landing-call.md), [Blocking MCP landing tool](./blocking-mcp-landing-tool.md), [Process slot bounds and run reaping](./process-slot-bounds-and-run-reaping.md), [An oversized item lands in parts](./tillr-item-split.md), [Operating rulings](../reference/operating-rulings.md), [Roadmap](../roadmap.md), and [Adaptive model routing and prompt-cache preservation](./adaptive-model-routing-and-cache-preservation.md).
 
 ---
 
-## 1. Clause 1a — `land` and `no_change` metadata limits (`working_methods`, `flake_claims`)
+## 1. Clause 1a - `land` and `no_change` metadata limits (`working_methods`, `flake_claims`)
 
 ### 1.1 Ground truth on `c2cf3983dd8e`
 
@@ -79,7 +79,7 @@ Under Option A, forbidden-token scanning (`item-*`, `run-*`, and durable scratch
 
 ---
 
-## 2. Clause 1b — Explicit `obstacle` required fields in tool JSON schemas
+## 2. Clause 1b - Explicit `obstacle` required fields in tool JSON schemas
 
 On `c2cf3983dd8e`, all three suspending backends register `obstacle` with top-level `required: ["kind"]`, closed `kind` enum `["access", "definition", "owner", "seat", "tooling", "trunk"]`, and `additionalProperties: false`, listing every kind-specific field as an optional string and enforcing per-kind requirements at runtime via `OBSTACLE_REQUIRED` / `OBSTACLE_OPTIONAL` ([`tools/tillr-run/backends/pi/keep-going.ts`](../../tools/tillr-run/backends/pi/keep-going.ts)), `validateObstacleArgs` / `executeObstacle` ([`tools/tillr-run/backends/pi/obstacle.ts`](../../tools/tillr-run/backends/pi/obstacle.ts)), `ObstacleRequired` / `ObstacleOptional` / `validateObstacle` ([`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go)), and `endingToolDefinitions` / `executeEndingTool` / `executeFooterEndingTool` ([`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go)):
 
@@ -94,14 +94,14 @@ This clause requires no owner policy change on its own: keep provider-compatible
 
 ---
 
-## 3. Clause 2 — Partial usage and real model route on reclaimed and stream-silence runs
+## 3. Clause 2 - Partial usage and real model route on reclaimed and stream-silence runs
 
 ### 3.1 Ground truth on `c2cf3983dd8e`
 
 1. **Lost `route` on `EndLeaseReclaimed`:** `Request.Route()` ([`tools/tillr-run/run/request.go`](../../tools/tillr-run/run/request.go)) extracts `--model` from argv (returning `""` for `Backend == "command"`) and `Exec` ([`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) writes `Record.Route`. However, `type claim struct` in [`tools/tillr-run/run/lease.go`](../../tools/tillr-run/run/lease.go) does not store `Route`, so `closeRun` ([`tools/tillr-run/run/lease.go`](../../tools/tillr-run/run/lease.go)) constructs `Record{State: StateTimedOut, EndCause: EndLeaseReclaimed}` (constants in [`tools/tillr-run/run/apply.go`](../../tools/tillr-run/run/apply.go)) with empty `Route` (SQL `NULL`). Several drain orphan/reclaim paths (`tools/tillr-drain/drain/stop.go`, `tools/tillr-drain/drain/retries.go`, `tools/tillr-drain/internal/selfheal/orphan_reap.go`) similarly write `EndLeaseReclaimed` records without preserving `Route`, whereas some paths in [`tools/tillr-drain/internal/procguard/orphan.go`](../../tools/tillr-drain/internal/procguard/orphan.go) already populate available route/usage fields.
 2. **Missing partial usage on `EndLeaseReclaimed`:** `closeRun` and store-only reclaim paths set `Usage: nil` without reading the run's saved log/transcript, so `DescribeSpend` ([`tools/tillr-run/run/spend.go`](../../tools/tillr-run/run/spend.go)) sets `SpendStatus = "unreported"` with `SpendNote = "the run face left no terminal record; its lease was reclaimed"` and SQL `NULL` usage columns. `TimeOutLeaseReclaimedRun` ([`tools/tillr-run/run/run_table_writes.go`](../../tools/tillr-run/run/run_table_writes.go)) updates only `state`, `end_cause`, and `finished_at`.
 3. **`EndStreamSilence` extraction:** `settledMonitor.silenceTimedOut` ([`tools/tillr-run/run/settled.go`](../../tools/tillr-run/run/settled.go), tripped in [`tools/tillr-run/run/pause.go`](../../tools/tillr-run/run/pause.go)) causes `Exec` ([`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) to set `StateTimedOut` + `EndStreamSilence` and run `readSpend` and `parseSpend` under `context.WithoutCancel(ctx)`, invoking dialect extractors (`PiDialect`, `ClaudeDialect`, `NativeDialect` in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and `Details` in [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go)) that populate nullable counters in `UsageDetails` (`Models`, `Turns`, etc. in [`tools/tillr-run/run/usage_details.go`](../../tools/tillr-run/run/usage_details.go)). Gaps occur when `--model` was omitted from argv (leaving `Request.Route()` empty despite `UsageDetails.Models`) or when a mid-turn kill omits a terminal summary event.
-4. **Standing unknown-versus-zero invariant:** Per [`docs/tillr/roadmap.md`](../tillr/roadmap.md) (*Partial usage on reclaimed or timed-out runs*) and `DescribeSpend` ([`tools/tillr-run/run/spend.go`](../../tools/tillr-run/run/spend.go)), unknown cost or token fields MUST stay `nil` (`"unknown"` / SQL `NULL`), never synthesized as `0`.
+4. **Standing unknown-versus-zero invariant:** Per [`docs/roadmap.md`](../roadmap.md) (*Partial usage on reclaimed or timed-out runs*) and `DescribeSpend` ([`tools/tillr-run/run/spend.go`](../../tools/tillr-run/run/spend.go)), unknown cost or token fields MUST stay `nil` (`"unknown"` / SQL `NULL`), never synthesized as `0`.
 
 ### 3.2 Candidate mechanisms (decided by [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2))
 
@@ -110,13 +110,13 @@ This clause requires no owner policy change on its own: keep provider-compatible
 
 ---
 
-## 4. Clause 3 and `F5` — Context-cache telemetry and splitting independent behaviors
+## 4. Clause 3 and `F5` - Context-cache telemetry and splitting independent behaviors
 
 On `c2cf3983dd8e`, `ContextCacheHits` (`context_cache_hits`), `ContextCacheMisses` (`context_cache_misses`), and `ContextCacheSkips` (`context_cache_skips`) on `Record` ([`tools/tillr-run/run/apply.go`](../../tools/tillr-run/run/apply.go)) originate from `Bundle.CacheHits` / `Bundle.CacheMisses` / `Bundle.SkippedNodes` ([`tools/tillr-drain/internal/contextdag/seat_bundle.go`](../../tools/tillr-drain/internal/contextdag/seat_bundle.go), [`router.go`](../../tools/tillr-drain/internal/contextdag/router.go)) and `RunContextMetrics` / `MetricsMarker` / `RunMetricsFromBrief` ([`tools/tillr-drain/internal/contextdag/observability.go`](../../tools/tillr-drain/internal/contextdag/observability.go)), whereas [`D-AMR1`](./adaptive-model-routing-and-cache-preservation.md#D-AMR1) remains unbuilt.
 
 Evaluating the whole saved request against [`config/tillr/request-flaws.json`](../../config/tillr/request-flaws.json) (`P6`):
 
-- **`F5` (several independently landable behaviors — split only, not amendable):** The request joins four independent behaviors: (1a) `land` / `no_change` metadata limit normalization, (1b) explicit `obstacle` tool JSON schema required fields, (2) partial usage and real route attribution on `EndLeaseReclaimed` and `EndStreamSilence` runs, and (3) investigating the live-store context-cache miss ratio (`213 misses vs 158 hits`). Once [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1)–[`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) are answered, the parent request will be split via a `SplitStatement` matching [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) rather than amended in place.
+- **`F5` (several independently landable behaviors - split only, not amendable):** The request joins four independent behaviors: (1a) `land` / `no_change` metadata limit normalization, (1b) explicit `obstacle` tool JSON schema required fields, (2) partial usage and real route attribution on `EndLeaseReclaimed` and `EndStreamSilence` runs, and (3) investigating the live-store context-cache miss ratio (`213 misses vs 158 hits`). Once [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1)–[`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) are answered, the parent request will be split via a `SplitStatement` matching [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) rather than amended in place.
 - **`F1` / `F2` on clause 3:** Investigating live-store counts from `.tillr/state.db` has no code deliverable and targets a path denied to build workers; it belongs to an operator/read-only telemetry pass rather than a Git-landing build commit.
 - Note on clause 1's `"37 land offer-check failures (including retries re-offering an identical SHA)"`: the saved request's `Fix:` clause does not ask to relax offer checks, so that count is telemetry context unless the owner explicitly scopes follow-up work for it.
 
@@ -130,4 +130,4 @@ All three open questions live in their already-routed owning designs and remain 
 | :--- | :--- | :--- | :--- | :--- |
 | [`OQ-EMS1`](./blocking-mcp-landing-tool.md#OQ-EMS1) | **Open (awaiting owner ruling).** Whether worker ending-call ingestion revises [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) and the 3-entry `flake_claims` cap from rejection to normalization/truncation (Option A) or keeps strict rejection with schema documentation (Option B). | 2026-12-20 | [Blocking MCP landing tool](./blocking-mcp-landing-tool.md#OQ-EMS1) | No |
 | [`OQ-EMS2`](./process-slot-bounds-and-run-reaping.md#OQ-EMS2) | **Open (awaiting owner ruling).** Whether `EndLeaseReclaimed` reapers extract bounded partial transcript usage from disk alongside `Route` preservation (Option A) or stay store-only while preserving `Route` (Option B), keeping unknown cost/tokens `nil` (never `0`). | 2026-12-20 | [Process slot bounds and run reaping](./process-slot-bounds-and-run-reaping.md#OQ-EMS2) | No |
-| [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) | **Open (awaiting owner ruling).** How to split TILLR-221's four independently landable behaviors (`F5`) and release/route clause 3's live-store context-cache investigation (`F1`/`F2`). | 2026-12-20 | [An oversized item lands in parts](./tillr-item-split.md#OQ-EMS3) | No |
+| [`OQ-EMS3`](./tillr-item-split.md#OQ-EMS3) | **Open (awaiting owner ruling).** How to split 's four independently landable behaviors (`F5`) and release/route clause 3's live-store context-cache investigation (`F1`/`F2`). | 2026-12-20 | [An oversized item lands in parts](./tillr-item-split.md#OQ-EMS3) | No |

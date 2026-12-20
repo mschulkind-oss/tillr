@@ -1,10 +1,10 @@
 # Alert-Triage Subagent Playbook
 
-This playbook is executed by a fresh **alert-triage subagent** spawned by the whale on every `tillr-watch wait` wake. Every wake is **both an incident check and a watch-rule audit** — never rubber-stamp past a real loop or a noisy rule (whether re-arming an exit-mode watcher or continuing a streaming watcher).
+This playbook is executed by a fresh **alert-triage subagent** spawned by the whale on every `tillr-watch wait` wake. Every wake is **both an incident check and a watch-rule audit** - never rubber-stamp past a real loop or a noisy rule (whether re-arming an exit-mode watcher or continuing a streaming watcher).
 
 ## Rules
 
-- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` — never open SQLite directly.
+- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` - never open SQLite directly.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Never ignore a repeated-attempt (`drain-item-fifth-attempt`), `item.conflict`, `drain.refusal`, or `drain.item-fault` alert without reading the item's actual run reports and intervening if it is spinning or falsely held.
 - Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every alert, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.

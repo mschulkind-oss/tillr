@@ -35,8 +35,8 @@ vantage:
 decision from an operator request ([`D-SIP1`](#D-SIP1)) is preserved in
 [Why it's this way](#5-why-its-this-way) and remains open to owner overturn.
 
-A repository declares shared install directories outside its checkout — such as `~/.local/bin`,
-`/usr/local/bin`, or `../shared/bin` — under `[lanes] protected_paths` (`lanes.protected_paths`) in
+A repository declares shared install directories outside its checkout - such as `~/.local/bin`,
+`/usr/local/bin`, or `../shared/bin` - under `[lanes] protected_paths` (`lanes.protected_paths`) in
 its trunk `.tillr.toml`. `tillr-run` reads those declarations before claiming a lane lease,
 canonicalizes them per run into the read-only shim pin file (`TILLR_PROTECTED_PATHS` in
 `config.env`), and enforces them in the preventative path-guarded lane shims (`install`, `cp`, `mv`,
@@ -144,8 +144,8 @@ entries (skipping any entry that cannot be expanded) before writing `<DurableDir
 
 `InstallLaneShims` joins the resolved slice with `\n` into `TILLR_PROTECTED_PATHS` in the
 mode-`0444` `config.env` file. Because `TILLR_PROTECTED_PATHS` is not in
-`alwaysPinnedLaneShimKeys`, unset or empty repositories — or runs where every configured entry was
-skipped (for example, only `~` / `~/...` entries with no resolved home directory) — omit the
+`alwaysPinnedLaneShimKeys`, unset or empty repositories - or runs where every configured entry was
+skipped (for example, only `~` / `~/...` entries with no resolved home directory) - omit the
 `TILLR_PROTECTED_PATHS` line from `config.env` entirely. When `TILLR_PROTECTED_PATHS` is written to
 `config.env`, because every shim sources `config.env` on entry (`shim-lib.sh`), a worker command
 such as `TILLR_PROTECTED_PATHS="" install ...` cannot clear or override the pinned list.
@@ -171,7 +171,7 @@ ahead of the generic `$TILLR_REPO_ROOT` outside `$TILLR_TARGET_DIR` fallback:
   inside `~/.local/bin`, replacing `~/.local/bin` itself, and removing an ancestor such as
   `rm -rf ~/.local` are all refused.
 - **Refusal message and audit log:** on a match, `shim__paths_refuse` invokes `shim_guard`
-  (`rule: "protected-path"`), which — unless a post-denial `shim_bypass` is honored — calls
+  (`rule: "protected-path"`), which - unless a post-denial `shim_bypass` is honored - calls
   `shim_refuse`
   ([`tools/tillr-run/shims/lib/shim-lib.sh`](../../tools/tillr-run/shims/lib/shim-lib.sh)) to print
   the two-line diagnostic to `stderr`, attempt a best-effort append of a `kind: "shim.refusal"`
@@ -248,8 +248,8 @@ concurrent lane. Because `paths.sh` treats paths outside `$TILLR_REPO_ROOT` and 
 as writable so test suites can use `$TMPDIR` and tool caches freely, repositories needed a way to
 declare additional off-limits paths.
 
-An alternative — creating a per-lane tool directory under `<scratch>/bin`, prepending it to `PATH`,
-and exporting an environment variable — was rejected because `PATH` governs executable *lookup*,
+An alternative - creating a per-lane tool directory under `<scratch>/bin`, prepending it to `PATH`,
+and exporting an environment variable - was rejected because `PATH` governs executable *lookup*,
 not write *destinations*: unmodified `install`, `cp`, `ln`, `Makefile` `PREFIX ?= $(HOME)/.local`,
 `cargo install`, and `pip install --user` still write to the shared directory unless every build
 script in the repository is rewritten.

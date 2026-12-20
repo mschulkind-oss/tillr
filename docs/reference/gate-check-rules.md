@@ -1,5 +1,5 @@
 ---
-title: "Gate check rules — a red is read once, a check asserts what was recorded, a set-aside check is named and counted"
+title: "Gate check rules - a red is read once, a check asserts what was recorded, a set-aside check is named and counted"
 status: accepted
 stage: CURRENT
 verified: 2026-11-24

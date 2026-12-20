@@ -45,7 +45,7 @@ records no measurement of a live drain.
 > outcomes return through the store, and the loop sleeps on triggers once a
 > pass changes nothing.
 
-The detailed operating reference — every hold reason, coordinator and flag —
+The detailed operating reference - every hold reason, coordinator and flag -
 is the [`tillr-drain` README](../../tools/tillr-drain/README.md). This document
 states the model that README builds on and the rules a change must not break.
 
@@ -176,7 +176,7 @@ decision id in the pass is new.
 
 Holds fall into three classes:
 
-1. **Resource deferrals** — `no-lane`, `fork-held`, `waits on a desk`,
+1. **Resource deferrals** - `no-lane`, `fork-held`, `waits on a desk`,
    `waits on the document's desk`. The item stays `queued`. Ordinary items never
    defer each other on overlapping paths at dispatch; only items sharing one
    fork branch serialize. The fork claim is computed from live leases and

@@ -81,11 +81,11 @@ gate), and oversized first candidates pause for a `design` split-or-keep decisio
 before their first verify run.
 
 **Start at [Section 2](#2-point-1-cheap-gate-checks-run-before-the-verifier-d-vrs1)**
-— the three decisions and their exact boundaries sit in Sections 2 through 4,
+- the three decisions and their exact boundaries sit in Sections 2 through 4,
 checked against [`landing-principles.md`](./landing-principles.md) in
 [Section 5](#5-check-against-landing-principles).
 
-**Needs your ruling:** None — designer's decisions [`D-VRS1`](#D-VRS1),
+**Needs your ruling:** None - designer's decisions [`D-VRS1`](#D-VRS1),
 [`D-VRS2`](#D-VRS2), and [`D-VRS3`](#D-VRS3) sit in the
 [Decision Ledger](#decision-ledger), which the owner may overturn. The optional
 per-check `"offer"` manifest override is settled as Option C under
@@ -135,7 +135,7 @@ verification, and automatic escalation signals.
 ## 2. Point 1: Cheap gate checks run before the verifier (`D-VRS1`)
 
 *Designer's decision ([`D-VRS1`](#D-VRS1), from the 2026-12-01 request; the
-owner may overturn this).* **Yes — the cheap gate checks run before the
+owner may overturn this).* **Yes - the cheap gate checks run before the
 verifier**, never after a 20–30 minute LLM verify round has already been spent.
 
 ### 2.1 Which checks count as cheap
@@ -143,7 +143,7 @@ verifier**, never after a 20–30 minute LLM verify round has already been spent
 Verified against the 47 check manifests under
 [`tools/gate/checks/`](../../tools/gate/checks/) at `f30d066303a4`:
 
-- **Cheap checks (16 declarations — every `tier: "fast"` check):** All 16
+- **Cheap checks (16 declarations - every `tier: "fast"` check):** All 16
   manifests declaring `"tier": "fast"` carry an explicit `budget_ms` summing to
   `9,000 ms` (capped by `FastTierCapMS = 9000` in
   [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go)) and zero
@@ -155,7 +155,7 @@ Verified against the 47 check manifests under
   | `change` | 7 | `citations` (600), `commit-identity` (200), `documents` (2,000), `elapsed-time` (200), `file-size` (200), `gate-budget` (300), `provenance` (400) |
   | `tree` | 9 | `design-citations` (400), `disabled-tests` (200), `format` (400), `go-build` (2,500), `go-edges` (200), `no-python` (200), `pack-sync` (500), `scratch` (500), `tracked-tillr` (200) |
 
-- **Heavy checks excluded before verify (31 declarations — every `tier: "heavy"`
+- **Heavy checks excluded before verify (31 declarations - every `tier: "heavy"`
   check):** All 6 heavy `scope: "change"` checks (`go-affected` at 3,600 s,
   `gate-adapters-test` at 900 s, `change-checks-test` at 300 s, `go-vet` at
   300 s, `go-module-inventory` at 120 s, `workflows` at 20 s) and all 25 heavy
@@ -217,7 +217,7 @@ cheap checks run at two coordinated seams before any verifier session starts:
 
 ---
 
-## 3. Point 2: After a rebase, carry passing judgment over — neither command replay nor verify-from-scratch (`D-VRS2`)
+## 3. Point 2: After a rebase, carry passing judgment over - neither command replay nor verify-from-scratch (`D-VRS2`)
 
 *Designer's decision ([`D-VRS2`](#D-VRS2), from the 2026-12-01 request; the
 owner may overturn this).* **After a clean loop-made rebase, the verifier does
@@ -272,7 +272,7 @@ owner may overturn this).* Fixed thresholds and structural repeat signals route
 work automatically to `design` (or `mechanic` -> `design`) inside tillr; **none
 of them ever pages the owner, holds on `"the operator"`, or stops progress.**
 
-### 4.1 Signal A — Criterion refused twice unfixed (`repeated-unfixed-criterion`)
+### 4.1 Signal A - Criterion refused twice unfixed (`repeated-unfixed-criterion`)
 
 *(Built on `main` in `cb7ddf2e`.)*
 
@@ -306,7 +306,7 @@ of them ever pages the owner, holds on `"the operator"`, or stops progress.**
   concrete plan/diagnosis for the next builder run. Retire the `"needs you"` /
   operator hold on `verify-triage`.
 
-### 4.2 Signal B — First candidate over the size limit (`S1`: `> 27` files or `> 1,200` added lines)
+### 4.2 Signal B - First candidate over the size limit (`S1`: `> 27` files or `> 1,200` added lines)
 
 *(Built on `main` in `360f76a7`.)*
 
@@ -338,7 +338,7 @@ of them ever pages the owner, holds on `"the operator"`, or stops progress.**
   never split on size alone (preserving the accepted-candidate half of
   [`D-SP4`](./tillr-item-split.md#decision-ledger)).
 
-### 4.3 Signal C — Active escalation on `distinct_failing_causes` and `non_converging_refusals`
+### 4.3 Signal C - Active escalation on `distinct_failing_causes` and `non_converging_refusals`
 
 - **Why the attempt-2 item sat 8.6 hours and resumed unchanged:** On
   `f30d066303a4`, `tools/tillr-drain/internal/mechanic/readings.go` computes
@@ -354,8 +354,8 @@ of them ever pages the owner, holds on `"the operator"`, or stops progress.**
   [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go):
   when `DistinctFailingCauses.Held` (`>= 4`) or `NonConvergingRefusals.Held`
   (`>= 5`) holds at refusal settlement, route automatically to `SeatMechanic`
-  (`ReasonEscalatedMechanic`) — or directly to `design` when no `mechanic` seat
-  is configured in the backend policy — and from `mechanic` to `design` after
+  (`ReasonEscalatedMechanic`) - or directly to `design` when no `mechanic` seat
+  is configured in the backend policy - and from `mechanic` to `design` after
   `mechanic_refusal_limit` (`3`). Never park the item on `"the operator"` or
   the owner, and never resume the item unchanged.
 
@@ -403,8 +403,8 @@ Every decision in Sections 2 through 4 is checked against
    `-fresh` verifier runs, while any tampered or non-three-way-equivalent head
    is refused as `ReasonJudgeUnreadable`.
 3. An item whose verifier refuses the same criterion in two consecutive rounds
-   with `"not-fixed"` in `EarlierFindingFates` — even after the builder edited
-   cited files — routes automatically to `design` with zero `verify-triage`
+   with `"not-fixed"` in `EarlierFindingFates` - even after the builder edited
+   cited files - routes automatically to `design` with zero `verify-triage`
    operator holds.
 4. Any item (request, document-backed, or generated) whose first candidate
    exceeds 27 files or 1,200 added lines (excluding derived pack-mirror paths)

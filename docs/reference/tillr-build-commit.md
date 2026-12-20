@@ -1,5 +1,5 @@
 ---
-title: "Build-commit continuation — finishing uncommitted fenced work before settlement"
+title: "Build-commit continuation - finishing uncommitted fenced work before settlement"
 status: accepted
 stage: CURRENT
 verified: 2026-11-20
@@ -13,7 +13,7 @@ tags: [tillr, drain, runs, reference]
 summary: "How tillr-drain continues an eligible build run that exits normally with uncommitted fenced work in the same attempt until it commits or repeats unchanged work, before recording a candidate-no-op refusal."
 ---
 
-# Build-commit continuation — finishing uncommitted fenced work before settlement
+# Build-commit continuation - finishing uncommitted fenced work before settlement
 
 **Status:** Verified 2026-11-20 against the tree. UNMEASURED: verification
 rests on the Go fixture suites; no live count of continued runs is recorded
@@ -22,8 +22,8 @@ here.
 In a Git-landing store, a build worker's candidate is a commit on its lane
 branch ahead of the run's base. When an eligible build run exits normally
 without producing a new commit and leaves uncommitted changes inside its path
-fence, `tillr-drain` continues the run in place on the same attempt — keeping
-the run ID, lane, brief, and harness session — so the worker can finish
+fence, `tillr-drain` continues the run in place on the same attempt - keeping
+the run ID, lane, brief, and harness session - so the worker can finish
 verification and make its single commit. Continuation repeats without a numeric
 cap for as long as each segment changes the uncommitted work, and stops with a
 no-commit refusal as soon as a segment leaves the worktree unchanged.
@@ -52,19 +52,19 @@ criteria).
 
 ## Terms
 
-- **Attempt** — one dispatched execution of an item or workflow node under a
+- **Attempt** - one dispatched execution of an item or workflow node under a
   single `run_id` and attempt number. Not a retry (which starts a new `run_id`
   on a subsequent pass) and not a backend failover (which resets the lane and
   moves to the next backend after an infrastructure failure).
-- **Continuation segment** — an additional adapter invocation under the same
+- **Continuation segment** - an additional adapter invocation under the same
   `run_id`, recorded by a `run.resume` event rather than a new `runs` row,
   reusing the staged lane, brief, and (where the adapter supports resume)
   harness session.
-- **Fence** — the list of repository-relative path prefixes staged for the run
+- **Fence** - the list of repository-relative path prefixes staged for the run
   from the item's `allowed_paths`. Not the cross-lane write-boundary snapshot,
   which separately checks that a run did not modify sibling lanes or forbidden
   paths outside its worktree.
-- **No-commit refusal** (`RefusalNoOp` / `candidate-no-op`) — the settlement
+- **No-commit refusal** (`RefusalNoOp` / `candidate-no-op`) - the settlement
   refusal recorded when an answered worker run produces no new commit on its
   lane branch. Not a failing gate verdict (no acceptance criterion is judged)
   and not an infrastructure error.
@@ -123,8 +123,8 @@ A run enters build-commit continuation only when all of the following hold:
   run as `AttemptAnswered` with `record.State == run.StateExited` and
   `record.EndCause == run.EndNormalExit`, and the run did not already route as a
   valid obstacle report (`routeObstacle` or `reportedBlock`). If a build worker
-  writes prose without a valid `RESULT:` footer — or writes `RESULT: blocked`
-  with missing `OBSTACLE:` fields (`workerEndingProblem`) — `Loop.settle`
+  writes prose without a valid `RESULT:` footer - or writes `RESULT: blocked`
+  with missing `OBSTACLE:` fields (`workerEndingProblem`) - `Loop.settle`
   records `endingNote`, skips the blocked route, and still evaluates
   build-commit continuation when fenced uncommitted edits exist.
 - **At least one fenced uncommitted path:** `uncommittedPaths` and
@@ -152,11 +152,11 @@ A run enters build-commit continuation only when all of the following hold:
 collects every uncommitted path in the lane's target directory (`laneTarget`) by
 combining two NUL-delimited Git commands:
 
-1. `git ls-files --modified --deleted --others --exclude-standard -z` — unstaged
+1. `git ls-files --modified --deleted --others --exclude-standard -z` - unstaged
    tracked edits, unstaged deletions, and individual untracked files (including
    files nested inside untracked directories), while omitting ignored build
    outputs.
-2. `git diff --cached --no-renames --name-only -z` — staged index additions,
+2. `git diff --cached --no-renames --name-only -z` - staged index additions,
    modifications, deletions, and both the source and destination paths of staged
    renames.
 
@@ -299,7 +299,7 @@ and [`pause.go`](../../tools/tillr-run/run/pause.go)):
 - **When no commit is produced:** `Loop.settle` emits a `drain.refusal` event at
   step `no-op` (`RefusalNoOp`, projected by the planner as `candidate-no-op`).
   Whenever `uncommittedPaths` is non-empty, `RefusalDetail` lists **all**
-  uncommitted paths — both inside and outside the fence — followed by the exact
+  uncommitted paths - both inside and outside the fence - followed by the exact
   reason continuation ended or did not run:
   - `repeated`: `"; the last continuation of its session left this work exactly as the one before it did, and no commit was produced"`
   - `record.Resumed` without `repeated`: `"; a continuation was started, but no commit was produced"`
@@ -313,7 +313,7 @@ and [`pause.go`](../../tools/tillr-run/run/pause.go)):
   ([`returned.go`](../../tools/tillr-drain/drain/returned.go)), the item keeps
   its unjudged criteria, stays `in-queue`, and returns to its worker on the next
   pass (`ReasonReturned`) with the refusal detail and preserved ref in its brief
-  — escalating to the design seat only if two runs of the item produce the same
+  - escalating to the design seat only if two runs of the item produce the same
   ending key.
 
 ---

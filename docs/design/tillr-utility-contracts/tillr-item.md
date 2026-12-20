@@ -74,14 +74,14 @@ Other record payloads: `item.rejection` is `item_id rule reason`. `item.place` a
 | :--- | :--- | :--- |
 | `items` | drain, view, land, the library | drain: `allowed_paths`, `title` |
 | `item_criteria` | drain, view | drain: `text` |
-| `item_edges` | drain, view | — |
-| `decisions` | drain, view | — |
+| `item_edges` | drain, view | - |
+| `decisions` | drain, view | - |
 | `comment_intake`, `comment_intake_documents` | view | drain |
-| `comment_batches`, `design_without_item`, `item_sync_residue` | view | — |
-| `comment_taken`, `request_words` | drain | — |
-| `idea_intake` | drain, view | — |
-| `item_splits` | — | — |
-| `item_requests`, `mail_deliveries` | — | — |
+| `comment_batches`, `design_without_item`, `item_sync_residue` | view | - |
+| `comment_taken`, `request_words` | drain | - |
+| `idea_intake` | drain, view | - |
+| `item_splits` | - | - |
+| `item_requests`, `mail_deliveries` | - | - |
 
 ### 1.5 Files
 

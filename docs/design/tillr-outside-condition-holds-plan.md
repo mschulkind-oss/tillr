@@ -1,5 +1,5 @@
 ---
-title: "Several items hold on one named outside condition and leave it on one answer or probe — implementation plan"
+title: "Several items hold on one named outside condition and leave it on one answer or probe - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-19
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# Several items hold on one named outside condition and leave it on one answer or probe — implementation plan
+# Several items hold on one named outside condition and leave it on one answer or probe - implementation plan
 
 **Design:** [`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md)
 

@@ -63,7 +63,7 @@ vantage:
 
 **Words.** Four terms govern this lifecycle:
 
-- **Governing fix item:** the local queue item that controls an alert's quiet period and auto-settlement — `alert_episodes.tracking_item_id` when non-empty, otherwise the newest row in `alert_item_links` (`ORDER BY linked_at DESC, event_seq DESC LIMIT 1`) matching the applicable relation set (`governingFixItemID` in [`quiet.go`](../../../tools/tillr/watch/quiet.go)).
+- **Governing fix item:** the local queue item that controls an alert's quiet period and auto-settlement - `alert_episodes.tracking_item_id` when non-empty, otherwise the newest row in `alert_item_links` (`ORDER BY linked_at DESC, event_seq DESC LIMIT 1`) matching the applicable relation set (`governingFixItemID` in [`quiet.go`](../../../tools/tillr/watch/quiet.go)).
 - **Live unsettled alert:** an `alert_episodes` row with `settlement_state <> 'settled'` and `state <> 'resolved'`.
 - **Historical unsettled alert:** an `alert_episodes` row with `settlement_state <> 'settled'` and `state == 'resolved'`.
 - **Quiet period:** the pause on `UnsettledReminders` and `reopenSettledOpenItem` while an alert's governing fix item is actively progressing in `in-queue` (`QuietReasonActiveFixItem = "active-fix-item"`).
@@ -104,7 +104,7 @@ Pre-upgrade duplicate unsettled rows for the same `(rule_id, subject_key)` are n
 
 ## 2. Item-linked quiet period and re-wake triggers ([`D-TW-AF2`](#D-TW-AF2), [`OQ-TWAF1`](#OQ-TWAF1))
 
-An episode is item-linked when `governingFixItemID` ([`tools/tillr/watch/quiet.go`](../../../tools/tillr/watch/quiet.go)) returns a non-empty `item_id` — `tracking_item_id` if set, otherwise the newest row in `alert_item_links` with `relation IN ('filed', 'fix-fault', 'fix-rule', 'silence')`.
+An episode is item-linked when `governingFixItemID` ([`tools/tillr/watch/quiet.go`](../../../tools/tillr/watch/quiet.go)) returns a non-empty `item_id` - `tracking_item_id` if set, otherwise the newest row in `alert_item_links` with `relation IN ('filed', 'fix-fault', 'fix-rule', 'silence')`.
 
 ### 2.1 Behavior while quiet is active
 

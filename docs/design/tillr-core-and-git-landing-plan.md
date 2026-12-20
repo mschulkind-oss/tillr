@@ -1,5 +1,5 @@
 ---
-title: "tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it — implementation plan"
+title: "tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-02
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it — implementation plan
+# tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it - implementation plan
 
 **Design:** [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md)
 **Design stamped at:** `c25f69d7ce24cf9fd54213208a973df3ded552a9`

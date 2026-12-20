@@ -86,7 +86,7 @@ The rulings agree with each other, so the open-question gate leaves nothing for 
    - In `basereplaymemo.Acquire`, a `stale` of zero or less means the existing row is kept while `PIDAlive(ownerPID)` is true and taken over as soon as the owner is dead. A positive `stale` keeps today's age cut-off for any direct caller that passes one.
    - `(*Loop).runCheckReplay` passes `0`. This supersedes the 30-minute takeover clause of [`D-BRF3`](./base-replay-memo-and-candidate-fast-fail.md#D-BRF3), which is amended in the same commit.
 
-4. **A replay that cannot judge still raises the alarm, with no retry ([`D-BRD4`](#D-BRD4)).** `(*Loop).trunkAlreadyRed` keeps its existing error handling unchanged: it continues propagating caller context cancellation (`ctx.Err() != nil`), `errRestartPending`, and `cleanupLost(err)` without alarming, and for any other replay error from `(*Loop).judgeTrunkChecks` — including a stall error that [`D-BRD2`](#D-BRD2) carries up from a scoped replay — it keeps recording `alarms.TrunkReplayUnknown` and refusing acquittal, with no retry.
+4. **A replay that cannot judge still raises the alarm, with no retry ([`D-BRD4`](#D-BRD4)).** `(*Loop).trunkAlreadyRed` keeps its existing error handling unchanged: it continues propagating caller context cancellation (`ctx.Err() != nil`), `errRestartPending`, and `cleanupLost(err)` without alarming, and for any other replay error from `(*Loop).judgeTrunkChecks` - including a stall error that [`D-BRD2`](#D-BRD2) carries up from a scoped replay - it keeps recording `alarms.TrunkReplayUnknown` and refusing acquittal, with no retry.
 
 ---
 

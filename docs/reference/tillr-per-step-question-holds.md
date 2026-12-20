@@ -35,7 +35,7 @@ tags:
   - questions
   - planning
   - reference
-summary: "How an unanswered question in a design document holds only the companion-plan tasks that depend on its answer — with zero new markup in design documents, skill-free Markdown discovery and reference-only roadmap exclusions, unmarked prose question waits, operator overrides, worker-brief guards, post-answer reconciliation, and partly-built progress views."
+summary: "How an unanswered question in a design document holds only the companion-plan tasks that depend on its answer - with zero new markup in design documents, skill-free Markdown discovery and reference-only roadmap exclusions, unmarked prose question waits, operator overrides, worker-brief guards, post-answer reconciliation, and partly-built progress views."
 vantage:
   status-chip: true
 ---
@@ -79,9 +79,9 @@ For every unparked routed design (`item-design-<slug>`), regardless of its `stag
 Each `### Task <local_id>: <Title>` entry declares its question dependencies via `- **Waits on questions:**`:
 
 - **Independent task:** omits `Waits on questions:` or writes `- **Waits on questions:** none`.
-- **Marked question wait:** `` - `<doc>#<OQ-id>` — <one-clause reason> ``.
-- **Unmarked prose wait:** `` - `<doc>#<heading-slug>` ("<quoted question>") — <one-clause reason> `` (an optional `[section-sha256: <hex>]` token is accepted and ignored; sync computes the digest from `<doc>`'s synced bytes).
-- **Cancelled by ruling:** `- **Cancelled by ruling:** `<doc>#<id>` — <reason>` on a task entry causes sync to close that task's unfinished item with reason `cancelled by ruling <ref>: <reason>`, never creating a new item, never touching a `landed` item, and dropping `After` edges onto it. A cancelled task needs no criteria; a cancellation marker without a `<doc>#<id>` reference is refused as `plan-task-invalid`.
+- **Marked question wait:** `` - `<doc>#<OQ-id>` - <one-clause reason> ``.
+- **Unmarked prose wait:** `` - `<doc>#<heading-slug>` ("<quoted question>") - <one-clause reason> `` (an optional `[section-sha256: <hex>]` token is accepted and ignored; sync computes the digest from `<doc>`'s synced bytes).
+- **Cancelled by ruling:** `- **Cancelled by ruling:** `<doc>#<id>` - <reason>` on a task entry causes sync to close that task's unfinished item with reason `cancelled by ruling <ref>: <reason>`, never creating a new item, never touching a `landed` item, and dropping `After` edges onto it. A cancelled task needs no criteria; a cancellation marker without a `<doc>#<id>` reference is refused as `plan-task-invalid`.
 
 During `tillr item sync` (both write and `--dry-run`), `planCompanionPlans` (`tools/tillr-item/item/companion_sync.go`) reads every `DECIDED` (`StageRoleReady`) companion plan whose parent design is outstanding (`open`, `ready`, or unstaged):
 
@@ -160,7 +160,7 @@ Every waiting surface displays each task's question ref, title, and the planner'
 
 Four layers catch or recover from a missed dependency (in addition to the pre-landing `review`-seat readiness check on `DECIDED` companion plans, `missing-question-hold` in `tools/tillr-drain/internal/reviewcheck/plan.go`):
 
-1. **Worker brief guard + `OBSTACLE: owner` auto-hold:** `openquestions.Brief` (`tools/tillr-drain/internal/openquestions/openquestions.go`), wired via `LaneStager.Questions` in `tools/tillr-drain/drain/stage.go`, injects `## Open questions in <design_doc> — do not guess` listing every live open question's ID, title, and leaning (plus the item's recorded unmarked prose refs), or an explicit `index unreadable` notice if the index fails. It is omitted for `item-design-*` plan runs, block-conflict, and split-call runs. When a worker stops with `OBSTACLE: owner` whose `QUESTION:` cites `<doc>#<question-id>` matching a currently open question in the item's `design_doc` (`openquestions.OpenCited`), `tools/tillr-drain/drain/obstacle_hold.go` records a `source = 'worker-obstacle'` wait in `item_question_waits` (surviving sync) and holds the task directly on `question-open`. Any other owner obstacle follows the ordinary path.
+1. **Worker brief guard + `OBSTACLE: owner` auto-hold:** `openquestions.Brief` (`tools/tillr-drain/internal/openquestions/openquestions.go`), wired via `LaneStager.Questions` in `tools/tillr-drain/drain/stage.go`, injects `## Open questions in <design_doc> - do not guess` listing every live open question's ID, title, and leaning (plus the item's recorded unmarked prose refs), or an explicit `index unreadable` notice if the index fails. It is omitted for `item-design-*` plan runs, block-conflict, and split-call runs. When a worker stops with `OBSTACLE: owner` whose `QUESTION:` cites `<doc>#<question-id>` matching a currently open question in the item's `design_doc` (`openquestions.OpenCited`), `tools/tillr-drain/drain/obstacle_hold.go` records a `source = 'worker-obstacle'` wait in `item_question_waits` (surviving sync) and holds the task directly on `question-open`. Any other owner obstacle follows the ordinary path.
 2. **Pre-landing review and compliance:** diff and compliance reviewers see `<topic>.md`'s open questions alongside the candidate diff.
 3. **Mid-run hold:** `tillr item wait-question <id> --add <doc>#<id> --reason "..."` records an `add` override and pauses/holds the task.
 4. **Post-landing rework:** if a landed task assumed an option later contradicted by an owner ruling, post-answer reconciliation ([Section 5](#5-post-answer-reconciliation-and-rework)) appends a rework task on `HEAD`.
@@ -184,7 +184,7 @@ Four layers catch or recover from a missed dependency (in addition to the pre-la
 
 ### 4.3 Live roadmap projection
 
-Tracked `docs/tillr/roadmap.md` and `<topic>.md` receive zero per-landing churn commits as tasks finish. Live per-entry progress is projected on demand by `tillr view waiting --by-roadmap` and `GET /api/v1/roadmap` (`tools/tillr-view/roadmap_payload.go`, `internal/roadmaporder/roadmap_order.go`), joining the mirrored roadmap's ordered design list (using the same `[sync] design_dirs`, `"reference"`, and `excludedSections` rules as `tillr item sync`) with `questionRollups` to report each entry's `status` (`partly built`, `built`, or `not planned`), `rollup`, and `waiting` tasks.
+Tracked `docs/roadmap.md` and `<topic>.md` receive zero per-landing churn commits as tasks finish. Live per-entry progress is projected on demand by `tillr view waiting --by-roadmap` and `GET /api/v1/roadmap` (`tools/tillr-view/roadmap_payload.go`, `internal/roadmaporder/roadmap_order.go`), joining the mirrored roadmap's ordered design list (using the same `[sync] design_dirs`, `"reference"`, and `excludedSections` rules as `tillr item sync`) with `questionRollups` to report each entry's `status` (`partly built`, `built`, or `not planned`), `rollup`, and `waiting` tasks.
 
 ---
 
@@ -194,7 +194,7 @@ When an open question in `<topic>.md` is answered (or an unmarked prose wait's s
 
 The design item's reconciliation `plan` run reads the ruling, `<topic>-plan.md`, landed tasks, and `HEAD`, and updates `<topic>-plan.md` directly:
 
-- Updates newly released task criteria and clears satisfied `Waits on questions:` bullets, or marks a task `- **Cancelled by ruling:** <doc>#<id> — <reason>` so sync closes it.
+- Updates newly released task criteria and clears satisfied `Waits on questions:` bullets, or marks a task `- **Cancelled by ruling:** <doc>#<id> - <reason>` so sync closes it.
 - Leaves `landed` task rows immutable in history; if the ruling contradicts already-landed code on `HEAD`, appends a new `### Task t<K>: Rework …` task (adding `After: t<K>` to dependent tasks where needed).
 - Re-stamps `**Design stamped at:** <new-blob-sha>` so sync clears `awaiting-replan` and drains rework and newly released tasks to `BUILT`.
 

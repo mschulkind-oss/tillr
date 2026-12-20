@@ -1,5 +1,5 @@
 ---
-title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to tillr-item request (TILLR-24)"
+title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to tillr-item request ()"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-11
@@ -16,9 +16,9 @@ vantage:
   status-chip: true
 ---
 
-# Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (`TILLR-24`)
+# Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (``)
 
-**Status:** 2026-12-11. Decided; implementation has not started. [`D-RBG1`](#D-RBG1) through [`D-RBG5`](#D-RBG5) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the `TILLR-24` operator request and existing `tillr-item` CLI conventions), not owner rulings; the owner may overturn any of them. The single implementation task `rbg1` lives in [`tillr-item-request-body-and-tty-guard-plan.md`](./tillr-item-request-body-and-tty-guard-plan.md).
+**Status:** 2026-12-11. Decided; implementation has not started. [`D-RBG1`](#D-RBG1) through [`D-RBG5`](#D-RBG5) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the `` operator request and existing `tillr-item` CLI conventions), not owner rulings; the owner may overturn any of them. The single implementation task `rbg1` lives in [`tillr-item-request-body-and-tty-guard-plan.md`](./tillr-item-request-body-and-tty-guard-plan.md).
 
 > **In short.** `tillr-item request` reads its request body unconditionally from `os.Stdin` and omits stdin body reading from `--help`, so running it from an interactive terminal without piped stdin or `</dev/null` hangs silently waiting for EOF. Adding `--body` and `--body-file`, guarding interactive TTY stdin with `isatty` (which distinguishes real terminals from `/dev/null`), and documenting stdin and flag usage in `--help` and [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request) makes the command fail fast and self-teach.
 
@@ -28,9 +28,9 @@ vantage:
 
 **Cost.** One direct dependency promotion (`github.com/mattn/go-isatty`, already indirect in [`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod)) and zero schema, wire-format, or store-behavior changes.
 
-**Start at [Section 2](#2-proposed-cli-behavior)** — the body-source flags, interactive TTY guard, and help/README updates.
+**Start at [Section 2](#2-proposed-cli-behavior)** - the body-source flags, interactive TTY guard, and help/README updates.
 
-**Needs your ruling:** None. All requirements are fixed by the `TILLR-24` request and existing `tillr-item` CLI error conventions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RBG1`](#D-RBG1)–[`D-RBG5`](#D-RBG5) remain open to owner review and overturn.
+**Needs your ruling:** None. All requirements are fixed by the `` request and existing `tillr-item` CLI error conventions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RBG1`](#D-RBG1)–[`D-RBG5`](#D-RBG5) remain open to owner review and overturn.
 
 **Reads with:** [Companion build plan](./tillr-item-request-body-and-tty-guard-plan.md) (`rbg1` implementation slice) and [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request) (module reference updated in the same commit).
 
@@ -117,12 +117,12 @@ refusing to read request body from an interactive terminal: pipe body on stdin, 
 
 ## 5. Decision Ledger
 
-All entries below are **designer's decisions** (synthesized from the `TILLR-24` operator request and `tools/tillr-item` CLI conventions on 2026-12-11), not owner rulings. The owner may overturn any entry.
+All entries below are **designer's decisions** (synthesized from the `` operator request and `tools/tillr-item` CLI conventions on 2026-12-11), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Provenance | Basis |
 | :--- | :--- | :--- | :--- |
-| <a id="D-RBG1"></a>`D-RBG1` | **Document stdin body reading and examples in `tillr-item request --help` and `tools/tillr-item/README.md`.** Update `fs.Usage`, the missing-flags usage hint, and the `Filing a request` README section together. | Designer (from `TILLR-24` request), 2026-12-11 | Directly satisfies requirement 1 of `TILLR-24` and prevents `--help` and README drift. |
-| <a id="D-RBG2"></a>`D-RBG2` | **Add mutually exclusive `--body` and `--body-file` flags detected via `fs.Visit`.** Support `--body-file -` for stdin; refuse both flags together and refuse explicit empty `--body-file ""` with exit code `2`; route explicit empty `--body ""` to `words-empty` without falling back to stdin. | Designer (from `TILLR-24` request), 2026-12-11 | Matches `editFace`'s `fs.Visit` presence pattern in `tools/tillr-item/internal/cli/cli.go` and prevents empty-flag values from silently hanging on stdin. |
-| <a id="D-RBG3"></a>`D-RBG3` | **Cap `--body-file` reads at `item.MaxIdeaWords+1` bytes before opening the store.** Read through `io.LimitReader(f, item.MaxIdeaWords+1)` matching stdin, and fail open/read errors with `item.Usagef` (exit `2`). | Designer (from `TILLR-24` request), 2026-12-11 | Preserves bounded memory and the pre-transaction I/O invariant already enforced for stdin in `requestFace`. |
-| <a id="D-RBG4"></a>`D-RBG4` | **Detect interactive TTY stdin via `github.com/mattn/go-isatty` (never `os.ModeCharDevice`) and refuse with exit `2` and the actionable hint.** Check `isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())` only when reading from stdin, refusing with `pipe body on stdin, pass --body/--body-file, or redirect </dev/null`. | Designer (from `TILLR-24` request), 2026-12-11 | `os.ModeCharDevice` is true for `/dev/null` on Unix and would falsely reject `</dev/null`; `go-isatty` is already in `tools/tillr-item/go.mod` and accurately separates TTYs from `/dev/null` and pipes. |
-| <a id="D-RBG5"></a>`D-RBG5` | **Keep `stdinIsTTY` as a package-private test hook and verify real `/dev/null` behavior in unit tests.** Test TTY refusal deterministically via the hook and assert `stdinIsTTY(devNull) == false` on a real `/dev/null` descriptor. | Designer (from `TILLR-24` request), 2026-12-11 | Keeps unit tests hermetic without requiring PTY allocation while locking down the `/dev/null` character-device regression. |
+| <a id="D-RBG1"></a>`D-RBG1` | **Document stdin body reading and examples in `tillr-item request --help` and `tools/tillr-item/README.md`.** Update `fs.Usage`, the missing-flags usage hint, and the `Filing a request` README section together. | Designer (from `` request), 2026-12-11 | Directly satisfies requirement 1 of `` and prevents `--help` and README drift. |
+| <a id="D-RBG2"></a>`D-RBG2` | **Add mutually exclusive `--body` and `--body-file` flags detected via `fs.Visit`.** Support `--body-file -` for stdin; refuse both flags together and refuse explicit empty `--body-file ""` with exit code `2`; route explicit empty `--body ""` to `words-empty` without falling back to stdin. | Designer (from `` request), 2026-12-11 | Matches `editFace`'s `fs.Visit` presence pattern in `tools/tillr-item/internal/cli/cli.go` and prevents empty-flag values from silently hanging on stdin. |
+| <a id="D-RBG3"></a>`D-RBG3` | **Cap `--body-file` reads at `item.MaxIdeaWords+1` bytes before opening the store.** Read through `io.LimitReader(f, item.MaxIdeaWords+1)` matching stdin, and fail open/read errors with `item.Usagef` (exit `2`). | Designer (from `` request), 2026-12-11 | Preserves bounded memory and the pre-transaction I/O invariant already enforced for stdin in `requestFace`. |
+| <a id="D-RBG4"></a>`D-RBG4` | **Detect interactive TTY stdin via `github.com/mattn/go-isatty` (never `os.ModeCharDevice`) and refuse with exit `2` and the actionable hint.** Check `isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())` only when reading from stdin, refusing with `pipe body on stdin, pass --body/--body-file, or redirect </dev/null`. | Designer (from `` request), 2026-12-11 | `os.ModeCharDevice` is true for `/dev/null` on Unix and would falsely reject `</dev/null`; `go-isatty` is already in `tools/tillr-item/go.mod` and accurately separates TTYs from `/dev/null` and pipes. |
+| <a id="D-RBG5"></a>`D-RBG5` | **Keep `stdinIsTTY` as a package-private test hook and verify real `/dev/null` behavior in unit tests.** Test TTY refusal deterministically via the hook and assert `stdinIsTTY(devNull) == false` on a real `/dev/null` descriptor. | Designer (from `` request), 2026-12-11 | Keeps unit tests hermetic without requiring PTY allocation while locking down the `/dev/null` character-device regression. |

@@ -1,5 +1,5 @@
 ---
-title: "The queue mirrors the roadmap's outstanding designs — implementation plan"
+title: "The queue mirrors the roadmap's outstanding designs - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-02
@@ -11,7 +11,7 @@ vantage:
   status-chip: true
 ---
 
-# The queue mirrors the roadmap's outstanding designs — implementation plan
+# The queue mirrors the roadmap's outstanding designs - implementation plan
 
 **Design:** [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md)
 **Design stamped at:** `bbc75e1ca09247fd565c4efa0f66b2305877f81e`

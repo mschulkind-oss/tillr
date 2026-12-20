@@ -1,5 +1,5 @@
 ---
-title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to tillr-item request (TILLR-24) — implementation plan"
+title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to tillr-item request () - implementation plan"
 status: accepted
 stage: DECIDED
 updated: 2026-12-11
@@ -9,12 +9,12 @@ depends-on:
 summary: "Surveyed at commit 55ec93f607b6: single-commit build slice (rbg1) adding --body, --body-file, go-isatty interactive TTY stdin guard, --help/README stdin documentation, and unit tests to tillr-item request, with zero open-question waits."
 ---
 
-# Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (`TILLR-24`) — implementation plan
+# Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (``) - implementation plan
 
 **Design:** [`tillr-item-request-body-and-tty-guard.md`](./tillr-item-request-body-and-tty-guard.md)
 **Tree surveyed at:** `55ec93f607b6` (2026-12-11)
 
-All decisions ([`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)–[`D-RBG5`](./tillr-item-request-body-and-tty-guard.md#D-RBG5)) are designer's decisions (synthesized from the `TILLR-24` operator request and `tools/tillr-item` CLI conventions), which the owner may overturn. Precedence: the design doc wins on behavior, the tree wins on fact, and this plan is advice. Task `rbg1` waits on zero open questions.
+All decisions ([`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)–[`D-RBG5`](./tillr-item-request-body-and-tty-guard.md#D-RBG5)) are designer's decisions (synthesized from the `` operator request and `tools/tillr-item` CLI conventions), which the owner may overturn. Precedence: the design doc wins on behavior, the tree wins on fact, and this plan is advice. Task `rbg1` waits on zero open questions.
 
 ## Ground truth on HEAD (`55ec93f607b6`)
 
@@ -35,9 +35,9 @@ All decisions ([`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)–[
 | [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md) | Document `--body`, `--body-file`, and interactive TTY stdin refusal under `## Filing a request`. |
 | [`yolo-packs/tillr`](../../yolo-packs/tillr/) | Regenerated automatically by `just pack-sync` (never hand-edit). |
 
-- **Trap — `os.ModeCharDevice` misclassifies `/dev/null`:** On Unix/Linux, `/dev/null` has `os.ModeCharDevice != 0`. **Constraint:** use `isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())` so `tillr-item request … </dev/null` is never falsely rejected as an interactive TTY.
-- **Trap — explicit empty `--body ""` or `--body-file ""`:** Checking `*body != ""` instead of `fs.Visit` causes `--body ""` to fall through to `os.Stdin` and hang on a TTY. **Constraint:** track `bodySet` and `bodyFileSet` via `fs.Visit` (already used for `byExplicit` in `requestFace`).
-- **Trap — pack mirror and formatting:** Because `tools/tillr-item/` changes, stage new/changed files, run `just format`, and run `just pack-sync` before committing; verify with `go run -C tools/tillr ./cmd/pack-sync-check` (never `tools/gate/repo-gate pack-sync`, which does not exist).
+- **Trap - `os.ModeCharDevice` misclassifies `/dev/null`:** On Unix/Linux, `/dev/null` has `os.ModeCharDevice != 0`. **Constraint:** use `isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())` so `tillr-item request … </dev/null` is never falsely rejected as an interactive TTY.
+- **Trap - explicit empty `--body ""` or `--body-file ""`:** Checking `*body != ""` instead of `fs.Visit` causes `--body ""` to fall through to `os.Stdin` and hang on a TTY. **Constraint:** track `bodySet` and `bodyFileSet` via `fs.Visit` (already used for `byExplicit` in `requestFace`).
+- **Trap - pack mirror and formatting:** Because `tools/tillr-item/` changes, stage new/changed files, run `just format`, and run `just pack-sync` before committing; verify with `go run -C tools/tillr ./cmd/pack-sync-check` (never `tools/gate/repo-gate pack-sync`, which does not exist).
 
 ## Tasks
 

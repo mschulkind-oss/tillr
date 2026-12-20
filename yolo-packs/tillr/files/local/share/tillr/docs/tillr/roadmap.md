@@ -7,9 +7,9 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-> **Delivered copy.** This is `docs/tillr/roadmap.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/roadmap.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/tillr/roadmap.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/roadmap.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Priority review:** 2026-12-17. Reorganized the active roadmap into explicit milestones above and below the release cutoff, pruned legacy `git-landing` work in favor of `git-lean`, and pulled the most pressing 50% of still-open consumer bugs into accepted above-cutoff milestones.
+**Priority review:** 2026-12-17. Reorganized the active roadmap into five milestones, with core drain reliability before consumer polish, carrying-cost removal, forward-progress ratchets, and new platform capabilities at the back.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -36,72 +36,93 @@ A row can contain both a defect and a feature. Only the defect inherits the case
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
 
-## Milestone 0: Top-Priority Carrying-Cost and Dead-Code Cleanup
+## Milestone 1: Core Drain Reliability
 
-Accepted milestone at the very front of the queue above the release cutoff. Actively rips out legacy code, compatibility shims, dead branches, unused workflows, and stale docs so the repository stops paying carrying cost on unused systems:
+Above the `tillr-drain` cutoff now. Verify the unattended drain's core reliability before admitting the next wave.
 
-1. **Rip out legacy `git-landing` completely:** Make `git-lean` the sole embedded Git charter (aliasing/migrating existing stores transparently on open), delete embedded `landing.json` and `GitLanding()` fallbacks, retarget or delete the 4 `charter:git-landing` watch rules and 5 `git-landing` audit loops, and delete drifting top-level duplicate workflows.
-2. **Delete dead `ItemWorktrees=false` branches:** Remove the `ItemWorktrees` toggle and all legacy non-item-worktree production branches and tests in `tillr-drain`.
-3. **Rip out the warm lane pool (~10.7k lines):** Remove `internal/lanepool`, `lanepool_bridge.go`, and warm-pool settings/callers so per-item staging is the sole lane path.
-4. **Delete legacy `.tillr.toml` compatibility keys and unused mirror/backend leftovers:** Remove retired compatibility keys (`MaxPerRun`, `MaxOpen`, legacy `after_landing`, old `.tillr.toml` lane-count keys), delete `working_methods.ts` if unused, and trim unused `tillr-cli`/`tillr-roll` outputs from the `pack-sync` generator.
-5. **Audit and delete unused legacy workflows:** Remove unreferenced workflows (`scout-then-build@v1`, `scouted-design@v1`, `design-from-scouts@v1`) and their mirrors.
-6. **Delete unused Observatory mockups (~1 MB) and 18 finished/retired plan docs:** Remove the 6 unreferenced mockup directories and 18 finished/retired `-plan.md` files, keeping inbound links green.
-7. **Graduate and delete remaining `stage: BUILT` design docs:** Graduate finished designs into `docs/reference/`, delete the superseded design docs, and update inbound links.
+1. **Close all 6 circuit-breaker bypasses and add conservative caps to every loop.** Escalate bypasses loudly to the whale, preserve bounded retries, and do not use token weighting as a substitute for observed progress.
+2. **Make worker sessions continuous across the graph.** Preserve one session per seat across workflow nodes, and send only the delta on follow-up prompts so retries and handoffs do not repeat context or spend.
+3. **Settle clean `no_change` landings.** Route verified `no_change` results through landing completion instead of parking the item and dispatching it again.
+4. **Repair lane isolation and planning refusals.** Permit the lane shim's read-only `git -c core.hooksPath=/dev/null` fixture path, run `go test ./...` without `tillr-gate`, remove false `boundary-scope-escape` decisions from `conflict-answer`, keep ghost ordinary berths from consuming capacity, and remove the planning `ReadTx` WAL stall.
+5. **Escalate the builder model after repeated verification refusals.** After two consecutive `verify-not-done` judge refusals, route the next build to the stronger configured model instead of repeating the same attempt tier.
+6. **Delete the `release-mode` control and its `--enable` / `--disable` flags.** Rename the milestone stop throughout the active operator surface to `tillr-drain cutoff`.
+7. **Keep the trunk green without bisection.** Advance `refs/tillr/green` cleanly through verified landings, and keep CI on `main` green.
 
-## Milestone 1: Active Consumer Reliability and Drain Stability
+## Milestone 2: Active Consumer Bugs and Unattended Drain Polish
 
-Accepted milestone above the release cutoff. Holds the currently admitted Stage 1 consumer fixes and drain stability items already running or queued at the front of the store:
+Admit this wave only after Milestone 1 is verified. Consolidate the remaining real consumer defects from the former Milestones 1, 2, and 4; bisection-specific work stays retired with bisection.
 
-- **Offer-check timeout pause and heavy-check serialization:** Pause the outer worker wall-clock timeout during live `offer-check` runs, serialize heavy checks across `offer-check`, `change-gate`, and `heavy-proof` through a shared bounded cooperative semaphore, and stop alerting or holding `run-ending-call-failed` while a live worker is still retrying `offer-check`.
-- **Pool-cap leak fix on `stage-failed`:** Close failed run records on `stage-failed` so kept lanes never leak running pool-cap slots.
-- **`conflict-answer` design-guard and ping-pong fix:** Exempt `git add/commit/status/diff` from the 10-call non-check shell cap, preserve valid amendment and split statements when no doc commit is required, and break consecutive unapplied `build`/`design` ping-pong loops.
-- **No-split design-churn exclusion and wider `conflict-answer` fence:** Exclude `SPLIT-ANSWER: no-split` runs from the `build`/`design` churn bounce counter while preserving review ping-pong accounting, allow one post-`no-split` build pass past the pre-split breaker, and widen the `conflict-answer` write fence to governing design docs.
-- **Check-node candidate preservation and closing-check brief parity:** Preserve committed `conflict-answer` candidates when `check` exits with a tooling obstacle or missing report, emit all ten required brief sections in the `# Already-on-trunk Closing Check` brief, and allow empty `findings` arrays on passing split closing-check verdicts.
-- **Workflow, worktree, and recovery parity:** Resolve pre-migration default-workflow items to the active lean charter workflow instead of legacy `single-worker@v1`, unify `worktree-budget-overshoot` `in_use` reporting with `tillr-drain why`, auto-reconcile landed-receipt open items, auto-recover `run-link-missing` holds after a landed commit, auto-close stale `heavy-repair-check-*` items once `refs/tillr/green` advances past their target commit, discard stale pre-amendment donor branches when a conflict answer or plan update lands on trunk, turn orphaned `rebased-base.json` bases into retryable `stale-base` refusals instead of `settle-failed`, show accurate `boundary-no-split` reasons in `tillr-view waiting`, and trigger `[roll]` when external or hand-made trunk commits touch `roll.paths`.
-- **Split-call refusal counting:** Count only substantive judge refusals toward the S12 split-call trigger (pending owner ruling against settled split-call rules).
+1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
+2. **Replay `OBSTACLE: trunk` from a fresh base.** Refresh the staged base SHA on trunk-obstacle returns, and bypass gate fingerprint memory on those base replays so `scope: "tree"` checks with undeclared reads execute against the actual `base_sha`.
+3. **Prevent `Verdict: FAIL` plus `RESULT: done` from routing to landing.** A judge's failing verdict must never route to gate or landing merely because its turn also emitted a successful-looking result marker.
+4. **Clear unresolved tooling-defect waits when trunk recovers.** Auto-release sticky tooling-defect blocks once the named defect is fixed, without requiring a manual wait clear or a duplicate repair item.
+5. **Handle provider quota failover and probe authentication.** Cover managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
+6. **Fix `run.ending-call-failed` schema and timeout accounting.** Reduce ending-call schema and offer rejections, and record partial token and cost usage on runs reclaimed at their lease limit instead of reporting zero.
+7. **Eliminate `worktree-registry.lock` contention.** Bound lock waits that produce `stage-failed` timeouts, and ensure tooling-worktree defects target the right diff and judge brief.
+8. **Stop the 99% CPU spin on `SIGTERM` and canceled contexts.** Exit lane scratch sweeps promptly when the loop stops or restarts.
+9. **Reconcile `SQLITE_BUSY` lander errors with landed receipts.** Treat an item with a committed final receipt on trunk as landed instead of leaving it in-queue under `land-harness-error`.
+10. **Turn on the local [`tillr-bridge` Flapboard adapter](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/external-ticket-bridge.md) ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/external-ticket-bridge-plan.md)).** Finish local adapter activation, bridge health, and safe linkage to existing external requests after the core delivery path is stable.
+11. **Pause offer checks and serialize heavy checks.** Pause the outer worker timeout during live `offer-check`, share a bounded cooperative semaphore across `offer-check`, `change-gate`, and `heavy-proof`, and stop alerting or holding `run-ending-call-failed` while a live worker is still retrying `offer-check`.
+12. **Close failed `stage-failed` run records.** Stop kept lanes from leaking ordinary pool-cap slots after staging fails.
+13. **Fix `conflict-answer` design guards and ping-pong.** Exempt `git add/commit/status/diff` from the 10-call non-check shell cap, preserve valid amendment and split statements when no doc commit is required, and break consecutive unapplied `build` and `design` ping-pong loops.
+14. **Exclude `no-split` churn from the breaker and widen the `conflict-answer` fence.** Preserve review ping-pong accounting, allow one post-`no-split` build pass past the pre-split breaker, and include governing design docs in the write fence.
+15. **Preserve check-node candidates and align closing-check briefs.** Keep committed `conflict-answer` candidates when `check` exits on a tooling obstacle or missing report, emit all ten required closing-check brief sections, and permit empty `findings` arrays on passing split verdicts.
+16. **Restore workflow, worktree, and recovery parity.** Resolve old default-workflow items to the lean charter, unify `worktree-budget-overshoot` reporting, reconcile landed receipts, recover `run-link-missing` holds, close stale heavy-repair checks after the green ref advances, discard stale donor branches, convert stale rebases into retryable `stale-base` refusals, show accurate `boundary-no-split` reasons, and roll external trunk commits that touch `roll.paths`.
+17. **Count only substantive split-call refusals.** Exclude non-substantive outcomes from the S12 trigger while a settled split-call policy governs the queue.
+18. **Deduplicate heavy-red attribution and per-SHA fixers** ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/heavy-red-attribution-and-fixer-dedup.md), [`D-HRA1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/heavy-red-attribution-and-fixer-dedup.md#D-HRA1)–[`D-HRA3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/heavy-red-attribution-and-fixer-dedup.md#D-HRA3); [`OQ-GP8`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md#OQ-GP8) pruned under the open-question gate): Stop repeating attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and release acquitted items when attribution clears their red check.
+19. **Stop ad-hoc shell failures from filing blocking defects.** Prevent transient or ad-hoc shell failures inside lanes from filing `defect-*` items that trap unrelated work in `conflict-whale`.
+20. **Detect dead keepers and classify push rejection accurately.** Detect dead keeper PIDs after relaunch and classify non-fast-forward pushes instead of retrying blindly.
+21. **Cap orphaned `conflict-answer` node restarts.** Bound orphaned workflow restarts instead of allowing more than 100 consecutive attempts.
+22. **Classify post-gate Claude quota refusals as `backend-window`.** Recognize review-seat five-hour quota refusals instead of reporting `judge-unreadable` or missing output.
+23. **Use configured roadmap paths and remove worktrees quickly.** Replace the hard-coded Principle-Zero roadmap assumption with configured paths, and avoid slow recursive deletion stalls.
+24. **Repair pool branches and graduation fences.** Fix `pool-lane` `lane-branch-held` contention and graduation write-fence catch-22s.
+25. **Contain judge amendment hooks.** Keep `git commit --amend --no-edit` on judge runs from tripping unexpected repository pre-commit hooks.
+26. **Stop `candidate-record-mismatch` faults from re-deriving.** Prevent `clear-fault` from recreating the same fault without a superseding run.
+27. **Stop accumulating stale refusal detail.** Prevent `drain.refusal` from concatenating findings already fixed by earlier attempts into later refusals and alerts.
+28. **Recover watch and scout wake states.** Prevent `triage-failed` alerts from surviving stale sequence numbers, guard against empty final scout turns, and suppress false overdue alerts while a candidate waits for a dirty trunk.
+29. **Complete Context DAG and `/trace` polish.** Run the unified Context DAG and Designer Context pass, exercise `plan`, `judge`, and `design` seat backtests on the blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [Observatory redesign](../reference/observatory-redesign.md).
+30. **Finish lean-charter consumer follow-ups.** File split-closing defects automatically, collapse duplicate repeated-refusal alerts while a split advances, and add a periodic post-landing smoke signal for repositories without a green ref.
+31. **Retire stale-base document-block failures.** When a candidate predates the block's addition on trunk, classify retirement as `stale-base` or defer it to rebase instead of holding `settle-failed` plus a design conflict.
 
-## Milestone 2: Pressing Consumer Bug Triage (Top 50% Admitted)
+## Milestone 3: Dead-Code and Carrying-Cost Strip-Down
 
-Accepted milestone above the release cutoff. Pulls the most pressing 50% of still-real, non-obviated consumer reliability bugs into active delivery:
+<a id="milestone-0-top-priority-carrying-cost-and-dead-code-cleanup"></a>
 
-1. **Deduplicate heavy-red attribution and per-SHA fixers:** Stop repeating heavy-red attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and unblock acquitted items automatically.
-2. **Stop ad-hoc shell failures from filing blocking `defect-*` items:** Prevent transient or ad-hoc failing shell commands inside lanes from filing `defect-*` items that trap unrelated items in `conflict-whale`.
-3. **Post-relaunch dead-keeper detection and non-fast-forward push classification:** Detect dead keeper PIDs immediately after container relaunch and classify non-fast-forward push rejections accurately instead of retrying blindly.
-4. **Eliminate mechanical hold stranding across full drains:** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
-5. **Stop loop 99% CPU spin on `SIGTERM` / canceled context:** Exit the lane scratch sweep cleanly when the loop context is canceled during stop or restart.
-6. **Cap orphaned `conflict-answer` node restarts:** Bound orphaned workflow restarts on `conflict-answer` nodes instead of looping over 100 consecutive restarts.
-7. **Classify post-gate Claude judge quota refusals as `backend-window`:** Recognize 5-hour quota refusals from the review seat as `backend-window` instead of `judge-unreadable` or `missing-output`.
-8. **Reconcile `SQLITE_BUSY` lander harness errors when a final receipt exists:** Treat an item with a committed final landed receipt on trunk as landed instead of leaving it `in-queue` under `land-harness-error`.
-9. **Fix `run.ending-call-failed` schema/offer rejections and partial timeout spend:** Reduce ending-call schema rejections and record partial token and cost usage on runs reclaimed at their lease limit instead of zero.
-10. **Allow legitimate `git -c core.hooksPath=/dev/null clone` in test fixtures:** Permit read-only or temp-dir test-fixture clones inside `tillr-shim` without loosening the hook-bypass guard on the repository worktree.
-11. **Remove hardcoded `docs/tillr/roadmap.md` assumption from Principle-Zero checks and speed up worktree removal:** Use the configured roadmap paths for Principle-Zero boundary checks and avoid slow recursive worktree deletion stalls.
-12. **Eliminate `worktree-registry.lock` `stage-failed` timeouts and auto-defect tooling-worktree judge mismatches:** Bound registry lock wait contention and ensure tooling-worktree defects target the right diff and judge brief.
+Remove the legacy implementation paths and stale artifacts formerly collected in Milestone 0.
 
-## Milestone 3: Lean Charter Completion, Cheap Splits, Blind-Pooled Judging, and Audit Loops
+1. **Rip out legacy `git-landing` completely.** Make `git-lean` the sole embedded Git charter, migrate existing stores transparently on open, and delete `landing.json`, `GitLanding()` fallbacks, legacy watch rules, audit loops, and duplicate workflows.
+2. **Delete dead `ItemWorktrees=false` branches.** Remove the toggle and all legacy non-item-worktree production branches and tests in `tillr-drain`.
+3. **Rip out the warm lane pool.** Remove `internal/lanepool`, `lanepool_bridge.go`, and warm-pool settings and callers so per-item staging is the only lane path.
+4. **Delete legacy configuration and unused backend leftovers.** Remove retired `.tillr.toml` keys (`MaxPerRun`, `MaxOpen`, legacy `after_landing`, and old lane-count keys), delete `working_methods.ts` if unused, and trim unused `tillr-cli` and `tillr-roll` outputs from `pack-sync`.
+5. **Audit and delete unused legacy workflows.** Remove unreferenced `scout-then-build@v1`, `scouted-design@v1`, and `design-from-scouts@v1` workflows and their mirrors.
+6. **Delete unused Observatory mockups and retired plans.** Remove unreferenced mockup directories and finished or retired `-plan.md` files while keeping inbound links green.
+7. **Graduate `stage: BUILT` design documents.** Move finished designs into `docs/reference/`, delete superseded design docs, and update inbound links.
 
-Accepted milestone above the release cutoff. Holds the currently admitted Stage 2 through Stage 4 roadmap items and tactical stopgaps so the active queue stays intact when roadmap syncing resumes:
+## Milestone 4: Forward-Progress Ratchets and Cheaper Reviews
 
-1. **Zero-cost front door for `conflict-answer` `check`:** Add a deterministic path and symbol linter in front of the expensive `check` seat in the [conflict-answer check](../reference/tillr-conflict-answer-check.md) (design settled in `03855282`).
-2. **Drop the unused Neon `open` step from `scouted-design`:** Remove the expensive `open` stage of the [designer scouts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-designer-scouts.md) as a tactical stopgap ahead of the unified Context DAG and Designer Context pass.
-3. **Stage 2: lean charter as sole Git implementation and cheap split decisions:** Complete consolidation on `git-lean` as the sole Git landing charter (with zero work on legacy `git-landing` paths), move `split-call` to the cheap `plan` seat, and add worker-initiated early `split` endings on `work` nodes.
-4. **Stage 3: shared blind pooling and USD cost matrix:** Encode shared blind-pooling union-of-findings adjudication, ground-truth scoring, and a real USD cost matrix in `tillr-trace backtest`, then reuse them for opt-in parallel multi-model judging and the live precision/recall ledger in `tillr-drain`.
-5. **Stage 4: composable audit loops and Pi fork removal:** Build `cal1` (audit-loop engine) and `cal3` (uniform Pi, Claude Code, and AGY check-in hooks) from [composable audit loops](../reference/composable-audit-loops.md), and complete Pi fork removal once the open owner rulings on Pi fork flags and retirement preconditions clear.
+Reduce review cost and bank verified progress without admitting the platform expansion in Milestone 5.
 
-## Milestone 4: Remaining Consumer Bugs and Ergonomics (Below Cutoff)
+1. **Deliver the [partial-delivery and forward-progress ratchets](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md).** Cover the ratchet binary roll cache, partial judge landing, bounded re-review, early split with banking, breaker progress banking, non-test heavy-red forward fixes, per-check pass banking, selective donor carry-over, offer-check wall pause, and failed-checks-first re-gating. Complete the remaining decisions at [`OQ-PFR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) through [`OQ-PFR7`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7).
+2. **Add the zero-cost front door for `conflict-answer` `check`.** Put a deterministic path and symbol linter in front of the expensive [check seat](../reference/tillr-conflict-answer-check.md).
+3. **Drop the unused `open` step from `scouted-design`.** Remove the expensive step in [designer scouts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-designer-scouts.md) ahead of the unified Context DAG and Designer Context pass.
+4. **Make split decisions cheap and early.** Complete lean-charter consolidation on `git-lean`, move `split-call` to the cheap `plan` seat, and let workers end `work` nodes early with a split.
 
-Held below the release cutoff until Milestones 1 through 3 drain. Holds the remaining 50% of still-real consumer bugs and follow-up ergonomics:
+## Milestone 5: Benchmarking, Multi-Model Judging, and New Platform Features
 
-- **Pool-branch and graduation fence:** Fix `pool-lane` `lane-branch-held` contention and graduation write-fence catch-22s.
-- **Judge amend pre-commit hooks:** Ensure judge `git commit --amend --no-edit` does not trip repository pre-commit hooks unexpectedly.
-- **Fault re-derivation on `candidate-record-mismatch`:** Prevent `clear-fault` from immediately re-deriving identical `candidate-record-mismatch` faults without superseding the run.
-- **Refusal detail accumulation:** Stop `drain.refusal` from concatenating already-fixed findings from earlier attempts into later refusal details and watch alerts.
-- **Trunk-obstacle return base freshness:** Refresh the staged base SHA on trunk-obstacle returns so preserved worktrees do not keep colliding with stale bases.
-- **Watch wake `triage-failed` and stale sequence recovery:** Prevent `triage-failed` alerts from lingering open across stale sequence numbers.
-- **Provider quota failover and probe auth:** Handle Claude managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
-- **Scout empty final turn and dirty-trunk overdue alerts:** Guard against empty final turns on flash scout models and suppress false `gate-verdict-overdue` alerts on candidates held for dirty trunk.
-- **Judge fail with `RESULT: done` routing:** Ensure a judge `Verdict: FAIL` never routes to gate/landing even if the agent also emitted `RESULT: done`.
-- **Context DAG, seat backtests, and Observatory `/trace` polish:** Run the unified Context DAG and Designer Context pass, run `plan`/`judge`/`design` seat backtests on Stage 3's blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [observatory redesign](../reference/observatory-redesign.md).
-- **Lean-charter consumer retro follow-ups:** Auto-file follow-up fix items from structured split closing-check defects, collapse duplicate `drain-item-fifth-attempt` / `repeated-refusals` alerts when a split is advancing, and add a lightweight periodic post-landing smoke signal for repos without `refs/tillr/green`.
+<a id="milestone-3-lean-charter-completion-cheap-splits-blind-pooled-judging-and-audit-loops"></a>
+
+Build the benchmark, judging, and platform capabilities after the lower milestones have made the drain predictable.
+
+1. [Run sandboxed blind benchmarks with `yolo-sandbox`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/sandboxed-blind-benchmarking.md). Isolate candidate arms and blind adjudicators so neither can inspect landed solutions or sibling runs. Resolve [`OQ-SB1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/sandboxed-blind-benchmarking.md#OQ-SB1), [`OQ-SB2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/sandboxed-blind-benchmarking.md#OQ-SB2), and [`OQ-SB3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/sandboxed-blind-benchmarking.md#OQ-SB3) before implementation planning.
+2. **Add shared blind-pool adjudication and a precision/recall ledger.** Encode union-of-findings scoring in `tillr-trace backtest`, then reuse it for opt-in multi-model judging and live `tillr-drain` scoring.
+3. **Build composable audit loops `cal1` and `cal3`.** Implement the audit engine and uniform Pi, Claude Code, and AGY check-in hooks from [composable audit loops](../reference/composable-audit-loops.md).
+4. **Remove the Pi fork.** Complete fork removal once the owner rulings on fork flags and retirement preconditions clear.
+5. **Finish item checklists `ic3` through `ic5`.** Build the remaining slices from the [item checklist design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists.md) and [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists-plan.md); the earlier filing and criterion slices already landed, and [`OQ-IC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists.md#OQ-IC1) is pruned.
+6. **Finish `statemap` runtime liveness `sml-7` and `sml-8`.** Add the `locks=`, `held`, `on_error`, and structured monotonic witnesses from the [liveness design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-liveness.md) and [strict checks plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-liveness-plan.md), then verify retry counters, terminal routing, and lock ownership in production paths. Preserve the closed decision record at [`D-SML8`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-liveness.md#D-SML8).
+7. **Build the Observatory Benchmark Explorer.** Add the read-only `/benchmarks` view from the [design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/observatory-benchmark-explorer.md) and [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/observatory-benchmark-explorer-plan.md), including backend discovery, leaderboard, Pareto scatter, disagreement matrix, and path-confined drill-down. [`OQ-BE1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), so the USD cost toggle remains in [Icebox](#icebox).
+8. **Finish outside-condition holds `oc2` through `oc4`.** Build the remaining named-condition, answer, and probe slices from the [design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md) and [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds-plan.md). [`OQ-OC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md#OQ-OC1) through [`OQ-OC3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md#OQ-OC3) are pruned.
+9. **Adopt the four-document project spine.** Author `docs/charter.md`, index `docs/operating-principles.md`, and establish canonical `docs/roadmap.md`, `docs/glossary.md`, and the one-line `AGENTS.md` `Docs:` pointer after the Wave 1 pilot proves out the format.
+10. **Design Flapboard DAG and human-gated routing.** Connect Tillr to Flapboard's cross-project DAG while preserving ephemerality, canonical storage, charter boundaries, and owner control.
 
 ## Recently shipped
 
@@ -109,10 +130,11 @@ These landed on `main` on 2026-12-16. The references under [`docs/reference/`](h
 
 - **Typed node ending contracts.** Workflow agent nodes declare a typed ending contract, enforced on the Pi, Claude Code and AGY harnesses.
 - **Embedded support archive.** Workflows, shims and backend adapters are embedded in the binaries and self-extract into a versioned cache, so a live binary upgrade does not need a launch-time mount.
-- **Read-only trace backtest.** `tillr-trace backtest` replays a historical workflow node without mutating the item, store or trunk. The USD cost matrix and blinded judging remain under Stage 3.
+- **Read-only trace backtest.** `tillr-trace backtest` replays a historical workflow node without mutating the item, store or trunk. Blinded judging remains under Stage 3.
+- **Seatbench backtest absorption.** `tillr-trace` now includes `tillr-trace yardstick` (paired-comparison v1 evaluator), multi-harness execution (`pi`, `claude`, `codex`, `agy`) with `0700`/`0600` dereferenced temp-`HOME` credential staging/scrubbing and `tokenbadger run-summary` accounting, Tier 1 (`strict_e2e`) and Tier 2 (`adaptable_unit` with one-shot adaptation guardrails) Union-of-Tests cross-grading, per-cell `tillr-gate`, and paired `(work, judge)` loop-cost summaries.
 - **Observatory `/trace` dense layout.** A craft-floor header, merged run bar, timeline strip and one-row-per-turn table.
 - **Consumer fixes.** The install root falls back to the per-user share directory. `tillr doctor --profile` resolves a user profile. Legacy `trunk-replay-unknown` alarms clear on a green `after-merge` proof. A judge that already verified the landed tree skips the redundant post-gate review. Hung gate subprocesses are bounded and their process groups reaped. A `build`/`design` ping-pong breaker reports `design-churn`. Split-call triggers on high-attempt items under 1200 lines. A stale definition conflict clears when sync-design sees `DECIDED`. Loop directories are created before writes.
-- **Urgent drain, item, and trace fixes.** `tillr-drain dispatch-scope` adds explicit pool controls (`--only`, `--requests`, `--sources`, `--safety-repairs`, `--deps`, `--splits`, `--followups`, and `loop --dispatch-scope`). Steady-state loop CPU and read churn are reduced by caching lane counts and skipping redundant worktree scans. `tillr-trace` filters shell builtins and assignments from the `bash-shim` `DEBUG` trap. Synthetic non-running `-restart` runs no longer consume ordinary pool capacity. Unread-report restarts on design workflow nodes are capped. Read-only `no_commit` complete-item declines hold immediately without identical retries. `tillr-item sync` suppresses overlapping companion-plan tasks while unfinished roadmap items cover the same design. `tillr-drain` `main_test` dispatches `TILLR_DRAIN_EXEC_LOOP_ADAPTER` to `loop.Main`, preventing recursive `fixer-gate --help` test-binary forks. `-restart` staging inherits the pinned `base_sha` from prior runs and defers destructive worktree resets until staging validation succeeds. Interrupted examination leases are reaped on restart and FIFO gate order is preserved across candidates. Idle dirty worktrees left by interrupted (`exit -1`) runs with no live worker auto-recover instead of wedging on `lane-holds-uncommitted-work`. `--max-concurrent-gates` is enforced strictly across gate-recovery and adopted examination leases. Design `OBSTACLE: owner` / `NEXT-ACTOR: owner` escalations transition `waiting_on.waiter` to `owner` and fenced `docs/design/*.md` / `*-plan.md` edits are accepted in owner-question commits. Closed or terminal items reap pending examination leases and skip or cancel gating so `--max-concurrent-gates` is not wasted.
+- **Urgent drain, item, and trace fixes.** `tillr-drain dispatch-scope` adds explicit pool controls (`--only`, `--requests`, `--sources`, `--safety-repairs`, `--deps`, `--splits`, `--followups`, and `loop --dispatch-scope`). Steady-state loop CPU and read churn are reduced by caching lane counts and skipping redundant worktree scans. `tillr-trace` filters shell builtins and assignments from the `bash-shim` `DEBUG` trap. Synthetic non-running `-restart` runs no longer consume ordinary pool capacity. Unread-report restarts on design workflow nodes are capped. Read-only `no_commit` complete-item declines hold immediately without identical retries. `tillr-item sync` suppresses overlapping companion-plan tasks while unfinished roadmap items cover the same design. `tillr-drain` `main_test` dispatches `TILLR_DRAIN_EXEC_LOOP_ADAPTER` to `loop.Main`, preventing recursive `fixer-gate --help` test-binary forks. `-restart` staging inherits the pinned `base_sha` from prior runs and defers destructive worktree resets until staging validation succeeds. Interrupted examination leases are reaped on restart and FIFO gate order is preserved across candidates. Idle dirty worktrees left by interrupted (`exit -1`) runs with no live worker auto-recover instead of wedging on `lane-holds-uncommitted-work`. `--max-concurrent-gates` is enforced strictly across gate-recovery and adopted examination leases. Design `OBSTACLE: owner` / `NEXT-ACTOR: owner` escalations transition `waiting_on.waiter` to `owner` and fenced `docs/design/*.md` / `*-plan.md` edits are accepted in owner-question commits. Closed or terminal items reap pending examination leases and skip or cancel gating so `--max-concurrent-gates` is not wasted. The `git` lane shim shell wrapper is replaced with a compiled multi-call dispatch in `tillr-run` to eliminate per-call latency in test suites.
 
 ## Consumer follow-up by wave
 
@@ -260,7 +282,7 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 | **Closed items leaving `ORPHANED` runs** | High (`triaged`) | `tools/tillr-view/` + `tools/tillr-drain/` | Ensure closed items never leave `ORPHANED` runs in `tillr-view running`. | `R5` |
 | **Orphaned closed lane leases & `express_lanes` cap** | High (`triaged`) | `tools/tillr-drain/` | Release lane leases held by orphaned closed items, prevent `preserve-failed` wedge, and fix `express_lanes=3` cap starving idle ordinary lanes. | `R5`, `H1` |
 | **`tillr-view statusline` latency & `--ansi --width`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode. | `N1` |
-| **`blocked` items with `conflict-design` refuse retry** | High (`triaged`) | `tools/tillr-drain/` | Allow `tillr-drain retry` / auto-dispatch for `state=blocked` items with raised `conflict-design`. | `R2` |
+| **`blocked` items with `conflict-design` refuse retry** | High (`triaged`) | `tools/tillr-drain/` + [conflict-design retry and answer staging](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/conflict-design-retry-and-answer-staging.md) (`D-CDHR1`; staging waits on [`OQ-CDHR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/conflict-design-retry-and-answer-staging.md#OQ-CDHR1)) | Allow `tillr-drain retry` / auto-dispatch for `state=blocked` items with raised `conflict-design`. | `R2` |
 | **Principle-Zero `request-roadmap-missing` false refusal** | High (`triaged`) | `tools/tillr-item/` | Fix `request-roadmap-missing` false refusal on Principle-Zero-promoted requests when a matching roadmap milestone already exists. | `H2` |
 | **Widen Principle-Zero `write_paths` for `design` & deduplicate synced roadmap items** | High (`triaged`) | `tools/tillr-drain/internal/boundary/` + `tools/tillr-item/item/` | Widen `write_paths` to `docs/design/*` and configured roadmaps when Principle Zero promotes to `seat: design`, and detect/supersede overlapping roadmap items when design/plan docs sync. | `H2` |
 | **`conflict-answer@v1` stale `plan-task-invalid` fence refusal** | High (`triaged`) | `tools/tillr-drain/` | Fix `conflict-answer@v1` `check` node evaluating a stale tree/ref for `plan-task-invalid` and rejecting valid `conflict-answer` runs on path fence. | `R9` |
@@ -322,7 +344,7 @@ model. Keep single-choice policies unchanged.
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
 | **Consumer efficiency wave & Context DAG** | High (`triaged`) | [Precomputed context DAG](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/precomputed-context-and-incremental-digests.md) ([plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/precomputed-context-and-incremental-digests-plan.md)) + [Proportionate ceremony](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/proportionate-ceremony-and-drain-velocity.md) | Consumer efficiency audits (`flapboard`, `forms-auto-review`, `yolo-jail`, `forms-auto-qa`) showing 50-85% non-build overhead. Close out once remaining Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run, pre-stage quota check, AIMD gate-burst decoupling) land and `pc7` before/after eval confirms gains. |
-| **Monorepo `[scope] owns` & `[tools.<name>]` partitioning** | High (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks.md) ([plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)) | Design and build plan (`so1`–`so4`) are accepted and landed. Remaining work: implement `[scope] owns`, `[tools.<name>]` profiles (`--tool <name>`), per-item `shared_paths` exceptions enforced in pre-gate + `tillr-land`, and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases. |
+| **Monorepo `[scope] owns` & `[tools.<name>]` partitioning** | High (`in_progress`) | [Drain `[scope] owns` & `[tools.<name>]` profiles](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks.md) | All four build slices landed on `main`: `so1` (`046e5c87`, `[scope] owns` and `[tools.<name>]` profiles), `so2` (`ad10a641`, `items.shared_paths`), `so3` (`f03712cb`, `tillr-land` `ReasonScopeViolation`), and `so4` (`f8c5abdb`, `tillr-drain` `--tool` and cooperative `<git-common-dir>/tillr-scope-locks/` `flock` leases); companion plan retired via designer reconciliation on 2026-12-20 pending design graduation to `BUILT`. |
 | **Tiered scratch placement & worktree GC** | High (`in_progress`) | [Tiered scratch placement & worktree GC](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tiered-scratch-placement-and-worktree-gc.md) ([plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tiered-scratch-placement-and-worktree-gc-plan.md)) | Core `TILLR_SCRATCH_DIR` Tier-2 placement and warm pool fixes landed. Tiered storage's `tillr-store compact --telemetry` / `--telemetry-only` CLI is shipped at `fe881602` on current `HEAD`; remaining work is final routing of `telemetry.db`, warm lane pools, run logs and settled worktree GC onto Tier-2 scratch. |
 | **Flapboard bridge adapter (`etb6`)** | High (`triaged`) | [External ticket bridge](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/external-ticket-bridge.md) ([plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/external-ticket-bridge-plan.md), `etb6`) | Core `tools/tillr-bridge/` (`etb1`–`etb5`: contract, intake, outbox, supervisor, doctor) is shipped. Remaining work: build `etb6` (`tools/tillr-bridge/adapters/flapboard` = `tillr-bridge-flapboard` + `just pack-sync` install), surface bridge health in `tillr doctor`, and auto-link existing `[PROJ-N]` request titles on cutover to avoid duplicates. |
 | **Ad-hoc read-only scout command** | High (`triaged`) | [Designer scouts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-designer-scouts.md) + `tools/tillr-run` | Add a first-class ad-hoc read-only scout CLI command (`tillr scout` / `tillr run scout`) accepting a prompt/question, optional `--format markdown\|json`, output path, and parallel fan-out of N independent read-only scouts; dispatch strictly on the configured `scout` seat from `--policy` / `.tillr.toml` with tillr cost/token/quota accounting and zero queue-item or git mutation. |
@@ -343,7 +365,6 @@ model. Keep single-choice policies unchanged.
 6. **P4a: Expand replay, fuzzing and protocol verification after the campaign foundation.** Extend deterministic simulation and generated schedules across multi-lane rebase/revert/bridge/watcher interactions. The first bounded [Quint recovery model](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/drain-quint-protocols.md) belongs to the current campaign; broader protocol models, Go model-based tooling and production event-trace validation follow it. This later expansion does not defer B5/B6 or the current restart checks.
 
 7. **P4b: [`statemap` liveness, bounded-retry, and lock checks](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-liveness.md) plus [core lifecycle migrations](#milestone-statemap-core-drain-migrations).** Continue independently of simulation and Quint:
-   - Finish runtime enforcement in `sml-6`. The [strict liveness checks](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-liveness-plan.md) now run in the gate. Verify retry counters, terminal error routing and lock ownership in production paths. Static checks alone cannot establish that every execution terminates.
    - Migrate remaining hand-rolled lifecycles onto `tools/statemap`: unified `lanes` and `runs` tables, `tillr-bridge` outbox delivery, `tillr-item` conflict and rewrite-call lifecycles, `tillr-audit` cycle lifecycle, and `tillr-drain` post-gate review router, plus expanded `statemap-drift-audit` switch coverage.
 
 ## Wave 5: General Optimization, Release & Advanced Workflow Backlog
@@ -374,10 +395,12 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 | **Untrusted-source provenance, CaMeL structural isolation & `item.published` post-push hook** | Normal (`triaged`) | `tools/tillr-item/` + `tools/tillr-drain/` + `docs/design/` | Propagate `provenance`/`trust`/`sensitivity`/`source_ref` on `tillr-item request`, isolate untrusted ticket text from privileged control-flow/gate decisions, and emit an `item.published` hook on `origin/main` push. |
 | **Repo-scoped named seat profiles & `tillr-item reopen` polish cycles** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-item/` | Discover repo-scoped named seat profiles (e.g. `config/tillr/profiles/`) in `tillr drain profile`, and add `tillr-item reopen <id> --why ... [--max-cycles N]` for bounded post-completion polish cycles. |
 | **Standalone `tillr-run` adapter ergonomics (`--bespoke-brief` & `--scrub-env`)** | Normal (`triaged`) | `tools/tillr-run/` + [consumer contract](../reference/tillr-consumer-contract.md) | Add an explicit `--bespoke-brief` flag on `run-*` adapters (keeping fail-closed `brace-literals` checks for `tillr-drain`), document the standalone bespoke-brief recipe in [tillr-consumer-contract.md](../reference/tillr-consumer-contract.md), and add opt-in `--scrub-env` / allowlist support on `tillr-run exec` reusing `native.IsSecretEnvKey`. |
-| **External charter bundles & non-root `statusline` store discovery** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-view/` | Support external charter bundles (`--charter` / `--workflows-dir` and resolving `workflows`, `commands.json`, `brief_template`, and relative `hooks.argv` against `definition.json`'s directory), and allow `tillr-view statusline` / footer to discover or follow active non-root drain stores. |
+| **Non-root `statusline` store discovery** | Normal (`triaged`) | `tools/tillr-view/` | Allow `tillr-view statusline` / footer to discover or follow active non-root drain stores (external charter bundle support has shipped). |
 | **Non-landing `may_replace`, `evaluator_slot` & parallel `ending-capability` fixes** | High (`triaged`) | `tools/tillr-drain/` + `tools/tillr-run/` | Allow `may_replace` repo workflows when the target root is not a Git repository and surface `graph_revisions` rejections in `tillr item show` / loop logs; write `brief-kind` beside `evaluator_slot` (`# Judge candidate`) briefs so `preflight.sh` does not require `## Method`; write `ending-capability` for parallel group leaders (`-g1-<hash>`) and prevent exited-0 siblings from staying orphaned in `running` (`run-link-missing`). |
 | **`tillr-roll` / `go-test-shards` mount & cache fixes** | Normal (`triaged`) | `tools/tillr-drain/heavyrun/` + `tools/tillr-roll/` | Fix `TestSuiteGuardFailsAProofAimedAtTheRealRepository` when the durable scratch directory lives on a separate filesystem mount from the repo root, and resolve `go-test-shards` spurious `internal/abi` / missing `go-build` cache failures (`TestVersion`) and `drain` shard 0 `480s` timeouts. |
 | **Human-friendly item naming & aliases** | Normal (`triaged`) | `tools/tillr-item/` + `tools/tillr-view/` | Encourage or support readable item names / promoted aliases alongside opaque `item-request-*` IDs across CLI and Observatory views. |
+| **OSS audit hygiene & release-gate compliance** | Normal (`triaged`) | `yolo-jail.toml`, `.gitignore`, `.github/workflows/`, `tools/release-gate/`, `docs/reference/` | Remove legacy `.git/hooks/pre-commit`; move machine-local `[requests.*]` out of `yolo-jail.toml` into gitignored `yolo-jail.local.toml`; add release-gate scaffolding (`CHANGELOG.md`, release/changelog scripts, `Justfile`, `ci.yml` `workflow_dispatch` `sha` + `CI-release-` concurrency, `release-request.yml`, `tools/release-gate/`, gated `release.yml`, and `docs/reference/release-process.md`). |
+| **In-loop reaping of dead zero-record `run-live` runs** | Normal (`triaged`) | `tools/tillr-drain/internal/selfheal/` + `tools/tillr-drain/drain/` | Detect and reap runs whose OS worker process has exited (e.g. early exit-1 before writing `run.record.json`) with a missing or 0-byte `run.record.json` during live ticks instead of leaving the item wedged in `run-live` until `tillr-drain restart`. |
 
 ## Open decisions that block entries
 
@@ -404,9 +427,29 @@ are not listed.
 | 14 | **Which recorded designer decisions the owner keeps, overturns or reopens.** | Keep, overturn or reopen, per decision. | [Decision provenance review](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md) | Nothing held; an overturned decision reopens the design that rests on it |
 | 15 | **[`OQ-HRS1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/headless-roadmap-sync.md#OQ-HRS1) to [`OQ-HRS2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/headless-roadmap-sync.md#OQ-HRS2): Deterministic or LLM formatting in `roadmap-sync`, and rebase-retry or wait on push conflicts.** | See the questions in the source. | [Headless roadmap sync](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/headless-roadmap-sync.md#OQ-HRS1) | [Headless event-driven roadmap-sync mode](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/headless-roadmap-sync.md) |
 | 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
+| 17 | **[`OQ-PFR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) to [`OQ-PFR7`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7): Scope of `accept-partial`, non-blocking re-review follow-ups, repeat size check after `no-split`, banking at the retry breaker, non-test heavy-red forward fix or quarantine, donor carry-over after amendments, and receipt reuse across conflict fixes.** | See the questions in the source. | [Partial delivery and forward-progress ratchets](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) | All ratchet mechanisms except the roll ratchet |
 
 [`OQ-QB5`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07) and is
 not listed. Its build tasks `qb7` and `qb8` wait on no owner question.
+
+## Open Owner Decisions (`OQ-*`)
+
+Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorded as an `OQ-*` in the design that owns it. Each row below names the owning design and the decision to make.
+
+| Work | Conflicts with | Owning design | Question |
+| :--- | :--- | :--- | :--- |
+| Skip `S12` on single-file sync-design items | `D-SP4` | [Item split](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP4) | [`OQ-SP4`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP4) |
+| Count only substantive refusals for `S12` | `D-SP11`, `D-SP4` | [Item split](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP5) | [`OQ-SP5`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP5) |
+| Route `split-call` to the plan seat | `D-SP2` | [Item split](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP6) | [`OQ-SP6`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP6) |
+| Suppress repeat `S1` after `no-split` | `D-SP15` | [Item split](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP7) | [`OQ-SP7`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-split.md#OQ-SP7) |
+| Per-user lane defaults and env precedence | `D-LD11` | [Live drain config](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-live-drain-config.md#OQ-LD2) | [`OQ-LD2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-live-drain-config.md#OQ-LD2) |
+| Conflict-answer check artifact across rebase | [`OQ-RJ4`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#OQ-RJ4) | [Review rules](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#OQ-RJ4) | Existing owner ruling; no new question |
+| Pi fork removal path | [`OQ-BMLT1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/blocking-mcp-landing-tool.md#OQ-BMLT1) to [`OQ-BMLT3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/blocking-mcp-landing-tool.md#OQ-BMLT3) | [Blocking MCP landing tool](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/blocking-mcp-landing-tool.md#OQ-BMLT1) | Existing questions, still open |
+| Stale donor on trunk update | `D-SP6` | [Invalidate stale donor](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/invalidate-stale-donor-on-trunk-update.md#R-ISD1) | Narrowed by `R-ISD1`; no new question |
+| Trunk-proof lag threshold from `heavy_cadence` | `D-TW-TPC1` | [Trunk-proof lag heavy cadence](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch/trunk-proof-lag-heavy-cadence.md#OQ-TPL1) | [`OQ-TPL1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch/trunk-proof-lag-heavy-cadence.md#OQ-TPL1) |
+| Planner read transaction split | `D-SCR1` | [Store checkpoint restart](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/store-checkpoint-restart.md#OQ-SCR1) | [`OQ-SCR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/store-checkpoint-restart.md#OQ-SCR1) |
+| `cal3` verification-only commit and hook-enforced check-in | `cal3` hook adapters | [Composable audit loops](../reference/composable-audit-loops.md#OQ-CAL1) | [`OQ-CAL1`](../reference/composable-audit-loops.md#OQ-CAL1) |
+| Trunk replay deadline and timeout policy | Gate rule against deadlines that kill working checks | [Gate](../reference/gate.md#OQ-GT1) | [`OQ-GT1`](../reference/gate.md#OQ-GT1) |
 
 ## Urgent: Drain quota-burn and scope controls
 
@@ -426,7 +469,7 @@ Top priority per the owner's 2026-12-07 direction after a scoped drain burned 12
 
 Promoted to high priority (2026-12-09) on top of the built
 [composable audit and meta-loops](../reference/composable-audit-loops.md)
-([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/composable-audit-loops-plan.md)) engine because trailing 100 to 200 run
+engine because trailing 100 to 200 run
 scout audits repeatedly surface the largest cost and latency wins across a live drain: wire
 recurring efficiency, bug-cluster, doc-drift, `.sm`-drift, and slow-check audits onto
 `tillr-audit`, `tillr-watch`, and `scheduled-tasks` (`st4`) so regressions are caught mechanically
@@ -464,12 +507,8 @@ rather than by operator memory.
 
 The 2026-12-04 queue milestone: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
 
-1. [The escalation ladder — unified operational ladder and complete state-handler map](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/escalation-ladder.md)
-   ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/escalation-ladder-plan.md)): adds `waiting_on = "whale"` /
-   `conflict-whale`, migrates all 19 `WaitingOn = "owner"` sites in `tools/tillr-drain/drain/`
-   (plus 2 in `internal/amendment/`), binds every non-terminal item, conflict, and hold state to a
-   live registered executable handler, and enforces the anti-prose-mover invariant in CI (`ecl1`
-   through `ecl5`, zero open-question waits).
+1. [The escalation ladder — unified operational ladder and complete state-handler map](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/escalation-ladder.md):
+   landed on `main` across `ecl1` through `ecl5` (`D15`–`D19`, scripted end-to-end tests in `1ad8ed54`, with `conflict-owner` and `obstacle-owner` subsequently retired under the 2026-12-19 update to [Operating rulings §3.6](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds) and tests updated in `7382f964` / `d73ae026`; companion plan retired via designer reconciliation on 2026-12-20).
 
 2. [The item graph is the whole path, and one pure function decides what comes next](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md)
    ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path-plan.md)): cuts every item onto the graph
@@ -511,13 +550,13 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    [`OQ-DPD1`](../reference/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled and slices
    `dpt-s8b` through `dpt-s8d` are unblocked.
 
-2. [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md)
-   ([companion plan`gate-test-caching-plan.md`): content-keyed input digests and read
+2. [Skipping test work whose result is proved unchanged](../reference/gate-test-caching.md):
+   content-keyed input digests and read
    sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
    on zero open questions.
 
-3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../reference/tillr-trunk-conflict-cost.md)
-   ([build plan`tillr-trunk-conflict-cost-plan.md`): settled under designer's decisions
+3. [Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents](../reference/tillr-trunk-conflict-cost.md):
+   settled under designer's decisions
    [`D-TCC1`](../reference/tillr-trunk-conflict-cost.md#D-TCC1) through
    [`D-TCC4`](../reference/tillr-trunk-conflict-cost.md#D-TCC4) and
    [`OQ-TCC1`](../reference/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
@@ -565,8 +604,8 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    ready for the `plan` seat).
 
 8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tiered-storage-and-event-compaction.md)
-   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.)
-   ([plan seed](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tiered-storage-and-event-compaction-plan.md)): splits the monolithic
+   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.):
+   splits the monolithic
    `state.db` into three independent tiers (hot operational `state.db` under `50 MB`, separate
    `telemetry.db` with `5m`/`1h`/`1d` rollups, and cold `history.db` terminal item summaries plus
    compressed `.tillr/archive/` bundles), paired with content-addressed `payload_blobs`
@@ -602,7 +641,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
 Ordered immediately after `sm7` in [tillr state machines](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-state-machines.md)
 ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-state-machines-plan.md)): once SQLite state-machine triggers and
 adjudication are active, migrate the core drain transition routers onto
-[`statemap`](../reference/statemap.md) ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/statemap-plan.md)) so behavioral
+[`statemap`](../reference/statemap.md) so behavioral
 routing is statically verified and compile-time checked instead of living in hand-rolled Go
 switches.
 
@@ -672,10 +711,9 @@ and judgment:
    focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
    cases, bounded cross-fixer brief handoff with narrow reproduction commands, and non-starving
    moving-trunk filing / held-fixer handling. All five tasks (`tfs-s1` through `tfs-s5`,
-   `D-TFS1`–`D-TFS5`) in the
-   [companion plan`trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md` are built on
+   `D-TFS1`–`D-TFS5`) are built on
    `main` (`91cef49a` with `eb22d116`/`5c2111f9`/`39d308ad`, `27599493`, `49d9c24a`, `c5644e0c`,
-   and `264b3c44`), and both documents are stamped `BUILT` (2026-12-08).
+   and `264b3c44`), and the reference is graduated to `CURRENT`.
 
 8. [Adaptive model routing and prompt-cache preservation without upfront LLM judges](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/adaptive-model-routing-and-cache-preservation.md)
    ([plan seed](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/adaptive-model-routing-and-cache-preservation-plan.md)):
@@ -871,8 +909,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 12. [Catching same-tool documentation and contract regressions in the pre-merge gate](../reference/fast-gate-same-tool-proof-misses.md):
     ahead of the larger test-caching and flaky-judgment builds because wiring static documentation
     checks and fast drain contract tests into pre-merge selection is a small change that stops
-    landings from turning the trunk proof red in the tool they edited. The build waits on the
-    owner's pre-merge gate choice.
+    landings from turning the trunk proof red in the tool they edited. Built on `main`: the zero-build
+    docs checks are wired into `go-affected` in `0459d0c9` and the fast hold-reason contract tests in
+    `a94590d0`, under [`OQ-FGM1`](../reference/fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A
+    (pruned in `8c74bf50`); the design graduated to `docs/reference/` in `de797b69`, with retired
+    companion-plan links removed in `4c4563fa`.
 
 14. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
     built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
@@ -1195,18 +1236,6 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     ([`OQ-CW3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-competition-workflow.md#OQ-CW3)) and default deliverable
     presentation ([`OQ-CW5`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-competition-workflow.md#OQ-CW5)).
 
-- **Several items hold on one named outside condition and leave it on one answer or probe**
-  ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md),
-  [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds-plan.md)). All slices are unblocked after
-  [`OQ-OC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-outside-condition-holds.md#OQ-OC3)
-  were pruned under the open-question gate.
-
-- **An item names a tracked checklist, and each required step becomes a criterion at filing**
-  ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists.md),
-  [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists-plan.md)). Tasks `ic1` (`ba9b8cd4`) and `ic2`
-  (`08eb9f5b`) landed on `main`; remaining tasks `ic3`–`ic5` are unblocked after
-  [`OQ-IC1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
-
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-document-dependencies-and-question-blockers.md)). Tasks `ddq1`
   through `ddq6` are built on trunk (`67293339`, `2127d3a5`, `81e0a35e`, `f47b2a9a`, `b4cc372c`,
@@ -1265,8 +1294,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   slices `lso1` and `lso2` wait on zero open questions.
 
 - **Drain `[scope] owns` allow-list, `[tools.<name>]` profiles, and cooperative ownership locks**
-  ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks.md),
-  [build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks-plan.md)). Adds `[scope] owns`
+  ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scope-owns-tool-profiles-and-cooperative-locks.md)). Adds `[scope] owns`
   positive path allow-lists (with opt-in per-item `items.shared_paths` exceptions validated against
   `deny-list.json`), named `[tools.<name>]` profiles in `.tillr.toml` selectable via `--tool <name>`
   on `tillr-drain loop` and `tillr-drain keep` (preserved across `keep --restart` and trunk
@@ -1398,9 +1426,8 @@ Eighth: these report what sections 3 and 4 repair.
   `drain-repeated-item-conflicts` and do not combine with a single worker obstacle to trigger a
   false alert (`wpg1`, zero open-question waits).
 
-- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../reference/watch-exempt-sync-design-resolved-elsewhere.md)
-  ([build plan`watch-exempt-sync-design-resolved-elsewhere-plan.md`): built on `main`
-  (`9bf4e592`, stamped `stage: BUILT`); exposes `item.intake_source` through the source-neutral
+- [Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run`](../reference/watch-exempt-sync-design-resolved-elsewhere.md):
+  built on `main` (`9bf4e592`, graduated to `CURRENT`); exposes `item.intake_source` through the source-neutral
   `items` watch projection and narrows `drain-resolved-elsewhere-after-run.toml` so normal
   `tillr-item/sync` `doc:` stage completions of `sync-design` parent items do not fire
   false-positive warnings while genuine wasted-run `resolved-elsewhere` alerts remain active
@@ -1439,8 +1466,7 @@ Eighth: these report what sections 3 and 4 repair.
 66. [Read-face timing](../reference/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
     `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
-    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); both the design and
-    its [companion plan`tillr-read-face-timing-plan.md` are `stage: BUILT`.
+    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); graduated to `CURRENT`.
 
 67. [Session recording](../design/session-recording.md): slices `sr1` (`59aed743`, Claude logs and
     `run.record.json` usage) and `sr2` (`313e3e84`, JSON-safe `bash-shim.sh`) are built on `main`;
@@ -1464,11 +1490,11 @@ Last because it changes how tillr is delivered and nothing about what it does.
 70. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
     holds, so the pack's source copy can go. Related to entry 1, which decides the first build.
 
-71. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
+71. [What tillr changes for a consuming pipeline](../reference/tillr-separable-parts.md) and
     [the unbuilt units of the core and charter split](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units):
     all five separable-parts slices (`s1`–`s5`: `7aca104c`, `e375b693`, `c988c8df`, `a3f0cb26`,
-    `d6454051`) have landed while [`OQ-FQ7`](../design/tillr-separable-parts.md#OQ-FQ7) and
-    [`OQ-FQ8`](../design/tillr-separable-parts.md#OQ-FQ8) remain blocked on AutoQA leaving the
+    `d6454051`) have landed while [`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and
+    [`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8) remain blocked on AutoQA leaving the
     Icebox; the five unbuilt units in the core-and-charter split remain.
 
 72. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md):
@@ -1509,8 +1535,8 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
 - **AutoQA, tillr's exploratory testing of itself** ([design](../design/tillr-autoqa.md)). No
   AutoQA code exists. Its question, [`OQ-AQ2`](../design/tillr-autoqa.md#OQ-AQ2), is blocked until
   the design is picked up, and so are
-  [`OQ-FQ7`](../design/tillr-separable-parts.md#OQ-FQ7) and
-  [`OQ-FQ8`](../design/tillr-separable-parts.md#OQ-FQ8).
+  [`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and
+  [`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8).
 
 - **The goal monitor** ([design](../design/tillr-goal-monitor.md)): a goal as a recurring item
   whose criteria are a property of the system. Nothing is built. Picking it up means a use for a
@@ -1525,14 +1551,15 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   before it is built.
 
 - **A repository can declare shared install paths that lane workers may not write**
-  ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-shared-install-paths.md)). Built under designer's decision
-  [`D-SIP1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
+  ([reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-install-paths.md)). Built under designer's decision
+  [`D-SIP1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
   listed here without setting roadmap order: `.tillr.toml` `[lanes] protected_paths`
   (`lanes.protected_paths`) resolves per run into read-only `config.env` (`TILLR_PROTECTED_PATHS`)
   so the `install`, `cp`, `mv`, `ln`, `rm`, and `truncate` lane shims refuse writes to declared
   shared directories naming the setting, while per-run Linux mount confinement
-  ([`tillr-lane-shims-plan.md` Task `t4``tillr-lane-shims-plan.md`)
-  can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
+  ([`tillr-lane-shims.md`](../reference/tillr-lane-shims.md#OQ-LS3), `LaneConfinement`)
+  is directed by `D-SIP1` to bind-mount the same resolved `[lanes] protected_paths` entries
+  read-only (not yet wired into `laneMountOps`).
 
 - **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
 

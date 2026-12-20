@@ -16,7 +16,7 @@ unrelated `log-checkpoint.not-due` store reason).
 [The roadmap](../tillr/roadmap.md) routes this design as the settled, unbuilt substrate of
 [the goal monitor](tillr-goal-monitor.md) (parked in the Icebox until [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) names a first check-in).
 
-> **In short.** A due time and a recurrence are two nullable millisecond columns on `items` (`due_at` and `recur_interval_ms`). An `in-queue` item whose `due_at` is still ahead of the planner's clock is held as `not-due` — waiting on the clock rather than blocked on a person — keeps its rank, wakes the idle loop when `due_at` arrives with no daemon, and re-arms in place (`landed → in-queue`) at completion so three missed weeks produce one run rather than three.
+> **In short.** A due time and a recurrence are two nullable millisecond columns on `items` (`due_at` and `recur_interval_ms`). An `in-queue` item whose `due_at` is still ahead of the planner's clock is held as `not-due` - waiting on the clock rather than blocked on a person - keeps its rank, wakes the idle loop when `due_at` arrives with no daemon, and re-arms in place (`landed → in-queue`) at completion so three missed weeks produce one run rather than three.
 
 **Why it matters.** Periodic convergence work and [goal check-ins](tillr-goal-monitor.md) need a way to say "do not start before T, and never forget me if the loop was off" without running a second scheduler daemon, inventing a `scheduled` state that rots without a writer, or flooding the queue after downtime.
 
@@ -24,7 +24,7 @@ unrelated `log-checkpoint.not-due` store reason).
 
 **Start at:** [§2](#2-the-item-fields) for the schema and CLI faces, [§5.3](#53-re-arming-in-place-and-the-transition-the-machine-is-missing) for in-place re-arm, and [§14](#14-where-the-code-lives-by-symbol) for the grounded symbol map.
 
-**Needs your ruling:** None: no question is open in this document. It holds 13 designer's decisions — [`D-1`](#D-1) to [`D-12`](#D-12) in [§11](#11-decision-ledger) and [`OQ-ST2`](#12-open-questions) — none of which is an owner ruling, and the owner may overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Needs your ruling:** None: no question is open in this document. It holds 13 designer's decisions - [`D-1`](#D-1) to [`D-12`](#D-12) in [§11](#11-decision-ledger) and [`OQ-ST2`](#12-open-questions) - none of which is an owner ruling, and the owner may overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 **Reads with:** [the goal monitor](tillr-goal-monitor.md) (the downstream consumer in the Icebox, including [`D-GM11`](tillr-goal-monitor.md#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) on `--exit-when-drained`), [scheduling and notifications](tillr-scheduling-and-notifications.md) (`DefaultFallbackPollInterval` and pure scheduling passes), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (`D-JL10` on uncounted worker endings), and [the queue mirrors the designs](tillr-queue-mirrors-designs.md) (its [Section 8](tillr-queue-mirrors-designs.md#8-retiring-the-hidden-comments-and-what-is-deleted) retires in-document item blocks, which is why a schedule is written on the store faces only).
 
@@ -51,14 +51,14 @@ this design provides.
 
 The design settles four things:
 
-1. **The stored shape** — two nullable columns on the item ([§2](#2-the-item-fields)).
-2. **Readiness** — due-ness is a derived admission check, not a stored state
+1. **The stored shape** - two nullable columns on the item ([§2](#2-the-item-fields)).
+2. **Readiness** - due-ness is a derived admission check, not a stored state
    ([§3](#3-readiness-the-not-due-gate)), and a not-due item is waiting rather than blocked
    ([§3.4](#34-what-a-not-due-item-does-to-ordering-and-to-counts)).
-3. **Recurrence** — the same item re-arms in place at completion, which needs a way for a landed
+3. **Recurrence** - the same item re-arms in place at completion, which needs a way for a landed
    item to become dispatchable again
    ([§5.3](#53-re-arming-in-place-and-the-transition-the-machine-is-missing)).
-4. **No daemon** — the drain's poll is the only clock ([§6](#6-no-daemon)).
+4. **No daemon** - the drain's poll is the only clock ([§6](#6-no-daemon)).
 
 No part of this design depends on a time limit that stops a run: the owner ruled against clocks
 that stop work (2026-11-20).
@@ -75,8 +75,8 @@ that stop work (2026-11-20).
 Both are nullable and additive, so the migration is two registered columns and a schema version
 bump ([§8](#8-migration-and-compatibility)).
 
-`recur_interval_ms` is meaningless without `due_at` — an interval with no first due time has no
-anchor — and a zero or negative interval would re-arm into the past on every pass. So the item
+`recur_interval_ms` is meaningless without `due_at` - an interval with no first due time has no
+anchor - and a zero or negative interval would re-arm into the past on every pass. So the item
 writer refuses both `due_at IS NULL AND recur_interval_ms IS NOT NULL` (`recur-without-due`) and
 `recur_interval_ms <= 0` when non-null (`invalid-recur-interval`). Both are write-time checks in
 [`tools/tillr-item/item/`](../../tools/tillr-item/item/), not table constraints: a `CHECK` would
@@ -108,7 +108,7 @@ The CLI faces parse human durations into milliseconds at write time; the store a
 only ever carry integer milliseconds, keeping the store free of a duration parser. None of these
 flags, fields, or the `schedule` face exists yet.
 
-**Who may write them (`D-10`).** Only `owner` and `whale` (the coordinating agent) — the two
+**Who may write them (`D-10`).** Only `owner` and `whale` (the coordinating agent) - the two
 deciders `decisions.decided_by` admits
 ([`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go)). A due time is a
 promise about when work happens, and a lane worker is the one party that must not be able to move
@@ -148,13 +148,13 @@ a human or another item must move*
 **The check is in the planner, not in `itemSelect`'s `WHERE` clause.** Filtering in SQL
 would be cheaper and would be wrong: an item excluded from the candidate set is invisible to
 `tillr drain why` and to the view, so a scheduled item would vanish from the queue until it came
-due — the opposite of "never forgotten". `itemSelect` and `scanItemRow` gain `due_at` (and
+due - the opposite of "never forgotten". `itemSelect` and `scanItemRow` gain `due_at` (and
 `recur_interval_ms` for display) in their column list and nothing else; their filter and ordering
 are untouched.
 
 ### 3.3 Why a readiness rule and not a status
 
-A `scheduled` state would be a stored fact that time invalidates with no writer — the row would say
+A `scheduled` state would be a stored fact that time invalidates with no writer - the row would say
 `scheduled` forever until some process rewrote it, which is the daemon this design exists to avoid.
 The item's declared transitions
 ([`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json)) would need a
@@ -178,7 +178,7 @@ something must move and that a human has work to do. For a not-due item both are
 | :--- | :--- |
 | Store writes on a pass (`holdWriter` in [`pass.go`](../../tools/tillr-drain/drain/pass.go)) | **None.** `ReasonNotDue` is a report-only hold (not one `persistentHold` names), so a pass writes neither a `dispatches` row nor an `events` row |
 | Shared hold presentation (`Rules["not-due"]` in [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)) | `Class: "waits on the loop"`, `Where: "queue"`, `Mover: "the due time to arrive"` (covers `TestEveryReasonConstantHasAHoldRule` and `TestWaitingEveryDrainReasonHasARule`) |
-| `WhySummary` ([`why.go`](../../tools/tillr-drain/drain/why.go)) | Increments a dedicated `NotDue` (`json:"not_due"`) field only — **not** `OwnerWaiting`, `OperatorNext`, `DesignNext`, `DrainNext`, `CouldRun`, or `Held` |
+| `WhySummary` ([`why.go`](../../tools/tillr-drain/drain/why.go)) | Increments a dedicated `NotDue` (`json:"not_due"`) field only - **not** `OwnerWaiting`, `OperatorNext`, `DesignNext`, `DrainNext`, `CouldRun`, or `Held` |
 | Loop idle summary (`heldDetail` in [`loop.go`](../../tools/tillr-drain/drain/loop.go)) | Formatted in its own `not-due` clause rather than the `held` or lane-`deferred` counts |
 | The pass's per-item decision | **Returned** (`ActionHold`, `ReasonNotDue`, `DueAt`), so the item is decided once per pass and `--exit-when-drained` / `idlePlanState` read `DueAt` directly without parsing prose |
 
@@ -222,9 +222,9 @@ next_due_at = completed_at + recur_interval_ms
 The anchor is the completion, so a "weekly" task runs every seven days from whenever it last
 completed.
 
-**Accepted property — cadence drift.** A completion-anchored weekly task's weekday wanders. What
-matters is minimum spacing and bounded staleness, both of which hold. The alternative — slot
-arithmetic, the smallest `previous_due_at + k·interval` still after completion — is deferred, not
+**Accepted property - cadence drift.** A completion-anchored weekly task's weekday wanders. What
+matters is minimum spacing and bounded staleness, both of which hold. The alternative - slot
+arithmetic, the smallest `previous_due_at + k·interval` still after completion - is deferred, not
 refused ([§9](#9-staging-v1-v2-and-the-criterion)).
 
 ### 5.2 Why three missed weeks are one run
@@ -235,10 +235,10 @@ accumulate. An item whose due time passed three weeks ago is simply overdue, onc
 it once; and when it completes, the next due time is computed from *that* completion, so the missed
 slots were never represented and cannot be replayed.
 
-Slot arithmetic would also not queue — it computes the smallest future slot, so it too collapses
+Slot arithmetic would also not queue - it computes the smallest future slot, so it too collapses
 missed periods. What distinguishes the two is cadence drift, not queueing. The failure mode both
 avoid is a **catch-up storm**: a schedule that remembers every missed period and fires them back to
-back, which for state-convergence work is pure waste — checking a property three times in a row
+back, which for state-convergence work is pure waste - checking a property three times in a row
 converges to the same place as checking it once.
 
 Catch-up is therefore a named per-item opt-in (`recur_catch_up`, default off) that is **not built**.
@@ -249,7 +249,7 @@ hint it does not belong in this queue.
 
 The same item re-arms in place. At the completion write for an item with `recur_interval_ms` set,
 in one SQLite write transaction: record the cycle's completion as for any item (the run, verdict,
-and landing or finding records stand — that history *is* the audit trail), clear criterion states
+and landing or finding records stand - that history *is* the audit trail), clear criterion states
 for the next cycle, move the item back to `in-queue` with `due_at = completed_at + recur_interval_ms`,
 and append a `schedule.rearm` event carrying `{item_id, previous_due_at, next_due_at, recur_interval_ms, completed_at}`.
 The item never rests in `landed`; its runs, verdicts, and events accumulate under one id.
@@ -259,7 +259,7 @@ The item never rests in `landed`; its runs, verdicts, and events accumulate unde
 `blocked`, `in-queue`, `landed`, `resolved-elsewhere`, and `closed`.
 [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json) already declares
 `{"from": "landed", "to": "in-queue"}` (and any non-landing charter definition that uses recurrence
-declares `<finished> → <ready>`). Re-arm uses `landed → in-queue` — never `landed → not-started`,
+declares `<finished> → <ready>`). Re-arm uses `landed → in-queue` - never `landed → not-started`,
 because `not-started` is held permanently by `ReasonNotReady` with no automatic writer back to
 `in-queue`.
 
@@ -316,7 +316,7 @@ briefing obligation on each recurring item, not a mechanism
 
 A failed or interrupted lane leaves the item uncompleted, so the item's `due_at` does not advance
 and the item remains due under the drain's ordinary failure handling; this design adds no
-schedule-specific attempt cap or backoff ([OQ-ST2](#12-open-questions)). That is the right default —
+schedule-specific attempt cap or backoff ([OQ-ST2](#12-open-questions)). That is the right default -
 "not forgotten" includes not silently skipping a period because the attempt broke.
 
 The ordinary failure handling is `D-JL10` (2026-11-17) in
@@ -361,7 +361,7 @@ passes:
 
 **Clock behavior.** The comparison uses wall-clock unix milliseconds. Machine sleep is harmless: the
 first pass after wake sees the item due. A backwards clock step delays a due item; a forwards step
-fires it early. Both are accepted — this is a not-forgotten reminder, not a timed actuator.
+fires it early. Both are accepted - this is a not-forgotten reminder, not a timed actuator.
 
 ### 6.2 A month with no drain
 
@@ -387,7 +387,7 @@ cycles is a no-op the judge can still call done.
 The last row is the one that keeps the schedule alive. A recurring item whose criteria can only be
 met by a commit would, on a cycle with nothing to do, either spin or never advance the schedule
 ([§5.3](#53-re-arming-in-place-and-the-transition-the-machine-is-missing)). So a no-op cycle
-records the fact it checked — the evidence naming what was compared — and that record is what the
+records the fact it checked - the evidence naming what was compared - and that record is what the
 judge reads.
 
 Nothing about the work itself changes between cycles: the brief is read fresh at each dispatch, so
@@ -407,8 +407,8 @@ editing it updates every future cycle.
 
 | Stage | Contents | What it proves |
 | :--- | :--- | :--- |
-| **V1 — one-shot due** | `due_at` and `recur_interval_ms` columns + migration ([§8](#8-migration-and-compatibility)), `ReasonNotDue` in planner/holdrules/`Why`/`tillr-view`, `idlePlanState.nextExpiry` + `--exit-when-drained` wait, and `request`/`schedule`/`apply`/`show`/`list` support for `due_at` | Proves the check, the idle wake, `--exit-when-drained`, the view, and the migration with zero completion-path risk. Useful alone: "don't start this until the 3rd" |
-| **V2 — recurrence** | `--every` / `recur_interval_ms` write validation, in-place `landed → in-queue` re-arm in `item.SetStateWithReceipt` and verified `completeNoChangeExit`, `schedule.rearm` event, and cycle-scoped planner retry history | The only stage touching completion and retry-history semantics; filing a live recurring check-in stays gated on [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) in the parked goal monitor |
+| **V1 - one-shot due** | `due_at` and `recur_interval_ms` columns + migration ([§8](#8-migration-and-compatibility)), `ReasonNotDue` in planner/holdrules/`Why`/`tillr-view`, `idlePlanState.nextExpiry` + `--exit-when-drained` wait, and `request`/`schedule`/`apply`/`show`/`list` support for `due_at` | Proves the check, the idle wake, `--exit-when-drained`, the view, and the migration with zero completion-path risk. Useful alone: "don't start this until the 3rd" |
+| **V2 - recurrence** | `--every` / `recur_interval_ms` write validation, in-place `landed → in-queue` re-arm in `item.SetStateWithReceipt` and verified `completeNoChangeExit`, `schedule.rearm` event, and cycle-scoped planner retry history | The only stage touching completion and retry-history semantics; filing a live recurring check-in stays gated on [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) in the parked goal monitor |
 | Deferred, with a named trigger | Catch-up mode, slot-anchored cadence, a skipped-period count in the view | Each is a recorded decision, not a gap |
 | Refused | Cron parser, timezone support, a daemon, a stored `scheduled` state, an overdue boost, preemption, expiry of overdue items, notifications on due transitions | Each smuggles in a promise the queue cannot keep |
 
@@ -420,7 +420,7 @@ editing it updates every future cycle.
 | An item can carry a recurrence | no | yes |
 | It is not ready until due | yes | yes |
 | The next drain run picks it up at its configured priority | yes | yes |
-| Three missed weeks produce one run rather than three | no — there is no recurrence to miss | yes |
+| Three missed weeks produce one run rather than three | no - there is no recurrence to miss | yes |
 | No daemon or always-on machine is required | yes | yes |
 
 So the criterion is **not met at V1** and **met at V2**. V1 is a real, shippable increment that
@@ -441,8 +441,8 @@ belong in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/).
 | Carries a recurrence | `every 7d` stores `604800000`; an interval without a due time is refused |
 | Not ready until due | An item with `due_at` one hour ahead is not dispatched, with reason `not-due`; the same item with `due_at` one hour behind is dispatched. **No sleep and no elapsed-time assertion**: the due time is written relative to the clock the planner is given, so the case cannot fail under load |
 | Picked up at its configured priority | Two due items, ranks `a` and `b`, one free lane: the lane starts on `a`. Then a not-due item at rank `a` and a due item at rank `b`: the lane starts on `b`, proving a not-due item neither consumes a lane nor blocks lower-ranked work |
-| Three missed weeks are one run | An item with `due_at` 21 days behind and a seven-day interval, drained once, has exactly one run row. After the completion, `due_at` equals the completion instant plus seven days — not 14 days behind, which is what a queueing schedule would leave |
-| No daemon | The re-arm is observed by driving the completion write and then reading the row: no timer, no goroutine, no second process. The invariant itself is a review rule, not a test — a test cannot assert the absence of a future daemon |
+| Three missed weeks are one run | An item with `due_at` 21 days behind and a seven-day interval, drained once, has exactly one run row. After the completion, `due_at` equals the completion instant plus seven days - not 14 days behind, which is what a queueing schedule would leave |
+| No daemon | The re-arm is observed by driving the completion write and then reading the row: no timer, no goroutine, no second process. The invariant itself is a review rule, not a test - a test cannot assert the absence of a future daemon |
 | The re-arm transition | The definition's transition tests cover the transition re-arm uses |
 | The migration | A store at the previous schema version opens, ends at the current one, and its existing items read as due with no interval |
 
@@ -485,10 +485,10 @@ here rather than compacting into [§11](#11-decision-ledger) and remains open to
    [§5.4](#54-failure-does-not-advance-the-schedule) leaves a failing recurring item due, with no
    schedule-specific attempt cap and no backoff.
 
-   - **A — Leave it.** Fix a hot loop drain-wide, not per-schedule.
-   - **B — A per-item attempt cap on recurring items only.** Bounded, but a capped recurring item
+   - **A - Leave it.** Fix a hot loop drain-wide, not per-schedule.
+   - **B - A per-item attempt cap on recurring items only.** Bounded, but a capped recurring item
      silently stops being recurring.
-   - **C — Measure first.**
+   - **C - Measure first.**
 
    _Settled (designer's decision on recorded principle at the owner's request; the owner may overturn it):_ A. A failing recurring item is governed by the drain-wide rule like any other item, with no schedule-specific cap. Under the owner's ruling (2026-11-17, `D-JL10` in [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#decision-ledger)), a failed worker run goes back to its own session with its evidence, uncounted, and only an identical repeat goes to the design seat.
 
@@ -523,7 +523,7 @@ V2 attach.
 | :--- | :--- |
 | A stored `scheduled` state | Refused. A stored fact that time invalidates with no writer is the daemon this design exists to avoid |
 | A blocker edge to a fake clock item | Refused. Due-ness is an item-to-clock fact; an edge needs a writer that runs on time, and cycle checks and edge rendering would need exemptions |
-| Filter not-due items out in the planner's item query | Refused. The item would vanish from `tillr drain why` and the view until it came due — the opposite of never forgotten |
+| Filter not-due items out in the planner's item query | Refused. The item would vanish from `tillr drain why` and the view until it came due - the opposite of never forgotten |
 | A cron expression instead of an interval | Refused. A parser, timezone and daylight-saving semantics, and a next-fire computation far beyond "add the interval", for a wall-clock anchoring no current user needs |
 | A successor item per cycle | Refused. No succession mechanism exists to reuse, and one recurring obligation would fragment across an ever-growing chain of ids |
 | Catch-up by default | Refused. Recurring queue work is state convergence, not per-slot obligation; three check-ins converge where one does |

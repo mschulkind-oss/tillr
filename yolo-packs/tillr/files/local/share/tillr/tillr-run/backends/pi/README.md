@@ -1,4 +1,4 @@
-# The pi backend — `pi`
+# The pi backend - `pi`
 
 The adapter for the pi coding agent. Pi differs from muse at both seams the
 contract leaves adapter-private: the brief arrives on stdin rather than through a
@@ -23,7 +23,7 @@ prompt-file flag, and effort is Pi's own `--thinking` level rather than the muse
 | [`../../extract/pi_test.go`](../../extract/pi_test.go) | Checks report extraction for parked calls, repeating calls, and post-compaction turns. |
 | [`testdata/keep-going-driver.mjs`](./testdata/keep-going-driver.mjs) | Drives [`keep-going.ts`](./keep-going.ts) through scripted endings without a model, for `pi_keep_going_test.go`. |
 | [`testdata/complete.jsonl`](./testdata/complete.jsonl) | A complete event stream, ending in the `RESULT:` footer. |
-| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its footer — the negative control. |
+| [`testdata/truncated.jsonl`](./testdata/truncated.jsonl) | The same stream cut off before its footer - the negative control. |
 
 ## What the adapter does
 
@@ -84,7 +84,7 @@ Exit: the harness's own code, 124 from the wall, 2 from a refusal.
 
 A *feature* is a name pi prints for `pi --features`, a JSON list of strings. The adapter
 never assumes which build of pi it was given: once it has resolved the binary it runs
-`pi --features` and refuses, before any model request, when a name it requires is absent—except
+`pi --features` and refuses, before any model request, when a name it requires is absent-except
 that opt-in `call-blocks` does not require `parked-tool-calls`.
 
 | Feature | What it is | Why the adapter requires it |
@@ -166,7 +166,7 @@ exports, for `pi` and every child it starts:
 
 | Variable | Value |
 | :--- | :--- |
-| `TILLR_TRACE_DIR` | `<root>/.tillr/loop/<run-id>/` — the directory staging keeps this run's brief and base sha in |
+| `TILLR_TRACE_DIR` | `<root>/.tillr/loop/<run-id>/` - the directory staging keeps this run's brief and base sha in |
 | `BASH_ENV` | `tools/tillr-trace/bash-shim.sh`, which appends one `proc.exec` line per shell command to `$TILLR_TRACE_DIR/proc-exec.jsonl` |
 | `TILLR_REPO_ROOT` | the repository root, so a shim row can name a repo-relative cwd |
 
@@ -176,8 +176,8 @@ own commands. `run-pi` unsets `GIT_TRACE2_EVENT`,
 `GIT_TRACE2_PARENT_SID`, `GIT_TRACE2` and `GIT_TRACE2_PERF` so a run does not inherit them
 from the loop's environment either; `tools/tillr-run/backends_trace_env_test.go` pins that.
 
-`<root>` is derived from the lane worktree the way `tillr-loop` derives it — a linked
-worktree's git common directory is the main checkout's `.git` — so the adapter, the gate
+`<root>` is derived from the lane worktree the way `tillr-loop` derives it - a linked
+worktree's git common directory is the main checkout's `.git` - so the adapter, the gate
 and the lander agree on one `.tillr/loop`.
 
 All of it is fail-open
@@ -346,18 +346,18 @@ Pi streams agent events as one JSON object per line: `session_start`, `message_s
 `message_end`, `tool_execution_*`, `agent_end` (carrying the turn's whole `messages`
 list). The extractor reads the assistant's text from the first of these it finds:
 
-1. the `text_delta` deltas — the streaming form, and the only one a truncation leaves
+1. the `text_delta` deltas - the streaming form, and the only one a truncation leaves
    intact;
-2. `agent_end`'s `messages` — the settled form;
-3. a message snapshot's `content` blocks of `type: text` — the session-file form.
+2. `agent_end`'s `messages` - the settled form;
+3. a message snapshot's `content` blocks of `type: text` - the session-file form.
 
 Snapshots are keyed and replaced rather than appended: `message_start` and
 `message_update` carry the message *so far*, so appending them would repeat every token
 once per update. The committed test asserts the footer appears exactly once, which is
 that rule failing loudly if it is ever broken.
 
-`--mode json` writes the session file's own header as the stream's first line —
-`{"type":"session","version":3,"id":"…"}` — and that header is the only place the
+`--mode json` writes the session file's own header as the stream's first line -
+`{"type":"session","version":3,"id":"…"}` - and that header is the only place the
 session id appears, so it is what the dialect reads for the report's `session:`. It is
 the lane's stager-minted id when `--session-id` was passed. A stream that does not open
 with that header yields `session: unknown` rather than a guess.

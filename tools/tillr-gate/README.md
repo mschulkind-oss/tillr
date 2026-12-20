@@ -1,12 +1,12 @@
-# tillr-gate — the verdict about a candidate
+# tillr-gate - the verdict about a candidate
 
 > [!WARNING]
 > **Known gaps.** Two things about `tillr` are not what a first reading assumes:
-> 1. **The observatory front end is a separate build** — a `tillr-view` built by a plain
+> 1. **The observatory front end is a separate build** - a `tillr-view` built by a plain
 >    `go build` answers 404 for the UI. The front end under `tools/tillr-view/web` is a
 >    Node build, embedded only under the `observatory` build tag (`just observatory` does
 >    both) or served from a directory named with `--web-dist`.
-> 2. **A `tillr` installed from the pack is not this working tree** — the pack under
+> 2. **A `tillr` installed from the pack is not this working tree** - the pack under
 >    `yolo-packs/tillr` builds from its own mirrored copy of the source, which
 >    `just pack-sync` regenerates. To run an edit under `tools/tillr*`, build the working
 >    tree with `just tillr-build`.
@@ -298,9 +298,9 @@ tillr-gate shards -k 6 --scratch "$TMPDIR" tools/tillr-drain
 
 ## What it refuses
 
-- **A plan with no registry** — a gate with no registry would pass everything.
-- **A run with no input record** — there is no verdict against a plan that is not there.
-- **A change whose candidate and worktree disagree** — the record names the mismatch rather
+- **A plan with no registry** - a gate with no registry would pass everything.
+- **A run with no input record** - there is no verdict against a plan that is not there.
+- **A change whose candidate and worktree disagree** - the record names the mismatch rather
   than gating the wrong tree.
 
 ## Test

@@ -1,5 +1,5 @@
 ---
-title: "Declarative review and iteration loops — implementation plan"
+title: "Declarative review and iteration loops - implementation plan"
 author: "Agent"
 date: 2026-12-07
 updated: 2026-12-07
@@ -15,7 +15,7 @@ tags: [tillr, design, plan, workflows, review-loops, declarative-policy]
 summary: "Surveyed at commit d5a7f2185731 (2026-12-07): tools/tillr/workflow and tools/tillr-drain/internal/checkloop do not exist yet, zero open questions block build, and six sequential single-commit tasks (drl-1 through drl-6) deliver the TOML/JSON workflow compiler, drain/watch/CLI IR integration, domain-agnostic [check] loop engine, drain pass and statemap wiring, git-landing post-gate review migration, and non-Git chart fixture verification."
 ---
 
-# Declarative review and iteration loops — implementation plan
+# Declarative review and iteration loops - implementation plan
 
 **Design:** [`declarative-review-loops.md`](./declarative-review-loops.md)
 **Tree surveyed at:** `d5a7f2185731` (2026-12-07)

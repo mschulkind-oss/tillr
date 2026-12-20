@@ -195,8 +195,8 @@ To keep non-schema edits in `tools/tillr-drain` from fanning out across `tillr-s
 `tillr-watch`, and `tillr/bench` ([`D-FGS5`](#D-FGS5)):
 
 - **Leaf `schema` registration packages:** SQLite schema DDL and column registrations live in four
-  leaf packages — `tools/tillr-drain/schema` (with `tools/tillr-drain/schema/ddl`),
-  `tools/tillr-item/schema`, `tools/tillr-land/schema`, and `tools/tillr-run/schema` — importing
+  leaf packages - `tools/tillr-drain/schema` (with `tools/tillr-drain/schema/ddl`),
+  `tools/tillr-item/schema`, `tools/tillr-land/schema`, and `tools/tillr-run/schema` - importing
   only `tillr/store` and standard library packages. [`tools/tillr-store/main.go`](../../tools/tillr-store/main.go)
   blank-imports all four `schema` packages (alongside `tillr/loops`, `tillr/watch`, and
   `tillr-item/item` + `tillr-run/run` for `seed` record-to-row mappings) without importing
@@ -253,7 +253,7 @@ That baseline established two durable facts referenced by
 [load-invariant test budgets](./load-invariant-test-budgets-and-slowness-profiling.md):
 
 1. Kernel runqueue wait was a `20%`–`38%` multiplier under 10-lane load, not the sole cause of the
-   `150 s` median — serialized builds (`1.27` active cores in `change-checks-test`) and unsharded
+   `150 s` median - serialized builds (`1.27` active cores in `change-checks-test`) and unsharded
    stragglers dominated wall time even at zero runqueue wait.
 2. Redundant compilation and linking inside each gate (`1,058 CPU-seconds` and `47,460` spawned
    processes on a median commit) was itself driving host runqueue saturation, violating the central

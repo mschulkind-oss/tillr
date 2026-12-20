@@ -1,5 +1,5 @@
 ---
-title: "Session Recording — Companion Build Plan"
+title: "Session Recording - Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
 updated: 2026-12-03
@@ -15,7 +15,7 @@ vantage:
   status-chip: true
 ---
 
-# Session Recording — Companion Build Plan
+# Session Recording - Companion Build Plan
 
 **Design:** [`session-recording.md`](./session-recording.md) | **Design stamped at:** `54a08348452f1d2cad7608c479418d4ed16f0777`
 **Tree surveyed at:** `7fbd6b84` (2026-12-03)

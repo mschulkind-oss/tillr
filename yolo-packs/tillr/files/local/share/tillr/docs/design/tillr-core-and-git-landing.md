@@ -13,13 +13,13 @@ depends-on:
   - ../reference/tillr-item-graphs.md
   - tillr-graph-is-the-path.md
   - tillr-vocabulary.md
-  - tillr-separable-parts.md
+  - ../reference/tillr-separable-parts.md
   - ../tillr/decision-provenance-review.md
 ---
 
 # tillr is a core of queues and graphs, and landing in Git is one charter on top of it
 
-> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `e244d681d4` (2026-12-17), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-11-27. Every question in this direction document is settled. The direction is the owner's
 ([Section 1](#1-the-direction-in-the-owners-words)). The charter file, the store that records it,
@@ -53,7 +53,7 @@ the core's programs.
 hook contract), [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside one
 item), [the graph design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md) (landing as nodes of an item's graph),
 [the vocabulary](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md) (one meaning per word),
-[tillr-separable-parts.md](tillr-separable-parts.md) (what a use that lands nothing asks of
+[the separable-parts reference](../reference/tillr-separable-parts.md) (what a use that lands nothing asks of
 the core, and the contract it gets), [charter kinds, moves, and owner handoff](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md),
 [non-landing workflow machinery](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md), and
 [the decision provenance review](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md). No companion plan exists yet.
@@ -118,7 +118,7 @@ Owner ruling, 2026-11-16, restated:
 
 Four further positions reached this design through the requests of a second use, a pipeline that
 records findings and lands nothing
-([its requests](tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each)), and
+([its requests](../reference/tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each)), and
 stand as follows:
 
 | Position | Standing |
@@ -257,13 +257,13 @@ The places a second use plugs in something other than Git landing.
 | The judge | the gate program and the verdict program | Built, with a judge before the gate and an evaluator node; non-landing `evaluator_slot` is in [tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md) |
 | Trunk observation | the rolling program, trunk history | Built, as step programs and Go |
 | After completion | roll and push settings ([settings.go](../../tillr/settings/settings.go)) | Built as settings; calling the `after-completion` hook is Unit 5 in [Section 8.5](#85-the-unbuilt-units) |
-| An owner acknowledgment point | withdrawn by the consumer, which keeps its own cursor ([tillr-separable-parts.md §7.3](tillr-separable-parts.md#73-the-first-list)) | Withdrawn |
+| An owner acknowledgment point | withdrawn by the consumer, which keeps its own cursor ([the separable-parts reference §7.3](../reference/tillr-separable-parts.md#73-the-first-list)) | Withdrawn |
 
 ---
 
 ## 6. What this changes in what was said before
 
-[The separable-parts proposal](tillr-separable-parts.md) lists requests the core declines. The
+[The separable-parts reference](../reference/tillr-separable-parts.md) lists requests the core declines. The
 owner's decision rule reads each as a possible tension between Git landing and another use. The
 Judgment column is the designer's (`D-CG5`).
 
@@ -289,7 +289,7 @@ their own owner questions or graph machinery. Keeping that ownership explicit pr
 plans from filing duplicate build items:
 
 - **Item kinds, recorded decision moves, and non-finishing `complete-item` owner handoffs**
-  ([R3-1 and R3-2](tillr-separable-parts.md#74-further-requests)): owned by
+  ([R3-1 and R3-2](../reference/tillr-separable-parts.md#74-further-requests)): owned by
   [tillr-charter-kinds-moves-and-owner-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md)
   ([OQ-CK1](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1) to
   [OQ-CK3](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK3)).
@@ -305,7 +305,7 @@ plans from filing duplicate build items:
   tracked as [Roadmap entry 3](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code), which
   awaits its own design starting from this document.
 - **Consumer packaging, single-dispatcher recipes, and the `tillr-watch` non-landing rule pack**:
-  tracked in [tillr-separable-parts.md](tillr-separable-parts.md#3-proposed-work).
+  tracked in [the separable-parts reference](../reference/tillr-separable-parts.md#3-proposed-work).
 
 The five units that remain directly owned by *this* document — finishing the charter-driven views,
 wiring the already-specified `detail` and `after-completion` hooks, adding charter-declared
@@ -418,23 +418,23 @@ Five requests of the second use are not units of this document, because each is 
 or owned by a sibling design:
 
 - **Built: time and spend per step attempt**
-  ([R2-13](tillr-separable-parts.md#73-the-first-list)). Command runs record
+  ([R2-13](../reference/tillr-separable-parts.md#73-the-first-list)). Command runs record
   `spend_status: "not-applicable"` with nil `usage` in
   [spend.go](../../tillr-run/run/spend.go), and
   [spend.go](../../tillr-drain/internal/drainmodel/spend.go) and
   [usage.go](../../tillr-view/usage.go) keep them out of unreported-spend counts.
 - **Withdrawn: an owner acknowledgment point**
-  ([R2-14](tillr-separable-parts.md#73-the-first-list)). The consumer keeps its own cursor
-  ([tillr-separable-parts.md §7.1](tillr-separable-parts.md#71-the-use-the-requests-come-from)).
+  ([R2-14](../reference/tillr-separable-parts.md#73-the-first-list)). The consumer keeps its own cursor
+  ([the separable-parts reference §7.1](../reference/tillr-separable-parts.md#71-the-use-the-requests-come-from)).
 - **Built and pinned: run linkage on a plain lane.** Runs the drain starts on a store that does not
   land link cleanly across a multi-stage workflow in `TestRecordedVerdictExampleREADME`
   ([recorded_verdict_example_test.go](../../tillr-drain/drain/recorded_verdict_example_test.go)).
   A run written by a second dispatcher on a store the drain plans is held `run-link-missing` on
   purpose, in `TestPlanHoldsAnItemThatMayBeARetry`
   ([main_cli_test.go](../../tillr-drain/drain/main_cli_test.go); `P2` in
-  [tillr-separable-parts.md §3](tillr-separable-parts.md#3-proposed-work)).
+  [the separable-parts reference §3](../reference/tillr-separable-parts.md#3-proposed-work)).
 - **Built in sibling reference: an uncertain outward effect on run death**
-  ([R2-12](tillr-separable-parts.md#73-the-first-list), `C4`). Implemented as the `release-run`
+  ([R2-12](../reference/tillr-separable-parts.md#73-the-first-list), `C4`). Implemented as the `release-run`
   hook and `run-release-failed` hold in
   [tillr-non-landing-workflow-gaps.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md)
   ([OQ-NLW2](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)).
@@ -449,7 +449,7 @@ designer's engineering decisions `D-CG1` to `D-CG10` in [the ledger](#decision-l
 planning under [`OQ-PR21`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR21)):
 
 1. **Count outcomes per charter finished state and gate landing-only views**
-   ([R2-8](tillr-separable-parts.md#73-the-first-list), `D-CG6`). `rg -n 'finished_by_state' tools/tillr-view`
+   ([R2-8](../reference/tillr-separable-parts.md#73-the-first-list), `D-CG6`). `rg -n 'finished_by_state' tools/tillr-view`
    returns nothing today. Add `completes: declared.Parsed.Completes` and
    `finished_by_state: map[string]int` — seeded with `0` for every state in
    `declared.Parsed.Finished` so zero-count outcomes remain countable — to `view.status`
@@ -460,7 +460,7 @@ planning under [`OQ-PR21`](https://github.com/mschulkind-oss/tillr/blob/main/doc
    bands when `snapshot.completes != "landing"`, while keeping `GET /api/v1/landings` answering
    `200 []` on non-landing stores so API clients do not fault.
 2. **Add an Item-page detail panel from the charter's `detail` hook**
-   ([R2-7](tillr-separable-parts.md#73-the-first-list), `D-CG7`). The `<argv> detail --body-ref <ref> --root <root>`
+   ([R2-7](../reference/tillr-separable-parts.md#73-the-first-list), `D-CG7`). The `<argv> detail --body-ref <ref> --root <root>`
    contract (stdout `record.Envelope` of kind `item.detail`; exit `0` record, `1` none, `>= 2`
    fault) is documented in [the definition README](../../tillr/definition/README.md) and
    validated at startup in [hooks.go](../../tillr-drain/drain/hooks.go) and
@@ -474,7 +474,7 @@ planning under [`OQ-PR21`](https://github.com/mschulkind-oss/tillr/blob/main/doc
    JSON to `{"status":"fault","detail":...}` without failing the rest of the Item page in
    [ItemDetailPane.tsx](../../tillr-view/web/src/components/ItemDetailPane.tsx).
 3. **Add charter-declared `graph_policy` and optional `max_expanded_nodes` budget**
-   ([R2-9 and R2-10](tillr-separable-parts.md#73-the-first-list), `D-CG8`). `rg -n 'graph_policy|allow_downstream_insert|allow_append_after_finished|max_expanded_nodes' tools/`
+   ([R2-9 and R2-10](../reference/tillr-separable-parts.md#73-the-first-list), `D-CG8`). `rg -n 'graph_policy|allow_downstream_insert|allow_append_after_finished|max_expanded_nodes' tools/`
    returns nothing today. Add an optional `graph_policy` struct on `definition.Definition` in
    [definition.go](../../tillr/definition/definition.go) (checked by
    [lint_charter.go](../../tillr/watch/lint_charter.go)) with three fields:

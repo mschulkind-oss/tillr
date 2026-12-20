@@ -39,7 +39,7 @@ depends-on:
 
 ## Words this document uses
 
-**Ticket**, **bridge**, **tracker adapter**, **external ticket link**, and **bridge outbox** keep their meanings from the [external ticket bridge](./external-ticket-bridge.md#words-this-document-uses). **Door**, **item**, **request**, and **idea** keep their meanings from [intake paths](./tillr-intake-paths.md#words-this-document-uses). **Whale**, **owner**, **mechanical action**, and **delegated action** keep their meanings from [authority, not approval](../reference/authority-not-approval.md#terms). **Roadmap**, **rank**, and **drain** have the meanings used by the [roadmap](../tillr/roadmap.md) and [operating rulings](../reference/operating-rulings.md).
+**Ticket**, **bridge**, **tracker adapter**, **external ticket link**, and **bridge outbox** keep their meanings from the [external ticket bridge](./external-ticket-bridge.md#words-this-document-uses). **Door**, **item**, **request**, and **idea** keep their meanings from [intake paths](./tillr-intake-paths.md#words-this-document-uses). **Whale**, **owner**, **mechanical action**, and **delegated action** keep their meanings from [authority, not approval](../reference/authority-not-approval.md#terms). **Roadmap**, **rank**, and **drain** have the meanings used by the [roadmap](../roadmap.md) and [operating rulings](../reference/operating-rulings.md).
 
 Four terms are specific to this design:
 
@@ -113,7 +113,7 @@ A question is answered or closed in the tracker. Triage may file an investigatio
 
 ## 4. Canonical bugs get lightweight bug records linked from the unified roadmap
 
-`docs/tillr/roadmap.md` remains the single priority-ordered source of admitted bugs and features in `tillr`, so bugs and features compete in the same top-to-bottom ordering rather than splitting into two separate queues. To keep detailed bug descriptions from overwhelming the roadmap, each canonical bug gets its own lightweight **bug record** in the repository (`docs/bugs/<slug>.md`), and `docs/tillr/roadmap.md` carries only one concise, rankable entry linking to that file, using the exact same pattern roadmap features use when linking to a design document, without requiring a full design doc for a bug.
+`docs/roadmap.md` remains the single priority-ordered source of admitted bugs and features in `tillr`, so bugs and features compete in the same top-to-bottom ordering rather than splitting into two separate queues. To keep detailed bug descriptions from overwhelming the roadmap, each canonical bug gets its own lightweight **bug record** in the repository (`docs/bugs/<slug>.md`), and `docs/roadmap.md` carries only one concise, rankable entry linking to that file, using the exact same pattern roadmap features use when linking to a design document, without requiring a full design doc for a bug.
 
 The external tracker remains the reporting and conversation surface. The bridge store keeps lineage from each external report to the canonical work. Git keeps both the canonical bug record and its priority rank on the roadmap. `tillr-item sync` reads the roadmap and linked bug record and creates or updates the corresponding item, so the operator can compare and reorder bugs and features in one place without operating a second queue.
 
@@ -125,7 +125,7 @@ A **bug record** (`docs/bugs/<slug>.md`) carries concise, tool-neutral prose:
 4. checkable completion criteria; and
 5. dependencies or the explicit absence of prerequisites.
 
-Its companion line on `docs/tillr/roadmap.md` holds only the title, one-line summary, priority position, and relative link to `docs/bugs/<slug>.md`. When the fix lands, the roadmap entry closes and the bug record is retired cleanly alongside the fix.
+Its companion line on `docs/roadmap.md` holds only the title, one-line summary, priority position, and relative link to `docs/bugs/<slug>.md`. When the fix lands, the roadmap entry closes and the bug record is retired cleanly alongside the fix.
 
 Neither the bug record nor the roadmap entry embeds an external tracker identifier, private tracker URL, bridge name, or scraper metadata. That lineage remains in `external_ticket_links` and in read-only views. Removing or renaming a tracker therefore cannot corrupt the repository's source of truth.
 
@@ -238,7 +238,7 @@ The design is built when an operator can verify these outcomes without reading i
 
 - **Filing-time keyword or label deduplication.** Rejected because lexical overlap cannot distinguish the same failure from similar language, and refusal at intake can permanently lose a unique report.
 - **Routing every inbound bug and feature directly to `request` or `idea`.** Rejected because a tracker kind does not grant implementation authority, and the practice bypasses owner judgment on features.
-- **A separate priority-ordered bug queue or tracker-native issue queue.** Rejected because it creates two competing priority lists and makes bugs impossible to rank against admitted features and design work. By contrast, per-bug detail files (`docs/bugs/<slug>.md`) linked from concise entries on `docs/tillr/roadmap.md` keep one unified priority order while preventing bug details from bloating the roadmap.
+- **A separate priority-ordered bug queue or tracker-native issue queue.** Rejected because it creates two competing priority lists and makes bugs impossible to rank against admitted features and design work. By contrast, per-bug detail files (`docs/bugs/<slug>.md`) linked from concise entries on `docs/roadmap.md` keep one unified priority order while preventing bug details from bloating the roadmap.
 - **One fixed 30-minute whale timer for every responsibility.** Rejected because a drain fault, ticket backlog, watch alert, and old trunk proof age at different rates and need different responders.
 - **Several independent watchdog timers.** Rejected because reminder clocks drift, duplicate each other, and leave no single place to explain why the whale was interrupted.
 - **Hard-blocking the whale on urgent duty.** Rejected by the non-preemption ruling. Pressure can demand earlier attention, but it must not corrupt the action already in progress or make the scheduler a second queue admission system.
@@ -255,7 +255,7 @@ Every row is a settled owner ruling unless noted as a designer decision. Designe
 | `R-TTW3` | Semantic deduplication occurs during real triage, using tracker merge or duplicate primitives when available. Filing-time keyword overlap is forbidden as a semantic refusal. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW4` | Every ticket leaving triage takes one concrete path. A bare `triaged` state without a next route is forbidden. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW5` | Bridge outbox transitions, not agent memory, drive external lifecycle statuses. `resolved` carries a landed commit SHA. | Owner ruling captured in this task, 2026-12-19 |
-| `R-TTW6` | Canonical bugs each get a lightweight, tool-neutral bug record (`docs/bugs/<slug>.md`) in Git and are linked as concise entries on the same `docs/tillr/roadmap.md` priority list as features, keeping one rankable list without bloating the roadmap; the external tracker is not a dumping ground. | Owner ruling captured in this task, 2026-12-19 |
+| `R-TTW6` | Canonical bugs each get a lightweight, tool-neutral bug record (`docs/bugs/<slug>.md`) in Git and are linked as concise entries on the same `docs/roadmap.md` priority list as features, keeping one rankable list without bloating the roadmap; the external tracker is not a dumping ground. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW7` | One whale duty scheduler replaces separate watchers and fixed 30-minute check-ins. Duties have their own cadence and concrete responder and apply graduated, non-blocking pressure. | Owner ruling captured in this task, 2026-12-19 |
 | `D-TTW1` | Triage decisions are pure records; tracker, roadmap, item, and outbox changes are owned by named effectful shells and committed with the route. | Designer decision from the one-writer principle |
 | `D-TTW2` | Exact bridge idempotency remains at filing time, but semantic deduplication is a triage action. | Designer decision from `R-TTW3` |

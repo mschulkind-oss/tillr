@@ -1,5 +1,5 @@
 ---
-title: "Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?"
+title: "Session Recording - How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?"
 status: accepted
 stage: DECIDED
 updated: 2026-12-03
@@ -12,7 +12,7 @@ related:
   - ./session-recording-plan.md
 ---
 
-# Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
+# Session Recording - How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
 
 **Status:** Decided and planned in [`session-recording-plan.md`](./session-recording-plan.md) (`sr1`
 through `sr4`, reconciled on 2026-12-03 against `7fbd6b84`). Every decision is made; no question is
@@ -25,8 +25,8 @@ are the designer's, and the owner may overturn any of them. Where this document 
 README differ, the README describes what runs.
 
 > **In short.** Do not build a network proxy and do not duplicate the stores a run already writes.
-> Add the two observations nothing else makes — every shell command a run starts, and the exact
-> inputs a run was staged with — and answer questions by reading those artifacts on demand, with
+> Add the two observations nothing else makes - every shell command a run starts, and the exact
+> inputs a run was staged with - and answer questions by reading those artifacts on demand, with
 > no persistent index.
 
 **Why it matters.** Without a recording, nobody can see that a lane claimed five passing test
@@ -42,16 +42,16 @@ for the mechanisms and
 
 **Terms.** Three are coined here, and one is tillr's own:
 
-- **`trace_key`** *(coined here)* — the correlation string
+- **`trace_key`** *(coined here)* - the correlation string
   `tick_id/item_id/run_id/session_id/span_id`, with `~` for an absent segment. It says where an
   observation sits in a workflow. It is not a content digest and not a database row id.
-- **`obs.event`** *(coined here)* — one schema-versioned observation of a process, tool, provider
+- **`obs.event`** *(coined here)* - one schema-versioned observation of a process, tool, provider
   or gate seam. It describes what was *observed*. It is not a workflow state transition; those
   belong to `.tillr/state.db`.
-- **`claim_check`** *(coined here)* — a derived comparison of an assertion in a lane's report (such
+- **`claim_check`** *(coined here)* - a derived comparison of an assertion in a lane's report (such
   as "all five suites exit 0") with the `proc.exec` observations of the same run, including whether
   a suite ran after the last edit to the code it tests. It is not a gate verdict.
-- **Run record** — `run.record.json`, the file [`tillr-run`](../../tools/tillr-run/) writes in a
+- **Run record** - `run.record.json`, the file [`tillr-run`](../../tools/tillr-run/) writes in a
   run's record directory when the run ends. It names the run's backend, state and exit code, and
   carries the tokens and dollars the backend reported, in one shape for every backend.
 
@@ -86,7 +86,7 @@ invisible.
 | Provider call (tokens, cost, route) | Complete for finished turns, from the run record | Blind | Sees wire bytes, but sits on the critical path and needs a trusted certificate in every runtime |
 | Agent tool calls | Complete, from the run log, for a backend whose log shape the reader parses | Sees shell spawns only | Only by re-parsing each provider's stream format |
 | Run process (exit, timing) | Complete, from the store | Complete | Blind |
-| Staged inputs (brief, fence, base sha) | Lost when a lane is reused, unless kept per run | — | Blind |
+| Staged inputs (brief, fence, base sha) | Lost when a lane is reused, unless kept per run | - | Blind |
 | Commands inside a shell | Blind | Complete: one row per command with its directory and exit code | Blind |
 | Git operations | Commit history only | A worker's own `git` commands appear as shell rows | Blind |
 
