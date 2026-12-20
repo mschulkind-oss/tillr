@@ -1,16 +1,16 @@
 ---
 title: "Ticket triage decides what enters the queue, while one whale scheduler owns ongoing duties"
-status: accepted
-stage: DECIDED
-updated: 2026-12-19
+status: draft
+stage: DESIGN
+updated: 2026-12-20
 tags:
   - tillr
   - design
   - tickets
   - triage
   - whale
-summary: "Settles ticket-kind intake policy, semantic triage and deduplication, roadmap-backed canonical bug tracking, mechanically driven status sync, and one non-preemptive whale duty scheduler with responsibility-specific cadence and graduated pressure."
-next: "Write an implementation plan that reconciles the settled behavior with the existing bridge, roadmap sync, watch, and audit-loop surfaces."
+summary: "Defines ticket-kind intake policy, semantic triage and deduplication, roadmap-backed canonical bug tracking, mechanically driven status sync, and one non-preemptive whale duty scheduler with responsibility-specific cadence and graduated pressure."
+next: "Settle OQ-TTW1 (where trust and admission policy lives between Flapboard and tillr, and whether to design for non-Flapboard ticket sources now) before writing the implementation plan."
 depends-on:
   - external-ticket-bridge.md
   - tillr-intake-paths.md
@@ -19,7 +19,7 @@ depends-on:
 
 # Ticket triage decides what enters the queue, while one whale scheduler owns ongoing duties
 
-**Status:** Settled 2026-12-19 from explicit owner rulings. Nothing in this document is claimed as built.
+**Status:** Revised 2026-12-20 with one open boundary question ([`OQ-TTW1`](#OQ-TTW1)). Core triage, roadmap, outbox, and duty-scheduler rulings are settled; nothing in this document is claimed as built.
 
 > **In short.** Filing a ticket records demand, but does not authorize implementation. A repository's intake policy classifies the ticket, real triage merges and routes it, canonical bugs become ordinary ranked roadmap work, and one non-preemptive duty scheduler applies increasing attention to aging operational responsibilities.
 
@@ -31,7 +31,7 @@ depends-on:
 
 **Start at [Section 3](#3-one-triage-decision-has-a-concrete-next-step).** The ticket kinds and terminal paths are the governing model; roadmap placement, status sync, and whale pressure follow from it.
 
-**Needs your ruling:** None. The product and authority choices below are owner rulings, and the remaining mechanics use standing principles and standard engineering practice.
+**Needs your ruling:** [`OQ-TTW1`](#OQ-TTW1) (where trust and ticket-admission policy lives between Flapboard and `tillr`, and whether non-Flapboard ticket sources need to be modeled now). All other product and authority choices below are settled owner rulings.
 
 **Reads with:** [external ticket bridge](./external-ticket-bridge.md) (adapter and outbox boundary), [intake paths](./tillr-intake-paths.md) (request and idea doors), [operating rulings](../reference/operating-rulings.md) (whale optionality, priority, and no silent waits), [authority, not approval](../reference/authority-not-approval.md) (owner versus whale authority), [whale operating model](../reference/whale-operating-model-and-alert-escalation.md) (existing alert escalation), and [scheduled items](./scheduled-tasks.md) (the non-daemon due-time primitive).
 
@@ -50,7 +50,7 @@ Four terms are specific to this design:
 
 ## 1. Filing records demand; policy authorizes the next action
 
-A bridge may durably record a newly arrived ticket before anyone decides what to do with it. That record is intake, not implementation authorization. The repository defines its intake policy in `.tillr.toml` under the bridge or triage policy for each ticket kind. There is no universal tracker-specific rule in core.
+A bridge may durably record a newly arrived ticket before anyone decides what to do with it. That record is intake, not implementation authorization. Where trust and admission policy lives (whether Flapboard owns trust and admission before forwarding, passes trust metadata for `tillr` to act on, or `tillr` holds an independent per-repository intake policy in `.tillr.toml`) and whether non-Flapboard ticket sources should be designed for now remain open in [`OQ-TTW1`](#OQ-TTW1). Regardless of which side holds the policy, there is no universal tracker-specific rule in `tillr` core.
 
 The policy must name, at minimum:
 
@@ -242,6 +242,18 @@ The design is built when an operator can verify these outcomes without reading i
 - **One fixed 30-minute whale timer for every responsibility.** Rejected because a drain fault, ticket backlog, watch alert, and old trunk proof age at different rates and need different responders.
 - **Several independent watchdog timers.** Rejected because reminder clocks drift, duplicate each other, and leave no single place to explain why the whale was interrupted.
 - **Hard-blocking the whale on urgent duty.** Rejected by the non-preemption ruling. Pressure can demand earlier attention, but it must not corrupt the action already in progress or make the scheduler a second queue admission system.
+
+## Open questions
+
+### <a id="OQ-TTW1"></a>[`OQ-TTW1`](#OQ-TTW1): Where should ticket trust and admission policy live between Flapboard and `tillr`, and should we design for non-Flapboard ticket sources now?
+
+**Leaning:** Split the boundary cleanly: let Flapboard own cross-workspace trust and admission (and forward structured trust metadata), while `tillr` owns only local execution routing for whatever admitted tickets arrive, deferring non-Flapboard tracker adapters until a second concrete source exists.
+
+Flapboard already carries cross-workspace trust and admission concepts, whereas `tillr` needs to stay usable without Flapboard (though non-Flapboard ticket sources are not yet concrete). Before finalizing how `.tillr.toml` declares intake policy, we need to settle two coupled choices (after discussing the trust model with Flapboard):
+
+- **Option A (Split boundary: Flapboard owns trust/admission, `tillr` owns execution routing):** Flapboard enforces sender trust and admission before or as tickets cross the bridge, passing trust metadata as an input; `tillr` maps admitted tickets by kind to local execution routes (`bug` -> triage/roadmap, `feature` -> owner-waiting proposal, `question` -> answer/close) without duplicating Flapboard's trust engine. Non-Flapboard sources (for example GitHub Issues or manual `tillr-item request`) stay out of scope until a real second source is adopted.
+- **Option B (Flapboard-only admission):** Flapboard owns both trust and kind-based admission decisions completely; `tillr` executes whatever Flapboard marks as admitted work and carries no intake policy of its own. Simpler with Flapboard, but leaves `tillr` without an intake policy layer if used standalone.
+- **Option C (`tillr`-owned standalone policy):** `.tillr.toml` owns the full kind and admission policy independently of any tracker, treating Flapboard as just one adapter supplying untrusted raw events alongside future trackers (GitHub Issues, Linear, CLI requests). Keeps `tillr` completely self-contained, but risks duplicating Flapboard's trust model unless trust fields are explicitly bridged.
 
 ## Decision Ledger
 
