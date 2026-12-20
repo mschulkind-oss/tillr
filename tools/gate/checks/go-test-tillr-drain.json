@@ -29,6 +29,7 @@
     "tools/gate/disabled-tests.json",
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
+    "tools/tillr-bridge/",
     "tools/tillr-cli/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
