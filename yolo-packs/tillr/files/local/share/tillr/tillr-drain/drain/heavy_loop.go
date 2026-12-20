@@ -310,8 +310,11 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					err = errRestartPending
 				}
 			}
-			if err == nil && len(out.Runs) > 0 && out.Runs[len(out.Runs)-1].Result == "unknown" {
-				err = Externalf("heavy proof ended unknown without a verdict")
+			if err == nil && len(out.Runs) > 0 {
+				run := out.Runs[len(out.Runs)-1]
+				if run.Result == "unknown" {
+					err = Externalf("heavy proof ended unknown without a verdict")
+				}
 			}
 			if err != nil {
 				if heavyrun.IsHeavyCancelled(err) || heavyCtx.Err() != nil || errors.Is(err, errRestartPending) {
@@ -539,11 +542,20 @@ func (l *Loop) populateHeavyRunCheckTiers(run *HeavyRun) {
 	}
 }
 
-func (l *Loop) repairHeavyRun(context.Context, HeavyRun) error {
-	// Trunk proof records red evidence but does not choose a repair action. The
-	// historical bisection/fixer path remains available to explicit gate and
-	// cadence mechanisms, not to every after-merge proof.
-	return nil
+func (l *Loop) repairHeavyRun(ctx context.Context, run HeavyRun) error {
+	checks := make([]HeavyCheck, 0, len(run.Checks))
+	for _, check := range run.Checks {
+		if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
+			checks = append(checks, check)
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	if l.decoupleHeavyFailures(ctx) {
+		return l.fileBestEffortHeavyRepairs(ctx, run.TipSHA, checks)
+	}
+	return l.fixHeavyChecks(ctx, run.TipSHA, checks)
 }
 
 func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyCheck) error {
@@ -900,8 +912,11 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		if err == nil {
 			err = l.settleDetachedHeavyProof(heavyCtx, handle.dir, done)
 		}
-		if err == nil && len(done.Attempt.Runs) > 0 && done.Attempt.Runs[len(done.Attempt.Runs)-1].Result == "unknown" {
-			err = Externalf("heavy proof ended unknown without a verdict")
+		if err == nil && len(done.Attempt.Runs) > 0 {
+			run := done.Attempt.Runs[len(done.Attempt.Runs)-1]
+			if run.Result == "unknown" {
+				err = Externalf("heavy proof ended unknown without a verdict")
+			}
 		}
 		if err != nil {
 			if heavyrun.IsHeavyCancelled(err) || heavyCtx.Err() != nil || errors.Is(err, errRestartPending) {
