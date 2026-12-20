@@ -60,11 +60,14 @@ func TestWhyDoesNotReserveLaneForBlockedOrFaultHeldItemWithoutWorker(t *testing.
 		name         string
 		itemState    string
 		faultReason  string
+		holdReason   string
 		wantReserved int
 	}{
 		{name: "owner-blocked", itemState: "blocked"},
 		{name: "candidate-record-mismatch", faultReason: "candidate-record-mismatch"},
 		{name: "settle-failed", faultReason: "settle-failed"},
+		{name: "backend-window", holdReason: "backend-window"},
+		{name: "intake-source-paused", holdReason: "intake-source-paused: generated"},
 		{name: "plain unfinished work still reserves", wantReserved: 1},
 	}
 	for _, tc := range cases {
@@ -92,6 +95,10 @@ func TestWhyDoesNotReserveLaneForBlockedOrFaultHeldItemWithoutWorker(t *testing.
 						return err
 					}
 					_, err = tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1,'drain.item-fault','item','holder',?)`, string(fault))
+					return err
+				}
+				if tc.holdReason != "" {
+					_, err = tx.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES('hold-holder','holder','hold',?,1)`, tc.holdReason)
 					return err
 				}
 				return nil

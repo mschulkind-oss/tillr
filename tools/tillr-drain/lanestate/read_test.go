@@ -324,6 +324,7 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		hasCandidate bool
 		staleBase    bool
 		faultReason  string
+		dispatchHold string
 		itemState    string
 		seat         string
 		newerRun     bool
@@ -354,12 +355,19 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		{name: "candidate-record-mismatch exited candidate", runState: "exited", hasCandidate: true, seat: "build", faultReason: "candidate-record-mismatch", wantAbandon: true},
 		{name: "settle-failed exited candidate", runState: "exited", hasCandidate: true, seat: "build", faultReason: "settle-failed", wantAbandon: true},
 		{name: "settle-failed running stays held", runState: "running", hasCandidate: true, seat: "build", faultReason: "settle-failed", wantAbandon: false},
+		{name: "backend-window exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "backend-window", wantAbandon: true},
+		{name: "backend-window running stays held", runState: "running", hasCandidate: true, seat: "build", dispatchHold: "backend-window", wantAbandon: false},
+		{name: "intake-source-paused exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "intake-source-paused: generated", wantAbandon: true},
+		{name: "intake-source-paused running stays held", runState: "running", hasCandidate: true, seat: "build", dispatchHold: "intake-source-paused: generated", wantAbandon: false},
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, seat TEXT, state TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE dispatches (decision_id TEXT PRIMARY KEY, item_id TEXT, action TEXT, reason TEXT, dispatched_at INTEGER)`); err != nil {
 			return err
 		}
 		for _, c := range cases {
@@ -377,6 +385,11 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 			}
 			if c.settledKind != "" {
 				if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(1, ?, 'run', ?, '{}')`, c.settledKind, "run-"+item); err != nil {
+					return err
+				}
+			}
+			if c.dispatchHold != "" {
+				if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES(?,?,?,?,1)`, "hold-"+item, item, "hold", c.dispatchHold); err != nil {
 					return err
 				}
 			}

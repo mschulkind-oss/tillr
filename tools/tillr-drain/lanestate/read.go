@@ -478,11 +478,11 @@ var settledRunEvents = []string{"drain.refusal", "drain.settled", "drain.examine
 // AbandonedPendingWork reports whether unfinished pending work for itemID, dispatched as
 // runID, holds its lane for nothing. Such work is abandoned when its item is terminal, its
 // run failed or timed out or was gate-failed, its candidate was refused as stale-base while
-// no runner is live, its run exited with no candidate, its run was superseded by a newer run
-// for the same item, or its exited run was a non-landing seat or was already settled or
-// refused. A run that exited with a candidate awaiting examination still holds its lane, and
-// so does any staged, running, or stopping run. hasCandidate and staleBase describe the work's
-// recorded candidate and its item's fault.
+// no runner is live, its item is held in a state with no runnable work, its run exited with no
+// candidate, its run was superseded by a newer run for the same item, or its exited run was a
+// non-landing seat or was already settled or refused. A run that exited with a candidate
+// awaiting examination still holds its lane, and so does any staged, running, or stopping run.
+// hasCandidate describes the work's recorded candidate; faultReason is its item's active fault.
 func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bool, faultReason string) (bool, error) {
 	staleBase := faultReason == staleBaseReason
 	var itemState string
@@ -494,9 +494,14 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bo
 	case "closed", "landed", "resolved-elsewhere", "abandoned", "deleted":
 		return true, nil
 	}
-	// An owner-blocked item, or one held for a record the drain cannot continue from, has
-	// no runnable work: with no live run it holds no lane.
-	idle := itemState == "blocked" || faultReason == "candidate-record-mismatch" || faultReason == "settle-failed"
+	if holdReason, err := latestDispatchHoldReason(r, itemID); err != nil {
+		return false, err
+	} else if nonRunnablePendingHold(holdReason) {
+		faultReason = holdReason
+	}
+	// An owner-blocked item, or one held for a condition the drain cannot advance, has
+	// no runnable work: with no live run or examination it holds no lane.
+	idle := itemState == "blocked" || nonRunnablePendingHold(faultReason)
 	if runID == "" {
 		return idle, nil
 	}
@@ -536,6 +541,26 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bo
 		return true, nil
 	}
 	return runSettled(r, runID)
+}
+
+func nonRunnablePendingHold(reason string) bool {
+	return reason == "candidate-record-mismatch" || reason == "settle-failed" || reason == "backend-window" ||
+		reason == "intake-source-paused" || strings.HasPrefix(reason, "intake-source-paused: ")
+}
+
+func latestDispatchHoldReason(r *store.Reader, itemID string) (string, error) {
+	var action, reason string
+	err := r.QueryRow(`SELECT action, reason FROM dispatches WHERE item_id = ? ORDER BY dispatched_at DESC, rowid DESC LIMIT 1`, itemID).Scan(&action, &reason)
+	if err == sql.ErrNoRows || (err != nil && strings.Contains(err.Error(), "no such table:")) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if action != "hold" {
+		return "", nil
+	}
+	return reason, nil
 }
 
 // runSettled reports whether store events already settled, refused, or landed runID.

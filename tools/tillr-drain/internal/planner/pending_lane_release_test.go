@@ -37,6 +37,7 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		settleKind string
 		itemState  string
 		faultKind  string
+		holdKind   string
 		wantHeld   bool
 	}{
 		{name: "gate-failed releases", runState: "gate-failed", seat: "build", candidate: true},
@@ -50,6 +51,10 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		{name: "candidate-record-mismatch hold releases", runState: "exited", seat: "build", candidate: true, faultKind: "candidate-record-mismatch"},
 		{name: "settle-failed hold releases", runState: "exited", seat: "build", candidate: true, faultKind: "settle-failed"},
 		{name: "settle-failed hold with live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, faultKind: "settle-failed", wantHeld: true},
+		{name: "backend-window hold releases", runState: "exited", seat: "build", candidate: true, holdKind: "backend-window"},
+		{name: "backend-window hold with live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, holdKind: "backend-window", wantHeld: true},
+		{name: "intake-source-paused hold releases", runState: "exited", seat: "build", candidate: true, holdKind: "intake-source-paused: generated"},
+		{name: "intake-source-paused hold with live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, holdKind: "intake-source-paused: generated", wantHeld: true},
 		{name: "live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, wantHeld: true},
 		{name: "exited build candidate awaiting land holds", runState: "exited", seat: "build", candidate: true, wantHeld: true},
 	}
@@ -131,6 +136,11 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 				}
 				if tc.faultKind != "" {
 					if err := runhistory.AppendEffectOn(tx, "drain.item-fault", "item", "item-pend", map[string]any{"item_id": "item-pend", "run_id": "run-pend", "reason": tc.faultKind, "detail": "test"}, now); err != nil {
+						return err
+					}
+				}
+				if tc.holdKind != "" {
+					if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES(?,?,?,?,?)`, "hold-"+tc.name, "item-pend", "hold", tc.holdKind, nowMS); err != nil {
 						return err
 					}
 				}
