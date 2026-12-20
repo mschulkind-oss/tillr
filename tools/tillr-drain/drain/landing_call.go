@@ -196,7 +196,28 @@ const (
 	landingOfferMissingCommit
 )
 
+func (l *Loop) noChangeLandingOfferPending(lane, runID string) bool {
+	paths := []string{
+		filepath.Join(run.DurableDir(l.laneDirPath(lane), runID), landingOfferFile),
+		filepath.Join(RunDir(l.cfg.Root, runID), landingOfferFile),
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var offer landingOffer
+		if json.Unmarshal(raw, &offer) == nil && offer.toolName() == "no_change" {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Loop) pendingBlockingLandingOffer(lane, runID string) bool {
+	if l.noChangeLandingOfferPending(lane, runID) {
+		return false
+	}
 	capability, err := stagedEndingCapability(RunDir(l.cfg.Root, runID))
 	if err != nil || capability != run.EndingCallBlocks {
 		return false

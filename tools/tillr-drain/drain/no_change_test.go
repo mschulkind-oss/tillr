@@ -203,6 +203,33 @@ func TestSingleWorkerNoChangeClosesWithFindingAndNoHold(t *testing.T) {
 	}
 }
 
+func TestNoChangeLandingCallDoesNotRemainABlockingPendingOffer(t *testing.T) {
+	ctx := context.Background()
+	steps := &singleWorkerNoChangeSteps{callSuspend: true}
+	f, l := setupSingleWorkerNoChange(t, ctx, steps, run.EndingCallBlocks)
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	d := p.decision
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage: %v (len=%d)", err, len(staged))
+	}
+	d = staged[0]
+	if _, _, err := steps.Run(ctx, *d.RunRequest); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !l.noChangeLandingOfferPending(d.LaneID, d.RunRequest.RunID) {
+		t.Fatal("no-change landing offer is not detected on disk")
+	}
+	if l.pendingBlockingLandingOffer(d.LaneID, d.RunRequest.RunID) {
+		t.Fatal("no-change landing offer remains a blocking parked call")
+	}
+}
+
 func TestSingleWorkerNoChangeRefusesDirtyOrIncompleteAndLeavesPlannedBuildUnchanged(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {

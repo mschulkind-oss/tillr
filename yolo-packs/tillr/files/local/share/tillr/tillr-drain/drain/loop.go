@@ -3741,6 +3741,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{}
 	}
 	lane := decision.LaneID
+	noChangePending := l.noChangeLandingOfferPending(lane, record.RunID)
 	if !l.pendingBlockingLandingOffer(lane, record.RunID) {
 		if out, held := l.checkSurvivingRunProcesses(ctx, decision.ItemID, lane, record.RunID); held {
 			return out
@@ -3780,8 +3781,14 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{stop: l.abandon(ctx, lane, record.RunID, l.headOf(ctx, lane), "duplicate landing offer")}
 	}
 	offered := intake == landingOfferSubmitted
+	noChangeOffered := false
 	if offered {
 		code := 0
+		if _, isNoChange, err := l.offeredNoChange(ctx, request.RunID); err != nil {
+			return laneOutcome{err: err}
+		} else {
+			noChangeOffered = isNoChange
+		}
 		record.State, record.ExitCode = run.StateExited, &code
 	}
 	l.observePiSettledExit(ctx, record)
@@ -3877,7 +3884,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 		}
 	}
-	if record.State == run.StatePaused && !evaluatorNode(decision) && !l.laneWorktreeMissing(lane) {
+	if record.State == run.StatePaused && !evaluatorNode(decision) && !l.laneWorktreeMissing(lane) && !noChangeOffered && !noChangePending {
 		// Pausing is not settlement: even an already committed tree belongs to
 		// the continuing session until it answers. Keep pending work running.
 		prepared = true
