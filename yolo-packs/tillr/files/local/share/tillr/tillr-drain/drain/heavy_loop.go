@@ -269,6 +269,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				l.populateHeavyRunCheckTiers(&run)
 				l.reportHeavyRun(heavyCtx, run)
 				_ = l.landDisabledTests(heavyCtx, run)
+				if repairErr := l.repairHeavyRun(heavyCtx, run); repairErr != nil {
+					l.reportf("loop: filing heavy repair for %s: %v\n", shortSHA(run.TipSHA), repairErr)
+				}
 			}}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
 			runner.ReuseRed = l.heavyState.ReuseRed
@@ -307,7 +310,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					err = errRestartPending
 				}
 			}
-			if err == nil && len(out.Runs) > 0 && out.Runs[len(out.Runs)-1].Unknown() {
+			if err == nil && len(out.Runs) > 0 && classifyCheckFromContext(heavyCtx, checkresult.Observation{Source: checkresult.HeavyCheckWord, Word: out.Runs[len(out.Runs)-1].Result}).Outcome == checkresult.Unknown {
 				err = Externalf("heavy proof ended unknown without a verdict")
 			}
 			if err != nil {
@@ -534,6 +537,22 @@ func (l *Loop) populateHeavyRunCheckTiers(run *HeavyRun) {
 			run.Checks[i].Tier = heavy.ResolveCheckTier(tiers, run.Checks[i])
 		}
 	}
+}
+
+func (l *Loop) repairHeavyRun(ctx context.Context, run HeavyRun) error {
+	checks := make([]HeavyCheck, 0, len(run.Checks))
+	for _, check := range run.Checks {
+		if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
+			checks = append(checks, check)
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	if l.decoupleHeavyFailures(ctx) {
+		return l.fileBestEffortHeavyRepairs(ctx, run.TipSHA, checks)
+	}
+	return l.fixHeavyChecks(ctx, run.TipSHA, checks)
 }
 
 func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyCheck) error {
@@ -890,7 +909,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		if err == nil {
 			err = l.settleDetachedHeavyProof(heavyCtx, handle.dir, done)
 		}
-		if err == nil && len(done.Attempt.Runs) > 0 && done.Attempt.Runs[len(done.Attempt.Runs)-1].Result == "unknown" {
+		if err == nil && len(done.Attempt.Runs) > 0 && classifyCheckFromContext(heavyCtx, checkresult.Observation{Source: checkresult.HeavyCheckWord, Word: done.Attempt.Runs[len(done.Attempt.Runs)-1].Result}).Outcome == checkresult.Unknown {
 			err = Externalf("heavy proof ended unknown without a verdict")
 		}
 		if err != nil {
@@ -1314,6 +1333,11 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		l.reportHeavyRun(sctx, run)
 		if disableErr := l.landDisabledTests(sctx, run); disableErr != nil && settleErr == nil {
 			settleErr = disableErr
+		}
+		if repairErr := l.withRestartCommit(sctx, func(txCtx context.Context) error {
+			return l.repairHeavyRun(txCtx, run)
+		}); repairErr != nil && settleErr == nil {
+			settleErr = repairErr
 		}
 
 	}
