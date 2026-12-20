@@ -142,7 +142,7 @@ func (l *Loop) workflowPredecessorRun(ctx context.Context, d Decision) (string, 
 	return latest, nil
 }
 
-func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID string) (*PreservedWork, error) {
+func (l *Loop) preservedWorkForDecision(ctx context.Context, decision Decision, runID string) (*PreservedWork, error) {
 	if l.cfg.Store == "" || runID == "" {
 		return nil, nil
 	}
@@ -153,6 +153,10 @@ func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID s
 	defer s.Close()
 	var found *PreservedWork
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		namedReadOnly, err := preservedRunIsReadOnly(r, decision.ItemID, runID)
+		if err != nil {
+			return err
+		}
 		saved, err := ReadPreservedWork(r)
 		if err != nil {
 			return err
@@ -163,6 +167,37 @@ func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID s
 				copy := p
 				found = &copy
 			}
+		}
+		if found != nil && !namedReadOnly {
+			return nil
+		}
+		if !namedReadOnly {
+			return nil
+		}
+
+		// A read-only review or judge can finish an attempt without producing a
+		// preserved ref. Do not turn its missing review snapshot into a required
+		// donor; carry the newest earlier code-producing run instead.
+		wantRepo := ""
+		if decision.LaneID != "" {
+			wantRepo = filepath.Clean(l.lanePinRepository(decision.LaneID))
+		}
+		found = nil
+		for _, i := range preservedNewestRunOrder(saved) {
+			p := saved[i]
+			if p.ItemID != decision.ItemID || p.Ref == "" || (wantRepo != "" && filepath.Clean(p.Repository) != wantRepo) {
+				continue
+			}
+			readOnly, err := preservedRunIsReadOnly(r, decision.ItemID, p.RunID)
+			if err != nil {
+				return err
+			}
+			if readOnly {
+				continue
+			}
+			copy := p
+			found = &copy
+			return nil
 		}
 		return nil
 	})
@@ -340,9 +375,9 @@ func selectProtectedPreservedIndex(r *store.Reader, itemID, wantRepo string, ent
 	return 0, nil
 }
 
-// preservedRunIsReadOnly reports whether work preserved from runID came from a read-only
+// preservedRunIsReadOnly reports whether work from runID came from a non-code-producing
 // stage (D-JL41): a read-only run table entry, a read-only escape refusal, or a recorded
-// decision whose workflow stage is read-only.
+// review/judge or read-only workflow stage.
 func preservedRunIsReadOnly(r *store.Reader, itemID, runID string) (bool, error) {
 	inReadOnly, err := runInReadOnlyRuns(r, runID)
 	if err != nil || inReadOnly {
@@ -368,9 +403,16 @@ func preservedRunIsReadOnly(r *store.Reader, itemID, runID string) (bool, error)
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return false, err
 	}
+	if d.Seat == "review" || d.Seat == "judge" {
+		return true, nil
+	}
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
-		access := d.Workflow.Stages[d.NodeIndex].Access
-		return access == "read_only" || access == "read-only", nil
+		stage := d.Workflow.Stages[d.NodeIndex]
+		if stage.Seat == "review" || stage.Seat == "judge" {
+			return true, nil
+		}
+		access := stage.Access
+		return access == "read" || access == "read_only" || access == "read-only", nil
 	}
 	return false, nil
 }

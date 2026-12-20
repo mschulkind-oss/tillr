@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -46,6 +47,70 @@ func TestWorkflowPredecessorRunHoldsPredecessorUnstaged(t *testing.T) {
 	var ph *lanepool.PreserveHoldError
 	if !errors.As(err, &ph) || ph.Reason != ReasonPredecessorUnstaged || !strings.Contains(err.Error(), "run-2") {
 		t.Fatalf("workflowPredecessorRun = %v, want %s naming latest predecessor run-2", err, ReasonPredecessorUnstaged)
+	}
+}
+
+func TestPreservedWorkForDecisionFallsBackFromRejectingReview(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	buildRun, reviewRun := "run-a4-n1", "run-a4-n2"
+	workflow := &Workflow{
+		Name: "build-review", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "build", Kind: "agent", Seat: "build", Access: "write"},
+			{ID: "review", Kind: "agent", Seat: "review", Access: "read_only"},
+		},
+	}
+	buildRef := preservedPrefix + buildRun
+	runGit(t, f.root, "update-ref", buildRef, runGit(t, f.root, "rev-parse", TrunkRef))
+	for _, tc := range []struct {
+		runID string
+		index int
+		ref   string
+	}{
+		{buildRun, 0, buildRef},
+		{reviewRun, 1, preservedPrefix + reviewRun},
+	} {
+		p := PreservedWork{RunID: tc.runID, ItemID: "item-a", LaneID: "lane-1", Ref: tc.ref, Repository: f.root}
+		if err := appendJudgment(ctx, f.storePath, workPreservedKind, "run", tc.runID, p, l.cfg.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		d := Decision{ItemID: "item-a", Attempt: 4, LaneID: "lane-1", Workflow: workflow, NodeIndex: tc.index,
+			RunRequest: &run.Request{ItemID: "item-a", RunID: tc.runID, LaneID: "lane-1", Backend: "fixture"}}
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?,?, 'item', 'item-a', ?)`,
+				l.cfg.Now().UnixMilli(), DecisionKind, string(raw))
+			return err
+		})
+	}
+	if out := runGit(t, f.root, "for-each-ref", "--format=%(refname)", preservedPrefix+reviewRun); out != "" {
+		t.Fatalf("rejecting review unexpectedly has preserved ref %q", out)
+	}
+
+	got, err := l.preservedWorkForDecision(ctx, Decision{ItemID: "item-a", LaneID: "lane-1"}, reviewRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.RunID != buildRun {
+		t.Fatalf("donor = %+v, want prior build %s", got, buildRun)
+	}
+
+	if err := appendJudgment(ctx, f.storePath, workPrunedKind, "run", reviewRun, PreservedWork{
+		RunID: reviewRun, ItemID: "item-a", LaneID: "lane-1", Ref: preservedPrefix + reviewRun, Repository: f.root,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	got, err = l.preservedWorkForDecision(ctx, Decision{ItemID: "item-a", LaneID: "lane-1"}, reviewRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.RunID != buildRun {
+		t.Fatalf("donor without a live review record = %+v, want prior build %s", got, buildRun)
 	}
 }
 
