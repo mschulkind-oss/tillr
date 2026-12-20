@@ -510,10 +510,7 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	}
 	if allIn(failingChecks, tipOut.Red) {
 		reading.CheckLogs = joinCheckLogs(out.CheckLogs, tipOut.CheckLogs)
-		// Keep the replayed red base as the repair identity. Advancing the
-		// persisted tip while the same check remains red must not fan out one
-		// fixer per replay observation.
-		reading.RedSHA, reading.Confirmed = base, true
+		reading.RedSHA, reading.Confirmed = tip, true
 		if !IsTrunkFixer(candidate.ItemID) {
 			reading.Red = tipOut.Red
 		}
@@ -1275,12 +1272,6 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 	gate.SuspectPaths = append(gate.SuspectPaths, suspectPaths...)
 	note := ""
 
-	// Check and establish fixer-to-fixer waits serially: simultaneous settlements
-	// must not each see the other fixer as unblocked and create a cycle.
-	if IsTrunkFixer(candidate.ItemID) {
-		l.fixerWaitMu.Lock()
-		defer l.fixerWaitMu.Unlock()
-	}
 	fixerID, err := l.routeTrunkFixer(ctx, redSHA, redChecks, gate, note, candidate.ItemID)
 	if err != nil {
 		return false, err
@@ -1500,8 +1491,10 @@ func (l *Loop) fileTrunkFixerNoted(ctx context.Context, redSHA string, failing [
 }
 
 func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
-	l.trunkFixerMu.Lock()
-	defer l.trunkFixerMu.Unlock()
+	// Serialize creation, attachment, and fixer-to-fixer waits so simultaneous
+	// settlements cannot observe or create divergent repair graphs.
+	l.fixerWaitMu.Lock()
+	defer l.fixerWaitMu.Unlock()
 	l.markBrokenBase(redSHA)
 	if len(failing) == 0 {
 		id := TrunkFixerID(redSHA)
@@ -1724,7 +1717,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if supersededOpen[id] {
 				continue
 			}
-			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !fixerTextOverlapsChecks(text, incomingChecks, l.cfg.Root) {
+			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
 				continue
 			}
 			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
@@ -1973,6 +1966,26 @@ func fixerSupersededByWatermarks(ctx context.Context, root string, wm heavy.Chec
 		}
 	}
 	return true
+}
+
+// unresolvedReplayFixerOverlap lets synthetic replay identities share one blocked repair.
+// Real commit tips remain distinguishable: a later commit must not inherit an owner hold.
+func (l *Loop) unresolvedReplayFixerOverlap(ctx context.Context, id, redSHA, text string, incoming []string) bool {
+	if len(redSHA) != 40 || !fixerTextOverlapsChecks(text, incoming, l.cfg.Root) {
+		return false
+	}
+	for _, ch := range redSHA {
+		if !('0' <= ch && ch <= '9') && !('a' <= ch && ch <= 'f') && !('A' <= ch && ch <= 'F') {
+			return false
+		}
+	}
+	oldSHA := TrunkFixerSHA(id)
+	if oldSHA == "" || l.cfg.Root == "" {
+		return true
+	}
+	old, oldErr := resolveCommit(ctx, l.cfg.Root, oldSHA)
+	new, newErr := resolveCommit(ctx, l.cfg.Root, redSHA)
+	return oldErr != nil || newErr != nil || old == "" || new == ""
 }
 
 func blockedFixerExactRepeat(id, fixerID, text, redSHA string, incoming []string) bool {

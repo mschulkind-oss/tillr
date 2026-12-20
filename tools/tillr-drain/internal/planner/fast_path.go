@@ -139,13 +139,21 @@ func (p *planner) isTrivialSingleFileRequest(it ItemRow, selected, filedBy strin
 
 // fastPathSingleWorkerWorkflow collapses a scout/classify-fronted workflow to
 // single-worker@v1 targeting the build work stage directly.
-func fastPathSingleWorkerWorkflow(w *flowgraph.Workflow, selected, source string) (*flowgraph.Workflow, string, string) {
+func fastPathSingleWorkerWorkflow(w *flowgraph.Workflow, selected, source string, defaultNodeTimeoutMS int) (*flowgraph.Workflow, string, string) {
+	if defaultNodeTimeoutMS <= 0 {
+		defaultNodeTimeoutMS = DefaultNodeTimeoutMS
+	}
 	if selected == flowgraph.SingleWorkerWorkflow {
 		if w == nil || len(w.Stages) == 0 {
 			return w, selected, source
 		}
 		if len(w.Stages) == 1 && w.Stages[0].Access == "write" && w.Stages[0].Seat == "build" {
-			return w, selected, source
+			copy := *w
+			copy.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
+			if copy.Stages[0].TimeoutMS <= 0 {
+				copy.Stages[0].TimeoutMS = defaultNodeTimeoutMS
+			}
+			return &copy, selected, source
 		}
 	}
 	if w != nil {
@@ -153,7 +161,7 @@ func fastPathSingleWorkerWorkflow(w *flowgraph.Workflow, selected, source string
 			if stage.ID == "work" && stage.Access == "write" && stage.Seat == "build" {
 				workStage := stage
 				if workStage.TimeoutMS <= 0 {
-					workStage.TimeoutMS = DefaultNodeTimeoutMS
+					workStage.TimeoutMS = defaultNodeTimeoutMS
 				}
 				return &flowgraph.Workflow{
 					Name:    "single-worker",
@@ -167,7 +175,7 @@ func fastPathSingleWorkerWorkflow(w *flowgraph.Workflow, selected, source string
 		Name:    "single-worker",
 		Version: 1,
 		Stages: []flowgraph.WorkflowStage{
-			{ID: "work", Kind: "agent", Seat: "build", Access: "write", TimeoutMS: DefaultNodeTimeoutMS},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write", TimeoutMS: defaultNodeTimeoutMS},
 		},
 	}, flowgraph.SingleWorkerWorkflow, "implicit"
 }

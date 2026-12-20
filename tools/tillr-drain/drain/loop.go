@@ -569,7 +569,6 @@ type Loop struct {
 	baseReplayFlights     map[baseReplayFlightKey]*baseReplayFlight
 	splitClosing          splitClosingState
 	fixerWaitMu           sync.Mutex
-	trunkFixerMu          sync.Mutex
 	forkRebaseMu          sync.Mutex
 	landLockHolds         []int64
 	landLockUnmeasured    int
