@@ -237,6 +237,27 @@ func TestProtectedPathWorktreesOutsideScratch(t *testing.T) {
 	}
 }
 
+// run-pi clears its own lane's scout-fallback marker with rm -f; that exact file is allowed while
+// the sibling lane's marker and other files in the lane directory stay protected.
+func TestRmAllowsOwnLaneScoutFallbackMarker(t *testing.T) {
+	r := newLaneRig(t)
+	own := filepath.Join(filepath.Dir(r.lane1), "scout-fallback")
+	other := filepath.Join(filepath.Dir(r.lane2), "scout-fallback")
+	keep := filepath.Join(filepath.Dir(r.lane1), "brief.md")
+	mustWrite(t, own, "1\n", 0o644)
+	mustWrite(t, other, "1\n", 0o644)
+	mustWrite(t, keep, "brief", 0o644)
+	if _, errOut, code := r.sh(t, "rm -f -- "+own); code != 0 || exists(own) {
+		t.Errorf("rm own scout-fallback: exit %d %s", code, errOut)
+	}
+	if _, errOut, code := r.sh(t, "rm -f -- "+other); code != 1 || !exists(other) || !strings.Contains(errOut, "protected-path") {
+		t.Errorf("rm sibling scout-fallback: exit %d %s", code, errOut)
+	}
+	if _, errOut, code := r.sh(t, "rm -f -- "+keep); code != 1 || !exists(keep) {
+		t.Errorf("rm lane brief: exit %d %s", code, errOut)
+	}
+}
+
 func TestConfigEnvCannotBeOverriddenFromTheShell(t *testing.T) {
 	r := newLaneRig(t)
 	target := r.root + "/README.md"

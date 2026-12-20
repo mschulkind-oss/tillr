@@ -140,8 +140,8 @@ func TestPiTriageSessionAndTraceDir(t *testing.T) {
 		wantFlag string
 		noFlag   string
 	}{
-		{name: "new", mode: "new", wantFlag: "--no-session", noFlag: "--session-id"},
-		{name: "unset", mode: "", wantFlag: "--no-session", noFlag: "--session-id"},
+		{name: "new", mode: "new", wantFlag: "--session-id\n" + session, noFlag: "--no-session"},
+		{name: "unset", mode: "", wantFlag: "--session-id\n" + session, noFlag: "--no-session"},
 		{name: "resume", mode: "resume", wantFlag: "--session\n" + session, noFlag: "--no-session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

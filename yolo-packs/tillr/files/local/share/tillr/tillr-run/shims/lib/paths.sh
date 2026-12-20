@@ -146,6 +146,13 @@ shim_protected_path() {
         return 1
     fi
 
+    # run-pi clears its own lane's scout-fallback marker, <lane item dir>/scout-fallback, before a run.
+    if [ -n "${TILLR_LANE_ROOT:-}" ] && [ -n "$__pp_target" ] && shim_within "$__pp_target" "$TILLR_LANE_ROOT" && [ "$__pp_target" != "$TILLR_LANE_ROOT" ]; then
+        __pp_item=${__pp_target#"$TILLR_LANE_ROOT"/}
+        __pp_item=${__pp_item%%/*}
+        [ "$__pp" = "$TILLR_LANE_ROOT/$__pp_item/scout-fallback" ] && return 1
+    fi
+
     if [ "${TILLR_ACCESS:-}" = read_only ] && [ -n "$__pp_target" ] && shim_within "$__pp" "$__pp_target"; then
         if [ -n "${TILLR_NODE_ID:-}" ]; then
             SHIM_WHY="$__pp is in the lane worktree ($__pp_target), which is read_only for step $TILLR_NODE_ID"
