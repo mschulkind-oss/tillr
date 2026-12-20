@@ -67,7 +67,7 @@ Accepted milestone above the release cutoff. Holds the currently admitted Stage 
 
 Accepted milestone above the release cutoff. Pulls the most pressing 50% of still-real, non-obviated consumer reliability bugs into active delivery:
 
-1. **Deduplicate heavy-red attribution and per-SHA fixers:** Stop repeating heavy-red attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and unblock acquitted items automatically.
+1. **Deduplicate heavy-red attribution and per-SHA fixers** ([design](../design/heavy-red-attribution-and-fixer-dedup.md), [`D-HRA1`](../design/heavy-red-attribution-and-fixer-dedup.md#D-HRA1)–[`D-HRA3`](../design/heavy-red-attribution-and-fixer-dedup.md#D-HRA3); [`OQ-GP8`](../design/tillr-graph-is-the-path.md#OQ-GP8) pruned under the open-question gate): Stop repeating heavy-red attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and unblock acquitted items automatically once attribution clears their red check.
 2. **Stop ad-hoc shell failures from filing blocking `defect-*` items:** Prevent transient or ad-hoc failing shell commands inside lanes from filing `defect-*` items that trap unrelated items in `conflict-whale`.
 3. **Post-relaunch dead-keeper detection and non-fast-forward push classification:** Detect dead keeper PIDs immediately after container relaunch and classify non-fast-forward push rejections accurately instead of retrying blindly.
 4. **Eliminate mechanical hold stranding across full drains:** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
@@ -441,7 +441,6 @@ Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorde
 | Planner read transaction split | `D-SCR1` | [Store checkpoint restart](../reference/store-checkpoint-restart.md#OQ-SCR1) | [`OQ-SCR1`](../reference/store-checkpoint-restart.md#OQ-SCR1) |
 | `cal3` verification-only commit and hook-enforced check-in | `cal3` hook adapters | [Composable audit loops](../reference/composable-audit-loops.md#OQ-CAL1) | [`OQ-CAL1`](../reference/composable-audit-loops.md#OQ-CAL1) |
 | Trunk replay deadline and timeout policy | Gate rule against deadlines that kill working checks | [Gate](../reference/gate.md#OQ-GT1) | [`OQ-GT1`](../reference/gate.md#OQ-GT1) |
-| Heavy-red attribution and per-SHA fixers | `D-GP11` | [Graph is the path](../design/tillr-graph-is-the-path.md#OQ-GP8) | [`OQ-GP8`](../design/tillr-graph-is-the-path.md#OQ-GP8) |
 
 ## Urgent: Drain quota-burn and scope controls
 
