@@ -259,49 +259,35 @@ func TestScenarioTrunkProofRevert(t *testing.T) {
 			defer cancel()
 
 			d := startLiveDrain(t, ctx, bundleDir, target, 1)
-
-			// The repair worker starts only after the broken landing was reverted.
-			d.reached(t, "repair-started")
-			subjects := d.mainSubjects(t)
-			if len(subjects) != 2 || !strings.HasPrefix(subjects[1], "revert: ") {
-				t.Fatalf("main at the repair barrier = %q, want the original landing then its revert", subjects)
-			}
-			brokenSHA := d.git(t, "rev-parse", "main~1")
-			if got := d.git(t, "show", "-s", "--format=%s", brokenSHA); got != subjects[0] {
-				t.Fatalf("main~1 subject = %q, want %q", got, subjects[0])
-			}
-			if green := d.git(t, "rev-parse", "refs/tillr/green"); green == brokenSHA {
-				t.Fatalf("refs/tillr/green = %s, the broken landing", green)
-			}
-			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'land.landing'
-				AND object_id = 'revert-main-' || substr(?, 1, 12) AND json_extract(payload, '$.result') = 'landed'`, brokenSHA); n != 1 {
-				t.Fatalf("landed revert-main-<sha12> landings for %s = %d, want 1", brokenSHA, n)
-			}
-			if st := queryItemState(t, ctx, d.world.StorePath, "item-feature"); st != "in-queue" {
-				t.Fatalf("item-feature at the repair barrier = %q, want in-queue", st)
-			}
-			d.release(t, "repair-started")
-
 			d.finish(t, ctx)
 
-			subjects = d.mainSubjects(t)
-			if len(subjects) != 3 || !strings.HasPrefix(subjects[1], "revert: ") || strings.HasPrefix(subjects[2], "revert: ") {
-				t.Fatalf("final main = %q, want original landing, revert, repaired landing", subjects)
+			subjects := d.mainSubjects(t)
+			if len(subjects) != 1 || subjects[0] != "feat(feature): draft the feature" {
+				t.Fatalf("final main = %q, want only the original red landing", subjects)
 			}
-			head := d.git(t, "rev-parse", "main")
-			if green := d.git(t, "rev-parse", "refs/tillr/green"); green != head {
-				t.Fatalf("refs/tillr/green = %s, want main %s", green, head)
+			brokenSHA := d.git(t, "rev-parse", "main")
+			if green := d.git(t, "rev-parse", "refs/tillr/green"); green == brokenSHA {
+				t.Fatalf("refs/tillr/green = %s, the red landing", green)
 			}
-			for _, tip := range d.greenTips(t, ctx) {
-				if tip == brokenSHA {
-					t.Fatalf("trunk proof ended green on the broken landing %s", brokenSHA)
-				}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`); n != 0 {
+				t.Fatalf("drain.revert events = %d, want 0", n)
 			}
-			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`); n != 1 {
-				t.Fatalf("drain.revert events = %d, want 1", n)
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`); n != 0 {
+				t.Fatalf("fixer-main-* items = %d, want 0 for an after-merge proof", n)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.heavy-progress'
+				AND json_extract(payload, '$.phase') = 'ended' AND json_extract(payload, '$.outcome') = 'red'`); n != 1 {
+				t.Fatalf("red heavy proofs = %d, want 1", n)
 			}
 			if st := queryItemState(t, ctx, d.world.StorePath, "item-feature"); st != "landed" {
 				t.Fatalf("item-feature = %q, want landed", st)
+			}
+			status, err := os.ReadFile(filepath.Join(d.world.RepoDir, "heavy", "status.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(string(status)) != "broken" {
+				t.Fatalf("heavy/status.txt = %q, want broken after the recorded proof", status)
 			}
 		})
 	}

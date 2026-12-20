@@ -396,8 +396,8 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 	}
 }
 
-// Row 3 (Rule 2): A red verdict discarded by a later landing ->
-// a landing arrives after a red verdict; the repair is still filed.
+// Row 3: A later landing does not erase a red after-merge proof. The trunk stays
+// red, the proof evidence remains recorded, and main is never rewritten.
 func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
@@ -522,23 +522,41 @@ func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 	}
 	defer s.Close()
 
-	var repairs int
+	var reverts, fixers, redProofs int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var reverts, fixers int
-		_ = r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`).Scan(&reverts)
-		_ = r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixers)
-		repairs = reverts + fixers
-		return nil
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`).Scan(&reverts); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixers); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.heavy-progress'
+			AND json_extract(payload, '$.phase') = 'ended'
+			AND json_extract(payload, '$.outcome') = 'red'`).Scan(&redProofs)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if repairs == 0 {
-		t.Fatalf("expected repair (revert or fixer item) after red verdict + later landing, got 0\noutput:\n%s", out)
+	if reverts != 0 || fixers != 0 {
+		t.Fatalf("after-merge red proof created reverts=%d fixers=%d, want neither\noutput:\n%s", reverts, fixers, out)
+	}
+	if redProofs != 2 {
+		t.Fatalf("red heavy proofs = %d, want 2 (one before and one after the later landing)\noutput:\n%s", redProofs, out)
+	}
+	for _, id := range []string{"item-red", "item-later"} {
+		if state := queryItemState(t, ctx, w.StorePath, id); state != "landed" {
+			t.Fatalf("%s = %q, want landed", id, state)
+		}
+	}
+	heavyBody, err := os.ReadFile(filepath.Join(w.RepoDir, "heavy", "status.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(heavyBody)) != "broken" {
+		t.Fatalf("heavy/status.txt = %q, want broken (main was not reverted)", heavyBody)
 	}
 }
 
-// Row 4 (Rule 2): A revert abandoned because the trunk moved ->
-// the trunk moves during a revert's check; the revert lands.
+// Row 4: A concurrent landing must not cause a red proof to rewrite main.
 func TestScenarioIncidentRevertOnMovedTrunk(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
@@ -660,8 +678,32 @@ func TestScenarioIncidentRevertOnMovedTrunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(heavyBody)) != "ok" {
-		t.Fatalf("heavy/status.txt = %q, want ok (reverted)\noutput:\n%s", string(heavyBody), out)
+	if strings.TrimSpace(string(heavyBody)) != "broken" {
+		t.Fatalf("heavy/status.txt = %q, want broken (main was not reverted)\noutput:\n%s", string(heavyBody), out)
+	}
+	movedBody, err := os.ReadFile(filepath.Join(w.RepoDir, "moved.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(movedBody)) != "moved" {
+		t.Fatalf("moved.txt = %q, want moved", movedBody)
+	}
+	s, err := store.OpenRead(ctx, w.StorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var reverts, fixers int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`).Scan(&reverts); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixers)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reverts != 0 || fixers != 0 {
+		t.Fatalf("moved trunk produced reverts=%d fixers=%d, want neither\noutput:\n%s", reverts, fixers, out)
 	}
 }
 
