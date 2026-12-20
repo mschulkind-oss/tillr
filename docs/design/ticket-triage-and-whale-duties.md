@@ -111,21 +111,23 @@ If the owner admits the feature, normal idea/design planning begins from the pre
 
 A question is answered or closed in the tracker. Triage may file an investigation only when answering requires bounded repository research. That investigation is linked to the question, and its result returns as an answer; it is not a route to implement a feature the question happened to suggest.
 
-## 4. Canonical bugs live on the roadmap as plain Markdown
+## 4. Canonical bugs get lightweight bug records linked from the unified roadmap
 
-`docs/tillr/roadmap.md` is the only priority-ordered source of admitted bugs and features in `tillr`. Canonical bugs are entries in the same top-to-bottom ordering as designs and feature work. There is no second bug-only file, separate section that cannot compete, or primary bug queue in an external tracker.
+`docs/tillr/roadmap.md` remains the single priority-ordered source of admitted bugs and features in `tillr`, so bugs and features compete in the same top-to-bottom ordering rather than splitting into two separate queues. To keep detailed bug descriptions from overwhelming the roadmap, each canonical bug gets its own lightweight **bug record** in the repository (`docs/bugs/<slug>.md`), and `docs/tillr/roadmap.md` carries only one concise, rankable entry linking to that file, using the exact same pattern roadmap features use when linking to a design document, without requiring a full design doc for a bug.
 
-The external tracker remains the reporting and conversation surface. The bridge store keeps lineage from each external report to the canonical work. Git keeps the canonical work definition and rank. `tillr-item sync` reads the roadmap's plain Markdown and creates or updates the corresponding item, so the operator can compare and reorder bugs and features without operating a second queue.
+The external tracker remains the reporting and conversation surface. The bridge store keeps lineage from each external report to the canonical work. Git keeps both the canonical bug record and its priority rank on the roadmap. `tillr-item sync` reads the roadmap and linked bug record and creates or updates the corresponding item, so the operator can compare and reorder bugs and features in one place without operating a second queue.
 
-A roadmap bug entry carries tool-neutral prose:
+A **bug record** (`docs/bugs/<slug>.md`) carries concise, tool-neutral prose:
 
-1. a concise title and outcome;
-2. observed and expected behavior, or a pointer to the evidence already preserved in the linked request;
-3. checkable completion criteria;
-4. dependencies or the explicit absence of prerequisites; and
-5. its priority position in the ordered list.
+1. a concise title and summary of the defect;
+2. observed and expected behavior, reproduction steps, or a pointer to evidence already preserved in the linked request;
+3. affected components or scope and any merged duplicate evidence (in tool-neutral terms);
+4. checkable completion criteria; and
+5. dependencies or the explicit absence of prerequisites.
 
-The entry does not embed an external tracker identifier, private tracker URL, bridge name, or scraper metadata. That lineage remains in `external_ticket_links` and in read-only views. Removing or renaming a tracker therefore cannot corrupt the roadmap's source of truth.
+Its companion line on `docs/tillr/roadmap.md` holds only the title, one-line summary, priority position, and relative link to `docs/bugs/<slug>.md`. When the fix lands, the roadmap entry closes and the bug record is retired cleanly alongside the fix.
+
+Neither the bug record nor the roadmap entry embeds an external tracker identifier, private tracker URL, bridge name, or scraper metadata. That lineage remains in `external_ticket_links` and in read-only views. Removing or renaming a tracker therefore cannot corrupt the repository's source of truth.
 
 **One writer per source.** A triage-capable workflow or operator command owns the roadmap edit and the associated item transaction. A lane worker does not edit the live roadmap and the store independently, and `tillr-bridge` does not parse or write roadmap text inside the adapter boundary. The write path uses the normal gated Git workflow; `tillr-item sync` applies the landed Markdown to the store idempotently.
 
@@ -236,7 +238,7 @@ The design is built when an operator can verify these outcomes without reading i
 
 - **Filing-time keyword or label deduplication.** Rejected because lexical overlap cannot distinguish the same failure from similar language, and refusal at intake can permanently lose a unique report.
 - **Routing every inbound bug and feature directly to `request` or `idea`.** Rejected because a tracker kind does not grant implementation authority, and the practice bypasses owner judgment on features.
-- **A separate canonical bug file or tracker-native issue queue.** Rejected because it creates two priority systems and makes bugs impossible to rank against admitted features and design work.
+- **A separate priority-ordered bug queue or tracker-native issue queue.** Rejected because it creates two competing priority lists and makes bugs impossible to rank against admitted features and design work. By contrast, per-bug detail files (`docs/bugs/<slug>.md`) linked from concise entries on `docs/tillr/roadmap.md` keep one unified priority order while preventing bug details from bloating the roadmap.
 - **One fixed 30-minute whale timer for every responsibility.** Rejected because a drain fault, ticket backlog, watch alert, and old trunk proof age at different rates and need different responders.
 - **Several independent watchdog timers.** Rejected because reminder clocks drift, duplicate each other, and leave no single place to explain why the whale was interrupted.
 - **Hard-blocking the whale on urgent duty.** Rejected by the non-preemption ruling. Pressure can demand earlier attention, but it must not corrupt the action already in progress or make the scheduler a second queue admission system.
@@ -252,7 +254,7 @@ Every row is a settled owner ruling unless noted as a designer decision. Designe
 | `R-TTW3` | Semantic deduplication occurs during real triage, using tracker merge or duplicate primitives when available. Filing-time keyword overlap is forbidden as a semantic refusal. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW4` | Every ticket leaving triage takes one concrete path. A bare `triaged` state without a next route is forbidden. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW5` | Bridge outbox transitions, not agent memory, drive external lifecycle statuses. `resolved` carries a landed commit SHA. | Owner ruling captured in this task, 2026-12-19 |
-| `R-TTW6` | Canonical bugs live on the same roadmap as features in one rankable list. Plain Markdown in Git is the tool-neutral source synced into `tillr`; the tracker is not a dumping ground. | Owner ruling captured in this task, 2026-12-19 |
+| `R-TTW6` | Canonical bugs each get a lightweight, tool-neutral bug record (`docs/bugs/<slug>.md`) in Git and are linked as concise entries on the same `docs/tillr/roadmap.md` priority list as features, keeping one rankable list without bloating the roadmap; the external tracker is not a dumping ground. | Owner ruling captured in this task, 2026-12-19 |
 | `R-TTW7` | One whale duty scheduler replaces separate watchers and fixed 30-minute check-ins. Duties have their own cadence and concrete responder and apply graduated, non-blocking pressure. | Owner ruling captured in this task, 2026-12-19 |
 | `D-TTW1` | Triage decisions are pure records; tracker, roadmap, item, and outbox changes are owned by named effectful shells and committed with the route. | Designer decision from the one-writer principle |
 | `D-TTW2` | Exact bridge idempotency remains at filing time, but semantic deduplication is a triage action. | Designer decision from `R-TTW3` |
