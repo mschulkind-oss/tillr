@@ -12,11 +12,11 @@
       "state": "in-queue",
       "status_bucket": "ready",
       "position": "held",
-      "reason": "obstacle-owner",
-      "why": "obstacle-owner: which of the two designs?",
-      "class": "needs you",
+      "reason": "conflict-design",
+      "why": "conflict-design: which of the two designs?",
+      "class": "waits on work",
       "where": "queue",
-      "mover": "owner; answer the question with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)",
+      "mover": "design; amend the owning design from settled rulings, or add a contextualized Vantage OQ-* with alternatives and consequences for a genuine owner decision",
       "since": "current plan",
       "class_source": "planner",
       "waiting_on": [],
@@ -27,10 +27,10 @@
         "attempt": 1,
         "post_landing_attempt": 1,
         "from": "held",
-        "decision_id": "decision-held-a1-held-36ce5805aa424d8fbbd220afd4fbf042b165320e2b05de9cc9f8988896ad867f",
+        "decision_id": "decision-held-a1-held-45d459a8ce396782c2a207a9e7e18e7448f35421a4978a285608fc9fa9c27d56",
         "item_id": "held",
         "action": "hold",
-        "reason": "obstacle-owner"
+        "reason": "conflict-design"
       }
     }
   ],
@@ -44,27 +44,14 @@
     "could_run": 0,
     "not_due": 0,
     "held": {
-      "obstacle-owner": 1
+      "conflict-design": 1
     },
-    "owner_waiting": 1,
-    "drain_next": 0,
+    "owner_waiting": 0,
+    "drain_next": 1,
     "design_next": 0,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1
     }
-  },
-  "no_ordered_work": {
-    "idle": true,
-    "summary": "no ordered work: 1 entry waits on your rulings",
-    "blocking_entries": 1,
-    "blockers": [
-      {
-        "item_id": "held",
-        "kind": "owner-hold",
-        "reason": "obstacle-owner: which of the two designs?",
-        "mover": "owner; answer the question with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)"
-      }
-    ]
   }
 }

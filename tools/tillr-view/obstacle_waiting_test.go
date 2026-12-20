@@ -93,18 +93,18 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			wantClass:      "needs you",
 			wantWhere:      "queue",
 			wantWhySub:     []string{"obstacle-access:", "AWS_PROFILE host credential (exit 253: no credentials)"},
-			wantMoverOwner: "owner",
+			wantMoverOwner: "drain",
 		},
 		{
 			itemID:         "item-request-owner",
 			runID:          "run-owner-1",
 			kind:           "owner",
 			fields:         map[string]string{"QUESTION": "Should unknown flags exit 2 or 64?"},
-			wantReason:     "obstacle-owner",
-			wantClass:      "needs you",
+			wantReason:     "conflict-design",
+			wantClass:      "waits on work",
 			wantWhere:      "queue",
-			wantWhySub:     []string{"obstacle-owner:", "Should unknown flags exit 2 or 64?"},
-			wantMoverOwner: "owner",
+			wantWhySub:     []string{"conflict-design:", "Should unknown flags exit 2 or 64?"},
+			wantMoverOwner: "design",
 		},
 		{
 			itemID:         "item-request-trunk",
@@ -241,16 +241,18 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 					}
 				}
 			}
-			assertContractedHold(t, sp.wantReason, row.Class, row.Mover)
-			if !live && moverOwner(row.Mover) != sp.wantMoverOwner {
-				t.Fatalf("%s %s: mover owner %q, want %q", mode, sp.itemID, moverOwner(row.Mover), sp.wantMoverOwner)
+			// The view words the drain's "design" mover as "design seat"; the contract names the drain's word.
+			contracted := strings.Replace(row.Mover, "design seat;", "design;", 1)
+			assertContractedHold(t, sp.wantReason, row.Class, contracted)
+			if !live && moverOwner(contracted) != sp.wantMoverOwner {
+				t.Fatalf("%s %s: mover owner %q, want %q", mode, sp.itemID, moverOwner(contracted), sp.wantMoverOwner)
 			}
 		}
 		var out bytes.Buffer
 		if err := printWaiting(&out, rows); err != nil {
 			t.Fatal(err)
 		}
-		wantSummary := "summary: owner-waiting 2; parked 0; next [drain=4, design seat=0]"
+		wantSummary := "summary: owner-waiting 0; parked 0; next [drain=4, design seat=2]"
 		if !strings.Contains(out.String(), wantSummary) {
 			t.Fatalf("%s summary mismatch:\ngot:\n%s\nwant substring: %s", mode, out.String(), wantSummary)
 		}

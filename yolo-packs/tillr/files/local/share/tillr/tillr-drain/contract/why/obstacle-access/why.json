@@ -14,9 +14,9 @@
       "position": "held",
       "reason": "obstacle-access",
       "why": "obstacle-access: host credential for test registry (exit 1: no credentials configured)",
-      "class": "needs you",
+      "class": "waits on work",
       "where": "queue",
-      "mover": "owner; grant the access or answer with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)",
+      "mover": "drain; resolve the external access condition, then let drain retry the item; if it is a product choice, route it to the design seat for a contextualized Vantage OQ-*",
       "since": "current plan",
       "class_source": "planner",
       "waiting_on": [],
@@ -46,25 +46,12 @@
     "held": {
       "obstacle-access": 1
     },
-    "owner_waiting": 1,
-    "drain_next": 0,
+    "owner_waiting": 0,
+    "drain_next": 1,
     "design_next": 0,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1
     }
-  },
-  "no_ordered_work": {
-    "idle": true,
-    "summary": "no ordered work: 1 entry waits on your rulings",
-    "blocking_entries": 1,
-    "blockers": [
-      {
-        "item_id": "held",
-        "kind": "owner-hold",
-        "reason": "obstacle-access: host credential for test registry (exit 1: no credentials configured)",
-        "mover": "owner; grant the access or answer with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)"
-      }
-    ]
   }
 }

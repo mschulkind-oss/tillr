@@ -89,6 +89,8 @@ func TestContractNameSets(t *testing.T) {
 	movers := map[string]bool{
 		// conflict-whale and HandlerWhale holds route to whale.
 		"whale": true,
+		// Rung-owner handlers in holdrules and the why planner still name the owner (e.g. "owner; supply the loop's --policy file").
+		"owner": true,
 	}
 	for _, kind := range drain.ObstacleKinds() {
 		movers[obstacles.NewHold("i", "r", kind, nil, []string{"c"}, "", nil).Mover] = true
