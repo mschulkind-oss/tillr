@@ -40,3 +40,4 @@ table idea_intake
 table external_ticket_cursors
 table external_ticket_links
 table external_ticket_outbox
+table external_ticket_triage

@@ -20,7 +20,7 @@ func TestExternalTicketSchemaInitializationAndConstraints(t *testing.T) {
 
 	// Verify all three tables and both indexes exist.
 	if err := s.ReadTx(ctx, func(tx *store.Reader) error {
-		for _, table := range []string{"external_ticket_links", "external_ticket_cursors", "external_ticket_outbox"} {
+		for _, table := range []string{"external_ticket_links", "external_ticket_cursors", "external_ticket_outbox", "external_ticket_triage"} {
 			var name string
 			if err := tx.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
 				t.Fatalf("table %s missing: %v", table, err)

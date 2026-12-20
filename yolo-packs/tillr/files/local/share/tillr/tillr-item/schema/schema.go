@@ -256,7 +256,29 @@ CREATE TABLE IF NOT EXISTS external_ticket_outbox (
   sent_at          INTEGER
 );
 CREATE INDEX IF NOT EXISTS external_ticket_outbox_ready
-  ON external_ticket_outbox (state, next_attempt_at, outbox_id);`
+  ON external_ticket_outbox (state, next_attempt_at, outbox_id);
+
+CREATE TABLE IF NOT EXISTS external_ticket_triage (
+  bridge_name       TEXT NOT NULL,
+  external_id       TEXT NOT NULL,
+  link_id           TEXT NOT NULL DEFAULT '',
+  item_id           TEXT NOT NULL DEFAULT '',
+  route             TEXT NOT NULL,
+  ticket_kind       TEXT NOT NULL DEFAULT '',
+  reason            TEXT NOT NULL,
+  canonical_ref     TEXT NOT NULL DEFAULT '',
+  duplicate_refs_json TEXT NOT NULL DEFAULT '[]',
+  next_actor        TEXT NOT NULL,
+  question          TEXT NOT NULL DEFAULT '',
+  title             TEXT NOT NULL DEFAULT '',
+  criteria_json     TEXT NOT NULL DEFAULT '[]',
+  execution         TEXT NOT NULL DEFAULT '',
+  route_version     INTEGER NOT NULL,
+  claim_token       TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  PRIMARY KEY (bridge_name, external_id)
+);`
 
 // init registers item's DDL and columns at package load because the store composes its
 // migration list from what was registered.

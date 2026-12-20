@@ -56,18 +56,36 @@ func (c *SupervisorClient) Get(ctx context.Context, req contract.GetRequest) (co
 	return res, err
 }
 
-// TriageDecision is the structured output of a triage seat run for default_door = "triage" (D-ETB4).
+// TriageDecision is the versioned output of one read-only triage seat run.
 type TriageDecision struct {
-	Action      string   `json:"action"` // "request" | "idea" | "duplicate" | "decline"
-	DuplicateOf string   `json:"duplicate_of,omitempty"`
-	Reason      string   `json:"reason"`
-	Title       string   `json:"title,omitempty"`
-	Criteria    []string `json:"criteria,omitempty"`
+	Route         string   `json:"route"`
+	Kind          string   `json:"kind,omitempty"`
+	Reason        string   `json:"reason"`
+	CanonicalRef  string   `json:"canonical_ref,omitempty"`
+	DuplicateRefs []string `json:"duplicate_refs,omitempty"`
+	NextActor     string   `json:"next_actor"`
+	Question      string   `json:"question,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Criteria      []string `json:"criteria,omitempty"`
+	Execution     string   `json:"execution,omitempty"`
+	RouteVersion  int64    `json:"route_version"`
+	ClaimToken    string   `json:"claim_token,omitempty"`
+
+	// Action and DuplicateOf are accepted only for compatibility with persisted
+	// Slice 1 runners. New decisions must use Route and CanonicalRef.
+	Action      string `json:"action,omitempty"`
+	DuplicateOf string `json:"duplicate_of,omitempty"`
 }
 
 // TriageRunner dispatches a read-only triage seat run for untyped tickets when default_door == "triage".
 type TriageRunner interface {
 	Triage(ctx context.Context, bridge string, ticket contract.ExternalTicket, comments []contract.ExternalComment) (TriageDecision, error)
+}
+
+// TriageRunnerWithCandidates is implemented by seats that compare a report with
+// current open work. The base interface remains compatible with older seats.
+type TriageRunnerWithCandidates interface {
+	TriageWithCandidates(ctx context.Context, bridge string, ticket contract.ExternalTicket, comments []contract.ExternalComment, candidates []TriageCandidate) (TriageDecision, error)
 }
 
 // Options configures an inbound intake Engine for one [[tickets.bridge]].

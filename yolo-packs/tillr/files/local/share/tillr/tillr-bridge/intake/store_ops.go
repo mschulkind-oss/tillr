@@ -237,6 +237,7 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 	}
 
 	door := ""
+	execution := ""
 	if len(cfg.Tickets.Routes) == 0 {
 		// Compatibility migration path for repositories that have not declared the
 		// strict policy yet. Configured repositories never authorize from labels/kinds.
@@ -246,7 +247,7 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 		if err != nil {
 			return ticketOutcome{}, fmt.Errorf("intake: active drain mode: %w", err)
 		}
-		execution, err := ResolveExecution(cfg.Tickets.Routes, t, string(mode))
+		execution, err = ResolveExecution(cfg.Tickets.Routes, t, string(mode))
 		if err != nil {
 			return ticketOutcome{}, fmt.Errorf("intake: %w", err)
 		}
@@ -263,54 +264,38 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 	}
 	title := SanitizeTitle(e.bridge.Name, t)
 	var extraCriteria []string
+	var triageDecision *TriageDecision
 
 	if door == DoorTriage {
 		if e.triage == nil {
 			return ticketOutcome{}, fmt.Errorf("intake: bridge %q configured default_door=%q but no triage runner is available", e.bridge.Name, DoorTriage)
 		}
-		dec, err := e.triage.Triage(ctx, e.bridge.Name, t, comments)
+		var dec TriageDecision
+		if withCandidates, ok := e.triage.(TriageRunnerWithCandidates); ok {
+			candidates, err := ReadTriageCandidates(ctx, e.store)
+			if err != nil {
+				return ticketOutcome{}, fmt.Errorf("intake: read triage candidates: %w", err)
+			}
+			dec, err = withCandidates.TriageWithCandidates(ctx, e.bridge.Name, t, comments, candidates)
+		} else {
+			dec, err = e.triage.Triage(ctx, e.bridge.Name, t, comments)
+		}
 		if err != nil {
 			return ticketOutcome{}, fmt.Errorf("intake: triage %s:%s: %w", e.bridge.Name, t.ExternalID, err)
 		}
-		switch strings.ToLower(strings.TrimSpace(dec.Action)) {
-		case DoorRequest:
-			door = DoorRequest
-			if strings.TrimSpace(dec.Title) != "" {
-				title = SanitizeTitle(e.bridge.Name, contract.ExternalTicket{ExternalID: t.ExternalID, Title: dec.Title})
-			}
-			extraCriteria = dec.Criteria
-		case DoorIdea:
-			door = DoorIdea
-		case "duplicate", "decline":
-			nowUnix := e.now().UTC().UnixMilli()
-			idemKey := fmt.Sprintf("tillr:decline:%s:%s:%d", e.bridge.Name, t.ExternalID, nowUnix)
-			comment := dec.Reason
-			if dec.DuplicateOf != "" {
-				comment = fmt.Sprintf("%s (duplicate of %s)", dec.Reason, dec.DuplicateOf)
-			}
-			payload, err := json.Marshal(contract.UpdateRequest{
-				ExternalID:     t.ExternalID,
-				Status:         contract.StatusDeclined,
-				Comment:        comment,
-				IdempotencyKey: idemKey,
-			})
-			if err != nil {
-				return ticketOutcome{}, err
-			}
-			if err := e.store.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Exec(`
-					INSERT INTO external_ticket_outbox (link_id, item_id, bridge_name, external_id, operation, payload_json, idempotency_key, state, attempts, next_attempt_at, last_error, created_at)
-					VALUES ('', '', ?, ?, 'update', ?, ?, 'pending', 0, 0, '', ?)
-					ON CONFLICT(idempotency_key) DO NOTHING`,
-					e.bridge.Name, t.ExternalID, string(payload), idemKey, nowUnix,
-				)
-				return err
-			}); err != nil {
-				return ticketOutcome{}, err
-			}
-			return ticketOutcome{Declined: true}, nil
-		default:
-			return ticketOutcome{}, fmt.Errorf("intake: triage returned unsupported action %q", dec.Action)
+		dec = normalizeTriageDecision(dec, execution)
+		plan, err := PlanTriage(dec)
+		if err != nil {
+			return ticketOutcome{}, fmt.Errorf("intake: triage decision: %w", err)
+		}
+		triageDecision = &dec
+		door = plan.Door
+		if dec.Title != "" {
+			title = SanitizeTitle(e.bridge.Name, contract.ExternalTicket{ExternalID: t.ExternalID, Title: dec.Title})
+		}
+		extraCriteria = dec.Criteria
+		if !plan.CreatesItem {
+			return settleNoItemTriage(ctx, e.store, e.bridge.Name, t, dec, e.now().UTC())
 		}
 	}
 
@@ -335,6 +320,11 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 
 	var out ticketOutcome
 	err = e.store.WriteTx(ctx, func(tx *store.Tx) error {
+		if triageDecision != nil {
+			if err := insertTriageRoute(tx, e.bridge.Name, t.ExternalID, *triageDecision, now); err != nil {
+				return err
+			}
+		}
 		// Re-check Layer 1 inside the write transaction to prevent concurrent races.
 		curLink, hasCurLink, err := findActiveInboundLink(tx.Reader(), e.bridge.Name, t.ExternalID)
 		if err != nil {
@@ -461,6 +451,11 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 		})
 		if err != nil {
 			return err
+		}
+		if triageDecision != nil {
+			if err := attachTriageRoute(tx, e.bridge.Name, t.ExternalID, linkID, itemID, now); err != nil {
+				return fmt.Errorf("attach external_ticket_triage: %w", err)
+			}
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO external_ticket_outbox (
