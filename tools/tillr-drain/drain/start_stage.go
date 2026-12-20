@@ -620,7 +620,10 @@ func (l *Loop) stagedNodeSessionBindings(d Decision, at time.Time) ([]flowgraph.
 			return nil, fmt.Errorf("reading staged node session %s: %w", node.RunRequest.RunID, err)
 		}
 		if sessionID == "" {
-			return nil, fmt.Errorf("reading staged node session %s: session id is empty", node.RunRequest.RunID)
+			// A successful staging adapter may be responsible for no session file,
+			// notably command or fixture stagers. Bind node continuity only when
+			// staging actually published a session handle.
+			continue
 		}
 		bindings = append(bindings, flowgraph.NodeSessionBinding{
 			ItemID: node.ItemID, NodeID: nodeID, Seat: seat,

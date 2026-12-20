@@ -61,6 +61,13 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 				return err
 			}
 		}
+		// These terminal rows exist to exercise high ordinal allocation, not to model
+		// an item that actually exhausted ten retries without progress. A passed review
+		// check resets the retry generation; otherwise the production circuit breaker
+		// correctly holds the fixture before its collision assertions run.
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome, seat) VALUES(?, 6, 'check', ?, 'passed', 'review')`, id, attemptRunID(id, 6)); err != nil {
+			return err
+		}
 		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-first", ItemID: id, RunID: attemptRunID(id, 10),
 			BodyRef: "docs/work.md#work", Text: "The conflict is answered.", Status: "answered", WaitingOn: "build"}, at)
 	})
