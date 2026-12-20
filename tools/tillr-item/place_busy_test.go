@@ -10,6 +10,7 @@ import (
 )
 
 func TestPlaceBusyRefusesWithoutChangingRows(t *testing.T) {
+	t.Setenv(store.BusyTimeoutEnv, "10")
 	path, s := placeFixture(t, "a", "b")
 	before, _ := placeRows(t, s)
 	var code int
