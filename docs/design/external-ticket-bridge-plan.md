@@ -2,11 +2,11 @@
 title: "External ticket bridge — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-16
+updated: 2026-12-20
 planning-actions: none
 depends-on:
   - external-ticket-bridge.md
-summary: "Six-task implementation plan (etb1–etb6) for docs/design/external-ticket-bridge.md: settings and generic SQLite schema, adapter wire contract and tillr-bridge core, inbound intake engine, outbound lifecycle sync in tillr-drain, Observatory/CLI lineage and outbound upstream filing, and the Flapboard reference adapter."
+summary: "Eight-task implementation plan (etb1–etb8) for docs/design/external-ticket-bridge.md: settings and generic SQLite schema, adapter wire contract and tillr-bridge core, inbound intake engine, outbound lifecycle sync in tillr-drain, Observatory/CLI lineage and outbound upstream filing, and the Flapboard reference adapter, then rolled installation with automatic outbox flushing and machine-local activation through .tillr/local.toml."
 vantage:
   status-chip: true
 ---
@@ -15,7 +15,7 @@ vantage:
 
 **Design:** [`external-ticket-bridge.md`](./external-ticket-bridge.md)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`etb1` through `etb6`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-ETB1`](./external-ticket-bridge.md#D-ETB1)–[`D-ETB9`](./external-ticket-bridge.md#D-ETB9)) translating [§8 of the parent design](./external-ticket-bridge.md#8-how-this-lands). Zero open questions block any task (`Waits on questions: none`).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`etb1` through `etb8`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-ETB1`](./external-ticket-bridge.md#D-ETB1)–[`D-ETB10`](./external-ticket-bridge.md#D-ETB10)) translating [§8 of the parent design](./external-ticket-bridge.md#8-how-this-lands); `etb7` and `etb8` translate the 2026-12-20 filed request and [§2.1](./external-ticket-bridge.md#21-machine-local-activation-in-tillrlocaltoml-d-etb10). Zero open questions block any task (`Waits on questions: none`).
 
 ## Shared repository and architecture constraints
 
@@ -102,3 +102,29 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
   - **c1:** Implement `tools/tillr-bridge/adapters/flapboard` (`tillr-bridge-flapboard`) implementing all 6 contract operations over `flapboard --json`, `flapboard watch --json` (SSE + `--since <cursor>` catch-up + `cursor_expired` mapping), `--as project:<slug>/agent`, `--body-file -`, `--idempotency-key`, and branching thread replies (`--reply-to` / `show --thread`) ([`D-ETB8`](./external-ticket-bridge.md#D-ETB8)).
   - **c2:** Pass `tillr-bridge test-adapter` conformance suite against a stubbed `flapboard` CLI verifying every operation, branching thread reply propagation, status mapping overrides, `env_refs` secret isolation, and error exit codes `1`–`5`.
   - **c3:** Mirror `tillr-bridge` and `tillr-bridge-flapboard` into the pack via `just pack-sync` with zero Flapboard code in `tools/tillr-item`, `tools/tillr-drain`, or `tools/tillr-view`; `just format` and `just pack-sync` pass.
+
+### Task etb7: Install `tillr-bridge` and `tillr-bridge-flapboard` with `tillr-roll`, and prove the drain flushes the outbox
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** etb6
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-roll test ./roll/... && go -C tools/tillr-drain test ./internal/ticketbridge/... && go -C tools/tillr run ./cmd/pack-sync-check`
+- **Why:** `ticketbridge.Start` finds `tillr-bridge` beside the running drain binary or on `PATH` (`resolveBridgeBin`), but `tillr-roll` builds only the programs in `Modules` and `CmdPrograms` in [`tools/tillr-roll/roll/types.go`](../../tools/tillr-roll/roll/types.go), neither of which names `tillr-bridge` or `tillr-bridge-flapboard`. So a rolled drain with a configured bridge finds `tillr-bridge` only when some other install has put it on `PATH`; when neither place has it, `ticketbridge.Start` returns "tillr-bridge binary not found", the loop reports it, and nothing flushes the outbox.
+- **Criteria:**
+  - **c1:** `tillr-roll` builds `tillr-bridge` from `tools/tillr-bridge` and installs it into the rolled binary directory beside the other rolled `tillr-*` programs, proved by a test in `tools/tillr-roll/roll`.
+  - **c2:** `tillr-roll` builds `tillr-bridge-flapboard` from `tools/tillr-bridge/adapters/flapboard` and installs it into the same directory, proved by a test in `tools/tillr-roll/roll`.
+  - **c3:** A test shows that a drain loop whose `.tillr.toml` declares a `[[tickets.bridge]]` entry backed by a fake adapter built on `tools/tillr-bridge/fakeadapter` moves a pending `external_ticket_outbox` row to `state = 'sent'` without any manual `tillr-bridge` command.
+
+### Task etb8: Activate bridges from the untracked `.tillr/local.toml` overlay
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** etb7
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./settings/... && go -C tools/tillr-bridge test . && go -C tools/tillr-drain test ./internal/ticketbridge/... && go -C tools/tillr run ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** The `.tillr/local.toml` overlay accepts `[[tickets.bridge]]` entries with the same keys, defaults and validation as `.tillr.toml`, and still refuses every table other than `[sync]`, `[scope]` and `[tickets]` ([`D-ETB10`](./external-ticket-bridge.md#D-ETB10)).
+  - **c2:** The merged bridge list is the tracked entries followed by the local entries, each in file order.
+  - **c3:** A bridge name declared in both `.tillr.toml` and `.tillr/local.toml` is refused with an error naming the bridge and both files.
+  - **c4:** The drain loop's supervisor start, `ticketbridge.EnqueueInProgress`, and `tillr-bridge` `watch`, `sync` and `doctor` all read the merged list, proved by a test in which a bridge declared only in `.tillr/local.toml` moves a pending `external_ticket_outbox` row to `state = 'sent'`.

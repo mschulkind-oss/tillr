@@ -2,7 +2,7 @@
 title: "External ticket bridge: a tracker-agnostic CLI/JSON adapter contract with Flapboard as first reference adapter"
 status: accepted
 stage: DECIDED
-updated: 2026-12-16
+updated: 2026-12-20
 tags:
   - tillr
   - design
@@ -11,7 +11,7 @@ tags:
   - adapters
   - flapboard
 summary: "Defines a tracker-agnostic external ticket and issue-tracker bridge configured in `.tillr.toml` via a minimal CLI/JSON stdin/stdout adapter contract (`ticket.adapter.*`, `record_version: 1`), specifies the closed-loop inbound/outbound lifecycle (deduplication, routing into `tillr item request` vs. `tillr item idea`, durable outbox sync for `triaged`/`in_progress`/`needs_info`/`resolved`+commit SHA/`declined`, generic `external_ticket_links` lineage in `tillr-item` and Observatory, and outbound upstream ticket filing), and specifies the `flapboard` reference adapter end-to-end with zero tracker-specific code in tillr core."
-next: "Implement Slice 1 (task `etb1`) in `external-ticket-bridge-plan.md`."
+next: "Implement tasks `etb7` and `etb8` in `external-ticket-bridge-plan.md`."
 depends-on:
   - tillr-intake-paths.md
   - tillr-utility-contracts.md
@@ -23,21 +23,21 @@ vantage:
 
 # External ticket bridge: a tracker-agnostic CLI/JSON adapter contract with Flapboard as first reference adapter
 
-**Status:** 2026-12-07. Nothing built; design settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) with zero open questions (`D-ETB1`–`D-ETB9`, designer's decisions from an operator request that the owner may overturn).
+**Status:** Settled 2026-12-07 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) with zero open questions (`D-ETB1`–`D-ETB9`, designer's decisions from an operator request that the owner may overturn). Much of it has been built since: as of 2026-12-20 the tree holds `tools/tillr-bridge` (with its `watch`, `sync`, `doctor` and `test-adapter` faces), the Flapboard adapter in `tools/tillr-bridge/adapters/flapboard`, `[[tickets.bridge]]` parsing in `tools/tillr/settings`, the three `external_ticket_*` tables in `tools/tillr-item/schema`, outbox enqueueing in `tools/tillr-item/item/lifecycle.go`, and the drain's supervisor (`ticketbridge.Start`, which `tools/tillr-drain/drain/loop.go` calls when `.tillr.toml` declares a bridge). The ledger's Built column has not been re-audited against that code. 2026-12-20: `D-ETB10` adds machine-local activation through `.tillr/local.toml` ([§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10)), a designer's decision implementing a filed request; not built.
 
 > **In short.** `tillr` connects to external issue trackers through one minimal CLI/JSON stdin/stdout adapter contract (`ticket.adapter.*`) configured in `.tillr.toml`, keeping `tillr-item`, `tillr-drain`, and `tillr-view` completely tracker-agnostic while automating the full closed loop from inbound ticket intake through trunk landing and outbound upstream bug filing.
 
 **Why it matters.** Today, pulling external tickets (such as Flapboard tickets for `tillr`) into the queue and reporting landed commits or blocker questions back upstream requires manual agent or human check-ins, and hard-coding any single tracker into `tillr` core would violate the standing generic-core ruling and block repositories using GitHub Issues, Linear, or Jira.
 
-**The shape.** One `.tillr.toml` configuration surface (`[[tickets.bridge]]`, [§2](#2-configuration-in-tillrtoml-d-etb1)); one 6-operation CLI/JSON adapter protocol ([§3](#3-the-clijson-adapter-contract-d-etb2)); one standalone `tillr-bridge` utility plus three generic SQLite tables for links, cursors, and outbox delivery ([§4](#4-closed-loop-lifecycle-and-storage-d-etb3d-etb7)); and one reference adapter for Flapboard ([§5](#5-reference-adapter-flapboard-d-etb8)).
+**The shape.** One configuration table (`[[tickets.bridge]]` in `.tillr.toml`, or in the untracked `.tillr/local.toml` overlay for machine-local activation, [§2](#2-configuration-in-tillrtoml-d-etb1)); one 6-operation CLI/JSON adapter protocol ([§3](#3-the-clijson-adapter-contract-d-etb2)); one standalone `tillr-bridge` utility plus three generic SQLite tables for links, cursors, and outbox delivery ([§4](#4-closed-loop-lifecycle-and-storage-d-etb3d-etb7)); and one reference adapter for Flapboard ([§5](#5-reference-adapter-flapboard-d-etb8)).
 
 **Cost.** Three additive SQLite tables (`external_ticket_links`, `external_ticket_cursors`, `external_ticket_outbox`), one new Unix utility (`tools/tillr-bridge`), one new `.tillr.toml` table family (`[[tickets.bridge]]`), and one reference adapter executable (`tillr-bridge-flapboard`). No existing item table column or intake door changes semantics.
 
 **Start at [§3](#3-the-clijson-adapter-contract-d-etb2)** — the adapter boundary. Everything else falls out of it.
 
-**Needs your ruling:** None. Every choice below (`D-ETB1`–`D-ETB9`) is recorded as a designer's decision (implementing the 2026-12-07 operator request) under standing rulings and standard engineering practice; the owner may overturn any of them.
+**Needs your ruling:** None. Every choice below is recorded as a designer's decision under standing rulings and standard engineering practice, and the owner may overturn any of them: `D-ETB1`–`D-ETB9` implement the 2026-12-07 operator request, and `D-ETB10` implements the 2026-12-20 filed request for machine-local activation.
 
-**Reads with:** [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md) (concrete build tasks `etb1`–`etb6`), [`tillr-intake-paths.md`](./tillr-intake-paths.md) (existing `request` and `idea` intake doors), [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) (Unix utility boundaries and exit codes), [`test-runner-adapters.md`](./test-runner-adapters.md) (sibling CLI/JSON adapter pattern), [`escalation-ladder.md`](./escalation-ladder.md) (owner/requester hold paths), and [`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md) (holding items on external blockers).
+**Reads with:** [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md) (concrete build tasks `etb1`–`etb8`), [`tillr-intake-paths.md`](./tillr-intake-paths.md) (existing `request` and `idea` intake doors), [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) (Unix utility boundaries and exit codes), [`test-runner-adapters.md`](./test-runner-adapters.md) (sibling CLI/JSON adapter pattern), [`escalation-ladder.md`](./escalation-ladder.md) (owner/requester hold paths), and [`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md) (holding items on external blockers).
 
 ---
 
@@ -45,7 +45,7 @@ vantage:
 
 **Item**, **seat**, **drain**, **hold**, and **charter** keep their meanings from [the vocabulary](./tillr-vocabulary.md). **Door** keeps its meaning from [intake paths](./tillr-intake-paths.md#words-this-document-uses). **Whale** keeps its meaning from [Authority, not approval](../reference/authority-not-approval.md#terms). **Observatory** keeps its meaning from [the observatory reference](../reference/observatory-redesign.md) (the operator's read-only CLI and web UI served by `tillr-view`). **Pack mirror** (or **the pack**) refers to the derived distribution copy of `tools/tillr*` under `yolo-packs/tillr/files/local/share/tillr/` kept in sync by `just pack-sync`. Four terms coined here:
 
-- **Ticket bridge** *(coined here)*: one named `[[tickets.bridge]]` entry in `.tillr.toml` binding a repository to one external tracker instance and project scope through an adapter executable.
+- **Ticket bridge** *(coined here)*: one named `[[tickets.bridge]]` entry in `.tillr.toml` or in the untracked `.tillr/local.toml` overlay ([§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10)) binding a repository to one external tracker instance and project scope through an adapter executable.
 - **Tracker adapter** *(coined here)*: an external executable implementing the 6-operation CLI/JSON contract in [§3](#3-the-clijson-adapter-contract-d-etb2) that translates between `tillr`'s canonical ticket envelopes and a specific issue tracker's CLI or API (Flapboard, GitHub Issues, Linear, Jira).
 - **External ticket link** *(coined here)*: a generic SQLite row in `external_ticket_links` associating a `tillr` `item_id` with a `(bridge_name, external_id)` pair and direction (`inbound` or `outbound`).
 - **Bridge outbox** *(coined here)*: the durable SQLite queue (`external_ticket_outbox`) that decouples `tillr-drain` state transitions from network-bound adapter writes so no upstream update or ticket filing is lost across restarts or outages.
@@ -102,7 +102,7 @@ flowchart LR
 
 ## 2. Configuration in `.tillr.toml` (`D-ETB1`)
 
-Under **`D-ETB1`** (*designer's decision from operator request; the owner may overturn this*), external ticket bridges are declared in `.tillr.toml` under `[[tickets.bridge]]` and parsed by [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) using the same strict unknown-field validation as `[[ci.target]]`. When no `[[tickets.bridge]]` table is present, the bridge subsystem is inert and starts no processes.
+Under **`D-ETB1`** (*designer's decision from operator request; the owner may overturn this*), external ticket bridges are declared in `.tillr.toml` under `[[tickets.bridge]]` and parsed by [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) using the same strict unknown-field validation as `[[ci.target]]`. When no `[[tickets.bridge]]` table is present (in `.tillr.toml` or, under [§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10), in `.tillr/local.toml`), the bridge subsystem is inert and starts no processes.
 
 ```toml
 [[tickets.bridge]]
@@ -135,6 +135,19 @@ inbound_statuses = ["open"]
 - **`env_refs`**: list of environment variable names forwarded from the host environment to the adapter child process. Secrets and bearer tokens are **never** written into `.tillr.toml`, SQLite, or logs; a missing required credential causes the adapter to exit `4` (`ExitExternal`), which `tillr-bridge doctor` surfaces immediately.
 - **`[tickets.bridge.config]`**: decoded as a generic `map[string]any` and serialized verbatim inside every `ticket.adapter.*` request payload. Core settings validation checks only that it is a valid TOML table, never inspecting tracker-specific keys.
 - **Strict defaults:** Every numeric knob carries a concrete default and unit (seconds or count). `allow_outbound_projects` defaults to `[]` (empty), so workers and triage cannot file external tickets against arbitrary upstream projects unless the repository explicitly opts in (supporting `"*"` only when explicitly configured).
+
+### 2.1 Machine-local activation in `.tillr/local.toml` (`D-ETB10`)
+
+A filed request of 2026-12-20 asks for a second way to turn a bridge on: "Support enabling a ticket bridge either via `.tillr.toml` `[[tickets.bridge]]` or a machine-local / gitignored override (so open-source repos do not need to commit private tracker config if they prefer local activation)". The request names no file, precedence or key rule, so **`D-ETB10`** (*designer's decision implementing that filed request; the owner may overturn it*) settles them by reusing the repository's existing machine-local overlay instead of inventing a new one:
+
+- **File.** `[[tickets.bridge]]` entries may also be declared in `<root>/.tillr/local.toml`, the untracked per-machine overlay that `settings.ReadWithOverlay` in [`tools/tillr/settings/scope.go`](../../tools/tillr/settings/scope.go) already reads for `[sync]` and `[scope]` ([`D-LSO2`](./local-sync-overlay-and-no-sync-intake.md#D-LSO2), [`D-SO2`](./scope-owns-tool-profiles-and-cooperative-locks.md#D-SO2)). The repository's `.gitignore` already ignores `.tillr/`, so no new ignore entry and no new file name is needed. `[tickets]` becomes the third table the local overlay accepts; every other table stays refused.
+- **Keys.** A local entry carries the same key set, defaults and validation as a tracked entry (`parseTicketBridge` in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go)), including `adapter`, `env_refs`, `allow_outbound_projects` and `[tickets.bridge.config]`. The no-secrets rule applies unchanged: credentials reach the adapter only through `env_refs`, never as values in either file. A local entry's `allow_outbound_projects` governs only that bridge.
+- **Merge.** Bridges are additive. The effective list is the tracked entries in file order followed by the local entries in file order. A `name` declared in both files is refused with an error naming the bridge and both files; a local entry never overrides, edits or disables a tracked one.
+- **Inert rule.** The bridge subsystem stays inert, and starts no process, when neither file declares a `[[tickets.bridge]]` entry.
+- **One view for every reader.** Every reader that decides which bridges exist reads the merged list: the drain loop when it starts the `tillr-bridge watch` supervisor (`ticketbridge.Start`, called from `tools/tillr-drain/drain/loop.go`), `ticketbridge.EnqueueInProgress` when it reads `sync_in_progress`, and `tillr-bridge`'s `watch`, `sync` and `doctor` faces (`resolveBridgeTargets` and `runDoctor`). Each of these calls `settings.Read` today, which ignores `.tillr/local.toml`.
+- **When a change takes effect.** As with a tracked entry, the drain reads bridges when a loop starts, so adding or removing a local bridge takes effect at the next loop start.
+
+**Rejected:** a bridge-only local file such as `.tillr/bridges.toml` (a second untracked settings file for the job the existing overlay already does, and the separate bridge file [`D-ETB1`](#D-ETB1) rejects); activation by environment variable (a bridge's adapter, actor and allowlist do not fit in one variable, and an unset variable would silently drop a bridge); letting a local entry override keys of a tracked bridge of the same name (a silent precedence rule nobody asked for, and a machine could quietly widen a tracked `allow_outbound_projects`).
 
 ---
 
@@ -377,7 +390,7 @@ Under **`D-ETB7`** (*designer's decision; owner may overturn*), `tillr-watch`, t
      "cause_key": "vantage-empty-depends-on"
    }
    ```
-2. **Drain validation and deduplication:** `tillr-drain` checks that `bridge` exists in `.tillr.toml` with `mode` in `["outbound", "bidirectional"]` and that `target_project` is listed in `allow_outbound_projects` (or `"*"`). If disallowed, `tillr-drain` rejects the filing request and records a structured refusal rather than silently dropping it. Otherwise `tillr-drain` computes `idempotency_key = "tillr:upstream:<bridge>:<target_project>:<sha256(cause_key || title)>"` and inserts an `external_ticket_outbox` row (`operation = "file"`). Because `idempotency_key` is `UNIQUE`, repeated hits on the same upstream bug across lanes deduplicate cleanly.
+2. **Drain validation and deduplication:** `tillr-drain` checks that `bridge` exists in the merged bridge list (`.tillr.toml` followed by `.tillr/local.toml`, [§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10)) with `mode` in `["outbound", "bidirectional"]` and that `target_project` is listed in `allow_outbound_projects` (or `"*"`). If disallowed, `tillr-drain` rejects the filing request and records a structured refusal rather than silently dropping it. Otherwise `tillr-drain` computes `idempotency_key = "tillr:upstream:<bridge>:<target_project>:<sha256(cause_key || title)>"` and inserts an `external_ticket_outbox` row (`operation = "file"`). Because `idempotency_key` is `UNIQUE`, repeated hits on the same upstream bug across lanes deduplicate cleanly.
 3. **Delivery and lineage:** When `tillr-bridge` executes `file` and receives `{ external_id, url }`, it inserts an `external_ticket_links` row (`direction = "outbound"`) attached to the originating `item_id`. If the worker requested `mode: "block"`, `tillr-drain` holds the originating item on an outside condition ([`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md)) referencing `<bridge>:<external_id>` so the item stays visibly parked until the upstream ticket resolves.
 4. **CLI face for watch/operator use:** `tillr-bridge file --bridge <name> --project <slug> --title ... [--item <id>] [--cause-key <k>]` uses the exact same outbox/dedup path.
 
@@ -450,7 +463,7 @@ Under **`D-ETB9`** (*designer's decision; owner may overturn*), no core code cha
 
 An operator can verify the built system end-to-end without reading code:
 
-1. `tillr-bridge doctor` reports green connectivity, capabilities, and config validation for every `[[tickets.bridge]]` entry in `.tillr.toml`.
+1. `tillr-bridge doctor` reports green connectivity, capabilities, and config validation for every `[[tickets.bridge]]` entry in `.tillr.toml` and `.tillr/local.toml`.
 2. Filing an open ticket in Flapboard (`flapboard file --project tillr --kind bug ...`) causes `tillr-bridge` to create one deduplicated `tillr` item (routed to `request` or `idea`), record an `inbound` row in `external_ticket_links`, and mark the Flapboard ticket `triaged` with the `tillr` item ID — with zero whale or human intervention.
 3. `tillr item show <id>` and the Observatory Item page display the external link (bridge name, direction, external ID, status, clickable URL) with zero Flapboard-specific code in `tools/tillr-item`, `tools/tillr-drain`, or `tools/tillr-view`.
 4. When the linked item blocks on a requester question, Flapboard receives a `needs_info` status update and question comment; when a human replies on that thread, the item unblocks.
@@ -461,7 +474,7 @@ An operator can verify the built system end-to-end without reading code:
 
 ## 8. How this lands
 
-Work is staged into six small, testable slices in [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md):
+Work is staged into eight small, testable slices in [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md). Slices `etb1`–`etb6` implement the 2026-12-07 design; `etb7` and `etb8` were added on 2026-12-20 for the filed request behind [`D-ETB10`](#D-ETB10):
 
 1. **`etb1` — Settings and generic SQLite schema:** Add `[[tickets.bridge]]` to `tools/tillr/settings` and the three generic tables (`external_ticket_links`, `external_ticket_cursors`, `external_ticket_outbox`) to `tools/tillr-item/schema`.
 2. **`etb2` — Adapter wire contract, `tools/tillr-bridge` core, and conformance harness:** Implement `ticket.adapter.*` envelopes, subprocess supervisor, fake adapter, and `tillr-bridge doctor` / contract tests.
@@ -469,12 +482,14 @@ Work is staged into six small, testable slices in [`external-ticket-bridge-plan.
 4. **`etb4` — Outbound lifecycle sync and `tillr-drain` integration:** Wire `internal/ticketbridge` in `tools/tillr-drain` to enqueue `in_progress`, `needs_info`, `resolved` (+ `trunk_after` SHA), and `declined` updates, drain the outbox with backoff/dead-letter alerts, and handle `needs_info` replies.
 5. **`etb5` — Outbound upstream filing and Observatory/`tillr item show` lineage:** Surface `external_links` in `tillr item show`, `tillr-view` API, and Observatory `ItemDetailPane.tsx`; wire worker/triage `upstream_ticket` settlement and `tillr-bridge file`.
 6. **`etb6` — Flapboard reference adapter (`tillr-bridge-flapboard`):** Implement and contract-test the Flapboard adapter (`--json`, `watch --json` SSE/catch-up, `--as project:<slug>/agent`, branching `--reply-to` threads) and mirror it into the tillr pack (`yolo-packs/tillr/files/local/share/tillr/`, synced from `tools/tillr*` via `just pack-sync`).
+7. **`etb7` — Rolled installation and automatic outbox flushing:** Make `tillr-roll` build and install `tillr-bridge` and `tillr-bridge-flapboard` beside the other rolled programs, so the drain's supervisor finds `tillr-bridge` beside the drain binary, and test that a drain whose `.tillr.toml` declares a bridge flushes a pending outbox row with no manual command.
+8. **`etb8` — Machine-local activation:** Accept `[[tickets.bridge]]` in the untracked `.tillr/local.toml` overlay and have every bridge reader use the merged list ([§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10), [`D-ETB10`](#D-ETB10)).
 
 ---
 
 ## Decision Ledger
 
-All decisions below are **designer's decisions (`[designer]`)** implementing the 2026-12-07 operator request under standing owner rulings ([`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling), [Unix utility contracts](./tillr-utility-contracts.md#1-the-ruling), [generic core](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), and [no silent fallbacks](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)); none is presented as an owner ruling, and the owner may overturn any of them.
+All decisions below are **designer's decisions (`[designer]`)**, implementing the 2026-12-07 operator request (`D-ETB1`–`D-ETB9`) or the 2026-12-20 filed request (`D-ETB10`), under standing owner rulings ([`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling), [Unix utility contracts](./tillr-utility-contracts.md#1-the-ruling), [generic core](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), and [no silent fallbacks](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)); none is presented as an owner ruling, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Rejected alternative(s) | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -487,3 +502,4 @@ All decisions below are **designer's decisions (`[designer]`)** implementing the
 | <a id="D-ETB7"></a>`D-ETB7` | `[designer]` Support outbound upstream ticket filing from workers, `triage`, `tillr-watch`, and `tillr-bridge file` via `tillr-drain` allowlist validation, deterministic idempotency keys, `external_ticket_outbox`, and `outbound` lineage links (plus outside-condition holds when blocking). | Letting lane workers invoke tracker CLIs directly (leaks credentials into lanes and bypasses allowlists/dedup); silently dropping disallowed `target_project` requests instead of recording a structured refusal. | 2026-12-07 | [§4.4](#44-outbound-upstream-ticket-filing-d-etb7) | No |
 | <a id="D-ETB8"></a>`D-ETB8` | `[designer]` Implement `tillr-bridge-flapboard` as the first reference adapter built on `flapboard --json`, `flapboard watch --json` SSE/cursor catch-up, `--as project:<slug>/agent`, and `--reply-to` branching thread replies. | Direct Flapboard HTTP/SSE client reimplementation or importing Flapboard Go internals (duplicates CLI auth/SSE/idempotency logic and couples the adapter to Flapboard internals). | 2026-12-07 | [§5](#5-reference-adapter-flapboard-d-etb8) | No |
 | <a id="D-ETB9"></a>`D-ETB9` | `[designer]` Ship a tracker-agnostic contract test harness (`tillr-bridge test-adapter`) and golden JSON fixtures so GitHub Issues, Linear, Jira, and future adapters verify conformance without touching `tillr` core. | Per-tracker ad-hoc integration tests without a shared contract harness (allows drift between core and adapters, violating Unix utility contract pinning). | 2026-12-07 | [§6](#6-proof-of-generality-plugging-in-github-issues-linear-or-jira-d-etb9) | No |
+| <a id="D-ETB10"></a>`D-ETB10` | `[designer]` (implementing the 2026-12-20 filed request) Allow `[[tickets.bridge]]` entries in the untracked `.tillr/local.toml` overlay with the full tracked key set and validation; append them after tracked entries, refuse a name declared in both files, keep the subsystem inert when neither file declares a bridge, and have the drain supervisor, `EnqueueInProgress`, and `tillr-bridge` `watch`/`sync`/`doctor` all read the merged list. | A bridge-only local file (duplicates the existing overlay); environment-variable activation (cannot carry an entry, and an unset variable silently drops a bridge); per-key override of a tracked bridge by a local entry (silent precedence that could widen `allow_outbound_projects`). | 2026-12-20 | [§2.1](#21-machine-local-activation-in-tillrlocaltoml-d-etb10) | No |
