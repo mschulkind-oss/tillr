@@ -34,3 +34,37 @@ func TestCircuitBreakerDesignChurnTripsOnThirdBounce(t *testing.T) {
 		t.Fatalf("design-churn Reason() = %q, want retry-circuit-breaker with design-churn detail", st.Reason())
 	}
 }
+
+// TestCircuitBreakerDesignChurnExcludesNoSplitAnswers pins SPLIT-ANSWER: a design run that
+// answered a verifier split-call with no-split is not a build<->design bounce. Returning a kept
+// donor to build for localized fixes must not trip design-churn, while genuine bounces still do.
+func TestCircuitBreakerDesignChurnExcludesNoSplitAnswers(t *testing.T) {
+	t.Parallel()
+
+	// build -> no-split design -> build -> no-split design -> build -> no-split design -> build:
+	// three no-split design runs bracketed by builds must not accumulate any bounce.
+	noSplit := []CircuitBreakerAttempt{
+		{RunID: "run-s-a1-build", Attempt: 1, Seat: "build", StartedAt: 100},
+		{RunID: "run-s-a1-design", Attempt: 1, Seat: "design", StartedAt: 200, NoSplitAnswer: true},
+		{RunID: "run-s-a2-build", Attempt: 2, Seat: "build", StartedAt: 300},
+		{RunID: "run-s-a2-design", Attempt: 2, Seat: "design", StartedAt: 400, NoSplitAnswer: true},
+		{RunID: "run-s-a3-build", Attempt: 3, Seat: "build", StartedAt: 500},
+		{RunID: "run-s-a3-design", Attempt: 3, Seat: "design", StartedAt: 600, NoSplitAnswer: true},
+		{RunID: "run-s-a4-build", Attempt: 4, Seat: "build", StartedAt: 700},
+	}
+	st := EvaluateCircuitBreaker("item-s", noSplit, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.DesignChurnBounces != 0 {
+		t.Fatalf("no-split design runs: got %+v, want DesignChurnBounces=0 and not tripped", st)
+	}
+
+	// The same build/design seat shape with genuine design runs still counts each bounce.
+	genuine := []CircuitBreakerAttempt{
+		{RunID: "run-g2-a1-build", Attempt: 1, Seat: "build", StartedAt: 100},
+		{RunID: "run-g2-a2-design", Attempt: 2, Seat: "design", StartedAt: 200},
+		{RunID: "run-g2-a3-build", Attempt: 3, Seat: "build", StartedAt: 300},
+	}
+	st = EvaluateCircuitBreaker("item-g2", genuine, CircuitBreakerReset{}, 0, 0)
+	if st.DesignChurnBounces != 2 {
+		t.Fatalf("genuine bounces: got %+v, want DesignChurnBounces=2", st)
+	}
+}

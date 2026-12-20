@@ -183,7 +183,9 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			unnumberedAttempts++
 		}
 		seat := strings.ToLower(strings.TrimSpace(a.Seat))
-		if seat == "build" || seat == "design" {
+		// A no-split design run is excluded from build<->design churn entirely: it neither
+		// counts a bounce nor becomes the seat the next build/design change is measured from.
+		if (seat == "build" || seat == "design") && !a.NoSplitAnswer {
 			if lastChurnSeat != "" && seat != lastChurnSeat {
 				st.DesignChurnBounces++
 			}
