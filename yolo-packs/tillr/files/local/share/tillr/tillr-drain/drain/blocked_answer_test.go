@@ -653,8 +653,8 @@ func TestFiledRequestTechnicalHoldDesignSeatEscalatesToOwner(t *testing.T) {
 					return err
 				}
 				c, ok := conflicts[itemID]
-				if !ok || c.Status != "owner" || c.WaitingOn != "owner" || c.DesignRunID == "" || c.ObstacleKind != tc.wantKind {
-					t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner kind=%s with DesignRunID", c, ok, tc.wantKind)
+				if !ok || c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID == "" || c.ObstacleKind != tc.wantKind {
+					t.Fatalf("conflict = %+v (ok=%v), want status=whale waiting_on=whale kind=%s with DesignRunID", c, ok, tc.wantKind)
 				}
 				return nil
 			}); err != nil {

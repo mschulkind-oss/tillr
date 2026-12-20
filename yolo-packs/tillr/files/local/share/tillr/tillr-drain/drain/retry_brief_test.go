@@ -699,8 +699,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 						t.Fatalf("owner hold why includes close advice (%q): mover=%q why=%q", bad, row.Mover, row.Why)
 					}
 				}
-				if !strings.Contains(row.Mover, "tillr drain retry --item "+id+" --run "+blockedRunID+" --by <who> --why <reason>") {
-					t.Fatalf("owner hold why missing working retry command: %+v", row)
+				if row.Reason != ReasonConflictWhale {
+					t.Fatalf("owner obstacle did not route to whale: %+v", row)
 				}
 			}
 			return nil
@@ -777,8 +777,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 				if strings.Contains(row.Mover, "close") || strings.Contains(row.Why, "close") {
 					t.Fatalf("judged conflict why names close after landing: %+v", row)
 				}
-				if row.Mover != "drain; deliver a revised instruction with "+wantCmd {
-					t.Fatalf("mover = %q, want %q", row.Mover, "drain; deliver a revised instruction with "+wantCmd)
+				if row.Mover != "the next pass" {
+					t.Fatalf("mover = %q, want the next pass (retry command %q no longer represented by a legacy owner hold)", row.Mover, wantCmd)
 				}
 			}
 			return nil
@@ -852,8 +852,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 				if strings.Contains(row.Mover, "close") || strings.Contains(row.Why, "close") {
 					t.Fatalf("design conflict why names close after landing: %+v", row)
 				}
-				if row.Mover != "drain; deliver a revised instruction with "+wantDesignCmd {
-					t.Fatalf("design mover = %q, want %q", row.Mover, "drain; deliver a revised instruction with "+wantDesignCmd)
+				if row.Mover != "the next pass" {
+					t.Fatalf("design mover = %q, want the next pass (legacy retry command %q)", row.Mover, wantDesignCmd)
 				}
 			}
 			return nil

@@ -52,7 +52,7 @@ func (s *briefCapturingStager) Stage(ctx context.Context, spec drain.StageSpec) 
 //     states the earlier attempt conflicted twice, names base.txt, and omits conflict-fix
 //     instructions and markers;
 //   - when the fresh attempt conflicts again at landing, the loop parks the item for the
-//     owner (conflict-owner) with no further dispatch, even though body_ref and a design
+//     the whale (conflict-whale) with no further dispatch, even though body_ref and a design
 //     seat are present.
 func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOwner(t *testing.T) {
 	adapter := stub(t, "adapter", counting+`case "$TILLR_RUN_ID" in
@@ -190,7 +190,7 @@ esac
 			t.Fatalf("restarted brief contains forbidden conflict-fix text %q:\n%s", forbidden, restartBrief)
 		}
 	}
-	if !strings.Contains(result.Detail, fmt.Sprintf("item-041 (%s)", drain.ReasonConflictOwner)) {
-		t.Fatalf("fresh attempt conflict did not park for owner: %s", result.Detail)
+	if !strings.Contains(result.Detail, fmt.Sprintf("item-041 (%s)", drain.ReasonConflictWhale)) {
+		t.Fatalf("fresh attempt conflict did not park for whale: %s", result.Detail)
 	}
 }

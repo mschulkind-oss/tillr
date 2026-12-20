@@ -169,7 +169,7 @@ func TestABlockedReportNamingNoActorTwiceGoesToTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, _ := conflictOf(t, f, "item-a")
-	if held.Status != "owner" || held.WaitingOn != "owner" || held.DesignRunID != request.RunID || !strings.Contains(held.Text, "Question for the owner") || !strings.Contains(held.Text, d.RunRequest.RunID) {
+	if held.Status != "whale" || held.WaitingOn != "whale" || held.DesignRunID != request.RunID || !strings.Contains(held.Text, "Question for the owner") || !strings.Contains(held.Text, d.RunRequest.RunID) {
 		t.Fatalf("the repeated missing actor did not go to the owner with the question: %+v", held)
 	}
 }

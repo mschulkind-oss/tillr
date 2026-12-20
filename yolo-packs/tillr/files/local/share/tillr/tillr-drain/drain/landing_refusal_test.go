@@ -98,12 +98,12 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 			land := always(t, "land", 1)
 			// A refused landing goes back to its worker with the evidence; the second,
 			// identical refusal is a repeat, and with no design seat in the fixture's
-			// policy it waits on the owner (the owner's ruling of 2026-11-17).
-			step, reason := drain.RefusalLand, drain.ReasonConflictOwner
+			// policy it waits on the whale.
+			step, reason := drain.RefusalLand, drain.ReasonConflictWhale
 			if conflict {
 				envelope := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 				land = conflictLandScript(t, f.root, envelope, envelope, 1)
-				step, reason = drain.RefusalConflict, drain.ReasonConflictOwner
+				step, reason = drain.RefusalConflict, drain.ReasonConflictWhale
 			}
 			stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "base.txt"}}}
 			steps := f.steps(t, always(t, "gate", 0), land, verdict)

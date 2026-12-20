@@ -252,7 +252,7 @@ func TestRewriteCallRawObstacleOwnerWithoutDraftDocHoldsOnOwner(t *testing.T) {
 		t.Fatalf("lands = %d, want 0 for raw non-design OBSTACLE: owner", steps.lands)
 	}
 	c, ok := conflictOf(t, f, "item-a")
-	if !ok || c.Status != "owner" || c.WaitingOn != "owner" || c.QuestionRef != "" {
-		t.Fatalf("conflict = %+v (ok=%v), want raw owner conflict with empty QuestionRef", c, ok)
+	if !ok || c.Status != "whale" || c.WaitingOn != "whale" || c.QuestionRef != "" {
+		t.Fatalf("conflict = %+v (ok=%v), want whale conflict with empty QuestionRef", c, ok)
 	}
 }

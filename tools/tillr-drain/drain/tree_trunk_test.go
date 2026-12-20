@@ -134,9 +134,9 @@ func TestAcquittedAuthorizedRetryIsNotChargedOrStranded(t *testing.T) {
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := git(t, f.root, "rev-parse", "main")
 	steps := &trunkSteps{ProcessSteps: f.steps(t, always(t, "original-red", 1), always(t, "land", 0), always(t, "verdict", 0))}
-	// The first failure goes back to its worker; the identical second one waits on the owner.
+	// The first failure goes back to its worker; the identical second one waits on the whale.
 	first, err := runTrunkLoop(t, f, steps, io.Discard)
-	if err != nil || first.Rejected != 2 || !strings.Contains(first.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+	if err != nil || first.Rejected != 2 || !strings.Contains(first.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 		t.Fatalf("first=%+v err=%v", first, err)
 	}
 	charged := len(eventsOf(t, f.store))

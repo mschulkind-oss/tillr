@@ -130,7 +130,7 @@ func TestPlannerDoesNotDispatchAcrossRepeatedEndingExamination(t *testing.T) {
 	if err := json.Unmarshal(envs[0].Payload, &d); err != nil {
 		t.Fatal(err)
 	}
-	if next := mustPlan(t, l)[0].decision; next.Reason != ReasonConflictOwner {
+	if next := mustPlan(t, l)[0].decision; next.Reason != ReasonConflictWhale {
 		t.Fatalf("after examination: %+v", next)
 	}
 	if isDispatch(d) {

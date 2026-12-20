@@ -102,7 +102,7 @@ func TestWaitingNamesDueTriageAndOwnerReportAndStartupCount(t *testing.T) {
 					continue
 				}
 				if owner {
-					if row.Class != "needs you" || !strings.Contains(row.Why, "no document block") {
+					if row.Class != "waits on work" || !strings.Contains(row.Why, "no document block") {
 						t.Errorf("owner invisible: %+v", row)
 					}
 				} else if row.Mover != "triage on the design seat" {

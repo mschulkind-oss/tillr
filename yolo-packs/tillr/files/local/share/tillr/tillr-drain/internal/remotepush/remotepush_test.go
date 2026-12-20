@@ -40,11 +40,11 @@ func TestPublishedRefAndAwaitingRebasedProof(t *testing.T) {
 
 func TestRemoteSyncObstacleMover(t *testing.T) {
 	who, reason := RemoteSyncObstacleMover(triage.ObstacleOwner)
-	if who != "owner" || reason != triage.ObstacleOwner {
+	if who != "design" || reason != triage.ObstacleOwner {
 		t.Fatalf("owner obstacle = (%q, %q)", who, reason)
 	}
 	who, reason = RemoteSyncObstacleMover(triage.ObstacleAccess)
-	if who != "owner" || reason != triage.ObstacleAccess {
+	if who != "whale" || reason != triage.ObstacleAccess {
 		t.Fatalf("access obstacle = (%q, %q)", who, reason)
 	}
 	who, reason = RemoteSyncObstacleMover("")

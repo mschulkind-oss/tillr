@@ -272,8 +272,8 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, d.ItemID, StateBlocked, "")
 		}
 		l.reportf("loop: %s held %s (%s): %s\n", d.ItemID, hold.ReasonCode(), hold.Mover, hold.Reason)
-		if IsRemoteSyncItem(d.ItemID) && hold.Mover == "owner" {
-			l.escalateRemoteSyncPushState(ctx, d.ItemID, "owner", obs.Kind)
+		if IsRemoteSyncItem(d.ItemID) {
+			l.escalateRemoteSyncPushState(ctx, d.ItemID, hold.Mover, obs.Kind)
 		}
 	}
 	return err

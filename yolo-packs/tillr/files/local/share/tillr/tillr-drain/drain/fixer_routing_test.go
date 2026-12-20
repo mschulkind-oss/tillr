@@ -118,7 +118,7 @@ func TestFixerBlockedReportReachesTheOwnerOnlyByName(t *testing.T) {
 		{"build", "Retrying is the next step.\nNEXT-ACTOR: build\nRESULT: blocked", "answered", "build", StateInQueue},
 		{"owner", "Fix needs `tests/outside_test.go`, outside the fence.\nNEXT-ACTOR: owner\nRESULT: blocked", "raised", "design", StateBlocked},
 		{"retired fence obstacle", "OBSTACLE: fence\nPATHS: tests/outside_test.go\nEVIDENCE: the failing test lives there\nRESULT: blocked", "answered", "build", StateInQueue},
-		{"owner obstacle", "OBSTACLE: owner\nQUESTION: may the fixer skip the flaky check?\nRESULT: blocked", "owner", "owner", StateBlocked},
+		{"owner obstacle", "OBSTACLE: owner\nQUESTION: may the fixer skip the flaky check?\nRESULT: blocked", "raised", "design", StateBlocked},
 		{"incomplete obstacle", "OBSTACLE: fence\nRESULT: blocked", "answered", "build", StateInQueue},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

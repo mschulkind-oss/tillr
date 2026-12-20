@@ -20,8 +20,11 @@ type PushOutcome struct {
 
 func RemoteSyncObstacleMover(kind string) (who, reason string) {
 	who = "operator"
-	if kind == triage.ObstacleOwner || kind == triage.ObstacleAccess {
-		who = "owner"
+	switch kind {
+	case triage.ObstacleOwner:
+		who = "design"
+	case triage.ObstacleAccess:
+		who = "whale"
 	}
 	reason = kind
 	if reason == "" {

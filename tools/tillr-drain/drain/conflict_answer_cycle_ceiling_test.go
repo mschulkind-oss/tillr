@@ -122,10 +122,10 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 		t.Fatalf("next pass wrote %d event(s) after the cycle breaker tripped, want no re-raise", got-before)
 	}
 	c, ok = conflictOf(t, f, "item-a")
-	if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
+	if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
 		t.Fatalf("next pass bypassed the cycle breaker: conflict = %+v (ok=%v)", c, ok)
 	}
-	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
 		t.Fatalf("next pass did not keep the conflict held: %+v", d)
 	}
 	for _, want := range []string{"Circuit breaker tripped", "4 consecutive cycles", "MissingFunc", "Item spend so far"} {

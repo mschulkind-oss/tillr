@@ -864,8 +864,8 @@ func TestACandidateFailureDoesNotStopTheLoopAndDoesNotFailOver(t *testing.T) {
 	// The loop ran both items and then found nothing dispatchable: a red gate is a verdict
 	// about one candidate, never a reason to stop. Each refusal goes back to its worker
 	// with the evidence once; the second, identical refusal is a repeat, which waits on the
-	// owner because the fixture's policy names no design seat (the ruling of 2026-11-17).
-	if result.Stop != drain.StopQueueDrained || !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+	// the whale because the fixture's policy names no design seat.
+	if result.Stop != drain.StopQueueDrained || !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 		t.Fatalf("a candidate failure stopped the loop after %d generation(s): %q (%s)", result.Ticks, result.Stop, result.Detail)
 	}
 	assertCoordinatorGenerations(t, result, 8)
@@ -1494,8 +1494,8 @@ printf 'RESULT: done\n'`)
 		if !strings.Contains(report.String(), drain.ScopeEscape) || !strings.Contains(report.String(), ".tillr/escaped.txt") || !strings.Contains(report.String(), `denied entry ".tillr" (the store and lane state belong to the loop)`) {
 			t.Fatalf("the report does not name the escape, path, and deny-list entry: %s", report.String())
 		}
-		if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
-			t.Fatalf("the stop does not name the repeat's owner hold: %s", result.Detail)
+		if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
+			t.Fatalf("the stop does not name the repeat's whale hold: %s", result.Detail)
 		}
 	})
 }
@@ -1595,8 +1595,8 @@ func returnedThenRepeated(t *testing.T, store string, result drain.LoopResult, i
 	if got := itemStateOf(t, store, itemID); got != "blocked" {
 		t.Fatalf("the repeat left %s %q, want blocked on its conflict", itemID, got)
 	}
-	if !strings.Contains(result.Detail, itemID+" ("+drain.ReasonConflictOwner+")") {
-		t.Fatalf("the stop does not name %s's owner hold: %s", itemID, result.Detail)
+	if !strings.Contains(result.Detail, itemID+" ("+drain.ReasonConflictWhale+")") {
+		t.Fatalf("the stop does not name %s's whale hold: %s", itemID, result.Detail)
 	}
 }
 
@@ -1662,7 +1662,7 @@ func TestARunThatReportsBlockedBlocksTheItemWithoutJudging(t *testing.T) {
 	if countMatching(runs, "gate --item") != 0 || countMatching(runs, "verdict") != 0 {
 		t.Fatalf("a blocked run was judged: %v", runs)
 	}
-	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 		t.Fatalf("the stop does not name the block: %s", result.Detail)
 	}
 	if refusals := refusalsOf(t, eventsOf(t, f.store)); len(refusals) != 0 {
@@ -2682,9 +2682,9 @@ exec "`+sibling(t, "item")+`" "$@"
 			t.Fatalf("the first loop held an item with %s: %s", drain.ReasonNotReady, got.Detail)
 		}
 		for _, want := range []string{
-			"item_041 (" + drain.ReasonConflictOwner + ")",
-			"item_042 (" + drain.ReasonConflictOwner + ")",
-			"item_043 (" + drain.ReasonConflictOwner + ")",
+			"item_041 (" + drain.ReasonConflictWhale + ")",
+			"item_042 (" + drain.ReasonConflictWhale + ")",
+			"item_043 (" + drain.ReasonConflictWhale + ")",
 			"item_044 (" + drain.ReasonRunUnjudged + ")",
 		} {
 			if !strings.Contains(got.Detail, want) {

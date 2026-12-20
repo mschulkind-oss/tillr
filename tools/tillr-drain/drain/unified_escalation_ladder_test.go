@@ -165,7 +165,7 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 	whaleRule := loadShippedWatchRule(t, "drain-conflict-whale")
 	const obstacleText = "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: same obstacle\nRESULT: blocked"
 
-	t.Run("absent whale falls through directly to waiting_on=owner", func(t *testing.T) {
+	t.Run("absent whale stays waiting_on=whale", func(t *testing.T) {
 		f, l, id := provenanceFixture(t, false, "")
 		attachForegroundWatch(t, f, false)
 		l.cfg.Policy = &Policy{
@@ -195,19 +195,19 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 		if !ok {
 			t.Fatal("missing conflict")
 		}
-		if c.Status != "owner" || c.WaitingOn != "owner" || c.Mover != "owner" {
-			t.Fatalf("no-whale fallthrough: got status=%q waiting_on=%q mover=%q, want owner/owner/owner", c.Status, c.WaitingOn, c.Mover)
+		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
+			t.Fatalf("no-whale fallthrough: got status=%q waiting_on=%q mover=%q, want whale/whale/whale", c.Status, c.WaitingOn, c.Mover)
 		}
-		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "owner" {
-			t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "owner")
+		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "whale" {
+			t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "whale")
 		}
 		d := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if d.Action != ActionHold || d.Reason != ReasonConflictOwner || d.Seat != "owner" {
-			t.Fatalf("no-whale decision = %+v, want hold/%s/owner", d, ReasonConflictOwner)
+		if d.Action != ActionHold || d.Reason != ReasonConflictWhale || d.Seat != "whale" {
+			t.Fatalf("no-whale decision = %+v, want hold/%s/whale", d, ReasonConflictWhale)
 		}
 	})
 
-	t.Run("30m zero-progress bound promotes whale to owner", func(t *testing.T) {
+	t.Run("30m zero-progress bound routes whale to design", func(t *testing.T) {
 		f, l, id := provenanceFixture(t, false, "")
 		attachForegroundWatch(t, f, true)
 		start := l.cfg.Now().UTC()
@@ -245,7 +245,7 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 			t.Fatalf("before 30m bound: promoted=%v err=%v, want none", promoted, err)
 		}
 
-		// At 30m zero-progress bound: drain:whaleBoundPromote promotes whale -> owner.
+		// At 30m zero-progress bound: drain:whaleBoundPromote routes a stalled whale escalation back to design.
 		promoted, err = escalation.PromoteWhaleBound(ctx, l.cfg.Store, afterBlock.Add(escalation.WhaleEscalationBound), 0)
 		if err != nil || len(promoted) != 1 || promoted[0] != id {
 			t.Fatalf("at 30m bound: promoted=%v err=%v, want [%s]", promoted, err, id)
@@ -254,15 +254,15 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 		if !ok {
 			t.Fatal("missing conflict after promotion")
 		}
-		if c.Status != "owner" || c.WaitingOn != "owner" || c.Mover != "owner" {
-			t.Fatalf("after 30m promotion: got status=%q waiting_on=%q mover=%q, want owner/owner/owner", c.Status, c.WaitingOn, c.Mover)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("after 30m promotion: got status=%q waiting_on=%q mover=%q, want raised/design/empty", c.Status, c.WaitingOn, c.Mover)
 		}
-		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "owner" {
-			t.Fatalf("items.waiting_on waiter after promotion = %q, want %q", dbWaitingOn, "owner")
+		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "design" {
+			t.Fatalf("items.waiting_on waiter after promotion = %q, want %q", dbWaitingOn, "design")
 		}
 		d := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if d.Action != ActionHold || d.Reason != ReasonConflictOwner || d.Seat != "owner" {
-			t.Fatalf("promoted decision = %+v, want hold/%s/owner", d, ReasonConflictOwner)
+		if d.Action != ActionHold || d.Reason != ReasonNoPolicy || d.Seat != "design" {
+			t.Fatalf("promoted decision = %+v, want hold/%s/design", d, ReasonNoPolicy)
 		}
 		// Whale watch notice clears once status leaves "whale".
 		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, afterBlock.Add(escalation.WhaleEscalationBound+time.Second)); len(notices) != 0 {

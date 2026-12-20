@@ -89,7 +89,7 @@ func TestStateHandlerRegistriesCoverNonTerminalStates(t *testing.T) {
 }
 
 // A boundary-scope-escape hold whose design answer was SPLIT-ANSWER: no-split climbs the
-// ladder: the whale when one is attached, the owner otherwise. It never lands on the
+// ladder: the whale whether or not a whale is attached. It never lands on the
 // prose "builder; repair the fence violation" mover.
 func TestBoundaryScopeEscapeNoSplit(t *testing.T) {
 	f, l, parent := splitFixture(t)
@@ -125,8 +125,8 @@ func TestBoundaryScopeEscapeNoSplit(t *testing.T) {
 		}
 		return class, mover
 	}
-	if class, mover := present(); class != "needs you" || !strings.HasPrefix(mover, "owner; ") {
-		t.Errorf("no whale: class %q mover %q, want the owner", class, mover)
+	if class, mover := present(); class != "waits on work" || !strings.HasPrefix(mover, "whale; ") {
+		t.Errorf("no whale: class %q mover %q, want the whale", class, mover)
 	}
 	attachForegroundWatch(t, f, true)
 	class, mover := present()

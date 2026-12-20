@@ -56,10 +56,10 @@ func TestRemoteSyncAlreadyPublishedGreenKeepsEscalation(t *testing.T) {
 			push := func() {
 				t.Helper()
 				out, err := PushOnce(ctx, root, p.l.cfg.Store)
-				if err == nil || out.OK || out.Kind != pushKindConflict || out.Mover != "owner" || !strings.Contains(out.Detail, "mover: owner; resolve "+st.ItemID) {
-					t.Errorf("manual push = %+v, %v; want conflict with owner mover", out, err)
+				if err == nil || out.OK || out.Kind != pushKindConflict || out.Mover != "whale" || !strings.Contains(out.Detail, "escalated (owner)") {
+					t.Errorf("manual push = %+v, %v; want conflict with whale mover", out, err)
 				}
-				checkRemoteSyncMover(t, p, st, "owner", "escalated (owner)")
+				checkRemoteSyncMover(t, p, st, "whale", "escalated (owner)")
 			}
 			if failedFetch {
 				runGit(t, root, "remote", "set-url", "origin", p.remote+"-unavailable")
@@ -75,7 +75,7 @@ func TestRemoteSyncStaleSweepClearsConflictWithoutLanding(t *testing.T) {
 	ctx := context.Background()
 	p, st := fileDispatchableRemoteSyncRepair(t)
 	blockRemoteSyncRepair(t, p, st, remoteSyncOwnerReport)
-	checkRemoteSyncMover(t, p, st, "owner", "escalated (owner)")
+	checkRemoteSyncMover(t, p, st, "whale", "escalated (owner)")
 	runGit(t, p.f.root, "reset", "--hard", st.RemoteTip)
 	main := ownerCommit(t, p.f.root, "reconciled.txt")
 	p.l.cfg.Lanes = nil

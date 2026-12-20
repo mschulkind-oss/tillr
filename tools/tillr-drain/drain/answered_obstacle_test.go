@@ -15,12 +15,15 @@ import (
 )
 
 func TestAnsweredObstacleRepeat(t *testing.T) {
-	for _, tc := range []struct{ name, kind, first, next, waiter string }{
-		{"definition/tillr-watch-distinct-evidence", "definition", "CRITERIA: c1\nEVIDENCE: the design doesn't say how status distinguishes a killed watcher from an idle one", "CRITERIA: c1\nEVIDENCE: launch examples omit required --store and --rules", "design"},
-		{"definition/different-criteria", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c2\nEVIDENCE: first count", "design"},
-		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "owner"},
-		{"owner/repeated-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the branch?", "owner"},
-		{"owner/different-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the other branch?", "design"},
+	for _, tc := range []struct {
+		name, kind, first, next, waiter string
+		repeated                        bool
+	}{
+		{"definition/tillr-watch-distinct-evidence", "definition", "CRITERIA: c1\nEVIDENCE: the design doesn't say how status distinguishes a killed watcher from an idle one", "CRITERIA: c1\nEVIDENCE: launch examples omit required --store and --rules", "design", false},
+		{"definition/different-criteria", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c2\nEVIDENCE: first count", "design", false},
+		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "whale", true},
+		{"owner/repeated-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the branch?", "design", true},
+		{"owner/different-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the other branch?", "design", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
@@ -52,10 +55,10 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 			l.cfg.Policy.Seats["design"] = "fixture"
 			next, _ := conflictOf(t, f, "item-a")
 			if tc.waiter == "design" {
-				if next.Status != "raised" || next.WaitingOn != "design" || strings.Contains(next.Text, repeatedObstacleMarker) {
+				if next.Status != "raised" || next.WaitingOn != "design" || (strings.Contains(next.Text, repeatedObstacleMarker) != tc.repeated) {
 					t.Fatalf("new obstacle not raised for design: %+v", next)
 				}
-			} else if next.Status != "owner" || next.WaitingOn != "owner" || !strings.Contains(next.Text, "Held for the "+tc.waiter) || !strings.Contains(next.Text, report(tc.first)) || !strings.Contains(next.Text, report(tc.next)) {
+			} else if next.Status != tc.waiter || next.WaitingOn != tc.waiter || !strings.Contains(next.Text, "Held for the "+tc.waiter) || !strings.Contains(next.Text, report(tc.first)) || !strings.Contains(next.Text, report(tc.next)) {
 				t.Fatalf("repeat not held with both reports: %+v", next)
 			}
 			d := decisionFor(t, l, "item-a").decision
@@ -84,7 +87,7 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 				if !strings.HasSuffix(mover, "; answered obstacles: 1") {
 					t.Fatalf("answer count missing from why: %s", mover)
 				}
-				if tc.waiter != "design" && (!strings.HasPrefix(mover, tc.waiter+";") || !strings.Contains(mover, collapseSingleLine(report(tc.first))) || !strings.Contains(mover, collapseSingleLine(report(tc.next)))) {
+				if tc.repeated && tc.waiter != "design" && (!strings.HasPrefix(mover, tc.waiter+";") || !strings.Contains(mover, collapseSingleLine(report(tc.first))) || !strings.Contains(mover, collapseSingleLine(report(tc.next)))) {
 					t.Fatalf("why does not show both reports and the next actor: %s", mover)
 				}
 				return nil

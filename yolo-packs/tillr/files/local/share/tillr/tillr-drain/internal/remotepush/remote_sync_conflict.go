@@ -61,10 +61,13 @@ func ReadRemoteSyncConflict(r *store.Reader, trunkRef string, st remotesync.Remo
 	if err != nil {
 		return nil, err
 	}
-	if wait == nil || wait.Waiter != "owner" {
+	if wait == nil || (wait.Waiter != "owner" && wait.Waiter != "design" && wait.Waiter != "whale") {
 		return RemoteSyncConflictError(st, trunkRef, "", ""), nil
 	}
 	who, reason := wait.Waiter, wait.Reason
+	if who == "owner" {
+		who = "whale"
+	}
 	if id, ok := strings.CutPrefix(wait.Source, "conflict:"); ok {
 		var raw []byte
 		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id=? AND json_extract(payload,'$.conflict_id')=? ORDER BY seq DESC LIMIT 1`,
@@ -76,6 +79,9 @@ func ReadRemoteSyncConflict(r *store.Reader, trunkRef string, st remotesync.Remo
 			return nil, err
 		}
 		who, reason = RemoteSyncObstacleMover(triage.ParseObstacle(c.Text).Kind)
+		if who == "design" && wait.Waiter == "whale" {
+			who = "whale"
+		}
 		if strings.HasPrefix(c.Text, runhistory.IdenticalRepeatPrefix) {
 			who, reason = "operator", "repeated ending"
 		}

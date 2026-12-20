@@ -223,7 +223,7 @@ func TestFixerAttachesThreeTipsAndEscalatesFenceReport(t *testing.T) {
 			return err
 		}
 		c := cs[first]
-		if c.WaitingOn != "owner" || c.Status != "owner" || !strings.Contains(c.Text, "tests/outside_test.go") {
+		if c.WaitingOn != "whale" || c.Status != "whale" || !strings.Contains(c.Text, "tests/outside_test.go") {
 			t.Fatalf("unanswered fence refusal: %+v", c)
 		}
 		answer, err := Why(tx.Reader(), Pass{}, l.cfg.Policy, nil)
@@ -232,7 +232,7 @@ func TestFixerAttachesThreeTipsAndEscalatesFenceReport(t *testing.T) {
 		}
 		for _, row := range answer.Rows {
 			if row.ItemID == "ordinary" {
-				if row.Class != "needs you" || !strings.Contains(row.Mover, first) || !strings.Contains(row.Why, "check: unit") || !strings.Contains(row.Mover, "waiting on owner") {
+				if row.Class != "waits on work" || !strings.Contains(row.Mover, first) || !strings.Contains(row.Why, "check: unit") || !strings.Contains(row.Mover, "waiting on repair") {
 					t.Fatalf("live waiting lost fixer context: %+v", row)
 				}
 				return nil

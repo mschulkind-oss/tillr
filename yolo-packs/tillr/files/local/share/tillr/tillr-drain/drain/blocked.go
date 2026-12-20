@@ -289,6 +289,13 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 		if publishErr := publishLandingAnswer(landingAnswer); publishErr != nil {
 			return publishErr
 		}
+		if IsRemoteSyncItem(c.ItemID) {
+			who, reason := remoteSyncObstacleMover(parseObstacle(c.Text).Kind)
+			if c.WaitingOn == "whale" {
+				who = "whale"
+			}
+			l.escalateRemoteSyncPushState(ctx, c.ItemID, who, reason)
+		}
 	}
 	return err
 }

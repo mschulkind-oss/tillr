@@ -39,7 +39,7 @@ func TestTriageSettledWithoutBlockEscalatesOncePerRequest(t *testing.T) {
 			}
 			for i := 0; i < 2; i++ {
 				hold := findTriagePlan(t, l, d.ItemID)
-				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictOwner {
+				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictWhale {
 					t.Fatalf("second triage: %+v", hold.decision)
 				}
 				_, _, err := l.applyPlan(context.Background(), hold, base, l.cfg.Now())
@@ -52,7 +52,7 @@ func TestTriageSettledWithoutBlockEscalatesOncePerRequest(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if !strings.Contains(cs[d.ItemID].Text, report) {
+				if !strings.Contains(cs[d.ItemID].Text, strings.TrimSpace(report)) {
 					t.Errorf("report lost: %+v", cs[d.ItemID])
 				}
 				_, err = tx.Exec(`UPDATE items SET title='Add a changed request' WHERE item_id=?`, d.ItemID)

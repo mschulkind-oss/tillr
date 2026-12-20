@@ -322,8 +322,8 @@ func TestOrphanedConflictCheckTriageRepeatRoutesToOwner(t *testing.T) {
 		})
 		reconcileAcrossRestart(t, f, l)
 		c := orphanConflict(t, f)
-		if c.Status != "owner" || c.WaitingOn != "owner" || c.DesignRunID != orphanCheckRunID {
-			t.Fatalf("conflict = %s/%s run %q, want owner on owner naming the check run", c.Status, c.WaitingOn, c.DesignRunID)
+		if c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != orphanCheckRunID {
+			t.Fatalf("conflict = %s/%s run %q, want whale on whale naming the check run", c.Status, c.WaitingOn, c.DesignRunID)
 		}
 		var remedy string
 		fixtureRead(t, f, func(r *store.Reader) error { remedy = desk.TriageConflictRemedy(r, "item-a"); return nil })
@@ -333,8 +333,8 @@ func TestOrphanedConflictCheckTriageRepeatRoutesToOwner(t *testing.T) {
 		if _, ok := orphanFault(t, f); ok {
 			t.Fatalf("a triage repeat wrote an item fault")
 		}
-		if d := planFor(t, l, "item-a"); d.Reason != ReasonConflictOwner {
-			t.Fatalf("plan reason = %s, want conflict-owner", d.Reason)
+		if d := planFor(t, l, "item-a"); d.Reason != ReasonConflictWhale {
+			t.Fatalf("plan reason = %s, want conflict-whale", d.Reason)
 		}
 	}
 }

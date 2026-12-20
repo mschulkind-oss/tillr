@@ -257,7 +257,7 @@ func TestRewriteCallSettleAllFourAnswersAndMalformedReturn(t *testing.T) {
 		}
 	})
 
-	// 5. OBSTACLE: owner -> status owner + owner conflict.
+	// 5. OBSTACLE: owner -> owner settlement status plus a whale-routed conflict.
 	t.Run("obstacle-owner", func(t *testing.T) {
 		_, l, itemID := splitFixture(t)
 		call := recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F7"}, "contradicts ruling")
@@ -279,8 +279,8 @@ func TestRewriteCallSettleAllFourAnswersAndMalformedReturn(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if conflicts[itemID].WaitingOn != "owner" {
-				t.Fatalf("expected owner conflict, got %+v", conflicts[itemID])
+			if conflicts[itemID].WaitingOn != "whale" {
+				t.Fatalf("expected whale conflict, got %+v", conflicts[itemID])
 			}
 			return nil
 		}); err != nil {
