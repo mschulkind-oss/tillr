@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -76,7 +77,8 @@ func ReadOwedProofsTx(r *store.Reader) ([]OwedItem, error) {
 			JOIN items i ON i.item_id = c.item_id
 			WHERE i.state = 'landed'
 			  AND c.claim_class = 'live-run'
-			  AND c.live_check != ''`)
+			  AND c.live_check != ''
+			ORDER BY c.item_id, ` + itemmeta.CriterionOrderSQL("c.criterion_id"))
 		if err != nil {
 			return fmt.Errorf("querying owed live-run criteria: %w", err)
 		}
@@ -163,7 +165,7 @@ func ReadOwedProofsTx(r *store.Reader) ([]OwedItem, error) {
 		if out[i].ItemID != out[j].ItemID {
 			return out[i].ItemID < out[j].ItemID
 		}
-		return out[i].CriterionID < out[j].CriterionID
+		return itemmeta.CompareCriterionID(out[i].CriterionID, out[j].CriterionID) < 0
 	})
 	return out, nil
 }

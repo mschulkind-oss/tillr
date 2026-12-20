@@ -630,3 +630,48 @@ func readLiveEnvEvents(t *testing.T, storePath string) []string {
 	}
 	return out
 }
+
+func TestReadOwedProofsOrdersCriteriaNaturally(t *testing.T) {
+	root := t.TempDir()
+	storePath := initTestStore(t, root)
+	st, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES ('item-a', 'item-a', 'in-queue', 1000)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		// Insert out of order so the result cannot depend on insertion order.
+		for _, critID := range []string{"c16", "c1", "c10", "c2"} {
+			if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state, claim_class, live_check) VALUES ('item-a', ?, 'live proof', 'open', 'live-run', 'tools/gate/checks/live.json')`, critID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES ('land-item-a', 'item-a', 'run-item-a', 'verd-item-a', 'landed', 'base', 'head', 'before', 'sha-a', 5)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	owed, err := liverun.ReadOwedProofs(context.Background(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range owed {
+		if o.ItemID != "item-a" {
+			t.Fatalf("unexpected owed item %+v", o)
+		}
+		got = append(got, o.CriterionID)
+	}
+	want := []string{"c1", "c2", "c10", "c16"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("owed criteria order = %v, want %v", got, want)
+	}
+}
