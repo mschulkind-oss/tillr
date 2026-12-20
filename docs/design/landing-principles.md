@@ -160,7 +160,11 @@ Work that keeps failing escalates; it never stalls silently and never loops. Esc
 by an **identical repeat** or an explicit **named obstacle**, not by a number of attempts: neither
 worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL9` and `D-JL10`,
 2026-11-17, in the
-[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)).
+[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)),
+except where the owner has explicitly narrowed that rule — including the per-item retry circuit
+breaker of [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) (2026-12-07) and the
+3-refusal retry circuit breaker with cumulative refusal history on `split-closing-extend`
+([`OQ-SP3`](./tillr-item-split.md#OQ-SP3), 2026-12-18; mechanism [`D-SP20`](./tillr-item-split.md#D-SP20)).
 
 *Enforced by:* [`tillr-drain`](../../tools/tillr-drain/). A refused worker run returns to its worker
 until an ending repeats an earlier ending of the same producer, cause and normalized evidence
@@ -190,7 +194,7 @@ entries read as refused work when nothing had judged most of them.
 [reports why each unlanded item is not moving](../../tools/tillr-view/README.md#why-each-unlanded-item-is-not-moving),
 with its next actor and required action. Every exported drain hold reason must have a display rule
 (`TestEveryReasonConstantHasAHoldRule` in
-[`hold_rules_test.go`](../../tools/tillr-drain/drain/hold_rules_test.go)), and every rule renders
+[`hold_rules_test.go`](../../tools/tillr-drain/hold_rules_test.go)), and every rule renders
 with a class, reason and mover (`TestWaitingEveryDrainReasonHasARule` in
 [`waiting_internal_test.go`](../../tools/tillr-view/waiting_internal_test.go)).
 

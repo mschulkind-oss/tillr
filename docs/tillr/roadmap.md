@@ -426,7 +426,6 @@ Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorde
 
 | Work | Conflicts with | Owning design | Question |
 | :--- | :--- | :--- | :--- |
-| Retry circuit breaker for `split-closing-extend` | `D-SP15`, `R-SP2` | [Item split](../design/tillr-item-split.md#OQ-SP3) | [`OQ-SP3`](../design/tillr-item-split.md#OQ-SP3) |
 | Skip `S12` on single-file sync-design items | `D-SP4` | [Item split](../design/tillr-item-split.md#OQ-SP4) | [`OQ-SP4`](../design/tillr-item-split.md#OQ-SP4) |
 | Count only substantive refusals for `S12` | `D-SP11`, `D-SP4` | [Item split](../design/tillr-item-split.md#OQ-SP5) | [`OQ-SP5`](../design/tillr-item-split.md#OQ-SP5) |
 | Route `split-call` to the plan seat | `D-SP2` | [Item split](../design/tillr-item-split.md#OQ-SP6) | [`OQ-SP6`](../design/tillr-item-split.md#OQ-SP6) |
