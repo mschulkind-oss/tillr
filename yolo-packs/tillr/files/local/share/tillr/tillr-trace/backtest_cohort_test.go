@@ -44,6 +44,11 @@ func TestBacktestCohortReadsBuildVerdictFromReport(t *testing.T) {
 // A review brief that cites a base commit and a candidate commit resolving to
 // the same tree has no diff to review, so its case is skipped.
 func TestBacktestCohortSkipsReviewWithEmptyDiff(t *testing.T) {
+	// Fix the commit timestamp so the 12-character candidate abbreviation is
+	// digits-only. Valid abbreviated commits must not depend on containing
+	// both a letter and a digit.
+	t.Setenv("GIT_AUTHOR_DATE", "1700000741 +0000")
+	t.Setenv("GIT_COMMITTER_DATE", "1700000741 +0000")
 	dir := backtestFixtureDir(t)
 	store, loop, base := backtestFixture(t, dir)
 	repo := filepath.Join(dir, "repo")

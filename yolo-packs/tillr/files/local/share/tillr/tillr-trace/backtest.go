@@ -282,9 +282,6 @@ var backtestCommitToken = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
 func backtestReviewDiffEmpty(repo, base, brief string) bool {
 	var cited []string
 	for _, tok := range backtestCommitToken.FindAllString(brief, -1) {
-		if !strings.ContainsAny(tok, "0123456789") || !strings.ContainsAny(tok, "abcdef") {
-			continue
-		}
 		out, err := backtestGit(repo, "rev-parse", "--verify", "--quiet", tok+"^{commit}")
 		if err != nil {
 			continue
@@ -305,9 +302,10 @@ func backtestReviewDiffEmpty(repo, base, brief string) bool {
 }
 
 // backtestCheckoutSHAs resolves the commits a replay's checkout must hold: base,
-// then each commit the brief cites. A token counts as a citation only with both a
-// letter and a digit, so a word or a year is not one. An error means base or a
-// cited commit does not resolve in repo, so the case cannot be replayed faithfully.
+// then each commit the brief cites. A resolvable token is always a citation,
+// including abbreviations containing only digits or only letters. Unresolvable
+// tokens that look like prose (years or words) are ignored; a full SHA or a mixed
+// hexadecimal citation must resolve for the case to be replayed faithfully.
 func backtestCheckoutSHAs(repo, base, brief string) ([]string, error) {
 	resolve := func(ref string) (string, error) {
 		out, err := backtestGit(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
@@ -323,12 +321,13 @@ func backtestCheckoutSHAs(repo, base, brief string) ([]string, error) {
 	shas := []string{full}
 	seen := map[string]bool{full: true}
 	for _, tok := range backtestCommitToken.FindAllString(brief, -1) {
-		if !strings.ContainsAny(tok, "0123456789") || !strings.ContainsAny(tok, "abcdef") {
-			continue
-		}
 		sha, err := resolve(tok)
 		if err != nil {
-			return nil, fmt.Errorf("cited commit %s: %w", tok, err)
+			mixed := strings.ContainsAny(tok, "0123456789") && strings.ContainsAny(tok, "abcdef")
+			if len(tok) == 40 || mixed {
+				return nil, fmt.Errorf("cited commit %s: %w", tok, err)
+			}
+			continue
 		}
 		if !seen[sha] {
 			seen[sha] = true
