@@ -838,12 +838,20 @@ func (c shimGitConfig) hooksScope(args []string) bool {
 func (c shimGitConfig) checkHooks(args []string) (int, bool) {
 	expectC := 0
 	sub := ""
+	invoked := scanGitArgs(args).sub
+	hooklessPlumbing := invoked == "init" || invoked == "clone"
+	allowHooklessPlumbing := func(config string) bool {
+		return hooklessPlumbing && strings.EqualFold(config, "core.hooksPath=/dev/null")
+	}
 	end := false
 	cfgRO := false
 	for _, a := range args {
 		if expectC == 1 {
 			expectC = 0
 			low := strings.ToLower(a)
+			if allowHooklessPlumbing(low) {
+				continue
+			}
 			if low == "core.hookspath" || strings.HasPrefix(low, "core.hookspath=") {
 				return c.refuse("hooks-bypass", "core.hooksPath cannot be overridden in lane runs",
 					"use the repository's configured hooks without core.hooksPath.", "core.hooksPath", args), true
@@ -873,6 +881,9 @@ func (c shimGitConfig) checkHooks(args []string) (int, bool) {
 		default:
 			if sub == "" && strings.HasPrefix(a, "-c") {
 				low := strings.ToLower(a[2:])
+				if allowHooklessPlumbing(low) {
+					continue
+				}
 				if low == "core.hookspath" || strings.HasPrefix(low, "core.hookspath=") {
 					return c.refuse("hooks-bypass", "core.hooksPath cannot be overridden in lane runs",
 						"use the repository's configured hooks without core.hooksPath.", "core.hooksPath", args), true

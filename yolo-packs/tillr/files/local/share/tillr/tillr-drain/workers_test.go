@@ -54,7 +54,7 @@ func TestWorkersFaceListsFixtureRunWhoseProcessHasGoneAndLiveWorker(t *testing.T
 		}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, NULL)`, laneID, runID)
+		_, err = tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES(?, 'leased', 'leased', 0, ?, NULL)`, laneID, runID)
 		return err
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -123,6 +123,35 @@ func TestWorkersFaceListsFixtureRunWhoseProcessHasGoneAndLiveWorker(t *testing.T
 		"lane-2\titem-live\trun-live\t" + strconv.Itoa(child.Process.Pid) + "\talive\n"
 	if string(out) != wantText {
 		t.Fatalf("workers text =\n%q\nwant:\n%q", string(out), wantText)
+	}
+
+	// Reclaim refuses a live worker, then safely retires the dead leased run.
+	code, out = invoke(t, "workers", "reclaim", "--store", storePath, "run-live")
+	if code == 0 || !strings.Contains(string(out), "still live") {
+		t.Fatalf("live reclaim = code %d output %q, want refusal", code, out)
+	}
+	code, out = invoke(t, "workers", "reclaim", "--store", storePath, "run-gone")
+	if code != 0 || !strings.Contains(string(out), "reclaimed run-gone") {
+		t.Fatalf("dead reclaim = code %d output %q", code, out)
+	}
+	s, err = store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state, laneState string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT state FROM runs WHERE run_id='run-gone'`).Scan(&state); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT state FROM lanes WHERE lane_id='lane-1'`).Scan(&laneState)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if state != "timed-out" || laneState != "idle" {
+		t.Fatalf("reclaimed state = run %q lane %q, want timed-out/idle", state, laneState)
 	}
 
 	// Help surface.

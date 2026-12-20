@@ -685,6 +685,9 @@ shim__git_init_outside() {
 }
 
 shim__git_check_hooks() {
+    shim__git_scan "$@"
+    __ghk_plumbing=
+    case $__gsub in init | clone) __ghk_plumbing=1 ;; esac
     __ghk_expect_c=0
     __ghk_sub=
     __ghk_end=0
@@ -693,6 +696,11 @@ shim__git_check_hooks() {
         if [ "$__ghk_expect_c" = 1 ]; then
             __ghk_expect_c=0
             __ghk_low=$(printf '%s' "$__ghk_a" | tr 'A-Z' 'a-z')
+            case $__ghk_low in
+                core.hookspath=/dev/null)
+                    [ "$__ghk_plumbing" = 1 ] && continue
+                    ;;
+            esac
             case $__ghk_low in
                 core.hookspath=* | core.hookspath)
                     shim_refuse git hooks-bypass "core.hooksPath cannot be overridden in lane runs" \
@@ -715,6 +723,11 @@ shim__git_check_hooks() {
             -c*)
                 if [ -z "$__ghk_sub" ]; then
                     __ghk_low=$(printf '%s' "${__ghk_a#-c}" | tr 'A-Z' 'a-z')
+                    case $__ghk_low in
+                        core.hookspath=/dev/null)
+                            [ "$__ghk_plumbing" = 1 ] && continue
+                            ;;
+                    esac
                     case $__ghk_low in
                         core.hookspath=* | core.hookspath)
                             shim_refuse git hooks-bypass "core.hooksPath cannot be overridden in lane runs" \
