@@ -81,7 +81,7 @@ func (l *Loop) holdItemFaultClaim(ctx context.Context, c Candidate, reason, deta
 			return err
 		}
 		if retractStaged {
-			return retractStageFailedClaim(tx, f, l.cfg.Now().UTC())
+			return retractStageFailedClaim(ctx, tx, f, l.cfg.Now().UTC())
 		}
 		return nil
 	})
@@ -511,19 +511,15 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	return f, nil
 }
 
-// retractStageFailedClaim retracts the unlaunched claim of a stage-failed fault in the
-// same write that records it, so the claimed lane returns to idle and no pool cap berth
-// stays occupied. A claim with no runs row is not an attempt (D-JL14, D-JL17, D-JL37):
-// nothing is written to runs, and the lane's worktree on disk is left as it is.
-func retractStageFailedClaim(tx *store.Tx, f ItemFault, at time.Time) error {
+// retractStageFailedClaim settles every run already recorded for a stage-failed claim and
+// retracts the claim in the fault's own write. A never-launched claim has no runs row and
+// remains no attempt (D-JL14, D-JL17, D-JL37); a recorded row is finalized canonically so
+// its lane cannot continue counting against a pool cap. The worktree is left on disk.
+func retractStageFailedClaim(ctx context.Context, tx *store.Tx, f ItemFault, at time.Time) error {
 	if f.Reason != ReasonStageFailed || f.RunID == "" {
 		return nil
 	}
 	r := tx.Reader()
-	var recorded bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, f.RunID).Scan(&recorded); err != nil || recorded {
-		return err
-	}
 	works, err := readPending(r)
 	if err != nil {
 		return err
@@ -531,6 +527,14 @@ func retractStageFailedClaim(tx *store.Tx, f ItemFault, at time.Time) error {
 	w := works[f.ItemID]
 	if w == nil || w.Done || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != f.RunID {
 		return nil
+	}
+	for _, node := range parallelNodes(w.Decision) {
+		if node.RunRequest == nil {
+			continue
+		}
+		if err := endNonTerminalRunRow(ctx, tx, node.RunRequest.RunID, "stage-failed: "+f.Detail, false, at); err != nil {
+			return err
+		}
 	}
 	return retractClaim(tx, w.Decision, at, true)
 }

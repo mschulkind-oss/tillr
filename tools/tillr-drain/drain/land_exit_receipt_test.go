@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -21,6 +22,7 @@ type receiptThenBusySteps struct {
 	dirtyPathSteps
 	f        refusalLoopFixture
 	receipt  func(c Candidate) *seededReceipt
+	failure  func(c Candidate) error
 	mu       sync.Mutex
 	received Candidate
 }
@@ -42,6 +44,9 @@ func (s *receiptThenBusySteps) Land(ctx context.Context, c Candidate) (LandOutco
 			return err
 		})
 	}
+	if s.failure != nil {
+		return LandOutcome{}, s.failure(c)
+	}
 	return LandOutcome{}, Externalf("the land program answered exit 4 for %s: store is busy", c.ItemID)
 }
 
@@ -54,8 +59,20 @@ func TestALandExitAfterMatchingFinalReceiptClosesWithoutRelanding(t *testing.T) 
 		name       string
 		receipt    func(c Candidate) *seededReceipt
 		design     bool
+		failure    func(c Candidate) error
 		wantClosed bool
 	}{
+		{
+			name: "matching final receipt with untyped sqlite busy",
+			receipt: func(c Candidate) *seededReceipt {
+				return &seededReceipt{kind: "final", result: "landed", base: c.BaseSHA, head: c.HeadSHA}
+			},
+			failure: func(Candidate) error {
+				return errors.New("land harness: database is locked (5) (SQLITE_BUSY)")
+			},
+			wantClosed: true,
+		},
+
 		{
 			name: "matching final landed receipt",
 			receipt: func(c Candidate) *seededReceipt {
@@ -110,7 +127,7 @@ func TestALandExitAfterMatchingFinalReceiptClosesWithoutRelanding(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
 			l.cfg.Lanes = []string{"lane-1"}
-			steps := &receiptThenBusySteps{dirtyPathSteps: dirtyPathSteps{t: t, root: f.root, store: f.storePath}, f: f, receipt: tc.receipt}
+			steps := &receiptThenBusySteps{dirtyPathSteps: dirtyPathSteps{t: t, root: f.root, store: f.storePath}, f: f, receipt: tc.receipt, failure: tc.failure}
 			l.cfg.Steps = steps
 			cand := historyCandidate(t, f, l, runGit(t, f.root, "rev-parse", "HEAD"))
 			if tc.design {
