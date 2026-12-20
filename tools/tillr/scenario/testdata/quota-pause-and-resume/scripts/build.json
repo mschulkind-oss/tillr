@@ -141,7 +141,7 @@
       "id": "two-resume-after-quota-pause-work",
       "when": {
         "node": "work",
-        "session_mode": "resume",
+        "prompt_contains": "same attempt",
         "worktree_file_contains": {
           "path": "pkg/two.txt",
           "contains": "two-done"
