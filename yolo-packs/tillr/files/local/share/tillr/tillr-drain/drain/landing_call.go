@@ -396,7 +396,9 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	switch offer.toolName() {
 	case "obstacle":
 		if offer.Base != base {
-			return landingCall{}, Externalf("obstacle call for %s does not match its staged base", rec.RunID)
+			// A base that moved under the worker is a no-op refusal the lane retries,
+			// not a settle fault (as for a commit offer on a moved base).
+			return landingCall{}, &landingOfferMismatchError{RunID: rec.RunID}
 		}
 		obs := obstacleFromOffer(offer.Obstacle)
 		if obs.Problem != "" {

@@ -1322,6 +1322,24 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		}
 	})
 
+	t.Run("intake retries an obstacle naming a moved base without settle-failed", func(t *testing.T) {
+		_, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+		base := l.laneBase(d.LaneID)
+		dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
+		if err := writeLandingArtifact(dir, landingOfferFile, landingOffer{
+			CallID:   "call-obstacle-moved-base",
+			Tool:     "obstacle",
+			Base:     "0000000000000000000000000000000000000000",
+			Obstacle: &landingOfferObstacle{Kind: "definition", Fields: map[string]string{"question": "q"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
+		if err != nil || got != landingOfferMissingCommit {
+			t.Fatalf("intakeLandingOffer(obstacle on moved base) = (%v, %v), want (%v, nil): a no-op retry, not a settle fault", got, err, landingOfferMissingCommit)
+		}
+	})
+
 	t.Run("recovers automatically on retry without settle-failed hold", func(t *testing.T) {
 		runCtx, cancel := context.WithTimeout(ctx, hangGuard)
 		defer cancel()
