@@ -393,3 +393,16 @@ Time Goodput telemetry (coordinated with the `dotfiles` footer).
 Inbound roadmap edits are made directly by the whale after judgment (never via blind external-ticket automation), and external coordination uses `origin-watch` without embedding any tillr markers or tracker IDs in repository documents.
 
 *Enforced by:* `tools/tillr-bridge/originwatch` and [Headless roadmap sync](../design/headless-roadmap-sync.md).
+
+### 3.10 Every alarm names its responder, or it is not an alarm
+*Settled 2026-12-19.* The owner's words:
+
+> "For every alarm that we can fire, we need to name exactly what the next step is on that: what agent, with what instructions, and what authority is going to do what. If we cannot name that, we should not have the alarm."
+
+An alarm kind that cannot name the agent that acts next, the instructions it follows, the
+authority it acts under, and the concrete action it takes is retired or converted into one that
+can. Waiting for the next success is not a responder.
+
+*Enforced by:* not yet built. [Alarm responders](../design/alarm-responders.md) specifies the
+responder record for the alarms in `tools/tillr-drain/alarms` and the test that refuses an alarm
+kind without one.
