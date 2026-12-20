@@ -163,7 +163,7 @@ func CriterionReplacementsForItem(r *store.Reader, itemID string) (map[string][]
 	if err != nil || !ok {
 		return out, err
 	}
-	rows, err := r.Query(`SELECT amendment_id, criterion_id, action, old_text, new_text, reason FROM request_criterion_replacements WHERE item_id=? ORDER BY criterion_id`, itemID)
+	rows, err := r.Query(`SELECT amendment_id, criterion_id, action, old_text, new_text, reason FROM request_criterion_replacements WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), itemID)
 	if err != nil {
 		return nil, err
 	}

@@ -168,6 +168,7 @@ item-symbol itemmeta ReadBlockedWaitingOn
 item-symbol itemmeta ReadBlockedWaitingOnForItems
 item-symbol itemmeta ReadCommentReceipt
 item-symbol itemmeta ReadWaitingOn
+item-symbol itemmeta SortCriteria
 item-symbol itemmeta StateBlocked
 item-symbol itemmeta StateClosed
 item-symbol itemmeta StateInQueue

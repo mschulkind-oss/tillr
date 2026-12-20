@@ -2,7 +2,6 @@ package amendment
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -23,7 +22,7 @@ func AnswerText(am item.Amendment) string {
 		for id := range s.Criteria {
 			ids = append(ids, id)
 		}
-		sort.Strings(ids)
+		item.SortCriteria(ids, func(s string) string { return s })
 		b.WriteString("\nCriteria (the amended text replaces the criterion of the same ID):")
 		for _, id := range ids {
 			c := s.Criteria[id]

@@ -37,3 +37,45 @@ func TestItemRouteOrdersCriteriaNaturally(t *testing.T) {
 		}
 	}
 }
+
+// TestItemRouteOrdersReplacedCriteriaNaturally checks that amendments[].replaced_criteria sort
+// c1, c2, c10, c16 by criterion number, not lexically (where c10 would sort before c2).
+func TestItemRouteOrdersReplacedCriteriaNaturally(t *testing.T) {
+	h := newServeHarness(t)
+	h.seed(item.SeedItem{ItemID: "item-rep-order", Title: "Replaced order", State: "in-queue"})
+	h.exec(`CREATE TABLE IF NOT EXISTS request_amendments (
+		amendment_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, seq INTEGER NOT NULL, design_run_id TEXT NOT NULL,
+		call_ids_json TEXT NOT NULL, statement_json TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL
+	)`)
+	h.exec(`CREATE TABLE IF NOT EXISTS request_criterion_replacements (
+		amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, criterion_id TEXT NOT NULL, action TEXT NOT NULL,
+		old_text TEXT NOT NULL, new_text TEXT NOT NULL DEFAULT '', followup_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL,
+		PRIMARY KEY(amendment_id, criterion_id)
+	)`)
+	h.exec(`INSERT INTO request_amendments(amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+		VALUES ('amend-rep','item-rep-order',1,'run-d1','[]','{}','h1','2026-12-01T10:00:00Z')`)
+	h.exec(`INSERT INTO request_criterion_replacements(amendment_id, item_id, criterion_id, action, old_text, new_text, reason)
+		VALUES ('amend-rep','item-rep-order','c16','replace','o16','n16','F'),
+		       ('amend-rep','item-rep-order','c10','replace','o10','n10','F'),
+		       ('amend-rep','item-rep-order','c2','replace','o2','n2','F'),
+		       ('amend-rep','item-rep-order','c1','replace','o1','n1','F')`)
+
+	status, body, raw := h.get("/api/v1/items/item-rep-order")
+	if status != http.StatusOK {
+		t.Fatalf("status=%d raw=%s", status, raw)
+	}
+	ams := body["data"].(map[string]any)["amendments"].([]any)
+	if len(ams) != 1 {
+		t.Fatalf("expected 1 amendment, got %d: %s", len(ams), raw)
+	}
+	reps := ams[0].(map[string]any)["replaced_criteria"].([]any)
+	want := []string{"c1", "c2", "c10", "c16"}
+	if len(reps) != len(want) {
+		t.Fatalf("expected %d replaced criteria, got %d: %s", len(want), len(reps), raw)
+	}
+	for i, r := range reps {
+		if got := r.(map[string]any)["criterion_id"]; got != want[i] {
+			t.Fatalf("replaced_criteria[%d] = %v, want %s: %s", i, got, want[i], raw)
+		}
+	}
+}

@@ -3633,7 +3633,7 @@ func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView
 	if hasReplacements {
 		rows, err := r.Query(
 			`SELECT amendment_id, criterion_id, action, old_text, new_text, followup_id, reason
-			 FROM request_criterion_replacements WHERE item_id=? ORDER BY criterion_id`, itemID,
+			 FROM request_criterion_replacements WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), itemID,
 		)
 		if err != nil {
 			return nil, nil, err

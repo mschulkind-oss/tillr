@@ -238,6 +238,7 @@ SetStateWithReceipt
 ShimBypassJustified
 ShimBypassReview
 SingleWorkerWorkflow
+SortCriteria
 SplitCall
 SplitCallKind
 SplitCallStatusAmended

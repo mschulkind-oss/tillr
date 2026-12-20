@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -729,7 +730,7 @@ func readItemSplitView(r *store.Reader, id string) (*itemSplitView, error) {
 		for cid := range parentSt.Coverage {
 			cids = append(cids, cid)
 		}
-		sort.Strings(cids)
+		itemmeta.SortCriteria(cids, func(s string) string { return s })
 		for _, cid := range cids {
 			entries := make([]splitCoverageEntryView, 0, len(parentSt.Coverage[cid]))
 			for _, e := range parentSt.Coverage[cid] {
