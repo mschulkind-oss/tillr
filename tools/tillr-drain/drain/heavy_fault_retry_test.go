@@ -95,10 +95,44 @@ func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.heavyState.WG.Wait()
-	if got := heavyGit(t, root, "rev-parse", GreenRef); got != tip || calls.Load() != faultAttempts+1 {
-		t.Fatalf("green=%s calls=%d log=%s", got, calls.Load(), log.String())
+	if got := heavyGit(t, root, "rev-parse", GreenRef); got != base || calls.Load() != faultAttempts {
+		t.Fatalf("green=%s calls=%d log=%s, want circuit-breaker hold after one automatic retry", got, calls.Load(), log.String())
+	}
+	if !strings.Contains(log.String(), "circuit breaker") {
+		t.Fatalf("circuit breaker was not reported loudly: %s", log.String())
 	}
 	assertFaultEvents(faultAttempts)
+}
+
+func TestHeavyUnknownProofStopsAfterOneAutomaticRetry(t *testing.T) {
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	tip := heavyCommit(t, root, "unknown")
+	s, err := store.InitFixture(context.Background(), filepath.Join(scratchUnderDurable(t), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	recordFixtureLandings(t, s.Path(), tip)
+	var calls atomic.Int32
+	steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+		calls.Add(1)
+		return nil, nil
+	}}
+	var log strings.Builder
+	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: &log}}
+	for i := 0; i < 3; i++ {
+		if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyState.WG.Wait()
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("unknown heavy proofs ran %d times, want initial proof plus one retry", calls.Load())
+	}
+	if !strings.Contains(log.String(), "circuit breaker") {
+		t.Fatalf("unknown ceiling did not escalate loudly: %s", log.String())
+	}
 }
 
 func TestHeavyStatusLineNamesFailingChecks(t *testing.T) {

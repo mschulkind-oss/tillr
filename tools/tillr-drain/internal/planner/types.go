@@ -286,6 +286,7 @@ type Decision struct {
 	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
 	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
 	FilingRead            bool                   `json:"filing_read,omitempty"`
+	AuxiliaryFingerprint  string                 `json:"auxiliary_fingerprint,omitempty"`
 	RewriteWorkflow       *flowgraph.Workflow    `json:"rewrite_workflow,omitempty"`
 	RewriteNodeIndex      int                    `json:"rewrite_node_index,omitempty"`
 	RewriteNodeBase       string                 `json:"rewrite_node_base,omitempty"`

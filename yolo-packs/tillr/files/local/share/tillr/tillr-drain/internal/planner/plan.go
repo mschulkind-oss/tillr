@@ -569,6 +569,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]VerifyRepeatedUnfixed
 	var circuitBreakers map[string]runhistory.CircuitBreakerState
+	var auxiliaryAttempts map[string]map[string]int
 	var splits map[string]item.SplitStatement
 	leasedLanes := maps.Clone(lanes)
 	if err := readTx(func(r *store.Reader) error {
@@ -690,6 +691,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		}
 		circuitBreakers, err = runhistory.ReadCircuitBreakerStatesForItems(r, openItemIDs)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		auxiliaryAttempts, err = readAuxiliaryAttemptCounts(r, openItemIDs)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1155,6 +1160,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			pendingLeftUndone:   pendingLeftUndone,
 			repeatedUnfixed:     repeatedUnfixed,
 			circuitBreakers:     circuitBreakers,
+			auxiliaryAttempts:   auxiliaryAttempts,
 			splitStatements:     splits,
 			SplitParts:          splitParts,
 			Shut:                shut,
@@ -2704,6 +2710,7 @@ type Planner struct {
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	repeatedUnfixed      map[string]VerifyRepeatedUnfixed
 	circuitBreakers      map[string]runhistory.CircuitBreakerState
+	auxiliaryAttempts    map[string]map[string]int
 	splitStatements      map[string]item.SplitStatement
 	SplitParts           map[string]item.SplitPartMembership
 	inputs               map[string]*runhistory.RunInputs
@@ -3262,6 +3269,60 @@ func (p *planner) circuitBreakerTripped(itemID string) bool {
 	return ok && cb.Tripped
 }
 
+const AuxiliaryAttemptKind = "drain.auxiliary-attempt"
+
+// AuxiliaryFailureCount returns failures since the latest explicit retry for one
+// stable auxiliary fingerprint. Amendment/call identity changes the fingerprint.
+func (p *planner) AuxiliaryFailureCount(itemID, family, fingerprint, outcome string) int {
+	return p.auxiliaryAttempts[itemID][family+"\x00"+fingerprint+"\x00"+outcome]
+}
+
+func (p *planner) AuxiliaryCapReached(itemID, family, fingerprint, outcome string, ceiling int) bool {
+	return ceiling > 0 && p.AuxiliaryFailureCount(itemID, family, fingerprint, outcome) >= ceiling
+}
+
+func readAuxiliaryAttemptCounts(r *store.Reader, itemIDs []string) (map[string]map[string]int, error) {
+	out := make(map[string]map[string]int, len(itemIDs))
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	want := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		want[id] = true
+		out[id] = map[string]int{}
+	}
+	rows, err := r.Query(`SELECT e.object_id, e.payload FROM events e
+ WHERE e.kind=? AND json_valid(e.payload)
+ AND e.seq > COALESCE((SELECT MAX(reset.seq) FROM events reset
+   WHERE reset.object_type='item' AND reset.object_id=e.object_id
+     AND (reset.kind='drain.retry' OR (reset.kind='drain.retry.design'
+       AND COALESCE(json_extract(reset.payload,'$.requested_by'),'')<>'design'))),0)
+ ORDER BY e.seq`, AuxiliaryAttemptKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var itemID, raw string
+		if err := rows.Scan(&itemID, &raw); err != nil {
+			return nil, err
+		}
+		if !want[itemID] {
+			continue
+		}
+		var a struct {
+			Family      string `json:"family"`
+			Fingerprint string `json:"fingerprint"`
+			Outcome     string `json:"outcome"`
+		}
+		if err := json.Unmarshal([]byte(raw), &a); err != nil {
+			return nil, err
+		}
+		out[itemID][a.Family+"\x00"+a.Fingerprint+"\x00"+a.Outcome]++
+	}
+	return out, rows.Err()
+}
+
 func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	lc := lifecycleFor(p.rules(), item.Kind)
 	decision := Decision{ItemID: item.ItemID, Kind: item.Kind, IntakeSource: item.IntakeSource, Seat: item.Seat}
@@ -3494,7 +3555,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		// operator is the mover (holdrules "repeating-call").
 		decision.Action, decision.Reason = drainmodel.ActionHold, runhistory.ReasonRepeatingCall
 		decision.SupersedesRunID = repeated.RunID
-	case retry == nil && decision.ConflictID == "" && p.circuitBreakerTripped(item.ItemID):
+	case retry == nil && p.circuitBreakerTripped(item.ItemID):
 		cb := p.circuitBreakers[item.ItemID]
 		decision.Action, decision.Reason = drainmodel.ActionHold, cb.Reason()
 		decision.SupersedesRunID = p.Latest[item.ItemID]

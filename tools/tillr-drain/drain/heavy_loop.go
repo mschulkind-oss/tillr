@@ -101,7 +101,58 @@ func (l *Loop) faultRetryOwed(ctx context.Context, tip string) bool {
 	l.heavyState.Mu.Lock()
 	retried := l.heavyState.FaultRetried == tip
 	l.heavyState.Mu.Unlock()
-	return !retried && l.heavyFaultOpen(ctx)
+	count, err := l.heavyFaultCount(ctx, tip)
+	return err == nil && !retried && count == 1 && l.heavyFaultOpen(ctx)
+}
+
+// heavyFaultCount is process-independent so a loop restart cannot reset a proof's
+// one automatic retry. Faults are fingerprinted by tip and the latest detail.
+func (l *Loop) heavyFaultCount(ctx context.Context, tip string) (int, error) {
+	if l == nil || l.cfg.Store == "" || tip == "" {
+		return 0, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return 0, err
+	}
+	defer s.Close()
+	var detail string
+	var count int
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		latestErr := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),'')
+ FROM events WHERE kind='drain.heavy-fault' AND COALESCE(json_extract(payload,'$.tip_sha'),'')=?
+ ORDER BY seq DESC LIMIT 1`, tip).Scan(&detail)
+		if errors.Is(latestErr, sql.ErrNoRows) {
+			return nil
+		}
+		if latestErr != nil {
+			return latestErr
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.heavy-fault'
+ AND COALESCE(json_extract(payload,'$.tip_sha'),'')=? AND COALESCE(json_extract(payload,'$.detail'),'')=?`, tip, detail).Scan(&count)
+	})
+	return count, err
+}
+
+func (l *Loop) heavyFaultCeilingReached(ctx context.Context, tip string) bool {
+	count, err := l.heavyFaultCount(ctx, tip)
+	if err != nil || count >= 2 {
+		return err == nil && count >= 2 && l.heavyFaultOpen(ctx)
+	}
+	if !l.heavyFaultOpen(ctx) || tip == "" {
+		return false
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	moving := false
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),'') LIKE 'heavy proof circuit breaker: trunk moved after two consecutive proved tips%' FROM events
+ WHERE kind='drain.heavy-fault' ORDER BY seq DESC LIMIT 1`).Scan(&moving)
+	})
+	return moving
 }
 
 // heavyFaultOpen reports whether the heavy-fault alarm is open.
@@ -156,6 +207,15 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
 	faultRetry := false
 	if !alreadyRunningDetached && tip != "" {
+		if l.heavyFaultCeilingReached(ctx, tip) {
+			l.reportf("loop: heavy proof circuit breaker: tip %s exhausted its one automatic retry; whale escalation remains active\n", shortSHA(tip))
+			l.heavyState.Mu.Lock()
+			if !l.heavyState.Running {
+				l.heavyState.Attempted = tip
+			}
+			l.heavyState.Mu.Unlock()
+			return nil
+		}
 		faultRetry = l.faultRetryOwed(ctx, tip)
 		if due, _ := l.heavyCadenceDue(ctx, tip); !due && !faultRetry {
 			return nil
@@ -257,6 +317,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					hold.Close()
 					err = errRestartPending
 				}
+			}
+			if err == nil && len(out.Runs) > 0 && out.Runs[len(out.Runs)-1].Result == "unknown" {
+				err = Externalf("heavy proof ended unknown without a verdict")
 			}
 			if err != nil {
 				if heavyrun.IsHeavyCancelled(err) || heavyCtx.Err() != nil || errors.Is(err, errRestartPending) {
@@ -838,6 +901,9 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		}
 		if err == nil {
 			err = l.settleDetachedHeavyProof(heavyCtx, handle.dir, done)
+		}
+		if err == nil && len(done.Attempt.Runs) > 0 && done.Attempt.Runs[len(done.Attempt.Runs)-1].Result == "unknown" {
+			err = Externalf("heavy proof ended unknown without a verdict")
 		}
 		if err != nil {
 			if heavyrun.IsHeavyCancelled(err) || heavyCtx.Err() != nil || errors.Is(err, errRestartPending) {

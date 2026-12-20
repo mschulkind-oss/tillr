@@ -61,6 +61,23 @@ func TestHeavyCoalescesLandingsAndHasOneWriter(t *testing.T) {
 		t.Fatalf("green=%s", green)
 	}
 }
+func TestHeavyCapsConsecutiveMovingTips(t *testing.T) {
+	root, base := heavyRepo(t)
+	var tips int
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		tips++
+		heavyCommit(t, root, fmt.Sprintf("move-%d", tips))
+		return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+	})
+	out, err := runner.RunAttempt(context.Background(), base)
+	if err == nil || !strings.Contains(err.Error(), "trunk moved after two consecutive proved tips") {
+		t.Fatalf("moving-tip attempt err=%v", err)
+	}
+	if tips != 2 || len(out.Runs) != 2 {
+		t.Fatalf("proofs=%d runs=%d, want exactly two", tips, len(out.Runs))
+	}
+}
+
 func TestHeavyRefusesRewrittenGreenAndCAS(t *testing.T) {
 	root, base := heavyRepo(t)
 	tip := heavyCommit(t, root, "new")

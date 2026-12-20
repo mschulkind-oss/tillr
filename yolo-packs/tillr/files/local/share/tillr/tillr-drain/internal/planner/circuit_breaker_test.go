@@ -92,6 +92,12 @@ func TestPlannerCircuitBreakerEscalatesToWhaleAndResets(t *testing.T) {
 				return err
 			}
 		}
+		if err := item.RecordConflict(tx, item.Conflict{
+			ConflictID: "answered-conflict", ItemID: "item-4fail", RunID: "run-item-4fail-a4",
+			Text: "answered automatically", Status: "answered", WaitingOn: "build", AnswerHead: "deadbeef",
+		}, baseAt.Add(4*time.Minute)); err != nil {
+			return err
+		}
 		for _, lane := range []string{"lane-1", "lane-2"} {
 			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state) VALUES (?, 'free')`, lane); err != nil {
 				return err

@@ -226,6 +226,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			activeStop()
 		}
 	}()
+	completedTips := 0
 	for {
 		if err = ctx.Err(); err != nil {
 			return out, context.Cause(ctx)
@@ -496,6 +497,14 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		}
 		stopRunning()
 		out.Runs = append(out.Runs, run)
+		completedTips++
+		if e == nil && run.Result == "unknown" && len(run.Checks) == 0 {
+			detail := run.Detail
+			if detail == "" {
+				detail = "heavy proof ended unknown without a verdict"
+			}
+			e = Externalf("%s", detail)
+		}
 		if e == nil && run.Result != "unknown" {
 			out.PendingTip = ""
 		}
@@ -516,6 +525,9 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		}
 		if newest == tip {
 			return out, nil
+		}
+		if completedTips >= 2 {
+			return out, Externalf("heavy proof circuit breaker: trunk moved after two consecutive proved tips (last %s, newest %s)", ShortSHA(tip), ShortSHA(newest))
 		}
 		if skip, serr := heavy.IsTrunkProofDisableCommit(ctx, r.Root, newest); serr == nil && skip {
 			return out, nil
