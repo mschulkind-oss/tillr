@@ -2,14 +2,14 @@
 title: "Catching same-tool documentation and contract regressions in the pre-merge gate without undoing drain proof deferral"
 status: accepted
 stage: CURRENT
-updated: 2026-12-08
+updated: 2026-12-20
 tags:
   - tillr
   - drain
   - gate
   - go-affected
   - testing
-  - design
+  - reference
 summary: "Reads the pre-merge gate verdicts and go-affected logs for the five 2026-11-27 landings that passed the fast gate and failed the trunk proof in the same tool they changed (showing all five failed checks/tests were outside the affected set rather than skipped or broken by merge), grounds both gaps against HEAD, settles Option A under OQ-FGM1 (pruned under the open-question gate in 8c74bf50), and records both companion-plan tasks built on main (fgm1 static tillrdocs checks wired into go-affected in 0459d0c9; fgm2 four fast drain contract tests moved to root tools/tillr-drain in a94590d0)."
 depends-on:
   - ../design/landing-principles.md

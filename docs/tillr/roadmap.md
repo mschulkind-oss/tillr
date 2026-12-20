@@ -899,8 +899,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 12. [Catching same-tool documentation and contract regressions in the pre-merge gate](../reference/fast-gate-same-tool-proof-misses.md):
     ahead of the larger test-caching and flaky-judgment builds because wiring static documentation
     checks and fast drain contract tests into pre-merge selection is a small change that stops
-    landings from turning the trunk proof red in the tool they edited. The build waits on the
-    owner's pre-merge gate choice.
+    landings from turning the trunk proof red in the tool they edited. Built on `main`: the zero-build
+    docs checks are wired into `go-affected` in `0459d0c9` and the fast hold-reason contract tests in
+    `a94590d0`, under [`OQ-FGM1`](../reference/fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A
+    (pruned in `8c74bf50`); the design graduated to `docs/reference/` in `de797b69`, with retired
+    companion-plan links removed in `4c4563fa`.
 
 14. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
     built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
