@@ -54,30 +54,9 @@ func (e SeatEscalation) AppliesTo(p *Policy) bool {
 	return ok
 }
 
-// NextSeatBackend answers the next backend after from in a seat's ordered policy
-// list. It is deliberately generic: no model names or tier classes are embedded.
-// A singleton or unmapped seat has no stronger rung.
-func (p Policy) NextSeatBackend(seat, from string) string {
-	if seat == "" {
-		seat = "build"
-	}
-	list := p.SeatList(seat)
-	for i, name := range list {
-		if name == from {
-			if i+1 < len(list) {
-				return list[i+1]
-			}
-			return ""
-		}
-	}
-	if len(list) > 1 && from == "" {
-		return list[1]
-	}
-	return ""
-}
-
-// EscalationNext answers the backend after `from` on the deprecated obstacle
-// escalation list that the item has not yet named a seat obstacle on.
+// EscalationNext answers the backend after `from` on the seat's escalation list that the
+// item has not yet named a seat obstacle on, or "" when the list is spent or the seat has
+// none. A backend the list does not hold starts the climb at the list's head.
 func (p Policy) EscalationNext(seat, from string, tried map[string]bool) string {
 	if seat == "" {
 		seat = "build"

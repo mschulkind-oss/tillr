@@ -425,14 +425,19 @@ func holdAuxiliaryAgentCap(p *planner, d *Decision) {
 }
 
 func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
+	fingerprint := splitCallFingerprint(sc)
+	if d := auxiliaryCapHold(p, row.ItemID, auxSplitCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
+		return d
+	}
 	d := Decision{
-		ItemID:    row.ItemID,
-		Seat:      "design",
-		Attempt:   p.NextAttempt(row.ItemID),
-		From:      "held",
-		Action:    ActionHold,
-		Reason:    ReasonSplitCallDesign,
-		SplitCall: &sc,
+		ItemID:               row.ItemID,
+		Seat:                 "design",
+		Attempt:              p.NextAttempt(row.ItemID),
+		From:                 "held",
+		Action:               ActionHold,
+		Reason:               ReasonSplitCallDesign,
+		SplitCall:            &sc,
+		AuxiliaryFingerprint: fingerprint,
 	}
 	switch {
 	case p.Policy == nil:
@@ -478,52 +483,19 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 }
 
 func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) Decision {
-	if p.Policy != nil {
-		current := ru.PreviousBackend
-		if current == "" {
-			if list := p.Policy.SeatList("build"); len(list) > 0 {
-				current = list[0]
-			}
-		}
-		if next := p.Policy.NextSeatBackend("build", current); next != "" {
-			d := Decision{
-				ItemID: row.ItemID, Seat: "build", Attempt: p.NextAttempt(row.ItemID),
-				From: "held", Action: ActionDispatch, Reason: ReasonVerifyRepeatedUnfixed,
-				RepeatedUnfixed: &ru,
-			}
-			if !policyHasBackend(p.Policy, next) || !p.Policy.SeatMayStart(row.ItemID, "build", next, p.Shut) {
-				d.Action, d.From, d.DeferredBy = ActionHold, "held", next
-				identifyDecision(&d)
-				return d
-			}
-			if p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches {
-				identifyDecision(&d)
-				return d
-			}
-			lane, ok := p.FreeLaneForItem(row.ItemID, row.Express)
-			if !ok {
-				identifyDecision(&d)
-				return d
-			}
-			p.AssignLane(lane)
-			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
-			d.SelectSeat = false
-			d.RunRequest = p.Request(row.ItemID, lane, next)
-			stampDecisionRequest(d, d.RunRequest)
-			p.ClaimAgentSlotFor(row.Express, false, false, lane, d.RunRequest.RunID, row.ItemID, next, "build")
-			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
-			identifyDecision(&d)
-			return d
-		}
+	fingerprint := repeatedUnfixedFingerprint(ru)
+	if d := auxiliaryCapHold(p, row.ItemID, auxRepeatedUnfixed, fingerprint, auxOutcomeEscalation+"=2"); d.Action != "" {
+		return d
 	}
 	d := Decision{
-		ItemID:          row.ItemID,
-		Seat:            "design",
-		Attempt:         p.NextAttempt(row.ItemID),
-		From:            "held",
-		Action:          ActionHold,
-		Reason:          ReasonVerifyRepeatedUnfixed,
-		RepeatedUnfixed: &ru,
+		ItemID:               row.ItemID,
+		Seat:                 "design",
+		Attempt:              p.NextAttempt(row.ItemID),
+		From:                 "held",
+		Action:               ActionHold,
+		Reason:               ReasonVerifyRepeatedUnfixed,
+		RepeatedUnfixed:      &ru,
+		AuxiliaryFingerprint: fingerprint,
 	}
 	switch {
 	case p.Policy == nil:
@@ -566,6 +538,13 @@ func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) 
 }
 
 func (l *Loop) settleRepeatedUnfixedRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	fingerprint := decision.AuxiliaryFingerprint
+	if fingerprint == "" && decision.RepeatedUnfixed != nil {
+		fingerprint = repeatedUnfixedFingerprint(*decision.RepeatedUnfixed)
+	}
+	if err := l.recordAuxiliaryAttempt(ctx, request.ItemID, auxRepeatedUnfixed, fingerprint, auxOutcomeEscalation, request.RunID, "repeated-unfixed diagnosis dispatched", at); err != nil {
+		return laneOutcome{err: err}
+	}
 	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "repeated-unfixed design run failed")}
 	}
@@ -658,11 +637,29 @@ func (l *Loop) recordSplitCallRejection(ctx context.Context, itemID, designRunID
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		return item.RecordSplitRejection(ctx, tx, itemID, designRunID, reason)
+		if err := item.RecordSplitRejection(ctx, tx, itemID, designRunID, reason); err != nil {
+			return err
+		}
+		pending, err := item.PendingSplitCall(tx.Reader(), itemID)
+		if err != nil {
+			return err
+		}
+		fingerprint := auxiliaryHash(auxSplitCall, itemID, designRunID)
+		if pending != nil {
+			fingerprint = splitCallFingerprint(*pending)
+		}
+		return appendEffect(tx, auxiliaryAttemptKind, itemID, auxiliaryAttempt{Family: auxSplitCall, Fingerprint: fingerprint, Outcome: auxOutcomeFailure, RunID: designRunID, Detail: reason}, time.Now().UTC())
 	})
 }
 
 func (l *Loop) settleSplitCallUnanswered(ctx context.Context, decision Decision, request run.Request, lane, outcome string, at time.Time) laneOutcome {
+	fingerprint := decision.AuxiliaryFingerprint
+	if fingerprint == "" && decision.SplitCall != nil {
+		fingerprint = splitCallFingerprint(*decision.SplitCall)
+	}
+	if err := l.recordAuxiliaryAttempt(ctx, request.ItemID, auxSplitCall, fingerprint, auxOutcomeFailure, request.RunID, outcome, at); err != nil {
+		return laneOutcome{err: err}
+	}
 	sc := *decision.SplitCall
 	conflictID := fmt.Sprintf("split-call-%d", sc.CallID)
 	if sc.CallID == 0 {
@@ -1020,15 +1017,20 @@ func rewriteCallSeat(p *planner, row itemRow, rc item.RewriteCall) string {
 }
 
 func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
+	fingerprint := rewriteCallFingerprint(rc)
+	if d := auxiliaryCapHold(p, row.ItemID, auxRewriteCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
+		return d
+	}
 	seat := rewriteCallSeat(p, row, rc)
 	d := Decision{
-		ItemID:      row.ItemID,
-		Seat:        seat,
-		Attempt:     p.NextAttempt(row.ItemID),
-		From:        "held",
-		Action:      ActionHold,
-		Reason:      ReasonRewriteCallDesign,
-		RewriteCall: &rc,
+		ItemID:               row.ItemID,
+		Seat:                 seat,
+		Attempt:              p.NextAttempt(row.ItemID),
+		From:                 "held",
+		Action:               ActionHold,
+		Reason:               ReasonRewriteCallDesign,
+		RewriteCall:          &rc,
+		AuxiliaryFingerprint: fingerprint,
 	}
 	if work != nil && work.Decision.Workflow != nil {
 		d.RewriteWorkflow = work.Decision.Workflow
@@ -1086,7 +1088,21 @@ func (l *Loop) recordRewriteRejection(ctx context.Context, itemID, callID, desig
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		return recordRewriteCallRejection(ctx, tx, itemID, callID, designRunID, reason, at)
+		if err := recordRewriteCallRejection(ctx, tx, itemID, callID, designRunID, reason, at); err != nil {
+			return err
+		}
+		calls, err := item.RewriteCalls(tx.Reader(), itemID)
+		if err != nil {
+			return err
+		}
+		fingerprint := auxiliaryHash(auxRewriteCall, callID)
+		for _, call := range calls {
+			if call.CallID == callID {
+				fingerprint = rewriteCallFingerprint(call)
+				break
+			}
+		}
+		return appendEffect(tx, auxiliaryAttemptKind, itemID, auxiliaryAttempt{Family: auxRewriteCall, Fingerprint: fingerprint, Outcome: auxOutcomeFailure, RunID: designRunID, Detail: reason}, at)
 	})
 }
 
@@ -1111,6 +1127,13 @@ func (l *Loop) readRewriteAnswerFiles(lane, runID string) (amendRaw, splitRaw []
 }
 
 func (l *Loop) settleRewriteCallUnanswered(ctx context.Context, decision Decision, request run.Request, lane, outcome string, at time.Time) laneOutcome {
+	fingerprint := decision.AuxiliaryFingerprint
+	if fingerprint == "" && decision.RewriteCall != nil {
+		fingerprint = rewriteCallFingerprint(*decision.RewriteCall)
+	}
+	if err := l.recordAuxiliaryAttempt(ctx, request.ItemID, auxRewriteCall, fingerprint, auxOutcomeFailure, request.RunID, outcome, at); err != nil {
+		return laneOutcome{err: err}
+	}
 	rc := *decision.RewriteCall
 	conflictID := "rewrite-call-" + rc.CallID
 	block := evidenceDigest(rc.Evidence, "")
@@ -1944,14 +1967,19 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 }
 
 func filingReadDecision(p *planner, row itemRow) Decision {
+	fingerprint := filingReadFingerprint(row, p.FiledRequestWords[row.ItemID])
+	if d := auxiliaryCapHold(p, row.ItemID, auxFilingRead, fingerprint, auxOutcomeFailure+"=1", auxOutcomeMalformed+"=2"); d.Action != "" {
+		return d
+	}
 	d := Decision{
-		ItemID:     row.ItemID,
-		Seat:       item.SeatScout,
-		Attempt:    p.NextAttempt(row.ItemID),
-		From:       "held",
-		Action:     ActionHold,
-		Reason:     ReasonFilingRead,
-		FilingRead: true,
+		ItemID:               row.ItemID,
+		Seat:                 item.SeatScout,
+		Attempt:              p.NextAttempt(row.ItemID),
+		From:                 "held",
+		Action:               ActionHold,
+		Reason:               ReasonFilingRead,
+		FilingRead:           true,
+		AuxiliaryFingerprint: fingerprint,
 	}
 	switch {
 	case p.Policy == nil:
@@ -2010,15 +2038,19 @@ func (l *Loop) readFilingReadOutput(lane, runID string) []byte {
 }
 
 func (l *Loop) settleFilingReadRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	fingerprint := decision.AuxiliaryFingerprint
 	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
+		if err := l.recordAuxiliaryAttempt(ctx, request.ItemID, auxFilingRead, fingerprint, auxOutcomeFailure, request.RunID, "filing read run failed", at); err != nil {
+			return laneOutcome{err: err}
+		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "filing read run failed")}
 	}
 	raw := l.readFilingReadOutput(lane, request.RunID)
 	res, err := parseFilingReadResult(raw)
 	if err != nil {
 		detail := "malformed filing-read output: " + err.Error()
-		if holdErr := l.holdItemFault(ctx, Candidate{ItemID: request.ItemID, RunID: request.RunID, LaneID: lane}, ReasonSettleFailed, detail); holdErr != nil && asItemTerminal(holdErr) == nil {
-			return laneOutcome{err: holdErr}
+		if attemptErr := l.recordAuxiliaryAttempt(ctx, request.ItemID, auxFilingRead, fingerprint, auxOutcomeMalformed, request.RunID, detail, at); attemptErr != nil {
+			return laneOutcome{err: attemptErr}
 		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), detail)}
 	}

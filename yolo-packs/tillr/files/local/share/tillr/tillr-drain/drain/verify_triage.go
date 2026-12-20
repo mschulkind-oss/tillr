@@ -301,15 +301,10 @@ SELECT COALESCE(e.object_id,''), e.payload, e.seq > boundary.seq FROM events e C
 		}
 	}
 	if repeat != "" {
-		var previousBackend string
-		if prevInCycleRunID != "" {
-			_ = r.QueryRow(`SELECT backend FROM seat_dispatches WHERE run_id=?`, prevInCycleRunID).Scan(&previousBackend)
-		}
 		signalA = &verifyRepeatedUnfixed{
 			ItemID:          itemID,
 			RunID:           runID,
 			PreviousRunID:   prevInCycleRunID,
-			PreviousBackend: previousBackend,
 			RepeatedFinding: repeat,
 			CurrentVerdict:  current,
 		}
