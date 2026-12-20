@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/extract"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -212,7 +213,7 @@ func RetireRunStagedForDefectInTx(tx *store.Tx, defectID string, at time.Time) (
 	command := extractDefectCommand(title)
 	if command == "" {
 		var critText string
-		_ = tx.QueryRow(`SELECT COALESCE(text,'') FROM item_criteria WHERE item_id = ? LIMIT 1`, defectID).Scan(&critText)
+		_ = tx.QueryRow(`SELECT COALESCE(text,'') FROM item_criteria WHERE item_id = ? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id")+` LIMIT 1`, defectID).Scan(&critText)
 		command = extractDefectCommandFromCriterion(critText)
 	}
 

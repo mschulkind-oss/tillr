@@ -126,3 +126,49 @@ func TestSettleLandedReportsFlaglessDefaultActivatesImmediately(t *testing.T) {
 		t.Fatalf("origin/state = %q/%q, want run-staged/active", origin, state)
 	}
 }
+
+func TestRetireRunStagedForDefectSelectsCriterionInNaturalOrder(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	cfg := settings.WorkingMethods{WorkerActivation: item.WorkingMethodStateActive}
+	dbPath := openSettleStore(t)
+
+	e := item.WorkingMethodEntry{
+		MethodKey: "gotest/pkg-x", Summary: "Test pkg x", Commands: []string{"go test ./pkg/x"},
+		Recipe: "go test ./pkg/x", RetireWhen: "fixed",
+	}
+	if err := SettleLandedReports(ctx, dbPath, "item-a", "run-a", "sha1", []item.WorkingMethodEntry{e}, "", "", cfg, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// The defect title has no backtick command, so the command comes from item_criteria.
+	// Lexically "c10" sorts before "c2"; natural order must pick c2 (the matching command).
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, allowed_paths, updated_at) VALUES ('defect-nat001', 'fix the pkg x tests', '', 'in-queue', '[]', 1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_criteria (item_id, criterion_id, text, state) VALUES ('defect-nat001', 'c10', 'Command: ` + "`" + `go vet ./other` + "`" + `', '')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_criteria (item_id, criterion_id, text, state) VALUES ('defect-nat001', 'c2', 'Command: ` + "`" + `go test ./pkg/x` + "`" + `', '')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'defect-nat001'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	retired, err := RetireRunStagedForDefect(ctx, dbPath, "defect-nat001", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(retired) != 1 || retired[0] != "gotest/pkg-x" {
+		t.Fatalf("retired = %v, want [gotest/pkg-x]", retired)
+	}
+}
