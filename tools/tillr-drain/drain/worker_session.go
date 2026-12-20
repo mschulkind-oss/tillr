@@ -636,7 +636,7 @@ func nodeSessionDecisionIdentity(d *Decision) (nodeID, seat string, ok bool) {
 func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpec) error {
 	// An operator retry explicitly starts a fresh attempt from the retained
 	// candidate. It must not inherit a node binding from the superseded run.
-	if d != nil && d.Action == ActionRetry {
+	if d != nil && (d.Action == ActionRetry || (d.Returned != nil && d.WorkerSessionReason != "resumed-worker")) {
 		return nil
 	}
 	nodeID, seat, ok := nodeSessionDecisionIdentity(d)
