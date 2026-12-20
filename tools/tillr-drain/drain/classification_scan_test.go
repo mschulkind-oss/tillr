@@ -62,8 +62,6 @@ var slice1cDrainSites = []drainSiteRef{
 	{"drain/trunk.go", "acquitRedWithPaths"},
 	// D14
 	{"drain/trunk.go", "promoteVerdictPassInherited"},
-	// D15
-	{"drain/trunk.go", "culpritLanding"},
 	// D16
 	{"drain/trunk.go", "openFixerFor"},
 	{"drain/trunk.go", "routeTrunkFixer"},
@@ -111,12 +109,6 @@ var slice1dDrainSites = []drainSiteRef{
 	{"heavyrun/heavy.go", "OneLogged"},
 	{"heavyrun/heavy.go", "Replay"},
 	{"heavyrun/heavy_progress.go", "ReadHeavyReplay"},
-	// D27
-	{"heavyrun/heavy.go", "SearchFirstRed"},
-	{"heavyrun/heavy_attribution.go", "FindFirstRed"},
-	// D28
-	{"heavyrun/heavy_attribution.go", "RetainRedRepairs"},
-	{"heavyrun/heavy_attribution.go", "ForgetGreenAttributions"},
 	// D29
 	// D30 (heavy/status.go ReadStatus moved to tools/tillr/heavy/status.go and is scanned by tools/gate and tools/tillr-gate)
 	{"drain/heavy_loop.go", "startHeavy"},

@@ -111,6 +111,11 @@ type HeavyRun struct {
 	Detail       string       `json:"detail,omitempty"`
 }
 
+// Unknown reports that the proof ended without a verdict classification.
+func (r HeavyRun) Unknown() bool {
+	return r.Result == "unknown"
+}
+
 // ReuseCounts reports how many of the run's checks the evidence registry already held a
 // pass for (reused) and how many the run itself executed. A reused check is named in
 // ReusedChecks and is not counted twice.

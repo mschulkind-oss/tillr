@@ -307,7 +307,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					err = errRestartPending
 				}
 			}
-			if err == nil && len(out.Runs) > 0 && out.Runs[len(out.Runs)-1].Result == "unknown" {
+			if err == nil && len(out.Runs) > 0 && out.Runs[len(out.Runs)-1].Unknown() {
 				err = Externalf("heavy proof ended unknown without a verdict")
 			}
 			if err != nil {
