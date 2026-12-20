@@ -37,7 +37,7 @@ vantage:
 
 **Needs your ruling:** None. Every choice below is recorded as a designer's decision under standing rulings and standard engineering practice, and the owner may overturn any of them: `D-ETB1`–`D-ETB9` implement the 2026-12-07 operator request, and `D-ETB10` implements the 2026-12-20 filed request for machine-local activation.
 
-**Reads with:** [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md) (concrete build tasks `etb1`–`etb8`), [`tillr-intake-paths.md`](./tillr-intake-paths.md) (existing `request` and `idea` intake doors), [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) (Unix utility boundaries and exit codes), [`test-runner-adapters.md`](./test-runner-adapters.md) (sibling CLI/JSON adapter pattern), [`escalation-ladder.md`](./escalation-ladder.md) (owner/requester hold paths), and [`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md) (holding items on external blockers).
+**Reads with:** [`external-ticket-bridge-plan.md`](./external-ticket-bridge-plan.md) (concrete build tasks `etb1`–`etb8`), [`ticket-triage-and-whale-duties.md`](./ticket-triage-and-whale-duties.md) (intake authorization, real triage, roadmap placement, and duty scheduling), [`tillr-intake-paths.md`](./tillr-intake-paths.md) (existing `request` and `idea` intake doors), [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) (Unix utility boundaries and exit codes), [`test-runner-adapters.md`](./test-runner-adapters.md) (sibling CLI/JSON adapter pattern), [`escalation-ladder.md`](./escalation-ladder.md) (owner/requester hold paths), and [`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md) (holding items on external blockers).
 
 ---
 
