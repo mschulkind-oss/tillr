@@ -12,13 +12,14 @@ depends-on:
 vantage:
   status-chip: true
 design-audit:
-  content-sha256: "8fe5082b818deb20e6e4e9f7c78993a231757f2bf89b7ae2c3c825c88bf41472"
+  content-sha256: "ac039c0eecbe19c52ced4d47c6e6fa8d77e85fe6e0923de16eb840bcc9dae651"
   open-oqs:
     - OQ-BMLT1
     - OQ-BMLT2
     - OQ-BMLT3
     - OQ-BMLT4
     - OQ-BMLT5
+    - OQ-EMS1
 ---
 
 # A blocking MCP call can replace harness-specific landing suspension
@@ -35,7 +36,7 @@ design-audit:
 
 **Start at:** [Section 3](#3-call-blocks-moves-suspension-into-the-mcp-tool) for the protocol and ownership rules. [Section 5](#5-trade-offs-and-mitigations) carries the failure cases.
 
-**Needs your ruling:** [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), [`OQ-BMLT3`](#OQ-BMLT3), [`OQ-BMLT4`](#OQ-BMLT4), [`OQ-BMLT5`](#OQ-BMLT5).
+**Needs your ruling:** [`OQ-EMS1`](#OQ-EMS1) (worker ending-call metadata bounds, raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)), plus [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), [`OQ-BMLT3`](#OQ-BMLT3), [`OQ-BMLT4`](#OQ-BMLT4), [`OQ-BMLT5`](#OQ-BMLT5).
 
 **Reads with:** [the current landing-call reference](../reference/tillr-landing-call.md) (the behavior this design replaces), [landing principles](./landing-principles.md) (the serial landing and gate invariants that stay unchanged), and the [`git-lean` charter](../../config/tillr/charters/git-lean/README.md) (the smallest rollout lane).
 
@@ -368,7 +369,21 @@ Done means an operator can inspect a run and answer all of these without opening
 
 ## 9. Open Questions
 
-1. <a id="OQ-BMLT1"></a>💬 **OQ-BMLT1: Which durable success record should close the blocked call?**
+1. <a id="OQ-EMS1"></a>💬 **OQ-EMS1: Should worker ending-call ingestion revise `D-WM3` and the `flake_claims` cap from synchronous rejection to normalization/truncation?**
+
+   <!-- vantage: question id=OQ-EMS1 leaning="Option A — revise worker ending-call ingestion across Pi, Claude MCP, and Native to normalize and UTF-8-truncate non-critical working_methods fields and cap working_methods and flake_claims lists at 3 entries while running forbidden-token hygiene checks before truncation and keeping tracked ValidateEntry strict." -->
+
+   Raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md#1-clause-1a--land-and-no_change-metadata-limits-working_methods-flake_claims) (Flapboard TILLR-221). Today [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) (enforced in [`tools/tillr-run/run/working_methods.go`](../../tools/tillr-run/run/working_methods.go), [`tools/tillr-run/backends/pi/working_methods.ts`](../../tools/tillr-run/backends/pi/working_methods.ts), [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), and [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go)) and [Section 2.1 of the landing call reference](../reference/tillr-landing-call.md#21-the-land-call) (`validateFlakeClaims` in [`land.ts`](../../tools/tillr-run/backends/pi/land.ts) and `validateFlakeClaimsList` in [`claude/landing.go`](../../tools/tillr-run/claude/landing.go)) synchronously reject `land` / `no_change` offers when `working_methods` fields exceed byte/count limits or `flake_claims` exceeds 3 entries. Because the saved request did not name `D-WM3` and the live validators match `D-WM3`, owner authorization is needed before revising worker ingestion:
+
+   - **Option A (recommended). Revise worker ending-call ingestion from rejection to normalization/truncation.** Normalize and UTF-8-truncate over-limit `working_methods` text fields (`summary`, `commands`, `symptom`, `recipe`, `retire_when`), cap list lengths (`working_methods` at 3, `commands` at 8, `paths` at 16, `flake_claims` at 3) per [Section 1.2 of the draft design](./ending-metadata-and-partial-spend.md#12-candidate-normalization-contract-if-oq-ems1-selects-option-a), run forbidden-token hygiene checks **before** truncation, keep structural/identity errors (`method_key`, unknown keys, duplicate keys, missing required `flake_claims` `selector`/`evidence`) synchronously rejected, and keep tracked `ValidateEntry` ([`tools/tillr-item/item/working_methods.go`](../../tools/tillr-item/item/working_methods.go)) strict. Update `D-WM3` and `docs/reference/tillr-landing-call.md` when built.
+   - **Option B. Keep `D-WM3` and the 3-entry `flake_claims` cap as strict synchronous rejections.** Leave runtime rejection unchanged on `land` and `no_change`, and only advertise the byte/count bounds more prominently in the ending-tool JSON schema descriptions.
+
+   _Leaning:_ Option A. Normalizing non-critical metadata bounds prevents valid work from failing its ending call while preserving pre-truncation hygiene checks, strict tracked-file validation, and consistent rules across Pi, Claude MCP, and Native.
+
+   **Answer:**
+   > _(empty; fill in when decided)_
+
+2. <a id="OQ-BMLT1"></a>💬 **OQ-BMLT1: Which durable success record should close the blocked call?**
 
    <!-- vantage: question id=OQ-BMLT1 leaning="Option A — landing-settled.json as the call-blocks-only terminal record, because offer, refusal, and success remain visibly distinct." -->
 
@@ -383,7 +398,7 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-2. <a id="OQ-BMLT2"></a>💬 **OQ-BMLT2: What should the ending MCP timeout envelope be?**
+3. <a id="OQ-BMLT2"></a>💬 **OQ-BMLT2: What should the ending MCP timeout envelope be?**
 
    <!-- vantage: question id=OQ-BMLT2 leaning="Option B — derive a finite timeout from the configured gate and review envelope, with a 30-minute minimum and an explicit retry/hold path after transport loss." -->
 
@@ -398,7 +413,7 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-3. <a id="OQ-BMLT3"></a>💬 **OQ-BMLT3: What proves that a stock harness can safely support `call-blocks`?**
+4. <a id="OQ-BMLT3"></a>💬 **OQ-BMLT3: What proves that a stock harness can safely support `call-blocks`?**
 
    <!-- vantage: question id=OQ-BMLT3 leaning="Option B — require a startup capability probe covering a blocking MCP round trip, post-tool or Stop exit, configured timeout, and no model turn after settlement." -->
 
@@ -413,7 +428,7 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-4. <a id="OQ-BMLT4"></a>💬 **OQ-BMLT4: Which Pi fork or migration flags should be dropped on the Pi fork-removal path?**
+5. <a id="OQ-BMLT4"></a>💬 **OQ-BMLT4: Which Pi fork or migration flags should be dropped on the Pi fork-removal path?**
 
    <!-- vantage: question id=OQ-BMLT4 leaning="Option A — verify against stock upstream Pi first and drop only flags that stock upstream Pi rejects, plus pi --features and Pi-only migration env vars when parked-tool-calls retires." -->
 
@@ -428,7 +443,7 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-5. <a id="OQ-BMLT5"></a>💬 **OQ-BMLT5: Should Pi default `call-blocks` on and delete `parked-tool-calls` immediately, or follow the staged `git-lean` proof and coexistence window?**
+6. <a id="OQ-BMLT5"></a>💬 **OQ-BMLT5: Should Pi default `call-blocks` on and delete `parked-tool-calls` immediately, or follow the staged `git-lean` proof and coexistence window?**
 
    <!-- vantage: question id=OQ-BMLT5 leaning="Option A — follow Section 7.2 and Section 7.3 in three slices: verify stock upstream Pi turn_end usage and git-lean matrix first, default Pi to call-blocks across tillr-run and tillr-drain with one coexistence window, then delete parked-tool-calls and pi-landing-call-held." -->
 
@@ -454,6 +469,7 @@ No owner ruling is settled yet. The engineering defaults are the leanings above 
 | <a id="D-BMLT3"></a>`D-BMLT3` | Proposed | Deliver refusals as the original live MCP call's `isError: true` result. | Normal refusal repair keeps one session and one cache without resume. |
 | <a id="D-BMLT4"></a>`D-BMLT4` | Proposed | Use a stock hook for normal success exit and `SIGTERM` as a bounded safety net. | A passing landing cannot burn another model turn. |
 | <a id="D-BMLT5"></a>`D-BMLT5` | Proposed | Recover a dead blocked session with a normal prompt, never promptless replay. | Cross-slot transcript relocation is removed from the refusal path. |
+| `OQ-EMS1` | Open | Decide whether worker ending-call ingestion revises [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) and the 3-entry `flake_claims` cap from synchronous rejection to normalization/truncation (raised by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)). | Determines whether Pi, Claude MCP, and Native normalize over-limit `working_methods` and `flake_claims` or keep strict rejection with tighter schema hints. |
 | `OQ-BMLT1` | Open | Choose the durable success record. | Determines terminal-file reconciliation. |
 | `OQ-BMLT2` | Open | Choose the timeout derivation and margin. | Determines how long a live call may wait. |
 | `OQ-BMLT3` | Open | Choose the stock harness proof required for capability selection. | Determines which releases may advertise `call-blocks`. |

@@ -2,7 +2,7 @@
 title: "Counting process slots, stopping shim loops, and reaping or holding run survivors"
 status: in-review
 stage: DESIGN
-updated: 2026-12-17
+updated: 2026-12-20
 tags:
   - tillr
   - drain
@@ -43,6 +43,11 @@ related:
   - ../reference/gate-test-capacity.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "30ac2b54efcfe434cfcfee64f7fa334b549df6c3a70f1445b475bf32b0e87ea2"
+  open-oqs:
+    - OQ-EMS2
+    - OQ-PSB1
 ---
 
 # Counting process slots, stopping shim loops, and reaping or holding run survivors
@@ -352,6 +357,21 @@ Initial `D-PSB4` (`dc59194c`) attributed survivors by `/proc/<pid>/cmdline` and 
    <!-- vantage: question id=OQ-PSB1 leaning="C (or A if keeping outer pids.max = 32768) — delegating a writable /lanes/<run-id> cgroup subtree with per-run pids.max = 4096, aggregate /lanes/pids.max = 28672, and cgroup.kill = 1 makes it kernel-impossible for lane runs to starve tillr-drain or the operator session of process slots." -->
 
    _Leaning:_ **C** (or **A** with `/lanes/pids.max = 28672` inside the existing `32768` outer limit) — `s1`–`s4` stop every leak seen on 2026-11-29, and adding a delegated `/lanes` cgroup subtree turns container-wide death from any future worker fork bomb into an isolated single-run failure with atomic `cgroup.kill` cleanup. Choose **B** if you prefer keeping `/sys/fs/cgroup` strictly read-only inside `yolo-jail`.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+2. <a id="OQ-EMS2"></a>💬 **OQ-EMS2: Should `EndLeaseReclaimed` reapers extract bounded partial transcript usage from disk alongside `Route` preservation, or stay store-only while preserving `Route`?**
+
+   <!-- vantage: question id=OQ-EMS2 leaning="Option A — persist Route on claim and carry it through closeRun and drain reapers, backfill empty Route from a unique observed UsageDetails.Models entry, and extract bounded partial transcript usage on EndLeaseReclaimed and EndStreamSilence while keeping every unmeasured cost or token field nil (NULL, never 0)." -->
+
+   Raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md#3-clause-2--partial-usage-and-real-model-route-on-reclaimed-and-stream-silence-runs) (Flapboard TILLR-221). On `c2cf3983dd8e`, `type claim struct` in [`tools/tillr-run/run/lease.go`](../../tools/tillr-run/run/lease.go) omits `Route`, `closeRun` and `TimeOutLeaseReclaimedRun` ([`tools/tillr-run/run/run_table_writes.go`](../../tools/tillr-run/run/run_table_writes.go)) write `EndLeaseReclaimed` with no `Route` or `Usage`, and `DescribeSpend` ([`tools/tillr-run/run/spend.go`](../../tools/tillr-run/run/spend.go)) marks `Usage == nil` as `"unreported"`. [`docs/tillr/roadmap.md`](../tillr/roadmap.md) (*Partial usage on reclaimed or timed-out runs*) records that partial usage on reclaimed runs is not covered and that unknown cost must remain distinct from zero:
+
+   - **Option A (recommended). Preserve `Route` everywhere and extract bounded partial transcript usage on `EndLeaseReclaimed` and `EndStreamSilence`.** Add `Route` to `claim` (`claimLeaseWithExec`, `closeRun`, and drain reclaim writers in `stop.go`, `retries.go`, `orphan_reap.go`, `orphan.go`), backfill empty `Route` from a unique observed `UsageDetails.Models` entry without substituting backend names such as `pi-build`, and run bounded dialect extraction (`PiDialect`, `ClaudeDialect`, `NativeDialect`, `Details`) over existing run logs in filesystem-aware drain reclaim paths (plus truncated `EndStreamSilence` logs) while keeping every unmeasured cost or token field `nil` (`NULL`, never `0`).
+   - **Option B. Preserve and backfill `Route` and verify `EndStreamSilence` extraction, but keep `EndLeaseReclaimed` store-only.** Record real `Route` on `EndLeaseReclaimed` without adding filesystem log reads to lease reapers, leaving `Usage: nil` and `SpendStatus = "unreported"` on reclaimed ends.
+
+   _Leaning:_ Option A. Recovering bounded partial transcript usage and real model routes on lease-reclaimed and stream-silence runs stops multi-hour runs from disappearing from spend accounting while keeping unmeasured cost and token fields strictly `nil` (`NULL`, never synthetic `0`).
 
    **Answer:**
 
