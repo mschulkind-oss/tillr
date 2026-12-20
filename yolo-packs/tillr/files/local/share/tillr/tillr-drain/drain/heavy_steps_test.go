@@ -326,15 +326,6 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"f
 		}
 		return checks, nil
 	})
-	var filed [][]string
-	runner.Fix = func(_ context.Context, _ string, checks []HeavyCheck) error {
-		var ids []string
-		for _, c := range checks {
-			ids = append(ids, c.CheckID)
-		}
-		filed = append(filed, ids)
-		return nil
-	}
 
 	out, err := runner.Run(context.Background())
 	if err != nil {
@@ -350,8 +341,5 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"f
 	}
 	if got.LogPath == "" || got.LogPath != got.LogRef {
 		t.Fatalf("expected LogPath == LogRef, got (%q, %q)", got.LogPath, got.LogRef)
-	}
-	if len(filed) == 0 || len(filed[0]) != 1 || filed[0][0] != wantID {
-		t.Fatalf("filed fixers = %v, want [[%s] ...]", filed, wantID)
 	}
 }

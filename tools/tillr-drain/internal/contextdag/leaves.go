@@ -259,7 +259,6 @@ func summarizeGateConfig(repoRoot string) []string {
 	if data, err := os.ReadFile(policyPath); err == nil {
 		var pol struct {
 			LandingStrategy string `json:"landing_strategy"`
-			AutoRevert      bool   `json:"auto_revert"`
 			LaneBase        string `json:"lane_base"`
 			RedCap          struct {
 				Enabled bool `json:"enabled"`
@@ -269,8 +268,8 @@ func summarizeGateConfig(repoRoot string) []string {
 			} `json:"test_budgets"`
 		}
 		if err := json.Unmarshal(data, &pol); err == nil {
-			lines = append(lines, fmt.Sprintf("policy (`config/tillr/gate-policy.json`): landing_strategy=%q, auto_revert=%v, lane_base=%q, red_cap=%v, pre_gate_budget_ms=%d",
-				pol.LandingStrategy, pol.AutoRevert, pol.LaneBase, pol.RedCap.Enabled, pol.TestBudgets.PreGateBudgetMS))
+			lines = append(lines, fmt.Sprintf("policy (`config/tillr/gate-policy.json`): landing_strategy=%q, lane_base=%q, red_cap=%v, pre_gate_budget_ms=%d",
+				pol.LandingStrategy, pol.LaneBase, pol.RedCap.Enabled, pol.TestBudgets.PreGateBudgetMS))
 		}
 	}
 

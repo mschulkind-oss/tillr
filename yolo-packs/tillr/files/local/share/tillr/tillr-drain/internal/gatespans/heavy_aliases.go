@@ -11,14 +11,13 @@ import (
 )
 
 const (
-	GreenRef              = heavyrun.GreenRef
-	HeavyProgressKind     = heavyrun.HeavyProgressKind
-	GoTestPrefix          = heavyrun.GoTestPrefix
-	CheckGroupGrace       = heavyrun.CheckGroupGrace
-	HeavyCleanupGuard     = heavyrun.HeavyCleanupGuard
-	HeavyReplayGuard      = heavyrun.HeavyReplayGuard
-	HeavyAttributionsFile = heavyrun.HeavyAttributionsFile
-	HeavyReplaysFile      = heavyrun.HeavyReplaysFile
+	GreenRef          = heavyrun.GreenRef
+	HeavyProgressKind = heavyrun.HeavyProgressKind
+	GoTestPrefix      = heavyrun.GoTestPrefix
+	CheckGroupGrace   = heavyrun.CheckGroupGrace
+	HeavyCleanupGuard = heavyrun.HeavyCleanupGuard
+	HeavyReplayGuard  = heavyrun.HeavyReplayGuard
+	HeavyReplaysFile  = heavyrun.HeavyReplaysFile
 )
 
 type (
@@ -28,8 +27,6 @@ type (
 	HeavyStatus            = heavyrun.HeavyStatus
 	HeavyRunner            = heavyrun.HeavyRunner
 	HeavyAttempt           = heavyrun.HeavyAttempt
-	HeavyReplay            = heavyrun.HeavyReplay
-	RevertOutcome          = heavyrun.RevertOutcome
 	LoopLock               = heavyrun.LoopLock
 	HeavyProgressFact      = heavyrun.HeavyProgressFact
 	HeavyUnownedKey        = heavyrun.HeavyUnownedKey
@@ -43,7 +40,6 @@ type (
 	HeavyCleanupMarker     = heavyrun.HeavyCleanupMarker
 	HeavyProgress          = heavyrun.HeavyProgress
 	HeavyProgressKey       = heavyrun.HeavyProgressKey
-	HeavyAttribution       = heavyrun.HeavyAttribution
 )
 
 const HeavyStepTmpEnv = heavyrun.HeavyStepTmpEnv
@@ -95,11 +91,9 @@ var (
 	HeavySupervisorRunning            = heavyrun.HeavySupervisorRunning
 	ReapWhileSupervising              = heavyrun.ReapWhileSupervising
 	RunSupervisedTree                 = heavyrun.RunSupervisedTree
-	PublishHeavyJSON                  = heavyrun.PublishHeavyJSON
-	ReadHeavyAttributions             = heavyrun.ReadHeavyAttributions
-	SaveHeavyReplay                   = heavyrun.SaveHeavyReplay
 	CompletedHeavyRed                 = heavyrun.CompletedHeavyRed
-	HeavyFailureFingerprint           = heavyrun.HeavyFailureFingerprint
+	PublishHeavyJSON                  = heavyrun.PublishHeavyJSON
+	SaveHeavyReplay                   = heavyrun.SaveHeavyReplay
 	HeavyLandings                     = heavy.Landings
 )
 

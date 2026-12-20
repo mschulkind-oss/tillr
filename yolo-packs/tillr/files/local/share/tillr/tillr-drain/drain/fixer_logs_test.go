@@ -39,7 +39,6 @@ func stageTrunkFixerForTest(t *testing.T, root, laneRoot, storePath, fixerID, ba
 
 func TestDeclarationHeavyProofGivesTrunkFixerTriageAndRunLocalLogCopy(t *testing.T) {
 	h := newRevertHarness(t, nil)
-	h.loop.gatePolicy.AutoRevert = false
 	h.land("item-later", "c", "broken\n")
 	tip := heavyGit(t, h.root, "rev-parse", "HEAD")
 
@@ -398,7 +397,6 @@ func TestFixerBriefWithTemplateBracesInFailureOutputPassesPreflight(t *testing.T
 
 func TestBaseReplayAcquittalCarriesReplayLogInsteadOfCandidateLog(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	l.gatePolicy.AutoRevert = false
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 
 	candLog := filepath.Join(t.TempDir(), "fork-check-00-go-affected-test.log")
@@ -461,7 +459,6 @@ exit 1
 
 func TestBaseReplayDeclarationVerdictCarriesReplayLogRefInsteadOfCandidateLog(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	l.gatePolicy.AutoRevert = false
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 
 	candLog := filepath.Join(t.TempDir(), "00-go-affected-test.log")
@@ -531,7 +528,6 @@ exit 1
 
 func TestBaseReplaySilentFailureDoesNotCarryCandidateLog(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	l.gatePolicy.AutoRevert = false
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 
 	candLog := filepath.Join(t.TempDir(), "00-silent-check.log")

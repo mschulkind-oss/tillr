@@ -72,38 +72,3 @@ func TestAClosedFixerReleasesItsAcquittals(t *testing.T) {
 		t.Fatalf("acquittal behind a closed fixer stayed held: %s", got)
 	}
 }
-
-// A red the replay confirms on the trunk is aimed at the landing that broke it, found the
-// way the proof finds it: the check replayed at the green pointer and bisected over the
-// recorded landings since. On 2026-11-18 the fixer was named for the commit it was
-// observed on, not for the change that broke the check.
-func TestAConfirmedTrunkRedIsAimedAtTheFirstRedLanding(t *testing.T) {
-	ctx := context.Background()
-	f, l := passFixture(t, "item-a")
-	green := runGit(t, f.root, "rev-parse", TrunkRef)
-	commits := []string{}
-	for _, name := range []string{"one", "culprit", "three", "four"} {
-		runGit(t, f.root, "commit", "--allow-empty", "-qm", name)
-		commits = append(commits, runGit(t, f.root, "rev-parse", TrunkRef))
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		for i, sha := range commits {
-			if err := recordFixtureLanding(tx, "item-"+sha[:6], "run-"+sha[:6], sha, i+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	tip := commits[3]
-	steps := &obstacleSteps{known: true, byRev: map[string][]string{green: nil, commits[0]: nil, commits[1]: {"go-build"}, commits[2]: {"go-build"}, tip: {"go-build"}}}
-	got, note := l.culpritLanding(ctx, steps, Candidate{}, green, tip, []string{"go-build"})
-	if got != commits[1] {
-		t.Fatalf("culprit %s, want %s (%s); replays %v", got, commits[1], note, steps.revs)
-	}
-	// A red already present at the green pointer names no landing: the fixer stays on the
-	// commit it was observed on, and the note says why.
-	steps = &obstacleSteps{known: true, byRev: map[string][]string{green: {"go-build"}, tip: {"go-build"}}}
-	if got, note := l.culpritLanding(ctx, steps, Candidate{}, green, tip, []string{"go-build"}); got != tip || note == "" {
-		t.Fatalf("red at green: culprit %s, note %q", got, note)
-	}
-}

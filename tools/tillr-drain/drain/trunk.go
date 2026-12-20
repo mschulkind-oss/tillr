@@ -1270,77 +1270,8 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		return false, err
 	}
 	gate.SuspectPaths = append(gate.SuspectPaths, suspectPaths...)
-	tipSHA := redSHA
 	note := ""
-	if l.gatePolicy.LandingStrategy == "after-merge" {
-		// Aim the fixer the way the proof does (HeavyRunner.firstRed): the first recorded
-		// landing since the green pointer on which the check is red. A red some open fixer
-		// already names attaches to it, so the search is not repeated per candidate.
-		open, err := l.openFixerFor(ctx, redChecks)
-		if err != nil {
-			return false, err
-		}
-		if open == "" {
-			if replay, ok := l.cfg.Steps.(ReplayStep); ok {
-				if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
-					candidate.ReplayCheckLogs = gate.CheckLogs
-				}
-				culprit, attrNote, bisected := l.culpritLandingAttribution(ctx, replay, *candidate, green, redSHA, redChecks)
-				redSHA, note = culprit, attrNote
-				if bisected && l.gatePolicy.AutoRevert && candidate.BaseRef == "" {
-					out, err := l.revertFromGateReplay(ctx, *candidate, replay, tipSHA, culprit, redChecks, gate)
-					if err != nil {
-						return false, err
-					}
-					if out.Reverted != "" {
-						if recErr := recordTrunkRepair(ctx, l.cfg.Root, out.Reverted, "reverted "+shortSHA(culprit)); recErr != nil {
-							l.reportf("loop: %s trunk repair at %s not recorded: %v\n", candidate.ItemID, shortSHA(out.Reverted), recErr)
-						}
-						from := candidate.WorkerHeadSHA
-						if from == "" {
-							from = candidate.HeadSHA
-						}
-						moved, err := l.moveLaneOntoTip(ctx, candidate.LaneID, from, out.Reverted)
-						if err != nil {
-							return false, err
-						}
-						oldBase := candidate.BaseSHA
-						detail := repairedAtTipDetail(redChecks, oldBase, out.Reverted, moved)
-						if moved != "" {
-							candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = out.Reverted, moved, moved
-						}
-						candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
-						l.reportf("loop: %s's gate failure was from landing %s, reverted as %s; no fixer is filed\n",
-							candidate.ItemID, shortSHA(culprit), shortSHA(out.Reverted))
-						return false, nil
-					}
-					if out.Dropped != "" {
-						if currentTip, tipErr := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()); tipErr == nil && currentTip != "" {
-							from := candidate.WorkerHeadSHA
-							if from == "" {
-								from = candidate.HeadSHA
-							}
-							if moved, moveErr := l.moveLaneOntoTip(ctx, candidate.LaneID, from, currentTip); moveErr == nil {
-								oldBase := candidate.BaseSHA
-								detail := repairedAtTipDetail(redChecks, oldBase, currentTip, moved)
-								if moved != "" {
-									candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = currentTip, moved, moved
-								}
-								candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
-							}
-						}
-						l.reportf("loop: %s's revert of %s dropped: %s; no fixer is filed\n",
-							candidate.ItemID, shortSHA(culprit), heavyBrief(out.Dropped))
-						return false, nil
-					}
-					note = joinDetail(note, "Automatic revert of "+shortSHA(culprit)+" for "+strings.Join(redChecks, ", ")+" was not possible: "+heavyBrief(out.Refused))
-					if out.StillRed {
-						redSHA = tipSHA
-					}
-				}
-			}
-		}
-	}
+
 	// Check and establish fixer-to-fixer waits serially: simultaneous settlements
 	// must not each see the other fixer as unblocked and create a cycle.
 	if IsTrunkFixer(candidate.ItemID) {
@@ -1385,73 +1316,6 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		FailingChecks: append([]string(nil), redChecks...),
 	}
 	return true, nil
-}
-
-// culpritLanding answers the commit a confirmed trunk red is attributed to, and a note
-// for the fixer's brief when no single landing explains it. It is the proof's culprit
-// search (HeavyRunner.firstRed) driven by the replay step: the checks are replayed at the
-// green pointer, then at the last recorded landing since it, then bisected over those
-// landings; a commit is red when any of the checks is red on it. A red at the green
-// pointer, no recorded landing in the range (a commit that reached the trunk without the
-// lander is not one), a green last landing, or a replay with no verdict names no landing,
-// and the red stays on the commit it was observed on.
-func (l *Loop) culpritLanding(ctx context.Context, replay ReplayStep, candidate Candidate, green, red string, checks []string) (string, string) {
-	sha, note, _ := l.culpritLandingAttribution(ctx, replay, candidate, green, red, checks)
-	return sha, note
-}
-
-func (l *Loop) culpritLandingAttribution(ctx context.Context, replay ReplayStep, candidate Candidate, green, red string, checks []string) (string, string, bool) {
-	if green == "" || green == red {
-		if green == "" && l.cfg.Report != nil {
-			l.reportf("loop: %s red at %s names no landing: no proved green pointer; attributing to tip %s\n", strings.Join(checks, ", "), shortSHA(red), shortSHA(red))
-		}
-		return red, "", false
-	}
-	isRed := func(sha string) (bool, bool) {
-		out, err := restartWork(ctx, l, func(child context.Context) (ReplayOutcome, error) {
-			return l.runReplay(child, replay, candidate, sha, checks)
-		})
-		if err != nil || !out.Known || out.Rev != "" && out.Rev != sha {
-			return false, false
-		}
-		return len(out.Red) > 0, true
-	}
-	unattributed := func(why string) (string, string, bool) {
-		if l.cfg.Report != nil {
-			l.reportf("loop: %s red at %s names no landing: %s; attributing to tip %s\n", strings.Join(checks, ", "), shortSHA(red), why, shortSHA(red))
-		}
-		return red, "No single landing is named because " + why, false
-	}
-	if redAtGreen, known := isRed(green); !known {
-		return unattributed("the replay at the green pointer " + shortSHA(green) + " gave no verdict")
-	} else if redAtGreen {
-		return unattributed("the checks are red at the green pointer " + shortSHA(green))
-	}
-	commits, err := heavyLandings(ctx, l.cfg.Root, l.cfg.Store, green, red)
-	if err != nil {
-		return unattributed("the recorded landings since " + shortSHA(green) + " could not be read: " + err.Error())
-	}
-	if len(commits) == 0 {
-		return unattributed("no recorded landing lies between the green pointer " + shortSHA(green) + " and " + shortSHA(red) + " (a commit that reached the trunk without the lander is not one)")
-	}
-	if lastRed, known := isRed(commits[len(commits)-1]); !known || !lastRed {
-		return unattributed("the last recorded landing " + shortSHA(commits[len(commits)-1]) + " is not red, so the landings do not explain " + shortSHA(red))
-	}
-	low, high := 0, len(commits)-1
-	for low < high {
-		mid := (low + high) / 2
-		midRed, known := isRed(commits[mid])
-		if !known {
-			return unattributed("the replay at landing " + shortSHA(commits[mid]) + " gave no verdict")
-		}
-		if midRed {
-			high = mid
-		} else {
-			low = mid + 1
-		}
-	}
-	l.reportf("loop: %s red at %s; first red landing %s\n", strings.Join(checks, ", "), shortSHA(red), shortSHA(commits[low]))
-	return commits[low], "", true
 }
 
 // openFixerFor answers an unresolved trunk fixer that already names every one of checks.

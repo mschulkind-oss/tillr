@@ -52,10 +52,10 @@ func gatePolicyStartup(t *testing.T, raw string) (string, string) {
 func TestGatePolicyStartupValues(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, raw, want string }{
-		{"absent", "", "landing_strategy=before-merge auto_revert=false budget_ms=10000 lane_base=green (file absent)"},
-		{"configured", `{"landing_strategy":"after-merge","auto_revert":false,"budget_ms":10000,"lane_base":"green"}`, "landing_strategy=after-merge auto_revert=false budget_ms=10000 lane_base=green"},
-		{"missing keys", `{}`, "landing_strategy=before-merge auto_revert=false budget_ms=10000 lane_base=green"},
-		{"legacy red_cap ignored", `{"landing_strategy":"before-merge","auto_revert":true,"budget_ms":1,"red_cap":{"landings":20,"minutes":60},"lane_base":"tip"}`, "landing_strategy=before-merge auto_revert=true budget_ms=1 lane_base=tip"},
+		{"absent", "", "landing_strategy=before-merge budget_ms=10000 lane_base=green (file absent)"},
+		{"configured", `{"landing_strategy":"after-merge","budget_ms":10000,"lane_base":"green"}`, "landing_strategy=after-merge budget_ms=10000 lane_base=green"},
+		{"missing keys", `{}`, "landing_strategy=before-merge budget_ms=10000 lane_base=green"},
+		{"legacy red_cap ignored", `{"landing_strategy":"before-merge","budget_ms":1,"red_cap":{"landings":20,"minutes":60},"lane_base":"tip"}`, "landing_strategy=before-merge budget_ms=1 lane_base=tip"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, detail := gatePolicyStartup(t, tc.raw)
@@ -73,7 +73,6 @@ func TestGatePolicyRefusesInvalidValuesBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ key, value string }{
 		{"landing_strategy", `"surprise"`}, {"landing_strategy", `null`},
-		{"auto_revert", `"false"`}, {"auto_revert", `0`}, {"auto_revert", `null`},
 		{"budget_ms", `0`}, {"budget_ms", `-1`}, {"budget_ms", `1.5`},
 		{"budget_ms", `"10000"`}, {"budget_ms", `true`}, {"budget_ms", `null`},
 		{"lane_base", `"latest"`}, {"lane_base", `null`},

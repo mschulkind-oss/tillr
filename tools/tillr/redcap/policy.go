@@ -21,7 +21,6 @@ type RedCapPolicy struct {
 // executing a landing strategy; subsequent gate slices consume these values.
 type GatePolicy struct {
 	LandingStrategy string
-	AutoRevert      bool
 	BudgetMS        int64
 	LaneBase        string
 	RedCap          RedCapPolicy
@@ -63,11 +62,6 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 			if json.Unmarshal(value, field.target) != nil || (*field.target != field.first && *field.target != field.second) || string(value) == "null" {
 				return policy, false, invalid(field.key, value, field.first+" or "+field.second)
 			}
-		}
-	}
-	if value, ok := fields["auto_revert"]; ok {
-		if json.Unmarshal(value, &policy.AutoRevert) != nil || string(value) == "null" {
-			return policy, false, invalid("auto_revert", value, "a boolean")
 		}
 	}
 	integer := func(fields map[string]json.RawMessage, key, name string, target *int64, minimum int64) error {
@@ -121,7 +115,7 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 // StartupLine prints all four effective settings, including the safe absent-file
 // defaults.
 func (p GatePolicy) StartupLine(absent bool) string {
-	line := fmt.Sprintf("loop: gate policy landing_strategy=%s auto_revert=%t budget_ms=%d lane_base=%s", p.LandingStrategy, p.AutoRevert, p.BudgetMS, p.LaneBase)
+	line := fmt.Sprintf("loop: gate policy landing_strategy=%s budget_ms=%d lane_base=%s", p.LandingStrategy, p.BudgetMS, p.LaneBase)
 	if absent {
 		line += " (file absent)"
 	}

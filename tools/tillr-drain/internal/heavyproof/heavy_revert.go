@@ -43,21 +43,6 @@ type RevertPayload struct {
 // LandingOf is the landing row a trunk commit was made by.
 type LandingOf struct{ ItemID, RunID, Kind, HeadSHA string }
 
-// TipChecksPass reports whether every named failing check passes on sha.
-// It stops as soon as any check still fails or fails to produce a verdict.
-func TipChecksPass(ctx context.Context, sha string, ids []string, replay gatespans.HeavyReplay) (bool, error) {
-	for _, id := range ids {
-		red, err := replay(ctx, sha, id)
-		if err != nil {
-			return false, err
-		}
-		if red {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 // ItemReturnStep moves a landed item back into the queue, with the reason on its record.
 // ProcessSteps implements it through `tillr-item state`; a step set without it leaves
 // the item landed, and the loop says so.

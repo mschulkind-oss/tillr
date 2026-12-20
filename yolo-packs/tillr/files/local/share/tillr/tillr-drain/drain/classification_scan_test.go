@@ -118,7 +118,6 @@ var slice1dDrainSites = []drainSiteRef{
 	{"heavyrun/heavy_attribution.go", "RetainRedRepairs"},
 	{"heavyrun/heavy_attribution.go", "ForgetGreenAttributions"},
 	// D29
-	{"drain/heavy_revert.go", "revertLanding"},
 	// D30 (heavy/status.go ReadStatus moved to tools/tillr/heavy/status.go and is scanned by tools/gate and tools/tillr-gate)
 	{"drain/heavy_loop.go", "startHeavy"},
 	{"internal/heavyproof/heavy_loop.go", "HeavyStatusLine"},

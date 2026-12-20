@@ -66,7 +66,7 @@ func TestHeavyExecReplacementHelper(t *testing.T) {
 		}
 		return
 	}
-	verdicts, fixers := 0, 0
+	verdicts := 0
 	runner := HeavyRunner{Root: root, Lock: loopHeld(t, root), Work: filepath.Join(work, ".rolling", "worktree"), Judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 		heavyChildDead(t, child)
 		return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
@@ -75,7 +75,7 @@ func TestHeavyExecReplacementHelper(t *testing.T) {
 		if r.Result != "green" {
 			t.Errorf("replacement published %s", r.Result)
 		}
-	}, Fix: func(context.Context, string, []HeavyCheck) error { fixers++; return nil }}
+	}}
 	for {
 		out, err := runner.Run(context.Background())
 		if err != nil {
@@ -86,8 +86,8 @@ func TestHeavyExecReplacementHelper(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if verdicts != 1 || fixers != 0 {
-		t.Fatalf("verdicts=%d fixers=%d", verdicts, fixers)
+	if verdicts != 1 {
+		t.Fatalf("verdicts=%d", verdicts)
 	}
 	if got := heavyGit(t, root, "rev-parse", GreenRef); got != heavyGit(t, root, "rev-parse", "HEAD") {
 		t.Fatalf("tip not proved after exec: %s", got)

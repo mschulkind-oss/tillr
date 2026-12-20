@@ -3,7 +3,6 @@ package heavyrun
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,20 +19,10 @@ import (
 )
 
 const (
-	HeavyAttemptSpecFile  = "heavy-attempt.spec.json"
-	HeavyAttemptFaceFile  = "heavy-attempt.face.json"
-	HeavyAttemptDoneFile  = "heavy-attempt.done.json"
-	HeavyEarlyRequestFile = "heavy-early.request.json"
-	HeavyEarlyAnswerFile  = "heavy-early.answer.json"
-	HeavyEarlyFixFile     = "heavy-early-fixes.json"
+	HeavyAttemptSpecFile = "heavy-attempt.spec.json"
+	HeavyAttemptFaceFile = "heavy-attempt.face.json"
+	HeavyAttemptDoneFile = "heavy-attempt.done.json"
 )
-
-// HeavyEarlyFixBatch carries a set of failing checks from --tillr-heavy-proof to the
-// active Loop as soon as a check exits red, before the remaining checks finish.
-type HeavyEarlyFixBatch struct {
-	TipSHA string       `json:"tip_sha"`
-	Checks []HeavyCheck `json:"checks"`
-}
 
 // HeavyProofSpec is the serialized configuration handed to --tillr-heavy-proof.
 type HeavyProofSpec struct {
@@ -58,8 +47,6 @@ type HeavyProofSpec struct {
 	Dir                      string `json:"dir"`
 	FaceFile                 string `json:"face_file"`
 	DoneFile                 string `json:"done_file"`
-	EarlyRequestFile         string `json:"early_request_file"`
-	EarlyAnswerFile          string `json:"early_answer_file"`
 }
 
 // HeavyProofFace is published atomically by --tillr-heavy-proof while it runs.
@@ -76,45 +63,17 @@ type HeavyProofFace struct {
 	StartedAtMS     int64  `json:"started_at_ms"`
 }
 
-// HeavyFixPlan records the post-run fixer inputs deferred from --tillr-heavy-proof to Loop.
-type HeavyFixPlan struct {
-	TipSHA            string                  `json:"tip_sha"`
-	Order             []string                `json:"order,omitempty"`
-	ByLanding         map[string][]HeavyCheck `json:"by_landing,omitempty"`
-	UnrecordedCommits []string                `json:"unrecorded_commits,omitempty"`
-}
-
 // HeavyProofDone is published atomically by --tillr-heavy-proof when the attempt ends.
 type HeavyProofDone struct {
-	Attempt      HeavyAttempt   `json:"attempt"`
-	FixPlans     []HeavyFixPlan `json:"fix_plans,omitempty"`
-	Error        string         `json:"error,omitempty"`
-	CleanupLost  bool           `json:"cleanup_lost,omitempty"`
-	Interrupted  bool           `json:"interrupted,omitempty"`
-	CancelReason string         `json:"cancel_reason,omitempty"`
-	FinishedAtMS int64          `json:"finished_at_ms"`
-	CPUTimeMS    *int64         `json:"cpu_time_ms,omitempty"`
-	CPUSource    string         `json:"cpu_source,omitempty"`
-}
-
-// HeavyEarlyRequest asks the active Loop to execute l.revertLanding for a culprit. No
-// proof makes one now (the trunk proof reverts nothing); the Loop still answers one a proof
-// started by an earlier build makes after a restart, so that proof is not left waiting.
-type HeavyEarlyRequest struct {
-	RequestID   string       `json:"request_id"`
-	TipSHA      string       `json:"tip_sha"`
-	LandingSHA  string       `json:"landing_sha"`
-	Checks      []HeavyCheck `json:"checks"`
-	CreatedAtMS int64        `json:"created_at_ms"`
-}
-
-// HeavyEarlyAnswer carries the Loop's revert outcome back to --tillr-heavy-proof.
-type HeavyEarlyAnswer struct {
-	RequestID    string        `json:"request_id"`
-	Outcome      RevertOutcome `json:"outcome"`
-	Error        string        `json:"error,omitempty"`
-	CleanupLost  bool          `json:"cleanup_lost,omitempty"`
-	AnsweredAtMS int64         `json:"answered_at_ms"`
+	Attempt           HeavyAttempt `json:"attempt"`
+	UnrecordedCommits []string     `json:"unrecorded_commits,omitempty"`
+	Error             string       `json:"error,omitempty"`
+	CleanupLost       bool         `json:"cleanup_lost,omitempty"`
+	Interrupted       bool         `json:"interrupted,omitempty"`
+	CancelReason      string       `json:"cancel_reason,omitempty"`
+	FinishedAtMS      int64        `json:"finished_at_ms"`
+	CPUTimeMS         *int64       `json:"cpu_time_ms,omitempty"`
+	CPUSource         string       `json:"cpu_source,omitempty"`
 }
 
 // HeavyProofCallbacks supplies drain-layer hooks to --tillr-heavy-proof without
@@ -149,46 +108,6 @@ func ReadHeavyProofDone(dir string) (HeavyProofDone, bool) {
 	return done, true
 }
 
-func ReadHeavyEarlyRequest(dir string) (HeavyEarlyRequest, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, HeavyEarlyRequestFile))
-	if err != nil {
-		return HeavyEarlyRequest{}, false
-	}
-	var req HeavyEarlyRequest
-	if json.Unmarshal(raw, &req) != nil || req.RequestID == "" {
-		return HeavyEarlyRequest{}, false
-	}
-	return req, true
-}
-
-func ReadHeavyEarlyAnswer(dir string) (HeavyEarlyAnswer, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, HeavyEarlyAnswerFile))
-	if err != nil {
-		return HeavyEarlyAnswer{}, false
-	}
-	var ans HeavyEarlyAnswer
-	if json.Unmarshal(raw, &ans) != nil || ans.RequestID == "" {
-		return HeavyEarlyAnswer{}, false
-	}
-	return ans, true
-}
-
-func WriteHeavyEarlyAnswer(dir string, ans HeavyEarlyAnswer) error {
-	return PublishHeavyJSON(dir, HeavyEarlyAnswerFile, ans)
-}
-
-func ReadHeavyEarlyFixes(dir string) ([]HeavyEarlyFixBatch, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, HeavyEarlyFixFile))
-	if err != nil {
-		return nil, false
-	}
-	var batches []HeavyEarlyFixBatch
-	if json.Unmarshal(raw, &batches) != nil || len(batches) == 0 {
-		return nil, false
-	}
-	return batches, true
-}
-
 func HeavyProofRunning(face HeavyProofFace) bool {
 	if face.PID <= 0 || face.StartTicks == "" {
 		return false
@@ -197,8 +116,7 @@ func HeavyProofRunning(face HeavyProofFace) bool {
 	return err == nil && running
 }
 
-// SuperviseHeavyProof runs one detached trunk proof and SearchFirstRed culprit
-// search in its own session, bound to (OwnerPID, OwnerStartTicks) so it survives
+// SuperviseHeavyProof runs one detached trunk proof in its own session, bound to (OwnerPID, OwnerStartTicks) so it survives
 // syscall.Exec and reaps its descendant tree within 50 ms on owner exit.
 func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	if len(args) < 1 {
@@ -380,12 +298,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		return 0
 	}
 
-	var fixMu sync.Mutex
-	fixPlan := HeavyFixPlan{
-		TipSHA:    tipSHA,
-		ByLanding: map[string][]HeavyCheck{},
-	}
-	var earlyFixes []HeavyEarlyFixBatch
+	var unrecorded []string
 
 	pool := detachedpool.New(detachedpool.Config{
 		RepoRoot:         spec.Root,
@@ -409,51 +322,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		WithWorktreeRegistryLock: cb.WithWorktreeRegistryLock,
 		UnlockRegisteredWorktree: cb.UnlockRegisteredWorktree,
 		OnUnrecorded: func(_ context.Context, sha string) {
-			fixMu.Lock()
-			fixPlan.UnrecordedCommits = append(fixPlan.UnrecordedCommits, sha)
-			fixMu.Unlock()
-		},
-		Fix: func(_ context.Context, sha string, checks []HeavyCheck) error {
-			fixMu.Lock()
-			if len(fixPlan.ByLanding[sha]) == 0 {
-				fixPlan.Order = append(fixPlan.Order, sha)
-			}
-			fixPlan.ByLanding[sha] = append(fixPlan.ByLanding[sha], checks...)
-			earlyFixes = append(earlyFixes, HeavyEarlyFixBatch{
-				TipSHA: sha,
-				Checks: append([]HeavyCheck(nil), checks...),
-			})
-			_ = PublishHeavyJSON(spec.Dir, HeavyEarlyFixFile, earlyFixes)
-			fixMu.Unlock()
-			return nil
-		},
-		Revert: func(rctx context.Context, tip, landing string, checks []HeavyCheck, _ HeavyReplay) (RevertOutcome, error) {
-			reqID := fmt.Sprintf("rev-%s-%d", ShortSHA(landing), time.Now().UnixNano())
-			req := HeavyEarlyRequest{
-				RequestID:   reqID,
-				TipSHA:      tip,
-				LandingSHA:  landing,
-				Checks:      append([]HeavyCheck(nil), checks...),
-				CreatedAtMS: time.Now().UnixMilli(),
-			}
-			if err := PublishHeavyJSON(spec.Dir, HeavyEarlyRequestFile, req); err != nil {
-				return RevertOutcome{}, err
-			}
-			ticker := time.NewTicker(50 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				if ans, ok := ReadHeavyEarlyAnswer(spec.Dir); ok && ans.RequestID == reqID {
-					if ans.Error != "" {
-						return ans.Outcome, errors.New(ans.Error)
-					}
-					return ans.Outcome, nil
-				}
-				select {
-				case <-rctx.Done():
-					return RevertOutcome{}, rctx.Err()
-				case <-ticker.C:
-				}
-			}
+			unrecorded = append(unrecorded, sha)
 		},
 	}
 	attempt, runErr := runner.RunAttempt(ctx, spec.RequestedTip)
@@ -478,14 +347,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		CPUTimeMS:    cpuMS,
 		CPUSource:    cpuSource,
 	}
-	fixMu.Lock()
-	if len(attempt.Runs) > 0 {
-		fixPlan.TipSHA = attempt.Runs[len(attempt.Runs)-1].TipSHA
-	}
-	if len(fixPlan.Order) > 0 || len(fixPlan.UnrecordedCommits) > 0 {
-		done.FixPlans = []HeavyFixPlan{fixPlan}
-	}
-	fixMu.Unlock()
+	done.UnrecordedCommits = append(done.UnrecordedCommits, unrecorded...)
 	if runErr != nil {
 		done.Error = runErr.Error()
 		done.CleanupLost = CleanupLost(runErr)

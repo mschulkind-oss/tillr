@@ -308,46 +308,6 @@ func TestHeavyUnavailableFailsRedWithoutAdvancingGreen(t *testing.T) {
 	}
 }
 
-func TestHeavyRunnerFilesFixerImmediatelyOnCheckCompletion(t *testing.T) {
-	root, _ := heavyRepo(t)
-	lintFailed := HeavyCheck{CheckID: "lint-ci", Result: "fail", Detail: "unused import"}
-	testPassed := HeavyCheck{CheckID: "test-fast", Result: "pass"}
-
-	var fixMu sync.Mutex
-	var fixed [][]HeavyCheck
-	earlySeen := make(chan struct{})
-	var closeOnce sync.Once
-
-	runner := heavyFixture(t, root, func(ctx context.Context, _, only string) ([]HeavyCheck, error) {
-		if only != "" {
-			return nil, fmt.Errorf("unexpected single-check call %q", only)
-		}
-		HeavyCheckEnded(ctx, lintFailed)
-		HeavyCheckEnded(ctx, testPassed)
-		return []HeavyCheck{lintFailed, testPassed}, nil
-	})
-	runner.Fix = func(_ context.Context, _ string, checks []HeavyCheck) error {
-		fixMu.Lock()
-		fixed = append(fixed, append([]HeavyCheck(nil), checks...))
-		fixMu.Unlock()
-		closeOnce.Do(func() { close(earlySeen) })
-		return nil
-	}
-
-	out, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(out.Runs) != 1 || out.Runs[0].Result != "red" {
-		t.Fatalf("runs = %+v, want 1 red run", out.Runs)
-	}
-	fixMu.Lock()
-	defer fixMu.Unlock()
-	if len(fixed) != 1 || len(fixed[0]) != 1 || fixed[0][0].CheckID != "lint-ci" {
-		t.Fatalf("Fix calls = %+v, want exactly 1 call for lint-ci", fixed)
-	}
-}
-
 func TestHeavyRunnerColdStartNeverGreenProgressAndStatus(t *testing.T) {
 	root, tip := heavyRepo(t)
 	storePath := filepath.Join(t.TempDir(), "state.db")

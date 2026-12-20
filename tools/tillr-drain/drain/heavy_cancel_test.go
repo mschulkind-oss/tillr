@@ -228,20 +228,18 @@ sleep 60`)
 			t.Fatal(err)
 		}
 		spec := heavyrun.HeavyProofSpec{
-			Root:             root,
-			Work:             filepath.Join(work, ".rolling", "worktree"),
-			Trunk:            TrunkRef,
-			Store:            s.Path(),
-			LaneRoot:         work,
-			RequestedTip:     tip,
-			OwnerPID:         ownerCmd.Process.Pid,
-			OwnerStartTicks:  ownerStartTicks,
-			HeavyGateBin:     gate,
-			Dir:              gateDir,
-			FaceFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptFaceFile),
-			DoneFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptDoneFile),
-			EarlyRequestFile: filepath.Join(gateDir, heavyrun.HeavyEarlyRequestFile),
-			EarlyAnswerFile:  filepath.Join(gateDir, heavyrun.HeavyEarlyAnswerFile),
+			Root:            root,
+			Work:            filepath.Join(work, ".rolling", "worktree"),
+			Trunk:           TrunkRef,
+			Store:           s.Path(),
+			LaneRoot:        work,
+			RequestedTip:    tip,
+			OwnerPID:        ownerCmd.Process.Pid,
+			OwnerStartTicks: ownerStartTicks,
+			HeavyGateBin:    gate,
+			Dir:             gateDir,
+			FaceFile:        filepath.Join(gateDir, heavyrun.HeavyAttemptFaceFile),
+			DoneFile:        filepath.Join(gateDir, heavyrun.HeavyAttemptDoneFile),
 		}
 		if err := heavyrun.PublishHeavyJSON(gateDir, heavyrun.HeavyAttemptSpecFile, spec); err != nil {
 			t.Fatal(err)
@@ -549,21 +547,19 @@ while [ ! -e `+release+` ]; do sleep 0.05; done`)
 		t.Fatal(err)
 	}
 	spec := heavyrun.HeavyProofSpec{
-		Root:             root,
-		Work:             filepath.Join(work, ".rolling", "worktree"),
-		Trunk:            TrunkRef,
-		Store:            s.Path(),
-		LaneRoot:         work,
-		RequestedTip:     tip,
-		OwnerPID:         ownerCmd.Process.Pid,
-		OwnerStartTicks:  ownerProc.Start,
-		OwnerPollMS:      1, // poll often so a poll lands in an exec window
-		HeavyGateBin:     gate,
-		Dir:              gateDir,
-		FaceFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptFaceFile),
-		DoneFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptDoneFile),
-		EarlyRequestFile: filepath.Join(gateDir, heavyrun.HeavyEarlyRequestFile),
-		EarlyAnswerFile:  filepath.Join(gateDir, heavyrun.HeavyEarlyAnswerFile),
+		Root:            root,
+		Work:            filepath.Join(work, ".rolling", "worktree"),
+		Trunk:           TrunkRef,
+		Store:           s.Path(),
+		LaneRoot:        work,
+		RequestedTip:    tip,
+		OwnerPID:        ownerCmd.Process.Pid,
+		OwnerStartTicks: ownerProc.Start,
+		OwnerPollMS:     1, // poll often so a poll lands in an exec window
+		HeavyGateBin:    gate,
+		Dir:             gateDir,
+		FaceFile:        filepath.Join(gateDir, heavyrun.HeavyAttemptFaceFile),
+		DoneFile:        filepath.Join(gateDir, heavyrun.HeavyAttemptDoneFile),
 	}
 	if err := heavyrun.PublishHeavyJSON(gateDir, heavyrun.HeavyAttemptSpecFile, spec); err != nil {
 		t.Fatal(err)

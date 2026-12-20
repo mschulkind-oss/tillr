@@ -68,7 +68,7 @@ func TestDecodeHeavyVerdictRecordsUnboundFailureAsStoppedByRunner(t *testing.T) 
 
 func TestHeavyRunnerRecordsUnboundFailureAsStoppedByRunnerAndFilesNoFixer(t *testing.T) {
 	ctx := context.Background()
-	f, l := oqgp7Fixture(t)
+	f, _ := oqgp7Fixture(t)
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
 	dir, err := heavyDirectory(ctx, f.root)
 	if err != nil {
@@ -88,7 +88,6 @@ func TestHeavyRunnerRecordsUnboundFailureAsStoppedByRunnerAndFilesNoFixer(t *tes
 		t.Fatal(err)
 	}
 
-	fixCalls := 0
 	var reported HeavyRun
 	runner := HeavyRunner{
 		Root:                     f.root,
@@ -102,10 +101,6 @@ func TestHeavyRunnerRecordsUnboundFailureAsStoppedByRunnerAndFilesNoFixer(t *tes
 			return decodeHeavyVerdict(raw)
 		},
 		Report: func(r HeavyRun) { reported = r },
-		Fix: func(ctx context.Context, sha string, checks []HeavyCheck) error {
-			fixCalls++
-			return l.fixHeavyChecks(ctx, sha, checks)
-		},
 	}
 
 	attempt, err := runner.RunAttempt(ctx, tip)
@@ -124,9 +119,6 @@ func TestHeavyRunnerRecordsUnboundFailureAsStoppedByRunnerAndFilesNoFixer(t *tes
 	}
 	if len(reported.Checks) != 1 || reported.Checks[0].Detail != got.Detail {
 		t.Fatalf("reported checks = %+v, want detail %q", reported.Checks, got.Detail)
-	}
-	if fixCalls != 0 {
-		t.Fatalf("Fix called %d times for a runner-stopped check, want 0", fixCalls)
 	}
 	if n := storeCount(t, f, `SELECT COUNT(*) FROM items`); n != 0 {
 		t.Fatalf("items count = %d, want 0 (no trunk fixer filed)", n)

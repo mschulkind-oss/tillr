@@ -11,10 +11,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
@@ -30,294 +28,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// The owner ruled on 2026-11-17 (graph design OQ-GP1; D-GR6 in docs/reference/gate.md)
-// that tillr reverts a landing by itself when the full suite proves it broke the trunk.
-// The heavy runner offers each landing its bisection named to revertLanding before any
-// fixer is filed. The revert lands only when it applies cleanly on the tip, the fast gate
-// passes with it, and every check the landing broke passes on the tip with it; it is
-// refused for a revert, a fixer's landing, and a landing a landed item depends on. The
-// reverted item goes back to its worker with the failing check's output, and its next
-// gate includes that check (requiredChecks). Only a revert that ends "not possible"
-// leaves the red to a fixer, and the reason rides into the fixer's brief. Nothing here
-// counts or times anything: each condition is a verdict about this landing on this tip.
-
-const (
-	// revertBy is the actor recorded on the item's move out of `landed`.
-	revertBy = "tillr-drain"
-)
-
-// revertLanding is HeavyRunner.Revert for the loop: it builds the inverse of landing on
-// tip, and lands it only when every condition of the ruling holds.
-func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (out RevertOutcome, err error) {
-	l.heavyState.RevertMu.Lock()
-	defer l.heavyState.RevertMu.Unlock()
-	defer func() {
-		if err != nil {
-			if ctx.Err() == nil && !cleanupLost(err) {
-				l.recordAlarmEvent(ctx, alarms.RevertMachineryFailed, "landing", landing,
-					alarms.RevertMachineryFailedKind, alarms.RevertMachineryClearedKind,
-					err.Error(), map[string]any{"landing": landing, "tip": tip})
-			}
-			return
-		}
-		if out.Reverted != "" || out.Dropped != "" {
-			l.clearAlarmEvent(ctx, "landing", landing, alarms.RevertMachineryFailedKind, alarms.RevertMachineryClearedKind)
-		}
-	}()
-	if prior, err := revertedBy(ctx, l.cfg.Store, landing); err != nil {
-		return RevertOutcome{}, err
-	} else if prior != "" {
-		return RevertOutcome{Reverted: prior}, nil
-	}
-	ids := heavyIDs(checks)
-	if priorDrop, err := droppedRevertFor(ctx, l.cfg.Store, landing, ids); err != nil {
-		return RevertOutcome{}, err
-	} else if priorDrop != "" {
-		return RevertOutcome{Dropped: priorDrop}, nil
-	}
-	logs := l.snapshotCheckLogs(filepath.Join(".revert", "logs", tip, landing), l.heavyCheckLogs(tip, checks))
-	record := revertPayload{Landing: landing, Tip: tip, Checks: ids, CheckLogs: logs}
-	refuse := func(reason string) (RevertOutcome, error) {
-		record.Result, record.Reason, record.StillRed = "not-possible", reason, out.StillRed
-		next := "filing a fixer"
-		if out.StillRed {
-			next = "discarding attribution and searching again"
-		}
-		l.reportf("loop: heavy %s red from %s: automatic revert not possible: %s; %s\n", strings.Join(ids, ","), shortSHA(landing), reason, next)
-		if err := l.appendRevert(ctx, record, nil); err != nil {
-			return RevertOutcome{}, err
-		}
-		out.Refused = reason
-		return out, nil
-	}
-	drop := func(repairedTip string) (RevertOutcome, error) {
-		reason := fmt.Sprintf("trunk tip %s already passes %s", shortSHA(repairedTip), strings.Join(ids, ", "))
-		record.Result, record.Reason = "dropped", reason
-		l.reportf("loop: heavy %s red from %s: automatic revert dropped: %s\n", strings.Join(ids, ","), shortSHA(landing), reason)
-		if err := l.appendRevert(ctx, record, nil); err != nil {
-			return RevertOutcome{}, err
-		}
-		return RevertOutcome{Dropped: reason}, nil
-	}
-	if fixerID, err := l.openFixerForLanding(ctx, landing); err != nil {
-		return RevertOutcome{}, err
-	} else if fixerID != "" {
-		return refuse("trunk fixer " + fixerID + " is already open for " + shortSHA(landing))
-	}
-	of, found, err := l.landingRecord(ctx, landing)
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	if !found {
-		if m, rebased, rerr := rebasedLanding(ctx, l.cfg.Root, l.cfg.Store, landing, tip); rerr == nil && rebased {
-			return refuse(rebaseNote(landing, m))
-		}
-		return refuse("no landing record names commit " + landing)
-	}
-	record.ItemID, record.RunID = of.ItemID, of.RunID
-	workerSession, err := l.landedWorkerSession(ctx, of.RunID)
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	switch {
-	case IsRevertItem(of.ItemID):
-		return refuse(shortSHA(landing) + " is itself an automatic revert; a remedy is not undone by a remedy")
-	case IsTrunkFixer(of.ItemID):
-		return refuse(shortSHA(landing) + " is trunk fixer " + of.ItemID + "'s landing; a remedy is not undone by a remedy")
-	case IsRemoteSyncItem(of.ItemID):
-		return refuse(shortSHA(landing) + " is remote-sync repair " + of.ItemID + "'s landing; a remedy is not undone by a remedy")
-	}
-	dependents, err := l.landedDependents(ctx, of.ItemID)
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	if len(dependents) > 0 {
-		return refuse("landed item " + strings.Join(dependents, ", ") + " declares a dependency on " + of.ItemID)
-	}
-	confirmedRedTip := tip
-	if cur, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()); err != nil {
-		return RevertOutcome{}, err
-	} else if cur != confirmedRedTip {
-		if replay == nil {
-			return refuse("trunk advanced to " + shortSHA(cur) + " and cannot confirm whether " + strings.Join(ids, ", ") + " still fails there")
-		}
-		allPass, err := tipChecksPass(ctx, cur, ids, replay)
-		if err != nil {
-			if ctx.Err() != nil || cleanupLost(err) {
-				return RevertOutcome{}, err
-			}
-			return refuse("trunk advanced to " + shortSHA(cur) + " and checking " + strings.Join(ids, ", ") + " there gave no verdict: " + err.Error())
-		}
-		if allPass {
-			return drop(cur)
-		}
-		confirmedRedTip = cur
-	}
-	l.reportf("loop: heavy %s red from landing %s (item %s); reverting it on tip %s\n", strings.Join(ids, ","), shortSHA(landing), of.ItemID, shortSHA(tip))
-	work, releaseWork, err := l.acquireDetachedWorktree(ctx, confirmedRedTip)
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	defer releaseWork()
-	revert, reason, err := l.buildRevert(ctx, work, confirmedRedTip, tip, landing, of, ids)
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	if reason != "" {
-		return refuse(reason)
-	}
-	candidate := Candidate{ItemID: RevertItemID(landing), LaneID: "revert", RunID: "run-revert-" + shortSHA(landing) + "-" + shortSHA(tip), Worktree: work, BaseSHA: confirmedRedTip, HeadSHA: revert}
-	gateCtx, cancelGate := context.WithCancel(ctx)
-	if len(l.cfg.ChildEnv) > 0 {
-		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
-	}
-	watchCtx, cancelWatch := context.WithCancel(ctx)
-	var (
-		watchWG    sync.WaitGroup
-		watchMu    sync.Mutex
-		droppedTip string
-	)
-	if replay != nil {
-		watchWG.Add(1)
-		go func(initialChecked string) {
-			defer watchWG.Done()
-			ticker := time.NewTicker(l.revertTipPollInterval())
-			defer ticker.Stop()
-			lastChecked := initialChecked
-			for {
-				select {
-				case <-watchCtx.Done():
-					return
-				case <-ticker.C:
-				}
-				cur, err := heavyGitOutput(watchCtx, l.cfg.Root, "rev-parse", l.trunkRef())
-				if err != nil || cur == "" || cur == lastChecked {
-					continue
-				}
-				lastChecked = cur
-				allPass, err := tipChecksPass(watchCtx, cur, ids, replay)
-				if err != nil {
-					continue
-				}
-				if allPass {
-					watchMu.Lock()
-					droppedTip = cur
-					watchMu.Unlock()
-					cancelGate()
-					return
-				}
-				watchMu.Lock()
-				confirmedRedTip = cur
-				watchMu.Unlock()
-			}
-		}(confirmedRedTip)
-	}
-	gate, err := l.runStepsGate(gateCtx, candidate)
-	cancelWatch()
-	watchWG.Wait()
-	cancelGate()
-	watchMu.Lock()
-	repairedTip := droppedTip
-	watchMu.Unlock()
-	if repairedTip != "" {
-		return drop(repairedTip)
-	}
-	if ctx.Err() == nil && replay != nil {
-		if cur, cerr := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()); cerr == nil && cur != "" && cur != confirmedRedTip {
-			if allPass, perr := tipChecksPass(ctx, cur, ids, replay); perr == nil {
-				if allPass {
-					return drop(cur)
-				}
-				confirmedRedTip = cur
-			}
-		}
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return RevertOutcome{}, err
-		}
-		return refuse("the fast gate could not judge the revert: " + err.Error())
-	}
-	// Even a fast-gate refusal can be the original red. Replay the attributed
-	// checks before classifying the refusal, so that it cannot hide a wrong culprit.
-	gateRefused := ""
-	if gate.Outcome != GatePassed && gate.Outcome != GatePassedInherited {
-		detail := gate.Outcome
-		if len(gate.FailingChecks) > 0 {
-			detail += " (" + strings.Join(gate.FailingChecks, ", ") + ")"
-		}
-		gateRefused = "the fast gate did not pass with the revert: " + detail
-	}
-	for _, id := range ids {
-		red, err := replay(ctx, revert, id)
-		if err != nil {
-			if ctx.Err() != nil || cleanupLost(err) {
-				return RevertOutcome{}, err
-			}
-			reason := id + " gave no verdict on the tip with " + shortSHA(landing) + " reverted: " + err.Error()
-			return refuse(joinDetail(gateRefused, reason))
-		}
-		if red {
-			out.StillRed, out.StillRedCheck = true, id
-			return refuse(joinDetail(gateRefused, id+" still fails on the tip with "+shortSHA(landing)+" reverted, so the attribution did not explain the red"))
-		}
-	}
-	if gateRefused != "" {
-		return refuse(gateRefused)
-	}
-	candidate.ObservedTrunk, err = heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef())
-	if err != nil {
-		return RevertOutcome{}, err
-	}
-	if candidate.ObservedTrunk != confirmedRedTip {
-		if replay == nil {
-			return refuse("trunk advanced to " + shortSHA(candidate.ObservedTrunk) + " and cannot confirm whether " + strings.Join(ids, ", ") + " still fails there")
-		}
-		allPass, err := tipChecksPass(ctx, candidate.ObservedTrunk, ids, replay)
-		if err != nil {
-			if ctx.Err() != nil || cleanupLost(err) {
-				return RevertOutcome{}, err
-			}
-			return refuse("trunk advanced to " + shortSHA(candidate.ObservedTrunk) + " and checking " + strings.Join(ids, ", ") + " there gave no verdict: " + err.Error())
-		}
-		if allPass {
-			return drop(candidate.ObservedTrunk)
-		}
-	}
-	landed, err := l.landWithActions(ctx, candidate)
-	if err != nil {
-		if ctx.Err() != nil {
-			return RevertOutcome{}, err
-		}
-		return refuse("the lander could not land the revert: " + err.Error())
-	}
-	if landed.Result != LandLanded {
-		return refuse(strings.TrimSpace("the lander answered " + landed.Result + " " + landed.Reason + " " + strings.Join(landed.ConflictPaths, ", ")))
-	}
-	after := landed.TrunkAfter
-	if after == "" {
-		if after, err = heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()); err != nil {
-			return RevertOutcome{}, err
-		}
-	}
-	record.Result, record.Revert = "reverted", after
-	ending := l.revertEnding(landing, of, tip, checks, after, logs)
-	ending.WorkerSession = workerSession
-	if err := l.appendRevert(ctx, record, &ending); err != nil {
-		return RevertOutcome{}, err
-	}
-	l.recordRevertWatermarkProof(ctx, after, ids)
-	// The runner itself proves the moved trunk next: its loop re-reads the tip.
-	l.reportf("loop: reverted %s as %s; %s passes on the tip with it\n", shortSHA(landing), shortSHA(after), strings.Join(ids, ","))
-	if err := l.returnReverted(ctx, of, landing, after, ids, ending.Detail); err != nil {
-		// The trunk is repaired either way; the item's return is what failed, and the
-		// operator reads why on this line.
-		l.reportf("loop: reverted %s, but item %s could not go back to its author: %v\n", shortSHA(landing), of.ItemID, err)
-	} else {
-		l.reportf("loop: reverted %s, %s back with its author\n", shortSHA(landing), of.ItemID)
-	}
-	return RevertOutcome{Reverted: after}, nil
-}
+const revertBy = "tillr-drain"
 
 // openFixerForLanding answers the unresolved trunk fixer for landing, or "" when none is open.
 func (l *Loop) openFixerForLanding(ctx context.Context, landing string) (string, error) {
@@ -345,96 +56,6 @@ func (l *Loop) openFixerForLanding(ctx context.Context, landing string) (string,
 		return nil
 	})
 	return found, err
-}
-
-// revertFromGateReplay applies HeavyRunner's revert-before-fixer rule on the gate-replay
-// path: it offers an attributed landing to revertLanding using the replay step.
-func (l *Loop) revertFromGateReplay(ctx context.Context, candidate Candidate, replay ReplayStep, tip, landing string, redChecks []string, gate GateOutcome) (RevertOutcome, error) {
-	if prior, err := revertedBy(ctx, l.cfg.Store, landing); err != nil {
-		return RevertOutcome{}, err
-	} else if prior != "" {
-		return RevertOutcome{Reverted: prior}, nil
-	}
-	if l.cfg.LaneRoot == "" {
-		return RevertOutcome{Refused: "revert worktree root is not configured"}, nil
-	}
-	checks := make([]HeavyCheck, 0, len(redChecks))
-	for _, id := range redChecks {
-		checks = append(checks, HeavyCheck{CheckID: id, LogPath: gate.CheckLogs[id]})
-	}
-	replayOne := func(ctx context.Context, sha, checkID string) (bool, error) {
-		out, err := l.runReplay(ctx, replay, candidate, sha, []string{checkID})
-		if err != nil {
-			return false, err
-		}
-		if !out.Known || out.Rev != "" && out.Rev != sha {
-			return false, Externalf("replay for %s at %s gave no verdict", checkID, shortSHA(sha))
-		}
-		return len(out.Red) > 0, nil
-	}
-	out, err := l.revertLanding(ctx, tip, landing, checks, replayOne)
-	if err != nil {
-		return out, err
-	}
-	if out.Reverted == "" && out.Dropped == "" && out.Refused == "" {
-		out.Refused = "the revert answered neither a landing nor a reason"
-	}
-	return out, nil
-}
-
-func (l *Loop) revertTipPollInterval() time.Duration {
-	if l.heavyState.RevertTipPoll > 0 {
-		return l.heavyState.RevertTipPoll
-	}
-	return 200 * time.Millisecond
-}
-
-// buildRevert makes the inverse of landing on tip in a detached checkout and commits it.
-// A reason is answered, not an error, when the revert does not apply cleanly or there
-// is nothing left to revert.
-func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string, of landingOf, ids []string) (string, string, error) {
-	revertArgs := []string{"revert", "--no-commit"}
-	if parents, perr := heavyGitOutput(ctx, l.cfg.Root, "rev-list", "--parents", "-n", "1", landing); perr == nil && len(strings.Fields(parents)) > 2 {
-		revertArgs = append(revertArgs, "-m", "1")
-	}
-	if _, err := heavyGitOutput(ctx, work, append(revertArgs, landing)...); err != nil {
-		conflicts, cerr := heavyGitOutput(ctx, work, "diff", "--name-only", "--diff-filter=U")
-		_, _ = heavyGitOutput(ctx, work, "revert", "--abort")
-		if ctx.Err() != nil {
-			return "", "", ctx.Err()
-		}
-		if cerr != nil {
-			return "", "", Externalf("inspecting revert conflicts for %s on tip %s: %v (revert error: %v)", shortSHA(landing), shortSHA(base), cerr, err)
-		}
-		paths := strings.Join(strings.Fields(conflicts), ", ")
-		if paths == "" {
-			return "", "", Externalf("reverting %s on tip %s: %v", shortSHA(landing), shortSHA(base), err)
-		}
-		return "", "the revert of " + shortSHA(landing) + " does not apply cleanly on tip " + shortSHA(base) + ": later landings changed " + paths, nil
-	}
-	if _, err := heavyGitOutput(ctx, work, "diff", "--cached", "--quiet"); err == nil {
-		return "", shortSHA(landing) + " has nothing left to revert on tip " + shortSHA(base), nil
-	}
-	subject, err := heavyGitOutput(ctx, l.cfg.Root, "show", "-s", "--format=%s", landing)
-	if err != nil {
-		return "", "", err
-	}
-	message := fmt.Sprintf("revert: %s\n\nThis reverts commit %s.\n\nThe full-suite check %s failed on the trunk from this landing on (proof of %s).\ntillr reverted it automatically, and item %s returns to its worker with the\nfailing output (graph design OQ-GP1).\n", subject, landing, strings.Join(ids, ", "), tip, of.ItemID)
-	if _, err := heavyGitOutput(ctx, work, "commit", "-q", "-m", message); err != nil {
-		return "", "", err
-	}
-	revert, err := heavyGitOutput(ctx, work, "rev-parse", "HEAD")
-	return revert, "", err
-}
-
-func (l *Loop) removeRevertTree(work string) error {
-	return withWorktreeRegistryLock(context.Background(), l.cfg.Root, func() error {
-		_, _ = heavyGitOutput(context.Background(), l.cfg.Root, "worktree", "remove", "--force", work)
-		if err := os.RemoveAll(work); err != nil {
-			return Externalf("removing revert worktree %s: %v", work, err)
-		}
-		return nil
-	})
 }
 
 // landingRecord reads the landing row that made trunk commit sha.
@@ -498,37 +119,6 @@ func (l *Loop) readStore(ctx context.Context, fn func(*store.Reader) error) erro
 	return s.ReadTx(ctx, fn)
 }
 
-// revertEnding is the reverted run's ending: what its worker is told, and which checks
-// its next gate must include.
-func (l *Loop) revertEnding(landing string, of landingOf, tip string, checks []HeavyCheck, revert string, logs map[string]string) refusalPayload {
-	ids := heavyIDs(checks)
-	var detail strings.Builder
-	fmt.Fprintf(&detail, "Your landing %s was reverted by %s: the full suite proved it broke the trunk. ", shortSHA(landing), shortSHA(revert))
-	fmt.Fprintf(&detail, "On tip %s, %s failed from %s on and passed with it reverted.", shortSHA(tip), strings.Join(ids, ", "), shortSHA(landing))
-	ending := []EndingCheck{}
-	for _, check := range checks {
-		if text := strings.TrimSpace(check.Detail); text != "" {
-			fmt.Fprintf(&detail, "\n\n%s output:\n%s", check.CheckID, heavyBrief(text))
-		}
-		c := EndingCheck{CheckID: check.CheckID, LogRef: logs[check.CheckID]}
-		if c.LogRef != "" {
-			if body, err := os.ReadFile(c.LogRef); err == nil {
-				c.Digest = evidenceDigest(string(body), of.RunID)
-			}
-		}
-		if c.Digest == "" {
-			c.Digest = evidenceDigest(check.Detail, of.RunID)
-		}
-		ending = append(ending, c)
-	}
-	detail.WriteString("\n\nRedo the change on the current trunk so that these checks pass; your next gate runs them.")
-	sort.Slice(ending, func(i, j int) bool { return ending[i].CheckID < ending[j].CheckID })
-	text := detail.String()
-	p := refusalPayload{Step: RefusalReverted, ItemID: of.ItemID, RedSHA: landing, FailingChecks: ids, Detail: text, Checks: ending, Evidence: endingKey(RefusalReverted, ending, text, of.RunID), Selectors: l.heavySelectors(ids)}
-	p.RefusalCauses = computeRefusalCauses(p)
-	return p
-}
-
 // heavyLog is the declaration log the proof of tip wrote for check id, or "".
 func (l *Loop) heavyLog(tip, id string) string {
 	safe := strings.ReplaceAll(id, "/", "-")
@@ -561,9 +151,8 @@ func (l *Loop) heavySelectors(ids []string) map[string]string {
 	return out
 }
 
-// appendRevert records one revert decision, once per reverted landing, and, for a revert
-// that landed, the reverted run's ending in the same transaction: a revert on the record
-// always names the ending its item was given.
+// returnReverted sends a reverted landing's item back to its worker.
+// appendRevert records legacy revert evidence without invoking automatic remediation.
 func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusalPayload) error {
 	if p.Result == "not-possible" && len(p.RepairedChecks) == 0 && len(p.Checks) > 0 {
 		p.RepairedChecks = toRepairedChecks(p.Checks)
@@ -623,7 +212,6 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	return publishLandingAnswer(landingAnswer)
 }
 
-// returnReverted sends a reverted landing's item back to its worker.
 func (l *Loop) returnReverted(ctx context.Context, of landingOf, landing, revertCommit string, ids []string, detail string) error {
 	if of.Kind == "early" {
 		state, _, err := l.terminalItemState(ctx, of.ItemID)

@@ -352,7 +352,7 @@ func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
 
 	// 1. Absent gate-policy.json reports built-in defaults (pre-gate, disabled cadence, cap=4).
 	gp, textOut := readDoc()
-	if gp.Mode != "pre-gate" || gp.LandingStrategy != "before-merge" || gp.AutoRevert || gp.LaneBase != "green" || gp.BudgetMS != 10000 {
+	if gp.Mode != "pre-gate" || gp.LandingStrategy != "before-merge" || gp.LaneBase != "green" || gp.BudgetMS != 10000 {
 		t.Fatalf("default gate_policy = %+v", gp)
 	}
 	if gp.HeavyCadence.Enabled || gp.HeavyCadence.IntervalMinutes != 0 || gp.HeavyCadence.CommitThreshold != 0 {
@@ -366,7 +366,7 @@ func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
 	}
 	for _, want := range []string{
 		"gate_policy",
-		"pre-gate (before-merge, auto_revert=false, lane_base=green, budget_ms=10000)",
+		"pre-gate (before-merge, lane_base=green, budget_ms=10000)",
 		"heavy_cadence: disabled",
 		"concurrent_gate_cap: 4 (built-in default)",
 		"checks_policy: built-in default",
@@ -384,7 +384,6 @@ func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
 	}
 	policyJSON := `{
   "landing_strategy": "after-merge",
-  "auto_revert": true,
   "budget_ms": 15000,
   "lane_base": "tip",
   "heavy_cadence": {
@@ -405,7 +404,7 @@ func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
 	t.Setenv("TILLR_DRAIN_MAX_CONCURRENT_GATES", "6")
 
 	gp, textOut = readDoc()
-	if gp.Mode != "post-gate" || gp.LandingStrategy != "after-merge" || !gp.AutoRevert || gp.LaneBase != "tip" || gp.BudgetMS != 15000 || gp.PreGateBudgetMS != 120000 {
+	if gp.Mode != "post-gate" || gp.LandingStrategy != "after-merge" || gp.LaneBase != "tip" || gp.BudgetMS != 15000 || gp.PreGateBudgetMS != 120000 {
 		t.Fatalf("configured gate_policy = %+v", gp)
 	}
 	if !gp.HeavyCadence.Enabled || gp.HeavyCadence.IntervalMinutes != 120 || gp.HeavyCadence.CommitThreshold != 30 || !gp.HeavyCadence.DecoupleTrunk {
@@ -418,7 +417,7 @@ func TestConfigFaceGatePolicyDefaultsAndConfigured(t *testing.T) {
 		t.Fatalf("configured policy/checks sources = %+v", gp)
 	}
 	for _, want := range []string{
-		"post-gate (after-merge, auto_revert=true, lane_base=tip, budget_ms=15000)",
+		"post-gate (after-merge, lane_base=tip, budget_ms=15000)",
 		"heavy_cadence: interval=120m, commits=30, decouple_trunk=true",
 		"concurrent_gate_cap: 6 (environment variable (TILLR_DRAIN_MAX_CONCURRENT_GATES))",
 		"checks_policy: config/tillr/gate-policy.json (sha256:",

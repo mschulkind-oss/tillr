@@ -26,14 +26,13 @@ const (
 	gateScriptDir = gatespans.GateScriptDir
 	gateBinaryDir = gatespans.GateBinaryDir
 
-	GreenRef              = gatespans.GreenRef
-	HeavyProgressKind     = gatespans.HeavyProgressKind
-	goTestPrefix          = gatespans.GoTestPrefix
-	checkGroupGrace       = gatespans.CheckGroupGrace
-	heavyCleanupGuard     = gatespans.HeavyCleanupGuard
-	heavyReplayGuard      = gatespans.HeavyReplayGuard
-	heavyAttributionsFile = gatespans.HeavyAttributionsFile
-	heavyReplaysFile      = gatespans.HeavyReplaysFile
+	GreenRef          = gatespans.GreenRef
+	HeavyProgressKind = gatespans.HeavyProgressKind
+	goTestPrefix      = gatespans.GoTestPrefix
+	checkGroupGrace   = gatespans.CheckGroupGrace
+	heavyCleanupGuard = gatespans.HeavyCleanupGuard
+	heavyReplayGuard  = gatespans.HeavyReplayGuard
+	heavyReplaysFile  = gatespans.HeavyReplaysFile
 
 	goTestAbsent  = gatespans.GoTestAbsent
 	goTestSkipped = gatespans.GoTestSkipped
@@ -68,8 +67,6 @@ type (
 	HeavyStatus            = gatespans.HeavyStatus
 	HeavyRunner            = gatespans.HeavyRunner
 	HeavyAttempt           = gatespans.HeavyAttempt
-	HeavyReplay            = gatespans.HeavyReplay
-	RevertOutcome          = gatespans.RevertOutcome
 	LoopLock               = gatespans.LoopLock
 	HeavyProgressFact      = gatespans.HeavyProgressFact
 	heavyUnownedKey        = gatespans.HeavyUnownedKey
@@ -83,7 +80,6 @@ type (
 	heavyCleanupMarker     = gatespans.HeavyCleanupMarker
 	heavyProgress          = gatespans.HeavyProgress
 	heavyProgressKey       = gatespans.HeavyProgressKey
-	heavyAttribution       = gatespans.HeavyAttribution
 	legacyGoCase           = gatespans.LegacyGoCase
 	legacyFailure          = gatespans.LegacyFailure
 )
@@ -121,6 +117,7 @@ var (
 	heavyDirectory                    = gatespans.HeavyDirectory
 	loadHeavyProgress                 = gatespans.LoadHeavyProgress
 	readHeavyReplay                   = gatespans.ReadHeavyReplay
+	completedHeavyRed                 = gatespans.CompletedHeavyRed
 	readHeavyReplayWith               = gatespans.ReadHeavyReplayWith
 	publishHeavy                      = gatespans.PublishHeavy
 	prepareHeavyTree                  = gatespans.PrepareHeavyTree
@@ -130,10 +127,7 @@ var (
 	reapWhileSupervising              = gatespans.ReapWhileSupervising
 	runSupervisedTree                 = gatespans.RunSupervisedTree
 	publishHeavyJSON                  = gatespans.PublishHeavyJSON
-	readHeavyAttributions             = gatespans.ReadHeavyAttributions
 	saveHeavyReplay                   = gatespans.SaveHeavyReplay
-	completedHeavyRed                 = gatespans.CompletedHeavyRed
-	heavyFailureFingerprint           = gatespans.HeavyFailureFingerprint
 	heavyLandings                     = gatespans.HeavyLandings
 	heavyGitOutput                    = gatespans.HeavyGitOutput
 	heavyGreen                        = gatespans.HeavyGreen

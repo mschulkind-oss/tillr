@@ -230,7 +230,6 @@ func TestARedProofCheckRepairedAtTheTipFilesNoFixer(t *testing.T) {
 		return []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "broke"}}, nil
 	}
 	h = newRevertHarness(t, judge)
-	h.loop.gatePolicy.AutoRevert = false
 	h.land("item-a", "a", "a")
 
 	h.proof()
@@ -354,7 +353,6 @@ func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
 		}, nil
 	}
 	h := newRevertHarness(t, judge)
-	h.loop.gatePolicy.AutoRevert = false
 	proved := h.land("item-a", "a", "a")
 
 	h.proof()
@@ -373,7 +371,6 @@ func TestAnUnpinnableOnlyFailureListsTheLandingsSinceTheLastPass(t *testing.T) {
 		return []HeavyCheck{{CheckID: "build", Result: "fail", Detail: "build error"}}, nil
 	}
 	h := newRevertHarness(t, judge)
-	h.loop.gatePolicy.AutoRevert = false
 	h.land("item-a", "a", "a")
 	green := heavyGit(t, h.root, "rev-parse", TrunkRef)
 	heavyGit(t, h.root, "update-ref", GreenRef, green)

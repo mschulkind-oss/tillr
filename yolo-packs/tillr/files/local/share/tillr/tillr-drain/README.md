@@ -1110,24 +1110,10 @@ checks is never green. Each passing check is saved with the exact tip before the
 unjudged check moves `refs/tillr/green` with a guarded update: the value read before judging
 must be current and an ancestor of the tip.
 
-**A red check.** The runner replays the check alone over the recorded landings since the
-pointer ([a red proof](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md#a-red-proof)). A landing is named only
-when the check passes on its first parent and fails on the landing. Then:
-
-- With `auto_revert` on, the runner builds the inverse of the landing in
-  `<lane-root>/.revert/worktree`, gates it as `revert-main-<sha12>`, replays the check, and
-  lands it when all pass. The reverted item returns to `in-queue`, its criterion states are
-  withdrawn (`item.verdicts-withdrawn`), and its worker gets the check's output. A revert, a
-  fixer's landing and a landed item's dependency are never reverted.
-- Otherwise the first red landing receives a trunk fixer naming every check attributed to
-  it; a red that names no landing files one fixer against the tip. A later red tip for the
-  same check attaches to the open fixer. Each failing check's output is snapshotted under
-  `<lane-root>/.fixers/` (`drain.fixer-logs`) and copied into the run's `fixer.logs/`.
-
-Before each plan, an open fixer is resolved (`resolved-elsewhere`, with
-`drain.fixer-proved`) when a proof recorded after its last red observation, at or past its
-red commit, passed every check it names. The fixer's own gate is in
-[the gate reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md#the-trunk-fixers-gate).
+**A red check.** The runner records the exact failing checks and tests from the `HEAD`
+pass in `heavy.json` and `heavy-cadence.json`, then exits. It does not replay historical
+commits, bisect a first-red landing, revert trunk commits, or file a fixer. The operator or a
+repair item moves forward from the recorded evidence.
 
 **Pushing.** With `[push] what = "after-post-gate"` in `.tillr.toml`, the loop pushes the pointer's
 commit when a heavy post-gate run passes and advances it (and at loop start); `"after-land"` (and

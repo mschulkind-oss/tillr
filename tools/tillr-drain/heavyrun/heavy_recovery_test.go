@@ -115,8 +115,8 @@ func TestHeavyRecoversAnInitializingLockedDetachedWorktree(t *testing.T) {
 func TestHeavyOnlyASecondStallIsRed(t *testing.T) {
 	for _, second := range []string{"pass", "stalled"} {
 		t.Run(second, func(t *testing.T) {
-			root, tip := heavyRepo(t)
-			calls, fixes := 0, 0
+			root, _ := heavyRepo(t)
+			calls := 0
 			runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
 				calls++
 				result := "stalled"
@@ -125,13 +125,6 @@ func TestHeavyOnlyASecondStallIsRed(t *testing.T) {
 				}
 				return []HeavyCheck{{CheckID: "unit", Result: result}}, nil
 			})
-			runner.Fix = func(_ context.Context, sha string, _ []HeavyCheck) error {
-				if sha != tip {
-					t.Errorf("stall on %s attributed to %s", tip, sha)
-				}
-				fixes++
-				return nil
-			}
 			out, err := runner.Run(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -140,12 +133,12 @@ func TestHeavyOnlyASecondStallIsRed(t *testing.T) {
 				t.Fatalf("attempts=%d", calls)
 			}
 			if second == "pass" {
-				if out.Runs[0].Result != "green" || fixes != 0 || out.Runs[0].Checks[0].Stalls != 1 {
-					t.Fatalf("first stall=%+v fixes=%d", out, fixes)
+				if out.Runs[0].Result != "green" || out.Runs[0].Checks[0].Stalls != 1 {
+					t.Fatalf("first stall=%+v", out)
 				}
 			} else {
-				if out.Runs[0].Result != "red" || fixes != 1 || out.Runs[0].Checks[0].Stalls != 2 || out.Runs[0].Checks[0].FirstRedLanding != "" {
-					t.Fatalf("second stall=%+v fixes=%d", out, fixes)
+				if out.Runs[0].Result != "red" || out.Runs[0].Checks[0].Stalls != 2 || out.Runs[0].Checks[0].FirstRedLanding != "" {
+					t.Fatalf("second stall=%+v", out)
 				}
 				if green, err := heavy.Green(context.Background(), root); err != nil || green != "" {
 					t.Fatalf("stall moved %s %v", green, err)

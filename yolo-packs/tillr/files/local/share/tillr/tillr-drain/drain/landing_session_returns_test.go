@@ -1,7 +1,6 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -126,87 +124,6 @@ func TestConflictWithoutRunSnapshotDoesNotBorrowLaneSession(t *testing.T) {
 
 // A landing's snapshot is taken before the lane is released, not from whichever
 // item happens to use that lane when the rolling suite finds the regression.
-func revertedSessionFixture(t *testing.T) (refusalLoopFixture, *Loop, string, string) {
-	return revertedSessionFixtureForSeat(t, "build")
-}
-
-func revertedSessionFixtureForSeat(t *testing.T, seat string) (refusalLoopFixture, *Loop, string, string) {
-	t.Helper()
-	f, l := designSeatFixture(t)
-	declareWorkerResumeFixture(t, l)
-	l.cfg.Lanes = []string{"lane-1", "lane-2"}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]' WHERE item_id='item-a'`)
-		return err
-	})
-	first := mustPlan(t, l)[0]
-	first.decision.Seat = seat
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	lane := first.decision.LaneID
-	dir := l.laneDirPath(lane)
-	session := "11111111-1111-4111-8111-111111111111"
-	writeForkFile(t, filepath.Join(dir, SessionIDFile), session+"\n")
-	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
-	target := l.laneTarget(lane)
-	writeForkFile(t, filepath.Join(target, "candidate.txt"), "broken\n")
-	runGit(t, target, "add", "candidate.txt")
-	runGit(t, target, "commit", "-qm", "candidate")
-	head := runGit(t, target, "rev-parse", "HEAD")
-	ok, _, err := l.applyPlan(context.Background(), first, base, l.cfg.Now())
-	if err != nil || !ok {
-		t.Fatalf("claim: %v %v", ok, err)
-	}
-	id := first.decision.RunRequest.RunID
-	if err := os.MkdirAll(RunDir(f.root, id), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(RunDir(f.root, id), SessionIDFile), session+"\n")
-	writeForkFile(t, filepath.Join(RunDir(f.root, id), BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(RunDir(f.root, id), ItemBaseSHAFile), base+"\n")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return applyTerminal(tx, run.Record{RunID: id, ItemID: "item-a", LaneID: lane, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), EndCause: run.EndNormalExit})
-	})
-	candidate := Candidate{ItemID: "item-a", LaneID: lane, RunID: id, Worktree: target, BaseSHA: base, HeadSHA: head}
-	candidate.WorkerSession, err = l.captureLandedWorkerSession(context.Background(), candidate)
-	if err != nil || candidate.WorkerSession == nil {
-		t.Fatalf("snapshot: %+v %v", candidate.WorkerSession, err)
-	}
-	// A recycled lane's current handle must not be mistaken for the landing run.
-	writeForkFile(t, filepath.Join(dir, SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
-	recovered, err := l.captureLandedWorkerSession(context.Background(), candidate)
-	if err != nil || recovered == nil || recovered.SessionID != session {
-		t.Fatalf("run snapshot changed: %+v %v", recovered, err)
-	}
-	writeForkFile(t, filepath.Join(dir, SessionIDFile), session+"\n")
-	if err := appendJudgment(context.Background(), f.storePath, candidateGatedKind, "run", id, candidate, l.cfg.Now()); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, f.root, "cherry-pick", head)
-	landing := runGit(t, f.root, "rev-parse", TrunkRef)
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if err := recordFixtureLanding(tx, "item-a", id, landing, 100); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-a'`, StateLanded)
-		return err
-	})
-	if err := l.markExamined(context.Background(), first.decision); err != nil {
-		t.Fatal(err)
-	}
-	if stop := l.abandon(context.Background(), lane, "", ""); stop != "" {
-		t.Fatal(stop)
-	}
-	steps := &revertSteps{root: f.root, store: f.storePath, mu: &sync.Mutex{}, gated: &[]Candidate{}, returned: &[]string{}}
-	l.cfg.Steps, l.cfg.Report = steps, &bytes.Buffer{}
-	out, err := l.revertLanding(context.Background(), landing, landing, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unique failing output"}}, func(context.Context, string, string) (bool, error) { return false, nil })
-	if err != nil || out.Reverted == "" {
-		t.Fatalf("revert: %+v %v", out, err)
-	}
-	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
-	return f, l, lane, session
-}
-
 func TestConflictReturnsToWorkerThreeTimesOnItsBranch(t *testing.T) {
 	f, l := designSeatFixture(t)
 	declareWorkerResumeFixture(t, l)
@@ -319,137 +236,5 @@ func TestConflictReturnsToWorkerThreeTimesOnItsBranch(t *testing.T) {
 	}
 }
 
-func TestRevertedLandingReturnsToWorkerSession(t *testing.T) {
-	_, l, lane, session := revertedSessionFixture(t)
-	p := mustPlan(t, l)[0]
-	if p.decision.WorkerSessionReason != "resumed-worker" || !p.decision.RunRequest.SessionTurn || p.decision.LaneID != lane {
-		t.Fatalf("not resumed: %+v", p.decision)
-	}
-	base := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
-	d := applyReturnedTurn(t, l, p, base)
-	if !strings.Contains(d.RunRequest.ResumePrompt, "unique failing output") {
-		t.Fatalf("missing check output: %s", d.RunRequest.ResumePrompt)
-	}
-	if got, err := ReadSessionID(l.laneDirPath(lane)); err != nil || got != session {
-		t.Fatalf("session=%q err=%v", got, err)
-	}
-}
-
-func TestRevertedLandingKeepsNonBuildWorkerSession(t *testing.T) {
-	_, l, _, _ := revertedSessionFixtureForSeat(t, "docs")
-	p := mustPlan(t, l)[0]
-	if p.decision.WorkerSessionReason != "resumed-worker" || !p.decision.RunRequest.SessionTurn {
-		t.Fatalf("docs worker not resumed: %+v", p.decision)
-	}
-}
-
-func TestRevertedWorkflowStagesProducingNodeOnCurrentTrunk(t *testing.T) {
-	f, l, lane, _ := revertedSessionFixture(t)
-	l.cfg.Policy.Seats["read"] = "fixture"
-	w := &Workflow{Name: "scout-build", Version: 1, Stages: []WorkflowStage{
-		{ID: "scout", Kind: "agent", Seat: "read", Access: "read_only"},
-		{ID: "builder", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"candidate.txt"}}},
-	}, Edges: []WorkflowEdge{{From: "scout", To: "builder", WhenOutcome: "pass"}}}
-	var id string
-	var ending refusalPayload
-	fixtureRead(t, f, func(r *store.Reader) error {
-		var raw []byte
-		if err := r.QueryRow(`SELECT object_id,payload FROM events WHERE kind=? AND json_extract(payload,'$.step')=? ORDER BY seq DESC LIMIT 1`, RefusalKind, RefusalReverted).Scan(&id, &raw); err != nil {
-			return err
-		}
-		return json.Unmarshal(raw, &ending)
-	})
-	ending.WorkerSession.Workflow = w
-	ending.WorkerSession.NodeIndex = 1
-	ending.WorkerSession.NodeBaseSHA = ending.WorkerSession.BaseSHA
-	ending.WorkerSession.Attempt = 1
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'scout','old-scout','passed')`); err != nil {
-			return err
-		}
-		return appendEffect(tx, RefusalKind, id, ending, l.cfg.Now())
-	})
-	writeForkFile(t, filepath.Join(f.root, "trunk-change.txt"), "new trunk\n")
-	runGit(t, f.root, "add", "trunk-change.txt")
-	runGit(t, f.root, "commit", "-qm", "new trunk")
-	tip := runGit(t, f.root, "rev-parse", TrunkRef)
-	p := mustPlan(t, l)[0]
-	if p.decision.NodeIndex != 1 || p.decision.WorkerSessionReason != "resumed-worker" {
-		t.Fatalf("workflow not resumed: %+v", p.decision)
-	}
-	d := applyReturnedTurn(t, l, p, tip)
-	if head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD"); head != tip {
-		t.Fatalf("workflow checkout %s, want trunk %s", head, tip)
-	}
-	if d.NodeBaseSHA != tip || l.laneBase(lane) != tip {
-		t.Fatalf("workflow boundary %+v, lane base %s", d, l.laneBase(lane))
-	}
-}
-
 // Failure case: lane-unavailable and seat-changed select a fresh session, while a
 // mismatched or lost worker session holds as session-lost.
-func TestRevertedLandingFreshFallbacks(t *testing.T) {
-	for _, why := range []string{"lane-unavailable", "seat-changed"} {
-		t.Run(why, func(t *testing.T) {
-			f, l, lane, session := revertedSessionFixture(t)
-			switch why {
-			case "lane-unavailable":
-				// Another item owns this still-offered lane; do not touch its checkout.
-				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', leased_until=NULL WHERE lane_id=?`, LaneStateLeased, lane)
-					return err
-				})
-				writeForkFile(t, filepath.Join(l.laneTarget(lane), "other-item.txt"), "other item\n")
-			case "seat-changed":
-				backend := l.cfg.Policy.Backends["fixture"]
-				backend.Model = "another-model"
-				l.cfg.Policy.Backends["fixture"] = backend
-			}
-			p := mustPlan(t, l)[0]
-			if p.decision.WorkerSessionReason != why || p.decision.RunRequest == nil || p.decision.RunRequest.SessionTurn {
-				t.Fatalf("fallback: %+v", p.decision)
-			}
-			base := runGit(t, f.root, "rev-parse", TrunkRef)
-			d := applyReturnedTurn(t, l, p, base)
-			if got, err := ReadSessionID(l.laneDirPath(d.LaneID)); err != nil || got == session {
-				t.Fatalf("not fresh: %q %v", got, err)
-			}
-			if why == "lane-unavailable" {
-				if d.LaneID == lane {
-					t.Fatal("dispatched onto occupied lane")
-				}
-				body, err := os.ReadFile(filepath.Join(l.laneTarget(lane), "other-item.txt"))
-				if err != nil || string(body) != "other item\n" {
-					t.Fatalf("occupied lane changed: %q %v", body, err)
-				}
-			}
-			brief, err := os.ReadFile(filepath.Join(l.laneDirPath(d.LaneID), BriefFile))
-			if err != nil || !strings.Contains(string(brief), "unique failing output") {
-				t.Fatalf("evidence: %v %s", err, brief)
-			}
-			fixtureRead(t, f, func(r *store.Reader) error {
-				var raw []byte
-				if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, d.RunRequest.RunID).Scan(&raw); err != nil {
-					return err
-				}
-				var w pendingWork
-				if err := json.Unmarshal(raw, &w); err != nil {
-					return err
-				}
-				if w.Decision.WorkerSessionReason != why {
-					t.Errorf("recorded: %s", raw)
-				}
-				return nil
-			})
-		})
-	}
-	t.Run("session-lost", func(t *testing.T) {
-		_, l, lane, _ := revertedSessionFixture(t)
-		writeForkFile(t, filepath.Join(l.laneDirPath(lane), SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
-		p := mustPlan(t, l)[0]
-		// A lost session is recovered, not held: the returned brief starts a fresh session.
-		if p.decision.Action != ActionDispatch || p.decision.WorkerSessionReason != ReasonSessionLost || p.decision.RunRequest == nil || p.decision.RunRequest.SessionTurn {
-			t.Fatalf("expected a fresh-session dispatch after session-lost, got %+v", p.decision)
-		}
-	})
-}

@@ -12,21 +12,17 @@ import (
 
 // Types, constants and values re-exported from tools/tillr-drain/internal/heavyproof.
 type (
-	revertPayload       = heavyproof.RevertPayload
-	landingOf           = heavyproof.LandingOf
-	ItemReturnStep      = heavyproof.ItemReturnStep
-	RequiredCheckStep   = heavyproof.RequiredCheckStep
-	openFixerText       = heavyproof.OpenFixerText
-	trunkFailureLinked  = heavyproof.TrunkFailureLinked
-	skippedCheckLink    = heavyproof.SkippedCheckLink
-	ProofCheckResult    = heavyproof.CheckResult
-	ProofCheckExec      = heavyproof.CheckExec
-	FullProofOutcome    = heavyproof.FullProofOutcome
-	BisectCommit        = heavyproof.BisectCommit
-	BisectOutcome       = heavyproof.BisectOutcome
-	ScheduledUnit       = heavyproof.ScheduledUnit
-	QueueRevertExecutor = heavyproof.RevertExecutor
-	QueueRevertResult   = heavyproof.RevertResult
+	revertPayload      = heavyproof.RevertPayload
+	landingOf          = heavyproof.LandingOf
+	ItemReturnStep     = heavyproof.ItemReturnStep
+	RequiredCheckStep  = heavyproof.RequiredCheckStep
+	openFixerText      = heavyproof.OpenFixerText
+	trunkFailureLinked = heavyproof.TrunkFailureLinked
+	skippedCheckLink   = heavyproof.SkippedCheckLink
+	ProofCheckResult   = heavyproof.CheckResult
+	ProofCheckExec     = heavyproof.CheckExec
+	FullProofOutcome   = heavyproof.FullProofOutcome
+	ScheduledUnit      = heavyproof.ScheduledUnit
 )
 
 const (
@@ -48,10 +44,6 @@ func itemExplicitlyLinksCheck(id string, criteria []string, check string) bool {
 	return heavyproof.ItemExplicitlyLinksCheck(id, criteria, check)
 }
 
-func tipChecksPass(ctx context.Context, sha string, ids []string, replay HeavyReplay) (bool, error) {
-	return heavyproof.TipChecksPass(ctx, sha, ids, replay)
-}
-
 func isTrunkProofDisableCommit(ctx context.Context, root, sha string) (bool, error) {
 	return heavyproof.IsTrunkProofDisableCommit(ctx, root, sha)
 }
@@ -62,8 +54,4 @@ func hasActiveQueueFullProof(ctx context.Context, storePath, trunkRef, tipSHA st
 
 func scheduleQueueWork(q graphstore.Queue, trunkRef, tipSHA string, items []ScheduledUnit) []ScheduledUnit {
 	return heavyproof.ScheduleQueueWork(q, trunkRef, tipSHA, items)
-}
-
-func revertQueueNodeID(checkID, landingID string) graphstore.NodeID {
-	return heavyproof.RevertNodeID(checkID, landingID)
 }

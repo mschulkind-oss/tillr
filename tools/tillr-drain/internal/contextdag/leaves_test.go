@@ -57,7 +57,6 @@ custom-task arg1:
 `)
 	writeTestFile(t, filepath.Join(repo, "config/tillr/gate-policy.json"), `{
   "landing_strategy": "after-merge",
-  "auto_revert": true,
   "lane_base": "tip",
   "red_cap": {"enabled": false},
   "test_budgets": {"pre_gate_budget_ms": 120000}

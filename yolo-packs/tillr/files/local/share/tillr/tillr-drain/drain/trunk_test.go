@@ -626,23 +626,6 @@ func TestWhyFixerPackageBusy_ShowsActiveFixerAndFault(t *testing.T) {
 }
 
 func TestBroaderVerificationDiagnosticLinesInTrunkAndSteps(t *testing.T) {
-	t.Run("culpritLanding emits diagnostic line when unattributed (D8)", func(t *testing.T) {
-		var report bytes.Buffer
-		f, l := passFixture(t, "item-a")
-		l.cfg.Report = &report
-		green := runGit(t, f.root, "rev-parse", TrunkRef)
-		runGit(t, f.root, "commit", "--allow-empty", "-qm", "tip")
-		redtip := runGit(t, f.root, "rev-parse", TrunkRef)
-		steps := &obstacleSteps{known: false}
-		sha, note := l.culpritLanding(context.Background(), steps, Candidate{}, green, redtip, []string{"unit"})
-		if sha != redtip || note == "" {
-			t.Fatalf("culpritLanding = (%q, %q), want (%q, non-empty)", sha, note, redtip)
-		}
-		if got := report.String(); !strings.Contains(got, "names no landing") || !strings.Contains(got, "attributing to tip") {
-			t.Fatalf("report = %q, want diagnostic naming unattributed landing and tip substitute", got)
-		}
-	})
-
 	t.Run("rangePaths emits diagnostic line without base (D15)", func(t *testing.T) {
 		root := t.TempDir()
 		runGit := func(args ...string) string {

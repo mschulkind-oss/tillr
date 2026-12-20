@@ -20,7 +20,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
-	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
@@ -217,23 +216,11 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				return step.JudgeHeavy(jctx, dir, only)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
-			}, OnQuarantine: func(qctx context.Context, res flakequarantine.JudgmentResult) {
-				l.recordFlakeJudgmentEvent(qctx, "", "", res)
 			}, Report: func(run HeavyRun) {
 				l.populateHeavyRunCheckTiers(&run)
 				l.reportHeavyRun(heavyCtx, run)
 				_ = l.landDisabledTests(heavyCtx, run)
-			}, Fix: func(ctx context.Context, sha string, checks []HeavyCheck) error {
-				if l.decoupleHeavyFailures(ctx) {
-					return l.fileBestEffortHeavyRepairs(ctx, sha, checks)
-				}
-				return l.fixHeavyChecks(ctx, sha, checks)
 			}}
-			if l.gatePolicy.AutoRevert {
-				runner.Revert = func(rctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (RevertOutcome, error) {
-					return l.revertLanding(rctx, tip, landing, checks, replay)
-				}
-			}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
 			runner.ReuseRed = l.heavyState.ReuseRed
 			runner.NoSupersedeOrdinary = l.decoupleHeavyFailures(heavyCtx)
@@ -477,10 +464,7 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 		classified := classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 		if classified.Outcome == checkresult.Fail {
 			tier := heavy.ResolveCheckTier(tiers, check)
-			l.reportf("loop: heavy %s (tier %s) first red landing %s; %s\n", check.CheckID, tier, shortSHA(check.FirstRedLanding), check.Detail)
-			if check.RevertedBy != "" {
-				l.reportf("loop: heavy %s (tier %s) red from %s: reverted by %s\n", check.CheckID, tier, shortSHA(check.FirstRedLanding), shortSHA(check.RevertedBy))
-			}
+			l.reportf("loop: heavy %s (tier %s) failed at %s; %s\n", check.CheckID, tier, shortSHA(run.TipSHA), check.Detail)
 		}
 		if classified.Outcome == checkresult.Unavailable {
 			l.reportf("loop: heavy %s %s; %s\n", check.CheckID, classified.Detail, check.Detail)
@@ -937,9 +921,6 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		heavyrun.HeavyAttemptFaceFile,
 		heavyrun.HeavyAttemptDoneFile,
 		heavyrun.HeavyAttemptSpecFile,
-		heavyrun.HeavyEarlyRequestFile,
-		heavyrun.HeavyEarlyAnswerFile,
-		heavyrun.HeavyEarlyFixFile,
 	} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return detachedHeavyHandle{}, false, Externalf("clearing stale heavy state %s: %v", name, err)
@@ -990,8 +971,6 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		Dir:                      dir,
 		FaceFile:                 filepath.Join(dir, heavyrun.HeavyAttemptFaceFile),
 		DoneFile:                 filepath.Join(dir, heavyrun.HeavyAttemptDoneFile),
-		EarlyRequestFile:         filepath.Join(dir, heavyrun.HeavyEarlyRequestFile),
-		EarlyAnswerFile:          filepath.Join(dir, heavyrun.HeavyEarlyAnswerFile),
 	}
 	if target, ok := procSteps.priority.NiceTarget(ProcessClassProof); ok {
 		spec.NiceTarget = &target
@@ -1041,7 +1020,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 	return detachedHeavyHandle{}, false, Externalf("heavy proof supervisor exited before publishing live face")
 }
 
-func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSteps, handle detachedHeavyHandle) (heavyrun.HeavyProofDone, error) {
+func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, _ *ProcessSteps, handle detachedHeavyHandle) (heavyrun.HeavyProofDone, error) {
 	if handle.preDone != nil {
 		if ctx.Err() != nil {
 			if l.isRestartReplaced() {
@@ -1053,38 +1032,11 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	lastEarlyReqID := ""
-	processedEarlyFixes := 0
-	drainEarlyFixes := func() {
-		batches, ok := heavyrun.ReadHeavyEarlyFixes(handle.dir)
-		if !ok || processedEarlyFixes >= len(batches) {
-			return
-		}
-		for i := processedEarlyFixes; i < len(batches); i++ {
-			batch := batches[i]
-			_ = l.withRestartCommit(ctx, func(txCtx context.Context) error {
-				if l.decoupleHeavyFailures(txCtx) {
-					return l.fileBestEffortHeavyRepairs(txCtx, batch.TipSHA, batch.Checks)
-				}
-				return l.fixHeavyChecks(txCtx, batch.TipSHA, batch.Checks)
-			})
-			l.signalPassWake()
-			processedEarlyFixes = i + 1
-		}
-	}
 	for {
 		if l.isRestartReplaced() {
 			return heavyrun.HeavyProofDone{}, errRestartPending
 		}
-		drainEarlyFixes()
-		if req, ok := heavyrun.ReadHeavyEarlyRequest(handle.dir); ok && req.RequestID != lastEarlyReqID {
-			if ans, ok := heavyrun.ReadHeavyEarlyAnswer(handle.dir); !ok || ans.RequestID != req.RequestID {
-				l.handleDetachedHeavyEarly(ctx, procSteps, handle.dir, req)
-			}
-			lastEarlyReqID = req.RequestID
-		}
 		if d, ok := heavyrun.ReadHeavyProofDone(handle.dir); ok {
-			drainEarlyFixes()
 			return d, nil
 		}
 		if handle.face.PID > 0 && !heavyrun.HeavyProofRunning(handle.face) {
@@ -1102,42 +1054,6 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 		case <-ticker.C:
 		}
 	}
-}
-
-func (l *Loop) handleDetachedHeavyEarly(ctx context.Context, procSteps *ProcessSteps, dir string, req heavyrun.HeavyEarlyRequest) {
-	replayRunner := HeavyRunner{
-		Root:         l.cfg.Root,
-		Work:         filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree-revert-replay"),
-		DetachedPool: l.detachedPool(),
-		Trunk:        l.trunkRef(),
-		Judge: func(jctx context.Context, checkDir, only string) ([]HeavyCheck, error) {
-			return procSteps.JudgeHeavy(context.WithValue(jctx, heavyrun.HeavyUnownedKey{}, true), checkDir, only)
-		},
-		Progress:                 func(line string) { l.reportf("%s", line) },
-		Now:                      l.cfg.Now,
-		WithWorktreeRegistryLock: withWorktreeRegistryLock,
-		UnlockRegisteredWorktree: unlockRegisteredWorktree,
-	}
-	if replayRunner.Now == nil {
-		replayRunner.Now = time.Now
-	}
-	outcome, err := l.revertLanding(ctx, req.TipSHA, req.LandingSHA, req.Checks, func(rctx context.Context, sha, id string) (bool, error) {
-		return replayRunner.Replay(rctx, sha, id, "revert-check")
-	})
-	if ctx.Err() != nil && l.isRestartReplaced() {
-		// Leave the request unanswered so the replacement Loop handles it after exec.
-		return
-	}
-	ans := heavyrun.HeavyEarlyAnswer{
-		RequestID:    req.RequestID,
-		Outcome:      outcome,
-		AnsweredAtMS: time.Now().UnixMilli(),
-	}
-	if err != nil {
-		ans.Error = err.Error()
-		ans.CleanupLost = heavyrun.CleanupLost(err)
-	}
-	_ = heavyrun.WriteHeavyEarlyAnswer(dir, ans)
 }
 
 func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done heavyrun.HeavyProofDone) error {
@@ -1195,18 +1111,13 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 	}
 	defer hold.Close()
 
-	fixByTip := map[string]heavyrun.HeavyFixPlan{}
-	for _, fp := range done.FixPlans {
-		fixByTip[fp.TipSHA] = fp
+	for _, sha := range done.UnrecordedCommits {
+		l.recordUnrecordedTrunkCommit(sctx, sha)
 	}
 
 	var settleErr error
 	for i := range done.Attempt.Runs {
 		run := done.Attempt.Runs[i]
-		fp := fixByTip[run.TipSHA]
-		for _, sha := range fp.UnrecordedCommits {
-			l.recordUnrecordedTrunkCommit(sctx, sha)
-		}
 		if run.Result == "green" && done.Error == "" {
 			base, err := heavy.Green(sctx, l.cfg.Root)
 			if err != nil {
@@ -1350,18 +1261,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		if disableErr := l.landDisabledTests(sctx, run); disableErr != nil && settleErr == nil {
 			settleErr = disableErr
 		}
-		for _, sha := range fp.Order {
-			if fixErr := l.withRestartCommit(sctx, func(txCtx context.Context) error {
-				if l.decoupleHeavyFailures(txCtx) {
-					return l.fileBestEffortHeavyRepairs(txCtx, sha, fp.ByLanding[sha])
-				}
-				return l.fixHeavyChecks(txCtx, sha, fp.ByLanding[sha])
-			}); fixErr != nil && settleErr == nil {
-				settleErr = fixErr
-			} else if fixErr == nil && !l.decoupleHeavyFailures(sctx) {
-				l.recordFixerItemsWithLock(sctx, hold, sha, fp.ByLanding[sha])
-			}
-		}
+
 	}
 	if settleErr == nil {
 		if done.Interrupted {
@@ -1379,9 +1279,6 @@ func (l *Loop) clearDetachedHeavyFiles(dir string) {
 		heavyrun.HeavyAttemptDoneFile,
 		heavyrun.HeavyAttemptFaceFile,
 		heavyrun.HeavyAttemptSpecFile,
-		heavyrun.HeavyEarlyRequestFile,
-		heavyrun.HeavyEarlyAnswerFile,
-		heavyrun.HeavyEarlyFixFile,
 	} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
@@ -1745,12 +1642,4 @@ func (l *Loop) scheduleQueueProof(ctx context.Context, tip string, checks []stri
 
 func (l *Loop) runQueueFullProof(ctx context.Context, tip string, checks []string, exec ProofCheckExec) (FullProofOutcome, error) {
 	return heavyproof.RunFullProof(ctx, graphwire.Writer{Path: l.cfg.Store}, l.trunkRef(), tip, checks, exec, nil)
-}
-
-func (l *Loop) runQueueBisectProof(ctx context.Context, checkID, greenSHA, redSHA string, parentProofID graphstore.NodeID, commits []BisectCommit, exec ProofCheckExec) (BisectOutcome, error) {
-	return heavyproof.RunBisectProof(ctx, graphwire.Writer{Path: l.cfg.Store}, checkID, greenSHA, redSHA, parentProofID, commits, exec, nil)
-}
-
-func (l *Loop) runQueueRevert(ctx context.Context, checkID, tipSHA string, exec QueueRevertExecutor) (QueueRevertResult, error) {
-	return heavyproof.RunRevert(ctx, graphwire.Writer{Path: l.cfg.Store}, checkID, tipSHA, exec)
 }

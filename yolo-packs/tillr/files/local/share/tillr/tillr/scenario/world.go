@@ -636,7 +636,6 @@ func (w *World) initRepo(ctx context.Context) error {
 
 	gatePolicy := `{
   "landing_strategy": "after-merge",
-  "auto_revert": true,
   "budget_ms": 10000,
   "lane_base": "tip"
 }

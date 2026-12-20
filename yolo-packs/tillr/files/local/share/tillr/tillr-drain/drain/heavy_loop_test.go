@@ -98,7 +98,7 @@ func TestHeavyLandingTriggersDoNotReadOrWriteRollingWatermark(t *testing.T) {
 		t.Fatalf("retired row changed: %s %d", watermark, count)
 	}
 }
-func TestHeavyFilesOneFixerAgainstTheTip(t *testing.T) {
+func TestHeavyRedProofRecordsTipFailureWithoutFixerOrBisection(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	red := heavyCommit(t, root, "bad")
@@ -140,18 +140,14 @@ func TestHeavyFilesOneFixerAgainstTheTip(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.heavyState.WG.Wait()
-	var id, text string
 	var count int
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		if err := r.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil {
-			return err
-		}
-		return r.QueryRow(`SELECT items.item_id,item_criteria.text FROM items JOIN item_criteria USING(item_id)`).Scan(&id, &text)
+		return r.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || id != TrunkFixerID(red) || !strings.Contains(text, "refs/tillr/green") || !strings.Contains(text, red[:7]) {
-		t.Fatalf("fixer=%s count=%d criteria=%s", id, count, text)
+	if count != 0 {
+		t.Fatalf("red proof filed %d fixer items, want none", count)
 	}
 	status, err := ReadHeavyStatus(context.Background(), root, s.Path())
 	if err != nil || status.LandingsSince != 2 || status.Result != "red" || len(status.FailingChecks) != 1 || status.FailingChecks[0].CheckID != "unit" {

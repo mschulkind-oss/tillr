@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
-	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
@@ -31,28 +29,18 @@ type HeavyRun = heavy.HeavyRun
 type HeavyOutcome = heavy.HeavyOutcome
 type HeavyStatus = heavy.HeavyStatus
 
-// HeavyRunner holds the lock through the run and attribution. Judge runs in a detached
-// worktree; an empty only asks for the entire heavy tier, otherwise exactly that check.
-// Landings is read from the store when named, never inferred from the rolling watermark.
+// HeavyRunner holds the loop lock while judging the declared heavy checks on one tip.
+// Judge runs in a detached worktree; an empty only asks for the entire heavy tier,
+// otherwise exactly that check. Landings are read from the store when named.
 type HeavyRunner struct {
 	Root, Work, Trunk, Store string
 	// Lock is the loop lock of Root's repository. A proof moves the shared green pointer,
 	// so Run refuses without it, and refuses from a linked worktree whatever it holds.
 	Lock   *LoopLock
 	Judge  func(context.Context, string, string) ([]HeavyCheck, error)
-	Fix    func(context.Context, string, []HeavyCheck) error
-	Revert func(ctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (RevertOutcome, error)
-	// QuarantineJudge optionally overrides the default diff-vs-test flake judgment.
-	QuarantineJudge func(context.Context, flakequarantine.JudgmentInput) (flakequarantine.JudgmentResult, error)
-	// OnQuarantine is called when post-gate judgment quarantines or rejects a flake.
-	OnQuarantine        func(context.Context, flakequarantine.JudgmentResult)
-	PerRunQuarantineCap int
-	GlobalQuarantineCap int
-	Report              func(HeavyRun)
-	// Progress receives one line as each step of a run ends: each check's verdict on the
-	// tip, the start of a culprit search, and each replay it makes with its outcome or the
-	// reason it gave no verdict. Report fires once, when the whole run ends; Progress is
-	// what an operator reads while a long search is still going.
+	Report func(HeavyRun)
+	// Progress receives one line as each step of a run ends. Report fires once, when
+	// the whole run ends.
 	Progress func(string)
 	// Now observes the run; injected judges can use this same clock for check timings.
 	Now func() time.Time
@@ -78,29 +66,6 @@ type HeavyRunner struct {
 	// has been superseded by a newer trunk commit (0 uses defaultSupersedePoll).
 	SupersedePoll   time.Duration
 	onSupersedeTick func()
-}
-
-// HeavyReplay judges one check on one commit, in the runner's own checkout and under
-// its lock: red is true for a failing verdict, and anything that is not a verdict is
-// an error.
-type HeavyReplay func(ctx context.Context, sha, checkID string) (red bool, err error)
-
-// RevertOutcome is what the automatic revert did with one attributed landing.
-type RevertOutcome struct {
-	// Reverted is the trunk commit the revert landed as; "" when it did not land.
-	Reverted string
-	// Dropped is why the revert was dropped without landing because the current trunk
-	// tip already passes the failing checks; no fixer is needed.
-	Dropped string
-	// Refused is why the revert path ended "not possible", in words a fixer's brief can
-	// carry. It is "" when Reverted or Dropped is set.
-	Refused string
-	// StillRed is set when a failing check still fails on the tip with the landing
-	// reverted: the attribution did not explain the red and must be searched again.
-	StillRed bool
-	// StillRedCheck, when one of several attributed checks refutes the revert, names
-	// that check so only its attribution is disproved.
-	StillRedCheck string
 }
 
 func withRegistryLockOrDefault(ctx context.Context, repo string, withLock func(context.Context, string, func() error) error, fn func() error) error {
@@ -925,49 +890,22 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		}
 		return nil
 	})
-	// A pass breaks this check's red episode even when another check is still red.
-	if observeErr := r.ForgetGreenAttributions(ctx, run.Checks); observeErr != nil {
-		return run, observeErr
-	}
-	if err != nil {
-		return run, err
-	}
-	if err := r.settleHeavyRedChecks(ctx, &run); err != nil {
-		return run, err
-	}
-	return run, nil
+	return run, err
 }
 
-// OneLogged is one that also answers the file holding the replayed check's output when
-// it was red and the judge kept one.
-func (r HeavyRunner) OneLogged(ctx context.Context, sha, id string, removed ...string) (bool, string, error) {
+// OneLogged runs one named check at one immutable commit and returns its log when red.
+// It is an explicit focused-check helper; trunk proof never calls it.
+func (r HeavyRunner) OneLogged(ctx context.Context, sha, id string) (bool, string, error) {
 	ctx = context.WithValue(ctx, HeavyProgressKey{}, (*HeavyProgress)(nil))
 	var red bool
 	var logPath string
 	err := r.inTree(ctx, sha, func(dir string) error {
-		for i := len(removed) - 1; i >= 0; i-- {
-			commit := removed[i]
-			parents, err := heavy.GitOutput(ctx, dir, "rev-list", "--parents", "-n", "1", commit)
-			if err != nil {
-				return err
-			}
-			args := []string{"revert", "--no-commit"}
-			if len(strings.Fields(parents)) > 2 {
-				args = append(args, "-m", "1")
-			}
-			if _, err := heavy.GitOutput(ctx, dir, append(args, commit)...); err != nil {
-				return err
-			}
-		}
-		if len(removed) > 0 {
-			ctx = context.WithValue(ctx, HeavyInverseKey{}, true)
-		}
 		checks, err := r.Judge(ctx, dir, id)
 		if err != nil {
 			return err
 		}
 		if len(checks) != 1 || checks[0].CheckID != id {
-			return Externalf("attribution for %s at %s gave no verdict", id, sha)
+			return Externalf("focused check %s at %s gave no verdict", id, sha)
 		}
 		classified := classifyCheckCtx(ctx, checkresult.Observation{Check: checks[0].CheckID, Source: checkresult.HeavyCheckWord, Word: checks[0].Result})
 		switch classified.Outcome {
@@ -979,29 +917,34 @@ func (r HeavyRunner) OneLogged(ctx context.Context, sha, id string, removed ...s
 				logPath = checks[0].LogRef
 			}
 		default:
-			// The judge's own words are the reason; without them the fault is unreadable.
-			if detail := strings.TrimSpace(checks[0].Detail); detail != "" {
-				return Externalf("attribution for %s at %s is %s, not a verdict: %s", id, sha, checks[0].Result, detail)
-			}
-			return Externalf("attribution for %s at %s is %s, not a verdict", id, sha, checks[0].Result)
+			return Externalf("focused check %s at %s is %s, not a verdict", id, sha, checks[0].Result)
 		}
 		return nil
 	})
-	if err == nil {
-		outcome := "pass"
-		if red {
-			outcome = "fail"
-		}
-		HeavyStoreStepProgress(ctx, id, outcome)
-	} else if ctx.Err() == nil && !CleanupLost(err) {
-		HeavyStoreStepProgress(ctx, id, "error")
-	}
 	return red, logPath, err
 }
-func (r HeavyRunner) progressf(format string, args ...any) {
-	if r.Progress != nil {
-		r.Progress(fmt.Sprintf(format, args...))
+
+// Replay runs one focused check without consulting or publishing attribution state.
+func (r HeavyRunner) Replay(ctx context.Context, sha, id, why string) (bool, error) {
+	now := r.Now
+	if now == nil {
+		now = time.Now
 	}
+	started := now()
+	r.progressf("loop: heavy %s replaying at %s (%s)\n", id, ShortSHA(sha), why)
+	red, logPath, err := r.OneLogged(ctx, sha, id)
+	took := now().Sub(started).Round(time.Second)
+	switch {
+	case err != nil:
+		r.progressf("loop: heavy %s at %s: no verdict after %s, because %v\n", id, ShortSHA(sha), took, err)
+	case red && logPath != "":
+		r.progressf("loop: heavy %s at %s: red after %s; output: %s\n", id, ShortSHA(sha), took, logPath)
+	case red:
+		r.progressf("loop: heavy %s at %s: red after %s\n", id, ShortSHA(sha), took)
+	default:
+		r.progressf("loop: heavy %s at %s: green after %s\n", id, ShortSHA(sha), took)
+	}
+	return red, err
 }
 
 func heavyFirstParentCommits(ctx context.Context, root, base, tip string) ([]string, error) {
@@ -1011,36 +954,13 @@ func heavyFirstParentCommits(ctx context.Context, root, base, tip string) ([]str
 	}
 	return strings.Fields(raw), nil
 }
-func heavyCommitChangedPaths(ctx context.Context, root, sha string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--first-parent", sha)
-	raw, err := cmd.Output()
-	if err != nil {
-		return nil, Externalf("reading changed paths for %s: %v", sha, err)
+
+func (r HeavyRunner) progressf(format string, args ...any) {
+	if r.Progress != nil {
+		r.Progress(fmt.Sprintf(format, args...))
 	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	return strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"), nil
 }
-func commitTouchesReads(ctx context.Context, root, sha string, reads []string) (bool, error) {
-	paths, err := heavyCommitChangedPaths(ctx, root, sha)
-	if err != nil {
-		return false, err
-	}
-	if len(paths) == 0 {
-		return false, nil
-	}
-	effective := reads
-	if len(effective) == 0 {
-		effective = []string{"."}
-	}
-	for _, p := range paths {
-		if fixer.ReadsCoverPath(effective, p) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
+
 func (r HeavyRunner) unrecordedCommits(ctx context.Context, base, tip string) ([]string, error) {
 	if r.Store == "" || base == "" || tip == "" || base == tip {
 		return nil, nil
@@ -1096,154 +1016,6 @@ func (r HeavyRunner) HasLandingRecord(ctx context.Context, sha string) (bool, er
 		return err
 	})
 	return found, err
-}
-
-// replay is one attribution replay with its outcome on the progress log: what was
-// replayed where and why, how long it took, and its verdict or why it gave none.
-func (r HeavyRunner) Replay(ctx context.Context, sha, id, why string) (bool, error) {
-	// A commit's tree never changes, so a verdict already reached for (sha, id) holds across
-	// a restart that cut the culprit search short. The heavy lock owns the file.
-	fresh, _ := ctx.Value(freshHeavyAttributionKey{}).(bool)
-	if dir, derr := HeavyDirectory(ctx, r.Root); !fresh && derr == nil {
-		if saved, ok := ReadHeavyReplayWith(dir, sha, id, func(obs checkresult.Observation) checkresult.Result {
-			return classifyCheckCtx(ctx, obs)
-		}); ok {
-			r.progressf("loop: heavy %s reused replay at %s (%s): %s\n", id, ShortSHA(sha), why, map[bool]string{true: "red", false: "green"}[saved])
-			return saved, nil
-		}
-	}
-	now := r.Now
-	if now == nil {
-		now = time.Now
-	}
-	started := now()
-	r.progressf("loop: heavy %s replaying at %s (%s)\n", id, ShortSHA(sha), why)
-	red, logPath, err := r.OneLogged(ctx, sha, id)
-	if err == nil {
-		if dir, derr := HeavyDirectory(ctx, r.Root); derr == nil {
-			if serr := SaveHeavyReplay(dir, sha, id, red); serr != nil {
-				r.progressf("loop: heavy %s replay at %s not saved: %v\n", id, ShortSHA(sha), serr)
-			}
-		}
-	}
-	took := now().Sub(started).Round(time.Second)
-	switch {
-	case err != nil && ctx.Err() != nil:
-	case err != nil:
-		r.progressf("loop: heavy %s at %s: no verdict after %s, because %v\n", id, ShortSHA(sha), took, err)
-	case red:
-		switch {
-		case logPath != "":
-			r.progressf("loop: heavy %s at %s: red after %s; output: %s\n", id, ShortSHA(sha), took, logPath)
-		default:
-			r.progressf("loop: heavy %s at %s: red after %s\n", id, ShortSHA(sha), took)
-		}
-	default:
-		r.progressf("loop: heavy %s at %s: green after %s\n", id, ShortSHA(sha), took)
-	}
-	return red, err
-}
-
-func (r HeavyRunner) firstRed(ctx context.Context, base, tip, id string, reads []string) (string, bool, string, error) {
-	return r.SearchFirstRed(ctx, base, tip, reads, func(sha, why string) (bool, error) {
-		return r.Replay(ctx, sha, id, why)
-	})
-}
-
-func (r HeavyRunner) SearchFirstRed(ctx context.Context, base, tip string, reads []string, judge func(sha, why string) (bool, error)) (string, bool, string, error) {
-	verdicts := map[string]bool{}
-	replay := func(sha, why string) (bool, error) {
-		if red, ok := verdicts[sha]; ok {
-			return red, nil
-		}
-		red, err := judge(sha, why)
-		if err == nil {
-			verdicts[sha] = red
-		}
-		return red, err
-	}
-	if base == "" {
-		return "", true, "no proved baseline", nil
-	} // no proved baseline: never accuse a commit without one
-	allCommits, err := heavyFirstParentCommits(ctx, r.Root, base, tip)
-	if err != nil {
-		return "", false, "", err
-	}
-	commits := make([]string, 0, len(allCommits))
-	for _, c := range allCommits {
-		touches, err := commitTouchesReads(ctx, r.Root, c, reads)
-		if err != nil {
-			return "", false, "", err
-		}
-		if touches {
-			commits = append(commits, c)
-		}
-	}
-	if len(commits) == 0 {
-		return "", true, fmt.Sprintf("no commit in %s..%s touches the check's declared reads", ShortSHA(base), ShortSHA(tip)), nil
-	}
-	red, err := replay(base, "the green base")
-	if err != nil {
-		return "", false, "", err
-	}
-	if red {
-		return "", true, "red at the green base", nil
-	}
-	// The search needs a red upper bound. A later green commit means this
-	// range cannot explain the tip, even if an earlier commit was red.
-	red, err = replay(commits[len(commits)-1], fmt.Sprintf("the last of %d candidate commits since green", len(commits)))
-	if err != nil {
-		return "", false, "", err
-	}
-	if !red {
-		return "", true, "the last candidate commit touching the check's reads is green", nil
-	}
-	// The filtered bracket is only a shortcut: a green candidate is not
-	// necessarily the next candidate's parent. Never blame the latter until
-	// the real parent has a passing verdict.
-	for {
-		candidate, err := bisectHeavyRed(commits, replay)
-		if err != nil {
-			return "", false, "", err
-		}
-		parent, err := heavy.GitOutput(ctx, r.Root, "rev-parse", candidate+"^1")
-		if err != nil {
-			return "", false, "", err
-		}
-		red, err := replay(parent, "the first parent of candidate "+ShortSHA(candidate))
-		if err != nil {
-			return "", false, "", err
-		}
-		if !red {
-			return candidate, false, "", nil
-		}
-		// The watches missed a red parent. Search the full first-parent prefix
-		// ending at that parent, whose red verdict is already established.
-		i := slices.Index(allCommits, parent)
-		if i < 0 {
-			return "", true, "red parent lies outside the first-parent range", nil
-		}
-		commits = allCommits[:i+1]
-	}
-}
-
-// bisectHeavyRed takes a contiguous (or watch-filtered) sequence with an
-// established green predecessor and red last commit.
-func bisectHeavyRed(commits []string, replay func(sha, why string) (bool, error)) (string, error) {
-	low, high := 0, len(commits)-1
-	for low < high {
-		mid := (low + high) / 2
-		red, err := replay(commits[mid], fmt.Sprintf("commit %d of %d, between %d and %d", mid+1, len(commits), low+1, high+1))
-		if err != nil {
-			return "", err
-		}
-		if red {
-			high = mid
-		} else {
-			low = mid + 1
-		}
-	}
-	return commits[low], nil
 }
 
 func ReadHeavyStatus(ctx context.Context, root, storePath string) (HeavyStatus, error) {

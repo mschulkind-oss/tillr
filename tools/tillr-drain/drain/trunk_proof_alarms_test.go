@@ -37,41 +37,6 @@ func activeAlarmKinds(t *testing.T, storePath string) map[string]alarms.Alarm {
 	return out
 }
 
-func TestTrunkProofAlarms_RevertMachineryError(t *testing.T) {
-	ctx := context.Background()
-	f, l := passFixture(t, "item-1")
-	tip := strings.TrimSpace(runGitOut(t, f.root, "rev-parse", "HEAD"))
-	// Record a landing for tip so revertLanding proceeds to buildRevert, where a file at
-	// LaneRoot causes a revert machinery error (distinct from a merge conflict).
-	s, err := store.Open(ctx, f.storePath, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, base_sha, head_sha, trunk_before, trunk_after, result, event_seq) VALUES ('l-1', 'item-1', 'run-1', 'v-1', 'b-1', 'h-1', 't-0', ?, 'landed', 1)`, tip)
-		return err
-	}); err != nil {
-		s.Close()
-		t.Fatal(err)
-	}
-	s.Close()
-
-	badLaneRoot := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(badLaneRoot, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	l.cfg.LaneRoot = badLaneRoot
-	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: badLaneRoot, ReplayProgram: executable(t, "exit 0\n"), Now: time.Now}
-	_, err = l.revertFromGateReplay(ctx, Candidate{ItemID: "item-1", LaneID: "lane-1"}, l.cfg.Steps.(ReplayStep), tip, tip, []string{"unit"}, GateOutcome{})
-	if err == nil {
-		t.Fatal("revertFromGateReplay succeeded with file LaneRoot, want machinery error")
-	}
-	got := activeAlarmKinds(t, f.storePath)
-	if _, ok := got[alarms.RevertMachineryFailed]; !ok {
-		t.Fatalf("alarms = %+v, want %s", got, alarms.RevertMachineryFailed)
-	}
-}
-
 func TestTrunkProofAlarms_RollingUnknownAndRedUnfiled(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t)
@@ -289,7 +254,7 @@ exit 1
 
 func TestTrunkProofAlarms_CleanupErrors(t *testing.T) {
 	ctx := context.Background()
-	f, l := passFixture(t)
+	f, _ := passFixture(t)
 
 	// 1. Rolling fails when stale gate-spans.jsonl cannot be removed (e.g. non-empty directory).
 	laneRoot := t.TempDir()
@@ -309,25 +274,6 @@ func TestTrunkProofAlarms_CleanupErrors(t *testing.T) {
 	tip := strings.TrimSpace(runGitOut(t, f.root, "rev-parse", "HEAD"))
 	if _, err := ps.Rolling(ctx, "", tip); err == nil {
 		t.Fatal("Rolling succeeded despite unremovable stale spans directory, want error")
-	}
-
-	// 2. removeRevertTree returns error when work cannot be removed (read-only parent).
-	roParent := filepath.Join(t.TempDir(), "ro")
-	work := filepath.Join(roParent, "worktree")
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, "file"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(roParent, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(roParent, 0o755) })
-	if os.Geteuid() != 0 {
-		if err := l.removeRevertTree(work); err == nil {
-			t.Fatal("removeRevertTree succeeded on read-only parent, want error")
-		}
 	}
 
 	// 3. PipelineCloseGraph returns error on malformed pipeline.jsonl.

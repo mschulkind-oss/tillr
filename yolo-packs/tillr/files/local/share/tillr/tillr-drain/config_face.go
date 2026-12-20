@@ -53,7 +53,6 @@ type configHeavyCadence struct {
 type configGatePolicy struct {
 	Mode                    string             `json:"mode"`
 	LandingStrategy         string             `json:"landing_strategy"`
-	AutoRevert              bool               `json:"auto_revert"`
 	BudgetMS                int64              `json:"budget_ms"`
 	LaneBase                string             `json:"lane_base"`
 	PreGateBudgetMS         int64              `json:"pre_gate_budget_ms,omitempty"`
@@ -357,7 +356,6 @@ func collectGatePolicy(ctx context.Context, root, storePath string, polState *po
 	return &configGatePolicy{
 		Mode:            mode,
 		LandingStrategy: gp.LandingStrategy,
-		AutoRevert:      gp.AutoRevert,
 		BudgetMS:        gp.BudgetMS,
 		LaneBase:        gp.LaneBase,
 		PreGateBudgetMS: preGateBudgetMS,
@@ -442,8 +440,8 @@ func printConfigSettings(rows []configSetting, pol *configPolicyState, gp *confi
 		}
 	}
 	if gp != nil {
-		fmt.Printf("%-15s %s (%s, auto_revert=%t, lane_base=%s, budget_ms=%d)\n",
-			"gate_policy", gp.Mode, gp.LandingStrategy, gp.AutoRevert, gp.LaneBase, gp.BudgetMS)
+		fmt.Printf("%-15s %s (%s, lane_base=%s, budget_ms=%d)\n",
+			"gate_policy", gp.Mode, gp.LandingStrategy, gp.LaneBase, gp.BudgetMS)
 		fmt.Printf("%-15s heavy_cadence: %s\n", "", formatHeavyCadence(gp.HeavyCadence))
 		fmt.Printf("%-15s concurrent_gate_cap: %d (%s)\n", "", gp.ConcurrentGateCap, gp.ConcurrentGateCapSource)
 		policySource := gp.Source

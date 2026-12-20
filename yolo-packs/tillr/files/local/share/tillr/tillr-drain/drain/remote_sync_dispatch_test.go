@@ -2,7 +2,6 @@ package drain
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,20 +118,5 @@ func TestRemoteSyncRepairCannotInheritTrunkRed(t *testing.T) {
 	reading, err := l.trunkAlreadyRed(context.Background(), c, GateOutcome{Outcome: GateFailed, FailingChecks: []string{"unit"}})
 	if err != nil || reading.Confirmed || steps.called {
 		t.Fatalf("trunk-red reading = %+v, replay called = %v, err = %v", reading, steps.called, err)
-	}
-}
-
-func TestAutoRevertRefusesRemoteSyncRepairLanding(t *testing.T) {
-	h := newRevertHarness(t, fileRed("a"))
-	id := RemoteSyncItemID(h.base)
-	landing := h.land(id, "a", "fixture repair\n")
-	out, err := h.loop.revertLanding(context.Background(), landing, landing, []HeavyCheck{{CheckID: "unit"}}, func(context.Context, string, string) (bool, error) {
-		return false, errors.New("repair landing must be refused before replay")
-	})
-	if err != nil || !strings.Contains(out.Refused, "remote-sync repair "+id+"'s landing") {
-		t.Fatalf("auto-revert did not refuse the repair landing: %+v, %v", out, err)
-	}
-	if got := runGit(t, h.root, "rev-parse", TrunkRef); got != landing || len(*h.steps.gated) != 0 {
-		t.Fatalf("auto-revert attempted to undo the repair: trunk = %s, gated = %+v", got, *h.steps.gated)
 	}
 }

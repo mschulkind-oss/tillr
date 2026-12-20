@@ -654,38 +654,6 @@ func TestSiteD14PromoteVerdictPassInheritedUsesClassifier(t *testing.T) {
 	}
 }
 
-func TestSiteD15CulpritLandingUsesClassifier(t *testing.T) {
-	ctx := context.Background()
-	f, l := oqgp7Fixture(t)
-	green := runGit(t, f.root, "rev-parse", TrunkRef)
-	writeForkFile(t, filepath.Join(f.root, "c1.txt"), "one\n")
-	runGit(t, f.root, "add", "c1.txt")
-	runGit(t, f.root, "commit", "-qm", "landing one")
-	writeForkFile(t, filepath.Join(f.root, "c2.txt"), "two\n")
-	runGit(t, f.root, "add", "c2.txt")
-	runGit(t, f.root, "commit", "-qm", "landing two")
-	c2 := runGit(t, f.root, "rev-parse", "HEAD")
-
-	l.cfg.Store = ""
-	script := executable(t, "exit 0")
-	replay := &ProcessSteps{Root: f.root, LaneRoot: f.laneRoot, ReplayProgram: script}
-
-	// Classify green and c1 as Pass, and c2 as Fail: culpritLanding bisects to c2.
-	classify := func(o checkresult.Observation) checkresult.Result {
-		if o.Source == checkresult.BinaryProgram && o.Commit == c2 {
-			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
-		}
-		return checkresult.Classify(o)
-	}
-	replay.ClassifyCheck = classify
-	ctx = withClassifyCheck(ctx, classify)
-
-	culprit, note := l.culpritLanding(ctx, replay, Candidate{}, green, c2, []string{"unit"})
-	if culprit != c2 || note != "" {
-		t.Fatalf("culpritLanding = (%q, %q), want (%q, \"\")", culprit, note, c2)
-	}
-}
-
 func TestSiteD16FixerRoutingAndMatchingUseClassifier(t *testing.T) {
 	ctx := context.Background()
 	f, l := oqgp7Fixture(t, "item-d16")
