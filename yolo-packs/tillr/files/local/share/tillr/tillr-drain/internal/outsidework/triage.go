@@ -831,17 +831,21 @@ func RecoverStaleOutsideWorkTriageClaims(ctx context.Context, dbPath string, isA
 			if qErr != nil {
 				continue
 			}
-			var rec run.Record
+			var status struct {
+				Run *run.Record `json:"run"`
+			}
 			if found {
-				_ = json.Unmarshal(env.Payload, &rec)
+				if err := json.Unmarshal(env.Payload, &status); err != nil || status.Run == nil {
+					continue
+				}
 			}
 			var leased int
 			_ = r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE run_id = ? AND state = ?`, c.triageRunID, run.LaneStateLeased).Scan(&leased)
 			if !found {
 				c.reason = fmt.Sprintf("outside-work triage run %s is missing from runs table", c.triageRunID)
 				stale = append(stale, c)
-			} else if rec.State != "running" {
-				c.reason = fmt.Sprintf("outside-work triage run %s is terminal (%s)", c.triageRunID, rec.State)
+			} else if status.Run.State != "running" {
+				c.reason = fmt.Sprintf("outside-work triage run %s is terminal (%s)", c.triageRunID, status.Run.State)
 				stale = append(stale, c)
 			} else if leased == 0 {
 				c.reason = fmt.Sprintf("outside-work triage run %s has no live lane lease", c.triageRunID)

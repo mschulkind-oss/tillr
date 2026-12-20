@@ -828,16 +828,23 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 			if qErr != nil {
 				continue
 			}
-			var rec run.Record
+			var status struct {
+				Run *run.Record `json:"run"`
+			}
 			if found {
-				_ = json.Unmarshal(env.Payload, &rec)
+				// The status envelope wraps the run record under "run"; an
+				// undecodable or run-less payload is skipped, never read as an
+				// empty state.
+				if err := json.Unmarshal(env.Payload, &status); err != nil || status.Run == nil {
+					continue
+				}
 			}
 			var leased int
 			_ = rd.QueryRow(`SELECT COUNT(*) FROM lanes WHERE run_id = ? AND state = ?`, c.ActiveRunID, run.LaneStateLeased).Scan(&leased)
 			if !found {
 				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s is missing from runs table", c.ActiveRunID)})
-			} else if rec.State != "running" {
-				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s is terminal (%s)", c.ActiveRunID, rec.State)})
+			} else if status.Run.State != run.StateRunning {
+				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s is terminal (%s)", c.ActiveRunID, status.Run.State)})
 			} else if leased == 0 {
 				stale = append(stale, staleClaim{claim: c, reason: fmt.Sprintf("triage run %s has no live lane lease", c.ActiveRunID)})
 			}

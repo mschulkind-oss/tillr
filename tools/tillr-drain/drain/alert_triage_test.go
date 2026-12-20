@@ -1332,3 +1332,76 @@ func TestAlertTriageNeverSharesStoreRunningTriageLane(t *testing.T) {
 		}
 	})
 }
+
+func TestAlertTriageStaleClaimReasonUsesRecordedState(t *testing.T) {
+	cases := []struct {
+		name       string
+		runState   string
+		leased     bool
+		wantStale  bool
+		wantReason string
+	}{
+		{name: "running and leased is not stale", runState: "running", leased: true},
+		{name: "running without lease is stale", runState: "running", wantStale: true, wantReason: "has no live lane lease"},
+		{name: "exited reports its real state", runState: "exited", wantStale: true, wantReason: "is terminal (exited)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-1")
+			rules := triageTestRules()
+			subject := "s-reason"
+			emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, subject, triageTestBaseNow.Add(time.Second))
+
+			s := openWritableFixture(t, f.storePath)
+			defer s.Close()
+			var alertID string
+			if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+				return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE subject_key=?`, subject).Scan(&alertID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			const runID = "run-reason-triage"
+			if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+					VALUES (?, 'item-1', 'triage-1', 'fixture', 'triage', ?, 1, 2)`, runID, tc.runState); err != nil {
+					return err
+				}
+				if tc.leased {
+					if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('triage-1', 'leased', ?, NULL)`, runID); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+			if err := eval.ClaimTriage(context.Background(), alertID, runID); err != nil {
+				t.Fatal(err)
+			}
+
+			l := setupTriageLoop(t, f, &triageSteps{}, rules)
+			l.recoverStaleTriageClaims(context.Background())
+
+			var tState, finding, active string
+			if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+				return rd.QueryRow(`SELECT triage_state, COALESCE(triage_finding, ''), COALESCE(active_triage_run_id, '') FROM alert_episodes WHERE alert_id=?`, alertID).
+					Scan(&tState, &finding, &active)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantStale {
+				if tState == "escalated" || active != runID {
+					t.Fatalf("live claim was recovered: state=%s active=%q finding=%q", tState, active, finding)
+				}
+				return
+			}
+			if tState != "escalated" {
+				t.Fatalf("expected stale claim to escalate, got state=%s finding=%q", tState, finding)
+			}
+			if !strings.Contains(finding, tc.wantReason) || strings.Contains(finding, "()") {
+				t.Fatalf("finding = %q, want it to contain %q and not an empty state", finding, tc.wantReason)
+			}
+		})
+	}
+}
