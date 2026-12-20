@@ -1912,6 +1912,50 @@ func TestRestartRefusesWhenBuiltProgramMissingFromPath(t *testing.T) {
 	}
 }
 
+func TestRestartTreatsReusedKeeperPIDAsExited(t *testing.T) {
+	work := t.TempDir()
+	now := time.Unix(0, 0)
+	calls := 0
+	startedKeeper := false
+	var out bytes.Buffer
+
+	err := RestartDrain(work, nil, filepath.Join(work, ".tillr", "keeper.lock"), RestartOpts{
+		FindLoopsFn:      func(string) ([]int, error) { return nil, nil },
+		FindKeepersFn:    func(string) ([]int, error) { return []int{6160}, nil },
+		LoopArgvFn:       func(int) ([]string, bool) { return nil, false },
+		StopKeeperFn:     func(string, io.Writer) error { return nil },
+		WaitKeeperExitFn: func(string, time.Duration) error { return nil },
+		SignalProcFn:     func(int, string) error { return nil },
+		WaitOpts: WaitOpts{
+			Timeout:       time.Second,
+			DisableReport: true,
+			PollInterval:  10 * time.Millisecond,
+			Clock:         func() time.Time { return now },
+			Sleep:         func(time.Duration) { now = now.Add(time.Second) },
+			ProcessFn: func(pid int) (ProcInfo, bool) {
+				calls++
+				if calls == 1 {
+					return ProcInfo{Comm: "tillr-drain", Start: "old-keeper", State: "S"}, true
+				}
+				return ProcInfo{Comm: "unrelated", Start: "reused-pid", State: "S"}, true
+			},
+		},
+		RunCmdFn: func(argv []string, dir string, env []string) (int, string, string, error) {
+			return 0, "", "", nil
+		},
+		StartKeeperFn: func([]string, string, string) (int, error) {
+			startedKeeper = true
+			return 9999, nil
+		},
+	}, &out)
+	if err != nil {
+		t.Fatalf("RestartDrain waited on reused keeper PID: %v\n%s", err, out.String())
+	}
+	if !startedKeeper {
+		t.Fatal("replacement keeper was not started")
+	}
+}
+
 func TestRestartRefusesNamingPIDsWhenLoopOrKeeperStaysRunning(t *testing.T) {
 	work := t.TempDir()
 	now := time.Unix(0, 0)

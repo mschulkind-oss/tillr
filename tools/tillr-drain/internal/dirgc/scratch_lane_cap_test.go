@@ -178,6 +178,35 @@ func TestDirBytesCtxStopsWhenCanceled(t *testing.T) {
 // loop context from the live-process probe of the last run entry while that
 // probe reports a live process. The sweep must still return the cancellation
 // and must not prune or report any run after shutdown.
+func TestSweepLaneScratchCancellationDuringRemovalIsNotReportedAsPruned(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	laneRoot := t.TempDir()
+	dir := seedLaneScratch(t, laneRoot, "lane-a", "run-old", 10, 5*time.Hour, now)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rep, err := SweepLaneScratch(ctx, ScratchSweepOptions{
+		LaneRoot:          laneRoot,
+		Now:               now,
+		RetainAge:         time.Hour,
+		MaxRunsPerLane:    0,
+		MaxRunsPerLaneSet: true,
+		RemoveDir: func(path string) error {
+			if path != dir {
+				t.Fatalf("remove %s, want %s", path, dir)
+			}
+			cancel()
+			return nil
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(rep.Pruned) != 0 || rep.FreedBytes != 0 {
+		t.Fatalf("canceled removal was recorded as pruned: %+v", rep)
+	}
+}
+
 func TestSweepLaneScratchCanceledByLiveProbeOnLastEntryReturnsCanceled(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	laneRoot := t.TempDir()
