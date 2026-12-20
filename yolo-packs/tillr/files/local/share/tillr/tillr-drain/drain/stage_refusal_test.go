@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -780,13 +781,19 @@ func getRefusalTemplate(t *testing.T) string {
 		}
 		// The default single-worker graph an item without a workflow selection dispatches on. An
 		// unconfigured fixture root resolves workflows from its own tree, not from the git-lean
-		// charter, so the template carries the charter's copy.
+		// charter, so the template carries the charter's embedded copy. The embedded copy is
+		// read from the definition package, so the seed works from the packaged module too.
 		wfDir := filepath.Join(repo, "config", "tillr", "workflows")
 		if err := os.MkdirAll(wfDir, 0o755); err != nil {
 			refusalTemplateErr = err
 			return
 		}
-		if err := copyTemplateFile("../../../config/tillr/charters/git-lean/workflows/single-worker@v1.json", filepath.Join(wfDir, "single-worker@v1.json"), 0o644); err != nil {
+		wfBytes, ok := definition.BuiltinWorkflow(definition.GitLeanName, "single-worker@v1")
+		if !ok {
+			refusalTemplateErr = fmt.Errorf("git-lean charter bundles no single-worker@v1 workflow")
+			return
+		}
+		if err := os.WriteFile(filepath.Join(wfDir, "single-worker@v1.json"), wfBytes, 0o644); err != nil {
 			refusalTemplateErr = err
 			return
 		}
@@ -1057,3 +1064,22 @@ var (
 	_ Stager = (*brokenTemplateStager)(nil)
 	_ Steps  = (*recordingSteps)(nil)
 )
+
+// TestRefusalTemplateSeedsEmbeddedSingleWorkflow pins that the template's default workflow is
+// the git-lean charter's embedded single-worker@v1 bytes, not a copy read from a repo-relative
+// charter path that a packaged module does not carry.
+func TestRefusalTemplateSeedsEmbeddedSingleWorkflow(t *testing.T) {
+	t.Parallel()
+	tpl := getRefusalTemplate(t)
+	want, ok := definition.BuiltinWorkflow(definition.GitLeanName, "single-worker@v1")
+	if !ok {
+		t.Fatalf("git-lean charter bundles no single-worker@v1 workflow")
+	}
+	got, err := os.ReadFile(filepath.Join(tpl, "repo", "config", "tillr", "workflows", "single-worker@v1.json"))
+	if err != nil {
+		t.Fatalf("reading the seeded single-worker@v1.json failed: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("seeded single-worker@v1.json does not match the embedded git-lean workflow")
+	}
+}
