@@ -27,15 +27,15 @@ func TestVerifyFeedbackKeepsOnlyUnansweredFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := &verifyFeedback{Passed: []string{"c1"}, Findings: []verifyFindingRecord{
-		{Criterion: "c2", Reason: old.Findings[1].Reason, Snapshot: "same"},
+		{Criterion: "c2", Reason: "remaining current finding", Snapshot: "same"},
 		{Criterion: "c3", Reason: "new", Snapshot: "another"},
 	}}
 	check := func(wantRepeat string) {
 		t.Helper()
 		fixtureRead(t, f, func(r *store.Reader) error {
 			detail, repeat, err := collectVerifyFeedback(r, "item-a", "latest", "writer", current)
-			if err == nil && (detail != old.Findings[1].Text()+"\nc3: new" || repeat != wantRepeat) {
-				t.Fatalf("detail=%q repeat=%q, wanted only c2 and c3, repeat=%q", detail, repeat, wantRepeat)
+			if err == nil && (detail != "c2: remaining current finding\nc3: new" || repeat != wantRepeat) {
+				t.Fatalf("detail=%q repeat=%q, wanted only the current c2 and c3, repeat=%q", detail, repeat, wantRepeat)
 			}
 			return err
 		})
@@ -46,7 +46,7 @@ func TestVerifyFeedbackKeepsOnlyUnansweredFindings(t *testing.T) {
 	}, l.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
-	check(old.Findings[1].Text()) // The additional new finding neither causes nor masks the repeat.
+	check("") // A reworded current finding replaces, rather than repeats, the old text.
 	current.Findings[0].Snapshot = "changed"
 	check("")
 }

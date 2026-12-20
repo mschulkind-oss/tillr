@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,6 +11,58 @@ import (
 
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestOperatorRetryCarriesLatestJudgeFindingIntoBuilderBrief(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
+		return err
+	})
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	target, base := l.laneTarget(d.LaneID), l.laneBase(d.LaneID)
+	head := runGit(t, target, "rev-parse", "HEAD")
+	c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID, Worktree: target, BaseSHA: base, HeadSHA: head, EvidenceKey: "judge-finding"}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now()) })
+	const finding = "c1: builder must keep the latest judge lifecycle finding"
+	if err := l.holdJudge(ctx, c, "judge-run", ReasonEvalFailed, finding, &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.markExamined(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+			ItemID: d.ItemID,
+			RunID:  d.RunRequest.RunID,
+			By:     "whale",
+			Why:    "fix the judge findings",
+			At:     l.cfg.Now().Add(time.Second),
+		})
+		return err
+	})
+
+	p := mustPlan(t, l)[0]
+	if p.decision.Action != ActionRetry || p.decision.Returned == nil || p.decision.Returned.Cause != ReasonEvalFailed || !strings.Contains(p.decision.Returned.Detail, finding) {
+		t.Fatalf("retry decision lost judge findings: %+v", p.decision)
+	}
+	_, work, err := l.applyPlan(ctx, p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
+	staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, runGit(t, f.root, "rev-parse", TrunkRef), &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage retry: %+v %v", staged, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(l.laneDirPath(p.decision.LaneID), BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), finding) {
+		t.Fatalf("builder retry brief omitted latest judge finding:\n%s", raw)
+	}
+}
 
 func TestReturnedJudgeFindingOwnLaneAfterTrunkAdvances(t *testing.T) {
 	for _, mode := range []string{"free", "earlier-item", "leased", "leased-only", "out", "retired", "reassigned"} {
