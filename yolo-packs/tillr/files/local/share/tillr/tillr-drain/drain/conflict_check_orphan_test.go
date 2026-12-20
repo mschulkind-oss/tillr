@@ -182,6 +182,38 @@ func TestOrphanedConflictCheckNoReceiptRaisesAgainAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestOrphanedConflictCheckPreservesLandFenceRefusalDetail(t *testing.T) {
+	f, l := newOrphanCheck(t, orphanCheck{leaseLane: true})
+	const outsidePath = "tools/other/outside.go"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,reason,base_sha,head_sha,trunk_before,trunk_after,conflict_paths,event_seq) VALUES('land-fence','item-a',?,'v','refused','scope-violation','b','h','t','t','["tools/other/outside.go"]',1)`, orphanCheckRunID)
+		return err
+	})
+	l = reconcileAcrossRestart(t, f, l)
+	c := orphanConflict(t, f)
+	if c.Status != "raised" || !strings.Contains(c.Text, "scope-violation") || !strings.Contains(c.Text, outsidePath) {
+		t.Fatalf("recovered conflict = %+v, want preserved scope-violation for %s", c, outsidePath)
+	}
+	var eventDetail string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),'') FROM events WHERE kind=? AND object_id='item-a' ORDER BY seq DESC LIMIT 1`, conflictCheckRearmedKind).Scan(&eventDetail)
+	})
+	if !strings.Contains(eventDetail, "scope-violation") || !strings.Contains(eventDetail, outsidePath) {
+		t.Fatalf("rearmed detail = %q, want land fence reason and %s", eventDetail, outsidePath)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		c := orphanConflict(t, f)
+		c.Status, c.WaitingOn, c.DesignRunID = "awaiting", "design", orphanCheckRunID
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	reconcileAcrossRestart(t, f, l)
+	fault, ok := orphanFault(t, f)
+	if !ok || fault.Reason != ReasonSettleFailed || !strings.Contains(fault.Detail, "scope-violation") || !strings.Contains(fault.Detail, outsidePath) {
+		t.Fatalf("recovery fault = %+v (%v), want preserved land fence refusal", fault, ok)
+	}
+}
+
 func TestOrphanedConflictCheckLandedReceiptSettles(t *testing.T) {
 	f, l := newOrphanCheck(t, orphanCheck{receipt: true})
 	reconcileAcrossRestart(t, f, l)

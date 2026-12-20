@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -238,6 +239,7 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		if spec.checkHeadSHA != "" {
 			brief += "Candidate HEAD (the answer's committed head, not the Base sha): " + spec.checkHeadSHA + ". The committed diff is `git diff <Base sha>..HEAD`.\n"
 		}
+		brief += "\n## Conflict check verdict JSON schema\n\n" + conflictcheck.VerdictSchemaDescription + "\n"
 	}
 	if landing && candidateReviewNode(spec) {
 		section, err := s.recordedVerificationSection(context.Background(), spec)

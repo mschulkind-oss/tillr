@@ -1614,6 +1614,21 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	return outcome, nil
 }
 
+// landRefusalDetail preserves the lander's durable refusal words and the paths that
+// accompanied a scope/fence refusal. A later recovery only has this recorded answer,
+// so reducing it to the outcome would discard the reason operators need to repair it.
+func landRefusalDetail(outcome LandOutcome) string {
+	detail := strings.TrimSpace("the lander answered " + outcome.Result + " " + outcome.Reason)
+	if len(outcome.ConflictPaths) != 0 {
+		label := "reported paths"
+		if outcome.Reason == land.ReasonScopeViolation {
+			label = "out-of-fence paths"
+		}
+		detail += "; " + label + ": " + strings.Join(outcome.ConflictPaths, ", ")
+	}
+	return detail
+}
+
 // storeTurns orders the loop's own store-writing children: the document sync
 // (`tillr-item sync`), the verdict program, and `tillr-item state ... landed`. Each is a
 // separate process that takes the store's write lock, and SQLite's busy wait is not a

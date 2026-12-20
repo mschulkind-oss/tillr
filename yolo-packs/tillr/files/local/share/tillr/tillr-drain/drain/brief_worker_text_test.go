@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
@@ -55,6 +56,34 @@ func TestARenderedBriefIsAddressedToAnUnattendedWorker(t *testing.T) {
 	} {
 		if !strings.Contains(shape, want) {
 			t.Fatalf("Report shape does not state %q:\n%s", want, shape)
+		}
+	}
+}
+
+func TestConflictCheckBriefIncludesExactVerdictJSONFields(t *testing.T) {
+	stager := &LaneStager{Root: t.TempDir()}
+	node := WorkflowStage{
+		ID: "check", Seat: "review", Access: "read_only", Ending: "verdict",
+		Outputs: map[string]string{"verdict": "json"},
+	}
+	brief, err := stager.workflowNodeBrief(StageSpec{
+		RunID: "run-check", Node: &node,
+		BlockConflict: &item.Conflict{ConflictID: "conflict-a"},
+	}, "", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{
+		"verdict", "read_paths", "contradictions", "corrections",
+		"category", "path", "claim", "checked", "symbol_or_key", "actual", "old", "new",
+	} {
+		if !strings.Contains(brief, field) {
+			t.Errorf("conflict check brief does not name exact JSON field %q:\n%s", field, brief)
+		}
+	}
+	for _, instruction := range []string{"Required top-level JSON fields", "Optional top-level field", "no other field is accepted"} {
+		if !strings.Contains(brief, instruction) {
+			t.Errorf("conflict check brief does not state %q:\n%s", instruction, brief)
 		}
 	}
 }

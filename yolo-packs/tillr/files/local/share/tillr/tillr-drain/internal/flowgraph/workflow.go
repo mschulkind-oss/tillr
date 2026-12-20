@@ -3,6 +3,7 @@ package flowgraph
 import (
 	"io"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 )
@@ -119,5 +120,5 @@ func (e *PackSyncError) Error() string { return e.Err.Error() }
 func (e *PackSyncError) Unwrap() error { return e.Err }
 
 func MalformedConflictVerdictPrompt(err error) string {
-	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict so it is strict JSON with verdict in {\"pass\", \"contradiction\"}, read_paths covering every file touched by the candidate's own changes (and at least one existing path outside docs/ when the diff cites code or config), and valid contradictions entries on \"contradiction\" (each entry an object with exactly the fields category, path, claim, checked, symbol_or_key and actual; no other field such as message is allowed, and category must be one of the five closed categories) (plus optional corrections entries {\"path\", \"old\", \"new\"} only on unambiguous wrong-symbol-or-type substitutions). End with RESULT: done."
+	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict to match this schema exactly: " + conflictcheck.VerdictSchemaDescription + " read_paths must cover every file touched by the candidate's own changes (and at least one existing path outside docs/ when the diff cites code or config). On contradiction, contradictions must be valid entries and category must be one of the five closed categories. Optional corrections may be used only for unambiguous wrong-symbol-or-type substitutions. End with RESULT: done."
 }

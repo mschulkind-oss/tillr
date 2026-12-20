@@ -6479,8 +6479,11 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		return l.conflictFix(ctx, candidate, landed, result, timing)
 	case candland.StateCandidateRefused:
 		l.reportf("loop: land did not take %s (%s): recording a refusal\n", candidate.ItemID, landed.Result)
+		landDetail := landRefusalDetail(landed)
 		if candidate.RefusalDetail == "" {
-			candidate.RefusalDetail = strings.TrimSpace("the lander answered " + landed.Result + " " + landed.Reason)
+			candidate.RefusalDetail = landDetail
+		} else if landDetail != "" && !strings.Contains(candidate.RefusalDetail, landDetail) {
+			candidate.RefusalDetail += "; " + landDetail
 		}
 		if err := l.refuse(ctx, candidate, result, RefusalLand); err != nil {
 			return "", false, err
