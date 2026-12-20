@@ -855,6 +855,13 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		}
 		report.Findings = append(report.Findings, findings...)
 	}
+	bugLinked := bugRoadmapTargets(inScopeDocuments, in.Roadmaps)
+	bugBlocks, bugFindings := parseBugRecords(inScopeDocuments, bugLinked, parked)
+	blocks = append(blocks, bugBlocks...)
+	for _, f := range bugFindings {
+		bad[f.File] = true
+	}
+	report.Findings = append(report.Findings, bugFindings...)
 	if scoped {
 		sort.Slice(rawSkipped, func(i, j int) bool {
 			if rawSkipped[i].file != rawSkipped[j].file {
@@ -922,6 +929,9 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	designMirror, err := planDesignMirror(ctx, r, in, held, finished, blocks)
 	if err != nil {
 		return syncPlan{}, err
+	}
+	if !in.Partial {
+		designMirror.resolves = append(designMirror.resolves, planRetiredBugRecords(held, bugLinked, finished)...)
 	}
 	report.IceboxWithoutDoc = designMirror.iceboxNoDoc
 
@@ -1141,7 +1151,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		if in.Partial || (stored.State != d.Ready && !unpark) {
 			desired.RoadmapMilestone = stored.RoadmapMilestone
 		}
-		field := definitionDiff(desired, stored)
+		field := syncDefinitionDiff(desired, stored)
 		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone
 		if field == "" && !unpark && !park && !milestoneChanged {
 			report.Unchanged = append(report.Unchanged, desired.ItemID)
@@ -1157,7 +1167,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 				}
 			}
 		}
-		if judged := judgedCriterion(stored); judged != "" && definitionDiff(withoutClaims, stored) != "" {
+		if judged := judgedCriterion(stored); judged != "" && syncDefinitionDiff(withoutClaims, stored) != "" {
 			report.Frozen = append(report.Frozen, note(b, "definition-frozen",
 				fmt.Sprintf("the block's %s differs from the store's, and criterion %q already carries the state %q, so the stored definition stands: a presented criterion is not rewritten", field, judged, criterionState(stored, judged))))
 			if !park && !unpark && !milestoneChanged {
@@ -1576,7 +1586,7 @@ func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, fini
 	oldestSet := false
 	for _, id := range ids {
 		st := held[id]
-		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignStoredItem(id, st) || isGraduateItemID(id) || IsDisabledRepairID(id) {
+		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignStoredItem(id, st) || isBugItemID(id) || isGraduateItemID(id) || IsDisabledRepairID(id) {
 			continue
 		}
 		unsharedIDs = append(unsharedIDs, id)
@@ -1685,6 +1695,14 @@ func preserveRuntimeBlockedBy(r *store.Reader, held map[string]storedState, item
 // definitionDiff names the first field of the item's definition where the block and the
 // store disagree, or "" when they agree. The definition is everything sync derives from the
 // document; the item's state, its rank and its criteria's states are not part of it.
+func syncDefinitionDiff(block, stored itemPayload) string {
+	field := definitionDiff(block, stored)
+	if field == "" && isBugItemID(block.ItemID) && block.Task != stored.Task {
+		return "task"
+	}
+	return field
+}
+
 func definitionDiff(block, stored itemPayload) string {
 	switch {
 	case block.Title != stored.Title:
