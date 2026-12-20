@@ -2,6 +2,7 @@ package triage
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -631,6 +632,9 @@ func justRecipeReachesRec(root string, ns *justNamespace, name string, args []st
 	}
 	r := run.rec
 	vals := bindJustArgs(r.params, args)
+	if justNonShellShebang(r.body) {
+		markUnclassified(rec)
+	}
 	for _, d := range r.deps {
 		dargs := make([]string, len(d.args))
 		for i, a := range d.args {
@@ -638,6 +642,7 @@ func justRecipeReachesRec(root string, ns *justNamespace, name string, args []st
 		}
 		dep, used, ok := resolveJustRecipe(ns, dir, []string{d.name})
 		if !ok || used != 1 {
+			markUnclassified(rec)
 			continue
 		}
 		if justRecipeReachesRec(root, dep.ns, dep.name, dargs, dep.dir, seen, depth+1, rec) {
@@ -645,9 +650,31 @@ func justRecipeReachesRec(root string, ns *justNamespace, name string, args []st
 		}
 	}
 	for _, line := range r.body {
-		if commandRunsWholeSuiteRec(root, dir, shimJustBodyLine(interpolateJust(line, vals)), seen, depth+1, rec) {
+		line = interpolateJust(line, vals)
+		if justInterpRe.MatchString(line) {
+			// An interpolation with no bound value is left in the command, which is not known.
+			markUnclassified(rec)
+		}
+		if commandRunsWholeSuiteRec(root, dir, shimJustBodyLine(line), seen, depth+1, rec) {
 			return true
 		}
 	}
 	return false
+}
+
+// justNonShellShebang reports whether a recipe body opens with a shebang naming an interpreter that
+// is not a POSIX-style shell, whose script the classifier does not read.
+func justNonShellShebang(body []string) bool {
+	if len(body) == 0 || !strings.HasPrefix(body[0], "#!") {
+		return false
+	}
+	fields := strings.Fields(strings.TrimPrefix(body[0], "#!"))
+	if len(fields) == 0 {
+		return true
+	}
+	switch path.Base(fields[0]) {
+	case "sh", "bash", "dash", "zsh", "ksh":
+		return false
+	}
+	return true
 }

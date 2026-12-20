@@ -185,6 +185,7 @@ type makeFile struct {
 	order     []string
 	included  map[string]bool
 	bad       bool
+	dynamic   bool
 	depth     int
 }
 
@@ -375,6 +376,10 @@ func (f *makeFile) parse(text string) {
 // assign applies one variable definition with its operator, unless a command-line override names
 // the variable. `!=` (a shell assignment) is not run and leaves the variable as it was.
 func (f *makeFile) assign(name, op, raw string) {
+	if op == "!=" {
+		// A shell assignment runs a command whose value is not known here.
+		f.dynamic = true
+	}
 	if _, ok := f.overrides[name]; ok {
 		return
 	}
@@ -525,6 +530,10 @@ func (f *makeFile) reference(ref, target string, depth int) string {
 		name = f.expand(name, target, depth+1)
 	}
 	name = strings.TrimSpace(name)
+	if fn := strings.Fields(name); len(fn) > 0 && (fn[0] == "shell" || fn[0] == "eval" || fn[0] == "call") {
+		// A shell or eval call, or a user function, runs or builds text that is not known here.
+		f.dynamic = true
+	}
 	if strings.ContainsAny(name, " \t") {
 		return ""
 	}
@@ -602,6 +611,9 @@ func makeTargetReaches(root string, f *makeFile, target string, seen map[string]
 		cmd := makeRecipeText(f.expand(line, target, 0))
 		if cmd == "" {
 			continue
+		}
+		if f.dynamic {
+			markUnclassified(rec)
 		}
 		if commandRunsWholeSuiteRec(root, f.dir, cmd, seen, depth+1, rec) {
 			return true

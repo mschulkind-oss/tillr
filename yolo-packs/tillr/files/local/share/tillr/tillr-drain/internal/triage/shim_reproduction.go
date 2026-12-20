@@ -72,7 +72,7 @@ var shimProvenBuiltins = map[string]bool{
 	"pwd": true, "cd": true, "test": true, "[": true, "exit": true, "set": true, "export": true,
 	"head": true, "tail": true, "wc": true, "grep": true, "sort": true, "uniq": true, "cut": true,
 	"tr": true, "basename": true, "dirname": true, "date": true, "sleep": true, "mkdir": true,
-	"touch": true, "find": true, "stat": true, "file": true, "diff": true, "gofmt": true,
+	"touch": true, "stat": true, "file": true, "diff": true, "gofmt": true,
 	"tillr-gate": true,
 }
 
@@ -91,12 +91,23 @@ func shimCommandProven(root string, toks []string, dir string) bool {
 		return true
 	case name == "go":
 		sub := goSubcommand(toks[1:])
+		if sub == "test" {
+			return goTestProven(root, toks[1:], dir)
+		}
 		return sub != "" && sub != "run" && sub != "generate" && sub != "tool"
 	case name == "just":
 		return justCallProven(root, dir, toks[1:])
 	case name == "make" || name == "gmake" || name == "bsdmake":
-		_, ok := readMakeInvocation(root, dir, toks[1:])
-		return ok
+		inv, ok := readMakeInvocation(root, dir, toks[1:])
+		if !ok || inv.file.dynamic {
+			return false
+		}
+		for _, t := range inv.targets {
+			if _, ruled := inv.file.rules[t]; !ruled {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -117,15 +128,180 @@ func goSubcommand(args []string) string {
 }
 
 // justCallProven reports whether a just call with args, run from dir, is proven: it names recipes
-// that resolve (their bodies are searched by the caller), or it runs none, which is the case when
-// it lists or inspects recipes or names a recipe that does not exist (just then fails before it
-// runs anything) in a found justfile.
+// that resolve (their bodies are searched by the caller); or it runs none, which is the case when it
+// lists or inspects recipes, or when the justfile it reads (the -f file, else the one found from the
+// -d directory or dir) loads cleanly under root. A call that evaluates or runs a command (-c, --command,
+// --evaluate) is never proven, and a -f or -d path outside root, or a file that does not load, is not.
 func justCallProven(root, dir string, args []string) bool {
+	if justRunsCommandFlag(args) {
+		return false
+	}
+	file, work := justPathOptions(args)
+	at := dir
+	if work != "" {
+		at = shimJoinDir(dir, work)
+		if _, ok := relWithin(root, at); !ok {
+			return false
+		}
+	}
+	if file != "" {
+		p := shimJoinDir(dir, file)
+		if _, ok := relWithin(root, p); !ok {
+			return false
+		}
+		if _, ok := loadJustfileAt(p); !ok {
+			return false
+		}
+	}
 	if calls := justCalls(parseJustCall(root, dir, args)); len(calls) > 0 {
 		return true
 	}
-	_, _, ok := findJustfile(root, dir)
+	if justInspectionFlag(args) || file != "" {
+		return true
+	}
+	_, _, ok := findJustfile(root, at)
 	return ok
+}
+
+// justRunsCommandFlag reports whether args give -c, --command, --evaluate, which run or evaluate a
+// command rather than a recipe.
+func justRunsCommandFlag(args []string) bool {
+	for _, a := range args {
+		if a == "-c" || a == "--command" || a == "--evaluate" || strings.HasPrefix(a, "--command=") || strings.HasPrefix(a, "--evaluate=") {
+			return true
+		}
+	}
+	return false
+}
+
+// justInspectionFlag reports whether args give a flag that only lists or inspects the justfile.
+func justInspectionFlag(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--list", "--summary", "--show", "--help", "--version", "-l", "-s", "-h", "-V":
+			return true
+		}
+	}
+	return false
+}
+
+// justPathOptions answers the -f/--justfile file and the -d/--working-directory directory that args
+// give before the recipe word, as they are written (empty when absent).
+func justPathOptions(args []string) (file, work string) {
+	for i := 0; i < len(args); i++ {
+		a := strings.Trim(args[i], "'\"`")
+		switch {
+		case a == "--":
+			return file, work
+		case strings.HasPrefix(a, "--"):
+			opt, val, hasVal := strings.Cut(a, "=")
+			n, takesValue := justLongValueOpts[opt]
+			if !takesValue {
+				continue
+			}
+			vals := []string{}
+			if hasVal {
+				vals = append(vals, val)
+			}
+			for len(vals) < n && i+1 < len(args) {
+				i++
+				vals = append(vals, strings.Trim(args[i], "'\"`"))
+			}
+			if len(vals) > 0 {
+				switch opt {
+				case "--justfile":
+					file = vals[0]
+				case "--working-directory":
+					work = vals[0]
+				}
+			}
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			long, takesValue := justShortValueOpts[a[:2]]
+			if !takesValue {
+				continue
+			}
+			var v string
+			if len(a) > 2 {
+				v = strings.TrimPrefix(a[2:], "=")
+			} else if i+1 < len(args) {
+				i++
+				v = strings.Trim(args[i], "'\"`")
+			}
+			switch long {
+			case "--justfile":
+				file = v
+			case "--working-directory":
+				work = v
+			}
+		case justOverrideRe.MatchString(a):
+		default:
+			return file, work
+		}
+	}
+	return file, work
+}
+
+// goTestProven reports whether the go test arguments args (after `go`), run from dir, are proven
+// shim-safe: dir is known, the effective -C directory stays within root (when root is given), and
+// the test runs neither -toolexec nor -exec with a value other than true.
+func goTestProven(root string, args []string, dir string) bool {
+	if dir == shimNoDir {
+		return false
+	}
+	at := dir
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		switch {
+		case args[i] == "-C":
+			if i+1 >= len(args) {
+				return false
+			}
+			at = shimJoinDir(at, args[i+1])
+			i += 2
+			continue
+		case strings.HasPrefix(args[i], "-C="):
+			at = shimJoinDir(at, strings.TrimPrefix(args[i], "-C="))
+		}
+		i++
+	}
+	if i >= len(args) || args[i] != "test" {
+		return false
+	}
+	if root != "" {
+		if _, ok := relWithin(root, at); !ok {
+			return false
+		}
+	}
+	for j := i + 1; j < len(args); j++ {
+		if !strings.HasPrefix(args[j], "-") {
+			continue
+		}
+		key, val, hasVal := strings.Cut(strings.TrimLeft(args[j], "-"), "=")
+		switch key {
+		case "toolexec":
+			return false
+		case "exec":
+			if !hasVal {
+				if j+1 >= len(args) {
+					return false
+				}
+				val = args[j+1]
+				j++
+			}
+			if val != "true" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// markUnclassified records in rec, when it is not nil, that a classification reached a command it
+// cannot prove shim-safe.
+func markUnclassified(rec *shimRecord) {
+	if rec != nil {
+		rec.unclassified = true
+	}
 }
 
 // commandRunsWholeSuite reports whether command, run from directory cwd, runs a whole-suite go
@@ -244,6 +420,10 @@ func shimSimpleCommands(command string, visit func(toks []string)) {
 // dir, reading the script files it runs under run (see shimRun).
 func shimSimpleCommandsIn(run shimRun, command string, env shimEnv, dir string, visit func(toks []string, dir string)) {
 	s := run.scan(command, env, dir)
+	if len(s.subs) > 0 && run.rec != nil {
+		// A command substitution's words are not known until it runs, so the command is not proven.
+		run.rec.unclassified = true
+	}
 	for _, c := range s.cmds {
 		toks, script, isScript, runDir, args := unwrapShimCommand(c.words, c.dir)
 		if isScript {
