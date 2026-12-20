@@ -40,3 +40,31 @@ roadmaps = ["docs/tillr/roadmap.md"]
 [gate]
 # Keeps the tracked list of disabled tests beside the other gate data files.
 disabled_tests = "tools/gate/disabled-tests.json"
+
+[[tickets.route]]
+kind = "bug"
+trust = "*"
+origin = "*"
+drain_modes = ["all", "scoped", "only", "none"]
+execution = "immediate"
+
+[[tickets.route]]
+kind = "feature"
+trust = "*"
+origin = "*"
+drain_modes = ["all", "scoped", "only", "none"]
+execution = "hold"
+
+[[tickets.route]]
+kind = "question"
+trust = "*"
+origin = "*"
+drain_modes = ["all", "scoped", "only", "none"]
+execution = "hold"
+
+[[tickets.route]]
+kind = "unclassified"
+trust = "*"
+origin = "*"
+drain_modes = ["all", "scoped", "only", "none"]
+execution = "hold"

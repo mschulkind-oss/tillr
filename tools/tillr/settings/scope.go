@@ -422,7 +422,7 @@ func parseToolProfiles(pathName string, values map[string]any) (map[string]ToolP
 }
 
 // ReadWithOverlay reads tracked settings and overlays sync, scope and tickets
-// (bridges, appended after the tracked entries) from the untracked
+// (bridges and routes, appended after the tracked entries) from the untracked
 // .tillr/local.toml file.
 func ReadWithOverlay(root string) (Settings, error) {
 	s, err := Read(root)
@@ -467,6 +467,13 @@ func overlayLocal(root string, s Settings) (Settings, error) {
 				}
 			}
 			s.Tickets.Bridges = append(s.Tickets.Bridges, local.Bridges...)
+			s.Tickets.Routes = append(s.Tickets.Routes, local.Routes...)
+			if err := validateTicketRoutes(pathName, s.Tickets.Routes); err != nil {
+				return Settings{}, err
+			}
+			if err := validateTicketPolicy(pathName, s.Tickets); err != nil {
+				return Settings{}, err
+			}
 		}
 		if table == "scope" {
 			cfg, err := parseScopeTable(pathName, values)
