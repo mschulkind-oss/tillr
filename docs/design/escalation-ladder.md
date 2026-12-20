@@ -32,10 +32,11 @@ related:
 vantage:
   status-chip: true
 design-audit:
-  content-sha256: "cb695f2bf9f7b5b88267300a1fd0c7b85f9954ceb5814d278a1dd360ea35f4c8"
+  content-sha256: "172e034190ca09e8d15d829505a01681c019104ae2679309d0115559c8f06aaf"
   open-oqs:
     - OQ-ADFT1
     - OQ-ECL1
+    - OQ-TFE1
 ---
 
 # Route specification conflicts and holds along one unified escalation ladder with a named executable handler for every non-terminal state
@@ -301,6 +302,28 @@ Every one of those 21 sites maps either to the unified `RouteEscalation` ladder 
 | 21 | `internal/amendment/settle.go` (`MarkCallOwner`) | `Status: "raised", WaitingOn: "owner"` when `design` explicitly escalates an amendment/rewrite call with `OBSTACLE: owner` | **Retain** `WaitingOn = "owner"` and normalize `Status` to `"owner"`. | **Narrow owner-only exception** (design-verified owner trade-off) |
 
 **Summary of the 21 sites:** 4 sites are pure narrow owner-only exceptions (#8, #19, #20, #21); 3 sites split cleanly so explicit owner-only cases retain `"owner"` while non-owner/operational cases migrate onto `designer -> whale -> owner` (#1, #2, #3, plus #4 when design-raised vs. worker-raised); and the remaining 13 sites (#5, #6, #7, #9, #10, #11, #12, #13, #14, #15, #16, #17, #18) migrate fully onto `designer -> whale (if active) -> owner` with `waiting_on = "whale"` distinct from `waiting_on = "owner"`.
+
+### 5.5 Failed-triage defect filings that no seat can build
+
+Raised 2026-12-20 by [A fix item for a failed triage run that no seat can build](./triage-failure-filing-evidence.md#1-diagnosis). In [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go), `RecordTriageFailureAndDefect` and `fileTriageDefect` file a `Seat: item.SeatBuild` `fix-fault` request (`dedup_key = "triage-run-failed:<rule_id>"`, documented in [Section 5.1 of the triage seat reference](../reference/tillr-alert-triage-seat.md#51-upward-escalation-and-failure-backstops), separate from the `RecordTriageFailure` escalation under [`D-AT15`](../reference/tillr-alert-triage-seat.md#D-AT15)). Trunk's `triageFailureDetail` helper appends `rec.EndCause`, `rec.Signal`, and `rec.StderrTail` (falling back to `"no stderr recorded"` when stderr is empty), but:
+
+1. the already-filed request for run `triage-alrt-1caf5b9cf46d2edafa4ac17f7dfa07ec-1797398283479-7` predates `triageFailureDetail` and records only `"exited with code 1"`; and
+2. `triageFailureDetail` still omits `Backend`, `Route`, `rawLogTail(rec.ArtifactRefs)` (`policy.RawLogTail` in [`tools/tillr-drain/internal/policy/failover.go`](../../tools/tillr-drain/internal/policy/failover.go)), and `EndingException`, and `RecordTriageFailureAndDefect` still files a `Seat: item.SeatBuild` item even when `StderrTail` is empty.
+
+Because [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json) denies `.tillr` to workers and [Principle P3](../reference/tillr-request-amendment.md#11-standing-principles) forbids `design` from amending a single-run failure request into different work ([`D-TFE1`](./triage-failure-filing-evidence.md#D-TFE1)), neither `build` nor `design` can move a bare or `"no stderr recorded"` failed-triage item — breaking [Landing principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act).
+
+1. <a id="OQ-TFE1"></a>💬 **OQ-TFE1: When a triage run fails, what should the drain file when stderr is absent or insufficient, and who settles the bare item already filed for run `triage-alrt-1caf5b9cf46d2edafa4ac17f7dfa07ec-1797398283479-7`?**
+
+   - **Option A (extend `triageFailureDetail` with fallback evidence; `operator-session` settles the pre-existing bare item):** Keep filing a build-seat `fix-fault` item, and extend `triageFailureDetail` in [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go) to include `Backend`, `Route` (when set), and a bounded fallback excerpt choosing the first non-empty value of `StderrTail`, `rawLogTail(rec.ArtifactRefs)` (`policy.RawLogTail` in [`tools/tillr-drain/internal/policy/failover.go`](../../tools/tillr-drain/internal/policy/failover.go)), or `EndingException` — the same order `replaceFailedDesigner` in [`tools/tillr-drain/drain/designer.go`](../../tools/tillr-drain/drain/designer.go) already uses — naming its source, cut to the last `StderrTailBytes` (`4096`, [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) bytes on a UTF-8 rune boundary because `item.IdeaHash` ([`tools/tillr-item/item/idea.go`](../../tools/tillr-item/item/idea.go)) refuses invalid UTF-8, and stating plainly when all three sources are empty. File that extension as its own request; `operator-session` inspects `triage-alrt-1caf5b9cf46d2edafa4ac17f7dfa07ec-1797398283479-7` under `.tillr/` and closes or edits in place ([`OQ-RA2`](../reference/tillr-request-amendment.md#8-why-its-this-way)) the already-filed item.
+   - **Option B (stop auto-filing a build item on triage run failure):** Stop filing a `Seat: item.SeatBuild` `fix-fault` item from `RecordTriageFailureAndDefect`. Keep only the `RecordTriageFailure` escalation to `operator-session`, which files a fix item once it knows a cause, and close the already-filed item. This overturns the filing described in [Section 5.1 of the triage seat reference](../reference/tillr-alert-triage-seat.md#51-upward-escalation-and-failure-backstops).
+   - **Option C (keep `triageFailureDetail` as built; handle bare or empty-stderr items by hand):** Keep `triageFailureDetail` (`EndCause`, `Signal`, `StderrTail`) unchanged. `operator-session` inspects `triage-alrt-1caf5b9cf46d2edafa4ac17f7dfa07ec-1797398283479-7` under `.tillr/` to close or edit the already-filed item in place, and handles any future `"no stderr recorded"` filings the same way.
+
+   <!-- vantage: question id=OQ-TFE1 leaning="Option A: the fallback evidence is already in the run record, and carrying it lets the build seat act on empty-stderr failures without anyone reading .tillr/." -->
+
+   _Leaning:_ Option A. The fallback evidence is already in the run record, and carrying it lets the build seat act on empty-stderr failures without anyone reading `.tillr/`.
+
+   **Answer:**
+   > _(empty — fill in when decided)_
 
 ---
 
