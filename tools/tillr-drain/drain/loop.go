@@ -2743,6 +2743,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		}
 		spec := StageSpec{
 			EndingCapability: endingCapability,
+			SessionHandoff:   decision.SessionHandoff,
 			Policy:           l.currentPolicy(),
 			Kind:             decision.Kind,
 			IntakeSource:     decision.IntakeSource,
@@ -2851,6 +2852,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					}
 				}
 			}
+		}
+		if err := l.stageNodeSession(ctx, &decision, &spec); err != nil {
+			if holdErr := failStage("stage node session", err); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
 		}
 		if err := l.stageWorkerSession(&decision, &spec); err != nil {
 			if holdErr := failStage("stage worker session", err); holdErr != nil {

@@ -109,6 +109,37 @@ func TestContinuationUsesOnlyThisRunsReportAndConsumesRestartNotice(t *testing.T
 	})
 }
 
+func TestSessionTurnUsesDeltaPromptWithoutReplayingBrief(t *testing.T) {
+	dir := t.TempDir()
+	lane := filepath.Join(dir, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	durable := filepath.Join(lane, "durable", "run")
+	for _, path := range []string{worktree, durable} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fullBrief := "# Full item brief\nUnique original requirement that must not be replayed.\n"
+	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(fullBrief), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{RunID: "run-2", SessionTurn: true, ResumePrompt: "Prior verdict: fix criterion 2. Current delta: only check.go changed."}
+	mode, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(promptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "resume" || !strings.Contains(string(body), req.ResumePrompt) {
+		t.Fatalf("delta prompt not resumed: mode=%s prompt=%s", mode, body)
+	}
+	if strings.Contains(string(body), fullBrief) || strings.Contains(string(body), "Unique original requirement") {
+		t.Fatalf("session turn replayed full brief: %s", body)
+	}
+}
+
 func TestContinuationRecordsFreshReasonInResumeEvent(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)

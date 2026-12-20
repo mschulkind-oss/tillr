@@ -165,6 +165,19 @@ BEGIN SELECT RAISE(ABORT,'graph_revisions is append-only'); END;
 `
 
 const SessionDDL = `
+CREATE TABLE IF NOT EXISTS node_sessions (
+ item_id TEXT NOT NULL,
+ node_id TEXT NOT NULL,
+ seat TEXT NOT NULL,
+ backend TEXT NOT NULL,
+ route TEXT NOT NULL,
+ session_id TEXT NOT NULL,
+ last_run_id TEXT NOT NULL,
+ transcript_locator TEXT NOT NULL DEFAULT '',
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(item_id,node_id,seat,backend,route)
+);
+CREATE INDEX IF NOT EXISTS node_sessions_item ON node_sessions(item_id,node_id);
 CREATE TABLE IF NOT EXISTS drain_sessions (
  session_id TEXT PRIMARY KEY,
  started_at INTEGER NOT NULL,

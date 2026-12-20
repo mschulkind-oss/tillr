@@ -86,7 +86,7 @@ func TestReturnedSessionTurn(t *testing.T) {
 			}
 			script := `test "$TILLR_SESSION_MODE" = resume || exit 71
 case "$(cat ../session-id)" in 11111111-1111-4111-8111-111111111111) ;; *) exit 72 ;; esac
-case "$(cat "$TILLR_RESUME_PROMPT_FILE")" in *"fixture refusal"*"current run identity"*) ;; *) exit 73 ;; esac
+case "$(cat "$TILLR_RESUME_PROMPT_FILE")" in *"fixture refusal"*"new run record"*) ;; *) exit 73 ;; esac
 printf 'second\n' > candidate.txt
 git add candidate.txt
 git commit -qm second

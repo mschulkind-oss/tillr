@@ -27,6 +27,7 @@ type (
 	nodeArtifact       = flowgraph.NodeArtifact
 	nodeOutputAccepted = flowgraph.NodeOutputAccepted
 	WorkerSession      = flowgraph.WorkerSession
+	NodeSessionBinding = flowgraph.NodeSessionBinding
 )
 
 // Constants re-exported from tools/tillr-drain/internal/flowgraph.

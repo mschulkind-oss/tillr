@@ -1,0 +1,77 @@
+package planner
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestGraphSeatsReuseNodeSessionsAcrossRounds(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, tc := range []struct{ node, seat string }{
+		{"check", "check"},
+		{"judge", "judge"},
+		{"answer", "build"},
+		{"work", "build"},
+	} {
+		t.Run(tc.node, func(t *testing.T) {
+			binding := flowgraph.NodeSessionBinding{
+				ItemID: "item-a", NodeID: tc.node, Seat: tc.seat, Backend: "fixture", Route: "model-a",
+				SessionID: "session-" + tc.node, LastRunID: "round-one-" + tc.node,
+				TranscriptLocator: "/tmp/round-one.log", UpdatedAt: 1,
+			}
+			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+				return flowgraph.WriteNodeSession(tx, binding)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			d := Decision{
+				ItemID: "item-a", Seat: tc.seat,
+				Workflow:   &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: tc.node, Seat: tc.seat, Access: "write"}}},
+				RunRequest: &run.Request{ItemID: "item-a", RunID: "round-two-" + tc.node, Backend: "fixture", Seat: tc.seat, Command: []string{"fixture", "--model", "model-a"}},
+			}
+			if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, &d) }); err != nil {
+				t.Fatal(err)
+			}
+			if d.NodeSession == nil || d.NodeSession.SessionID != binding.SessionID || !d.RunRequest.SessionTurn {
+				t.Fatalf("round two did not resume binding: %+v", d)
+			}
+			if strings.Contains(d.RunRequest.ResumePrompt, "# Task") || strings.Contains(d.RunRequest.ResumePrompt, "Full brief") {
+				t.Fatalf("round two replayed a full brief: %s", d.RunRequest.ResumePrompt)
+			}
+		})
+	}
+}
+
+func TestNodeSessionRouteChangeGetsCompactHandoff(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{ItemID: "item-a", NodeID: "judge", Seat: "judge", Backend: "fixture", Route: "model-a", SessionID: "old", LastRunID: "old-run", TranscriptLocator: "old.log", UpdatedAt: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{ItemID: "item-a", Seat: "judge", Workflow: &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "judge", Seat: "judge"}}}, RunRequest: &run.Request{Backend: "fixture", Seat: "judge", Command: []string{"fixture", "--model", "model-b"}}}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, &d) }); err != nil {
+		t.Fatal(err)
+	}
+	if d.NodeSession != nil || d.RunRequest.SessionTurn || !strings.Contains(d.SessionHandoff, "model-a") {
+		t.Fatalf("route handoff = session=%+v turn=%v handoff=%q", d.NodeSession, d.RunRequest.SessionTurn, d.SessionHandoff)
+	}
+}

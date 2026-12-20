@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -613,6 +614,68 @@ func judgedCandidateReturn(d Decision) *WorkerSession {
 		return nil
 	}
 	return s
+}
+
+func nodeSessionDecisionIdentity(d *Decision) (nodeID, seat string, ok bool) {
+	if d == nil || d.RunRequest == nil || d.RunRequest.Backend == "command" {
+		return "", "", false
+	}
+	nodeID = d.RunRequest.NodeID
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		nodeID = d.Workflow.Stages[d.NodeIndex].ID
+	}
+	seat = d.Seat
+	if seat == "" {
+		seat = d.RunRequest.Seat
+	}
+	return nodeID, seat, nodeID != "" && seat != ""
+}
+
+// stageNodeSession is a staging-time safety net for decisions produced before
+// the planner-side binding read, and for direct stage paths used by restarts.
+func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpec) error {
+	nodeID, seat, ok := nodeSessionDecisionIdentity(d)
+	if !ok || d.ItemID == "" || d.RunRequest.FreshSession || d.RunRequest.Resume {
+		return nil
+	}
+	binding := d.NodeSession
+	if binding != nil && (binding.ItemID != d.ItemID || binding.NodeID != nodeID || binding.Seat != seat || binding.Backend != d.RunRequest.Backend || binding.Route != d.RunRequest.Route()) {
+		binding = nil
+	}
+	var prior *flowgraph.NodeSessionBinding
+	if binding == nil && l.cfg.Store != "" {
+		db, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return err
+		}
+		err = db.ReadTx(ctx, func(r *store.Reader) error {
+			binding, err = flowgraph.ReadNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
+			if err == nil && binding == nil {
+				prior, err = flowgraph.ReadPriorNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
+			}
+			return err
+		})
+		db.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if binding == nil {
+		if prior != nil {
+			spec.SessionHandoff = fmt.Sprintf("Compact handoff from the prior %s route: continue node %s from run %s. Review the current checkout, current requirements, and prior transcript at %s.", prior.Route, nodeID, prior.LastRunID, prior.TranscriptLocator)
+			if d.RunRequest.ResumePrompt == "" {
+				d.RunRequest.ResumePrompt = spec.SessionHandoff
+			}
+		}
+		return nil
+	}
+	d.NodeSession = binding
+	spec.SessionID = binding.SessionID
+	d.RunRequest.SessionTurn = true
+	if d.RunRequest.ResumePrompt == "" {
+		d.RunRequest.ResumePrompt = "Continue node " + nodeID + " from run " + binding.LastRunID + ". Review the changed requirements, prior verdict, and current checkout delta only; do not replay the original brief."
+	}
+	return nil
 }
 
 func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {

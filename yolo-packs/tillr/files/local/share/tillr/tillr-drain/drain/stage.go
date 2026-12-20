@@ -95,6 +95,8 @@ type StageSpec struct {
 	// there and reading it back would hand one item's transcript to the next (sessionIDFor).
 	// Only a continuation of a run names an id, and a resume is the caller that does.
 	SessionID string
+	// SessionHandoff is the compact context given to a cold session on a changed route.
+	SessionHandoff string
 	// The restored checkout head is distinct from BaseSHA, which still bounds the fence.
 	DesignContinuationHead string
 	// Conflict names the squash conflict a conflict-fix run answers. It is nil for an
@@ -1164,6 +1166,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			// The same byte-counted suffix as an idea's words, last, for the same reason.
 			brief += requestWordsSuffix(requestWords)
 		}
+	}
+	if spec.SessionHandoff != "" {
+		brief += "\n## Compact route handoff\n" + spec.SessionHandoff + "\n"
 	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
 	// is resumed from, and a lane with no session id is a run whose transcript nothing can

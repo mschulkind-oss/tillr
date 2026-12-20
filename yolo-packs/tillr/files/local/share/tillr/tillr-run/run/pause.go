@@ -441,12 +441,7 @@ func prepareContinuationSession(req Request, kind, lane, worktree, durable strin
 		notice = []byte("Interrupted-and-continued: no pause notice or resume prompt was recorded; continuing the recorded session in the preserved worktree.\nContinue the same attempt from where you stopped. The session was interrupted; keep existing work and make only the one requested commit.\n")
 	}
 	if req.SessionTurn {
-		brief, err := os.ReadFile(filepath.Join(lane, "brief.md"))
-		if err != nil {
-			return "", "", "", "", Usagef("reading returned turn brief: %v", err)
-		}
-		notice = append(notice, []byte("\nThis is a new run record in your existing session. Keep the earlier work, repair the refusal, and make one new commit for this turn; the prior commit is not the new candidate. The current run identity, scratch directory and requirements follow.\n")...)
-		notice = append(notice, brief...)
+		notice = append(notice, []byte("\nThis is a new run record in your existing session. Use the continuation delta above, inspect the current checkout, and make only the newly requested change.\n")...)
 	}
 	if req.FreshSession || kind == PauseCannotResume {
 		mode = "new"

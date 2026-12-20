@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
@@ -603,6 +604,34 @@ func (l *Loop) renderStagedRequest(d Decision, at time.Time) (string, error) {
 	return input, nil
 }
 
+func (l *Loop) stagedNodeSessionBindings(d Decision, at time.Time) ([]flowgraph.NodeSessionBinding, error) {
+	var bindings []flowgraph.NodeSessionBinding
+	for _, node := range parallelNodes(d) {
+		nodeID, seat, ok := nodeSessionDecisionIdentity(&node)
+		if !ok || node.RunRequest == nil || node.ItemID == "" || node.RunRequest.Backend == "command" {
+			continue
+		}
+		metaDir := l.nodeMetaDir(node)
+		sessionID, err := ReadSessionID(metaDir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("reading staged node session %s: %w", node.RunRequest.RunID, err)
+		}
+		if sessionID == "" {
+			return nil, fmt.Errorf("reading staged node session %s: session id is empty", node.RunRequest.RunID)
+		}
+		bindings = append(bindings, flowgraph.NodeSessionBinding{
+			ItemID: node.ItemID, NodeID: nodeID, Seat: seat,
+			Backend: node.RunRequest.Backend, Route: node.RunRequest.Route(), SessionID: sessionID,
+			LastRunID: node.RunRequest.RunID, TranscriptLocator: filepath.Join(metaDir, node.RunRequest.RunID+".log"),
+			UpdatedAt: at.UTC().UnixMilli(),
+		})
+	}
+	return bindings, nil
+}
+
 // recordDispatchStaged commits drain.staged in one short WriteTx guarded by
 // run_id still being unstaged and unlaunched. Post-commit, store.WriteTx
 // publishes run.staged on the notification relay.
@@ -621,6 +650,10 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 	}
 	defer s.Close()
 
+	bindings, err := l.stagedNodeSessionBindings(d, at)
+	if err != nil {
+		return false, err
+	}
 	retryDelays := []time.Duration{100 * time.Millisecond, 250 * time.Millisecond}
 	for attempt := 0; ; attempt++ {
 		committed := false
@@ -661,6 +694,11 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 			}
 			if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
 				return err
+			}
+			for _, binding := range bindings {
+				if err := flowgraph.WriteNodeSession(tx, binding); err != nil {
+					return err
+				}
 			}
 			committed = true
 			return nil

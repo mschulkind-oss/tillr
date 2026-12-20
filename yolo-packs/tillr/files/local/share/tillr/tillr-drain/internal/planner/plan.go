@@ -1289,6 +1289,15 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			cycleWinnerReason[winner] = reason
 			continue
 		}
+		if singleReader != nil {
+			if err := applyNodeSessionBindings(singleReader, decisions); err != nil {
+				return nil, storelog.ReadFailure(err)
+			}
+		} else {
+			if err := readTx(func(reader *store.Reader) error { return applyNodeSessionBindings(reader, decisions) }); err != nil {
+				return nil, storelog.ReadFailure(err)
+			}
+		}
 		if details != nil {
 			details.RetryLaneWait = p.RetryLaneWait
 			details.WorkerLanes = p.WorkerLanes
@@ -6423,6 +6432,93 @@ func checkOverrides(policy *policyPkg.Policy, items map[string]string) error {
 		if _, ok := items[itemID]; !ok {
 			return drainmodel.Usagef("the policy overrides item %q, which the store does not hold: a stale override is refused rather than ignored", itemID)
 		}
+	}
+	return nil
+}
+
+func nodeSessionIdentity(d *Decision) (itemID, nodeID, seat, backend, route string, ok bool) {
+	if d == nil || d.RunRequest == nil || d.RunRequest.Backend == "command" {
+		return "", "", "", "", "", false
+	}
+	nodeID = d.RunRequest.NodeID
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		nodeID = d.Workflow.Stages[d.NodeIndex].ID
+	}
+	seat = d.Seat
+	if seat == "" {
+		seat = d.RunRequest.Seat
+	}
+	if d.ItemID == "" || nodeID == "" || seat == "" || d.RunRequest.Backend == "" {
+		return "", "", "", "", "", false
+	}
+	return d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route(), true
+}
+
+func bindNodeSession(r *store.Reader, d *Decision) error {
+	itemID, nodeID, seat, backend, route, ok := nodeSessionIdentity(d)
+	if !ok {
+		return nil
+	}
+	// An operator-authorized fresh session and an in-flight same-run Resume are
+	// explicit continuity decisions, not graph rounds.
+	if d.RunRequest.FreshSession || d.RunRequest.Resume {
+		return nil
+	}
+	binding, err := flowgraph.ReadNodeSession(r, itemID, nodeID, seat, backend, route)
+	if err != nil {
+		return err
+	}
+	if binding != nil {
+		d.NodeSession = binding
+		d.RunRequest.SessionTurn = true
+		if d.RunRequest.ResumePrompt == "" {
+			d.RunRequest.ResumePrompt = nodeSessionDeltaPrompt(d, binding)
+		}
+		return nil
+	}
+	prior, err := flowgraph.ReadPriorNodeSession(r, itemID, nodeID, seat, backend, route)
+	if err != nil {
+		return err
+	}
+	if prior != nil {
+		d.SessionHandoff = fmt.Sprintf("Compact handoff from the prior %s route: continue node %s from run %s. Review the current checkout, the new brief's requirements, and report %s before proceeding.", prior.Route, nodeID, prior.LastRunID, prior.TranscriptLocator)
+		if d.RunRequest.ResumePrompt == "" {
+			d.RunRequest.ResumePrompt = d.SessionHandoff
+		}
+	}
+	return nil
+}
+
+func nodeSessionDeltaPrompt(d *Decision, binding *flowgraph.NodeSessionBinding) string {
+	prompt := "Continue node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
+	if d.Returned != nil {
+		prompt += " Prior verdict: " + strings.TrimSpace(d.Returned.Detail)
+	} else if d.PreviousReport != "" {
+		prompt += " New input: " + d.PreviousReport + "."
+	}
+	prompt += " Inspect the current checkout and changed requirements; do not replay the original brief."
+	return prompt
+}
+
+func applyNodeSessionBindings(r *store.Reader, envelopes []record.Envelope) error {
+	for i := range envelopes {
+		var d Decision
+		if err := json.Unmarshal(envelopes[i].Payload, &d); err != nil {
+			return err
+		}
+		if err := bindNodeSession(r, &d); err != nil {
+			return err
+		}
+		for j := range d.Parallel {
+			if err := bindNodeSession(r, &d.Parallel[j]); err != nil {
+				return err
+			}
+		}
+		body, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		envelopes[i].Payload = body
 	}
 	return nil
 }

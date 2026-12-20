@@ -354,6 +354,10 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.RetryCandidate = nil
 	next.RepeatedCall = nil
 	next.WorkerSessionReason = ""
+	// The durable binding remains in node_sessions; only the decision's selected
+	// handle belongs to the finished node and must not leak into its successor.
+	next.NodeSession = nil
+	next.SessionHandoff = ""
 	if d.BlockConflict == nil {
 		next.ConflictID = ""
 	}
