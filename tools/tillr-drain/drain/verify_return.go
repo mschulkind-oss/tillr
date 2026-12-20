@@ -110,7 +110,15 @@ func (l *Loop) verifyBuildSession(ctx context.Context, c Candidate) (*WorkerSess
 		return nil, err
 	}
 	if len(writers) == 0 && decision.SplitDonor == nil {
-		return nil, nil
+		// A read-only plan can produce a candidate without a recorded writer.
+		// Insert or select a build return stage rather than treating the
+		// verification refusal as having no build destination.
+		insertVerifyWorkStage(&w, evaluator)
+		return &WorkerSession{
+			LaneDir: l.laneDirPath(c.LaneID), LaneID: c.LaneID,
+			BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Attempt: decision.Attempt,
+			NodeIndex: evaluator, NodeBaseSHA: c.HeadSHA, Workflow: &w,
+		}, nil
 	}
 	// Work on a copy: the decision's workflow belongs to the evaluator's record.
 	raw, err := json.Marshal(decision.Workflow)

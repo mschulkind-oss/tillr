@@ -6,8 +6,7 @@
       "id": "work",
       "kind": "agent",
       "seat": "build",
-      "access": "write",
-      "timeout_ms": 2700000
+      "access": "write"
     }
   ],
   "edges": []
