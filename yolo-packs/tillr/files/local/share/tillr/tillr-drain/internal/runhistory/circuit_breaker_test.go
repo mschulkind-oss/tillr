@@ -2,6 +2,7 @@ package runhistory
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -829,6 +830,83 @@ func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
 // TestReadCircuitBreakerStatesNoSplitAnswerFromStore pins the store path: a design run
 // whose split_calls row is no-split is not a ping-pong step, while the same shape with
 // no split-call row still trips.
+func TestCircuitBreakerPassedReviewCheckResetsNonConvergingAttempts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS node_runs (
+			item_id TEXT NOT NULL,
+			attempt INTEGER NOT NULL,
+			node_id TEXT NOT NULL,
+			run_id TEXT NOT NULL UNIQUE,
+			outcome TEXT NOT NULL,
+			seat TEXT,
+			model TEXT,
+			quick_way INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(item_id,attempt,node_id)
+		)`); err != nil {
+			return err
+		}
+		for attempt := 1; attempt <= 6; attempt++ {
+			rid := fmt.Sprintf("run-item-pass-check-a%d-n1", attempt)
+			ts := baseAt.Add(time.Duration(attempt) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, node, seat, state, exit_code, started_at, finished_at, artifact_refs, event_seq)
+				 VALUES (?, 'item-pass-check', 'lane-1', 'agy', 'answer', 'design', ?, 0, ?, ?, '[]', ?)`,
+				rid, run.StateExited, ts, ts+1000, attempt,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome, seat)
+				 VALUES ('item-pass-check', ?, 'answer', ?, 'passed', 'design')`, attempt, rid,
+			); err != nil {
+				return err
+			}
+		}
+		checkRunID := "run-item-pass-check-a4-n2"
+		ts := baseAt.Add(4*time.Minute + 30*time.Second).UnixMilli()
+		if _, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, node, seat, state, exit_code, started_at, finished_at, artifact_refs, event_seq)
+			 VALUES (?, 'item-pass-check', 'lane-1', 'agy', 'check', 'review', ?, 0, ?, ?, '[]', 7)`,
+			checkRunID, run.StateExited, ts, ts+1000,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome, seat)
+			 VALUES ('item-pass-check', 4, 'check', ?, 'passed', 'review')`, checkRunID,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-pass-check"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := got["item-pass-check"]
+	if state.Tripped {
+		t.Fatalf("passing review/check attempt did not reset non-converging attempts: %+v", state)
+	}
+	if state.TotalAttempts != 2 {
+		t.Fatalf("TotalAttempts = %d, want 2 attempts after the passing review/check node", state.TotalAttempts)
+	}
+}
+
 func TestReadCircuitBreakerStatesNoSplitAnswerFromStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

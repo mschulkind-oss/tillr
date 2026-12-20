@@ -58,6 +58,9 @@ type CircuitBreakerAttempt struct {
 	Tokens     int64
 	Failed     bool
 	Acquitted  bool
+	// Progress marks a successful review/check verdict that resolves the current attempt's
+	// non-convergence streak. It is distinct from an infrastructure acquittal.
+	Progress bool
 	// NoSplitAnswer marks a design run that answered a verifier split-call with
 	// no-split. It is not a design/review ping-pong step.
 	NoSplitAnswer bool
@@ -149,6 +152,7 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 		}
 	}
 	seenAttempts := map[int]bool{}
+	convergedAttempts := map[int]bool{}
 	unnumberedAttempts := 0
 	var lastPingPongSeat string
 	var pingPongAlternations int
@@ -167,6 +171,19 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			if a.StartedAt == 0 && a.FinishedAt > 0 && a.FinishedAt <= reset.AtMS {
 				continue
 			}
+		}
+		if a.Progress {
+			clear(seenAttempts)
+			unnumberedAttempts = 0
+			if a.Attempt > 0 {
+				convergedAttempts[a.Attempt] = true
+			}
+			lastPingPongSeat = ""
+			pingPongAlternations = 0
+			continue
+		}
+		if a.Attempt > 0 && convergedAttempts[a.Attempt] {
+			continue
 		}
 		if a.Acquitted {
 			continue
@@ -607,6 +624,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		attempt int
 		seat    string
 		nodeID  string
+		outcome string
 	}
 	nodeMeta := map[string]nodeRunMeta{}
 	if hasNodeRuns, err := TableExists(r, "node_runs"); err == nil && hasNodeRuns && len(runIDs) > 0 {
@@ -615,7 +633,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			return nil, err
 		}
 		nRows, err := r.Query(
-			`SELECT run_id, attempt, COALESCE(seat, ''), COALESCE(node_id, '')
+			`SELECT run_id, attempt, COALESCE(seat, ''), COALESCE(node_id, ''), COALESCE(outcome, '')
 			   FROM node_runs
 			  WHERE run_id IN (SELECT value FROM json_each(?))`,
 			string(runIDsJSON),
@@ -626,7 +644,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		for nRows.Next() {
 			var rid string
 			var m nodeRunMeta
-			if err := nRows.Scan(&rid, &m.attempt, &m.seat, &m.nodeID); err != nil {
+			if err := nRows.Scan(&rid, &m.attempt, &m.seat, &m.nodeID, &m.outcome); err != nil {
 				nRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -784,6 +802,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		if seat == "" {
 			seat = rr.node.String
 		}
+		progress := nm.outcome == "passed" && strings.ToLower(strings.TrimSpace(nm.nodeID)) == "check" &&
+			strings.EqualFold(strings.TrimSpace(seat), "review")
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
 			RunID:         rr.runID,
 			Attempt:       attemptNum,
@@ -794,6 +814,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			Tokens:        tokens,
 			Failed:        failed,
 			Acquitted:     acquitted,
+			Progress:      progress,
 			NoSplitAnswer: noSplitRuns[rr.runID],
 		})
 	}
