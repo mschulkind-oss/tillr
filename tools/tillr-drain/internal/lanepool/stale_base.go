@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -113,7 +112,7 @@ func ItemAsOf(r *store.Reader, itemID string, seq int64) (runhistory.BlockFields
 	for _, c := range payload.Criteria {
 		f.Criteria = append(f.Criteria, [2]string{c.ID, c.Text})
 	}
-	sort.Slice(f.Criteria, func(i, j int) bool { return f.Criteria[i][0] < f.Criteria[j][0] })
+	item.SortCriteria(f.Criteria, func(c [2]string) string { return c[0] })
 	deps := make([]string, 0, len(payload.BlockedBy)+len(payload.After))
 	seen := make(map[string]bool, len(payload.BlockedBy)+len(payload.After))
 	for _, id := range payload.BlockedBy {

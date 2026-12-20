@@ -3,7 +3,6 @@ package criterionsupersession
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -22,7 +21,7 @@ func Format(history map[string][]item.CriterionSupersession) string {
 	if len(ids) == 0 {
 		return ""
 	}
-	sort.Strings(ids)
+	item.SortCriteria(ids, func(id string) string { return id })
 	var b strings.Builder
 	b.WriteString("\n## Replaced criteria\n\n")
 	b.WriteString("These criteria had their text replaced after they were frozen. The replacement is not an added criterion: the standing text below is the bar, and the replaced text is shown so you can see whether the replacement weakens it. Judge the standing text.\n")

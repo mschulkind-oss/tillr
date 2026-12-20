@@ -1407,7 +1407,7 @@ func readCriterionSupersessions(r *store.Reader, itemID string) (map[string][]st
 		`SELECT item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at
 		FROM item_criterion_supersessions
 		WHERE item_id = ?
-		ORDER BY criterion_id ASC, seq ASC`,
+		ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id")+`, seq ASC`,
 		itemID,
 	)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 // boardCountsOf is the header's four figures, computed from the store's rows alone.
@@ -216,8 +217,8 @@ func transitiveLiveProofFlags(edges map[string][]storeEdge, itemID string, live 
 		if flags[i].BlockerID != flags[j].BlockerID {
 			return flags[i].BlockerID < flags[j].BlockerID
 		}
-		if flags[i].CriterionID != flags[j].CriterionID {
-			return flags[i].CriterionID < flags[j].CriterionID
+		if c := itemmeta.CompareCriterionID(flags[i].CriterionID, flags[j].CriterionID); c != 0 {
+			return c < 0
 		}
 		return flags[i].Status < flags[j].Status
 	})

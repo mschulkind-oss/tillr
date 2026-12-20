@@ -78,7 +78,7 @@ func (l *Loop) checkedVerifyFeedback(ctx context.Context, c Candidate, tree stri
 			f.Findings = append(f.Findings, verifyFindingRecord{Criterion: v.CriterionID, Reason: v.Reason, Snapshot: l.verifyFindingSnapshot(ctx, c, tree, v.Evidence), Findings: v.Findings})
 		}
 	}
-	slices.SortFunc(f.Findings, func(a, b verifyFindingRecord) int { return strings.Compare(a.Criterion, b.Criterion) })
+	item.SortCriteria(f.Findings, func(r verifyFindingRecord) string { return r.Criterion })
 	return f
 }
 

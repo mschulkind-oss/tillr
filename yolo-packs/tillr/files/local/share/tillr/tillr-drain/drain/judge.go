@@ -1095,7 +1095,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 		}
 		detail := entry.Reason
 		if words != nil || len(findings) > 1 {
-			sort.Slice(findings, func(i, j int) bool { return findings[i].CriterionID < findings[j].CriterionID })
+			item.SortCriteria(findings, func(v item.JudgeEntry) string { return v.CriterionID })
 			var lines []string
 			for _, v := range findings {
 				lines = append(lines, v.CriterionID+": "+v.Reason)
@@ -1198,7 +1198,7 @@ func judgeRefusalFindings(verdicts []item.JudgeEntry, output item.JudgeOutput) *
 	if len(records) == 0 && len(output.EarlierFindingFates) == 0 && output.Examined == nil {
 		return nil
 	}
-	sort.Slice(records, func(i, j int) bool { return records[i].Criterion < records[j].Criterion })
+	item.SortCriteria(records, func(r verifyFindingRecord) string { return r.Criterion })
 	return &verifyFeedback{Findings: records, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined}
 }
 
