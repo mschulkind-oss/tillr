@@ -1314,10 +1314,10 @@ func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
 		{"live trunk via -C", `git -C ` + r.root + ` -c core.hooksPath=/dev/null status`, true},
 		{"live trunk via cwd", `cd ` + r.root + ` && git -c core.hooksPath=/dev/null status`, true},
 		{"live repo via GIT_DIR from temp cwd", `cd ` + extDir + ` && GIT_DIR=` + filepath.Join(r.root, ".git") + ` git -c core.hooksPath=/dev/null rev-parse --git-dir`, true},
-		{"live worktree git init -c from temp cwd", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null init -q ` + filepath.Join(r.lane1, "nested-init"), true},
-		{"live worktree git clone -c into worktree", `git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone"), true},
-		{"live worktree git clone -c implicit cwd", `git -c core.hooksPath=/dev/null clone -q ` + r.root, true},
-		{"live worktree git clone -c from temp cwd into worktree", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone-ext"), true},
+		{"live worktree git init -c from temp cwd", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null init -q ` + filepath.Join(r.lane1, "nested-init"), false},
+		{"live worktree git clone -c into worktree", `git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone"), false},
+		{"live worktree git clone -c implicit cwd", `git -c core.hooksPath=/dev/null clone -q ` + r.root, false},
+		{"live worktree git clone -c from temp cwd into worktree", `cd ` + extDir + ` && git -c core.hooksPath=/dev/null clone -q ` + r.root + ` ` + filepath.Join(r.lane1, "nested-clone-ext"), false},
 		{"temp repo via -C", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" -c core.hooksPath=/dev/null status`, false},
 		{"temp repo commit --no-verify", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty --no-verify -m x`, false},
 		{"temp repo git init -c", `git -c core.hooksPath=/dev/null init -q "$TMPDIR/fx2"`, false},
@@ -1360,7 +1360,7 @@ func TestGoShimConsumerRepoRefusalNamesNoGateShards(t *testing.T) {
 	if strings.Contains(errOut, "go run -C tools/tillr-gate") {
 		t.Errorf("consumer refusal names gate shards: %q", errOut)
 	}
-	for _, want := range []string{"go test ./<pkg>`", "`land` or `offer-check` run this repository's gate"} {
+	for _, want := range []string{"go test ./<pkg>`", "[lanes] whole_suite_modules = [\"tools/mod\"]", "`land` or `offer-check` run this repository's gate"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("consumer refusal lacks %q: %q", want, errOut)
 		}
