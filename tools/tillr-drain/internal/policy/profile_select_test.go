@@ -85,18 +85,44 @@ func TestSelectProfileSwitchesAwayOnRefusalWindow(t *testing.T) {
 	}
 }
 
-func TestSelectProfileNeverSwitchesOnAnUnreadableQuota(t *testing.T) {
+func TestSelectProfileNeverSwitchesOnAStaleOrMissingQuota(t *testing.T) {
 	t.Parallel()
 	stale := selAt.Add(-time.Hour)
 	cases := map[string][]QuotaStatus{
-		"failed command": {selStatus("a1", []string{"quota-a"}, selAt, "quota command failed: exit 1"), selStatus("a2", []string{"quota-a"}, selAt, "quota command failed: exit 1"), poolStatuses(0.1)[2]},
-		"stale reading":  {selStatus("a1", []string{"quota-a"}, stale, "", selWindow("five_hour", 0.99)), selStatus("a2", []string{"quota-a"}, stale, "", selWindow("five_hour", 0.99)), poolStatuses(0.1)[2]},
-		"no reading":     nil,
+		"stale reading": {selStatus("a1", []string{"quota-a"}, stale, "", selWindow("five_hour", 0.99)), selStatus("a2", []string{"quota-a"}, stale, "", selWindow("five_hour", 0.99)), poolStatuses(0.1)[2]},
+		"no reading":    nil,
 	}
 	for name, statuses := range cases {
 		if sel := SelectProfile(selInputs(0, nil, statuses...)); sel.Changed || sel.Index != 0 {
 			t.Errorf("%s: selection = %+v, want no switch", name, sel)
 		}
+	}
+}
+
+func TestSelectProfileFallsBackOnProbeFailureAndReturnsOnFreshReading(t *testing.T) {
+	t.Parallel()
+	const probeError = "quota command failed: exit status 1: claude quota: HTTP 429; no reading recorded as open"
+	failed := poolStatuses(0.1)
+	failed[0].Error = probeError
+
+	sel := SelectProfile(selInputs(0, nil, failed...))
+	if !sel.Changed || sel.Index != 1 || sel.Cause != CauseQuotaClosed {
+		t.Fatalf("selection = %+v, want fallback on probe failure", sel)
+	}
+	if sel.Closure == nil || sel.Closure.Backend != "a1" || sel.Closure.Reason != "quota probe failed: "+probeError {
+		t.Fatalf("closure = %+v, want probe failure reason", sel.Closure)
+	}
+	if detail := ProfileDetail([]string{"pref", "fallback"}, sel); detail != "a1 quota probe failed: "+probeError {
+		t.Fatalf("detail = %q", detail)
+	}
+
+	// The failed preferred profile is not an open switch-back target.
+	if got := SelectProfile(selInputs(1, nil, failed...)); got.Changed {
+		t.Fatalf("failed preferred profile switched back: %+v", got)
+	}
+	// A fresh, error-free reading below reserve retakes control immediately.
+	if got := SelectProfile(selInputs(1, nil, poolStatuses(0.1)...)); !got.Changed || got.Index != 0 || got.Cause != CauseQuotaReopened {
+		t.Fatalf("fresh preferred reading did not switch back: %+v", got)
 	}
 }
 

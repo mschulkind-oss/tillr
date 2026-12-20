@@ -205,28 +205,57 @@ func TestProfileSwitchesAwayAndBackWithEventStateAndLines(t *testing.T) {
 	}
 }
 
-func TestProfileDoesNotSwitchOnABrokenOrStaleQuotaOrAFailedRun(t *testing.T) {
+func TestProfileSwitchesAwayOnProbeFailureAndBackOnFreshReading(t *testing.T) {
 	ctx := context.Background()
 	sf := newSwitchFixture(t)
 	l := sf.l
+	const probeError = "quota command failed: exit status 1: claude quota: HTTP 429; no reading recorded as open"
 
-	sf.reading(t, sf.at, "quota command failed: exit 1")
+	sf.reading(t, sf.at, probeError)
 	if err := l.selectProfile(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if sf.profile() != "fall" {
+		t.Fatalf("probe failure left profile %q in force, want fall", sf.profile())
+	}
+	events := sf.switches(t)
+	if len(events) != 1 || events[0]["cause"] != "quota-closed" {
+		t.Fatalf("switch events = %v", events)
+	}
+	reading, _ := events[0]["reading"].(map[string]any)
+	if reading["error"] != probeError {
+		t.Fatalf("switch event reading = %v, want probe error", reading)
+	}
+	if !strings.Contains(sf.report.String(), "pref quota probe failed: "+probeError) {
+		t.Fatalf("probe failure reason missing from switch line:\n%s", sf.report.String())
+	}
+
+	// A stale error-free reading is not an open target, so the fallback stays active.
 	sf.reading(t, sf.at.Add(-time.Hour), "", 0.99)
 	if err := l.selectProfile(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if sf.profile() != "fall" || len(sf.switches(t)) != 1 {
+		t.Fatalf("stale preferred reading switched back: profile=%s events=%v", sf.profile(), sf.switches(t))
+	}
 
-	// A run that crashed with no rate-limit report records no refusal window.
+	// Only a fresh error-free reading under reserve switches back.
+	sf.reading(t, sf.at, "", 0.1)
+	if err := l.selectProfile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sf.profile() != "pref" || len(sf.switches(t)) != 2 {
+		t.Fatalf("fresh reading did not switch back: profile=%s events=%v", sf.profile(), sf.switches(t))
+	}
+
+	// A run that crashed with no rate-limit report records no refusal window or switch.
 	crash := run.Record{RunID: "run-crash", ItemID: "item-a", LaneID: "lane-1", Backend: "pref", State: run.StateExited, ExitCode: code(1),
 		StartedAt: sf.at.Format(time.RFC3339), FinishedAt: sf.at.Format(time.RFC3339)}
 	if err := l.recordBackendWindow(ctx, crash); err != nil {
 		t.Fatal(err)
 	}
-	if sf.profile() != "pref" || len(sf.switches(t)) != 0 {
-		t.Fatalf("profile %q with %d switch events, want pref and none", sf.profile(), len(sf.switches(t)))
+	if sf.profile() != "pref" || len(sf.switches(t)) != 2 {
+		t.Fatalf("failed run changed profile: profile=%q events=%v", sf.profile(), sf.switches(t))
 	}
 }
 

@@ -31,7 +31,7 @@ vantage:
 
 **Status:** Verified 2026-12-02 against `2127d3a570d1f25943697907ca7d3230364b2ff6`. Owner rulings [`R-QPS1`](#R-QPS1), [`OQ-QPS1`](#OQ-QPS1), and [`OQ-QPS2`](#OQ-QPS2) quote the owner's dated words verbatim in [Why it's this way](#why-its-this-way); designer's decisions [`D-QPS1`](#D-QPS1)–[`D-QPS7`](#D-QPS7) (from an operator request) remain open to the owner's overturn.
 
-`tillr-drain` accepts an ordered list of named seat profiles instead of a single fixed backend policy. The loop runs the highest-ranked profile whose subscription-backed active seat backends all have quota, switches automatically to the next quota-open profile when a verified quota closure shuts one of them — starting any run paused mid-attempt again at once in a fresh session on the new profile's backend while keeping its lane's commits and uncommitted files ([`OQ-QPS1`](#OQ-QPS1)) — and switches back without a timer as soon as a fresh post-reset reading shows every window of the preferred profile strictly below its reserve line ([`OQ-QPS2`](#OQ-QPS2)). Only verified quota closures trigger a switch; infrastructure failures, broken quota probes, adapter refusals, and failed runs keep their existing holds and alarms.
+`tillr-drain` accepts an ordered list of named seat profiles instead of a single fixed backend policy. The loop runs the highest-ranked profile whose subscription-backed active seat backends all have quota, switches automatically to the next quota-open profile when a verified quota closure or a failed active-profile quota probe shuts one of them — starting any run paused mid-attempt again at once in a fresh session on the new profile's backend while keeping its lane's commits and uncommitted files ([`OQ-QPS1`](#OQ-QPS1)) — and switches back without a timer as soon as a fresh post-reset reading shows every window of the preferred profile strictly below its reserve line ([`OQ-QPS2`](#OQ-QPS2)). Failed, stale, and missing quota readings never make a profile an open switch target; infrastructure failures, adapter refusals, and failed runs keep their existing holds and alarms.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -97,16 +97,19 @@ For any profile `P`, `ActiveSeatBackends` in [`tools/tillr-drain/internal/policy
 
 ### Verified quota closure
 
-Profile `P` is **quota-closed** *(coined here)* at time `at` if and only if at least one active seat backend `b` in `P` satisfies either condition:
+Profile `P` is **quota-closed** *(coined here)* at time `at` if at least one active seat backend `b` in `P` satisfies one of these conditions:
 
-1. **Verified reserve closure:** `len(b.Quota) > 0`, its `QuotaStatus` `q` is fresh (`QuotaFresh(q, QuotaCommandKey(b.Quota), at)`), `q.Error == ""`, and at least one window `w` in `q.Windows` has `w.Fraction >= 1 - b.Reserve`; or
-2. **Unexpired runtime refusal window:** `backend_windows` holds a row for `b` with `reset_at > at`.
+1. **Verified reserve closure:** `len(b.Quota) > 0`, its `QuotaStatus` `q` is fresh (`QuotaFresh(q, QuotaCommandKey(b.Quota), at)`), `q.Error == ""`, and at least one window `w` in `q.Windows` has `w.Fraction >= 1 - b.Reserve`;
+2. **Failed quota probe:** `len(b.Quota) > 0` and `q.Error != ""`; or
+3. **Unexpired runtime refusal window:** `backend_windows` holds a row for `b` with `reset_at > at`.
+
+A failed probe closes the active profile for switch-away because the same error also blocks dispatch on that backend. It does not make the failed profile strict-open, so the selector can never switch to or back to it before a fresh error-free reading.
 
 | Event on active profile `P` | Switch profile? | Behavior |
 | :--- | :--- | :--- |
-| Fresh quota reading with `w.Fraction >= 1 - b.Reserve`, or unexpired `RefusedWindow` in `backend_windows` | **Yes** (to first strictly open `P_j`) | Appends `drain.profile-switched` (`cause: "quota-closed"`), updates `PolicyState`, and dispatches subsequent work on `P_j`. |
+| Fresh quota reading with `w.Fraction >= 1 - b.Reserve`, failed quota command (`q.Error != ""`), or unexpired `RefusedWindow` in `backend_windows` | **Yes** when on the active profile (to first strictly open `P_j`) | Appends `drain.profile-switched` (`cause: "quota-closed"`), updates `PolicyState`, and dispatches subsequent work on `P_j`. The switch detail names `quota probe failed: ...` for command failures. |
 | Infrastructure failure (`AttemptInfrastructure` / `backend_outcomes`) | **Never** (`D-JL24`) | Closes that backend in `backend_outcomes`, raises `backend-closed`, and holds affected work until reopened. A profile containing an infrastructure-closed backend is also excluded as a switch-away or switch-back target. |
-| Quota command fails, times out, returns invalid JSON, or stays stale (`q.Error != ""` or `!QuotaFresh`) | **Never** (`D-JL24`) | Holds that backend and raises the quota-probe `alarm` in `waitingBackendQuotas`. |
+| Missing or stale quota reading (`!QuotaFresh`) | **Never** | Holds that backend and raises the quota-probe alarm; the profile is not an open switch target. |
 | Adapter preflight / brief refusal (`AttemptRefused`) | **Never** | Holds the item as `adapter-refused`; closes no backend and switches no profile. |
 | Worker run failure, missing `RESULT:` footer, gate/verify refusal, or `OBSTACLE: seat` | **Never** | Handled inside the active profile `P` (refusal return or `escalate` within `P`). |
 | Every profile `P_0 .. P_{N-1}` is quota-closed | **No open target** | Keeps index `0` (`P_0`) in force (emitting `cause: "all-quota-closed"` if returning from `active > 0`), raises the `backend-window` alarm, and waits for the earliest reopen. |
@@ -115,7 +118,8 @@ Profile `P` is **quota-closed** *(coined here)* at time `at` if and only if at l
 flowchart TD
     Start(["StartupProfile selects first open profile (no switch event)"]) --> Pref["Preferred profile P_0 in force"]
     Pref -->|"Verified quota closure on P_0<br/>(w.Fraction >= 1 - reserve or backend_windows)<br/>emit drain.profile-switched (quota-closed)"| Fall["Next strictly open profile P_j in force"]
-    Pref -->|"Infra failure, broken quota probe, or run failure<br/>NEVER switches; raise alarm or hold per D-JL24"| Pref
+    Pref -->|"Failed active quota probe<br/>switch to first strict-open fallback"| Fall
+    Pref -->|"Infra failure, stale/missing probe, or run failure<br/>hold; failed/stale profile is not a target"| Pref
     Fall -->|"Fresh post-reset reading on P_0 (q.Error == empty)<br/>all windows w.Fraction < 1 - reserve<br/>emit drain.profile-switched (quota-reopened)"| Pref
     Fall -->|"All listed profiles quota-closed<br/>return to P_0 (all-quota-closed); raise backend-window alarm"| Alarm["All profiles quota-closed (backend-window alarm)"]
     Alarm -->|"P_0 reopens with all windows < 1 - reserve"| Pref
@@ -127,7 +131,7 @@ flowchart TD
 No timer, cooldown, minimum dwell duration, or sleep is used in profile selection. `SelectProfile` is a pure function of `(Policies, Names, Active, Statuses, Windows, Closed, At)`:
 
 - **Fresh post-reset reading required (`D-QPS4`):** Reaching `w.ResetAt` (`!w.ResetAt.After(at)`) marks a cached reading stale in `QuotaFresh`, but wall-clock passage alone never reopens a quota-probed backend. `RefreshQuotas` must re-run the pool's `quota` command, obtain a fresh reading with `q.Error == ""`, and clear any `backend_windows` row via `ReopenBackendWindow` (`drain.backend-quota-reopened`). Only a backend with `len(b.Quota) == 0` shut solely by `backend_windows` reopens when `now >= reset_at`.
-- **Strict reserve reopen line ([`OQ-QPS2`](#OQ-QPS2), option B):** A higher-ranked profile `P_i` (`i < active`) retakes control as soon as **every** window `w` of **every** quota-probed active seat backend `b` in `P_i` satisfies `w.Fraction < 1 - b.Reserve`, with no unexpired `backend_windows` row, no infrastructure closure (`in.Closed`), and no probe error (`q.Error == ""`).
+- **Strict reserve reopen line ([`OQ-QPS2`](#OQ-QPS2), option B):** A higher-ranked profile `P_i` (`i < active`) retakes control as soon as **every** window `w` of **every** quota-probed active seat backend `b` in `P_i` satisfies `w.Fraction < 1 - b.Reserve`, with no unexpired `backend_windows` row, no infrastructure closure (`in.Closed`), and a fresh error-free reading (`q.Error == ""`). Failed, stale, or missing readings keep the profile non-open.
 - **Startup selection (`StartupProfile`):** Evaluates the ordered list at loop start against stored readings as startup state without appending a `drain.profile-switched` event.
 
 ---
@@ -190,7 +194,7 @@ Profile switches happen at pass boundaries (and immediately inside `RecordBacken
 
 ## What this does not do
 
-- Does not switch profiles on infrastructure failures (`AttemptInfrastructure`), failed or stale quota commands (`q.Error != ""` or `!QuotaFresh`), adapter preflight refusals (`AttemptRefused`), or worker run failures.
+- Switches away from an active profile on a failed quota command (`q.Error != ""`) to a strictly open lower-ranked profile, but never switches to a profile with a failed, stale, or missing reading. It still does not switch profiles on infrastructure failures (`AttemptInfrastructure`), stale or missing quota commands (`!QuotaFresh`), adapter preflight refusals (`AttemptRefused`), or worker run failures.
 - Does not use timers, cooldowns, sleeps, or reopen headroom math when switching back to a higher-ranked profile.
 - Does not filter `ActiveSeatBackends` against a repository `seats.json` catalog.
 - Does not resume a harness session ID or transcript across different backends or model routes.
@@ -208,7 +212,7 @@ Per [`decision-provenance-review.md`](../tillr/decision-provenance-review.md#6-h
 | <a id="OQ-QPS2"></a>[`OQ-QPS2`](#OQ-QPS2) | **Owner ruling (option B):** *"option B for 2. don't do any fancy math. if there's quota, use it. 1. A for sure"* | 2026-11-28, owner | Switching back uses no timer and no reopen headroom: a higher-ranked profile retakes control as soon as fresh readings show every window strictly below `1 - b.Reserve`. |
 | <a id="D-QPS1"></a>`D-QPS1` | **Designer's decision (from an operator request); the owner may overturn this.** Ordered distinct profile lists resolved across the seven start-default rungs with upfront full-list validation at startup, `--check`, and pass-boundary reload. | 2026-11-27, designer; revised 2026-11-28 | Prevents discovering a missing, held, or malformed fallback profile hours later when the primary subscription runs out. |
 | <a id="D-QPS2"></a>`D-QPS2` | **Designer's decision (from an operator request); the owner may overturn this.** Vendor-neutral `quota` argv and `RefusedWindow` contracts, `QuotaPoolKey` (`quota_group` or canonical `quota` argv), single probe per pool retained across all listed profiles, and simultaneous pool closure/pause. | 2026-11-27, designer | Eliminates redundant probes across backends sharing one subscription account and keeps bypassed profiles' quota rows refreshed for automatic switch-back. |
-| <a id="D-QPS3"></a>`D-QPS3` | **Designer's decision (from an operator request); the owner may overturn this.** Switch only on verified quota closure (`w.Fraction >= 1 - b.Reserve` or unexpired `backend_windows`), never on infrastructure failures, broken probes, adapter refusals, or run failures; keep index `0` in force with `backend-window` alarm when all profiles are closed. | 2026-11-27, designer | Enforces [`D-JL24`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) so broken tooling or credentials are diagnosed rather than hidden behind a fallback provider. |
+| <a id="D-QPS3"></a>`D-QPS3` | **Designer's decision (from an operator request); the owner may overturn this.** Switch away on verified quota closure (`w.Fraction >= 1 - b.Reserve` or unexpired `backend_windows`) or an active backend's failed quota probe (`q.Error != ""`), never to a profile whose reading failed, is stale, or is missing, and never on infrastructure failures, adapter refusals, or run failures; keep index `0` in force with `backend-window` alarm when all profiles are closed. | 2026-11-27, designer | Avoids holding dispatch on a profile whose probe failure has blocked the active backend while preserving strict-open checks for every fallback target. |
 | <a id="D-QPS4"></a>`D-QPS4` | **Designer's decision (from an operator request); the owner may overturn this.** Require a fresh error-free post-reset reading (`QuotaFresh` with `q.Error == ""`) across every window before switching back; wall-clock passage past `reset_at` alone never reopens a quota-probed backend. | 2026-11-27, designer; revised 2026-11-28 | Avoids switching back into a still-closed secondary window (such as `seven_day`) or an unverified reset. |
 | <a id="D-QPS5"></a>`D-QPS5` | **Designer's decision (from an operator request); the owner may overturn this.** Leave live runs undisturbed, resolve unclaimed workflow nodes by seat, never cross-resume transcripts (`seat-changed` fresh session on `HeadSHA`), key `last_designers` by `(document, backend, route)`, and scope `SeatEscalation` by `profile`. | 2026-11-27, designer; revised 2026-11-28 | Keeps active turns intact across switches and preserves warm designer desks and per-profile escalation ladders. |
 | <a id="D-QPS6"></a>`D-QPS6` | **Designer's decision (from an operator request); the owner may overturn this.** Emit `drain.profile-switched`, populate `PolicyState` switch/bypass fields, surface them across loop logs, `tillr drain policy`, `tillr view status`, and Observatory, and classify bypassed profiles as `waits on work` rather than `alarm`. | 2026-11-27, designer; revised 2026-11-28 | Makes active fallback state auditable without firing continuous `tillr view alarms` exit `1` during healthy fallback operation. |
