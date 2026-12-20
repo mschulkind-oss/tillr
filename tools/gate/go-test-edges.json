@@ -309,6 +309,17 @@
       "config/tillr/compliance/"
     ]
   },
+  "github.com/mschulkind-oss/tillr-drain/internal/trunkclaim": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestClosingCheckBriefPassesRunPiPreflight"
+      ]
+    },
+    "reads": [
+      "tools/tillr-run/backends/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-drain/keep": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-drain": [

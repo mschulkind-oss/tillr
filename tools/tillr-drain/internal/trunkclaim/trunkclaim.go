@@ -40,6 +40,7 @@ func Brief(c Claim) string {
 	fmt.Fprintf(&b, "Pass requires every criterion done.\n\n")
 	fmt.Fprintf(&b, "## Scope and boundaries\nDo not commit, edit the worktree, modify git refs, or write the store. %s is your only deliverable.\n\n", c.Output)
 	fmt.Fprintf(&b, "## Seats\nThese are seats tillr runs as nodes; a worker cannot start one.\n\n%s\n\n", c.Seats)
+	fmt.Fprintf(&b, "## Settled decisions\nEvaluate the exact trunk tip %s, accept the claim only if every criterion is independently verified, and remain read-only.\n\n", c.Head)
 	fmt.Fprintf(&b, "## Facts carried\n\n### Claimed ancestor commits\n")
 	for _, sha := range c.Commits {
 		fmt.Fprintf(&b, "- %s\n", sha)
@@ -51,8 +52,10 @@ func Brief(c Claim) string {
 	if strings.TrimSpace(c.Words) != "" {
 		fmt.Fprintf(&b, "\n### The item's words\n%s\n", strings.TrimSpace(c.Words))
 	}
-	fmt.Fprintf(&b, "\n## Verification commands\nRun the checks you need yourself against the trunk tip (%s) using named tests (the specific package and targeted `-run` pattern) that cover the claim. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran; a criterion the claim's commits do not satisfy is not-done, with a reason naming what is missing.\n\n", c.Head)
-	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n", c.Output)
+	fmt.Fprintf(&b, "\n## Method\nInspect the named trunk state and run focused commands that independently establish each criterion. Treat the claim and its commits as leads, not proof.\n\n")
+	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk tip (%s) using named tests (the specific package and targeted `-run` pattern) that cover the claim. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran; a criterion the claim's commits do not satisfy is not-done, with a reason naming what is missing.\n\n", c.Head)
+	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n\n", c.Output)
+	fmt.Fprintf(&b, "## Stop conditions\nStop after writing the verdict with a result for every criterion. If verification cannot establish a criterion, record it as not-done; never modify the worktree, trunk, refs, or store to repair the claim.\n")
 	return b.String()
 }
 

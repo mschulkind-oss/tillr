@@ -1,6 +1,9 @@
 package trunkclaim
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,5 +52,32 @@ func TestClosingCheckUnsplitBrief(t *testing.T) {
 		if !strings.Contains(b, want) {
 			t.Errorf("brief lacks %q", want)
 		}
+	}
+}
+
+func TestClosingCheckBriefPassesRunPiPreflight(t *testing.T) {
+	t.Parallel()
+	laneDir := t.TempDir()
+	briefPath := filepath.Join(laneDir, "brief.md")
+	brief := Brief(Claim{ItemID: "item-a", RunID: "run-a", Target: laneDir, Head: "HEAD1", Tree: "TREE1", Output: "/verdict.json", Seats: "- `verify`: `pi`", Commits: []string{"abc1234"}, Criteria: crits})
+	if err := os.WriteFile(briefPath, []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"brace-literals":    "0\n",
+		"ending-capability": "footer\n",
+	} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	preflight, err := filepath.Abs(filepath.Join("..", "..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", `. "$1"; PROG=run-pi; preflight_brief "$2"`, "preflight", preflight, briefPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run-pi preflight rejected closing-check brief: %v\n%s", err, out)
 	}
 }
