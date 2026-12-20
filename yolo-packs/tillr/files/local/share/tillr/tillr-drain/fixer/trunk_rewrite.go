@@ -90,12 +90,15 @@ func RewriteReason(q heavy.Querier, h TrunkHistory) string {
 // RewriteAbsorption is a rewrite the loop proved: old sha -> new sha for each replaced
 // commit, and the evidence. Or the commits it could not match.
 type RewriteAbsorption struct {
-	Lost, Tip     string
-	Pairs         map[string]string
-	Order         []string // old shas, oldest first
-	Unmatched     []string
-	Evidence      string
-	GreenOverride string // a repair must hold green strictly behind its gated commit
+	Lost, Tip string
+	Pairs     map[string]string
+	Order     []string // old shas, oldest first
+	Unmatched []string
+	// AlreadyApplied lists lost commits whose change the new tip already holds, absorbed
+	// without a pair (design D-RQR1). Record writes no mapping for them.
+	AlreadyApplied []string
+	Evidence       string
+	GreenOverride  string // a repair must hold green strictly behind its gated commit
 }
 
 // Proved reports whether all lost commits were matched.

@@ -190,6 +190,120 @@ func (l *Loop) isRoutineNonLandedCommit(ctx context.Context, sha string) (bool, 
 	return pid == "", nil
 }
 
+// absorbAlreadyApplied absorbs the unmatched commits of an open proof when every one of
+// them is already applied on tip (design D-RQR1): one parent, not a recorded trunk landing,
+// and a merge of its change onto tip that leaves tip's tree unchanged. It changes a only
+// when every commit passes, and it writes no pair for them.
+func (l *Loop) absorbAlreadyApplied(ctx context.Context, s *store.Store, a *rewriteAbsorption, tip string) error {
+	if a == nil || a.Proved() {
+		return nil
+	}
+	landed, err := recordedTrunkLandings(ctx, s)
+	if err != nil {
+		return err
+	}
+	tipTree, err := rawGit(ctx, l.cfg.Root, nil, "rev-parse", tip+"^{tree}")
+	if err != nil {
+		return err
+	}
+	tipTree = strings.TrimSpace(tipTree)
+	for _, sha := range a.Unmatched {
+		if landed[sha] {
+			return nil
+		}
+		parents, err := rawGit(ctx, l.cfg.Root, nil, "log", "-1", "--format=%P", sha)
+		if err != nil {
+			return err
+		}
+		if len(strings.Fields(parents)) != 1 {
+			return nil
+		}
+		// A message-only rewrite of the tip's own change keeps its tree and its parent's
+		// tree. That is an edit to the history, not a dropped change, so it stays held.
+		// Equal trees alone do not show it: a squash can leave the tree equal while the
+		// lost commit's parent differs, and that commit is already applied (design D-RQR1).
+		lostTree, err := rawGit(ctx, l.cfg.Root, nil, "rev-parse", sha+"^{tree}")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(lostTree) == tipTree {
+			lostParent, err := rawGit(ctx, l.cfg.Root, nil, "rev-parse", sha+"^1^{tree}")
+			if err != nil {
+				return err
+			}
+			tipParent, err := rawGit(ctx, l.cfg.Root, nil, "rev-parse", tip+"^1^{tree}")
+			if err != nil {
+				return nil
+			}
+			if strings.TrimSpace(lostParent) == strings.TrimSpace(tipParent) {
+				return nil
+			}
+		}
+		// A conflicting merge exits non-zero, which leaves the proof open.
+		merged, err := rawGit(ctx, l.cfg.Root, nil, "merge-tree", "--write-tree", "--merge-base="+sha+"^", tip, sha)
+		if err != nil {
+			return nil
+		}
+		fields := strings.Fields(merged)
+		if len(fields) == 0 || fields[0] != tipTree {
+			return nil
+		}
+	}
+	applied := len(a.Unmatched)
+	a.AlreadyApplied = append(a.AlreadyApplied, a.Unmatched...)
+	a.Unmatched = nil
+	a.Evidence += "; absorbed " + strconv.Itoa(applied) + " already-applied commit(s) whose change the trunk tip holds"
+	return nil
+}
+
+// recordedTrunkLandings is the set reconcileRewrittenLandings maps: landed, non-patch-ref
+// trunk landings, each trunk_after resolved through the recorded rewrites, and each raw
+// trunk_after as well.
+func recordedTrunkLandings(ctx context.Context, s *store.Store) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		rows, err := r.Query(`SELECT DISTINCT l.trunk_after
+			FROM landings l LEFT JOIN events e ON e.seq=l.event_seq AND e.kind='land.landing'
+			WHERE l.result='landed' AND l.trunk_after != ''
+			  AND COALESCE(json_extract(e.payload, '$.base_ref'), '') NOT LIKE 'refs/heads/patch/%'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var raw []string
+		for rows.Next() {
+			var sha string
+			if err := rows.Scan(&sha); err != nil {
+				return err
+			}
+			raw = append(raw, sha)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, sha := range raw {
+			// The landing's own sha stays a landing even after a rewrite maps it onward.
+			out[sha] = true
+			resolved, err := heavy.RewriteResolve(r, sha)
+			if err != nil {
+				return err
+			}
+			if resolved != "" {
+				out[resolved] = true
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 func singleCommitPatchID(ctx context.Context, root, sha string) (string, error) {
 	id, err := fixer.SingleCommitPatchID(ctx, root, sha)
 	return id, wrapFixerError(err)

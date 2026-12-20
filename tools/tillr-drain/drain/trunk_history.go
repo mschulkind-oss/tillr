@@ -134,6 +134,7 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 				t.SetContext(ctx)
 				var mapped map[string]string
 				var same bool
+				fromProve := false
 				// A repair just published under this lock knows every pair, even
 				// where patch matching could find a different equivalent commit.
 				exactReplay := known != nil && known.GreenOverride != "" && known.Lost == h.Lost && known.Tip == tip
@@ -154,8 +155,12 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 						}
 					}
 					sort.Strings(absorb.Order)
-				} else if absorb, err = l.proveRewrite(ctx, h.Lost, tip); err != nil {
-					return h, err
+				} else {
+					absorb, err = l.proveRewrite(ctx, h.Lost, tip)
+					if err != nil {
+						return h, err
+					}
+					fromProve = true
 				}
 				if !absorb.Proved() {
 					if _, err := l.absorbRoutineDivergence(ctx, s, h.Lost, tip, absorb); err != nil {
@@ -183,6 +188,13 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 						}
 					}
 				}
+				// Last, and only for a proof that came from the patch-ID pass with no repair
+				// map: absorb commits the new tip already applies (design D-RQR1).
+				if fromProve && known == nil && !absorb.Proved() {
+					if err := l.absorbAlreadyApplied(ctx, s, absorb, tip); err != nil {
+						return h, err
+					}
+				}
 				if absorb.Proved() {
 					// Carry green to its replacement before clearing the lost-history hold.
 					green, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", GreenRef)
@@ -193,6 +205,20 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 					replacement := absorb.Pairs[green]
 					if absorb.GreenOverride != "" {
 						replacement = absorb.GreenOverride
+					}
+					// D-RQR2: a pointer off the new trunk has no proof for the tip. Delete it so
+					// the after-merge run proves the tip, instead of carrying it.
+					if len(absorb.AlreadyApplied) > 0 && absorb.GreenOverride == "" && green != "" {
+						ancestor, err := trunkAncestor(ctx, l.cfg.Root, green, tip)
+						if err != nil {
+							return h, err
+						}
+						if !ancestor {
+							if _, err := l.git(ctx, l.cfg.Root, "update-ref", "-d", GreenRef, green); err != nil {
+								return h, err
+							}
+							replacement = ""
+						}
 					}
 					if green != "" && replacement != "" && replacement != green {
 						if _, err := l.git(ctx, l.cfg.Root, "update-ref", GreenRef, replacement, green); err != nil {
