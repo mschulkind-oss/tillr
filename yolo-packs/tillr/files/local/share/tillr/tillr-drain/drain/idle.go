@@ -370,7 +370,7 @@ func (l *Loop) readIdleRefs(ctx context.Context) (trunkSHA, greenSHA string, ok 
 	return l.readLiveIdleRefs(ctx)
 }
 
-// readLiveIdleRefs reads refs/heads/main and refs/tillr/green directly from git
+// readLiveIdleRefs reads the configured trunk and refs/tillr/green directly from git
 // (via loose-ref files first, falling back to git for-each-ref) without consulting
 // trunkCache. Background actors whose own fallback skip checks checkRefs must use
 // this so trunkProofActor and syncActor cannot self-lock on a stale trunkCache
@@ -379,7 +379,7 @@ func (l *Loop) readLiveIdleRefs(ctx context.Context) (trunkSHA, greenSHA string,
 	if l.nonLanding || l.cfg.Root == "" {
 		return "", "", true
 	}
-	trunkFull := "refs/heads/" + TrunkRef
+	trunkFull := "refs/heads/" + l.trunkRef()
 	if tSHA, gSHA, fastOK := readLooseRefsFast(l.cfg.Root, trunkFull, GreenRef); fastOK {
 		return tSHA, gSHA, tSHA != ""
 	}

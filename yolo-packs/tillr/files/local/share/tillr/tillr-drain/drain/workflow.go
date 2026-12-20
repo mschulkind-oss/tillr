@@ -1604,6 +1604,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if isConflictAnswerNode(d, "check") {
 		checkBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)
+		checkBase = l.workerForkPoint(ctx, Candidate{Worktree: target, BaseSHA: checkBase, HeadSHA: head})
 		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, outputErr)
 		if verdictErr != nil {
 			if !rec.Resumed && d.RunRequest != nil {
@@ -2468,6 +2469,7 @@ func (l *Loop) validateConflictCheckVerdict(ctx context.Context, target, base, h
 	if outputErr != nil {
 		return conflictcheck.Verdict{}, outputErr
 	}
+	base = l.workerForkPoint(ctx, Candidate{Worktree: target, BaseSHA: base, HeadSHA: head})
 	verdictPath := filepath.Join(nodeOutputsDir(l.cfg.Root, runID), "verdict")
 	raw, err := os.ReadFile(verdictPath)
 	if err != nil {

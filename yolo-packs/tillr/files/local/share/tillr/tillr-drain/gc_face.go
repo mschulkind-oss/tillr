@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // gcFace prunes stale terminal lane directories under .tillr/lanes (and .tillr/items)
@@ -50,6 +51,14 @@ func gcFace(args []string) int {
 		return fail(openFailure(err))
 	}
 
+	repositorySettings, err := settings.Read(*root)
+	if err != nil {
+		return fail(err)
+	}
+	diskBudget := repositorySettings.Worktrees.DiskBudgetBytes
+	if !repositorySettings.Worktrees.DiskBudgetSet && repositorySettings.Drain.WorktreeDiskBudgetSet {
+		diskBudget = repositorySettings.Drain.WorktreeDiskBudget
+	}
 	var probeErr error
 	rep, err := dirgc.Run(context.Background(), drain.PendingCheckoutLanes, dirgc.Options{
 		Root:                               *root,
@@ -60,6 +69,8 @@ func gcFace(args []string) int {
 		MaxLoopRuns:                        *maxLoopRuns,
 		MaxLoopRunsSet:                     true,
 		MaxItemsPerPass:                    *maxItems,
+		WorktreeDiskBudgetBytes:            diskBudget,
+		TrunkRef:                           repositorySettings.TrunkRef(),
 		DryRun:                             *dryRun,
 		Now:                                time.Now().UTC(),
 		HasLiveProcess:                     drain.LiveChildProcessChecker(*storePath, func(err error) { probeErr = err }),

@@ -489,6 +489,18 @@ func TestTrunkBranchStoreMismatchRefusal(t *testing.T) {
 	_ = l
 }
 
+func TestReadLiveIdleRefsUsesConfiguredTrunkBranchWithoutMain(t *testing.T) {
+	root, git := initNoMainRepo(t, "dev")
+	dev := git("rev-parse", "HEAD")
+	git("update-ref", GreenRef, dev)
+	l := &Loop{cfg: LoopConfig{Root: root, TrunkBranch: "dev"}}
+
+	trunk, green, ok := l.readLiveIdleRefs(context.Background())
+	if !ok || trunk != dev || green != dev {
+		t.Fatalf("readLiveIdleRefs = (%q, %q, %v), want configured dev %q", trunk, green, ok, dev)
+	}
+}
+
 func TestTrunkBranchUnsetDefaultsToMain(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
