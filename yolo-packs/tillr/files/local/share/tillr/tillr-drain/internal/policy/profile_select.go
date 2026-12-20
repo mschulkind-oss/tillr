@@ -40,6 +40,7 @@ type ProfileReading struct {
 	Reserve    float64       `json:"reserve"`
 	Windows    []QuotaWindow `json:"windows,omitempty"`
 	ResetAt    *time.Time    `json:"reset_at,omitempty"`
+	Error      string        `json:"error,omitempty"`
 }
 
 // ProfileSwitched is the payload of a drain.profile-switched event.
@@ -60,7 +61,9 @@ type ProfileClosure struct {
 	Backend string
 	Pool    string
 	Reading ProfileReading
-	// Window is the closing window, or "" for a runtime refusal.
+	// Reason is non-empty when an active backend's quota probe failed.
+	Reason string
+	// Window is the closing window, or "" for a runtime refusal or probe failure.
 	Window QuotaWindow
 }
 
@@ -146,10 +149,11 @@ func (in ProfileInputs) status(name string) (QuotaStatus, bool) {
 	return QuotaStatus{}, false
 }
 
-// profileState classifies one profile: closed by a verified quota condition,
-// strictly open (every probed backend freshly read and under its reserve line,
-// and no backend infrastructure-closed) or unknown (a stale, missing or failed
-// reading, or an infrastructure closure, which never switches away).
+// profileState classifies one profile as closed, strictly open (every probed
+// backend freshly read and under its reserve line, with no infrastructure
+// closure), or unknown. Failed probes close the active profile for switch-away,
+// but are never strict-open targets. Stale or missing readings and
+// infrastructure closures are unknown and never independently switch away.
 func (in ProfileInputs) profileState(p *Policy) (closure *ProfileClosure, strictOpen bool) {
 	strictOpen = true
 	if p == nil {
@@ -172,7 +176,14 @@ func (in ProfileInputs) profileState(p *Policy) (closure *ProfileClosure, strict
 		}
 		q, have := in.status(name)
 		command := QuotaCommandKey(b.Quota)
-		if !have || !QuotaFresh(q, command, in.At) || q.Error != "" {
+		if have && q.Command == command && q.Error != "" {
+			observed := q.ObservedAt
+			return &ProfileClosure{
+				Backend: name, Pool: QuotaPoolKey(name, b), Reason: "quota probe failed: " + q.Error,
+				Reading: ProfileReading{Source: "probe", ObservedAt: &observed, Reserve: b.Reserve, Windows: q.Windows, Error: q.Error},
+			}, false
+		}
+		if !have || !QuotaFresh(q, command, in.At) {
 			strictOpen = false
 			continue
 		}
@@ -209,13 +220,13 @@ func (in ProfileInputs) openedReading(p *Policy) *ProfileClosure {
 //
 //   - A higher-ranked profile than the active one retakes control as soon as it
 //     is strictly open (every probed window under 1-reserve, fresh, error-free).
-//   - The active profile stays unless a verified closure shuts it; then the
-//     next strictly open profile below it takes over.
-//   - A stale reading, a failed quota command and a missing reading never
-//     switch anything; they leave the profile in force.
+//   - The active profile stays unless a verified quota closure or failed quota
+//     probe shuts it; then the next strictly open profile below it takes over.
+//   - A stale or missing reading never switches anything; a failed probe closes
+//     the active profile but can never make a profile a switch target.
 //   - An infrastructure-closed backend never switches away from the profile in
 //     force, and a profile with one is not open as a switch-away or switch-back target.
-//   - When every profile is verifiably closed, profile 0 stays in force.
+//   - When every profile is closed, profile 0 stays in force.
 func SelectProfile(in ProfileInputs) ProfileSelection {
 	n := len(in.Policies)
 	active := in.Active
@@ -288,6 +299,9 @@ func ProfileDetail(names []string, sel ProfileSelection) string {
 	case CauseQuotaClosed, CauseAllQuotaClosed:
 		if c == nil {
 			return ""
+		}
+		if c.Reason != "" {
+			return c.Backend + " " + c.Reason
 		}
 		if c.Window.Kind != "" {
 			s := fmt.Sprintf("%s %s used %.2f >= %.2f (reserve %.2f", c.Backend, c.Window.Kind, c.Window.Fraction, 1-c.Reading.Reserve, c.Reading.Reserve)
