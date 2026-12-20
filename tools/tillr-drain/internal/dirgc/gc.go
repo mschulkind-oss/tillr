@@ -3,6 +3,7 @@ package dirgc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -66,6 +67,8 @@ type Options struct {
 	ShardMaxBytes                      int64
 	ShardMaxBytesSet                   bool
 	MaxItemsPerPass                    int
+	WorktreeDiskBudgetBytes            int64
+	TrunkRef                           string
 	RollScanRoots                      []string
 	IncludeDefaultRollRoots            bool
 	RollMaxAge                         time.Duration
@@ -148,12 +151,13 @@ func ParseDuration(raw string) (time.Duration, error) {
 }
 
 type storeSnapshot struct {
-	activeItems   map[string]bool
-	terminalItems map[string]string
-	heldItems     map[string]bool
-	activeLanes   map[string]bool
-	activeRuns    map[string]bool
-	runItem       map[string]string
+	activeItems        map[string]bool
+	terminalItems      map[string]string
+	heldItems          map[string]bool
+	budgetReclaimItems map[string]bool
+	activeLanes        map[string]bool
+	activeRuns         map[string]bool
+	runItem            map[string]string
 }
 
 // PendingCheckoutReader returns item lanes whose pending work still needs its checkout.
@@ -232,11 +236,16 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	// 1. Prune stale terminal lane directories and reclaim clean idle/terminal
 	// per-item worktrees under .tillr/lanes, .tillr/items, and any explicit LaneRoot.
 	laneRoots := CollectLaneRoots(root, opts.LaneRoot)
+	var laneBytes int64
+	for _, laneRoot := range laneRoots {
+		laneBytes += dirBytes(laneRoot)
+	}
+	overWorktreeBudget := opts.WorktreeDiskBudgetBytes > 0 && laneBytes > opts.WorktreeDiskBudgetBytes
 	for _, laneRoot := range laneRoots {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, &rep, &prunedTotal, withinBudget)
+		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, overWorktreeBudget, &rep, &prunedTotal, withinBudget)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 		}
@@ -474,12 +483,13 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 
 func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
 	snap := &storeSnapshot{
-		activeItems:   map[string]bool{},
-		terminalItems: map[string]string{},
-		heldItems:     map[string]bool{},
-		activeLanes:   map[string]bool{},
-		activeRuns:    map[string]bool{},
-		runItem:       map[string]string{},
+		activeItems:        map[string]bool{},
+		terminalItems:      map[string]string{},
+		heldItems:          map[string]bool{},
+		budgetReclaimItems: map[string]bool{},
+		activeLanes:        map[string]bool{},
+		activeRuns:         map[string]bool{},
+		runItem:            map[string]string{},
 	}
 	for k, v := range extraActiveLanes {
 		if v {
@@ -534,6 +544,38 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					snap.terminalItems[itemID] = state
 				} else {
 					snap.activeItems[itemID] = true
+					if state == "blocked" {
+						snap.budgetReclaimItems[itemID] = true
+					}
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
+		if hasTable(r, "events") && hasColumn(r, "events", "payload") {
+			rows, err := r.Query(`SELECT e.object_id, e.payload FROM events e
+ WHERE e.kind = 'drain.decision' AND e.object_type = 'item'
+ AND e.seq = (SELECT MAX(latest.seq) FROM events latest WHERE latest.kind = e.kind AND latest.object_type = e.object_type AND latest.object_id = e.object_id)`)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying latest decisions: %w", err)
+			}
+			for rows.Next() {
+				var itemID string
+				var raw []byte
+				if err := rows.Scan(&itemID, &raw); err != nil {
+					rows.Close()
+					return err
+				}
+				var decision struct {
+					Action string `json:"action"`
+					Reason string `json:"reason"`
+				}
+				if json.Unmarshal(raw, &decision) == nil && decision.Action == "hold" && (decision.Reason == "intake-source-paused" || strings.HasPrefix(decision.Reason, "intake-source-paused: ")) {
+					snap.budgetReclaimItems[itemID] = true
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -810,6 +852,7 @@ func gcLaneRoot(
 	cutoff time.Time,
 	snap *storeSnapshot,
 	opts Options,
+	overWorktreeBudget bool,
 	rep *Report,
 	prunedTotal *int,
 	withinBudget func() bool,
@@ -859,7 +902,8 @@ func gcLaneRoot(
 		if !ent.IsDir() {
 			continue
 		}
-		if drainmodel.IsPoolLaneName(name) {
+		budgetDesk := overWorktreeBudget && strings.HasPrefix(name, "desk-")
+		if drainmodel.IsPoolLaneName(name) && !budgetDesk {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "pool-lane"})
 			continue
 		}
@@ -876,12 +920,13 @@ func gcLaneRoot(
 		modTime := dirLatestModTime(fullPath)
 		wtPath := filepath.Join(fullPath, "worktree")
 
-		if snap.activeItems[name] {
+		budgetReclaim := overWorktreeBudget && (snap.budgetReclaimItems[name] || budgetDesk)
+		if snap.activeItems[name] || budgetReclaim {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-item"})
-			// Reclaim clean idle per-item worktree unless the item has an active hold
-			// or dirty uncommitted work.
+			// Paused, blocked, and desk worktrees bypass non-liveness holds only while
+			// the configured disk budget is exceeded.
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
-				if snap.heldItems[name] {
+				if snap.heldItems[name] && !budgetReclaim {
 					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "active-hold", ModTime: modTime})
 					continue
 				}
@@ -894,11 +939,24 @@ func gcLaneRoot(
 					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "dirty-worktree", ModTime: modTime})
 					continue
 				}
+				unlanded, ancestryErr := hasUnlandedCommits(ctx, fullPath, wtPath, opts.TrunkRef, opts.GitEnv)
+				if ancestryErr != nil {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "ancestry-check-error", ModTime: modTime})
+					continue
+				}
+				if unlanded {
+					rep.Skipped = append(rep.Skipped, Entry{Kind: "worktree", Name: name, Path: wtPath, Reason: "unlanded-commits", ModTime: modTime})
+					continue
+				}
+				reason := "clean-idle-worktree"
+				if budgetReclaim {
+					reason = "disk-budget-idle-worktree"
+				}
 				wtCandidates = append(wtCandidates, worktreeCandidate{
 					name:    name,
 					wtPath:  wtPath,
 					modTime: modTime,
-					reason:  "clean-idle-worktree",
+					reason:  reason,
 				})
 			}
 			continue
@@ -1046,10 +1104,11 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 	if fresh.activeLanes[entry.Name] {
 		return "active-lane", nil
 	}
-	if fresh.heldItems[entry.Name] {
+	budgetReclaim := entry.Reason == "disk-budget-idle-worktree" && (fresh.budgetReclaimItems[entry.Name] || strings.HasPrefix(entry.Name, "desk-"))
+	if fresh.heldItems[entry.Name] && !budgetReclaim {
 		return "active-hold", nil
 	}
-	if fresh.activeItems[entry.Name] && entry.Reason != "clean-idle-worktree" {
+	if fresh.activeItems[entry.Name] && entry.Reason != "clean-idle-worktree" && !budgetReclaim {
 		return "active-item", nil
 	}
 	if opts.HasLiveProcess != nil && opts.HasLiveProcess(dir) {
@@ -1079,6 +1138,13 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 	}
 	if dirty {
 		return "dirty-worktree", nil
+	}
+	unlanded, err := hasUnlandedCommits(ctx, dir, wt, opts.TrunkRef, opts.GitEnv)
+	if err != nil {
+		return "ancestry-check-error", nil
+	}
+	if unlanded {
+		return "unlanded-commits", nil
 	}
 	return "", nil
 }
@@ -1336,6 +1402,54 @@ func gitSpec(gitEnv []string) subprocenv.SubprocessEnvSpec {
 		return subprocenv.Git(nil, "")
 	}
 	return subprocenv.Git(gitEnv, "")
+}
+
+func hasUnlandedCommits(ctx context.Context, laneDir, wtPath, trunkRef string, gitEnv []string) (bool, error) {
+	if strings.TrimSpace(trunkRef) == "" {
+		trunkRef = "main"
+	}
+	if !strings.HasPrefix(trunkRef, "refs/") {
+		trunkRef = "refs/heads/" + trunkRef
+	}
+	contained, err := gitIsAncestor(ctx, wtPath, "HEAD", trunkRef, gitEnv)
+	if err != nil {
+		return true, err
+	}
+	if contained {
+		return false, nil
+	}
+	for _, name := range []string{"item_base_sha", "base_sha"} {
+		raw, readErr := os.ReadFile(filepath.Join(laneDir, name))
+		base := strings.TrimSpace(string(raw))
+		if readErr == nil && base != "" {
+			contained, err = gitIsAncestor(ctx, wtPath, "HEAD", base, gitEnv)
+			if err != nil {
+				return true, err
+			}
+			if contained {
+				return false, nil
+			}
+		} else if readErr != nil && !os.IsNotExist(readErr) {
+			return true, readErr
+		}
+	}
+	return true, nil
+}
+
+func gitIsAncestor(ctx context.Context, dir, older, newer string, gitEnv []string) (bool, error) {
+	gctx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(gctx, "git", "-C", dir, "merge-base", "--is-ancestor", older, newer)
+	gitSpec(gitEnv).Apply(cmd)
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
 }
 
 func isWorktreeDirty(ctx context.Context, wtPath string, gitEnv []string) (bool, error) {

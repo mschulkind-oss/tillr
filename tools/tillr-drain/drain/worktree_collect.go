@@ -1887,6 +1887,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		return
 	}
 	activeLanes, activeRuns := l.inFlightLanesAndRuns()
+	_, diskBudgetBytes := l.effectiveWorktreeBounds()
 	for _, lane := range l.heldChildrenLanes() {
 		activeLanes[lane] = true
 	}
@@ -1896,6 +1897,8 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		Store:                              l.cfg.Store,
 		LaneRoot:                           l.cfg.LaneRoot,
 		MaxItemsPerPass:                    dirgc.DefaultPeriodicMaxItems,
+		WorktreeDiskBudgetBytes:            diskBudgetBytes,
+		TrunkRef:                           l.trunkRef(),
 		Now:                                now,
 		ActiveLanes:                        activeLanes,
 		ActiveRuns:                         activeRuns,

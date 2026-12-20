@@ -122,6 +122,43 @@ func TestStatusPrintsGreenRangeAttributionUnavailableAndOverruns(t *testing.T) {
 	}
 }
 
+func TestWaitingHeavyStatusUsesConfiguredTrunkWithoutMain(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "dev")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "dev trunk")
+	tip := git("rev-parse", "HEAD")
+	git("update-ref", "refs/tillr/green", tip)
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[trunk]\nbranch = \"dev\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := runView(t, "waiting", "--history", "--json", "--store", fixture(t), "--root", root)
+	if code != 0 {
+		t.Fatalf("waiting %d: %s", code, out)
+	}
+	var got []struct {
+		ItemID string `json:"item_id"`
+		Why    string `json:"why"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decoding waiting: %v\n%s", err, out)
+	}
+	for _, row := range got {
+		if row.ItemID == "trunk-proof" && (strings.Contains(row.Why, "exit status 128") || strings.Contains(row.Why, "unknown revision")) {
+			t.Fatalf("waiting failed to resolve configured trunk: %+v", row)
+		}
+	}
+}
+
 func TestHeavyStatusWatermarks(t *testing.T) {
 	parent := os.Getenv("YOLO_DURABLE_DIR")
 	if parent == "" {

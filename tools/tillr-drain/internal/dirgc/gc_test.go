@@ -246,6 +246,126 @@ func TestRunPrunesExpiredTerminalLanesAndPreservesActiveAndDirty(t *testing.T) {
 	}
 }
 
+func TestRunReclaimsCleanIdlePausedBlockedAndDeskWorktreesOnlyOverBudget(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	ids := []string{"item-blocked-clean", "item-paused-clean", "item-blocked-dirty", "item-paused-unlanded", "item-blocked-active"}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range ids {
+			state := "blocked"
+			if id == "item-paused-clean" || id == "item-paused-unlanded" {
+				state = "in-queue"
+			}
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1)`, id, id); err != nil {
+				return err
+			}
+			if state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, id); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO holds(hold_id,item_id,state,cause,authorized_mover,created_at,updated_at) VALUES(?,?,'active','owner-question','owner',1,1)`, "hold-"+id, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range []string{"item-paused-clean", "item-paused-unlanded"} {
+			payload := `{"action":"hold","reason":"intake-source-paused: generated"}`
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(1,'drain.decision','item',?,?)`, id, payload); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id) VALUES('item-blocked-active','leased','leased','run-active')`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lanesRoot := filepath.Join(root, ".tillr", "items")
+	for _, id := range append(ids, "desk-idle") {
+		addWorktree(t, root, filepath.Join(lanesRoot, id), env)
+	}
+	activeDesk := "desk-active"
+	addWorktree(t, root, filepath.Join(lanesRoot, activeDesk), env)
+	s, err = store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id) VALUES('desk-active','leased','leased','run-desk-active')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	blockedDirty := filepath.Join(lanesRoot, "item-blocked-dirty", "worktree")
+	if err := os.WriteFile(filepath.Join(blockedDirty, "dirty.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unlandedWT := filepath.Join(lanesRoot, "item-paused-unlanded", "worktree")
+	if err := os.WriteFile(filepath.Join(unlandedWT, "candidate.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "candidate.txt"}, {"commit", "-m", "unlanded candidate"}} {
+		cmd := exec.Command("git", append([]string{"-C", unlandedWT}, args...)...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	run := func(budget int64) Report {
+		rep, err := Run(ctx, noPendingCheckouts, Options{
+			Root: root, Store: storePath, LaneRoot: lanesRoot, RetainAge: 7 * 24 * time.Hour,
+			WorktreeDiskBudgetBytes: budget, TrunkRef: "refs/heads/main", Now: time.Now().UTC(), GitEnv: env,
+		})
+		if err != nil || len(rep.Errors) != 0 {
+			t.Fatalf("Run: %v errors=%v", err, rep.Errors)
+		}
+		return rep
+	}
+
+	before := run(1 << 30)
+	if len(before.PrunedWorktrees) != 0 {
+		t.Fatalf("under-budget GC reclaimed worktrees: %+v", before.PrunedWorktrees)
+	}
+
+	rep := run(1)
+	pruned := map[string]bool{}
+	for _, entry := range rep.PrunedWorktrees {
+		pruned[entry.Name] = true
+	}
+	for _, id := range []string{"item-blocked-clean", "item-paused-clean", "desk-idle"} {
+		if !pruned[id] {
+			t.Errorf("expected %s reclaimed: pruned=%v skipped=%+v", id, pruned, rep.Skipped)
+		}
+	}
+	for _, id := range []string{"item-blocked-dirty", "item-paused-unlanded", "item-blocked-active", "desk-active"} {
+		if pruned[id] {
+			t.Errorf("protected worktree %s was reclaimed", id)
+		}
+		if !dirExists(filepath.Join(lanesRoot, id, "worktree")) {
+			t.Errorf("protected worktree %s is missing", id)
+		}
+	}
+	skips := map[string]string{}
+	for _, entry := range rep.Skipped {
+		if entry.Kind == "worktree" {
+			skips[entry.Name] = entry.Reason
+		}
+	}
+	if skips["item-blocked-dirty"] != "dirty-worktree" || skips["item-paused-unlanded"] != "unlanded-commits" {
+		t.Fatalf("protected skip reasons = %+v", skips)
+	}
+}
+
 func TestRunPrunesExpiredLoopRunsAndPreservesActiveAndNonRunFiles(t *testing.T) {
 	root, storePath, env := initTestRepo(t)
 	ctx := context.Background()
