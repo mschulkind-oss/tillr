@@ -6514,9 +6514,12 @@ func bindNodeSession(r *store.Reader, d *Decision) error {
 	if !ok {
 		return nil
 	}
-	// An operator-authorized fresh session and an in-flight same-run Resume are
-	// explicit continuity decisions, not graph rounds.
-	if d.RunRequest.FreshSession || d.RunRequest.Resume {
+	// An operator-authorized retry and an in-flight same-run Resume are
+	// explicit fresh/continuity decisions, not graph-round reuse.
+	if d.Action == drainmodel.ActionRetry || d.RunRequest.FreshSession || d.RunRequest.Resume {
+		return nil
+	}
+	if d.Returned != nil && d.WorkerSessionReason != "resumed-worker" {
 		return nil
 	}
 	binding, err := flowgraph.ReadNodeSession(r, itemID, nodeID, seat, backend, route)
