@@ -3,7 +3,7 @@ title: "Evict largest idle lane scratch and worktree dirs when worktree disk bud
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-09
-updated: 2026-12-17
+updated: 2026-12-20
 tags:
   - tillr
   - drain
@@ -34,7 +34,7 @@ vantage:
 
 **Needs your ruling:** None. Standing ruling [`OQ-VO2`](./tillr-vocabulary.md#OQ-VO2) and [`D-VO10`](./tillr-vocabulary.md#34-the-bound-and-what-happens-at-it) already establish disk-bounded worktree/scratch collection, and the eviction ordering, settled `lane_closing-*` scratch eligibility, accurate byte accounting, preserved/locked/active-run protections, and `tillr-drain why` / `drain.worktree-budget-overshoot` `in_use` parity are pure engineering correctness decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-WBE1`](#D-WBE1)–[`D-WBE5`](#D-WBE5) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./worktree-budget-largest-eviction-plan.md) (`wbe1` and `wbe2` implementation slices) and [tillr vocabulary](./tillr-vocabulary.md#34-the-bound-and-what-happens-at-it) (`D-VO10` worktree disk bound).
+**Reads with:** [Companion build plan](./worktree-budget-largest-eviction-plan.md) (`wbe1` and `wbe2` implementation slices), [tiered scratch placement and worktree GC](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8) (`D-TSP8` standalone `dirgc` / `tillr-drain gc` over-budget reclamation under the same protection invariants), and [tillr vocabulary](./tillr-vocabulary.md#34-the-bound-and-what-happens-at-it) (`D-VO10` worktree disk bound).
 
 ---
 
@@ -113,7 +113,7 @@ Verified at `6e0c0d43342d` (pending implementation): `measureWhyWorktrees` (`too
   7. a live or interrupted node/run on a non-terminal item (`itemHasLiveOrInterruptedNode`), or
   8. pending between-node continuation/rebase/trunk-green work on a non-terminal item (`hasPendingBetweenNodeWork`).
 - **Live runtime overlay:** Inside the running drain loop, `collectIdleWorktrees` continues to layer transient in-memory runtime state (`stagingLanes`, `activeItems`, `stageLaunch`, `examiningItems`, `gateLand`, `splitClosing`, `ReasonLaneChildren`, and live child processes) on top of the shared store-backed set so active work is never collected.
-- **Ignore stale preserve holds on terminal or removed items:** Neither `ReadItemFaults` nor latest `DecisionKind` preserve-hold rows may add an item or lane to `preservedLanes` or `inUse` once that item's `items` row is terminal (`isTerminalItemState` / `isStaticTerminalState`) or removed (`sql.ErrNoRows`). Ordinary non-preserve held, blocked, parked, or dependency-waiting items without any of the eight active/protected store states above remain `in_use = false` in both `tillr-drain why` and `drain.worktree-budget-overshoot` and continue to be auto-reclaimed in Phase 2 (`waitCands`) and Phase 3 (`lruCands`, [`D-WBE1`](#D-WBE1)–[`D-WBE3`](#D-WBE3)).
+- **Ignore stale preserve holds on terminal or removed items:** Neither `ReadItemFaults` nor latest `DecisionKind` preserve-hold rows may add an item or lane to `preservedLanes` or `inUse` once that item's `items` row is terminal (`isTerminalItemState` / `isStaticTerminalState`) or removed (`sql.ErrNoRows`). Ordinary non-preserve held, blocked, parked, or dependency-waiting items without any of the eight active/protected store states above remain `in_use = false` in both `tillr-drain why` and `drain.worktree-budget-overshoot` and continue to be auto-reclaimed in Phase 2 (`waitCands`) and Phase 3 (`lruCands`, [`D-WBE1`](#D-WBE1)–[`D-WBE3`](#D-WBE3)). Standalone `dirgc` / `tillr-drain gc` over-budget reclamation of clean idle `blocked`, `intake-source-paused`, ordinary non-preserve held, and idle `desk-*` worktrees follows these exact same [`D-WBE4`](#D-WBE4)/[`D-WBE5`](#D-WBE5) protection boundaries (plus clean working tree and zero unlanded commits against `settings.Read` / `Settings.TrunkRef`) under [`D-TSP8`](./tiered-scratch-placement-and-worktree-gc.md#D-TSP8).
 - **Unit and CLI tests:** Add deterministic tests in `tools/tillr-drain/drain/worktree_collect_test.go` and `tools/tillr-drain/why_worktree_status_test.go` verifying:
   1. `in_use` parity between `measureWhyWorktrees` (`tools/tillr-drain/why.go`) and `collectIdleWorktrees` (`tools/tillr-drain/drain/worktree_collect.go`) across leased, active non-terminal preserve-hold, quota-paused, interrupted non-terminal, active split-closing, and ordinary held/idle lanes.
   2. Stale preserve-hold `DecisionKind` / fault rows on terminal or removed items reporting `in_use = false` and auto-reclaiming under disk-budget overshoot.
