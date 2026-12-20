@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -19,6 +21,7 @@ type ratchetFixture struct {
 	git     func(args ...string) string
 	failing map[string]bool
 	ran     []string
+	ranMu   sync.Mutex
 	stderr  *bytes.Buffer
 	deps    *Deps
 }
@@ -48,7 +51,9 @@ func newRatchetFixture(t *testing.T) *ratchetFixture {
 			}
 			if args[0] == "go" && args[1] == "test" {
 				name := filepath.Base(opts.Dir)
+				f.ranMu.Lock()
 				f.ran = append(f.ran, name)
+				f.ranMu.Unlock()
 				if f.failing[name] {
 					return CmdResult{}, errors.New("exit status 1")
 				}
@@ -79,7 +84,9 @@ func (f *ratchetFixture) commit(msg string) string {
 
 func (f *ratchetFixture) score() RollProof {
 	f.t.Helper()
+	f.ranMu.Lock()
 	f.ran = nil
+	f.ranMu.Unlock()
 	tip := f.git("rev-parse", "HEAD")
 	proof, err := ScoreCommit(f.root, f.root, f.t.TempDir(), tip, filepath.Join(f.root, "none.db"), f.live, map[string]BuildFact{}, nil, f.deps)
 	if err != nil {
@@ -88,13 +95,21 @@ func (f *ratchetFixture) score() RollProof {
 	return proof
 }
 
+func (f *ratchetFixture) ranModules() []string {
+	f.ranMu.Lock()
+	defer f.ranMu.Unlock()
+	out := append([]string(nil), f.ran...)
+	sort.Strings(out)
+	return out
+}
+
 func TestScoreCommitCacheHitSkipsUnchangedModulesAndMissRerunsOnDependencyChange(t *testing.T) {
 	f := newRatchetFixture(t)
 	proof := f.score()
 	if len(proof.FailedModules) != 0 || len(proof.PassedModules) != 3 || proof.TotalPassedTests != 6 {
 		t.Fatalf("first score = %+v", proof)
 	}
-	if got := strings.Join(f.ran, ","); got != "alpha,beta,gamma" {
+	if got := strings.Join(f.ranModules(), ","); got != "alpha,beta,gamma" {
 		t.Fatalf("first run ran %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(f.live), ProofCacheFile)); err != nil {
@@ -103,8 +118,8 @@ func TestScoreCommitCacheHitSkipsUnchangedModulesAndMissRerunsOnDependencyChange
 
 	f.stderr.Reset()
 	proof = f.score()
-	if len(f.ran) != 0 || proof.TotalPassedTests != 6 {
-		t.Fatalf("cached score ran %v, proof %+v", f.ran, proof)
+	if len(f.ranModules()) != 0 || proof.TotalPassedTests != 6 {
+		t.Fatalf("cached score ran %v, proof %+v", f.ranModules(), proof)
 	}
 	if !strings.Contains(f.stderr.String(), "tillr-roll: alpha: cached pass (2 tests, hash ") {
 		t.Fatalf("missing cached-pass log: %q", f.stderr.String())
@@ -114,7 +129,7 @@ func TestScoreCommitCacheHitSkipsUnchangedModulesAndMissRerunsOnDependencyChange
 	f.write("alpha", "a.go", "package a\n")
 	f.commit("touch alpha")
 	proof = f.score()
-	if got := strings.Join(f.ran, ","); got != "alpha,beta" {
+	if got := strings.Join(f.ranModules(), ","); got != "alpha,beta" {
 		t.Fatalf("after dependency change ran %q, want alpha,beta", got)
 	}
 	if len(proof.PassedModules) != 3 {
@@ -125,7 +140,7 @@ func TestScoreCommitCacheHitSkipsUnchangedModulesAndMissRerunsOnDependencyChange
 	f.write("gamma", "g.go", "package g\n")
 	f.commit("touch gamma")
 	f.score()
-	if got := strings.Join(f.ran, ","); got != "gamma" {
+	if got := strings.Join(f.ranModules(), ","); got != "gamma" {
 		t.Fatalf("after gamma change ran %q", got)
 	}
 }
@@ -134,15 +149,15 @@ func TestScoreCommitScoresEveryModuleAfterAFailure(t *testing.T) {
 	f := newRatchetFixture(t)
 	f.failing["alpha"] = true
 	proof := f.score()
-	if got := strings.Join(f.ran, ","); got != "alpha,beta,gamma" {
+	if got := strings.Join(f.ranModules(), ","); got != "alpha,beta,gamma" {
 		t.Fatalf("ran %q, want all modules scored", got)
 	}
 	if strings.Join(proof.FailedModules, ",") != "alpha" || strings.Join(proof.PassedModules, ",") != "beta,gamma" || proof.TotalPassedTests != 4 {
 		t.Fatalf("proof = %+v", proof)
 	}
 	cache := LoadProofCache(f.live)
-	if _, ok := cache["alpha"]; ok {
-		t.Fatal("failing module must not be cached")
+	if cached, ok := cache["alpha"]; ok && cached.TreeHash != "" {
+		t.Fatal("failing module must not receive a passing cache entry")
 	}
 	if cache["beta"].PassedTests != 3 {
 		t.Fatalf("cache = %+v", cache)
@@ -177,7 +192,9 @@ func verifyWith(t *testing.T, f *ratchetFixture) (*rollSession, error) {
 	t.Helper()
 	tip := f.git("rev-parse", "HEAD")
 	s := &rollSession{root: f.root, live: f.live, tip: tip, deps: f.deps, old: map[string]BuildFact{}}
+	f.ranMu.Lock()
 	f.ran = nil
+	f.ranMu.Unlock()
 	_, err := s.VerifyCommitModules(nil, VerifyInput{Root: f.root, SourceDir: f.root, WorkDir: t.TempDir(), Tip: tip, Store: filepath.Join(f.root, "none.db")})
 	return s, err
 }

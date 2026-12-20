@@ -25,10 +25,17 @@ const (
 // CachedModuleProof records that a module, closed over its local replace dependencies,
 // passed at one content hash.
 type CachedModuleProof struct {
-	TreeHash    string `json:"tree_hash"`
-	PassedTests int    `json:"passed_tests"`
-	Revision    string `json:"revision"`
-	Timestamp   int64  `json:"timestamp"`
+	TreeHash    string       `json:"tree_hash"`
+	PassedTests int          `json:"passed_tests"`
+	Revision    string       `json:"revision"`
+	Timestamp   int64        `json:"timestamp"`
+	FailedTests []FailedTest `json:"failed_tests,omitempty"`
+}
+
+// FailedTest identifies a leaf test that failed in one package of a module.
+type FailedTest struct {
+	Package string `json:"package"`
+	Test    string `json:"test"`
 }
 
 // ProofCache maps module name to its last passing proof.

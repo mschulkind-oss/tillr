@@ -681,7 +681,7 @@ func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testin
 		Stdout: io.Discard,
 		Stderr: io.Discard,
 		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			if len(args) >= 6 && args[0] == "go" && args[1] == "run" && args[4] == "." && args[5] == "shards" {
+			if len(args) >= 2 && filepath.Base(args[0]) == "tillr-gate" && args[1] == "shards" {
 				sharded = append(sharded, append([]string(nil), args...))
 				return CmdResult{}, nil
 			}
@@ -733,10 +733,10 @@ func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testin
 	if len(sharded) != 1 {
 		t.Fatalf("expected 1 sharded test run, got %d: %v", len(sharded), sharded)
 	}
-	if !strings.HasSuffix(sharded[0][3], "tools/tillr-gate") || sharded[0][6] != "tools/tillr-drain" {
+	if filepath.Base(sharded[0][0]) != "tillr-gate" || sharded[0][2] != "tools/tillr-drain" {
 		t.Fatalf("unexpected sharded command: %v", sharded[0])
 	}
-	if !reflect.DeepEqual(sharded[0][7:11], []string{"-k", "6", "--timeout", "0"}) {
+	if !reflect.DeepEqual(sharded[0][3:7], []string{"-k", "6", "--timeout", DefaultVerificationTimeout}) {
 		t.Fatalf("unexpected sharded flags: %v", sharded[0][7:11])
 	}
 }
@@ -996,7 +996,7 @@ func TestTestCommitShardsChangedToolsGate(t *testing.T) {
 		Stdout: io.Discard,
 		Stderr: io.Discard,
 		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			if len(args) >= 6 && args[0] == "go" && args[1] == "run" && args[4] == "." && args[5] == "shards" {
+			if len(args) >= 2 && filepath.Base(args[0]) == "tillr-gate" && args[1] == "shards" {
 				sharded = append(sharded, append([]string(nil), args...))
 				return CmdResult{}, nil
 			}
@@ -1013,7 +1013,7 @@ func TestTestCommitShardsChangedToolsGate(t *testing.T) {
 	if len(sharded) != 1 {
 		t.Fatalf("expected 1 sharded test run, got %d: %v", len(sharded), sharded)
 	}
-	if !strings.HasSuffix(sharded[0][3], "tools/tillr-gate") || sharded[0][6] != "tools/gate" {
+	if filepath.Base(sharded[0][0]) != "tillr-gate" || sharded[0][2] != "tools/gate" {
 		t.Fatalf("unexpected sharded command: %v", sharded[0])
 	}
 }

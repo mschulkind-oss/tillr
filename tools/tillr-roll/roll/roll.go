@@ -15,12 +15,32 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 var watchStageRe = regexp.MustCompile(`^` + regexp.QuoteMeta(SchemaStage) + `[a-f0-9]{64}$`)
+
+const (
+	DefaultVerificationTimeout = "5m"
+	DefaultVerificationJobs    = 3
+)
+
+func verificationTimeout(deps *Deps) string {
+	if deps != nil && deps.VerificationTimeout != "" {
+		return deps.VerificationTimeout
+	}
+	return DefaultVerificationTimeout
+}
+
+func verificationJobs(deps *Deps) int {
+	if deps != nil && deps.Jobs > 0 {
+		return deps.Jobs
+	}
+	return DefaultVerificationJobs
+}
 
 // Builds reads the latest drain.build-started fact per role through `tillr-drain
 // build-facts`, the drain's face for the kind it owns. A drain too old to have the face
@@ -309,6 +329,7 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 		cache[name] = CachedModuleProof{TreeHash: hash, PassedTests: tests, Revision: tip, Timestamp: time.Now().Unix()}
 		cacheDirty = true
 	}
+	var jobs []moduleVerification
 	for _, module := range entries {
 		if !isFile(filepath.Join(module, "go.mod")) {
 			continue
@@ -356,33 +377,71 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 				continue
 			}
 		}
-		relative := "tools/" + name
-		var runErr error
-		if isSharded(relative) {
-			runErr = deps.stepped("test "+name, func() error {
-				_, err := deps.run([]string{
-					"go", "run", "-C", filepath.Join(source, "tools/tillr-gate"), ".", "shards",
-					relative, "-k", "6", "--timeout", "0", "--scratch", work,
-				}, RunOpts{Dir: source, Env: buildEnv})
-				return err
-			})
-		} else {
-			runErr = deps.stepped("test "+name, func() error {
-				_, err := deps.run([]string{"go", "test", "-timeout", "0", "./..."}, RunOpts{Dir: module, Env: buildEnv})
-				return err
-			})
+		jobs = append(jobs, moduleVerification{name: name, dir: module, relative: "tools/" + name, hash: hash})
+	}
+
+	if len(jobs) > 0 {
+		gatePath := filepath.Join(work, "tillr-gate")
+		needGate := false
+		for _, job := range jobs {
+			needGate = needGate || isSharded(job.relative)
 		}
-		if runErr != nil {
-			if !ratchet {
-				return proof, runErr
+		if needGate {
+			if err := deps.stepped("build tillr-gate", func() error {
+				_, err := deps.run([]string{"go", "build", "-buildvcs=true", "-o", gatePath, "."}, RunOpts{
+					Dir: filepath.Join(source, "tools/tillr-gate"), Env: buildEnv,
+				})
+				return err
+			}); err != nil {
+				return proof, err
 			}
-			fmt.Fprintf(deps.stderr(), "tillr-roll: %s: tests failed (%v); scoring the remaining modules\n", name, runErr)
-			proof.FailedModules = append(proof.FailedModules, name)
-			continue
 		}
-		tests := CountDeclaredTests(module)
-		pass(name, tests)
-		record(name, hash, tests)
+
+		results := make([]moduleVerificationResult, len(jobs))
+		workCh := make(chan int)
+		var wg sync.WaitGroup
+		workers := verificationJobs(deps)
+		if workers > len(jobs) {
+			workers = len(jobs)
+		}
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for index := range workCh {
+					job := jobs[index]
+					results[index] = verifyModule(job, gatePath, work, cache[job.name], buildEnv, deps)
+				}
+			}()
+		}
+		for i := range jobs {
+			workCh <- i
+		}
+		close(workCh)
+		wg.Wait()
+
+		for index, result := range results {
+			name := jobs[index].name
+			if result.err != nil {
+				if ratchet {
+					cached := cache[name]
+					cached.FailedTests = result.failedTests
+					cached.Revision = tip
+					cached.Timestamp = time.Now().Unix()
+					cache[name] = cached
+					cacheDirty = true
+				}
+				if !ratchet {
+					return proof, result.err
+				}
+				fmt.Fprintf(deps.stderr(), "tillr-roll: %s: tests failed (%v); scoring the remaining modules\n", name, result.err)
+				proof.FailedModules = append(proof.FailedModules, name)
+				continue
+			}
+			tests := CountDeclaredTests(jobs[index].dir)
+			pass(name, tests)
+			record(name, jobs[index].hash, tests)
+		}
 	}
 	if cacheDirty {
 		if err := SaveProofCache(live, cache); err != nil {
@@ -390,6 +449,134 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 		}
 	}
 	return proof, nil
+}
+
+type moduleVerification struct {
+	name     string
+	dir      string
+	relative string
+	hash     string
+}
+
+type moduleVerificationResult struct {
+	err         error
+	failedTests []FailedTest
+}
+
+func verifyModule(job moduleVerification, gatePath, work string, prior CachedModuleProof, buildEnv []string, deps *Deps) moduleVerificationResult {
+	if len(prior.FailedTests) > 0 {
+		if err := verifyPreviouslyFailed(job, prior.FailedTests, buildEnv, deps); err != nil {
+			return moduleVerificationResult{err: err, failedTests: prior.FailedTests}
+		}
+	}
+
+	scratch := filepath.Join(work, "module-scratch", job.name)
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		return moduleVerificationResult{err: err}
+	}
+	timeout := verificationTimeout(deps)
+	if isSharded(job.relative) {
+		eventsPath := filepath.Join(scratch, "events.jsonl")
+		err := deps.stepped("test "+job.name, func() error {
+			_, err := deps.run([]string{
+				gatePath, "shards", job.relative, "-k", "6", "--timeout", timeout,
+				"--scratch", scratch, "--events", eventsPath,
+			}, RunOpts{Dir: filepath.Dir(filepath.Dir(job.dir)), Env: buildEnv, CaptureOutput: true})
+			return err
+		})
+		return moduleVerificationResult{err: err, failedTests: readFailedTests(eventsPath, err)}
+	}
+
+	result, err := deps.run([]string{"go", "test", "-count=1", "-timeout", timeout, "-json", "./..."}, RunOpts{
+		Dir: job.dir, Env: buildEnv, CaptureOutput: true,
+	})
+	if err != nil {
+		return moduleVerificationResult{err: deps.stepped("test "+job.name, func() error { return err }), failedTests: failedTestsFromJSON(result.Stdout + "\n" + result.Stderr)}
+	}
+	return moduleVerificationResult{}
+}
+
+func verifyPreviouslyFailed(job moduleVerification, failed []FailedTest, buildEnv []string, deps *Deps) error {
+	failed = append([]FailedTest(nil), failed...)
+	sort.Slice(failed, func(i, j int) bool {
+		if failed[i].Package == failed[j].Package {
+			return failed[i].Test < failed[j].Test
+		}
+		return failed[i].Package < failed[j].Package
+	})
+	for _, ft := range failed {
+		segments := strings.Split(ft.Test, "/")
+		for i, segment := range segments {
+			segments[i] = "^" + regexp.QuoteMeta(segment) + "$"
+		}
+		pattern := strings.Join(segments, "/")
+		target := ft.Package
+		if target == "" {
+			target = "./..."
+		}
+		if err := deps.stepped("failed tests "+job.name, func() error {
+			_, err := deps.run([]string{"go", "test", "-count=1", "-timeout", verificationTimeout(deps), "-run", pattern, target}, RunOpts{
+				Dir: job.dir, Env: buildEnv, CaptureOutput: true,
+			})
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readFailedTests(path string, cause error) []FailedTest {
+	data, _ := os.ReadFile(path)
+	failed := failedTestsFromJSON(string(data))
+	if len(failed) != 0 {
+		return failed
+	}
+	var exitErr *ExitError
+	if errors.As(cause, &exitErr) {
+		return failedTestsFromJSON(exitErr.Stdout + "\n" + exitErr.Stderr)
+	}
+	return failed
+}
+
+func failedTestsFromJSON(text string) []FailedTest {
+	seen := make(map[FailedTest]bool)
+	var failed []FailedTest
+	for _, line := range strings.Split(text, "\n") {
+		var event struct {
+			Action  string `json:"Action"`
+			Package string `json:"Package"`
+			Test    string `json:"Test"`
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Action != "fail" || event.Test == "" {
+			continue
+		}
+		ft := FailedTest{Package: event.Package, Test: event.Test}
+		if !seen[ft] {
+			seen[ft] = true
+			failed = append(failed, ft)
+		}
+	}
+	sort.Slice(failed, func(i, j int) bool {
+		if failed[i].Package == failed[j].Package {
+			return failed[i].Test < failed[j].Test
+		}
+		return failed[i].Package < failed[j].Package
+	})
+	leaf := failed[:0]
+	for _, candidate := range failed {
+		isLeaf := true
+		for _, other := range failed {
+			if other.Package == candidate.Package && strings.HasPrefix(other.Test, candidate.Test+"/") {
+				isLeaf = false
+				break
+			}
+		}
+		if isLeaf {
+			leaf = append(leaf, candidate)
+		}
+	}
+	return leaf
 }
 
 // StageSchemaRoll stages sibling binaries in live/.tillr-schema-roll-<digest>
@@ -624,7 +811,7 @@ func RunScenarios(root, source, stage, work, tip, store string, buildEnv []strin
 	scenarioRun := fmt.Sprintf("scenario-%s-%s", shortHex(tip), shortHex(drainDigest))
 	scenarioEnv := withEnvVar(buildEnv, "TILLR_SCENARIO_BIN_DIR", stage)
 	if err := deps.stepped("scenario suite", func() error {
-		_, err := deps.run([]string{"go", "test", "-timeout", "0", "./scenario"}, RunOpts{
+		_, err := deps.run([]string{"go", "test", "-timeout", verificationTimeout(deps), "./scenario"}, RunOpts{
 			Dir: filepath.Join(source, "tools/tillr"),
 			Env: scenarioEnv,
 		})

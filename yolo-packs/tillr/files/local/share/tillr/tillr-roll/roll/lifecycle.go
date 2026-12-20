@@ -53,6 +53,10 @@ func newRollSession(root, live, tip string, noRequest bool, store string, retire
 	}
 	baseEnv := filteredEnv(os.Environ(), "TILLR_SQLITE_TRACE", "TILLR_ROLL_VERIFICATION")
 	buildEnv := append(append([]string(nil), baseEnv...), "CGO_ENABLED=0")
+	skipTests := deps != nil && deps.SkipTests
+	if skipTests {
+		fmt.Fprintln(deps.stderr(), "tillr-roll: --skip-tests set; skipping module verification")
+	}
 	return &rollSession{
 		root:       root,
 		live:       live,
@@ -61,7 +65,7 @@ func newRollSession(root, live, tip string, noRequest bool, store string, retire
 		noRequest:  noRequest,
 		retirement: retirement,
 		deps:       deps,
-		afterMerge: noRequest && deps.getenv("TILLR_ROLL_VERIFICATION") == "after-merge",
+		afterMerge: skipTests || (noRequest && deps.getenv("TILLR_ROLL_VERIFICATION") == "after-merge"),
 		baseEnv:    baseEnv,
 		buildEnv:   buildEnv,
 		marker:     filepath.Join(filepath.Dir(live), WatchRetire),

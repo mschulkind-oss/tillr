@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-roll/roll"
 )
@@ -22,8 +23,26 @@ func runMain(args []string, deps *roll.Deps) int {
 	}
 	noRequest := fs.Bool("no-request", false, "install without requesting restarts; the drain will request them")
 	commit := fs.String("commit", "", "roll this commit instead of the newest tip")
+	timeout := fs.String("timeout", roll.DefaultVerificationTimeout, "maximum duration for each module test/shard invocation")
+	jobs := fs.Int("jobs", roll.DefaultVerificationJobs, "maximum concurrent module verifications")
+	fs.IntVar(jobs, "j", roll.DefaultVerificationJobs, "maximum concurrent module verifications")
+	skipTests := fs.Bool("skip-tests", false, "skip module test verification")
 	_ = fs.Parse(args)
-
+	parsedTimeout, err := time.ParseDuration(*timeout)
+	if err != nil || parsedTimeout <= 0 {
+		fmt.Fprintf(os.Stderr, "tillr-roll: invalid --timeout %q: expected a positive duration\n", *timeout)
+		return 1
+	}
+	if *jobs < 1 {
+		fmt.Fprintln(os.Stderr, "tillr-roll: invalid --jobs: expected at least 1")
+		return 1
+	}
+	if deps == nil {
+		deps = &roll.Deps{}
+	}
+	deps.VerificationTimeout = *timeout
+	deps.Jobs = *jobs
+	deps.SkipTests = *skipTests
 	status, err := execute(*noRequest, *commit, deps)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-roll: %v\n", err)

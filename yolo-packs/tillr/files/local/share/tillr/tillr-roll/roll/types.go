@@ -147,6 +147,12 @@ type Deps struct {
 	Stdout                  io.Writer
 	Stderr                  io.Writer
 	OnWait                  func()
+	// VerificationTimeout bounds each module test/shard invocation. Empty uses DefaultVerificationTimeout.
+	VerificationTimeout string
+	// Jobs bounds concurrent uncached module verification. Zero uses DefaultVerificationJobs.
+	Jobs int
+	// SkipTests omits module verification while preserving checkout, build, smoke, and install.
+	SkipTests bool
 }
 
 func (d *Deps) getenv(key string) string {
