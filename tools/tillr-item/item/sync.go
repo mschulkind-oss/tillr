@@ -1126,6 +1126,11 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		// retired paths attribute nor clears the previously stored value.
 		desired.AllowedPaths = stored.AllowedPaths
 		desired.After = stored.After
+		// A block that omits workflow carries no replacement value. Keep the stored
+		// selection, including an operator edit; an explicit block workflow still wins.
+		if desired.Workflow == "" {
+			desired.Workflow = stored.Workflow
+		}
 		var err error
 		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, desired.ItemID, desired.BlockedBy, stored.BlockedBy); err != nil {
 			return syncPlan{}, err

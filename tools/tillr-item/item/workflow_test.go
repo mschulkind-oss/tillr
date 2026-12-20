@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -93,6 +94,53 @@ func TestSyncWorkflow(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestSyncPreservesOperatorWorkflowWhenBlockOmitsWorkflow(t *testing.T) {
+	ctx := context.Background()
+	root := scratch(t)
+	s := syncStore(t)
+	initial := strings.Replace(goodBlock, `paths="tools/thing/"`, `paths="tools/thing/" workflow="single-worker@v1"`, 1)
+	runSync(t, s, root, doc("docs/plan.md", initial))
+
+	operatorWorkflow := "work-then-judge-long@v1"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.EditItem(ctx, tx, item.EditItemInput{
+			ItemID: "item-build-thing", By: "whale", Workflow: &operatorWorkflow,
+			At: syncAt.Add(time.Minute),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	report := runSync(t, s, root, doc("docs/plan.md", goodBlock))
+	if len(report.Findings) != 0 {
+		t.Fatalf("sync findings: %+v", report.Findings)
+	}
+	if got := column(t, s, `SELECT workflow FROM items WHERE item_id='item-build-thing'`); got != operatorWorkflow {
+		t.Fatalf("workflow after sync = %q, want operator workflow %q", got, operatorWorkflow)
+	}
+}
+
+func TestSyncExplicitWorkflowOverridesStoredWorkflow(t *testing.T) {
+	root := scratch(t)
+	s := syncStore(t)
+	workflowDir := filepath.Join(root, "config/tillr/workflows")
+	if err := os.MkdirAll(workflowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workflowDir, "block-workflow@v1.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runSync(t, s, root, doc("docs/plan.md", goodBlock))
+	exec(t, s, `UPDATE items SET workflow='operator-workflow@v1' WHERE item_id='item-build-thing'`)
+
+	block := strings.Replace(goodBlock, `paths="tools/thing/"`, `paths="tools/thing/" workflow="block-workflow@v1"`, 1)
+	runSync(t, s, root, doc("docs/plan.md", block))
+	if got := column(t, s, `SELECT workflow FROM items WHERE item_id='item-build-thing'`); got != "block-workflow@v1" {
+		t.Fatalf("workflow after explicit block sync = %q, want block-workflow@v1", got)
 	}
 }
 
