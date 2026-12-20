@@ -72,7 +72,7 @@ type Verdict struct {
 
 // Inputs carries the facts about the candidate that a verdict is checked against.
 type Inputs struct {
-	// ChangedFiles lists every file changed in item_base_sha..head_sha, repo-relative.
+	// ChangedFiles lists every file touched by the candidate's own diff, repo-relative.
 	ChangedFiles []string
 	// DiffCitesCodeOrConfig reports whether the diff's added lines cite repository code
 	// or config paths (see DiffCitesCodeOrConfig).
@@ -331,9 +331,9 @@ func validateCorrectionShape(c Correction) (string, error) {
 // CorrectionInputs carries the diff and checkout facts needed to validate and apply
 // bounded mechanical wrong-symbol-or-type corrections.
 type CorrectionInputs struct {
-	// ChangedFiles lists every file changed in item_base_sha..head_sha, repo-relative.
+	// ChangedFiles lists every file touched by the candidate's own diff, repo-relative.
 	ChangedFiles []string
-	// DiffText is the unified diff of item_base_sha..head_sha.
+	// DiffText is the unified diff of the candidate's own changes.
 	DiffText string
 	// ReadFile reads a normalized repo-relative path from the checkout at head_sha.
 	ReadFile func(string) ([]byte, error)

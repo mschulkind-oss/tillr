@@ -280,6 +280,57 @@ func (s *gateFailSteps) Gate(_ context.Context, _ Candidate) (GateOutcome, error
 	return s.outcome, nil
 }
 
+func TestConflictCheckReadPathsUseCandidateForkPoint(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	staleBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	writeForkFile(t, filepath.Join(f.root, "unrelated-trunk.txt"), "trunk\n")
+	runGit(t, f.root, "add", "unrelated-trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "advance trunk")
+
+	candidate := filepath.Join(t.TempDir(), "candidate")
+	runGit(t, f.root, "worktree", "add", "-q", "--detach", candidate, TrunkRef)
+	writeForkFile(t, filepath.Join(candidate, "briefs", "candidate.md"), "candidate\n")
+	runGit(t, candidate, "add", "briefs/candidate.md")
+	runGit(t, candidate, "commit", "-qm", "candidate change")
+	head := runGit(t, candidate, "rev-parse", "HEAD")
+
+	for _, tc := range []struct {
+		name      string
+		readPaths string
+		wantErr   bool
+	}{
+		{name: "unrelated trunk file is not required", readPaths: `["briefs/candidate.md"]`},
+		{name: "candidate file is required", readPaths: `[]`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runID := "run-candidate-fork-point-" + strings.ReplaceAll(tc.name, " ", "-")
+			verdictPath := filepath.Join(nodeOutputsDir(f.root, runID), "verdict")
+			if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			raw := `{"verdict":"pass","read_paths":` + tc.readPaths + `,"contradictions":[]}`
+			if err := os.WriteFile(verdictPath, []byte(raw), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := l.validateConflictCheckVerdict(ctx, candidate, staleBase, head, runID, nil)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("unrelated trunk path caused verdict failure: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "read_paths omit changed files: briefs/candidate.md") {
+				t.Fatalf("missing candidate path error = %v", err)
+			}
+			if strings.Contains(err.Error(), "unrelated-trunk.txt") {
+				t.Fatalf("candidate validation still includes unrelated trunk path: %v", err)
+			}
+		})
+	}
+}
+
 func TestConflictCheckReadOnlyViolationAndMalformedVerdict(t *testing.T) {
 	t.Run("read-only violation resets worktree to answer head, restarts once, and holds on repeat", func(t *testing.T) {
 		f, l := conflictAnswerFixture(t, true)
