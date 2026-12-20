@@ -1,8 +1,8 @@
 ---
 title: "Per-check targeted green, scope-aware red_cap, and fail-fast targeted fixer re-proof"
-status: accepted
-stage: DECIDED
-updated: 2026-12-16
+status: in-review
+stage: DESIGN
+updated: 2026-12-20
 tags:
   - tillr
   - drain
@@ -12,7 +12,7 @@ tags:
   - fixer
   - design
 summary: "Replaces global binary red/green trunk blocking with language-agnostic per-check green watermarks, scope-aware red_cap (disabled by default per owner direction), fail-fast targeted fixer verification, and a clean graduation path that preserves a global green summary without freezing unrelated work."
-next: "All four open questions (OQ-TG1 through OQ-TG4) are settled and all six slices — TG-B1 (875ca24d), TG-B2 (45345b6b), TG-B3 (fbdc5ed0), TG-B4 (d461ef57), TG-B5 (b82bb7d0), and TG-B6 (efb023b0) — are built on main. Keep stage: DECIDED through this reconciliation pass so tillr-item sync closes the retired companion-plan tasks, then graduate both documents to stage: BUILT."
+next: "OQ-TG1 through OQ-TG4 are settled and all six original slices (TG-B1 through TG-B6) are built on main; OQ-TG5 waits for an owner ruling on whether to extend D-TG6 runner hints to ordinary candidate gates on a known-red trunk."
 depends-on:
   - ./landing-principles.md
   - ./trunk-repair-on-moving-trunk.md
@@ -30,11 +30,15 @@ related:
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "3c30d7fcffe8c32e6199c5e5945c7f5f348042c4bae7d36a5739180d94a60e1e"
+  open-oqs:
+    - OQ-TG5
 ---
 
 # Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof
 
-**Status:** 2026-12-16. Audited against `09615834e056`. All six slices are built on `main`: `TG-B1` (`875ca24d`, per-check watermark ledger and scope-overlap primitives; shared `heavy` files later moved to [`tools/tillr/heavy/`](../../tools/tillr/heavy/) in `e5e0bfec`), `TG-B2` (`45345b6b`, derived global `refs/tillr/green`, scoped `ScopedUnprovedBaseNotice`/`UnprovedBaseNotice`, and `tillr-view` watermark table), `TG-B3` (`fbdc5ed0`, scope-aware `red_cap` policy, `CheckScoped`, and per-check hold release; shared `redcap` files later moved to [`tools/tillr/redcap/`](../../tools/tillr/redcap/) in `e5e0bfec`), `TG-B4` (`d461ef57`, targeted-first, fail-fast two-phase fixer verification), `TG-B5` (`b82bb7d0`, fail-fast runner hint protocol and `tillr-gate shards` opt-in), and `TG-B6` (`efb023b0`, per-check `check_watermarks:<ref>` projection, `{{lagging_checks}}`, and `trunk-check-red-cap-advisory` watch rule). By the designer's reconciliation on 2026-12-16 (not an owner ruling; the owner may overturn it), `stage: DECIDED` is retained while [`per-check-targeted-green-plan.md`](./per-check-targeted-green-plan.md) retires `tg1`–`tg6` via `Cancelled by ruling:` so `tillr-item sync` closes any open task rows before both documents graduate to `stage: BUILT`. Decisions `D-TG1` through `D-TG7` in the [Decision Ledger](#decision-ledger) are **the designer's decisions (from a 2026-12-01 request), not owner rulings**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Verbatim owner direction from the request is quoted directly below.
+**Status:** 2026-12-16. Audited against `09615834e056`. All six slices are built on `main`: `TG-B1` (`875ca24d`, per-check watermark ledger and scope-overlap primitives; shared `heavy` files later moved to [`tools/tillr/heavy/`](../../tools/tillr/heavy/) in `e5e0bfec`), `TG-B2` (`45345b6b`, derived global `refs/tillr/green`, scoped `ScopedUnprovedBaseNotice`/`UnprovedBaseNotice`, and `tillr-view` watermark table), `TG-B3` (`fbdc5ed0`, scope-aware `red_cap` policy, `CheckScoped`, and per-check hold release; shared `redcap` files later moved to [`tools/tillr/redcap/`](../../tools/tillr/redcap/) in `e5e0bfec`), `TG-B4` (`d461ef57`, targeted-first, fail-fast two-phase fixer verification), `TG-B5` (`b82bb7d0`, fail-fast runner hint protocol and `tillr-gate shards` opt-in), and `TG-B6` (`efb023b0`, per-check `check_watermarks:<ref>` projection, `{{lagging_checks}}`, and `trunk-check-red-cap-advisory` watch rule). By the designer's reconciliation on 2026-12-16 (not an owner ruling; the owner may overturn it), `stage: DECIDED` was retained while [`per-check-targeted-green-plan.md`](./per-check-targeted-green-plan.md) retired `tg1`–`tg6` via `Cancelled by ruling:` so `tillr-item sync` closed open task rows before graduation to `stage: BUILT`. On 2026-12-20, `stage: DESIGN` and `status: in-review` were reopened solely for [`OQ-TG5`](#OQ-TG5) (whether to extend [`D-TG6`](#D-TG6) runner hints to ordinary candidate gates on a known-red trunk); [`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) and slices `TG-B1` through `TG-B6` remain settled and built, and [`D-TG6`](#D-TG6) remains unchanged pending the owner's ruling. Decisions `D-TG1` through `D-TG7` in the [Decision Ledger](#decision-ledger) are **the designer's decisions (from a 2026-12-01 request), not owner rulings**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Verbatim owner direction from the request is quoted directly below.
 
 > **In short.** Treating trunk health as one global binary pointer (`refs/tillr/green`) forces one red check to taint every unrelated package, doc, and design, while trunk fixers pay for the ordinary gate and full heavy suites before proving the one check they repaired. Tracking green watermarks per check over language-agnostic file scopes, scoping `red_cap` to overlapping checks (disabled by default), and running targeted fixer verification first with fail-fast runner hints keeps unrelated work moving and cuts fixer iteration time without sacrificing after-merge landing velocity.
 
@@ -46,7 +50,7 @@ vantage:
 
 **Start at** [Section 2](#2-per-check-targeted-green-watermarks-d-tg1-d-tg2) for per-check watermarks, [Section 3](#3-scope-aware-red_cap-d-tg3-d-tg4) for scope-aware `red_cap`, and [Section 4](#4-fail-fast-targeted-fixer-re-proof-d-tg5-d-tg6) for fail-fast fixer verification.
 
-**Needs your ruling:** None — [`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are settled.
+**Needs your ruling:** [`OQ-TG5`](#OQ-TG5), whether to extend [`D-TG6`](#D-TG6) to export `TILLR_GATE_FAIL_FAST=1` and `TILLR_GATE_PRIORITY_UNITS` during ordinary candidate gates on a known-red trunk (with opaque check-ID scoping via `TILLR_GATE_HINT_CHECKS`). ([`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are settled.)
 
 **Reads with:** [`per-check-targeted-green-plan.md`](./per-check-targeted-green-plan.md) (the companion build plan covering `tg1`–`tg6`), [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (`D-TRM1`–`D-TRM4` and owner ruling [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) Option B), [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](../reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md) (single-cause fixer scoping, pre-dispatch tip checks, and cross-fixer briefing), and [`docs/reference/gate.md`](../reference/gate.md) (`refs/tillr/green`, `D-GR2`, `D-GR5`, and the trunk fixer's gate).
 
@@ -259,7 +263,17 @@ By the designer's decision (`D-TG7`, which the owner may overturn), `refs/tillr/
 
 ## 6. Open questions
 
-None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
+[`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are settled in the [Decision Ledger](#decision-ledger) below. On 2026-12-20 (verified against `c79d294076dc`), operator request Flapboard TILLR-201 asked `tools/tillr-drain/drain` to export `TILLR_GATE_FAIL_FAST=1` and `TILLR_GATE_PRIORITY_UNITS` to [`go-affected`](../../tools/gate/checks/go-affected.json) invocations during ordinary candidate gates whenever an active red trunk check or test selector overlaps the candidate's packages, without disrupting existing fixer/`tillr-gate shards` callers. Because [`D-TG6`](#D-TG6) ([Section 4.2](#42-language-agnostic-fail-fast-runner-hint-protocol-d-tg6)) explicitly defines `TILLR_GATE_FAIL_FAST` as unset outside fixer verification, the saved request cites `TG-B5` (`b82bb7d0`) rather than naming `D-TG6` for revision, and live code matches the fixer-only contract (`fixerCheckHintEnv` and `fixerPriorityUnits` in [`tools/tillr-drain/drain/fixer_gate.go`](../../tools/tillr-drain/drain/fixer_gate.go) export hints for `ProcessSteps.fixerCheck`; `programWithEnv` and `checkProcessEnv` in [`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go) strip `gateHintEnv`; `startOrAttachDetachedGate` sets `dropEnv := []string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}` without injecting hints; [`tools/tillr-gate/goaffected/hints.go`](../../tools/tillr-gate/goaffected/hints.go) landed in `7bef43cd` as an opt-in consumer exposing `FailFastEnv`, `PriorityUnitsEnv`, `priorityPkgMatches`, `invocationHasPriority`, and `priorityTopTests` exercised via exported `goaffected.RunSelectedTests`, `goaffected.Selection`, `goaffected.SelectedPackage`, and `goaffected.RunOptions`; and `checkEnvWithStripped` in [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go) forwards process environment to every `PlanCheck`), [`D-TG6`](#D-TG6) is left unchanged pending an owner ruling on [`OQ-TG5`](#OQ-TG5).
+
+1. 💬 **OQ-TG5: Should ordinary candidate gates export `TILLR_GATE_FAIL_FAST=1` and `TILLR_GATE_PRIORITY_UNITS` on a known-red trunk (extending `D-TG6` beyond fixer verification)?**
+
+   - **Option A (extend `D-TG6` to ordinary candidate gates with opaque check-ID scoping via `TILLR_GATE_HINT_CHECKS`):** Approve revising [`D-TG6`](#D-TG6) so `startOrAttachDetachedGate` in [`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go) exports `TILLR_GATE_FAIL_FAST=1`, `TILLR_GATE_PRIORITY_UNITS=<json-path>`, and `TILLR_GATE_HINT_CHECKS=go-affected` for ordinary candidate gates only when an active red trunk check or test selector overlaps the candidate's changed packages (never from a candidate-only `go-affected` log, and stripping all three variables when no active red trunk overlap exists), and `checkEnvWithStripped` in [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go) passes hints through unchanged when `TILLR_GATE_HINT_CHECKS` is unset/empty (preserving fixer/`tillr-gate shards` callers) while forwarding hints only to matching `PlanCheck.CheckID` entries and stripping `TILLR_GATE_HINT_CHECKS` from child processes when set (keeping core free of hardcoded check IDs per [`D-TG2`](#D-TG2)). Drain unit tests prove recognition by feeding an exported selector (for example `tools/tillr/internal/cli:TestBroken`) into exported `goaffected.RunSelectedTests` with a matching `SelectedPackage.DirRel`. Unblocks building the drain part of Flapboard TILLR-201.
+   - **Option B (keep `D-TG6` fixer-only; do not export fail-fast hints to ordinary candidate gates):** Retain [`D-TG6`](#D-TG6)'s current contract (`TILLR_GATE_FAIL_FAST` unset outside fixer verification) so ordinary candidate gates always run every affected Go package to completion even when trunk is red, preserving full-run candidate failure diagnostics at the cost of extra CPU time during red-trunk episodes. Closes the drain part of TILLR-201 while keeping the already-landed `7bef43cd` `goaffected` consumer available for fixer verification.
+   - **Option C (export priority ordering only — `TILLR_GATE_PRIORITY_UNITS` without `TILLR_GATE_FAIL_FAST=1` — for ordinary candidate gates):** Revise [`D-TG6`](#D-TG6) to schedule known-red trunk selectors first during ordinary candidate gates (scoped via `TILLR_GATE_HINT_CHECKS`) while keeping `TILLR_GATE_FAIL_FAST` unset outside fixer verification so ordinary candidates still complete all affected packages. Requires amending `c5` (which currently asks for both variables on ordinary candidate gates).
+
+   <!-- vantage: question id=OQ-TG5 leaning="Option A: matches Flapboard TILLR-201, avoids burning 10-38 minutes of candidate CPU on known-red trunk packages, preserves full-run behavior whenever trunk is green or unrelated, and keeps tillr-gate core language-agnostic via optional TILLR_GATE_HINT_CHECKS without disrupting fixer/shards callers." -->
+
+   _Leaning:_ Option A. It matches Flapboard TILLR-201, avoids burning 10–38 minutes of candidate CPU on known-red trunk packages, preserves full-run behavior whenever trunk is green or unrelated, and keeps `tillr-gate` core language-agnostic via optional `TILLR_GATE_HINT_CHECKS` without disrupting existing fixer/`tillr-gate shards` callers.
 
 ---
 
