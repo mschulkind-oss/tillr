@@ -45,6 +45,31 @@ func TestTrunkFixerIDNamesTwelveHexCharacters(t *testing.T) {
 	}
 }
 
+func TestBlockedFixerDeduplicatesLaterRedSHAForSameCheck(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, _ := fixerRoutingFixture(t)
+	red1 := "1111111111111111111111111111111111111111"
+	red2 := "2222222222222222222222222222222222222222"
+
+	gate := GateOutcome{SuspectPaths: []string{"base.txt"}}
+	first, err := l.fileTrunkFixer(ctx, red1, []string{"lint-tree"}, gate)
+	if err != nil {
+		t.Fatalf("file first fixer: %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, first)
+		return err
+	})
+
+	second, err := l.fileTrunkFixer(ctx, red2, []string{"lint-tree"}, gate)
+	if err != nil {
+		t.Fatalf("file later fixer: %v", err)
+	}
+	if second != first {
+		t.Fatalf("later red SHA fixer = %q, want existing blocked fixer %q", second, first)
+	}
+}
+
 // The gate's own code is never in a fixer's fence. This is the recursion exemption made
 // real: a fixer that could edit the gate could make the red disappear by weakening the
 // judge, which is the one repair that must never be available.

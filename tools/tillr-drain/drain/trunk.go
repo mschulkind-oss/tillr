@@ -510,7 +510,10 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	}
 	if allIn(failingChecks, tipOut.Red) {
 		reading.CheckLogs = joinCheckLogs(out.CheckLogs, tipOut.CheckLogs)
-		reading.RedSHA, reading.Confirmed = tip, true
+		// Keep the replayed red base as the repair identity. Advancing the
+		// persisted tip while the same check remains red must not fan out one
+		// fixer per replay observation.
+		reading.RedSHA, reading.Confirmed = base, true
 		if !IsTrunkFixer(candidate.ItemID) {
 			reading.Red = tipOut.Red
 		}
@@ -1497,6 +1500,8 @@ func (l *Loop) fileTrunkFixerNoted(ctx context.Context, redSHA string, failing [
 }
 
 func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
+	l.trunkFixerMu.Lock()
+	defer l.trunkFixerMu.Unlock()
 	l.markBrokenBase(redSHA)
 	if len(failing) == 0 {
 		id := TrunkFixerID(redSHA)
@@ -1719,7 +1724,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if supersededOpen[id] {
 				continue
 			}
-			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) {
+			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !fixerTextOverlapsChecks(text, incomingChecks, l.cfg.Root) {
 				continue
 			}
 			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
