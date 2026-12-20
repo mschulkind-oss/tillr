@@ -1,9 +1,9 @@
 ---
 title: "Derive design graduation criterion roadmap target from configured roadmaps"
 status: accepted
-stage: DECIDED
+stage: DESIGN
 stage-since: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-20
 tags:
   - tillr
   - item
@@ -17,11 +17,15 @@ depends-on:
   - ../reference/tillr-consumer-contract.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "622c897d297a17e3d57e83df809e58259ad352a6eefe36edd8b8457d4547eee1"
+  open-oqs:
+    - OQ-BDG1
 ---
 
 # Derive design graduation criterion roadmap target from configured roadmaps
 
-**Status:** 2026-12-09. Decided; nothing specified here is built yet (verified at `62dfa95bf495`). [`D-GCR1`](#D-GCR1) and [`D-GCR2`](#D-GCR2) in the [Decision Ledger](#4-decision-ledger) are the designer's engineering decisions (from Flapboard ticket `TILLR-4-sync-design-hardcoded-roadmap-path`, reported by `project:seatbench/agent`), not owner rulings; the owner may overturn either decision. Implementation task `gcr1` lives in [`graduation-criterion-roadmap-path-plan.md`](./graduation-criterion-roadmap-path-plan.md).
+**Status:** 2026-12-09. Decided; nothing specified here is built yet (verified at `62dfa95bf495`). [`D-GCR1`](#D-GCR1) and [`D-GCR2`](#D-GCR2) in the [Decision Ledger](#4-decision-ledger) are the designer's engineering decisions (from Flapboard ticket `TILLR-4-sync-design-hardcoded-roadmap-path`, reported by `project:seatbench/agent`), not owner rulings; the owner may overturn either decision. Implementation task `gcr1` lives in [`graduation-criterion-roadmap-path-plan.md`](./graduation-criterion-roadmap-path-plan.md). 2026-12-20: [`D-BDG1`](#D-BDG1) holds the filed catch-all remaining `stage: BUILT` design-doc graduation request on [`OQ-BDG1`](#OQ-BDG1) ([Section 5](#5-remaining-stage-built-graduation-scope)); `D-GCR1`, `D-GCR2`, and `gcr1` are unaffected.
 
 > **In short.** When `tillr-item sync` synthesizes a **graduation item** (`item-graduate-design-<slug>`, the queue item that retires a `BUILT` design document into `docs/reference/`), its `c1` criterion names the repository's single configured roadmap path (for example `roadmap.md` or `docs/tillr/roadmap.md`) when `[sync] roadmaps` or `SyncInput.Roadmaps` configures one roadmap, and says `the repository roadmap` when zero or multiple roadmaps are configured.
 
@@ -33,7 +37,7 @@ vantage:
 
 **Start at [Section 2](#2-configured-roadmap-resolution-for-graduation-criteria)**: the resolution precedence, why unscoped file discovery is not treated as explicit configuration, and how existing graduation items stay stable.
 
-**Needs your ruling:** None. Standing rulings ([Operating Rulings](../reference/operating-rulings.md) [Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), [Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional)) decide the boundary; designer's decisions [`D-GCR1`](#D-GCR1) and [`D-GCR2`](#D-GCR2) remain open to owner review and overturn.
+**Needs your ruling:** [`OQ-BDG1`](#OQ-BDG1) — which (if any) of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` ([`statemap-liveness.md`](./statemap-liveness.md) + [`statemap-liveness-plan.md`](./statemap-liveness-plan.md), and [`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md)) the filed catch-all cleanup should graduate into `docs/reference/` and physically delete from `docs/design/` ([Section 5](#5-remaining-stage-built-graduation-scope)). None for `D-GCR1`, `D-GCR2`, or `gcr1`: standing rulings ([Operating Rulings](../reference/operating-rulings.md) [Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), [Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional)) decide that boundary; designer's decisions [`D-GCR1`](#D-GCR1), [`D-GCR2`](#D-GCR2), and [`D-BDG1`](#D-BDG1) remain open to owner review and overturn.
 
 **Reads with:** [Companion build plan](./graduation-criterion-roadmap-path-plan.md) (`gcr1` implementation slice), [Queue mirrors designs](./tillr-queue-mirrors-designs.md) (design-mirror and graduation lifecycle), [Operating rulings](../reference/operating-rulings.md) (language-agnostic core and optional roadmaps), and [the consumer contract](../reference/tillr-consumer-contract.md) (`tillr-item sync` surface).
 
@@ -111,9 +115,55 @@ When `len(in.Roadmaps) == 0` and `.tillr.toml` does not set `[sync] roadmaps`, `
 
 ## 4. Decision Ledger
 
-All entries below are **designer's decisions** (synthesized from Flapboard ticket `TILLR-4-sync-design-hardcoded-roadmap-path` and standing rulings on 2026-12-09), not owner rulings. The owner may overturn any entry.
+`D-GCR1`, `D-GCR2`, and `D-BDG1` below are **designer's decisions** (not owner rulings; the owner may overturn any entry). [`OQ-BDG1`](#OQ-BDG1) awaits an owner ruling.
 
 | ID | Decision | Provenance | Basis |
 | :--- | :--- | :--- | :--- |
 | <a id="D-GCR1"></a>`D-GCR1` | **Resolve the graduation criterion roadmap label from explicit `SyncInput.Roadmaps` or `.tillr.toml` `[sync] roadmaps`, falling back to `"the repository roadmap"`.** Clean and deduplicate configured paths; return the single path when `len == 1`, and `"the repository roadmap"` when `len == 0` or `len > 1`. Do not infer a single configured roadmap from unscoped `docs/**/roadmap.md` file discovery. | Designer (from Flapboard `TILLR-4`, reported by `project:seatbench/agent`), 2026-12-09 | Removes tillr-specific path coupling from `tillr-item` ([Operating Rulings Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light)), supports root-level consumer roadmaps like `roadmap.md`, and gives deterministic fallback text when roadmaps are multiple or unspecified ([Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional)). |
 | <a id="D-GCR2"></a>`D-GCR2` | **Apply derived criterion text on graduation item creation without rewriting existing open `item-graduate-*` rows.** Keep `planDesignGraduations`'s `out.unchanged` behavior for already-existing unfinished graduation items. | Designer (from Flapboard `TILLR-4`), 2026-12-09 | Preserves criterion-hash stability for any active run or recorded verdict on an existing graduation item while ensuring fresh syncs and ephemeral-store rebuilds always emit the configured path. |
+| <a id="D-BDG1"></a>`D-BDG1` | **Hold catch-all `stage: BUILT` graduation scope on [`OQ-BDG1`](#OQ-BDG1) rather than guessing past store-only filing exclusions.** Require physical `git rm` deletion (not `stage: GRADUATED` stubs) on the `design` seat for every authorized topic, keep [`tillr-separable-parts.md`](./tillr-separable-parts.md) in `docs/design/` under [`R-NOQ1`](./no-open-questions-in-references.md#R-NOQ1) while [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) remain open, and keep non-`docs/` link updates and verification on the `build` seat. | Designer (answering the filed catch-all `stage: BUILT` graduation conflict), 2026-12-20 | The 13 topic follow-ups and `remaining-built-design-docs` filed by `amend-item-request-dca94f556f-1` are store-only and absent from git history ([Section 5](#5-remaining-stage-built-graduation-scope)); graduating without owner confirmation contradicts `c1`/`c4`, and retiring to stubs leaves requested deletions undone. |
+| [`OQ-BDG1`](#OQ-BDG1) | **Open (awaits owner ruling).** Which of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` (`statemap-liveness` and `tillr-shared-install-paths`) the filed catch-all cleanup should graduate into `docs/reference/` and delete from `docs/design/`. | Open (2026-12-20) | [Section 5](#5-remaining-stage-built-graduation-scope) |
+
+---
+
+## 5. Remaining `stage: BUILT` graduation scope
+
+*Designer's decision ([`D-BDG1`](#D-BDG1)); the owner may overturn it.*
+
+A filed catch-all request asks to graduate and physically delete *"any unnamed remaining `stage: BUILT` design-doc cleanup not already covered by the 13 topic follow-ups and `remaining-built-design-docs` filed by `amend-item-request-dca94f556f-1`."*
+
+### 5.1 Verified `stage: BUILT` inventory on `9fd8ea1f`
+
+Checked on 2026-12-20 against base `9fd8ea1f` with `git grep -l '^stage: BUILT' -- docs/design/`: exactly four files across three topics carry `stage: BUILT` under `docs/design/` (recursively). Earlier graduations already landed on trunk: `de797b69` graduated 11 `stage: BUILT` design docs into `docs/reference/`, and `9fd8ea1f` graduated `docs/design/tillr-watch/cgroup-pids-high.md` into [`docs/reference/tillr-watch/cgroup-pids-high.md`](../reference/tillr-watch/cgroup-pids-high.md) and deleted the superseded design file.
+
+| Topic | File(s) on `9fd8ea1f` | Open OQs | Existing `docs/reference/` coverage | Eligible to graduate? |
+| :--- | :--- | :--- | :--- | :--- |
+| `statemap` liveness checks | [`statemap-liveness.md`](./statemap-liveness.md), [`statemap-liveness-plan.md`](./statemap-liveness-plan.md) | 0 | [`statemap.md`](../reference/statemap.md) does not cover `SM006`–`SM010` (`git grep -n 'SM006' -- docs/reference/statemap.md` returns empty), and `docs/reference/statemap-liveness.md` does not exist (`test ! -e docs/reference/statemap-liveness.md` exits `0`). Advanced to `stage: BUILT` in `a7b85182`. | Yes (new reference doc + delete both design and plan files) |
+| Shared install paths | [`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md) | 0 | Built in `4727be02`; `docs/reference/tillr-shared-install-paths.md` does not exist (`test ! -e docs/reference/tillr-shared-install-paths.md` exits `0`). Also linked outside `docs/` from [`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) and its pack mirror [`yolo-packs/tillr/files/local/share/tillr/tillr-run/shims/README.md`](../../yolo-packs/tillr/files/local/share/tillr/tillr-run/shims/README.md). | Yes (new reference doc + delete design file + non-`docs/` link update) |
+| Separable parts | [`tillr-separable-parts.md`](./tillr-separable-parts.md) | 2 ([`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7), [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8)) | Built consumer contract and toolbox boundary are already covered in [`tillr-consumer-contract.md`](../reference/tillr-consumer-contract.md) and [`tillr-toolbox-mandate.md`](../reference/tillr-toolbox-mandate.md). | **No** — barred by [`R-NOQ1`](./no-open-questions-in-references.md#R-NOQ1) and `planDesignGraduations` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) while [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) remain unanswered. |
+
+### 5.2 Why a lane cannot resolve the exclusion clause or seat split on its own
+
+1. **The excluded filings do not exist in git.** Checked on 2026-12-20 on `9fd8ea1f` with `git log --all --grep="dca94f556f"`, `git log --all --grep="remaining-built-design-docs"`, and `git log --all --grep="delete-skip-gate-on-objection-ending-design"` across all refs: every search returns zero commits. Those filings live solely in the runtime store, which lanes are forbidden to inspect. The fact that `9fd8ea1f` just graduated `tillr-watch/cgroup-pids-high.md` shows other filings are actively draining the remaining `stage: BUILT` docs. Graduating either remaining eligible topic without establishing that it falls outside the 13 topic follow-ups and `remaining-built-design-docs` guesses past the request's explicit exclusion clause (violating `c1` and `c4`).
+2. **Design-seat deletion vs. build-seat verification.** `DesignDocumentRule` in [`tools/tillr-drain/internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go) forbids the `build` seat from editing or deleting files under `docs/design/`, matching `planDesignGraduations` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) (`Seat: "design"`). When graduation proceeds, the `design` seat must write the `docs/reference/` pages, rewrite inbound `docs/` links (including [`design-status.md`](../tillr/design-status.md) and [`roadmap.md`](../tillr/roadmap.md)), and physically delete (`git rm`) the superseded `docs/design/` files rather than leaving `stage: GRADUATED` stubs behind. Any remaining non-`docs/` link update ([`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) and its pack mirror via `just pack-sync`) and verification (`uvx vantage-check` per [`tools/gate/checks/documents.json`](../../tools/gate/checks/documents.json), plus `go run -C tools/tillr ./cmd/tillr-docs-check` per [`tools/gate/checks/tillr-docs.json`](../../tools/gate/checks/tillr-docs.json)) belong on the `build` seat.
+3. **Why [`tillr-separable-parts.md`](./tillr-separable-parts.md) stays in `docs/design/`.** Owner ruling [`R-NOQ1`](./no-open-questions-in-references.md#R-NOQ1) forbids open questions in `docs/reference/`. Until [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) are answered, [`tillr-separable-parts.md`](./tillr-separable-parts.md) cannot be graduated or deleted.
+
+### 5.3 Open Questions
+
+1. <a id="OQ-BDG1"></a>💬 **OQ-BDG1: Which of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` ([`statemap-liveness.md`](./statemap-liveness.md) + [`statemap-liveness-plan.md`](./statemap-liveness-plan.md), and [`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md)) should the filed catch-all cleanup graduate into `docs/reference/` and delete from `docs/design/`?**
+
+   The filed catch-all request explicitly excludes *"the 13 topic follow-ups and `remaining-built-design-docs` filed by `amend-item-request-dca94f556f-1`"*, which are store-only records invisible to any lane. On `9fd8ea1f` (after `9fd8ea1f` graduated `tillr-watch/cgroup-pids-high.md`), only those two zero-OQ topics are eligible for graduation ([`tillr-separable-parts.md`](./tillr-separable-parts.md) stays in `docs/design/` under [`R-NOQ1`](./no-open-questions-in-references.md#R-NOQ1) while [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) remain unanswered). Once answered, the `design` seat will graduate the authorized set, `git rm` the superseded `docs/design/` files, rewrite all inbound `docs/` links, and record the exact `build`-seat follow-up scope (including [`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) + `just pack-sync` if [`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md) is included).
+
+   **Options:**
+
+   - **Option A (graduate and `git rm` both remaining eligible `stage: BUILT` topics now):** Authorize this item to graduate [`statemap-liveness.md`](./statemap-liveness.md) (+ companion [`statemap-liveness-plan.md`](./statemap-liveness-plan.md)) and [`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md) into `docs/reference/`, physically delete all three superseded files from `docs/design/`, rewrite all inbound `docs/` links, and keep [`tillr-separable-parts.md`](./tillr-separable-parts.md) in `docs/design/` under `R-NOQ1` — superseding any overlap with the store-only filings from `amend-item-request-dca94f556f-1`.
+   - **Option B (graduate and `git rm` only one owner-named topic):** Specify in the answer which of the two eligible topics belongs to this item; the `design` seat graduates and deletes only that topic and leaves the other untouched for its existing follow-up.
+   - **Option C (close this catch-all item as redundant; graduate nothing here):** Both remaining eligible topics are already covered by existing follow-ups or `tillr-item sync-design` graduation items (just as `9fd8ea1f` graduated `tillr-watch/cgroup-pids-high.md`); close this catch-all item without modifying `docs/design/` or `docs/reference/`.
+
+   <!-- vantage: question id=OQ-BDG1 leaning="Option A: both remaining zero-OQ stage: BUILT topics are still ungraduated on trunk at 9fd8ea1f, and graduating plus deleting all three superseded files in one pass eliminates their carrying cost immediately without waiting on store-only exclusions." -->
+
+   _Leaning:_ Option A (designer's). Both remaining zero-OQ `stage: BUILT` topics are still sitting in `docs/design/` on `9fd8ea1f`, and graduating and physically deleting all three superseded files in one clean pass immediately clears the remaining carrying cost while leaving [`tillr-separable-parts.md`](./tillr-separable-parts.md) protected by `R-NOQ1`.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
