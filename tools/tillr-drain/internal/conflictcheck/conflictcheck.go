@@ -21,6 +21,9 @@ import (
 const (
 	OutcomePass          = "pass"
 	OutcomeContradiction = "contradiction"
+
+	// VerdictSchemaDescription is the exact field contract exposed to check judges.
+	VerdictSchemaDescription = "Required top-level JSON fields: verdict (string, exactly pass or contradiction), read_paths (array of repository-relative strings), and contradictions (array). Optional top-level field: corrections (array). Each contradictions entry requires exactly these string fields: category, path, claim, checked, symbol_or_key, actual. Each corrections entry requires exactly these string fields: path, old, new; no other field is accepted at the top level or inside contradictions or corrections."
 )
 
 // The five closed check categories of Section 3.3.
@@ -94,6 +97,9 @@ func RootExists(root string) func(string) bool {
 // The returned Verdict carries normalized read paths.
 func ValidateVerdict(raw []byte, in Inputs) (Verdict, error) {
 	if err := splitclosing.UniqueJSON(raw); err != nil {
+		return Verdict{}, fmt.Errorf("verdict: %w", err)
+	}
+	if err := validateVerdictFieldShape(raw); err != nil {
 		return Verdict{}, fmt.Errorf("verdict: %w", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -178,6 +184,77 @@ func ValidateVerdict(raw []byte, in Inputs) (Verdict, error) {
 		v.Corrections[i].Path = norm
 	}
 	return v, nil
+}
+
+func validateVerdictFieldShape(raw []byte) error {
+	var verdict map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &verdict); err != nil {
+		return fmt.Errorf("JSON schema: expected an object; %s", err)
+	}
+	if verdict == nil {
+		return fmt.Errorf("JSON schema: expected an object; %s", VerdictSchemaDescription)
+	}
+	required := []string{"verdict", "read_paths", "contradictions"}
+	optional := []string{"corrections"}
+	if err := validateExactFields("verdict object", verdict, required, optional); err != nil {
+		return err
+	}
+	if err := validateNestedFields("contradictions", verdict["contradictions"], []string{"category", "path", "claim", "checked", "symbol_or_key", "actual"}); err != nil {
+		return err
+	}
+	if rawCorrections, ok := verdict["corrections"]; ok {
+		if err := validateNestedFields("corrections", rawCorrections, []string{"path", "old", "new"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateNestedFields(name string, raw json.RawMessage, required []string) error {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return fmt.Errorf("JSON schema: %s must be an array of objects with exactly these fields %q: %w", name, required, err)
+	}
+	for i, entryRaw := range entries {
+		var entry map[string]json.RawMessage
+		if err := json.Unmarshal(entryRaw, &entry); err != nil || entry == nil {
+			return fmt.Errorf("JSON schema: %s[%d] must be an object with exactly these fields %q", name, i, required)
+		}
+		if err := validateExactFields(fmt.Sprintf("%s[%d]", name, i), entry, required, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateExactFields(subject string, fields map[string]json.RawMessage, required, optional []string) error {
+	requiredSet := make(map[string]bool, len(required))
+	optionalSet := make(map[string]bool, len(optional))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
+	for _, name := range optional {
+		optionalSet[name] = true
+	}
+	var missing, unknown []string
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	for name := range fields {
+		if !requiredSet[name] && !optionalSet[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(missing) == 0 && len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	return fmt.Errorf("JSON schema: %s: missing required fields %q; unknown fields %q; expected required fields %q and optional fields %q", subject, missing, unknown, required, optional)
 }
 
 func validateContradiction(c Contradiction) error {

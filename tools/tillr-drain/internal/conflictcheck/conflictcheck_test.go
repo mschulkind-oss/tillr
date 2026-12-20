@@ -62,6 +62,57 @@ func TestValidateVerdictAcceptsSpecExample(t *testing.T) {
 	}
 }
 
+func TestValidateVerdictSchemaNamesExpectedFields(t *testing.T) {
+	t.Parallel()
+	valid := []byte(`{"verdict":"pass","read_paths":["docs/design/example.md"],"contradictions":[]}`)
+	if _, err := ValidateVerdict(valid, Inputs{}); err != nil {
+		t.Fatalf("valid verdict refused: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{
+			name: "wrong top-level field",
+			raw:  `{"decision":"pass","read_paths":[],"contradictions":[]}`,
+			want: []string{"verdict", "read_paths", "contradictions", "corrections", "decision"},
+		},
+		{
+			name: "missing required top-level field",
+			raw:  `{"verdict":"pass","contradictions":[]}`,
+			want: []string{"verdict", "read_paths", "contradictions", "corrections"},
+		},
+		{
+			name: "wrong contradiction field",
+			raw:  `{"verdict":"contradiction","read_paths":[],"contradictions":[{"category":"missing-path","path":"a","claim":"b","checked":"c","symbol_or_key":"d","message":"e"}]}`,
+			want: []string{"category", "path", "claim", "checked", "symbol_or_key", "actual", "message"},
+		},
+		{
+			name: "wrong correction field",
+			raw:  `{"verdict":"contradiction","read_paths":[],"contradictions":[{"category":"missing-path","path":"a","claim":"b","checked":"c","symbol_or_key":"d","actual":"e"}],"corrections":[{"path":"a","old":"b","replacement":"c"}]}`,
+			want: []string{"path", "old", "new", "replacement"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ValidateVerdict([]byte(tc.raw), Inputs{})
+			if err == nil {
+				t.Fatalf("malformed verdict accepted: %s", tc.raw)
+			}
+			if !strings.Contains(err.Error(), "expected required fields") && !strings.Contains(err.Error(), "exactly these fields") {
+				t.Fatalf("diagnostic does not state the expected schema: %v", err)
+			}
+			for _, field := range tc.want {
+				if !strings.Contains(err.Error(), field) {
+					t.Errorf("diagnostic does not name expected field %q: %v", field, err)
+				}
+			}
+		})
+	}
+}
+
 func TestValidateVerdictRejectsMalformedJSON(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
