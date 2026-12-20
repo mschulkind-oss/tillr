@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -47,13 +49,84 @@ func (l *Loop) readDefinition(ctx context.Context) (definition.Definition, error
 	return d, err
 }
 
+// configuredDefinition is readDefinition extended with the repository's [sync] design_dirs
+// (as "<dir>/**/*.md") and [sync] roadmaps (as exact paths) when the declaration is the
+// built-in git-lean charter, so an owner-question commit inside a configured design
+// directory or roadmap is a document path rather than a non-document change.
+func (l *Loop) configuredDefinition(ctx context.Context) (definition.Definition, error) {
+	def, err := l.readDefinition(ctx)
+	if err != nil {
+		return def, err
+	}
+	return l.withSyncDocumentPaths(def)
+}
+
+// withSyncDocumentPaths extends def's document_paths with the configured sync paths only
+// when def is exactly the embedded git-lean charter. A custom declaration, even one named
+// git-lean, keeps its own document_paths boundary.
+func (l *Loop) withSyncDocumentPaths(def definition.Definition) (definition.Definition, error) {
+	if l.cfg.Root == "" || !isBuiltinGitLean(def) {
+		return def, nil
+	}
+	cfg, err := settings.ReadWithOverlay(l.cfg.Root)
+	if err != nil {
+		return definition.Definition{}, err
+	}
+	patterns := append([]string(nil), def.DocumentPaths...)
+	add := func(pat string) {
+		for _, have := range patterns {
+			if have == pat {
+				return
+			}
+		}
+		patterns = append(patterns, pat)
+	}
+	for _, dir := range cfg.Sync.EffectiveDesignDirs() {
+		if clean := strings.Trim(path.Clean(strings.TrimSpace(filepath.ToSlash(dir))), "/"); clean != "" && clean != "." {
+			add(globLiteral(clean) + "/**/*.md")
+		}
+	}
+	for _, roadmap := range cfg.Sync.Roadmaps {
+		if clean := path.Clean(strings.TrimSpace(filepath.ToSlash(roadmap))); clean != "" && clean != "." {
+			add(globLiteral(clean))
+		}
+	}
+	def.DocumentPaths = patterns
+	return def, nil
+}
+
+// isBuiltinGitLean reports whether def is byte-for-byte the embedded git-lean charter.
+func isBuiltinGitLean(def definition.Definition) bool {
+	if def.Name != definition.GitLeanName {
+		return false
+	}
+	builtin, err := definition.GitLean()
+	if err != nil {
+		return false
+	}
+	return reflect.DeepEqual(def, builtin)
+}
+
+// globLiteral escapes path.Match metacharacters so a configured directory or roadmap name
+// matches itself literally rather than as a pattern.
+func globLiteral(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`*?[]\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func isDesignDocMarkdownPath(p string) bool {
 	clean := path.Clean(strings.TrimSpace(filepath.ToSlash(p)))
 	return strings.HasPrefix(clean, "docs/design/") && strings.HasSuffix(clean, ".md")
 }
 
 func (l *Loop) ownerQuestionDefinition(ctx context.Context, d Decision) (definition.Definition, error) {
-	def, err := l.readDefinition(ctx)
+	def, err := l.configuredDefinition(ctx)
 	if err != nil {
 		return definition.Definition{}, err
 	}
@@ -201,7 +274,7 @@ func (l *Loop) prepareOwnerQuestion(ctx context.Context, d *Decision, report str
 		l.reportf("loop: %s has no document for its owner question\n", c.ItemID)
 		return false, nil
 	}
-	def, err := l.readDefinition(ctx)
+	def, err := l.configuredDefinition(ctx)
 	if err != nil {
 		return false, err
 	}
