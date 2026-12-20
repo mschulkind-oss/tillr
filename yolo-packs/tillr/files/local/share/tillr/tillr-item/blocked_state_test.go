@@ -373,6 +373,63 @@ func TestBlockedStateRefusesDirectQueueMoveWhenRunIsUnanswered(t *testing.T) {
 		}
 	})
 
+	t.Run("awaiting design settlement releases blocked item but ordinary run still needs retry", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			runID        string
+			withConflict bool
+			wantCode     int
+			wantState    string
+		}{
+			{
+				name: "awaiting conflict design run", runID: "run-item_042-a23-n1",
+				withConflict: true, wantCode: 0, wantState: "in-queue",
+			},
+			{
+				name: "ordinary failed build run", runID: "run-item_042-a24-n1",
+				wantCode: 1, wantState: "blocked",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := filepath.Join(scratch(t, "blocked-awaiting-design"), "board.sqlite3")
+				if code, out := apply(t, db, envelope(t, "item.record", "rec", base("item_042", "work"))); code != 0 {
+					t.Fatalf("apply: %s", out)
+				}
+				if code, out := blockState(t, db, "owner", "paused by operator"); code != 0 {
+					t.Fatalf("block: %d: %s", code, out)
+				}
+				raw := seedBlockedRunTables(t, db)
+				if _, err := raw.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, end_cause, started_at, finished_at)
+					 VALUES (?, 'item_042', 'lane-1', 'pi', 'exited', 0, 'normal-exit', 1000, 2000)`,
+					tc.runID,
+				); err != nil {
+					t.Fatal(err)
+				}
+				if tc.withConflict {
+					if _, err := raw.Exec(
+						`INSERT INTO events (ts, kind, object_type, object_id, payload)
+						 VALUES (2500, 'item.conflict', 'item', 'item_042',
+						         '{"conflict_id":"conflict-item_042-23","item_id":"item_042","run_id":"run-item_042-a22-n1","design_run_id":"run-item_042-a23-n1","status":"awaiting","waiting_on":"design","text":"conflict needs an answer"}')`,
+					); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				code, out := run(t, "state", "--store", db, "--item", "item_042", "--state", "in-queue", "--now", "2026-11-16T01:00:00Z")
+				if code != tc.wantCode {
+					t.Fatalf("state exited %d, want %d: %s", code, tc.wantCode, out)
+				}
+				if got := stateRow(t, db, "item_042"); got != tc.wantState {
+					t.Fatalf("state = %s, want %s", got, tc.wantState)
+				}
+				if !tc.withConflict && decode(t, out).Payload.Rule != "blocked-use-retry" {
+					t.Fatalf("ordinary run refusal = %s, want blocked-use-retry", out)
+				}
+			})
+		}
+	})
+
 	t.Run("owner-held design conflict prints design retry command", func(t *testing.T) {
 		db := filepath.Join(scratch(t, "blocked-design-conflict"), "board.sqlite3")
 		if code, out := apply(t, db, envelope(t, "item.record", "rec", base("item_042", "work"))); code != 0 {

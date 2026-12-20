@@ -1340,6 +1340,44 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		}
 	})
 
+	t.Run("zero-commit parked resume keeps the run linked", func(t *testing.T) {
+		f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "kill -TERM $$", true, false)
+		var result LoopResult
+		settleContinuation(t, l, &result)
+
+		resume := *d.RunRequest
+		resume.Command = []string{continuationShell(t), "-c", `set -eu
+printf '{"call_id":"resume-no-commit","commit":"%s","base":"%s"}\n' "$(git rev-parse HEAD)" "$(cat ../base_sha)" > "$YOLO_DURABLE_DIR/landing-offer.json"
+exit 29
+`}
+		steps.at = steps.at.Add(time.Second)
+		resumed, err := Resume(context.Background(), ResumeConfig{
+			Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Steps: steps,
+			Now: func() time.Time { return steps.at },
+		}, ResumeSpec{RunID: resume.RunID, Request: &resume})
+		if err != nil || !resumed.Run.Resumed {
+			t.Fatalf("resume: %+v / %v", resumed, err)
+		}
+
+		settleContinuation(t, l, &result)
+		if result.RefusedSteps[RefusalNoOp] != 1 || steps.gates != 0 || steps.lands != 0 {
+			t.Fatalf("zero-commit parked resume settlement = %+v gates=%d lands=%d", result.RefusedSteps, steps.gates, steps.lands)
+		}
+		if next := decisionFor(t, l, d.ItemID).decision; next.Action == ActionHold && strings.HasPrefix(next.Reason, ReasonRunLinkMissing) {
+			t.Fatalf("zero-commit parked resume lost its run link: %+v", next)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var finishes int
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, run.FinishKind, d.RunRequest.RunID).Scan(&finishes); err != nil {
+				return err
+			}
+			if finishes == 0 {
+				t.Fatal("zero-commit parked resume has no terminal run link")
+			}
+			return nil
+		})
+	})
+
 	t.Run("recovers automatically on retry without settle-failed hold", func(t *testing.T) {
 		runCtx, cancel := context.WithTimeout(ctx, hangGuard)
 		defer cancel()
