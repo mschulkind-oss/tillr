@@ -1706,11 +1706,12 @@ func conflictAnswerSkipsObjectorHead(d Decision) bool {
 // orphanedConflictCheck is a conflict left awaiting on a settled-pass check run whose
 // candidate the lane lost (conflict-check-pass-lost-candidate.md, D-CCPL1).
 type orphanedConflictCheck struct {
-	itemID   string
-	conflict item.Conflict
-	laneID   string
-	receipt  *landedReceipt
-	repeat   bool
+	itemID        string
+	conflict      item.Conflict
+	laneID        string
+	receipt       *landedReceipt
+	refusalDetail string
+	repeat        bool
 }
 
 type landedReceipt struct{ baseSHA, headSHA string }
@@ -1815,10 +1816,18 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 			}
 		}
 		o := orphanedConflictCheck{itemID: itemID, conflict: c, laneID: rec.LaneID}
-		var base, head string
-		switch err := r.QueryRow(`SELECT base_sha, head_sha FROM landings WHERE item_id = ? AND run_id = ? AND result = 'landed' AND COALESCE(kind,'final') = 'final' ORDER BY event_seq DESC LIMIT 1`, itemID, runID).Scan(&base, &head); {
+		var result, reason, base, head, pathsRaw string
+		switch err := r.QueryRow(`SELECT result, COALESCE(reason,''), base_sha, head_sha, COALESCE(conflict_paths,'[]') FROM landings WHERE item_id = ? AND run_id = ? AND COALESCE(kind,'final') = 'final' ORDER BY event_seq DESC LIMIT 1`, itemID, runID).Scan(&result, &reason, &base, &head, &pathsRaw); {
 		case err == nil:
-			o.receipt = &landedReceipt{baseSHA: base, headSHA: head}
+			if result == "landed" {
+				o.receipt = &landedReceipt{baseSHA: base, headSHA: head}
+			} else if result == LandRefused {
+				var paths []string
+				if err := json.Unmarshal([]byte(pathsRaw), &paths); err != nil {
+					return nil, err
+				}
+				o.refusalDetail = landRefusalDetail(LandOutcome{Result: result, Reason: reason, ConflictPaths: paths})
+			}
 		case !errors.Is(err, sql.ErrNoRows):
 			return nil, err
 		}
@@ -1850,6 +1859,8 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 	c, runID := o.conflict, o.conflict.DesignRunID
 	cause, amendRaw := "no-receipt", []byte(nil)
 	switch {
+	case o.receipt == nil && o.refusalDetail != "":
+		cause = "land-refused"
 	case o.receipt == nil:
 	case c.TriageVersion != "" && c.ObjectorHeadSHA != "":
 		cause = "trunk-reading-unknown"
@@ -1925,6 +1936,7 @@ func (l *Loop) raiseOrphanedConflictCheck(ctx context.Context, o orphanedConflic
 	c, runID := o.conflict, o.conflict.DesignRunID
 	why := map[string]string{
 		"no-receipt":            "passed and its candidate was lost, with no landed receipt",
+		"land-refused":          "passed, but tillr-land refused its candidate: " + o.refusalDetail,
 		"no-statement":          "landed, but no replayable amendment statement was found",
 		"trunk-reading-unknown": "landed, but the block reading of its triage answer is unknown",
 	}[cause]
@@ -1937,7 +1949,11 @@ func (l *Loop) raiseOrphanedConflictCheck(ctx context.Context, o orphanedConflic
 		if err := item.RecordConflict(tx, c, at); err != nil {
 			return err
 		}
-		if err := appendEffectOn(tx, conflictCheckRearmedKind, "item", o.itemID, map[string]string{"conflict_id": c.ConflictID, "check_run_id": runID, "cause": cause}, at); err != nil {
+		payload := map[string]string{"conflict_id": c.ConflictID, "check_run_id": runID, "cause": cause}
+		if o.refusalDetail != "" {
+			payload["detail"] = o.refusalDetail
+		}
+		if err := appendEffectOn(tx, conflictCheckRearmedKind, "item", o.itemID, payload, at); err != nil {
 			return err
 		}
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
@@ -1951,6 +1967,9 @@ func (l *Loop) raiseOrphanedConflictCheck(ctx context.Context, o orphanedConflic
 func (l *Loop) holdOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
 	runID := o.conflict.DesignRunID
 	detail := fmt.Sprintf("conflict-answer check run %s passed again with its candidate lost in lane %s, and an earlier check run of conflict %s was raised again for the same cause. The retry raises the conflict once more: %s", runID, o.laneID, o.conflict.ConflictID, retryCommand(o.itemID, runID, ""))
+	if o.refusalDetail != "" {
+		detail += "; preserved land refusal: " + o.refusalDetail
+	}
 	err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
 		if err := l.holdItemFaultTx(tx, Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID}, ReasonSettleFailed, detail); err != nil {
 			return err
@@ -1971,7 +1990,11 @@ func (l *Loop) routeOrphanedTriageConflictCheck(ctx context.Context, o orphanedC
 		}
 		route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-		c.Text += "\n\nThe conflict-answer check run " + runID + " passed with its candidate lost, and an earlier check run of this conflict was raised again for the same cause. " + triageConflictRemedy(tx.Reader(), o.itemID)
+		c.Text += "\n\nThe conflict-answer check run " + runID + " passed with its candidate lost, and an earlier check run of this conflict was raised again for the same cause."
+		if o.refusalDetail != "" {
+			c.Text += " Preserved land refusal: " + o.refusalDetail + "."
+		}
+		c.Text += " " + triageConflictRemedy(tx.Reader(), o.itemID)
 		if err := item.RecordConflict(tx, c, at); err != nil {
 			return err
 		}
