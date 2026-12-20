@@ -1,0 +1,73 @@
+#!/bin/sh
+# tillr-hook: commit-msg -- refuse disallowed author and committer identities.
+set -eu
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  printf 'commit-msg: refused: cannot locate the repository root\n' >&2
+  exit 1
+}
+policy="$root/tools/gate/allowed-commit-identities.json"
+
+python3 - "$policy" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+policy = sys.argv[1]
+try:
+    with open(policy, "r", encoding="utf-8") as stream:
+        allowed_entries = json.load(stream)
+except Exception as exc:
+    print(f"commit-msg: refused: cannot read allowed identities at {policy}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+
+allowed = set()
+for entry in allowed_entries:
+    if isinstance(entry, list) and len(entry) >= 2:
+        allowed.add((str(entry[0]), str(entry[1])))
+
+
+def identity(role):
+    name = os.environ.get(f"GIT_{role}_NAME")
+    email = os.environ.get(f"GIT_{role}_EMAIL")
+    if name is not None and email is not None:
+        return name, email
+
+    try:
+        ident = subprocess.run(
+            ["git", "var", f"GIT_{role}_IDENT"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"commit-msg: refused: cannot determine GIT_{role}_NAME/GIT_{role}_EMAIL: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+    # Git's identity output is "Name <email> timestamp timezone".
+    left = ident.rfind(" <")
+    right = ident.rfind(">")
+    if left < 0 or right < left:
+        print(f"commit-msg: refused: unexpected Git identity format: {ident}", file=sys.stderr)
+        raise SystemExit(1)
+    return ident[:left], ident[left + 2:right]
+
+
+bad = []
+for role in ("AUTHOR", "COMMITTER"):
+    pair = identity(role)
+    if pair not in allowed:
+        bad.append((role.lower(), pair[0], pair[1]))
+
+if bad:
+    print("commit-msg: refused: disallowed Git commit identity.", file=sys.stderr)
+    for role, name, email in bad:
+        print(f"  {role}: {name} <{email}> is not in the allowed repository identities", file=sys.stderr)
+    print("  remedy: run git config --global user.name and user.email to one of:", file=sys.stderr)
+    for name, email in sorted(allowed):
+        print(f"    {name} <{email}>", file=sys.stderr)
+    print("  Remove -c user.name/ -c user.email overrides and recreate the commit.", file=sys.stderr)
+    raise SystemExit(1)
+PY
