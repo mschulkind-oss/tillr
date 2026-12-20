@@ -119,10 +119,11 @@ Build the benchmark, judging, and platform capabilities after the lower mileston
 6. **Finish `statemap` runtime liveness `sml-7` and `sml-8`.** Add the `locks=`, `held`, `on_error`, and structured monotonic witnesses from the [liveness design](design/statemap-liveness.md) and [strict checks plan](design/statemap-liveness-plan.md), then verify retry counters, terminal routing, and lock ownership in production paths. Preserve the closed decision record at [`D-SML8`](design/statemap-liveness.md#D-SML8).
 7. **Build the Observatory Benchmark Explorer.** Add the read-only `/benchmarks` view from the [design](design/observatory-benchmark-explorer.md) and [build plan](design/observatory-benchmark-explorer-plan.md), including backend discovery, leaderboard, Pareto scatter, disagreement matrix, and path-confined drill-down. [`OQ-BE1`](design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under [`OQ-OR1`](reference/observatory-redesign.md#why-its-this-way), so the USD cost toggle remains in [Icebox](#icebox).
 8. **Finish outside-condition holds `oc2` through `oc4`.** Build the remaining named-condition, answer, and probe slices from the [design](design/tillr-outside-condition-holds.md) and [build plan](design/tillr-outside-condition-holds-plan.md). [`OQ-OC1`](design/tillr-outside-condition-holds.md#OQ-OC1) through [`OQ-OC3`](design/tillr-outside-condition-holds.md#OQ-OC3) are pruned.
-9. **Adopt the four-document project spine.** Author `docs/charter.md`, index `docs/operating-principles.md`, and establish canonical `docs/roadmap.md`, `docs/glossary.md`, and the one-line `AGENTS.md` `Docs:` pointer after the Wave 1 pilot proves out the format.
-10. **Design Flapboard DAG and human-gated routing.** Connect Tillr to Flapboard's cross-project DAG while preserving ephemerality, canonical storage, charter boundaries, and owner control.
+9. **Design Flapboard DAG, provenance trust, and human-gated routing.** Connect Tillr to Flapboard's cross-project DAG and consume upstream provenance/trust metadata in charters so charters decide what runs unattended vs. what escalates, while preserving ephemerality, canonical storage, charter boundaries, and owner control.
 
 ## Recently shipped
+
+- **Four-document project spine and canonical roadmap move.** Adopted `docs/charter.md`, `docs/operating-principles.md`, `docs/glossary.md`, and the `AGENTS.md` `Docs:` pointer, and moved the primary roadmap to `docs/roadmap.md`.
 
 These landed on `main` on 2026-12-16. The references under [`docs/reference/`](reference/) describe how they work.
 
