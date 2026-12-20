@@ -24,6 +24,28 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestCollectIdleWorktreesUsesOneSnapshotReadForManyWorktrees(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	for n := 0; n < 20; n++ {
+		if err := os.MkdirAll(filepath.Join(f.laneRoot, fmt.Sprintf("item-orphan-%02d", n), "worktree"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var starts atomic.Int64
+	hook := func() { starts.Add(1) }
+	collectIdleWorktreesReadHook.Store(&hook)
+	defer collectIdleWorktreesReadHook.Store(nil)
+
+	if _, err := l.collectIdleWorktrees(context.Background()); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if got := starts.Load(); got != 1 {
+		t.Fatalf("read transaction starts = %d, want 1 for 20 item worktrees", got)
+	}
+}
+
 func newWorktreeCollectTestLoop(t *testing.T, f refusalLoopFixture) (*Loop, *bytes.Buffer) {
 	t.Helper()
 	var reports bytes.Buffer

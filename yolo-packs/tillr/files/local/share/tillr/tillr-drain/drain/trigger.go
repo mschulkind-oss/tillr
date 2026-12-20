@@ -334,6 +334,13 @@ func (l *Loop) signalAllCoordinatorFallbackWakes() {
 	l.signalGCWake()
 }
 
+// idleTriggerUnchanged keeps a wake storm from re-running a full idle pass when
+// the notification only reflected telemetry or another no-op reconciliation.
+// A real store/ref change makes idleUnchanged false and the next pass runs at once.
+func (l *Loop) idleTriggerUnchanged(ctx context.Context) bool {
+	return l.idleState != nil && l.idleUnchanged(ctx, l.cfg.Now().UTC())
+}
+
 func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (string, error) {
 	defer l.startPassPhase("wait_for_trigger")()
 	if err := l.checkStopRequested(ctx); err != nil {
@@ -479,6 +486,9 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 					return StopOperatorStop, nil
 				}
 				return "", err
+			}
+			if l.idleTriggerUnchanged(ctx) {
+				continue
 			}
 			return "", nil
 		case <-timerC:

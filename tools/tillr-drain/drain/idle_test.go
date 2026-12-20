@@ -20,6 +20,50 @@ import (
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
+func TestIdleTriggerBacksOffAfterNoStateChange(t *testing.T) {
+	_, l := passFixture(t, "held-a")
+	l.cfg.ExitWhenDrained = false
+	l.cfg.NoNotify = true
+	l.cfg.StorePollInterval = time.Minute
+	l.actors.Ensure()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := l.cfg.Now().UTC()
+	l.setIdleState(l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, now))
+	if l.idleState == nil {
+		t.Fatal("could not capture an idle state")
+	}
+
+	fallback := make(chan time.Time, 1)
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) { return fallback, func() {} }
+	done := make(chan error, 1)
+	go func() {
+		stop, err := l.waitForTrigger(ctx, nil, now, &LoopResult{})
+		if err == nil && stop != "" {
+			err = fmt.Errorf("unexpected stop %q", stop)
+		}
+		done <- err
+	}()
+
+	l.actors.SignalPass()
+	select {
+	case err := <-done:
+		t.Fatalf("unchanged idle wake bypassed backoff: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	fallback <- now.Add(time.Minute)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fallback did not release the idle wait")
+	}
+}
+
 func TestDefaultWaitReportsFiveHoldsOnceAcrossTenIdlePasses(t *testing.T) {
 	f, l := passFixture(t, "held-0", "held-1", "held-2", "held-3", "held-4", "held-5", "held-6")
 	l.cfg.ExitWhenDrained = false
