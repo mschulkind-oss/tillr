@@ -366,8 +366,22 @@ func TestTriageExecInstallsGuardAndReadOnlyView(t *testing.T) {
 	}
 	defer s.Close()
 
+	actualSessions := filepath.Join(repoRoot, ".yolo", "unified-home", ".pi", "agent", "sessions")
+	if err := os.MkdirAll(actualSessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join(base, "home", ".pi", ".yolo-sessions", "session", "agent")
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(actualSessions, filepath.Join(agentDir, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+
 	adapterPath := filepath.Join(base, "triage-adapter.sh")
 	wantTraceDir := filepath.Join(repoRoot, ".tillr", "loop", "run-triage-exec-1")
+	wantSessionFile := filepath.Join(actualSessions, "--triage-work--", "fresh-session.jsonl")
 	adapterScript := `#!/bin/sh
 set -e
 # Verify env vars.
@@ -382,6 +396,8 @@ if touch should-fail.txt 2>/dev/null; then
     echo "unexpected write in work dir succeeded" >&2
     exit 1
 fi
+# Pi persists a fresh triage transcript through a symlinked agent sessions directory.
+node -e 'require("node:fs").mkdirSync(require("node:path").join(process.env.PI_CODING_AGENT_DIR, "sessions", "--triage-work--"), {recursive:true}); require("node:fs").writeFileSync(process.argv[1], "session\n")' "$PI_CODING_AGENT_DIR/sessions/--triage-work--/fresh-session.jsonl"
 # Verify writing in durable dir and trace dir succeeds.
 touch "$TILLR_PROGRESS_FILE"
 : >> "$TILLR_TRACE_DIR/trace.jsonl"
@@ -424,6 +440,9 @@ printf 'RESULT: done\n'
 			got = *payload.ExitCode
 		}
 		t.Fatalf("Exec(triage) exit_code = %d, want 0; log:\n%s", got, string(logBytes))
+	}
+	if contents, err := os.ReadFile(wantSessionFile); err != nil || string(contents) != "session\n" {
+		t.Fatalf("fresh Pi triage session at %s = %q, %v", wantSessionFile, contents, err)
 	}
 }
 

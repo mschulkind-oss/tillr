@@ -117,7 +117,29 @@ func prepareNSCmd(cmd *exec.Cmd, cfg ReadOnlyMountConfig) (bool, error) {
 	return true, nil
 }
 
-func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string, cacheDirs ...string) []MountOp {
+func triagePiSessionDirs(env []string) ([]string, error) {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, key := range []string{"TILLR_DEPLOYED_PI_AGENT_DIR", "PI_CODING_AGENT_DIR"} {
+		agentDir := strings.TrimSpace(lookupEnvValue(env, key))
+		if agentDir == "" {
+			continue
+		}
+		sessions := filepath.Join(agentDir, "sessions")
+		if err := os.MkdirAll(sessions, 0o755); err != nil {
+			return nil, Internalf("creating triage Pi sessions directory %q from %s: %v", sessions, key, err)
+		}
+		resolved := canonicalPath(sessions)
+		if resolved == "" || seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
+		dirs = append(dirs, resolved)
+	}
+	return dirs, nil
+}
+
+func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string, writableDirs ...string) []MountOp {
 	var mounts []MountOp
 	activeLaneRoot := laneRoot
 	if activeLaneRoot == "" && laneDir != "" {
@@ -163,13 +185,13 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 	rootCanon := canonicalPath(root)
 	laneRootCanon := canonicalPath(activeLaneRoot)
 	workCanon := canonicalPathWithMissing(workDir)
-	seenCache := map[string]bool{}
-	for _, dir := range cacheDirs {
+	seenWritable := map[string]bool{}
+	for _, dir := range writableDirs {
 		if strings.TrimSpace(dir) == "" {
 			continue
 		}
 		clean := canonicalPathWithMissing(dir)
-		if seenCache[clean] {
+		if seenWritable[clean] {
 			continue
 		}
 		underRO := (rootCanon != "" && isUnder(clean, rootCanon)) || (laneRootCanon != "" && isUnder(clean, laneRootCanon))
@@ -179,7 +201,7 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 		if workCanon != "" && (clean == workCanon || isUnder(clean, workCanon)) {
 			continue
 		}
-		seenCache[clean] = true
+		seenWritable[clean] = true
 		_ = os.MkdirAll(clean, 0o755)
 		mounts = append(mounts, MountOp{Src: clean, Dst: clean, ReadOnly: false})
 	}
@@ -222,7 +244,13 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 	if activeLaneRoot == "" && laneDir != "" {
 		activeLaneRoot = filepath.Dir(laneDir)
 	}
-	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir, sharedCacheDirs(activeLaneRoot, cmd.Env)...)
+	writableDirs := sharedCacheDirs(activeLaneRoot, cmd.Env)
+	piSessionDirs, err := triagePiSessionDirs(cmd.Env)
+	if err != nil {
+		return false, err
+	}
+	writableDirs = append(writableDirs, piSessionDirs...)
+	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir, writableDirs...)
 	return PrepareReadOnlyMountCmd(cmd, ReadOnlyMountConfig{
 		TargetPath: adapterPath,
 		TargetArgs: reqArgs,
