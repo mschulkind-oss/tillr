@@ -1,11 +1,11 @@
 ---
 title: "A closed backend is probed and reopened inside tillr, and only a failed probe escalates"
-status: accepted
-stage: DECIDED
-updated: 2026-12-16
+status: draft
+stage: DESIGN
+updated: 2026-12-20
 tags: [tillr, drain, backends, alarms, watch, triage, design]
 summary: "When an infrastructure failure closes a backend, the drain loop probes that same backend with a minimal single-turn prompt derived from the backend's own adapter (with optional config override), using bounded exponential backoff for transient outages plus re-probing on input changes and immediate escalation for auth/quota/unrepairable failures. A passing probe reopens the backend; a failing one records scrubbed evidence, names a truthful mover, and routes through alert triage when repair roles are open or escalates immediately when they are not. No model fallback. All six slices — 1 (2d20dfac), 2 (682acc06, with 878f0fb2 and 1b393999), 3 (82b3d158), 4 (a875195c), 5 (50aa0c94), and 6 (4ab491a9) — are built on main."
-next: "All three open questions (OQ-BP1 to OQ-BP3) are settled and all six slices (2d20dfac, 682acc06, 82b3d158, a875195c, 50aa0c94, 4ab491a9) are built on main. Retain stage: DECIDED through this reconciliation pass so tillr-item sync closes the retired companion-plan tasks, then graduate both documents to stage: BUILT."
+next: "All six original slices (2d20dfac, 682acc06, 82b3d158, a875195c, 50aa0c94, 4ab491a9) are built on main and OQ-BP1 to OQ-BP3 are settled. Answer OQ-BP4 on whether run-pi --probe should persist a fresh discoverable Pi session for TokenBadger reconciliation or remain sessionless under D-BP2."
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
@@ -15,11 +15,15 @@ depends-on:
   - tillr-watch.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "6f08bf28c136156a55bab790f90e2f5465f4844812b33c3f35fe975091ccf922"
+  open-oqs:
+    - OQ-BP4
 ---
 
 # A closed backend is probed and reopened inside tillr, and only a failed probe escalates
 
-**Status:** 2026-12-16. Audited against `33262f442f49`. All three open questions ([`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), [`OQ-BP3`](#OQ-BP3)) are settled in the Decision Ledger below (`D-BP3` is amended to use bounded exponential backoff probing for transient outages alongside input-change re-probing), and all six slices are built on `main`:
+**Status:** 2026-12-20. Original six slices audited against `33262f442f49` (2026-12-16); [`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), and [`OQ-BP3`](#OQ-BP3) are settled in the Decision Ledger below (`D-BP3` is amended to use bounded exponential backoff probing for transient outages alongside input-change re-probing), and all six slices are built on `main`. On 2026-12-20 (checked on `d0c9fec9`), [`OQ-BP4`](#OQ-BP4) was opened for a consumer follow-up request asking `run-pi --probe` to persist a fresh Pi session for TokenBadger reconciliation; [`D-BP2`](#D-BP2) remains unchanged until the owner rules on [`OQ-BP4`](#OQ-BP4):
 
 - **Slice 1 (`2d20dfac`):** structured `drain.backend-probe` provenance, credential redactor (`RedactCredentials`), and mode-`0600` failure evidence file (`WriteProbeEvidence`) in [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go) and [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go).
 - **Slice 2 (`682acc06`, with relative adapter resolution fix `878f0fb2` and Pi environment-dir refactor `1b393999`):** adapter `--probe` mode across all five adapters ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`run-muse`](../../tools/tillr-run/backends/muse/run-muse), [`run-native`](../../tools/tillr-run/backends/native/run-native)), shared `run_probe_harness` / `probe-check` validation ([`preflight.sh`](../../tools/tillr-run/backends/preflight.sh), [`probe_check.go`](../../tools/tillr-run/extract/probe_check.go)), optional `Backend.Probe` override and `Backend.ProbeCommand` / `run.InputsDigest` ([`request.go`](../../tools/tillr-run/run/request.go), [`probe.go`](../../tools/tillr-run/run/probe.go)), and derived `tillr-drain probe-backend` without `-- <command>` ([`backend_probe_derive.go`](../../tools/tillr-drain/internal/policy/backend_probe_derive.go), [`backend_probe.go`](../../tools/tillr-drain/backend_probe.go)).
@@ -222,6 +226,27 @@ Every upward notice carries what its reader needs without searching logs: the cl
 | Probe output leaks a credential into the store | Full output goes only to an owner-only file; the stored summary is short and redacted |
 | A repair item for a core backend deadlocks silently | The reachability rule ([§7.1](#71-the-self-repair-reachability-rule)) |
 | A probe at the repository root edits tracked files | Tools are disabled at the harness, and the prompt carries no repository instruction |
+
+## 13. Open questions
+
+A consumer follow-up request (`TILLR-372-persist-paid-probe-usage`, following `3f013384`, which stopped passing `--no-session` on fresh Pi triage runs) asks to remove `--no-session` from the `--probe` branch of [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) (and sync its [`yolo-packs/tillr/` mirror](../../yolo-packs/tillr/files/local/share/tillr/tillr-run/backends/pi/run-pi) via `just pack-sync`) with a failing regression test first in `tools/tillr-run/`, so each paid Pi probe persists a standard discoverable Pi session file that TokenBadger can count.
+
+Checked on `d0c9fec9` against [`config/tillr/request-flaws.json`](../../config/tillr/request-flaws.json): the request has no `F1`–`F6` flaw, and collides solely with [`D-BP2`](#D-BP2) and [§4](#4-what-smoke-check-runs) item 3 (`F7`):
+
+- **Current Pi probe behavior matches `D-BP2`.** In [`run-pi`](../../tools/tillr-run/backends/pi/run-pi), the `if [ "$probe" -eq 1 ]` branch passes `--no-session --no-tools --no-skills --no-context-files --no-prompt-templates --no-mcp --no-extensions`, and `usage()` describes `--probe` as sessionless. Running `rg -n 'no-session' tools/tillr-run/backends/pi/run-pi` returns only that `--probe` line. `TestAdaptersProbeMode` in [`probe_adapters_test.go`](../../tools/tillr-run/probe_adapters_test.go) asserts `"--no-session"` is present in `run-pi --probe` argv (while [`tools/tillr-run/backends/pi/README.md`](../../tools/tillr-run/backends/pi/README.md#pausing-and-continuing) states session persistence stays enabled for pausing worker runs, not `--probe`).
+- **Isolation vs. visibility.** `relocate_pi_session` in `run-pi` matches worker sessions by recorded id (`*_"$session".jsonl`). Because `--probe` passes neither `--session` nor `--session-id` and runs at the repository root with `PI_CODING_AGENT_DIR` from [`pi-agent-dir.sh`](../../tools/tillr-run/backends/pi/pi-agent-dir.sh), dropping `--no-session` would mint a fresh session id under that agent directory's sessions directory for the repository root without reading or advancing any paused worker or designer session. Each probe would write a small session file visible to any Pi session or tool scanning the repository root under that agent directory.
+- **Other adapters stay unchanged.** In `TestAdaptersProbeMode`, the Claude probe passes `--no-session-persistence` and the Muse probe omits `--session-id`. Only Pi is requested here.
+- **Why this needs an owner ruling.** The saved request does not name `D-BP2` for revision, and repository evidence matches `D-BP2`, so the design seat cannot revise `D-BP2` unilaterally. Until [`OQ-BP4`](#OQ-BP4) is answered, `D-BP2` stands unchanged and `run-pi --probe` keeps `--no-session`.
+
+1. <a id="OQ-BP4"></a>💬 **OQ-BP4: Should `run-pi --probe` persist a fresh, discoverable Pi session so TokenBadger can reconcile paid probe spend, instead of running sessionless under [`D-BP2`](#D-BP2)?**
+
+   - **Option A (keep a fresh Pi probe session, as requested):** Amend [`D-BP2`](#D-BP2) and [§4](#4-what-smoke-check-runs) item 3 for the Pi adapter only so `run-pi --probe` drops `--no-session`, passes no `--session` / `--session-id`, and stays tool-free, bounded, single-turn, and at the repository root. Update `TestAdaptersProbeMode` to require `--no-session` is absent and a fresh session file is written, and build the filed request as written. Trade-off: each probe writes a small session file under the agent directory's sessions folder for the repository root.
+   - **Option B (stay sessionless, carry probe usage outside Pi sessions):** Keep [`D-BP2`](#D-BP2) unchanged, close the filed request, and track separate work to record probe token usage in tillr's own probe record and teach TokenBadger to read it.
+   - **Option C (keep what is built):** Keep [`D-BP2`](#D-BP2) unchanged and close the filed request, accepting that paid Pi probe turns are not reconciled in TokenBadger.
+
+   <!-- vantage: question id=OQ-BP4 leaning="Option A: a fresh Pi session id still satisfies D-BP2's stated reason for sessionlessness (no paused worker or designer session is read or advanced) and reconciles paid probe spend with no new TokenBadger surface." -->
+
+   _Leaning:_ Option A. A fresh Pi session id still satisfies `D-BP2`'s stated reason for sessionlessness (no paused worker or designer session is read or advanced) and reconciles paid probe spend with no new TokenBadger surface.
 
 ---
 
