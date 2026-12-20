@@ -2,8 +2,17 @@ package triage
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
+
+func TestParseObstacleRejectsLaneLocalToolingCommand(t *testing.T) {
+	t.Parallel()
+	o := ParseObstacle("OBSTACLE: tooling\nCOMMAND: sh -c 'go test ./.tillr/lanes/lane-a/scratch/log'\nPATHS: tools/tillr-drain/\nEVIDENCE: failed\nRESULT: blocked\n")
+	if !strings.Contains(o.Problem, "fresh repo worktree") || !strings.Contains(o.Problem, "lane-local scratch path") {
+		t.Fatalf("ParseObstacle problem = %q", o.Problem)
+	}
+}
 
 func TestRouteObstacleSeatLeavesRoutingToDesignSeat(t *testing.T) {
 	t.Parallel()

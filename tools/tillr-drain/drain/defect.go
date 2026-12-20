@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -167,6 +168,9 @@ func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
 // nothing; a second report against it files nothing and the item waits on it as landed,
 // which the release rule then releases.
 func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) (string, error) {
+	if problem := run.ToolingObstacleCommandProblem(o.Field("COMMAND")); problem != "" {
+		return "", Externalf("%s", problem)
+	}
 	command := strings.Join(strings.Fields(o.Field("COMMAND")), " ")
 	paths := o.List("PATHS")
 	sort.Strings(paths)

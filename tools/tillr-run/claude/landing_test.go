@@ -585,6 +585,10 @@ func TestObstacleIsValidatedAndDeferredInThePiOfferShape(t *testing.T) {
 	if d != "deny" || !strings.Contains(r, "missing required field(s): paths") {
 		t.Fatalf("blank paths: (%q, %q)", d, r)
 	}
+	d, r = f.pre(obstacleTool, "toolu_scratch", map[string]any{"kind": "tooling", "command": `sh -c "check .tillr/items/item-a/scratch/run-1/artifact"`, "paths": "tools/", "evidence": "e"})
+	if d != "deny" || !strings.Contains(r, "fresh repo worktree") {
+		t.Fatalf("lane-local scratch command: (%q, %q)", d, r)
+	}
 	d, r = f.pre(obstacleTool, "toolu_1", map[string]any{"kind": "seat", "tried": "t", "missing": "m"})
 	if d != "deny" {
 		t.Fatalf("seat without attempt: (%q, %q)", d, r)
