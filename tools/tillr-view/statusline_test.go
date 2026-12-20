@@ -41,8 +41,8 @@ func TestStatuslineEmptyIdleStore(t *testing.T) {
 		t.Fatalf("statusline exited %d, want 0", code)
 	}
 	gotText := strings.TrimSpace(textBuf.String())
-	if gotText != "tillr idle" {
-		t.Fatalf("statusline text = %q, want %q", gotText, "tillr idle")
+	if gotText != "tillr stopped" {
+		t.Fatalf("statusline text = %q, want %q", gotText, "tillr stopped")
 	}
 
 	var jsonBuf bytes.Buffer
@@ -58,8 +58,8 @@ func TestStatuslineEmptyIdleStore(t *testing.T) {
 	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal statusline JSON: %v (raw=%q)", err, jsonBuf.String())
 	}
-	if payload.Text != "tillr idle" {
-		t.Fatalf("payload.Text = %q, want %q", payload.Text, "tillr idle")
+	if payload.Text != "tillr stopped" {
+		t.Fatalf("payload.Text = %q, want %q", payload.Text, "tillr stopped")
 	}
 	if payload.Charter != "" {
 		t.Fatalf("default payload.Charter = %q, want empty", payload.Charter)
@@ -101,7 +101,7 @@ func TestStatuslineGitLeanCharter(t *testing.T) {
 		t.Fatalf("statusline exited %d, want 0", code)
 	}
 	gotText := strings.TrimSpace(textBuf.String())
-	if gotText != "tillr idle · charter: git-lean" {
+	if gotText != "tillr stopped · charter: git-lean" {
 		t.Fatalf("statusline text = %q, want charter on idle line", gotText)
 	}
 
@@ -648,8 +648,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.Text != "tillr idle" {
-		t.Errorf("got.Text = %q, want %q", got.Text, "tillr idle")
+	if got.Text != "tillr stopped" {
+		t.Errorf("got.Text = %q, want %q", got.Text, "tillr stopped")
 	}
 
 	// --cwd pointing at nested subdirectory walks up to <repo>/.tillr/state.db.
@@ -666,8 +666,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal nested: %v", err)
 	}
-	if got.Text != "tillr idle" {
-		t.Errorf("nested got.Text = %q, want %q", got.Text, "tillr idle")
+	if got.Text != "tillr stopped" {
+		t.Errorf("nested got.Text = %q, want %q", got.Text, "tillr stopped")
 	}
 
 	// Omitting both --store and --cwd resolves from the process's current working directory.
@@ -684,8 +684,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal default cwd: %v", err)
 	}
-	if got.Text != "tillr idle" {
-		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "tillr idle")
+	if got.Text != "tillr stopped" {
+		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "tillr stopped")
 	}
 
 	// A temp directory can inherit a store from an ancestor. The volume root

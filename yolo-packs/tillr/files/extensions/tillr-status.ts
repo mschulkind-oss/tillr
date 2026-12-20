@@ -328,8 +328,8 @@ function styleSegment(segment: string, fg: (color: string, text: string) => stri
 
 	if (trimmed.startsWith("tillr ")) {
 		const rest = trimmed.slice("tillr ".length);
-		if (rest === "idle") {
-			return `${fg("accent", "tillr")} ${fg("dim", "idle")}`;
+		if (rest === "stopped" || rest === "idle") {
+			return `${fg("accent", "tillr")} ${fg("dim", rest)}`;
 		}
 		if (rest === "paused") {
 			return `${fg("accent", "tillr")} ${fg("warning", "paused")}`;

@@ -564,7 +564,7 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		} else if stopReason == "paused" {
 			parts = append(parts, "tillr paused")
 		} else {
-			parts = append(parts, "tillr idle")
+			parts = append(parts, "tillr stopped")
 		}
 		if p.Charter != "" {
 			parts = append(parts, "charter: "+p.Charter)

@@ -125,7 +125,7 @@ test("formatStatuslineWidget formats active, idle, paused, and stale states with
 	const idleLines = formatStatuslineWidget(
 		{
 			...SAMPLE_ACTIVE_PAYLOAD,
-			text: "tillr idle · 2 queued",
+			text: "tillr stopped · 2 queued",
 			running_lanes: 0,
 			target_lanes: 0,
 			alarms: 0,
@@ -136,8 +136,23 @@ test("formatStatuslineWidget formats active, idle, paused, and stale states with
 		theme,
 	);
 	assert.equal(idleLines.length, 1);
-	assert.match(idleLines[0], /<accent>tillr<\/accent> <dim>idle<\/dim>/);
+	assert.match(idleLines[0], /<accent>tillr<\/accent> <dim>stopped<\/dim>/);
 	assert.doesNotMatch(idleLines[0], /gp /);
+
+	const legacyIdleLines = formatStatuslineWidget(
+		{
+			...SAMPLE_ACTIVE_PAYLOAD,
+			text: "tillr idle",
+			running_lanes: 0,
+			target_lanes: 0,
+			alarms: 0,
+			time_goodput_pct: 0,
+			gate_queue_wait_p50_ms: 0,
+		},
+		200,
+		theme,
+	);
+	assert.match(legacyIdleLines[0], /<accent>tillr<\/accent> <dim>idle<\/dim>/);
 
 	const staleLines = formatStatuslineWidget(SAMPLE_ACTIVE_PAYLOAD, 200, undefined, {
 		status: "slow_probe",
