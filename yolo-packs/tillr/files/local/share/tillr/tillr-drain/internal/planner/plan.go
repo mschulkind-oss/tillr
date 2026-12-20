@@ -2124,7 +2124,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				filedBy := pre.filedBy[item.ItemID]
 				fp := p.evaluateBuildFastPath(item, w, selected, source, known, len(edges[item.ItemID]) > 0, filedBy)
 				if fp.collapseToSingleWorker {
-					w, selected, source = fastPathSingleWorkerWorkflow(w, selected, source)
+					w, selected, source = fastPathSingleWorkerWorkflow(w, selected, source, tick.DefaultNodeTimeoutMS)
 				}
 				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known) || fp.skipClassify, boundary.PrincipleZeroMeta{
 					Title:            item.Title,
@@ -2499,8 +2499,21 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 								policyTimeoutMS = backend.TimeoutSeconds * 1000
 							}
 						}
-						if ms := ResolveStageTimeoutMS(w.Stages[resumeNode], policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
+						stage := w.Stages[resumeNode]
+						if selected == flowgraph.SingleWorkerWorkflow && len(w.Stages) == 1 && stage.TimeoutMS <= 0 {
+							stage.TimeoutMS = tick.DefaultNodeTimeoutMS
+							if stage.TimeoutMS <= 0 {
+								stage.TimeoutMS = DefaultNodeTimeoutMS
+							}
+						}
+						if ms := ResolveStageTimeoutMS(stage, policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
 							decision.RunRequest.ApplyTimeoutMS(ms)
+							if w.Stages[resumeNode].TimeoutMS != ms {
+								resolved := *w
+								resolved.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
+								resolved.Stages[resumeNode].TimeoutMS = ms
+								decision.Workflow = &resolved
+							}
 						}
 					}
 				} else if decision.RunRequest != nil && decision.BlockConflict == nil && gateBuildReturn(decision.Returned) && !decision.RunRequest.SessionTurn {

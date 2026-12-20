@@ -42,9 +42,9 @@
             ],
             "requires_candidate": "commit_required"
           },
-          "sha256": "24ab56c1cde9da417a7c86fecd23d1f0ca76249150864669453593a41dc2886b",
+          "sha256": "bc0054bb616828d5022d9c9543a508107b86b40f75f073c9b474f56ae32a3fb1",
           "sources": {
-            "single-worker@v1": "24ab56c1cde9da417a7c86fecd23d1f0ca76249150864669453593a41dc2886b"
+            "single-worker@v1": "bc0054bb616828d5022d9c9543a508107b86b40f75f073c9b474f56ae32a3fb1"
           }
         },
         "selected_workflow": "single-worker@v1",
