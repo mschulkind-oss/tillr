@@ -79,7 +79,11 @@ through three append-only event kinds and no table of its own:
   `restarted`, `already-current`, `refused` or `superseded`, with the builds it
   moved between and a detail line. The newest unanswered request for a role is
   the only one acted on; `Restarter.Settle` answers every older one
-  `superseded`.
+  `superseded`. Both kinds carry `oldest_pending_id`, written in the same
+  transaction as the event: on a request, the oldest request still unanswered
+  for its role when it was filed (its own ID when none was); on an answer, the
+  oldest request still unanswered for its role after it (omitted when none
+  remains). `drain-restart-unanswered` measures one stretch from that ID.
 - **`drain.build-started`** (`PublishBuild`, read by `ReadBuild`) records the
   build a loop or observatory is running each time one starts or completes a
   restart. For role `drain`, `publishDrainBuild` mints `session_id` and holds

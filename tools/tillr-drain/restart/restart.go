@@ -78,6 +78,10 @@ type Request struct {
 	RunID           string `json:"run_id,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 	CandidateDigest string `json:"candidate_binary_digest,omitempty"`
+	// OldestPendingID is the oldest request still unanswered for Role when this request
+	// was filed (this request's own ID when none was), so one stalled restart stretch
+	// keeps one identity for the drain-restart-unanswered rule.
+	OldestPendingID string `json:"oldest_pending_id"`
 }
 
 // Answer is the one event that settles a request.
@@ -91,6 +95,9 @@ type Answer struct {
 	ScenarioRun string    `json:"scenario_run,omitempty"`
 	Detail      string    `json:"detail,omitempty"`
 	At          time.Time `json:"at"`
+	// OldestPendingID is the oldest request still unanswered for Role after this answer,
+	// omitted when none remains.
+	OldestPendingID string `json:"oldest_pending_id,omitempty"`
 }
 
 func init() {
@@ -150,12 +157,20 @@ func FileRequest(ctx context.Context, storePath string, template Request, at tim
 	if err := checkSchemaVersion(s, storePath); err != nil {
 		return Request{}, err
 	}
-	body, err := json.Marshal(request)
-	if err != nil {
-		return Request{}, err
-	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: RequestKind, ObjectType: restartObjectType, ObjectID: &request.ID, Payload: body, At: request.At})
+		state, err := ReadState(tx.Reader(), role)
+		if err != nil {
+			return err
+		}
+		request.OldestPendingID = request.ID
+		if len(state.Pending) > 0 {
+			request.OldestPendingID = state.Pending[0].ID
+		}
+		body, err := json.Marshal(request)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{Kind: RequestKind, ObjectType: restartObjectType, ObjectID: &request.ID, Payload: body, At: request.At})
 		return err
 	})
 	if err != nil {
@@ -457,10 +472,6 @@ func (rs *Restarter) Record(ctx context.Context, answer Answer) error { return r
 func (rs *Restarter) record(ctx context.Context, answer Answer) error {
 	answer.Role = rs.Role
 	answer.At = rs.now()
-	body, err := json.Marshal(answer)
-	if err != nil {
-		return err
-	}
 	// A refusal may be reporting a migration that could not commit.
 	s, err := store.Open(ctx, rs.Store, false)
 	if err != nil {
@@ -468,7 +479,24 @@ func (rs *Restarter) record(ctx context.Context, answer Answer) error {
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: AnswerKind, ObjectType: restartObjectType, ObjectID: &answer.RequestID, Payload: body, At: answer.At})
+		// The oldest request still unanswered once this answer lands, read in the same
+		// write transaction so concurrent writers cannot reorder it.
+		state, err := ReadState(tx.Reader(), rs.Role)
+		if err != nil {
+			return err
+		}
+		answer.OldestPendingID = ""
+		for _, p := range state.Pending {
+			if p.ID != answer.RequestID {
+				answer.OldestPendingID = p.ID
+				break
+			}
+		}
+		body, err := json.Marshal(answer)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{Kind: AnswerKind, ObjectType: restartObjectType, ObjectID: &answer.RequestID, Payload: body, At: answer.At})
 		return err
 	})
 }

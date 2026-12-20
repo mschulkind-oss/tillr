@@ -8,30 +8,40 @@
 # Every non-starved loop restart completed in <= 1928.4s (32.1m, waiting on a
 # running trunk proof); the only acted-on request above 32.1m was the 4314.0s
 # (71.9m) 2026-11-23 starvation incident. Set threshold_duration = "35m".
+# On 2026-11-24 one missed loop restart filed five drain.restart-request events between
+# 07:52:32 and 08:30:37 ET. Grouping by object_id opened one alert per request (08:27 and
+# 08:31 ET, three more queued), so one stalled restart needed duplicate investigation.
+# The rule now groups by role and measures from the oldest unanswered request, which
+# restart.File and Restarter.record stamp as oldest_pending_id (docs/design/tillr-watch/
+# restart-unanswered-single-episode.md, D-TW-RU1). Later requests never reset the clock.
+
 [[rule]]
 id = "drain-restart-unanswered"
 scope = "core"
 severity = "warning"
 
+[rule.variables]
+request_id = "oldest_pending_id"
+
 [rule.reads]
 events = ["drain.restart-request", "drain.restart-answer"]
 
 [rule.when]
-group_by = "object_id"
+group_by = "role"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.restart-request" and event.role == "drain"'
-match = 'event.kind == "drain.restart-answer"'
+after = 'event.role == "drain" and ((event.kind == "drain.restart-request" and event.id == event.oldest_pending_id) or (event.kind == "drain.restart-answer" and event.answer != "superseded" and not empty(event.oldest_pending_id)))'
+match = 'event.kind == "drain.restart-answer" and event.role == "drain" and empty(event.oldest_pending_id)'
 threshold_duration = "35m"
 window = "24h"
 
 [rule.guidance]
-summary = "Loop restart request {{subject}} has gone unanswered for {{elapsed}}."
+summary = "Loop restart ({{subject}}) has gone unanswered for {{elapsed}} since {{var.request_id}}."
 check = [
-  "Run tillr drain why to read stale-loop-build and loop_restart_line and see which gate, proof, or stopped loop is holding the restart.",
+  "Run tillr drain why to read stale-loop-build and loop_restart_line and see which gate, proof, or stopped loop is holding the restart since {{var.request_id}}.",
   "Check that the drain loop process is alive and inspect the drain loop log and newest drain.restart-request and drain.restart-answer events.",
 ]
 do = [
-  "Establish why the drain loop has not answered {{subject}} — whether new gates or proofs are starving the restart lock or the loop has stalled or exited — and fix the blocker or restart the loop.",
+  "Establish why the drain loop has not answered pending restart requests since {{var.request_id}} — whether gates or proofs are starving the restart lock or the loop has stalled or exited — and fix the blocker or restart the loop.",
 ]
 
 [rule.delivery]
