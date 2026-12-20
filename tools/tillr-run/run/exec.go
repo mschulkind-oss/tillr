@@ -1073,6 +1073,17 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		if err := os.WriteFile(filepath.Join(durableDir, "pause-notice"), []byte(notice), 0600); err != nil {
 			return record.Envelope{}, Internalf("writing restart notice: %v", err)
 		}
+		log, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			return record.Envelope{}, Internalf("opening run log for restart notice: %v", err)
+		}
+		if _, err := log.WriteString("\n" + notice); err != nil {
+			_ = log.Close()
+			return record.Envelope{}, Internalf("recording restart notice: %v", err)
+		}
+		if err := log.Close(); err != nil {
+			return record.Envelope{}, Internalf("closing run log after restart notice: %v", err)
+		}
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		// A timed-out run is a completed run: the utility ran and observed the bound.
 		payload.State = StateTimedOut
