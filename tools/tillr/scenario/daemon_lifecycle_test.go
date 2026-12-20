@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/fakes"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/scenario"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -73,29 +74,37 @@ func launchDrainOnWorld(t *testing.T, ctx context.Context, w *scenario.World, sp
 	}
 	args = append(args, extraArgs...)
 
-	cmd := exec.CommandContext(ctx, filepath.Join(w.BinDir, "tillr"), args...)
+	cmdCtx, cancelCmd := context.WithCancel(ctx)
+	cmd := exec.CommandContext(cmdCtx, filepath.Join(w.BinDir, "tillr"), args...)
 	cmd.Dir = w.RepoDir
 	cmd.Env = env
-	var buf lockedBuffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	logFile := openLiveDrainLog(t)
+	configureLiveDrainCommand(cmd, logFile)
 	if err := cmd.Start(); err != nil {
+		cancelCmd()
 		t.Fatalf("starting tillr drain loop: %v", err)
 	}
 	d := &liveDrain{
 		world:    w,
 		barriers: fakes.Barriers{Dir: filepath.Join(w.FakeStateDir, "barriers")},
 		done:     make(chan struct{}),
+		logPath:  logFile.Name(),
 		sp:       sp,
 	}
-	waitCtx, cancelWait := context.WithCancel(ctx)
+	waitCtx, cancelWait := context.WithCancel(cmdCtx)
 	d.ctx = waitCtx
 	go func() {
 		d.runErr = cmd.Wait()
-		d.out = buf.Bytes()
+		_ = procgroup.Kill(cmd.Process.Pid)
+		d.out = d.output()
+		_ = logFile.Close()
 		cancelWait()
 		close(d.done)
 	}()
+	t.Cleanup(func() {
+		cancelCmd()
+		<-d.done
+	})
 	return d
 }
 

@@ -1,7 +1,6 @@
 package scenario_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,12 +34,12 @@ type liveDrain struct {
 	world    *scenario.World
 	barriers fakes.Barriers
 	// ctx ends when the drain process exits, so a barrier wait cannot outlive it.
-	ctx    context.Context
-	done   chan struct{}
-	out    []byte
-	buf    *lockedBuffer
-	runErr error
-	sp     *scenario.ScenarioProvider
+	ctx     context.Context
+	done    chan struct{}
+	out     []byte
+	logPath string
+	runErr  error
+	sp      *scenario.ScenarioProvider
 }
 
 func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, lanes int) *liveDrain {
@@ -86,20 +84,8 @@ func startLiveDrainWithBinDir(t *testing.T, ctx context.Context, bundle, target,
 	)
 	cmd.Dir = w.RepoDir
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		if err := procgroup.Kill(cmd.Process.Pid); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		return nil
-	}
-	cmd.WaitDelay = 10 * time.Second
-	var buf lockedBuffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	logFile := openLiveDrainLog(t)
+	configureLiveDrainCommand(cmd, logFile)
 	if err := cmd.Start(); err != nil {
 		cancelCmd()
 		t.Fatalf("starting tillr drain loop: %v", err)
@@ -108,14 +94,16 @@ func startLiveDrainWithBinDir(t *testing.T, ctx context.Context, bundle, target,
 		world:    w,
 		barriers: fakes.Barriers{Dir: filepath.Join(w.FakeStateDir, "barriers")},
 		done:     make(chan struct{}),
-		buf:      &buf,
+		logPath:  logFile.Name(),
 		sp:       sp,
 	}
 	waitCtx, cancelWait := context.WithCancel(cmdCtx)
 	d.ctx = waitCtx
 	go func() {
 		d.runErr = cmd.Wait()
-		d.out = buf.Bytes()
+		_ = procgroup.Kill(cmd.Process.Pid)
+		d.out = d.output()
+		_ = logFile.Close()
 		cancelWait()
 		close(d.done)
 	}()
@@ -150,11 +138,7 @@ func (d *liveDrain) finish(t *testing.T, ctx context.Context) *scenario.CheckRes
 	select {
 	case <-d.done:
 	case <-ctx.Done():
-		var logOut []byte
-		if d.buf != nil {
-			logOut = d.buf.Bytes()
-		}
-		t.Fatalf("drain did not finish: %v\n%s", ctx.Err(), logOut)
+		t.Fatalf("drain did not finish: %v\n%s", ctx.Err(), d.output())
 	}
 	res, checkErr := scenario.CheckWorld(ctx, d.world.Dir)
 	if d.runErr != nil {
@@ -322,21 +306,67 @@ func TestScenarioTrunkProofRevert(t *testing.T) {
 	}
 }
 
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+func openLiveDrainLog(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "drain-output-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
+// configureLiveDrainCommand keeps drain output in a real file so cmd.Wait does
+// not wait for a descendant that inherited one of os/exec's internal copy pipes.
+func configureLiveDrainCommand(cmd *exec.Cmd, logFile *os.File) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := procgroup.Kill(cmd.Process.Pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		return nil
+	}
+	cmd.WaitDelay = 10 * time.Second
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
 }
 
-func (b *lockedBuffer) Bytes() []byte {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]byte(nil), b.buf.Bytes()...)
+func (d *liveDrain) output() []byte {
+	if d.logPath == "" {
+		return append([]byte(nil), d.out...)
+	}
+	out, err := os.ReadFile(d.logPath)
+	if err != nil {
+		return append([]byte(nil), d.out...)
+	}
+	return out
+}
+
+func TestLiveDrainCommandWaitDoesNotDependOnDescendantOutputPipe(t *testing.T) {
+	logFile := openLiveDrainLog(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60 & exit 0")
+	configureLiveDrainCommand(cmd, logFile)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shell wait: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		_ = procgroup.Kill(cmd.Process.Pid)
+		<-done
+		t.Fatal("cmd.Wait remained blocked on a descendant holding an output pipe")
+	}
+	_ = procgroup.Kill(cmd.Process.Pid)
+	_ = logFile.Close()
 }
 
 func TestScenarioTrunkFixer(t *testing.T) {
