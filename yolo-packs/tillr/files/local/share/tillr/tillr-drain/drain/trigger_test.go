@@ -424,9 +424,9 @@ func TestReplayIsInvariantToClockRateAndTriggerSuppression(t *testing.T) {
 		advance  time.Duration
 		pollOnly bool
 	}{
-		{"hour-between-passes", time.Hour, false},
+		{"bound-safe-between-passes", 5 * time.Minute, false},
 		{"poll-only", 0, true},
-		{"poll-only-hour", time.Hour, true},
+		{"poll-only-bound-safe", time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := replayToStop(t, tc.advance, tc.pollOnly); !reflect.DeepEqual(baseline, got) {

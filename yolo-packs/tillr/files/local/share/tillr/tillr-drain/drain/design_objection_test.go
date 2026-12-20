@@ -50,8 +50,8 @@ func TestADesignObjectionNamingBuildSendsTheItemBackToItsWorker(t *testing.T) {
 func TestADesignObjectionNamingTheOwnerWithoutADecisionRemainsAConflict(t *testing.T) {
 	for _, report := range []string{"Needs owner authority.\n" + DesignNextActorField + ": owner\nRESULT: blocked\n", "Needs a ruling.\n" + DesignNextActorField + ": owner\nRESULT: done\n"} {
 		f, l, d, base := designAnswerFixture(t)
-		if c := settleDesignReport(t, f, l, d, base, report); c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("an owner objection did not reach the owner (%q): %+v", report, c)
+		if c := settleDesignReport(t, f, l, d, base, report); c.Status != "whale" || c.WaitingOn != "whale" {
+			t.Fatalf("an owner objection did not reach the whale (%q): %+v", report, c)
 		}
 	}
 }

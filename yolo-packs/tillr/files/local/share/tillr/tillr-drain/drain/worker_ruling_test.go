@@ -328,12 +328,12 @@ func TestDispatchCannotClaimAnOwnerHoldRecordedBeforeVersioning(t *testing.T) {
 	p := planAcrossOwnerHold(t, f, l, "", func(tx *store.Tx) error {
 		return item.RecordConflict(tx, item.Conflict{
 			ConflictID: "conflict-a", ItemID: "item-a", RunID: "blocked-run",
-			Text: "requires owner decision", Status: "owner", WaitingOn: "owner",
+			Text: "requires whale decision", Status: "whale", WaitingOn: "whale",
 		}, l.cfg.Now())
 	})
 	assertNoStaleClaim(t, f, l, p)
-	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
-		t.Fatalf("owner hold lost: %+v", d)
+	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
+		t.Fatalf("whale hold lost: %+v", d)
 	}
 }
 
@@ -566,7 +566,7 @@ func ownerAuxiliaryReviewFixtureForDST(t *testing.T, rewrite bool) ownerAuxiliar
 	if rewrite {
 		recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F2"}, "missing criterion")
 	}
-	return ownerAuxiliaryReviewFixture{f: f, l: l, steps: steps, result: *result, completion: completion, base: base, itemID: itemID, head: head, writer: ownerAuxiliaryRun{RunID: writer.RunID, LaneID: writer.LaneID}, conflict: item.Conflict{ConflictID: "conflict-a", ItemID: itemID, RunID: writer.RunID, Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}}
+	return ownerAuxiliaryReviewFixture{f: f, l: l, steps: steps, result: *result, completion: completion, base: base, itemID: itemID, head: head, writer: ownerAuxiliaryRun{RunID: writer.RunID, LaneID: writer.LaneID}, conflict: item.Conflict{ConflictID: "conflict-a", ItemID: itemID, RunID: writer.RunID, Text: "requires whale decision", Status: "whale", WaitingOn: "whale"}}
 }
 
 func TestOwnerConflictBeforeAuxiliaryReview(t *testing.T) {
@@ -654,8 +654,8 @@ func TestOwnerConflictBeforeAuxiliaryReview(t *testing.T) {
 				}
 				p := decisionFor(t, l, id)
 				wait := p.plannedWaits[id]
-				if wait.Waiter != "owner" || conflict.HasIndependentWait(&wait) || p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictOwner {
-					t.Fatalf("owner wait: %+v, decision: %+v", wait, p.decision)
+				if wait.Waiter != "whale" || conflict.HasIndependentWait(&wait) || p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictWhale {
+					t.Fatalf("whale wait: %+v, decision: %+v", wait, p.decision)
 				}
 				checkPending()
 			}

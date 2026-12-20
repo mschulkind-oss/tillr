@@ -611,10 +611,10 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 			ItemID:           reqID,
 			RunID:            "run-op",
 			Text:             "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1",
-			WaitingOn:        "owner",
-			Status:           "owner",
+			WaitingOn:        "whale",
+			Status:           "whale",
 			ObstacleKind:     "definition",
-			Mover:            "operator",
+			Mover:            "whale",
 			FiledBy:          "operator",
 			CitedDecisionIDs: []string{"R-OD1"},
 			CitedDecisions: []item.CitedDecision{{
@@ -632,10 +632,10 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 			RunID:            "run-own",
 			BodyRef:          "docs/design/foo.md#task-1",
 			Text:             "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1",
-			WaitingOn:        "owner",
-			Status:           "owner",
+			WaitingOn:        "whale",
+			Status:           "whale",
 			ObstacleKind:     "definition",
-			Mover:            "owner",
+			Mover:            "whale",
 			CitedDecisionIDs: []string{"R-OD1"},
 			CitedDecisions: []item.CitedDecision{{
 				ID:        "R-OD1",
@@ -652,8 +652,8 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if answer.Summary.DrainNext != 1 || answer.Summary.OwnerWaiting != 1 {
-			t.Fatalf("summary DrainNext=%d OwnerWaiting=%d, want 1 and 1", answer.Summary.DrainNext, answer.Summary.OwnerWaiting)
+		if answer.Summary.DrainNext != 2 || answer.Summary.OwnerWaiting != 0 {
+			t.Fatalf("summary DrainNext=%d OwnerWaiting=%d, want 2 and 0", answer.Summary.DrainNext, answer.Summary.OwnerWaiting)
 		}
 		byID := map[string]WhyRow{}
 		for _, row := range answer.Rows {
@@ -672,8 +672,8 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 		if !strings.Contains(ownRow.Why, "docs/design/foo.md#task-1") {
 			t.Fatalf("ownRow.Why missing body_ref:\n%s", ownRow.Why)
 		}
-		if !strings.HasPrefix(ownRow.Mover, "owner; ") {
-			t.Fatalf("ownRow.Mover = %q, want owner prefix", ownRow.Mover)
+		if !strings.HasPrefix(ownRow.Mover, "drain; ") {
+			t.Fatalf("ownRow.Mover = %q, want drain prefix", ownRow.Mover)
 		}
 		return nil
 	}); err != nil {

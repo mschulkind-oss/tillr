@@ -38,8 +38,8 @@ printf 'RESULT: done\n'
 			if got := countMatching(lines(t, f.count), "designer"); got != 2 {
 				t.Fatalf("the removed block did not go back to the design seat: %d design runs", got)
 			}
-			if !strings.Contains(result.Detail, "conflict-owner") {
-				t.Fatalf("not held on owner: %+v", result)
+			if !strings.Contains(result.Detail, "conflict-whale") {
+				t.Fatalf("not held on whale: %+v", result)
 			}
 		})
 	}

@@ -263,7 +263,11 @@ func TestStaleBaseReleasesAnExistingOwnerConflict(t *testing.T) {
 			if err := applyTerminal(tx, rec); err != nil {
 				return err
 			}
-			return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-" + d.RunRequest.RunID, ItemID: d.ItemID, RunID: d.RunRequest.RunID, BodyRef: "briefs/" + d.ItemID + ".md", Text: "# run report\nneeds the owner", Status: "owner", WaitingOn: "owner", BlockedCriteria: []string{}}, l.cfg.Now())
+			status, waiting := "owner", "owner"
+			if d.ItemID == "item-b" {
+				status, waiting = "whale", "whale"
+			}
+			return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-" + d.RunRequest.RunID, ItemID: d.ItemID, RunID: d.RunRequest.RunID, BodyRef: "briefs/" + d.ItemID + ".md", Text: "# run report\nneeds escalation", Status: status, WaitingOn: waiting, BlockedCriteria: []string{}}, l.cfg.Now())
 		})
 		if err := l.markExamined(context.Background(), d); err != nil {
 			t.Fatal(err)
@@ -275,8 +279,8 @@ func TestStaleBaseReleasesAnExistingOwnerConflict(t *testing.T) {
 	if c, _ := conflictOf(t, f, "item-a"); c.Status != "answered" || c.WaitingOn != "build" || !strings.Contains(c.Text, "Stale base") {
 		t.Fatalf("stale owner conflict not answered: %+v", c)
 	}
-	if c, _ := conflictOf(t, f, "item-b"); c.Status != "owner" || c.WaitingOn != "owner" {
-		t.Fatalf("real owner conflict touched: %+v", c)
+	if c, _ := conflictOf(t, f, "item-b"); c.Status != "whale" || c.WaitingOn != "whale" {
+		t.Fatalf("real whale conflict touched: %+v", c)
 	}
 	if got := staleBaseEvents(t, f); len(got) != 1 || got[0] != staleWork.Decision.RunRequest.RunID {
 		t.Fatalf("stale-base record: %v", got)
@@ -296,8 +300,8 @@ func TestStaleBaseReleasesAnExistingOwnerConflict(t *testing.T) {
 	if ok, next, err := l.applyPlan(context.Background(), pa, amended, l.cfg.Now()); err != nil || !ok || next.BaseSHA != amended {
 		t.Fatalf("restage base: %v %v %+v (want %s)", err, ok, next, amended)
 	}
-	if d := decisionFor(t, l, "item-b").decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
-		t.Fatalf("owner hold lost: %+v", d)
+	if d := decisionFor(t, l, "item-b").decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
+		t.Fatalf("whale hold lost: %+v", d)
 	}
 }
 

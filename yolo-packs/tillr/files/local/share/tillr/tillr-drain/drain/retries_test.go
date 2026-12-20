@@ -29,7 +29,7 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	c1, ok := conflictOf(t, f, id)
-	if !ok || c1.Status != "whale" || c1.WaitingOn != "whale" || c1.DesignRunID != "" || c1.Mover != "whale" {
+	if !ok || c1.Status != "raised" || c1.WaitingOn != "design" || c1.DesignRunID != "" || c1.Mover != "" {
 		t.Fatalf("initial conflict = %+v, ok=%v", c1, ok)
 	}
 
@@ -48,15 +48,15 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 	if !ok {
 		t.Fatal("missing conflict after AuthorizeRetry")
 	}
-	if cClosed.Status != "closed" || cClosed.WaitingOn != "worker" || cClosed.Mover != "" {
-		t.Fatalf("closed conflict = %+v, want Status=closed WaitingOn=worker Mover=\"\"", cClosed)
+	if cClosed.Status != "raised" || cClosed.WaitingOn != "design" || cClosed.Mover != "" {
+		t.Fatalf("design conflict changed through obsolete owner retry = %+v", cClosed)
 	}
 	var state string
 	fixtureRead(t, f, func(r *store.Reader) error {
 		return r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, id).Scan(&state)
 	})
-	if state != "in-queue" {
-		t.Fatalf("item state = %q, want in-queue", state)
+	if state != StateBlocked {
+		t.Fatalf("item state = %q, want blocked on design", state)
 	}
 
 	// Subsequent worker hits the same settled decision again: opens a fresh bypassed
@@ -73,15 +73,15 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 	if !ok {
 		t.Fatal("missing second conflict")
 	}
-	if c2.ConflictID == c1.ConflictID || c2.Status != "whale" || c2.WaitingOn != "whale" || c2.DesignRunID != "" || c2.Mover != "whale" || len(c2.CitedDecisions) == 0 {
+	if c2.ConflictID == c1.ConflictID || c2.Status != "raised" || c2.WaitingOn != "design" || c2.DesignRunID != "" || c2.Mover != "" || len(c2.CitedDecisions) == 0 {
 		t.Fatalf("re-raised conflict = %+v", c2)
 	}
 	var conflictCount int
 	fixtureRead(t, f, func(r *store.Reader) error {
 		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, item.ConflictKind, id).Scan(&conflictCount)
 	})
-	if conflictCount != 3 {
-		t.Fatalf("conflict event count = %d, want 3 (raised/whale -> closed -> re-raised/whale)", conflictCount)
+	if conflictCount != 2 {
+		t.Fatalf("conflict event count = %d, want 2 (raised/design then re-raised/design)", conflictCount)
 	}
 }
 

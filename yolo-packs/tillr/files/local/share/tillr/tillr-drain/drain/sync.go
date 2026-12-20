@@ -346,7 +346,9 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if fromFallback && watcher != nil && l.syncIdleFallbackUnchanged(actorCtx) {
+			// An idle fallback poll returns early only when nothing changed and no quota
+			// pool is due for a probe (D-RQR3); a due pool runs the ordinary sync step.
+			if fromFallback && watcher != nil && l.syncIdleFallbackUnchanged(actorCtx) && !l.quotaPoolDue(actorCtx) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

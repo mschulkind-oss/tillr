@@ -1742,7 +1742,7 @@ func (l *Loop) trunkAdvancedUntouched(ctx context.Context, r *store.Reader, d De
 
 func writesOwnerConflict(d Decision) bool {
 	c := d.BlockConflict
-	return c != nil && c.TriageVersion != "" && c.WaitingOn == "owner"
+	return c != nil && c.TriageVersion != "" && (c.WaitingOn == "owner" || c.WaitingOn == "whale")
 }
 
 func persistentHold(d Decision) bool {

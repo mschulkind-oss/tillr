@@ -280,8 +280,8 @@ func TestUnifiedEscalationLadderNarrowOwnerExceptions(t *testing.T) {
 		if err := l.reportedBlock(ctx, Decision{ItemID: id, RunRequest: &run.Request{RunID: "run-w1"}}, "OBSTACLE: access\nMISSING: registry token\nEVIDENCE: 403\nRESULT: blocked"); err != nil {
 			t.Fatalf("reportedBlock(access): %v", err)
 		}
-		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "owner" {
-			t.Fatalf("OBSTACLE: access items.waiting_on waiter = %q, want %q", dbWaitingOn, "owner")
+		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "whale" {
+			t.Fatalf("OBSTACLE: access items.waiting_on waiter = %q, want %q", dbWaitingOn, "whale")
 		}
 		var holds map[string]obstacles.Hold
 		fixtureRead(t, f, func(r *store.Reader) error {
@@ -290,8 +290,8 @@ func TestUnifiedEscalationLadderNarrowOwnerExceptions(t *testing.T) {
 			return err
 		})
 		h, ok := holds[id]
-		if !ok || h.Kind != ObstacleAccess || h.Mover != "owner" || h.ReasonCode() != ReasonObstacleAccess {
-			t.Fatalf("OBSTACLE: access hold = %+v (ok=%v), want access/owner/%s", h, ok, ReasonObstacleAccess)
+		if !ok || h.Kind != ObstacleAccess || h.Mover != "drain" || h.ReasonCode() != ReasonObstacleAccess {
+			t.Fatalf("OBSTACLE: access hold = %+v (ok=%v), want access/drain/%s", h, ok, ReasonObstacleAccess)
 		}
 	})
 
@@ -332,12 +332,12 @@ func TestUnifiedEscalationLadderNarrowOwnerExceptions(t *testing.T) {
 		if !ok {
 			t.Fatal("missing conflict")
 		}
-		if c.Status != "owner" || c.WaitingOn != "owner" || c.Mover != "owner" {
-			t.Fatalf("NEXT-ACTOR: owner with active whale: got status=%q waiting_on=%q mover=%q, want owner/owner/owner", c.Status, c.WaitingOn, c.Mover)
+		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
+			t.Fatalf("NEXT-ACTOR: owner with active whale: got status=%q waiting_on=%q mover=%q, want whale/whale/whale", c.Status, c.WaitingOn, c.Mover)
 		}
 		dec := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if dec.Action != ActionHold || dec.Reason != ReasonConflictOwner || dec.Seat != "owner" {
-			t.Fatalf("NEXT-ACTOR: owner decision = %+v, want hold/%s/owner", dec, ReasonConflictOwner)
+		if dec.Action != ActionHold || dec.Reason != ReasonConflictWhale || dec.Seat != "whale" {
+			t.Fatalf("NEXT-ACTOR: owner decision = %+v, want hold/%s/whale", dec, ReasonConflictWhale)
 		}
 	})
 }

@@ -224,14 +224,14 @@ func testRemoteSyncOwnerFence(t *testing.T, excluded string, mixed bool) (*pushF
 		t.Fatalf("conflict paths = %q", st.ConflictPaths)
 	}
 	conflict, err := p.l.fileOrUpdateRemoteSyncItem(context.Background(), st)
-	if err != nil || conflict == nil || conflict.Kind != pushKindConflict || conflict.Escalated != "owner" {
-		t.Fatalf("filing = %v, %v; want owner escalation", conflict, err)
+	if err != nil || conflict == nil || conflict.Kind != pushKindConflict || conflict.Escalated != "operator" {
+		t.Fatalf("filing = %v, %v; want operator escalation", conflict, err)
 	}
 	row, waiting, _ := filedRemoteSyncItem(t, p, st.ItemID)
 	// The owner-facing JSON replaces bytes that are not valid UTF-8; the fence
 	// must not acquire that replacement as a path.
-	if row.State != StateBlocked || waiting == nil || waiting.Waiter != "owner" || !strings.Contains(waiting.Reason, strings.ToValidUTF8(excluded, "\uFFFD")) || len(row.Allowed) != 0 {
-		t.Fatalf("state = %s, waiting = %+v, allowed = %q; want owner hold and no path list", row.State, waiting, row.Allowed)
+	if row.State != StateBlocked || waiting == nil || waiting.Waiter != "whale" || !strings.Contains(waiting.Reason, strings.ToValidUTF8(excluded, "\uFFFD")) || len(row.Allowed) != 0 {
+		t.Fatalf("state = %s, waiting = %+v, allowed = %q; want whale-backed operator hold and no path list", row.State, waiting, row.Allowed)
 	}
 	return p, st
 }

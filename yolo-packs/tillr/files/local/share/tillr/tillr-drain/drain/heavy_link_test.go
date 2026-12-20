@@ -732,8 +732,8 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if links := readLinkedFailures(t, s); len(links) != 0 {
 			t.Fatalf("links=%+v, want none", links)
 		}
-		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), ReasonConflictOwner) || !strings.Contains(log.String(), "flaky-go-test-tillr-drain") {
-			t.Fatalf("expected log to state link did not count and why (%s), got %q", ReasonConflictOwner, log.String())
+		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), ReasonNoPolicy) || !strings.Contains(log.String(), "flaky-go-test-tillr-drain") {
+			t.Fatalf("expected log to state link did not count and why (%s), got %q", ReasonNoPolicy, log.String())
 		}
 	})
 

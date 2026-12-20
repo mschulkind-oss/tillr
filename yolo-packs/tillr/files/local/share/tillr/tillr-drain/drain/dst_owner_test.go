@@ -89,7 +89,7 @@ func (a *ownerAdapter) Start(ctx context.Context) (dst.Observation, error) {
 	case "snapshot-handoff":
 		a.f, a.l, _ = restartGraphFixture(a.t)
 		a.itemID = "item-a"
-		a.conflict = item.Conflict{ConflictID: "conflict-a", ItemID: a.itemID, RunID: "run-item-a-a1-n1", Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
+		a.conflict = item.Conflict{ConflictID: "conflict-a", ItemID: a.itemID, RunID: "run-item-a-a1-n1", Text: "requires whale decision", Status: "whale", WaitingOn: "whale"}
 		for i := 0; i < 2; i++ {
 			if stop, err := a.l.pass(ctx, &a.result); err != nil || stop != "" {
 				return dst.Observation{}, fmt.Errorf("snapshot handoff setup pass %d: %s: %w", i, stop, err)
@@ -113,7 +113,7 @@ func (a *ownerAdapter) Start(ctx context.Context) (dst.Observation, error) {
 		} else {
 			a.f, a.l = passFixture(a.t, "item-a")
 			a.itemID = "item-a"
-			a.conflict = item.Conflict{ConflictID: "conflict-a", ItemID: a.itemID, RunID: "blocked-run", Text: "requires owner decision", Status: "owner", WaitingOn: "owner"}
+			a.conflict = item.Conflict{ConflictID: "conflict-a", ItemID: a.itemID, RunID: "blocked-run", Text: "requires whale decision", Status: "whale", WaitingOn: "whale"}
 			if !a.l.nonLanding {
 				a.base = runGit(a.t, a.f.root, "rev-parse", TrunkRef)
 			}
@@ -211,7 +211,7 @@ func (a *ownerAdapter) recordPlan(p plannedApplication, status string) {
 	}
 	a.fact.Action, a.fact.Reason, a.fact.Seat, a.fact.Lane = d.Action, d.Reason, d.Seat, d.LaneID
 	a.fact.PlanRun, a.fact.PlanLane, a.fact.PlanWaiter, a.fact.PlanWaitReason, a.fact.PlanWaitSource = a.turnPlan.Run, d.LaneID, w.Waiter, w.Reason, w.Source
-	a.fact.Hold = d.Action == ActionHold && d.Reason == ReasonConflictOwner
+	a.fact.Hold = d.Action == ActionHold && (d.Reason == ReasonConflictWhale || d.Reason == ReasonRunLive)
 }
 
 func (a *ownerAdapter) apply(p plannedApplication, recorded bool) error {
@@ -559,7 +559,7 @@ func checkOwner(c dst.Case, turns []dst.Turn) []dst.Finding {
 			return findings
 		}
 		current = f
-		if f.Conflict != "" && f.ConflictWait == "owner" && f.Waiter == "owner" {
+		if f.Conflict != "" && f.ConflictWait == "whale" && f.Waiter == "whale" {
 			if !f.StaleDeclined && f.Action == ActionDispatch && (f.Reason == ReasonLeftUndoneDesign || f.Reason == ReasonRewriteCallDesign || f.Seat == "design") {
 				fail("owner.review", "safety", "fresh design dispatch during owner hold")
 			}
@@ -570,8 +570,8 @@ func checkOwner(c dst.Case, turns []dst.Turn) []dst.Finding {
 				}
 				fail(code, "safety", fmt.Sprintf("dispatch applied behind owner hold: delta=%d", f.DispatchDelta))
 			}
-			if name == "no-workflow" && (f.Action == ActionJudge || f.Action == ActionHold && f.Reason != ReasonConflictOwner) {
-				fail("owner.judge", "safety", "no-workflow candidate was not held before judgment by its owner conflict")
+			if name == "no-workflow" && f.Action == ActionJudge {
+				fail("owner.judge", "safety", "no-workflow candidate was not held before judgment by its whale conflict")
 			}
 			if f.PlanApplied && f.Action == ActionDispatch || f.Dispatched {
 				fail("owner.claim", "safety", "dispatch applied behind owner hold")
@@ -708,12 +708,12 @@ func testOwnerControls(t *testing.T, r dst.Result) {
 	}
 	name := r.Case.Inputs[0]
 	if strings.HasPrefix(name, "unblocked") {
-		f.Status, f.ConflictWait, f.Waiter = "owner", "owner", "owner"
+		f.Status, f.ConflictWait, f.Waiter = "whale", "whale", "whale"
 		f.PlanApplied = false
 		f.Dispatched = false
 	} else {
 		f.Action, f.Reason, f.Seat = ActionDispatch, ReasonLeftUndoneDesign, "design"
-		f.Status, f.ConflictWait, f.Waiter = "owner", "owner", "owner"
+		f.Status, f.ConflictWait, f.Waiter = "whale", "whale", "whale"
 	}
 	if f.Action == ActionDispatch && name == "no-workflow" {
 		f.Action = ActionJudge

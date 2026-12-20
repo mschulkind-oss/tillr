@@ -53,9 +53,9 @@ func TestTriageRequestVersionTracksEveryRequestFieldOnly(t *testing.T) {
 			first := findTriagePlan(t, l, "item-request").decision
 			c := *first.BlockConflict
 			c.DesignRunID = "settled-triage"
-			c.Status, c.WaitingOn = "owner", "owner"
+			c.Status, c.WaitingOn = "whale", "whale"
 			fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, c, l.cfg.Now()) })
-			if d := findTriagePlan(t, l, "item-request").decision; d.Reason != ReasonConflictOwner {
+			if d := findTriagePlan(t, l, "item-request").decision; d.Reason != ReasonConflictWhale {
 				t.Fatalf("repeated triage: %+v", d)
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -74,7 +74,7 @@ func TestTriageRequestVersionTracksEveryRequestFieldOnly(t *testing.T) {
 			})
 			d := findTriagePlan(t, l, "item-request").decision
 			if change == "rank" {
-				if d.Reason != ReasonConflictOwner {
+				if d.Reason != ReasonConflictWhale {
 					t.Fatalf("rank spent a run: %+v", d)
 				}
 				return

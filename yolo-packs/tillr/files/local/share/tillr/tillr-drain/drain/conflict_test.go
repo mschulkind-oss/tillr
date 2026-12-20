@@ -183,7 +183,7 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 	if result.Dispatched != 4 || len(stage.specs) != 4 {
 		t.Fatalf("the loop dispatched %d run(s) and staged %d, want original, fix, return and one fresh restart: %s", result.Dispatched, len(stage.specs), result.Detail)
 	}
-	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictOwner+")") {
+	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
 		t.Fatalf("the post-restart conflict does not wait on its mover: %s", result.Detail)
 	}
 	refusals := refusalsOf(t, eventsOf(t, f.store))

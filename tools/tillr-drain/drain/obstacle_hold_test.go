@@ -118,23 +118,23 @@ func putTrunkObstacleChecks(t *testing.T, root string) {
 func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
-		kind          string
-		workflow      string
-		useOffer      bool
-		body          string
-		offerFields   map[string]string
-		wantReason    string
-		wantWhySub    []string
-		wantMoverPref string
-		wantMoverSub  string
-		wantClass     string
+		kind           string
+		workflow       string
+		useOffer       bool
+		body           string
+		offerFields    map[string]string
+		wantReason     string
+		wantWhySub     []string
+		wantMoverPref  string
+		wantMoverSub   string
+		wantClass      string
 		wantWherePref  string
 		wantWaiter     string
 		wantWaitReason string
 		wantState      string
-		wantOwnerWait int
-		wantDrainNext int
-		wantOpNext    int
+		wantOwnerWait  int
+		wantDrainNext  int
+		wantOpNext     int
 	}{
 		{
 			kind:          ObstacleAccess,
@@ -150,14 +150,14 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 			wantState:     StateBlocked,
 		},
 		{
-			kind:          ObstacleOwner,
-			workflow:      "scout-then-build@v1",
-			body:          "OBSTACLE: owner\nQUESTION: Should the CLI print JSON or plain text by default?\nRESULT: blocked\n",
-			wantReason:    ReasonConflictDesign,
-			wantWhySub:    []string{"conflict-design"},
-			wantMoverPref: "the next pass",
-			wantMoverSub:  "the next pass",
-			wantClass:     "waits on work",
+			kind:           ObstacleOwner,
+			workflow:       "scout-then-build@v1",
+			body:           "OBSTACLE: owner\nQUESTION: Should the CLI print JSON or plain text by default?\nRESULT: blocked\n",
+			wantReason:     ReasonConflictDesign,
+			wantWhySub:     []string{"conflict-design"},
+			wantMoverPref:  "the next pass",
+			wantMoverSub:   "the next pass",
+			wantClass:      "waits on work",
 			wantWherePref:  "queue",
 			wantWaiter:     "design",
 			wantWaitReason: "Should the CLI print JSON or plain text by default?",

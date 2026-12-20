@@ -224,6 +224,14 @@ func (l *Loop) refreshQuotas(ctx context.Context) error {
 	return l.selectProfile(ctx)
 }
 
+// quotaPoolDue reports whether an unscoped refresh would probe a quota pool now.
+// A read error counts as due, so the ordinary sync step reports it.
+func (l *Loop) quotaPoolDue(ctx context.Context) bool {
+	policies, activeIdx := l.allPolicies()
+	due, err := policy.QuotaPoolDue(ctx, l.cfg.Store, policies, activeIdx, l.cfg.Now)
+	return err != nil || due
+}
+
 // refreshQuotasForced is refreshQuotas for loop startup, bypassing the fresh-reading cache.
 func (l *Loop) refreshQuotasForced(ctx context.Context) error {
 	policies, activeIdx := l.allPolicies()

@@ -53,8 +53,8 @@ func TestDesignSeatOwnerEscalationTransitionsWaiterToOwner(t *testing.T) {
 			}
 
 			c, ok := conflictOf(t, f, "item-a")
-			if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
-				t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner", c, ok)
+			if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
+				t.Fatalf("conflict = %+v (ok=%v), want status=whale waiting_on=whale", c, ok)
 			}
 			var waiting *item.WaitingOn
 			fixtureRead(t, f, func(r *store.Reader) error {
@@ -62,13 +62,13 @@ func TestDesignSeatOwnerEscalationTransitionsWaiterToOwner(t *testing.T) {
 				waiting, _, err = item.ReadWaitingOn(r, "item-a")
 				return err
 			})
-			if waiting == nil || waiting.Waiter != "owner" {
-				t.Fatalf("items.waiting_on = %+v, want waiter=owner", waiting)
+			if waiting == nil || waiting.Waiter != "whale" {
+				t.Fatalf("items.waiting_on = %+v, want waiter=whale", waiting)
 			}
 
 			plans := mustPlan(t, l)
-			if len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].decision.Reason != ReasonConflictOwner {
-				t.Fatalf("plans = %+v, want single ActionHold/%s (must not re-dispatch design)", plans, ReasonConflictOwner)
+			if len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].decision.Reason != ReasonConflictWhale {
+				t.Fatalf("plans = %+v, want single ActionHold/%s (must not re-dispatch design)", plans, ReasonConflictWhale)
 			}
 		})
 	}

@@ -75,7 +75,7 @@ func TestTriageMissingDocumentRecordsOwnerConflictWithoutRun(t *testing.T) {
 				return err
 			})
 			p := findTriagePlan(t, l, "item-request")
-			if p.decision.RunRequest != nil || p.decision.Reason != ReasonConflictOwner {
+			if p.decision.RunRequest != nil || p.decision.Reason != ReasonConflictWhale {
 				t.Fatalf("no-document: %+v", p.decision)
 			}
 			_, _, err := l.applyPlan(context.Background(), p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
@@ -84,7 +84,7 @@ func TestTriageMissingDocumentRecordsOwnerConflictWithoutRun(t *testing.T) {
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				cs, err := item.ReadConflicts(tx.Reader())
-				if cs["item-request"].WaitingOn != "owner" || cs["item-request"].RunID != "" {
+				if cs["item-request"].WaitingOn != "whale" || cs["item-request"].RunID != "" {
 					t.Errorf("no conflict: %+v", cs)
 				}
 				return err

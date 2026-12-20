@@ -230,12 +230,8 @@ func RefreshBackendQuota(ctx context.Context, root, storePath string, mu *sync.M
 	return refreshQuotaPools(ctx, root, storePath, mu, []*Policy{p}, 0, now, reportf, backendName, false)
 }
 
-// refreshQuotaPools is RefreshQuotas. A non-empty scope limits it to the pool
-// holding scope and skips pruning rows of backends outside the given policies.
-// force skips the fresh-reading cache for an unscoped refresh.
-func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mutex, policies []*Policy, activeIndex int, now func() time.Time, reportf func(string, ...any), scope string, force bool) error {
-	mu.Lock()
-	defer mu.Unlock()
+// orderedPolicies returns the active policy first, then the others in their order.
+func orderedPolicies(policies []*Policy, activeIndex int) []*Policy {
 	ordered := make([]*Policy, 0, len(policies))
 	if activeIndex >= 0 && activeIndex < len(policies) && policies[activeIndex] != nil {
 		ordered = append(ordered, policies[activeIndex])
@@ -246,9 +242,11 @@ func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mut
 		}
 		ordered = append(ordered, p)
 	}
-	if len(ordered) == 0 {
-		return nil
-	}
+	return ordered
+}
+
+// firstBackends keeps the first definition of each backend name across ordered.
+func firstBackends(ordered []*Policy) map[string]Backend {
 	backends := map[string]Backend{}
 	for _, p := range ordered {
 		for _, name := range BackendNames(p.Backends) {
@@ -257,15 +255,33 @@ func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mut
 			}
 		}
 	}
+	return backends
+}
+
+// quotaPool is one quota command and the backends that share it.
+type quotaPool struct {
+	key     string
+	command string
+	quota   []string
+	members []string
+}
+
+// quotaProbeState is the stored state that pool selection reads.
+type quotaProbeState struct {
+	previous []QuotaStatus
+	failures map[string]probeFailure
+}
+
+func readQuotaProbeState(ctx context.Context, storePath string, backends map[string]Backend) (quotaProbeState, error) {
 	reader, err := store.OpenRead(ctx, storePath)
 	if err != nil {
-		return err
+		return quotaProbeState{}, err
 	}
-	var previous []QuotaStatus
-	failures := map[string]probeFailure{}
+	defer reader.Close()
+	st := quotaProbeState{failures: map[string]probeFailure{}}
 	err = reader.ReadTx(ctx, func(r *store.Reader) error {
 		var e error
-		previous, e = ReadQuotaStatuses(r)
+		st.previous, e = ReadQuotaStatuses(r)
 		if e != nil {
 			return e
 		}
@@ -273,29 +289,26 @@ func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mut
 			if len(b.Quota) == 0 {
 				continue
 			}
-			if failures[name], e = readProbeFailure(r, name, QuotaCommandKey(b.Quota)); e != nil {
+			if st.failures[name], e = readProbeFailure(r, name, QuotaCommandKey(b.Quota)); e != nil {
 				return e
 			}
 		}
 		return nil
 	})
-	reader.Close()
-	if err != nil {
-		return err
-	}
+	return st, err
+}
+
+// selectQuotaPools decides, at time at, which pools a refresh with the given scope
+// and force flag would probe. It also returns the backend rows to remove and the
+// reserve updates for pools that stay fresh.
+func selectQuotaPools(backends map[string]Backend, st quotaProbeState, at time.Time, scope string, force bool) ([]*quotaPool, []string, map[string]float64) {
 	byName := map[string]QuotaStatus{}
 	remove := []string{}
-	for _, q := range previous {
+	for _, q := range st.previous {
 		byName[q.Backend] = q
 		if b, ok := backends[q.Backend]; scope == "" && (!ok || len(b.Quota) == 0) {
 			remove = append(remove, q.Backend)
 		}
-	}
-	type quotaPool struct {
-		key     string
-		command string
-		quota   []string
-		members []string
 	}
 	poolsByKey := map[string]*quotaPool{}
 	poolKeys := []string{}
@@ -320,7 +333,6 @@ func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mut
 	sort.Strings(poolKeys)
 	pending := []*quotaPool{}
 	reserves := map[string]float64{}
-	at := now().UTC()
 	for _, key := range poolKeys {
 		pool := poolsByKey[key]
 		if scope != "" && !slices.Contains(pool.members, scope) {
@@ -343,11 +355,49 @@ func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mut
 			continue
 		}
 		// Members share one command and are written together, so the first member's streak is the pool's.
-		if f := failures[pool.members[0]]; scope == "" && f.streak > 0 && at.Before(f.observedAt.Add(quotaBackoff(f.streak, f.retryAfter, quotaBackoffJitter))) {
+		if f := st.failures[pool.members[0]]; scope == "" && f.streak > 0 && at.Before(f.observedAt.Add(quotaBackoff(f.streak, f.retryAfter, quotaBackoffJitter))) {
 			continue
 		}
 		pending = append(pending, pool)
 	}
+	return pending, remove, reserves
+}
+
+// QuotaPoolDue reports whether an unscoped, unforced RefreshQuotas call would probe
+// at least one pool now. It reads the store and writes nothing. It shares the
+// backend ordering and pool selection with refreshQuotaPools, so both agree on
+// which backend definitions count and which readings are due.
+func QuotaPoolDue(ctx context.Context, storePath string, policies []*Policy, activeIndex int, now func() time.Time) (bool, error) {
+	ordered := orderedPolicies(policies, activeIndex)
+	if len(ordered) == 0 {
+		return false, nil
+	}
+	backends := firstBackends(ordered)
+	st, err := readQuotaProbeState(ctx, storePath, backends)
+	if err != nil {
+		return false, err
+	}
+	pending, _, _ := selectQuotaPools(backends, st, now().UTC(), "", false)
+	return len(pending) > 0, nil
+}
+
+// refreshQuotaPools is RefreshQuotas. A non-empty scope limits it to the pool
+// holding scope and skips pruning rows of backends outside the given policies.
+// force skips the fresh-reading cache for an unscoped refresh.
+func refreshQuotaPools(ctx context.Context, root, storePath string, mu *sync.Mutex, policies []*Policy, activeIndex int, now func() time.Time, reportf func(string, ...any), scope string, force bool) error {
+	mu.Lock()
+	defer mu.Unlock()
+	ordered := orderedPolicies(policies, activeIndex)
+	if len(ordered) == 0 {
+		return nil
+	}
+	backends := firstBackends(ordered)
+	st, err := readQuotaProbeState(ctx, storePath, backends)
+	if err != nil {
+		return err
+	}
+	pending, remove, reserves := selectQuotaPools(backends, st, now().UTC(), scope, force)
+
 	// Cached and unconfigured backends never acquire the store's writer lock.
 	if len(remove)+len(reserves)+len(pending) == 0 {
 		return nil

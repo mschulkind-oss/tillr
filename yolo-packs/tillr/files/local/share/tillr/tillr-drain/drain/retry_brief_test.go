@@ -246,7 +246,7 @@ func TestOwnerQuestionAndRecordedAnswerAppearTogetherInNextRunsBrief(t *testing.
 				if strings.Contains(row.Why, "no document exists") || strings.Contains(row.Mover, "name or triage") {
 					t.Fatalf("filed request why told operator to triage a document: %+v", row)
 				}
-				if !strings.Contains(row.Why, question) || !strings.Contains(row.Mover, "tillr drain retry --item "+id+" --run "+blockedRunID) {
+				if !strings.Contains(row.Why, question) || !strings.Contains(row.Why+"\n"+row.Mover, "tillr drain retry --item "+id+" --run "+blockedRunID) {
 					t.Fatalf("why missing question or retry command: %+v", row)
 				}
 			}
