@@ -113,6 +113,21 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 	if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
 		t.Fatalf("conflict at the cycle ceiling = %+v (ok=%v), want a hold for the owner when no whale is active", c, ok)
 	}
+
+	before := eventCount(t, f.storePath)
+	if err := l.settleUnansweredDesignRuns(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := eventCount(t, f.storePath); got != before {
+		t.Fatalf("next pass wrote %d event(s) after the cycle breaker tripped, want no re-raise", got-before)
+	}
+	c, ok = conflictOf(t, f, "item-a")
+	if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
+		t.Fatalf("next pass bypassed the cycle breaker: conflict = %+v (ok=%v)", c, ok)
+	}
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonConflictOwner {
+		t.Fatalf("next pass did not keep the conflict held: %+v", d)
+	}
 	for _, want := range []string{"Circuit breaker tripped", "4 consecutive cycles", "MissingFunc", "Item spend so far"} {
 		if !strings.Contains(c.Text, want) {
 			t.Fatalf("hold text missing %q:\n%s", want, c.Text)

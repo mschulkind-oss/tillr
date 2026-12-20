@@ -133,7 +133,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					continue
 				}
 				last := m[len(m)-1]
-				if last.RunID != c.DesignRunID || last.Misread || last.Uncounted || last.Repeat {
+				if last.RunID != c.DesignRunID || last.Misread || last.Uncounted || last.Repeat || last.CycleCeiling {
 					continue
 				}
 				found = append(found, designFinding{Conflict: c, RunID: c.DesignRunID, Uncounted: true, Outcome: last.Outcome})

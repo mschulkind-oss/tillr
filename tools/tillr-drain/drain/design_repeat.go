@@ -87,6 +87,7 @@ func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, ma
 	}
 	c.DesignRunID = mark.RunID
 	mark.Reraised = false
+	mark.CycleCeiling = true
 	l.reportf("loop: %s conflict %s goes to %s: circuit breaker after %d answer and check cycles (design run %s)\n", c.ItemID, c.ConflictID, c.WaitingOn, cycles, mark.RunID)
 }
 
