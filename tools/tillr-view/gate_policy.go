@@ -24,7 +24,6 @@ type heavyCadenceSummary struct {
 type gatePolicySummary struct {
 	Mode                    string              `json:"mode"`
 	LandingStrategy         string              `json:"landing_strategy"`
-	AutoRevert              bool                `json:"auto_revert"`
 	BudgetMS                int64               `json:"budget_ms"`
 	LaneBase                string              `json:"lane_base"`
 	PreGateBudgetMS         int64               `json:"pre_gate_budget_ms,omitempty"`
@@ -96,7 +95,6 @@ func readGatePolicySummary(root, loopDir string) *gatePolicySummary {
 	return &gatePolicySummary{
 		Mode:            mode,
 		LandingStrategy: gp.LandingStrategy,
-		AutoRevert:      gp.AutoRevert,
 		BudgetMS:        gp.BudgetMS,
 		LaneBase:        gp.LaneBase,
 		PreGateBudgetMS: preGateBudgetMS,

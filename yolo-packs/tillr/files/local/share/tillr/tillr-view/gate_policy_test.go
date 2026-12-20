@@ -43,7 +43,6 @@ func TestStatuslineGatePolicyHumanAndJSON(t *testing.T) {
 	}
 	policyJSON := `{
   "landing_strategy": "after-merge",
-  "auto_revert": true,
   "budget_ms": 10000,
   "lane_base": "tip",
   "heavy_cadence": {
@@ -94,7 +93,7 @@ func TestStatuslineGatePolicyHumanAndJSON(t *testing.T) {
 	if gp == nil {
 		t.Fatalf("statusline --json missing gate_policy:\n%s", jsonBuf.String())
 	}
-	if gp.Mode != "post-gate" || gp.LandingStrategy != "after-merge" || !gp.AutoRevert || gp.LaneBase != "tip" || gp.PreGateBudgetMS != 120000 {
+	if gp.Mode != "post-gate" || gp.LandingStrategy != "after-merge" || gp.LaneBase != "tip" || gp.PreGateBudgetMS != 120000 {
 		t.Fatalf("gate_policy = %+v", gp)
 	}
 	if !gp.HeavyCadence.Enabled || gp.HeavyCadence.IntervalMinutes != 120 || gp.HeavyCadence.CommitThreshold != 30 || !gp.HeavyCadence.DecoupleTrunk {
@@ -170,7 +169,6 @@ func TestRunningGatePolicyHumanAndJSON(t *testing.T) {
 	}
 	policyJSON := `{
   "landing_strategy": "after-merge",
-  "auto_revert": true,
   "lane_base": "tip",
   "heavy_cadence": {
     "interval_minutes": 60,
