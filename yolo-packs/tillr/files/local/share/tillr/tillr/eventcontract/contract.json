@@ -50,6 +50,7 @@
         "call.delivered",
         "call.landed",
         "call.offered",
+        "drain.auxiliary-attempt",
         "drain.backend-moved",
         "drain.backend-outcome",
         "drain.backend-probe",

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr/store"
 )
 

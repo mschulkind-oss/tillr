@@ -10,8 +10,8 @@ BuildStamp
 CheckQuotaGroups
 CheckTrunkWorktree
 CheckWorkflows
-ClearItemFaultHoldBy
 ClearCutoff
+ClearItemFaultHoldBy
 CommandOnlyWorkflows
 Compare
 ComparePlain
@@ -68,14 +68,15 @@ PushOutcome
 QuestionSource
 QuestionsIndexStatus
 ReadBuildStamp
+ReadCutoff
 ReadGatePolicy
 ReadItemFaults
 ReadPolicyState
-ReadCutoff
 ReadSeatProfile
 ReadWhyDocPrereqInputs
 ReasonQuestionsUnknown
 ReasonRunReleaseFailed
+ReclaimGhostWorker
 RecordStartupFault
 RefSweepRequest
 Regate
