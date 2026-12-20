@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,6 +225,39 @@ func TestStageDispatchesSkipsObjectorHeadAlreadyOnTrunk(t *testing.T) {
 // objector_head_sha..head_sha. Diffing objector_head_sha..head_sha sweeps in every
 // unrelated trunk commit between objector_head_sha and base_sha and falsely refuses
 // the clean doc-only answer as boundary-scope-escape.
+func TestConflictAnswerWriteScopeUsesStagedBaseAfterResumeMerge(t *testing.T) {
+	root := scratchUnderDurable(t)
+	runGit(t, root, "init", "-b", "main")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	runGit(t, root, "config", "user.name", "test")
+	writeNestedFile(t, filepath.Join(root, "common.txt"), "common\n")
+	runGit(t, root, "add", "common.txt")
+	runGit(t, root, "commit", "-qm", "common")
+
+	runGit(t, root, "checkout", "-qb", "stale-node")
+	writeNestedFile(t, filepath.Join(root, "old-answer.txt"), "old answer\n")
+	runGit(t, root, "add", "old-answer.txt")
+	runGit(t, root, "commit", "-qm", "stale resumed node base")
+	staleNodeBase := runGit(t, root, "rev-parse", "HEAD")
+
+	runGit(t, root, "checkout", "-q", "main")
+	for i := 0; i < 3; i++ {
+		writeNestedFile(t, filepath.Join(root, fmt.Sprintf("trunk-%d.txt", i)), "unrelated trunk file\n")
+	}
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "advance trunk")
+	stagedBase := runGit(t, root, "rev-parse", "HEAD")
+
+	// A resumed run keeps staleNodeBase in NodeBaseSHA but merges the staged trunk base.
+	runGit(t, root, "merge", "--no-ff", "-m", "resume staged base", "stale-node")
+	mergedHead := runGit(t, root, "rev-parse", "HEAD")
+
+	l := &Loop{cfg: LoopConfig{Root: root}}
+	if got := l.conflictAnswerDiffBase(context.Background(), root, stagedBase, staleNodeBase, mergedHead); got != stagedBase {
+		t.Fatalf("conflict-answer resumed merge diff base = %s, want staged base %s (stale node %s)", got, stagedBase, staleNodeBase)
+	}
+}
+
 func TestConflictAnswerWriteScopeDiffsBaseSHANotStaleObjectorHead(t *testing.T) {
 	ctx := context.Background()
 

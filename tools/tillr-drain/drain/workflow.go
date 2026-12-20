@@ -2433,6 +2433,13 @@ func (l *Loop) conflictAnswerDiffBase(ctx context.Context, target, base, objecto
 	if err == nil && nodeBehindBase {
 		return base
 	}
+	baseBehindNode, err := containsCommit(ctx, target, base, objectorOrNodeBase)
+	if err == nil && !baseBehindNode {
+		// Both histories are in the merged head, but the staged base is not on
+		// the stale resumed-node line. The merge introduced base and should not
+		// make unrelated trunk files part of this node's write_scope.
+		return base
+	}
 	return objectorOrNodeBase
 }
 
