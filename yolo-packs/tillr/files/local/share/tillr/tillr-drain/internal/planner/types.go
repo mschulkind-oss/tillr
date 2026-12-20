@@ -544,6 +544,7 @@ type RetryCandidate struct {
 
 type VerifyRepeatedUnfixed struct {
 	ItemID          string                      `json:"item_id"`
+	PreviousBackend string                      `json:"previous_backend,omitempty"`
 	RunID           string                      `json:"run_id"`
 	PreviousRunID   string                      `json:"previous_run_id,omitempty"`
 	BaseSHA         string                      `json:"base_sha,omitempty"`

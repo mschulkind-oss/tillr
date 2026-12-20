@@ -22,6 +22,22 @@ func TestEscalationAppliesOnlyToTheProfileThatRecordedIt(t *testing.T) {
 	}
 }
 
+func TestNextSeatBackendEscalatesOnePolicyTier(t *testing.T) {
+	p := &Policy{SeatLists: map[string][]string{"build": {"cheap", "strong", "strongest"}}}
+	if got := p.NextSeatBackend("build", "cheap"); got != "strong" {
+		t.Fatalf("NextSeatBackend(cheap) = %q, want strong", got)
+	}
+	if got := p.NextSeatBackend("build", "strong"); got != "strongest" {
+		t.Fatalf("NextSeatBackend(strong) = %q, want strongest", got)
+	}
+	if got := p.NextSeatBackend("build", "strongest"); got != "" {
+		t.Fatalf("NextSeatBackend(top tier) = %q, want no escalation", got)
+	}
+	if got := (&Policy{Seats: map[string]string{"build": "cheap"}}).NextSeatBackend("build", "cheap"); got != "" {
+		t.Fatalf("single-tier build escalation = %q, want none", got)
+	}
+}
+
 func TestLegacyEscalationAppliesOnlyWhenTheActiveProfileDefinesItsTarget(t *testing.T) {
 	t.Parallel()
 	pref := &Policy{Profile: "pref", Backends: map[string]Backend{"strong": {}}}
