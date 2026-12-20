@@ -299,14 +299,59 @@ func TestClaudeAdapterTranslatesSubagentPolicyToAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(raw)
-	for _, want := range []string{"--agents", `"scout"`, `"researcher"`, `"evidence-auditor"`, `"model":"tiny"`, `"tools":["Read","Grep","Glob"]`} {
+	for _, want := range []string{"--agents", `"scout"`, `"model":"tiny"`, `"tools":["Read","Grep","Glob"]`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("argv lacks %q:\n%s", want, got)
 		}
 	}
-	for _, banned := range []string{`"worker"`, `"oracle"`, `"designer"`, "Write", "Bash"} {
+	for _, banned := range []string{`"researcher"`, `"evidence-auditor"`, `"worker"`, `"oracle"`, `"designer"`, "Write", "Bash"} {
 		if strings.Contains(got, banned) {
 			t.Errorf("argv names %s:\n%s", banned, got)
 		}
+	}
+}
+
+// A role with no Claude route must not be registered: an --agents definition without a
+// model would let Claude choose the model. The omission is logged on stderr.
+func TestClaudeAdapterOmitsRolesWithoutClaudeRoute(t *testing.T) {
+	adapter, err := filepath.Abs(filepath.Join("backends", "claude", "run-claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane, worktree := stagePolicyLane(t, false)
+	policy := `{
+  "version": 1,
+  "seat": "design",
+  "allowed_agents": ["scout"],
+  "max_concurrency": 4,
+  "timeout_ms": 300000,
+  "agents": {
+    "scout": {"backend": "s", "adapter": "pi", "model": "v/small", "effort": "low"}
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(lane, "subagent-policy.json"), []byte(policy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(lane, "bin")
+	argv := filepath.Join(lane, "argv.txt")
+	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat >/dev/null\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$STUB_ARGV\"\n")
+	cmd := exec.Command(adapter, "--backend", "claude", "--model", "m", "--effort", "medium")
+	cmd.Dir = worktree
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_ARGV="+argv)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("adapter: %v %s", err, out)
+	}
+	raw, err := os.ReadFile(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	if strings.Contains(got, "--agents") || strings.Contains(got, `"scout"`) {
+		t.Fatalf("unpinned read-only agent registered without a claude route:\n%s", got)
+	}
+	if !strings.Contains(string(out), "omitting read-only agent scout") {
+		t.Errorf("omission not logged: %s", out)
 	}
 }

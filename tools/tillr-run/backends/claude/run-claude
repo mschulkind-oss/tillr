@@ -374,17 +374,19 @@ const agents = {};
 for (const role of policy.allowed_agents || []) {
   const entry = (policy.agents || {})[role] || {};
   const route = [entry].concat(entry.fallbacks || []).find((r) => r.adapter === "claude" && r.model);
-  const def = {
+  if (!route) {
+    // No Claude route: registering the role would let Claude pick its model. Omit it and say so.
+    process.stderr.write("run-claude: omitting read-only agent " + role + ": no claude route with a model in the subagent policy\n");
+    continue;
+  }
+  agents[role] = {
     description: "Read-only " + role + ": searches and reads the tree and reports findings; never writes.",
     prompt: "You are a read-only " + role + ". Search and read as asked, report findings with file paths and quoted lines, and change nothing.",
     tools: ["Read", "Grep", "Glob"],
+    model: route.model,
   };
-  if (route) {
-    def.model = route.model;
-  }
-  agents[role] = def;
 }
-process.stdout.write(JSON.stringify(agents));
+process.stdout.write(Object.keys(agents).length ? JSON.stringify(agents) : "");
 ' "$subagent_policy") || agents_json=
     disallowed_tools=$(node -e '
 const fs = require("node:fs");
