@@ -118,11 +118,16 @@ func openTestStore(t *testing.T) *store.Store {
 
 func seedOutboxUpdate(t *testing.T, st *store.Store, bridge, extID, itemID, linkID, status, idemKey string, createdAt int64) int64 {
 	t.Helper()
+	commitSHA := ""
+	if status == contract.StatusResolved {
+		commitSHA = "abc1234deadbeef"
+	}
 	payload, err := json.Marshal(contract.UpdateRequest{
 		ExternalID:     extID,
 		Status:         status,
 		Comment:        "status " + status,
 		TillrItemID:    itemID,
+		CommitSHA:      commitSHA,
 		IdempotencyKey: idemKey,
 	})
 	if err != nil {
@@ -146,6 +151,36 @@ func seedOutboxUpdate(t *testing.T, st *store.Store, bridge, extID, itemID, link
 		t.Fatal(err)
 	}
 	return id
+}
+
+func TestOutboxRejectsResolvedWithoutCommitEvidence(t *testing.T) {
+	st := openTestStore(t)
+	payload, err := json.Marshal(contract.UpdateRequest{
+		ExternalID:     "T-missing-sha",
+		Status:         contract.StatusResolved,
+		IdempotencyKey: "resolved-no-sha",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO external_ticket_outbox (link_id,item_id,bridge_name,external_id,operation,payload_json,idempotency_key,state,attempts,next_attempt_at,last_error,created_at) VALUES ('','','fb','T-missing-sha','update',?,'resolved-no-sha','pending',0,0,'',1000)`, string(payload))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeOutboxClient{}
+	drainer, err := New(Options{Store: st, Bridge: settings.TicketBridge{Name: "fb", Mode: "outbound"}, Client: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := drainer.DrainOnce(context.Background())
+	if err != nil || result.Dead != 1 {
+		t.Fatalf("DrainOnce = %+v, %v; want one dead payload", result, err)
+	}
+	if len(client.updateCalls) != 0 {
+		t.Fatal("resolved payload without commit SHA reached adapter")
+	}
 }
 
 func TestDefaultBackoffBounds(t *testing.T) {

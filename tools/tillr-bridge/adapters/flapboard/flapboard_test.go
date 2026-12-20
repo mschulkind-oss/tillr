@@ -311,6 +311,16 @@ func TestDecodeTicketsRejectsEmptyMalformedAndMissingRequiredFields(t *testing.T
 	}
 }
 
+func TestDecodeTicketPreservesTrustAndOrigin(t *testing.T) {
+	var ticket contract.ExternalTicket
+	if err := decodeTicket([]byte(`{"id":"FB-9","kind":"bug","trust":"untrusted","origin":"external"}`), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	if ticket.Trust != "untrusted" || ticket.Origin != "external" {
+		t.Fatalf("ticket metadata = %+v", ticket)
+	}
+}
+
 func TestNormalizeEventAllowsHeartbeatAndRejectsBadPayloads(t *testing.T) {
 	if evt, err := normalizeEvent([]byte(`{"event_type":"heartbeat","cursor":"1:1"}`)); err != nil || evt.Cursor != "1:1" {
 		t.Fatalf("heartbeat = %#v, %v", evt, err)

@@ -65,7 +65,7 @@ execution = "immediate"
 		{"duplicate mode", strings.Replace(valid, `["all"]`, `["all", "all"]`, 1), "duplicate mode"},
 		{"unknown kind", strings.Replace(valid, `"bug"`, `"task"`, 1), ".kind"},
 		{"unknown trust", strings.Replace(valid, `"trusted"`, `"owner"`, 1), ".trust"},
-		{"unknown origin", strings.Replace(valid, `"local-agent"`, `"github"`, 1), ".origin"},
+		{"unknown origin", strings.Replace(valid, `"local-agent"`, `"website"`, 1), ".origin"},
 		{"unknown drain mode", strings.Replace(valid, `"all"`, `"paused"`, 1), ".drain_modes"},
 		{"unknown execution", strings.Replace(valid, `"immediate"`, `"build"`, 1), ".execution"},
 		{"unknown key", strings.Replace(valid, `execution = "immediate"`, "execution = \"immediate\"\nbogus = true", 1), ".bogus"},

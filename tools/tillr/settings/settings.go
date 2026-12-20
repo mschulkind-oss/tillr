@@ -2059,7 +2059,7 @@ func parseTicketRoute(path string, idx int, values map[string]any) (TicketRoute,
 		case "origin":
 			str, ok := val.(string)
 			if !ok || !validTicketOriginToken(str) {
-				return TicketRoute{}, refuse(key, `"local-agent", "remote-agent", "human", "external" or "*"`)
+				return TicketRoute{}, refuse(key, `"local-agent", "remote-agent", "human", "github", "flapboard", "external" or "*"`)
 			}
 			route.Origin = str
 		case "drain_modes":
@@ -2104,7 +2104,7 @@ func validTicketTrustToken(s string) bool {
 
 func validTicketOriginToken(s string) bool {
 	switch s {
-	case "*", "local-agent", "remote-agent", "human", "external":
+	case "*", "local-agent", "remote-agent", "human", "github", "flapboard", "external":
 		return true
 	default:
 		return false

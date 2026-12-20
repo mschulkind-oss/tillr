@@ -153,12 +153,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "update":
 		var r contract.UpdateRequest
 		_ = json.Unmarshal(mustJSON(payload), &r)
+		if err = r.Validate(); err != nil {
+			fmt.Fprintln(stderr, err)
+			return contract.ExitUsage
+		}
 		var url string
 		if r.Status != "" || len(r.AddLabels) > 0 || len(r.RemoveLabels) > 0 {
 			updateArgs := []string{r.ExternalID}
 			if r.Status != "" {
 				status := r.Status
-				if status == contract.StatusDeclined {
+				if status == contract.StatusWontfix || status == "declined" {
 					status = "wontfix"
 				}
 				if m, ok := cfg["status_map"].(map[string]any); ok {
@@ -535,6 +539,8 @@ func decodeTicket(raw []byte, t *contract.ExternalTicket) error {
 	t.Title = strVal(m, "title")
 	t.Body = strVal(m, "body", "description")
 	t.Kind = strVal(m, "kind", "type")
+	t.Trust = strVal(m, "trust")
+	t.Origin = strVal(m, "origin")
 	t.Status = strVal(m, "status")
 	t.Priority = strVal(m, "priority")
 	t.Reporter = strVal(m, "reporter")
