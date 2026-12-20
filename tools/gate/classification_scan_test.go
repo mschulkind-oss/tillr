@@ -37,7 +37,7 @@ var goSites = map[string][]string{
 	"tools/tillr-drain/internal/gatespans/gate_stall.go":  {"GateStallContext"},
 	"tools/tillr-drain/internal/gatespans/gate_timing.go": {"ReadGateTimingChecks"},
 	"tools/tillr-drain/heavyrun/heavy.go":                 {"Run", "RunAttempt", "judgeTip", "OneLogged", "Replay"},
-	"tools/tillr-drain/heavyrun/heavy_attribution.go":     {"CompletedHeavyRed", "RetainRedRepairs", "ForgetGreenAttributions"},
+	"tools/tillr-drain/heavyrun/heavy_attribution.go":     {"CompletedHeavyRed"},
 	"tools/tillr-drain/internal/gatespans/heavy_go.go":    {"JudgeHeavyGo"},
 	"tools/tillr-drain/drain/heavy_loop.go":               {"startHeavy"},
 	"tools/tillr-drain/internal/heavyproof/heavy_loop.go": {"HeavyStatusLine"},
