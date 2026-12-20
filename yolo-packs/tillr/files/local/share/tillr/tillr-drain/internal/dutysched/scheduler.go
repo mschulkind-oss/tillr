@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -16,35 +17,9 @@ const (
 	EventDutyDelivered = "whale.duty.delivered"
 )
 
-const SchemaDDL = `
-CREATE TABLE IF NOT EXISTS whale_duties (
-  responsibility TEXT PRIMARY KEY,
-  responder TEXT NOT NULL DEFAULT '',
-  cadence_ms INTEGER NOT NULL,
-  grace_ms INTEGER NOT NULL,
-  completion TEXT NOT NULL DEFAULT '',
-  last_progress INTEGER NOT NULL DEFAULT 0,
-  last_decision TEXT NOT NULL DEFAULT 'observe',
-  pressure TEXT NOT NULL DEFAULT 'observe',
-  quiet_until INTEGER NOT NULL DEFAULT 0,
-  oldest_actionable_subject TEXT NOT NULL DEFAULT '',
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS whale_duty_progress (
-  progress_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  responsibility TEXT NOT NULL REFERENCES whale_duties(responsibility),
-  fact_subject TEXT NOT NULL,
-  fact_at INTEGER NOT NULL,
-  advances_completion INTEGER NOT NULL DEFAULT 0,
-  recorded_at INTEGER NOT NULL
-);
-`
+const SchemaDDL = ddl.DutyDDL
 
 func init() {
-	if err := store.RegisterDDL("whale-duties", SchemaDDL); err != nil {
-		panic(err)
-	}
 	for _, kind := range []string{EventDutyDecided, EventDutyDelivered} {
 		if err := event.Register(kind, "dutysched"); err != nil {
 			panic(err)

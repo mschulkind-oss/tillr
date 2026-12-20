@@ -6,6 +6,31 @@ package ddl
 
 import "strings"
 
+const DutyDDL = `
+CREATE TABLE IF NOT EXISTS whale_duties (
+  responsibility TEXT PRIMARY KEY,
+  responder TEXT NOT NULL DEFAULT '',
+  cadence_ms INTEGER NOT NULL,
+  grace_ms INTEGER NOT NULL,
+  completion TEXT NOT NULL DEFAULT '',
+  last_progress INTEGER NOT NULL DEFAULT 0,
+  last_decision TEXT NOT NULL DEFAULT 'observe',
+  pressure TEXT NOT NULL DEFAULT 'observe',
+  quiet_until INTEGER NOT NULL DEFAULT 0,
+  oldest_actionable_subject TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS whale_duty_progress (
+  progress_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  responsibility TEXT NOT NULL REFERENCES whale_duties(responsibility),
+  fact_subject TEXT NOT NULL,
+  fact_at INTEGER NOT NULL,
+  advances_completion INTEGER NOT NULL DEFAULT 0,
+  recorded_at INTEGER NOT NULL
+);
+`
+
 const QuotaDDL = `CREATE TABLE IF NOT EXISTS backend_quota (
  backend TEXT PRIMARY KEY, command TEXT NOT NULL, observed_at INTEGER NOT NULL,
  reserve REAL NOT NULL, windows TEXT NOT NULL, error TEXT NOT NULL
