@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-bridge/contract"
 	"github.com/mschulkind-oss/tillr-item/item"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
+	"github.com/mschulkind-oss/tillr/drainstate"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -235,7 +236,31 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 		return ticketOutcome{Deduplicated: true}, nil
 	}
 
-	door := ResolveDoor(t, e.bridge.DefaultDoor)
+	door := ""
+	if len(cfg.Tickets.Routes) == 0 {
+		// Compatibility migration path for repositories that have not declared the
+		// strict policy yet. Configured repositories never authorize from labels/kinds.
+		door = ResolveDoor(t, e.bridge.DefaultDoor)
+	} else {
+		mode, err := drainstate.ActiveMode(ctx, e.store.Path())
+		if err != nil {
+			return ticketOutcome{}, fmt.Errorf("intake: active drain mode: %w", err)
+		}
+		execution, err := ResolveExecution(cfg.Tickets.Routes, t, string(mode))
+		if err != nil {
+			return ticketOutcome{}, fmt.Errorf("intake: %w", err)
+		}
+		switch execution {
+		case "immediate":
+			door = DoorRequest
+		case "roadmap":
+			door = DoorIdea
+		case "hold":
+			door = DoorTriage
+		case "disabled":
+			return ticketOutcome{Declined: true}, nil
+		}
+	}
 	title := SanitizeTitle(e.bridge.Name, t)
 	var extraCriteria []string
 

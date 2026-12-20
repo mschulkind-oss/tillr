@@ -327,9 +327,20 @@ const (
 	DefaultTicketBridgeDefaultDoor                      = "idea"
 )
 
-// Tickets configures optional external ticket bridge entries ([[tickets.bridge]], D-ETB1).
+// Tickets configures external ticket bridges and execution-routing policy.
 type Tickets struct {
 	Bridges []TicketBridge
+	Routes  []TicketRoute
+}
+
+// TicketRoute maps one ticket kind, passed trust/origin classification, and active
+// drain modes to a repository-authorized execution level.
+type TicketRoute struct {
+	Kind       string
+	Trust      string
+	Origin     string
+	DrainModes []string
+	Execution  string
 }
 
 // Enabled reports whether at least one [[tickets.bridge]] is configured.
@@ -352,6 +363,7 @@ type TicketBridge struct {
 	DefaultDoor                string
 	SyncInProgress             bool
 	AllowOutboundProjects      []string
+	AcceptedKinds              []string
 	Config                     map[string]any
 }
 
@@ -1339,6 +1351,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			}
 		}
 	}
+	if err := validateTicketPolicy(path, s.Tickets); err != nil {
+		return Settings{}, err
+	}
 	if s.Drain.ProfileSet && s.Drain.ProfilesSet {
 		return Settings{}, fmt.Errorf("%s: drain.profile and drain.profiles cannot both be set; set one", path)
 	}
@@ -1970,32 +1985,183 @@ func parseCIArgv(path, full string, val any, allowEmpty bool) ([]string, error) 
 func parseTickets(path string, values map[string]any) (Tickets, error) {
 	var cfg Tickets
 	for _, key := range keys(values) {
-		if key != "bridge" {
-			return Tickets{}, fmt.Errorf("%s: tickets.%s: expected a known tickets key (bridge)", path, key)
-		}
-		rawBridges, ok := values["bridge"].([]any)
-		if !ok {
-			return Tickets{}, fmt.Errorf("%s: tickets.bridge: expected an array of tables ([[tickets.bridge]])", path)
-		}
-		seen := make(map[string]bool, len(rawBridges))
-		cfg.Bridges = make([]TicketBridge, 0, len(rawBridges))
-		for i, raw := range rawBridges {
-			entry, ok := raw.(map[string]any)
+		switch key {
+		case "bridge":
+			rawBridges, ok := values[key].([]any)
 			if !ok {
-				return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d]: expected a table", path, i)
+				return Tickets{}, fmt.Errorf("%s: tickets.bridge: expected an array of tables ([[tickets.bridge]])", path)
 			}
-			bridge, err := parseTicketBridge(path, i, entry)
-			if err != nil {
-				return Tickets{}, err
+			seen := make(map[string]bool, len(rawBridges))
+			cfg.Bridges = make([]TicketBridge, 0, len(rawBridges))
+			for i, raw := range rawBridges {
+				entry, ok := raw.(map[string]any)
+				if !ok {
+					return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d]: expected a table", path, i)
+				}
+				bridge, err := parseTicketBridge(path, i, entry)
+				if err != nil {
+					return Tickets{}, err
+				}
+				if seen[bridge.Name] {
+					return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d].name: duplicate bridge name %q", path, i, bridge.Name)
+				}
+				seen[bridge.Name] = true
+				cfg.Bridges = append(cfg.Bridges, bridge)
 			}
-			if seen[bridge.Name] {
-				return Tickets{}, fmt.Errorf("%s: tickets.bridge[%d].name: duplicate bridge name %q", path, i, bridge.Name)
+		case "route":
+			rawRoutes, ok := values[key].([]any)
+			if !ok {
+				return Tickets{}, fmt.Errorf("%s: tickets.route: expected an array of tables ([[tickets.route]])", path)
 			}
-			seen[bridge.Name] = true
-			cfg.Bridges = append(cfg.Bridges, bridge)
+			cfg.Routes = make([]TicketRoute, 0, len(rawRoutes))
+			for i, raw := range rawRoutes {
+				entry, ok := raw.(map[string]any)
+				if !ok {
+					return Tickets{}, fmt.Errorf("%s: tickets.route[%d]: expected a table", path, i)
+				}
+				route, err := parseTicketRoute(path, i, entry)
+				if err != nil {
+					return Tickets{}, err
+				}
+				cfg.Routes = append(cfg.Routes, route)
+			}
+		default:
+			return Tickets{}, fmt.Errorf("%s: tickets.%s: expected a known tickets key (bridge or route)", path, key)
 		}
 	}
+	if err := validateTicketRoutes(path, cfg.Routes); err != nil {
+		return Tickets{}, err
+	}
 	return cfg, nil
+}
+
+func parseTicketRoute(path string, idx int, values map[string]any) (TicketRoute, error) {
+	prefix := fmt.Sprintf("tickets.route[%d]", idx)
+	refuse := func(key, expected string) error {
+		return fmt.Errorf("%s: %s.%s: expected %s", path, prefix, key, expected)
+	}
+	var route TicketRoute
+	for _, key := range keys(values) {
+		val := values[key]
+		switch key {
+		case "kind":
+			str, ok := val.(string)
+			if !ok || !validTicketKindToken(str) {
+				return TicketRoute{}, refuse(key, `"bug", "feature", "question", "unclassified" or "*"`)
+			}
+			route.Kind = str
+		case "trust":
+			str, ok := val.(string)
+			if !ok || !validTicketTrustToken(str) {
+				return TicketRoute{}, refuse(key, `"trusted", "untrusted" or "*"`)
+			}
+			route.Trust = str
+		case "origin":
+			str, ok := val.(string)
+			if !ok || !validTicketOriginToken(str) {
+				return TicketRoute{}, refuse(key, `"local-agent", "remote-agent", "human", "github", "flapboard", "external" or "*"`)
+			}
+			route.Origin = str
+		case "drain_modes":
+			modes, err := parseTicketBridgeStringSlice(path, prefix+"."+key, val)
+			if err != nil {
+				return TicketRoute{}, err
+			}
+			for _, mode := range modes {
+				if !validTicketDrainModeToken(mode) {
+					return TicketRoute{}, refuse(key, `an array containing only "all", "scoped", "only", "none" or "*"`)
+				}
+			}
+			route.DrainModes = modes
+		case "execution":
+			str, ok := val.(string)
+			if !ok || !validTicketExecution(str) {
+				return TicketRoute{}, refuse(key, `"immediate", "roadmap", "hold" or "disabled"`)
+			}
+			route.Execution = str
+		default:
+			return TicketRoute{}, refuse(key, "a known tickets.route key (kind, trust, origin, drain_modes or execution)")
+		}
+	}
+	for _, required := range []struct{ key, value string }{{"kind", route.Kind}, {"trust", route.Trust}, {"origin", route.Origin}, {"execution", route.Execution}} {
+		if required.value == "" {
+			return TicketRoute{}, refuse(required.key, "a required route value")
+		}
+	}
+	if len(route.DrainModes) == 0 {
+		return TicketRoute{}, refuse("drain_modes", "a nonempty array")
+	}
+	return route, nil
+}
+
+func validTicketKindToken(s string) bool {
+	return s == "*" || s == "bug" || s == "feature" || s == "question" || s == "unclassified"
+}
+
+func validTicketTrustToken(s string) bool {
+	return s == "*" || s == "trusted" || s == "untrusted"
+}
+
+func validTicketOriginToken(s string) bool {
+	switch s {
+	case "*", "local-agent", "remote-agent", "human", "github", "flapboard", "external":
+		return true
+	default:
+		return false
+	}
+}
+
+func validTicketDrainModeToken(s string) bool {
+	return s == "*" || s == "all" || s == "scoped" || s == "only" || s == "none"
+}
+
+func validTicketExecution(s string) bool {
+	return s == "immediate" || s == "roadmap" || s == "hold" || s == "disabled"
+}
+
+func validateTicketRoutes(path string, routes []TicketRoute) error {
+	seen := make(map[string]int)
+	for i, route := range routes {
+		modes := make(map[string]bool, len(route.DrainModes))
+		for _, mode := range route.DrainModes {
+			if modes[mode] {
+				return fmt.Errorf("%s: tickets.route[%d].drain_modes: duplicate mode %q", path, i, mode)
+			}
+			modes[mode] = true
+			for _, concreteMode := range []string{"all", "scoped", "only", "none"} {
+				if mode != "*" && mode != concreteMode {
+					continue
+				}
+				key := route.Kind + "\x00" + route.Trust + "\x00" + route.Origin + "\x00" + concreteMode
+				if previous, ok := seen[key]; ok {
+					return fmt.Errorf("%s: tickets.route[%d]: duplicate matcher (first declared at tickets.route[%d])", path, i, previous)
+				}
+				seen[key] = i
+			}
+		}
+	}
+	return nil
+}
+
+func validateTicketPolicy(path string, tickets Tickets) error {
+	kindCovered := make(map[string]bool)
+	for _, route := range tickets.Routes {
+		if route.Kind == "*" {
+			for _, kind := range []string{"bug", "feature", "question", "unclassified"} {
+				kindCovered[kind] = true
+			}
+		} else {
+			kindCovered[route.Kind] = true
+		}
+	}
+	for i, bridge := range tickets.Bridges {
+		for _, kind := range bridge.AcceptedKinds {
+			if !kindCovered[kind] {
+				return fmt.Errorf("%s: tickets.bridge[%d].accepted_kinds: kind %q has no [[tickets.route]] policy", path, i, kind)
+			}
+		}
+	}
+	return nil
 }
 
 func parseTicketBridge(path string, idx int, values map[string]any) (TicketBridge, error) {
@@ -2096,6 +2262,25 @@ func parseTicketBridge(path string, idx int, values map[string]any) (TicketBridg
 				return TicketBridge{}, err
 			}
 			bridge.AllowOutboundProjects = projects
+		case "accepted_kinds":
+			kinds, err := parseTicketBridgeStringSlice(path, prefix+"."+key, val)
+			if err != nil {
+				return TicketBridge{}, err
+			}
+			if len(kinds) == 0 {
+				return TicketBridge{}, refuse(key, "a nonempty array of kinds")
+			}
+			seen := make(map[string]bool, len(kinds))
+			for _, kind := range kinds {
+				if kind == "*" || !validTicketKindToken(kind) {
+					return TicketBridge{}, refuse(key, `an array containing "bug", "feature", "question" or "unclassified"`)
+				}
+				if seen[kind] {
+					return TicketBridge{}, refuse(key, fmt.Sprintf("unique kinds (duplicate %q)", kind))
+				}
+				seen[kind] = true
+			}
+			bridge.AcceptedKinds = kinds
 		case "config":
 			m, ok := val.(map[string]any)
 			if !ok {
@@ -2103,7 +2288,7 @@ func parseTicketBridge(path string, idx int, values map[string]any) (TicketBridg
 			}
 			bridge.Config = m
 		default:
-			return TicketBridge{}, refuse(key, "a known tickets.bridge key (name, adapter, mode, actor, env_refs, poll_interval_seconds, timeout_seconds, watch_heartbeat_seconds, watch_silence_timeout_seconds, max_outbox_attempts, default_door, sync_in_progress, allow_outbound_projects or config)")
+			return TicketBridge{}, refuse(key, "a known tickets.bridge key (name, adapter, mode, actor, env_refs, poll_interval_seconds, timeout_seconds, watch_heartbeat_seconds, watch_silence_timeout_seconds, max_outbox_attempts, default_door, sync_in_progress, allow_outbound_projects, accepted_kinds or config)")
 		}
 	}
 	if bridge.Name == "" {

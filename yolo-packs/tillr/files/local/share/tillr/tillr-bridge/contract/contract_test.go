@@ -116,7 +116,7 @@ func TestGoldenErrorDecode(t *testing.T) {
 }
 
 func TestCanonicalStatuses(t *testing.T) {
-	want := []string{"triaged", "in_progress", "needs_info", "resolved", "declined"}
+	want := []string{"triaged", "in_progress", "needs_info", "resolved", "wontfix"}
 	if len(contract.AllStatuses) != len(want) {
 		t.Fatalf("len(AllStatuses) = %d, want %d", len(contract.AllStatuses), len(want))
 	}
@@ -128,8 +128,40 @@ func TestCanonicalStatuses(t *testing.T) {
 			t.Fatalf("ValidStatus(%q) = false, want true", s)
 		}
 	}
-	if contract.ValidStatus("wontfix") || contract.ValidStatus("") {
+	if contract.ValidStatus("declined") || contract.ValidStatus("") {
 		t.Fatal("ValidStatus accepted non-canonical status")
+	}
+}
+
+func TestExternalTicketDecodesPassedTrustAndOrigin(t *testing.T) {
+	var result contract.ListResult
+	if _, err := contract.DecodeEnvelope(readGolden(t, "list.result.json"), contract.KindListResult, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tickets) != 1 || result.Tickets[0].Trust != "trusted" || result.Tickets[0].Origin != "local-agent" {
+		t.Fatalf("ticket metadata = %+v", result.Tickets)
+	}
+	var ticket contract.ExternalTicket
+	if err := json.Unmarshal([]byte(`{"external_id":"T-1","kind":"bug","trust":"untrusted","origin":"external"}`), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	if ticket.Trust != "untrusted" || ticket.Origin != "external" {
+		t.Fatalf("untrusted metadata changed: %+v", ticket)
+	}
+}
+
+func TestResolvedUpdateRequiresCommitSHA(t *testing.T) {
+	if err := (contract.UpdateRequest{Status: contract.StatusResolved}).Validate(); err == nil {
+		t.Fatal("resolved update without commit_sha was accepted")
+	}
+	if err := (contract.UpdateRequest{Status: contract.StatusResolved, CommitSHA: "abc1234"}).Validate(); err != nil {
+		t.Fatalf("resolved update with commit_sha: %v", err)
+	}
+	if err := (contract.UpdateRequest{Status: contract.StatusWontfix}).Validate(); err != nil {
+		t.Fatalf("wontfix unexpectedly requires resolved evidence: %v", err)
+	}
+	if _, err := contract.EncodeEnvelope(contract.KindUpdateRequest, contract.UpdateRequest{Status: contract.StatusResolved}, contract.EnvelopeOptions{}); err == nil {
+		t.Fatal("EncodeEnvelope accepted resolved update without commit_sha")
 	}
 }
 

@@ -390,6 +390,12 @@ func (d *Drainer) processUpdate(ctx context.Context, row outboxRow) rowResult {
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = row.IdempotencyKey
 	}
+	if err := req.Validate(); err != nil {
+		if merr := d.markDead(ctx, row, err.Error()); merr != nil {
+			return rowResult{outcome: outcomeError, err: merr}
+		}
+		return rowResult{outcome: outcomeDead}
+	}
 
 	res, err := d.client.Update(ctx, req)
 	if err != nil {

@@ -16,6 +16,8 @@
         "title": "Pre-gate fails when worktree path has spaces",
         "body": "Full Markdown description...",
         "kind": "bug",
+        "trust": "trusted",
+        "origin": "local-agent",
         "status": "open",
         "priority": "normal",
         "labels": ["gate"],

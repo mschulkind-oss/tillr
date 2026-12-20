@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/record"
@@ -57,7 +58,9 @@ const (
 	StatusInProgress = "in_progress"
 	StatusNeedsInfo  = "needs_info"
 	StatusResolved   = "resolved"
-	StatusDeclined   = "declined"
+	StatusWontfix    = "wontfix"
+	// StatusDeclined is a compatibility source name for the canonical wontfix status.
+	StatusDeclined = StatusWontfix
 )
 
 // AllStatuses lists every canonical bridge status.
@@ -66,13 +69,13 @@ var AllStatuses = []string{
 	StatusInProgress,
 	StatusNeedsInfo,
 	StatusResolved,
-	StatusDeclined,
+	StatusWontfix,
 }
 
 // ValidStatus reports whether s is one of the canonical bridge statuses.
 func ValidStatus(s string) bool {
 	switch s {
-	case StatusTriaged, StatusInProgress, StatusNeedsInfo, StatusResolved, StatusDeclined:
+	case StatusTriaged, StatusInProgress, StatusNeedsInfo, StatusResolved, StatusWontfix:
 		return true
 	default:
 		return false
@@ -199,6 +202,8 @@ type ExternalTicket struct {
 	Title      string    `json:"title"`
 	Body       string    `json:"body"`
 	Kind       string    `json:"kind"`
+	Trust      string    `json:"trust,omitempty"`
+	Origin     string    `json:"origin,omitempty"`
 	Status     string    `json:"status"`
 	Priority   string    `json:"priority"`
 	Labels     []string  `json:"labels,omitempty"`
@@ -299,6 +304,14 @@ type UpdateRequest struct {
 	IdempotencyKey   string         `json:"idempotency_key"`
 }
 
+// Validate refuses closed-loop payloads that lack their required durable evidence.
+func (r UpdateRequest) Validate() error {
+	if r.Status == StatusResolved && strings.TrimSpace(r.CommitSHA) == "" {
+		return errors.New("contract: resolved status requires commit_sha")
+	}
+	return nil
+}
+
 // UpdateResult is the payload for ticket.adapter.update-result.
 type UpdateResult struct {
 	ExternalID   string    `json:"external_id"`
@@ -353,6 +366,20 @@ type EnvelopeOptions struct {
 
 // EncodeEnvelope wraps payload in a record_version=1 record.Envelope.
 func EncodeEnvelope(kind string, payload any, opts EnvelopeOptions) ([]byte, error) {
+	if kind == KindUpdateRequest {
+		var req *UpdateRequest
+		switch typed := payload.(type) {
+		case UpdateRequest:
+			req = &typed
+		case *UpdateRequest:
+			req = typed
+		}
+		if req != nil {
+			if err := req.Validate(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("contract: marshal %s payload: %w", kind, err)
@@ -404,6 +431,13 @@ func DecodeEnvelope(raw []byte, expectedKind string, dst any) (record.Envelope, 
 	if dst != nil {
 		if err := json.Unmarshal(env.Payload, dst); err != nil {
 			return record.Envelope{}, fmt.Errorf("contract: decode %s payload: %w", env.Kind, err)
+		}
+		if env.Kind == KindUpdateRequest {
+			if req, ok := dst.(*UpdateRequest); ok {
+				if err := req.Validate(); err != nil {
+					return record.Envelope{}, err
+				}
+			}
 		}
 	}
 	return env, nil

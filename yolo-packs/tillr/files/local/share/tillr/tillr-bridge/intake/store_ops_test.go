@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,6 +234,73 @@ func TestSanitizeTitleAndComposeWords(t *testing.T) {
 	}
 	if !strings.Contains(s, "older comments truncated") {
 		t.Fatalf("expected comment truncation notice")
+	}
+}
+
+func TestIngestTicketConfiguredPolicySupersedesDirectLabels(t *testing.T) {
+	ctx := context.Background()
+	repo, st := setupUnitTestRepoAndStore(t)
+	policy := `
+[intake]
+dir = "docs/intake"
+paths = ["docs/"]
+
+[[tickets.route]]
+kind = "bug"
+trust = "trusted"
+origin = "local-agent"
+drain_modes = ["all"]
+execution = "immediate"
+`
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(Options{RepoRoot: repo, Store: st, Bridge: unitBridge("fb"), Client: &stubClient{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := eng.ingestTicket(ctx, contract.ExternalTicket{
+		ExternalID: "policy-1", Title: "Policy routes build", Body: "narrow bug", Kind: "bug",
+		Trust: "trusted", Origin: "local-agent", Labels: []string{"tillr:idea"}, Status: "open", Reporter: "agent",
+	}, nil, "", "", "1:1")
+	if err != nil || !out.Created {
+		t.Fatalf("ingest = %+v, %v", out, err)
+	}
+	var source string
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT intake_source FROM items WHERE item_id=?`, out.ItemID).Scan(&source)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if source != "request" {
+		t.Fatalf("intake_source = %q, want policy-selected request", source)
+	}
+}
+
+func TestIngestTicketUnmatchedPolicyIsConfigurationFault(t *testing.T) {
+	ctx := context.Background()
+	repo, st := setupUnitTestRepoAndStore(t)
+	policy := `
+[intake]
+dir = "docs/intake"
+paths = ["docs/"]
+[[tickets.route]]
+kind = "feature"
+trust = "trusted"
+origin = "local-agent"
+drain_modes = ["all"]
+execution = "hold"
+`
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(Options{RepoRoot: repo, Store: st, Bridge: unitBridge("fb"), Client: &stubClient{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = eng.ingestTicket(ctx, contract.ExternalTicket{ExternalID: "policy-2", Title: "Missing route", Kind: "bug", Status: "open", Reporter: "agent"}, nil, "", "", "1:2")
+	if !errors.Is(err, ErrConfigurationFault) {
+		t.Fatalf("error = %v, want configuration fault", err)
 	}
 }
 

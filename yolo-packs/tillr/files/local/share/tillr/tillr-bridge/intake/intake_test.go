@@ -931,6 +931,7 @@ func TestEchoSuppressionAndThreeLayerDedup(t *testing.T) {
 		Actor:      "user/alice",
 		Status:     contract.StatusResolved,
 		Comment:    "Thanks!",
+		CommitSHA:  "abc1234deadbeef",
 	}, contract.KindUpdateResult, &contract.UpdateResult{}); err != nil {
 		t.Fatal(err)
 	}
