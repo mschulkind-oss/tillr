@@ -3,15 +3,25 @@
   "id": "periodic-checkin",
   "kind": "meta-loop",
   "charters": ["git-lean"],
+  "responsibility": "drain-health",
+  "responder": "operator-session",
+  "cadence": "2m",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "2m", "level": "nudge"},
+    {"after": "4m", "level": "urgent"},
+    {"after": "30m", "level": "escalate"}
+  ],
+  "completion": "loop progress is healthy and ready work moves or idle capacity has an explained reason",
   "trigger": {
     "type": "schedule",
-    "interval": "30m",
-    "timer_name": "attended-drain-checkin-30m"
+    "interval": "2m",
+    "events": ["loop.progress", "backend.changed", "item.hold", "capacity.changed"]
   },
   "prose": {
     "playbook_file": "yolo-packs/tillr/skills/whale/checkin-playbook.md",
-    "summary": "Run the 6-step proactive drain diagnosis and immediate repair pass in a fresh subagent, capture stratified code-vs-doc gate CPU and goodput readings, audit priority corks and berth utilization, and re-arm the next check-in timer.",
-    "instructions": "Spawn a fresh check-in subagent distinct from the coordinating session to execute the 6-step checkin-playbook: (1) inspect trunk, consumer reports, and backend health; (2) verify berth utilization and priority order against the lane target; (3) auto-fix false waiting_on=owner holds, completed split parents, and dead-end faults; (4) audit >=4-attempt wheel-spin items and break spin loops; (5) compute stratified load-invariant gate CPU (code-touching vs doc/config-only p50, p90, over-budget rate) and spend goodput; (6) report actions taken first and re-arm the next check-in timer before closing the cycle.",
+    "summary": "Evaluate drain health and lane starvation as one unified whale duty without interrupting active work.",
+    "instructions": "On a loop, backend, hold, or capacity event, read the durable drain facts and run the first bounded repair path before briefing the attached whale. Offer the coalesced non-preemptive duty at the next safe boundary; never cancel, rank, or mutate a running item as evidence of delivery.",
     "context_inputs": [
       "lane_target",
       "policy_path",
@@ -56,13 +66,6 @@
           "corks_found",
           "actions_taken"
         ]
-      },
-      {
-        "kind": "timer_rearmed",
-        "fields": [
-          "timer_name",
-          "next_due_at"
-        ]
       }
     ],
     "postconditions": [
@@ -77,10 +80,6 @@
       {
         "id": "corks-audited",
         "predicate": "corks.audited"
-      },
-      {
-        "id": "next-timer-armed",
-        "predicate": "evidence.timer_rearmed.next_due_at > cycle.started_at"
       }
     ],
     "on_violation": "refuse-close"

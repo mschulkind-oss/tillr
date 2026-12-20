@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "trunk-roll",
+  "kind": "meta-loop",
+  "charters": ["git-lean"],
+  "responsibility": "trunk-roll",
+  "responder": "operator-session",
+  "cadence": "15m",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "15m", "level": "nudge"},
+    {"after": "30m", "level": "urgent"},
+    {"after": "60m", "level": "escalate"}
+  ],
+  "completion": "the relevant trunk tip is proved and the rolled binary matches current policy, or a named repair owns the gap",
+  "trigger": {
+    "type": "schedule",
+    "interval": "15m",
+    "events": ["land.landing", "proof.verdict", "proof.stalled", "trunk.advanced", "roll.mismatch"]
+  },
+  "prose": {
+    "summary": "Evaluate trunk proof and roll hygiene only while work is outstanding.",
+    "instructions": "Wake on landing, proof, trunk-advance, or roll-mismatch facts. Coalesce outstanding proof and roll work into one non-preemptive briefing and use the existing repair ladder.",
+    "context_inputs": ["audit_cycles", "landings", "roll facts"]
+  },
+  "mechanical": {
+    "preconditions": [{"id": "store-readable", "check": "store.accessible"}],
+    "evidence_required": [{"kind": "duty_facts", "fields": ["oldest_subject", "count", "last_progress"]}],
+    "postconditions": [{"id": "trunk-roll-owned", "predicate": "trunk.proved_or_repair_owned"}],
+    "on_violation": "refuse-close"
+  }
+}

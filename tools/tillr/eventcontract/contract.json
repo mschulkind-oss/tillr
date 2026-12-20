@@ -40,7 +40,8 @@
     },
     "tillr-drain": {
       "owners": [
-        "drain"
+        "drain",
+        "dutysched"
       ],
       "kinds": [
         "boundary.check",
@@ -277,7 +278,9 @@
         "review.reader.retry",
         "review.reader.tainted",
         "review.reader.unreadable",
-        "review.reader.verdict"
+        "review.reader.verdict",
+        "whale.duty.decided",
+        "whale.duty.delivered"
       ]
     },
     "tillr-gate": {
@@ -344,7 +347,8 @@
         "bridge"
       ],
       "kinds": [
-        "bridge.outbox-stalled"
+        "bridge.outbox-stalled",
+        "ticket.ingested"
       ]
     },
     "tillr-land": {

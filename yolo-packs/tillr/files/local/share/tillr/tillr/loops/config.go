@@ -53,6 +53,18 @@ type Config struct {
 	DeepDiveAudit  *DeepDiveAuditConfig  `json:"deep_dive_audit,omitempty"`
 	SlowCheckAudit *SlowCheckAuditConfig `json:"slow_check_audit,omitempty"`
 	DocDriftAudit  *DocDriftAuditConfig  `json:"doc_drift_audit,omitempty"`
+	Responsibility string                `json:"responsibility,omitempty"`
+	Responder      string                `json:"responder,omitempty"`
+	Cadence        string                `json:"cadence,omitempty"`
+	Grace          string                `json:"grace,omitempty"`
+	PressureSteps  []PressureStepConfig  `json:"pressure_steps,omitempty"`
+	Completion     string                `json:"completion,omitempty"`
+}
+
+// PressureStepConfig declares one age-based delivery level.
+type PressureStepConfig struct {
+	After string `json:"after"`
+	Level string `json:"level"`
 }
 
 // TriggerConfig declares when a composable loop fires.
@@ -62,6 +74,7 @@ type TriggerConfig struct {
 	TimerName     string   `json:"timer_name,omitempty"`
 	EveryLandings int      `json:"every_landings,omitempty"`
 	RuleIDs       []string `json:"rule_ids,omitempty"`
+	Events        []string `json:"events,omitempty"`
 }
 
 // ProseConfig holds natural-language guidance for the executing agent.
@@ -311,6 +324,9 @@ func (c Config) Validate() error {
 	if c.Trigger.EveryLandings < 0 {
 		return fmt.Errorf("trigger.every_landings must be >= 0, got %d", c.Trigger.EveryLandings)
 	}
+	if err := c.validateDuty(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.Prose.PlaybookFile) == "" && strings.TrimSpace(c.Prose.Instructions) == "" {
 		return errors.New("prose must specify playbook_file or instructions")
 	}
@@ -391,6 +407,43 @@ func (c Config) Validate() error {
 		if err := c.DocDriftAudit.Validate(); err != nil {
 			return fmt.Errorf("doc_drift_audit: %w", err)
 		}
+	}
+	return nil
+}
+
+func (c Config) validateDuty() error {
+	declared := c.Responsibility != "" || c.Responder != "" || c.Cadence != "" || c.Grace != "" || len(c.PressureSteps) > 0 || c.Completion != ""
+	if !declared {
+		return nil
+	}
+	if strings.TrimSpace(c.Responsibility) == "" {
+		return errors.New("duty responsibility is required")
+	}
+	if strings.TrimSpace(c.Completion) == "" {
+		return errors.New("duty completion is required")
+	}
+	cadence, err := time.ParseDuration(c.Cadence)
+	if err != nil || cadence <= 0 {
+		return fmt.Errorf("duty cadence %q must be a positive duration", c.Cadence)
+	}
+	grace, err := time.ParseDuration(c.Grace)
+	if err != nil || grace < 0 {
+		return fmt.Errorf("duty grace %q must be a non-negative duration", c.Grace)
+	}
+	last := time.Duration(-1)
+	validLevels := map[string]bool{"observe": true, "nudge": true, "urgent": true, "escalate": true}
+	for i, step := range c.PressureSteps {
+		after, err := time.ParseDuration(step.After)
+		if err != nil || after < 0 {
+			return fmt.Errorf("duty pressure_steps[%d].after %q must be a non-negative duration", i, step.After)
+		}
+		if after <= last {
+			return fmt.Errorf("duty pressure_steps[%d].after must increase", i)
+		}
+		if !validLevels[step.Level] {
+			return fmt.Errorf("duty pressure_steps[%d].level %q is invalid", i, step.Level)
+		}
+		last = after
 	}
 	return nil
 }

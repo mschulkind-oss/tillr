@@ -76,11 +76,6 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 		"corks_found": 1,
 		"actions_taken": ["retried false waiting_on=owner on item-abc"]
 	}`)
-	validTimer := json.RawMessage(`{
-		"timer_name": "attended-drain-checkin-30m",
-		"next_due_at": "2026-12-05T14:30:00Z"
-	}`)
-
 	t.Run("passes when all mechanical checkpoints are satisfied", func(t *testing.T) {
 		t.Parallel()
 		s := openTestStore(t)
@@ -92,7 +87,6 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 			"subagent_run":           validSubagent,
 			"stratified_cpu_metrics": validCPU,
 			"priority_cork_audit":    validCorks,
-			"timer_rearmed":          validTimer,
 		} {
 			if _, err := RecordEvidence(ctx, s, cycle.CycleID, kind, payload, now.Add(time.Minute)); err != nil {
 				t.Fatalf("RecordEvidence(%s): %v", kind, err)
@@ -187,21 +181,6 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 			},
 			wantFailure: "corks-audited",
 		},
-		{
-			name:        "missing timer_rearmed",
-			omitKind:    "timer_rearmed",
-			wantFailure: "evidence.timer_rearmed",
-		},
-		{
-			name: "timer_rearmed next_due_at not after cycle.started_at",
-			override: map[string]json.RawMessage{
-				"timer_rearmed": json.RawMessage(`{
-					"timer_name": "attended-drain-checkin-30m",
-					"next_due_at": "2026-12-05T14:00:00Z"
-				}`),
-			},
-			wantFailure: "next-timer-armed",
-		},
 	}
 
 	for _, tc := range refusalCases {
@@ -217,7 +196,6 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 				"subagent_run":           validSubagent,
 				"stratified_cpu_metrics": validCPU,
 				"priority_cork_audit":    validCorks,
-				"timer_rearmed":          validTimer,
 			}
 			if tc.omitKind != "" {
 				delete(evidence, tc.omitKind)

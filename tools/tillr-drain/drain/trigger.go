@@ -471,6 +471,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			l.dispatchOutsideWorkTriage(ctx)
 			return "", nil
 		case <-notifyWake:
+			l.actors.SignalWhaleDuty()
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"

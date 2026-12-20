@@ -3,6 +3,16 @@
   "id": "bug-class-audit",
   "kind": "meta-loop",
   "charters": ["*"],
+  "responsibility": "bug-class-audit",
+  "responder": "operator-session",
+  "cadence": "24h",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "24h", "level": "nudge"},
+    {"after": "48h", "level": "urgent"},
+    {"after": "72h", "level": "escalate"}
+  ],
+  "completion": "the due landing-window audit is closed with every flagged class briefed",
   "trigger": {
     "type": "schedule",
     "interval": "24h",

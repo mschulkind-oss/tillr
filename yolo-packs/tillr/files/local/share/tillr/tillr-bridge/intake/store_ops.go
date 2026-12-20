@@ -14,9 +14,18 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/drainstate"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+const EventTicketIngested = "ticket.ingested"
+
+func init() {
+	if err := event.Register(EventTicketIngested, "bridge"); err != nil {
+		panic(err)
+	}
+}
 
 type cursorState struct {
 	Cursor              string
@@ -459,6 +468,13 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 		})
 		if err != nil {
 			return err
+		}
+		ingestedPayload, err := json.Marshal(map[string]string{"bridge": e.bridge.Name, "external_id": t.ExternalID, "link_id": linkID})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{Kind: EventTicketIngested, ObjectType: "external-ticket", ObjectID: &linkID, Payload: ingestedPayload, At: now}); err != nil {
+			return fmt.Errorf("record ticket.ingested: %w", err)
 		}
 		if triageDecision != nil {
 			if err := attachTriageRoute(tx, e.bridge.Name, t.ExternalID, linkID, itemID, now); err != nil {

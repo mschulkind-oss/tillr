@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/auditsched"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
@@ -1024,7 +1025,13 @@ func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
 	}
 }
 
-func (l *Loop) startBugClassAuditActor(ctx context.Context, _ *LoopResult) func() {
+func (l *Loop) startBugClassAuditActor(ctx context.Context, result *LoopResult) func() {
+	return l.startWhaleDutyActor(ctx, result)
+}
+
+// startWhaleDutyActor evaluates every responsibility through one scheduler while
+// preserving bug-class-audit as a landing-triggered duty.
+func (l *Loop) startWhaleDutyActor(ctx context.Context, _ *LoopResult) func() {
 	actorCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 
@@ -1052,17 +1059,27 @@ func (l *Loop) startBugClassAuditActor(ctx context.Context, _ *LoopResult) func(
 			<-actorCtx.Done()
 			return
 		}
-		sched := auditsched.New(l.cfg.Root, l.cfg.Store, l.cfg.Now)
+		audit := auditsched.New(l.cfg.Root, l.cfg.Store, l.cfg.Now)
+		duties := dutysched.Scheduler{Root: l.cfg.Root, StorePath: l.cfg.Store, Now: l.cfg.Now, Deliver: func(context.Context, dutysched.Output) error { return nil }}
 		runStep := func() time.Duration {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return 0
 			}
 			l.actors.BugClassAudit.Runs.Add(1)
-			res, err := sched.Step(actorCtx)
+			nextDelay := 5 * time.Minute
+			res, err := audit.Step(actorCtx)
 			if err != nil && actorCtx.Err() == nil {
 				l.reportActorError(actorCtx, "bug-class-audit", err)
+			} else if res.NextDelay > 0 {
+				nextDelay = res.NextDelay
 			}
-			return res.NextDelay
+			dutyRes, err := duties.Step(actorCtx)
+			if err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "whale-duty", err)
+			} else if dutyRes.NextDelay > 0 && dutyRes.NextDelay < nextDelay {
+				nextDelay = dutyRes.NextDelay
+			}
+			return nextDelay
 		}
 
 		nextDelay := runStep()
@@ -1074,7 +1091,7 @@ func (l *Loop) startBugClassAuditActor(ctx context.Context, _ *LoopResult) func(
 				select {
 				case <-actorCtx.Done():
 					return
-				case <-l.actors.BugClassAuditWakeChan():
+				case <-l.actors.WhaleDutyWakeChan():
 				}
 			} else {
 				ch, stopTimer := timerFn(nextDelay)
@@ -1082,7 +1099,7 @@ func (l *Loop) startBugClassAuditActor(ctx context.Context, _ *LoopResult) func(
 				case <-actorCtx.Done():
 					stopTimer()
 					return
-				case <-l.actors.BugClassAuditWakeChan():
+				case <-l.actors.WhaleDutyWakeChan():
 					stopTimer()
 				case <-ch:
 					stopTimer()

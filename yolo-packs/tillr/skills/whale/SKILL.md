@@ -1,11 +1,11 @@
 ---
 name: whale
-description: 🐋 Operating a tillr drain under close watch (the whale's nautical operating guide). Use when a timer fires a drain check-in, when tillr-watch wakes the session, when resuming a drain after a relaunch, or when diagnosing stalled lanes, red trunks, or priority traps.
+description: 🐋 Operating a tillr drain under close watch (the whale's nautical operating guide). Use when the unified duty scheduler briefs the session, tillr-watch wakes it, or it resumes a drain, stalled lane, red trunk, or priority trap.
 ---
 
 # 🐋 The Whale — Operating an Attended `tillr` Drain
 
-The **whale** is the coordinating session that tends a repository's `tillr` drain. An **attended drain** has a present whale woken by timers and `tillr-watch`; a **lane** is one worktree berth used by one worker at a time. Where this guide and a binary's `--help` disagree, the binary is right.
+The **whale** is the coordinating session that tends a repository's `tillr` drain. An **attended drain** has a concrete responder that receives coalesced duties when actionable work ages or an event wakes the scheduler. A **lane** is one worktree berth used by one worker at a time. Where this guide and a binary's `--help` disagree, the binary is right.
 
 This skill is the generic method. Repository-specific lane targets, seat profiles, watch rules, scopes, and helper scripts belong in the repository guide, `.tillr.toml`, or queue. Read those first. Read or write `.tillr/state.db` only through `tillr` commands, never SQLite directly.
 
@@ -28,13 +28,13 @@ For a fresh session or relaunch, inspect interrupted work, backend profile/quota
 Use the harness's wake-driven background facilities, not polling loops:
 
 - Keep one `tillr-watch wait` bell armed. Re-arm exit-mode watchers with the returned `--seen-through` sequence; restart a streaming watcher when its rules change.
-- Keep one recurring 30-minute check-in timer while work remains. Stop it when the queue is empty, no lanes run, and no trunk repair or heavy proof is active; rely on event-driven wakes until new work arrives.
-- Start no extra periodic or background monitors by default.
+- Read the unified duty briefing from `tillr-drain`. It owns ticket triage, drain health, watch alerts, and trunk or roll hygiene with responsibility-specific cadence and pressure.
+- Start no independent check-in timer or reminder scheduler. `tillr-watch wait` exposes alert events and foreground delivery; it does not maintain a second whale clock.
 - Run an initial check-in immediately using [`checkin-playbook.md`](./checkin-playbook.md).
 
-## Every scheduled check-in
+## Every duty briefing
 
-**Enforce a fresh worker on every tide.** Spawn a new asynchronous subagent for each scheduled check-in; never substitute the whale's own recap, reuse a prior report, or reuse a persistent check-in agent. Give it [`checkin-playbook.md`](./checkin-playbook.md), repository operating context, and all standing Whale Check-In Guidelines from personal instructions or `AGENTS.md`. The worker runs the full diagnostic and repair pass, then returns its report. Verify that a new subagent actually ran and that the report covers the playbook's required evidence. If spawn or execution fails, report that failure plainly and diagnose the operating gap; do not label a whale-written recap as a completed check-in. Relay an action-first summary to the owner, including genuine owner decisions and open Owner Brainstorm Briefs.
+**Finish the current bounded action first.** A duty may increase pressure, but it never preempts the active whale action or changes a running item. At the next safe boundary, spawn a new asynchronous subagent for the offered responsibility; never substitute the whale's own recap, reuse a prior report, or reuse a persistent check-in agent. Give it [`checkin-playbook.md`](./checkin-playbook.md), repository operating context, and all standing Whale Check-In Guidelines from personal instructions or `AGENTS.md`. The worker runs the full diagnostic and repair pass, then returns its report. Verify that a new subagent actually ran and that the report covers the playbook's required evidence. If spawn or execution fails, report that failure plainly and diagnose the operating gap; do not label a whale-written recap as a completed check-in. Relay an action-first summary to the owner, including genuine owner decisions and open Owner Brainstorm Briefs.
 
 The check-in report must give pulse, idle-lane reasons and caps, queue runway, trunk and proof, actions, active lane progress, and generic linked consumer-ticket status. Follow the report contract and limits in the playbook; preserve upstream tracker status instead of guessing that a ticket is resolved or delivered.
 
@@ -129,7 +129,7 @@ tillr-drain loop --root "$PWD" --store "$PWD/.tillr/state.db" \
 
 ### 4. Track judge rejection and retry rates during check-ins
 
-Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main review barrier before the gate and landing. On every scheduled check-in, track both the judge rejection rate and the item retry rate alongside the standard pulse metrics:
+Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main review barrier before the gate and landing. On each drain-health duty briefing, track both the judge rejection rate and the item retry rate alongside the standard pulse metrics:
 
 - Inspect `tillr-view status --store .tillr/state.db`, `tillr-view waiting --store .tillr/state.db`, and `tillr-drain why --json` to count judge refusals (`judge-blocked`, `judge-defective`, `judge-unreadable`, `eval-failed`) and multi-attempt retries.
 - When judge rejections or retries repeat on the same refusal reason, read the worker and judge run reports under `.tillr/lanes/<item>/` (or via `tillr-trace`) and fix the root cause in the item criteria, brief template, or gate instead of retrying blindly.

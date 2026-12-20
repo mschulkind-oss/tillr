@@ -1,6 +1,6 @@
 # Check-In Subagent Playbook
 
-This playbook is executed by a fresh **check-in subagent** spawned by the whale on every scheduled drain check-in tide. Its purpose is **proactive diagnosis and immediate repair**, never a passive status recap. The whale must spawn a new asynchronous subagent for each tide, not reuse a persistent check-in agent or substitute its own recap. The report must confirm that this fresh worker ran the full six-step pass; if execution was partial or failed, state that plainly and identify what remains unchecked.
+This playbook is executed by a fresh **check-in subagent** when the unified scheduler offers the drain-health duty. Its purpose is **proactive diagnosis and immediate repair**, never a passive status recap. The whale must spawn a new asynchronous subagent for each tide, not reuse a persistent check-in agent or substitute its own recap. The report must confirm that this fresh worker ran the full six-step pass; if execution was partial or failed, state that plainly and identify what remains unchecked.
 
 ## Rules
 
@@ -87,7 +87,7 @@ Format the report using emoji-anchored Markdown headings and compact key-value l
 - 🧱 **Held above cutoff:** `<n>` held (`<by-type>`); top stuck holds diagnosed or cleared: `<item-id: action>`; uncleared: `<item-id: blocking evidence>`
 - 🧺 **Runway:** `<eligible>/<blocked>` ordinary, `<eligible>/<blocked>` express (`empty/thin/covered`)
 - 🚢 **Trunk:** `main` at `<sha>` (`+<n>` landed since last check-in; proof `<green/red>`)
-- 🔔 **Watches:** `tillr-watch` armed · configured consumer watch status · check-in timer armed
+- 🔔 **Duties:** unified scheduler active · `tillr-watch` event source and foreground delivery armed · configured consumer watch status
 
 ### 🔧 Check-In Execution
 - **Worker:** fresh asynchronous subagent spawned for this tide; `<completed six steps / partial / failed>`.

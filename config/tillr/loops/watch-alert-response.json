@@ -3,13 +3,22 @@
   "id": "watch-alert-response",
   "kind": "meta-loop",
   "charters": ["*"],
+  "responsibility": "watch-alerts",
+  "responder": "operator-session",
+  "cadence": "1ns",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "0s", "level": "urgent"}
+  ],
+  "completion": "the alert episode has a recorded disposition and the underlying condition clears or its linked item progresses",
   "trigger": {
-    "type": "watch-wake"
+    "type": "watch-wake",
+    "events": ["watch.alert.opened", "watch.alert.reopened", "watch.alert.escalated"]
   },
   "prose": {
     "playbook_file": "yolo-packs/tillr/skills/whale/alert-playbook.md",
-    "summary": "Investigate every fired alert from a tillr-watch wake, intervene on spin loops or false holds, settle/silence/ack/link every alert_id, audit each firing watch rule as clean or noisy, advance the watch cursor, and re-arm tillr-watch wait.",
-    "instructions": "Execute the 3-step alert-playbook for every fired alert_id in the wake payload: (1) read the full alert payload, inspect the subject item and its last 2-3 run reports; (2) intervene immediately on confirmed spin loops, transient item faults, or false waiting_on=owner holds, then settle, silence/ack, or link each alert_id and record a clean or noisy verdict for each fired rule_id (with a filed/linked fix item_id whenever a rule is noisy); (3) advance the tillr-watch cursor to >= seen_through_seq and re-arm tillr-watch wait before closing the cycle.",
+    "summary": "Investigate every fired alert from the unified watch-alert duty, without maintaining a second reminder clock.",
+    "instructions": "Consume the watch escalation or re-wake fact immediately, coalesce it by responsibility, and execute the alert-playbook for every fired alert_id: inspect evidence, intervene on bounded faults, record a disposition, and advance the cursor. tillr-watch exposes facts and foreground delivery; it does not schedule a periodic duplicate pass.",
     "context_inputs": [
       "alert_ids",
       "seen_through_seq",

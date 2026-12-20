@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "ticket-triage",
+  "kind": "meta-loop",
+  "charters": ["*"],
+  "responsibility": "ticket-triage",
+  "responder": "triage",
+  "cadence": "5m",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "5m", "level": "nudge"},
+    {"after": "10m", "level": "urgent"},
+    {"after": "30m", "level": "escalate"}
+  ],
+  "completion": "no untriaged ticket remains and every duplicate or unresolved link has a recorded disposition",
+  "trigger": {
+    "type": "schedule",
+    "interval": "5m",
+    "events": ["ticket.ingested"]
+  },
+  "prose": {
+    "summary": "Evaluate newly durable tickets as one coalesced non-preemptive triage duty.",
+    "instructions": "Wake on ticket.ingested and evaluate every five minutes while a ticket lacks a concrete route. Compare the full report with current work, preserve the oldest subject and backlog count, and record one of the terminal triage routes.",
+    "context_inputs": ["external_ticket_links", "external_ticket_triage", "external_ticket_outbox"]
+  },
+  "mechanical": {
+    "preconditions": [{"id": "store-readable", "check": "store.accessible"}],
+    "evidence_required": [{"kind": "duty_facts", "fields": ["oldest_subject", "count", "last_progress"]}],
+    "postconditions": [{"id": "triage-routes-complete", "predicate": "tickets.all_triaged"}],
+    "on_violation": "refuse-close"
+  }
+}

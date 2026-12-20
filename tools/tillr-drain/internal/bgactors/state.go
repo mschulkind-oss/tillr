@@ -63,7 +63,7 @@ type State struct {
 	CIWatch           Slot
 	LiveRun           Slot
 	ClosedProbe       Slot
-	BugClassAudit     Slot
+	BugClassAudit     Slot // compatibility slot; the unified whale-duty actor owns it.
 	ReadFaceTiming    ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
@@ -195,8 +195,8 @@ func (s *State) CIWatchWakeChan() <-chan struct{} {
 	return ch
 }
 
-// SignalBugClassAudit wakes the periodic bug-class-audit scheduler actor.
-func (s *State) SignalBugClassAudit() {
+// SignalWhaleDuty wakes the unified scheduler actor from any durable duty fact.
+func (s *State) SignalWhaleDuty() {
 	s.Ensure()
 	s.cacheMu.RLock()
 	ch := s.BugClassAudit.Wake
@@ -204,14 +204,20 @@ func (s *State) SignalBugClassAudit() {
 	gateland.SignalWake(ch)
 }
 
-// BugClassAuditWakeChan returns the periodic bug-class-audit actor's wake channel.
-func (s *State) BugClassAuditWakeChan() <-chan struct{} {
+// SignalBugClassAudit preserves the landing-specific compatibility wake.
+func (s *State) SignalBugClassAudit() { s.SignalWhaleDuty() }
+
+// WhaleDutyWakeChan returns the unified scheduler actor's wake channel.
+func (s *State) WhaleDutyWakeChan() <-chan struct{} {
 	s.Ensure()
 	s.cacheMu.RLock()
 	ch := s.BugClassAudit.Wake
 	s.cacheMu.RUnlock()
 	return ch
 }
+
+// BugClassAuditWakeChan preserves existing actor-test and landing wiring.
+func (s *State) BugClassAuditWakeChan() <-chan struct{} { return s.WhaleDutyWakeChan() }
 
 // SetCIWatchCancel registers the cancel function for the active CI watch actor.
 func (s *State) SetCIWatchCancel(cancel context.CancelFunc) {

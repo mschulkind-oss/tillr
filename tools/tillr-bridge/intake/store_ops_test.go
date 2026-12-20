@@ -395,6 +395,7 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 
 	var linkDir, linkStatus, linkCursor string
 	var linkActive int
+	var ingestEvents int
 	var outboxOp, outboxState, outboxPayload, outboxIdem string
 	if err := st.ReadTx(ctx, func(r *store.Reader) error {
 		if err := r.QueryRow(
@@ -403,14 +404,17 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 		).Scan(&linkDir, &linkStatus, &linkCursor, &linkActive); err != nil {
 			return err
 		}
-		return r.QueryRow(
+		if err := r.QueryRow(
 			`SELECT operation, state, payload_json, idempotency_key FROM external_ticket_outbox WHERE item_id = ?`,
 			out.ItemID,
-		).Scan(&outboxOp, &outboxState, &outboxPayload, &outboxIdem)
+		).Scan(&outboxOp, &outboxState, &outboxPayload, &outboxIdem); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'ticket.ingested' AND object_id LIKE 'lnk-gh-42-%'`).Scan(&ingestEvents)
 	}); err != nil {
 		t.Fatalf("verify sqlite rows: %v", err)
 	}
-	if linkDir != "inbound" || linkStatus != "open" || linkCursor != "c42" || linkActive != 1 {
+	if linkDir != "inbound" || linkStatus != "open" || linkCursor != "c42" || linkActive != 1 || ingestEvents != 1 {
 		t.Fatalf("unexpected link row: dir=%q status=%q cursor=%q active=%d", linkDir, linkStatus, linkCursor, linkActive)
 	}
 	wantIdem := fmt.Sprintf("tillr:triage:gh:lnk-gh-42-%s:%s:42", out.ItemID, out.ItemID)
