@@ -203,8 +203,8 @@ func LeftUndoneBriefTask(ctx LeftUndoneBriefContext) string {
 			"End with one of:\n"+
 			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share under `docs/` (such as updating a `docs/design/` doc or slice table), you must either commit that `docs/` edit on this lane before ending, defer it via `deferred_cases` in `amendment-statement.json`, or split ownership via `split-statement.json` in `%s` (instead of `amendment-statement.json`).\n"+
 			"2. If any entry is rejected: write `%s` (`{\"entries\":[{\"entry_id\":\"...\",\"status\":\"stands\"|\"rejected\",\"note\":\"...\"}]}`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
-			"3. If only the owner can decide: for a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions rather than raising raw `OBSTACLE: owner` without a draft doc; otherwise write `%s` with `\"owner\"` (and `\"owner_question\"`) or end with `OBSTACLE: owner` and `QUESTION: <question>` (reserved for non-design operational/access blockers).",
-		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath, ansPath,
+			"3. If a genuine owner choice remains, amend the owning `status: draft` (`stage: DESIGN`) design under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to conflict-whale or drain.",
+		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath,
 	)
 }
 
@@ -416,7 +416,8 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 	}
 }
 
-// MarkLeftUndoneOwner records owner escalation for pending left-undone entries and raises an owner conflict.
+// MarkLeftUndoneOwner records the answer status, then re-routes pending owner choices
+// to the design seat for a documented open question.
 func MarkLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, designRunID string, entries []item.LeftUndoneEntry, answers []item.LeftUndoneEntryAnswer, question string, at time.Time) error {
 	if _, err := item.AnswerLeftUndone(ctx, tx, item.LeftUndoneAnswerInput{
 		ItemID:      itemID,
@@ -430,13 +431,16 @@ func MarkLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, designRunID 
 	if strings.TrimSpace(question) != "" {
 		text += " Question: " + strings.TrimSpace(question)
 	}
+	text += " The design seat must resolve this from standing rulings, or amend the owning design with a contextualized Vantage OQ-* for every genuine owner-only choice."
 	return item.RecordConflict(tx, item.Conflict{
 		ConflictID:      "left-undone-" + designRunID,
 		ItemID:          itemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "owner",
-		WaitingOn:       "owner",
+		Status:          "whale",
+		WaitingOn:       "whale",
+		Mover:           "whale",
+		DesignRunID:     designRunID,
 		BlockedCriteria: []string{},
 	}, at)
 }

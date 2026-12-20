@@ -10,7 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// A run held on obstacle-owner leaves its item blocked on the owner. When a verify-triage
+// A run held on an owner obstacle leaves its item blocked on the design seat. When a verify-triage
 // fault also names that run, tillr-drain retry must supersede the run and return the item
 // to in-queue, so the loop dispatches it without a separate tillr-item state call.
 func TestRetryClearsObstacleOwnerHoldAndReturnsItemToQueue(t *testing.T) {
@@ -33,14 +33,14 @@ func TestRetryClearsObstacleOwnerHoldAndReturnsItemToQueue(t *testing.T) {
 	if err := l.markExamined(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	// The owner hold is in place before the retry: state=blocked, waiting on the owner.
+	// The abolished owner hold is represented as a design wait before retry.
 	fixtureRead(t, f, func(r *store.Reader) error {
 		var state, waiter, reason sql.NullString
 		if err := r.QueryRow(`SELECT state, json_extract(waiting_on,'$.waiter'), json_extract(waiting_on,'$.reason') FROM items WHERE item_id=?`, d.ItemID).Scan(&state, &waiter, &reason); err != nil {
 			return err
 		}
-		if state.String != "blocked" || waiter.String != "owner" || reason.String == "" {
-			t.Fatalf("before retry: state=%q waiter=%q reason=%q, want blocked on owner with a question", state.String, waiter.String, reason.String)
+		if state.String != "blocked" || waiter.String != "design" || reason.String == "" {
+			t.Fatalf("before retry: state=%q waiter=%q reason=%q, want blocked on design with a question", state.String, waiter.String, reason.String)
 		}
 		return nil
 	})

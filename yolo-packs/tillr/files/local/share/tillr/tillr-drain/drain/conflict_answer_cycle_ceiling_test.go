@@ -110,8 +110,8 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 		t.Fatalf("trunk moved at the ceiling: got %s, want %s", trunkNow, base)
 	}
 	c, ok := conflictOf(t, f, "item-a")
-	if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
-		t.Fatalf("conflict at the cycle ceiling = %+v (ok=%v), want a hold for the owner when no whale is active", c, ok)
+	if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
+		t.Fatalf("conflict at the cycle ceiling = %+v (ok=%v), want a whale hold even when no whale is attached", c, ok)
 	}
 
 	before := eventCount(t, f.storePath)

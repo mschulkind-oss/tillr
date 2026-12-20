@@ -174,8 +174,8 @@ func TestMarkLeftUndoneOwner(t *testing.T) {
 			return err
 		}
 		c := cs[itemID]
-		if c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("got Status=%q WaitingOn=%q, want owner/owner", c.Status, c.WaitingOn)
+		if c.Status != "whale" || c.WaitingOn != "whale" || !strings.Contains(c.Text, "Vantage OQ-*") {
+			t.Fatalf("got Status=%q WaitingOn=%q Text=%q, want whale with OQ instruction", c.Status, c.WaitingOn, c.Text)
 		}
 		return nil
 	}); err != nil {
@@ -218,8 +218,8 @@ func TestMarkCallOwner(t *testing.T) {
 			return err
 		}
 		c := cs[itemID]
-		if c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("got Status=%q WaitingOn=%q, want owner/owner", c.Status, c.WaitingOn)
+		if c.Status != "whale" || c.WaitingOn != "whale" || !strings.Contains(c.Text, "Vantage OQ-*") {
+			t.Fatalf("got Status=%q WaitingOn=%q Text=%q, want whale with OQ instruction", c.Status, c.WaitingOn, c.Text)
 		}
 		return nil
 	}); err != nil {

@@ -475,7 +475,7 @@ func ObstacleDesignInstruction(o Obstacle) string {
 	case ObstacleDefinition:
 		return "The worker named a definition obstacle: the item's words are wrong or contradict the tree. Amend the item's block so it is buildable as written, or object."
 	case ObstacleOwner:
-		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it from the documents by amending the block. If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
+		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it from settled documents and amend the block. If a genuine owner choice remains, amend the owning design document with a contextualized Vantage OQ-* open question and let the roadmap hold on question-open; never emit a conflict-owner or obstacle-owner hold."
 	case ObstacleSeat:
 		return "The worker named a seat obstacle: the task exceeds it. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Write the plan the worker lacks into the block, or split the item into parts a build seat can do."
 	}
@@ -489,7 +489,7 @@ func ObstacleDesignInstruction(o Obstacle) string {
 const DefinitionDesignRules = "Answer a tree-fact mismatch or missing detail in the design documents under docs/ within the settled decisions. " +
 	"Revise a `D-*` designer decision in docs/ only when the request explicitly named that `D-*` ID for revision or repository evidence shows the row is wrong, and mark the row as the designer's. " +
 	"Never alter or supersede an owner ruling (an `R-*` row, an answered `OQ-*` question, or an active decision the owner made) unless the request carries dated verbatim owner words superseding it. " +
-	"When the request collides with standing rulings or needs owner design rulings, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions and end with `NEXT-ACTOR: owner` (reserve raw `OBSTACLE: owner` without a draft design doc for genuine non-design operational/access blockers); " +
+	"When the request collides with standing rulings or needs owner design rulings, amend the owning design or author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit contextualized Vantage `OQ-*` open questions, so the roadmap holds on question-open; never emit an owner conflict hold; " +
 	"otherwise commit nothing and end with `NEXT-ACTOR: build` (the request can be built within the existing decision)."
 
 // RequestObstacleDesignInstruction is what the design seat is told to do with a worker's
@@ -504,7 +504,7 @@ func RequestObstacleDesignInstruction(o Obstacle, designProvenanceRule string) s
 	case ObstacleDefinition:
 		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. Read the whole request against `config/tillr/request-flaws.json` (P6). Edit a design document under docs/ only when a design decision is missing or changes. " + DefinitionDesignRules + noBlock + provenance + " End with `amendment-statement.json` (naming any changed `design_sections`), `split-statement.json`, `NO-AMENDMENT: <reason>`, or `OBSTACLE: owner`." + object
 	case ObstacleOwner:
-		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it in the design documents under docs/ when they settle it." + noBlock + provenance + " If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
+		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Resolve it from the design documents under docs/ when they settle it." + noBlock + provenance + " If a genuine owner choice remains, amend the owning design with a contextualized Vantage OQ-* open question and let the roadmap hold on question-open; never emit an owner conflict hold."
 	case ObstacleSeat:
 		return "The worker named a seat obstacle. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Answer on the item, write the plan the worker lacks into the design documents under docs/ when a design decision is needed, or amend/split the request." + noBlock + provenance + " End with `amendment-statement.json` (naming any changed `design_sections`), `split-statement.json`, `NO-AMENDMENT: <reason>`, or `OBSTACLE: owner`." + object
 	}

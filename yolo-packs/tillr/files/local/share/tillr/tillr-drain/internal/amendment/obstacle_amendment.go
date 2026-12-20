@@ -24,7 +24,7 @@ func ObstacleBriefTask(c item.Conflict, conflictJSONPath, durableDir string) str
 			"1. Write an amendment statement JSON (`item.AmendmentStatement`) to `%s` (naming any changed `design_sections` when a docs/ design document also changed).\n"+
 			"2. Write a split statement JSON (`item.SplitStatement`) to `%s` when F5 holds.\n"+
 			"3. End with `NO-AMENDMENT: <reason>` (or `NEXT-ACTOR: build`) when the request stands as written.\n"+
-			"4. When the request collides with standing rulings or needs owner design rulings, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions and end with `NEXT-ACTOR: owner` (or `OBSTACLE: owner` naming the doc); reserve raw `OBSTACLE: owner` (`QUESTION: <question>`) without a draft design doc for genuine non-design operational/access blockers.",
+			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. Commit the design and let the roadmap hold on question-open; never emit conflict-owner or obstacle-owner. Route access, infrastructure, and repeat-contradiction failures to conflict-whale or drain.",
 		c.ConflictID, c.RunID, conflictJSONPath, amendPath, splitPath,
 	)
 }
@@ -69,7 +69,7 @@ func ObstacleBriefSettled(durableDir string) string {
 			"- P3: Nothing is dropped and nothing is added; every non-standard criterion (c5+) must be `keep`, `replace`, or `move`.\n"+
 			"- P6: Read the whole request against `config/tillr/request-flaws.json`, not only the reported sentence.\n"+
 			"- Edit a design document under docs/ only when a design decision is missing or changes (§6.4); cite any changed sections in `design_sections`.\n"+
-			"- On a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with Vantage `OQ-*` open questions rather than raising raw `OBSTACLE: owner` without a draft doc (reserve raw `OBSTACLE: owner` for non-design operational/access blockers).\n"+
+			"- On a design/ruling collision, amend the owning `status: draft` (`stage: DESIGN`) design under `docs/design/` and commit contextualized Vantage `OQ-*` open questions for genuine owner decisions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner.\n"+
 			"- Write `amendment-statement.json` to `%s`, `split-statement.json` to `%s`, or end with `NO-AMENDMENT: <reason>` / `NEXT-ACTOR: build` or `OBSTACLE: owner` / `NEXT-ACTOR: owner`.",
 		OutputPath(durableDir), SplitOutputPath(durableDir),
 	)

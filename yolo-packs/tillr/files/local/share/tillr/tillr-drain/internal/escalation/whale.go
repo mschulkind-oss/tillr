@@ -23,12 +23,14 @@ const (
 	Owner = "owner"
 )
 
-// Input is what RouteEscalation decides from. OwnerOnly marks an escalation only
-// the owner can answer (an access obstacle, a published owner question). Whale is
+// Input is what RouteEscalation decides from. OwnerOnly is retained for callers
+// handling legacy reports; current conflict routing never promotes it to an owner hold.
+// Question routes a conflict that already names a committed Vantage question. Whale is
 // the answer WhaleActive gave for this store.
 type Input struct {
 	OwnerOnly bool
 	Whale     bool
+	Question  bool
 }
 
 // Route is the conflict disposition an escalation lands on.
@@ -38,14 +40,13 @@ type Route struct {
 	Mover     string
 }
 
-// RouteEscalation walks worker -> designer -> whale (if active) -> owner for an
-// escalation that has already passed the worker and designer rungs. An owner-only
-// escalation, or one with no active whale, goes straight to the owner.
+// RouteEscalation walks conflict failures to the whale. The question exception is
+// not an owner conflict: it points at a committed OQ-* and is held as question-open.
 func RouteEscalation(in Input) Route {
-	if in.Whale && !in.OwnerOnly {
-		return Route{Status: Whale, WaitingOn: Whale, Mover: Whale}
+	if in.Question {
+		return Route{Status: "question", WaitingOn: Owner, Mover: ""}
 	}
-	return Route{Status: Owner, WaitingOn: Owner, Mover: Owner}
+	return Route{Status: Whale, WaitingOn: Whale, Mover: Whale}
 }
 
 // WhaleActive reports whether a whale session is attached: some delivery_cursors
@@ -160,8 +161,8 @@ func PromoteWhaleBound(ctx context.Context, storePath string, now time.Time, bou
 			if finished {
 				continue
 			}
-			route := RouteEscalation(Input{})
-			cur.Status, cur.WaitingOn, cur.Mover = route.Status, route.WaitingOn, route.Mover
+			cur.Status, cur.WaitingOn, cur.Mover = "raised", "design", ""
+			cur.Text += "\n\nThe whale escalation made no progress; route it to the design seat to amend the owning design document or author a contextualized Vantage OQ-* for any genuine owner decision."
 			if err := item.RecordConflict(tx, cur, now); err != nil {
 				return err
 			}

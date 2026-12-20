@@ -59,7 +59,8 @@ func TestObstacleBriefBuilders(t *testing.T) {
 		"amendment-statement.json",
 		"split-statement.json",
 		"NO-AMENDMENT:",
-		"OBSTACLE: owner",
+		"Vantage `OQ-*`",
+		"question-open",
 		"design_sections",
 	} {
 		if !strings.Contains(task, want) {

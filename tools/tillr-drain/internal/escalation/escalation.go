@@ -28,7 +28,7 @@ func BuildOwnerOptions(itemID, reason string) []string {
 // post-commit dispatch via tillr notify.
 func PromoteOwnerHoldInTx(ctx context.Context, tx *store.Tx, itemID, reason, evidence string, options []string, now time.Time) (*notify.OwnerEscalationNotice, error) {
 	if strings.TrimSpace(reason) == "" {
-		reason = "obstacle-owner"
+		reason = "obstacle-access"
 	}
 	if strings.TrimSpace(evidence) == "" {
 		evidence = fmt.Sprintf("item %s is held on owner (%s)", itemID, reason)

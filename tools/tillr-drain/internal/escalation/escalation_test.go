@@ -88,7 +88,7 @@ func TestBoundaryNoSplitPresentationFollowsTheLadder(t *testing.T) {
 		t.Errorf("whale active: %q, %q", class, mover)
 	}
 	class, _, mover = BoundaryNoSplitPresentation(RouteEscalation(Input{}), "item-x", "")
-	if class != "needs you" || !strings.HasPrefix(mover, "owner; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
+	if class != "waits on work" || !strings.HasPrefix(mover, "whale; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
 		t.Errorf("no whale: %q, %q", class, mover)
 	}
 }

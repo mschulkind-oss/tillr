@@ -16,7 +16,7 @@ import (
 // attempt, leave the item blocked on the owner (compliance-repeat). The operator's retry of
 // the latest run must clear the owner hold and supersede the stale raised conflict, so the
 // planner dispatches the item instead of refusing with "waiting on the design seat".
-func TestRetryClearsOwnerHoldOverStaleRaisedConflict(t *testing.T) {
+func TestRetryRefusesRetiredOwnerHoldOverStaleRaisedConflict(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
 	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
@@ -48,34 +48,30 @@ func TestRetryClearsOwnerHoldOverStaleRaisedConflict(t *testing.T) {
 		if err := r.QueryRow(`SELECT state, json_extract(waiting_on,'$.waiter') FROM items WHERE item_id=?`, d.ItemID).Scan(&state, &waiter); err != nil {
 			return err
 		}
-		if state.String != "blocked" || waiter.String != "owner" {
-			t.Fatalf("before retry: state=%q waiter=%q, want blocked on owner", state.String, waiter.String)
+		if state.String != "blocked" || waiter.String != "design" {
+			t.Fatalf("before retry: state=%q waiter=%q, want blocked on design", state.String, waiter.String)
 		}
 		return nil
 	})
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := AuthorizeRetry(ctx, tx, RetryRequest{ItemID: d.ItemID, RunID: runID, By: "whale", Why: "compliance repeat was a false positive", At: at.Add(3 * time.Minute)})
-		return err
-	})
-	fixtureRead(t, f, func(r *store.Reader) error {
-		var state string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, d.ItemID).Scan(&state); err != nil {
-			return err
-		}
-		if state != "in-queue" {
-			t.Fatalf("after retry: state=%q, want in-queue", state)
-		}
-		c, err := item.ReadConflicts(r)
-		if err != nil {
-			return err
-		}
-		if got := c[d.ItemID]; got.Status == "raised" || got.Status == "awaiting" {
-			t.Fatalf("after retry: stale conflict %s still %s", got.ConflictID, got.Status)
+		if err == nil {
+			t.Fatal("expected design-owned conflict to reject a retry command")
 		}
 		return nil
 	})
-	if got := planFor(t, l, d.ItemID).Action; got != ActionRetry {
-		t.Fatalf("after retry: planner action=%v, want ActionRetry", got)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state, waiter string
+		if err := r.QueryRow(`SELECT state, json_extract(waiting_on,'$.waiter') FROM items WHERE item_id=?`, d.ItemID).Scan(&state, &waiter); err != nil {
+			return err
+		}
+		if state != "blocked" || waiter != "design" {
+			t.Fatalf("after retry refusal: state=%q waiter=%q, want blocked/design", state, waiter)
+		}
+		return nil
+	})
+	if got := planFor(t, l, d.ItemID); got.Reason == ReasonConflictOwner || got.Reason == ReasonObstacleOwner {
+		t.Fatalf("planner emitted retired owner reason: %+v", got)
 	}
 }
 

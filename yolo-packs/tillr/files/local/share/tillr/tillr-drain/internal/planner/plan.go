@@ -1740,7 +1740,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}); err != nil {
 						return nil, nil, storelog.ReadFailure(err)
 					}
-					// A conflict owns its wait, so waiting alone misses an owner block.
+					// A conflict owns its wait, so waiting alone misses a legacy owner block.
 					// Neither review answers it. Let the workflow settle or release below.
 					ownerBlocked := item.State == lifecycleFor(def, item.Kind).Blocked && p.Conflicts[item.ItemID].WaitingOn == "owner"
 					canReview := !waiting && !ownerBlocked && p.lands() && p.heldByDispatchScope(item) == ""
@@ -1763,7 +1763,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					// Without a workflow there is nothing to release below. Keep the
 					// candidate for design review rather than judging it before the owner answers.
 					if ownerBlocked && len(entries) > 0 && decision.Action == runhistory.ActionJudge && work.Decision.Workflow == nil {
-						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictOwner
+						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictWhale
 						identifyDecision(&decision)
 					}
 					if len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && (evaluatorNode(decision) || judgeStageNext(decision)))) {
@@ -2559,9 +2559,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.Action = drainmodel.ActionHold
 						decision.RunRequest = nil
 						if cause == conflictOwnerHoldCause {
-							// The same conflict at the same digest is already held for the owner:
-							// keep that hold as it is rather than fault the item.
-							decision.Reason = drainmodel.ReasonConflictOwner
+							// Preserve the repeat condition as a legacy conflict input, but never
+							// emit another owner hold.
+							decision.Reason = drainmodel.ReasonConflictWhale
 						} else {
 							decision.Reason = runhistory.ReasonSettleFailed + ": " + refErr.Error()
 						}
@@ -7952,8 +7952,8 @@ func pickDesigner(latest *desk.LastDesigner, saved []*desk.LastDesigner, req *ru
 }
 
 // checkHoldRepeatDigest answers the cause of the first active hold that already records headSHA
-// as its input digest, with the refusal naming it; a duplicate conflict-owner hold is
-// idempotent, so callers keep the existing hold instead of treating the refusal as a fault.
+// as its input digest, with the refusal naming it. A duplicate legacy owner hold remains
+// idempotent, while new decisions route to the whale.
 func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) (string, error) {
 	for _, cause := range []string{item.HoldCauseConflictOwner, item.HoldCauseConflictDesign, item.HoldCauseGateStall} {
 		if err := item.CheckRepeatInputDigest(r, itemID, cause, headSHA); err != nil {

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -93,7 +94,7 @@ func TestReportedBlockSnapshotsConflictProvenance(t *testing.T) {
 			if !ok {
 				t.Fatal("no conflict recorded")
 			}
-			if c.ObstacleKind != "definition" || c.Mover != "owner" {
+			if c.ObstacleKind != "definition" || c.Mover != "" || c.WaitingOn != "design" || c.Status != "raised" {
 				t.Fatalf("kind/mover: %+v", c)
 			}
 			if wantBy := map[bool]string{true: "operator"}[tc.filed]; c.FiledBy != wantBy {
@@ -161,11 +162,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "owner",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "owner",
-			wantSeat:      "owner",
+			wantSeat:      "design",
 		},
 		{
 			name:          "filed-blind-operator-attended",
@@ -174,11 +175,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "whale",
-			wantWaitingOn: "whale",
-			wantMover:     "whale",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "operator",
-			wantSeat:      "whale",
+			wantSeat:      "design",
 		},
 		{
 			name:           "filed-blind-operator-unattended",
@@ -187,11 +188,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:          "build the thing",
 			report:         "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
 			foregroundNull: true,
-			wantStatus:     "owner",
-			wantWaitingOn:  "owner",
-			wantMover:      "owner",
+			wantStatus:     "raised",
+			wantWaitingOn:  "design",
+			wantMover:      "",
 			wantFiledBy:    "operator",
-			wantSeat:       "owner",
+			wantSeat:       "design",
 		},
 		{
 			name:          "filed-blind-unknown-attended",
@@ -200,11 +201,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "whale",
-			wantWaitingOn: "whale",
-			wantMover:     "whale",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "",
-			wantSeat:      "whale",
+			wantSeat:      "design",
 		},
 		{
 			name:          "filed-blind-unknown-unattended",
@@ -212,11 +213,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			filedBy:       "",
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "owner",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "",
-			wantSeat:      "owner",
+			wantSeat:      "design",
 		},
 		{
 			name:          "filed-named-owner-ruling-operator-attended",
@@ -225,11 +226,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "please overturn R-OD1",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "whale",
-			wantWaitingOn: "whale",
-			wantMover:     "whale",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "operator",
-			wantSeat:      "whale",
+			wantSeat:      "design",
 		},
 		{
 			name:          "filed-named-owner-ruling-operator-unattended",
@@ -237,11 +238,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			filedBy:       "operator",
 			words:         "please overturn R-OD1",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "owner",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
 			wantFiledBy:   "operator",
-			wantSeat:      "owner",
+			wantSeat:      "design",
 		},
 		{
 			name:          "filed-named-owner-ruling-owner",
@@ -273,10 +274,10 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			filed:         false,
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "owner",
-			wantSeat:      "owner",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
+			wantSeat:      "design",
 		},
 		{
 			name:          "doc-backed-designer-only",
@@ -392,8 +393,40 @@ func TestConflictDecisionHistoricalFallbackWithoutMover(t *testing.T) {
 		Mover:       "",
 	}
 	d := p.ConflictDecision(itemRow{ItemID: "item-1"}, c)
-	if d.Reason != ReasonConflictOwner || d.Seat != "owner" || d.DeferredBy != "run-design-1" {
-		t.Fatalf("historical fallback = %+v", d)
+	if d.Reason == ReasonConflictOwner || d.Seat != "design" || d.Action != ActionHold {
+		t.Fatalf("historical fallback did not route to design: %+v", d)
+	}
+}
+
+func TestConflictAndObstacleRoutingNeverEmitOwnerHolds(t *testing.T) {
+	t.Parallel()
+	p := &planner{}
+	for _, authority := range []string{"designer", "owner"} {
+		c := item.Conflict{
+			ConflictID: "conflict-" + authority,
+			ItemID:     "item-" + authority,
+			RunID:      "run-" + authority,
+			Status:     "owner",
+			WaitingOn:  "owner",
+			CitedDecisions: []item.CitedDecision{{
+				ID: "decision", Authority: authority,
+			}},
+		}
+		d := p.ConflictDecision(itemRow{ItemID: c.ItemID}, c)
+		if d.Reason == ReasonConflictOwner || d.Seat == "owner" {
+			t.Fatalf("%s conflict emitted an owner hold: %+v", authority, d)
+		}
+	}
+
+	for _, kind := range []string{ObstacleOwner, ObstacleAccess} {
+		fields := map[string]string{"QUESTION": "Which mode?"}
+		if kind == ObstacleAccess {
+			fields = map[string]string{"MISSING": "API_TOKEN", "EVIDENCE": "credential unavailable"}
+		}
+		h := obstacles.NewHold("item-1", "run-1", kind, fields, nil, "", nil)
+		if h.ReasonCode() == ReasonObstacleOwner || h.Mover == "owner" {
+			t.Fatalf("%s obstacle emitted an owner hold: %+v", kind, h)
+		}
 	}
 }
 
@@ -407,8 +440,8 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 	}
 	ownerConflict := item.Conflict{ConflictID: "conflict-2", ItemID: "item-1", RunID: "run-1", Status: "owner", WaitingOn: "owner", Mover: "owner", DesignRunID: "run-design-1"}
 	od := p.ConflictDecision(itemRow{ItemID: "item-1"}, ownerConflict)
-	if od.Reason != ReasonConflictOwner || od.Seat != "owner" || od.DeferredBy != "run-design-1" {
-		t.Fatalf("owner conflict decision with mover = %+v", od)
+	if od.Reason == ReasonConflictOwner || od.Seat != "design" {
+		t.Fatalf("legacy owner conflict did not route to design: %+v", od)
 	}
 }
 
@@ -489,10 +522,7 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing conflict")
 			}
-			want := "owner"
-			if whale {
-				want = "whale"
-			}
+			want := "whale"
 			if c.Status != want || c.WaitingOn != want || c.Mover != want {
 				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
 			}
@@ -526,10 +556,7 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing conflict")
 			}
-			want := "owner"
-			if whale {
-				want = "whale"
-			}
+			want := "whale"
 			if c.Status != want || c.WaitingOn != want || c.Mover != want {
 				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
 			}
@@ -543,10 +570,7 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 			c := item.Conflict{ConflictID: "c-rep", ItemID: id, Status: "raised", WaitingOn: "design"}
 			mark := designUnanswered{RunID: "run-d2", Cause: designCauseMissingActor}
 			l.routeDesignRepeat(ctx, &c, &mark, "run-d1")
-			want := "owner"
-			if whale {
-				want = "whale"
-			}
+			want := "whale"
 			if c.Status != want || c.WaitingOn != want || c.Mover != want {
 				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
 			}

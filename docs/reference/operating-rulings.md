@@ -233,8 +233,8 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   `defect-*`) remain freely rankable above (`< "r-"`), below (`> "r-"`), or anchored before a
   roadmap item (recomputed alongside that roadmap item on `sync`).
 
-### 2.6 Consumer ticket priority and typed owner waits
-*Settled 2026-12-18.* High and critical consumer tickets jump strictly above internal roadmap work, with normal consumer fixes right behind them. Design and policy questions route to tracked design-doc open questions (`OQ-*`). External resource or access waits route to named outside-condition holds that identify the resource (see [Outside-condition holds](../design/tillr-outside-condition-holds.md)). Never use an opaque `obstacle-owner` hold as a catch-all. See [Authority, not approval](./authority-not-approval.md).
+### 2.6 Consumer ticket priority and tracked open questions
+*Settled 2026-12-18, updated 2026-12-19.* High and critical consumer tickets jump strictly above internal roadmap work, with normal consumer fixes right behind them. Design and policy questions route to contextualized `OQ-*` open questions in the owning design document and hold only on `question-open`. External resource or access waits route to named outside-condition holds or drain and whale handlers that identify the resource (see [Outside-condition holds](../design/tillr-outside-condition-holds.md)). Never emit `conflict-owner` or `obstacle-owner`, including as an access fallback. See [Authority, not approval](./authority-not-approval.md).
 
 ---
 
@@ -320,19 +320,24 @@ triage queue.
 
 *Enforced by:* `tools/tillr-scenario` and the native backend design/implementation.
 
-### 3.6 Unified escalation ladder and complete state-handler map
-*Settled 2026-12-04.*
+### 3.6 Conflict and obstacle routing without owner holds
+*Settled 2026-12-04, updated 2026-12-19 to supersede the prior owner rung.*
 
-- **One escalation ladder for virtually all conflict and hold paths:** Route non-trivial holds and
-  conflicts along `worker → designer → whale (if active/available) → owner`, rather than jumping
-  directly to `WaitingOn = "owner"` (`conflict-owner`). Only genuine owner-only decisions (such as
-  unrecorded product/architecture choices or explicit access/credential prompts) skip directly to
-  the owner; `whale` is a distinct rung rather than overloading `conflict-owner`.
+- **Every conflict and obstacle has a fixable next path:** A conflict citing only designer decisions
+  (`D-*`, `authority: "designer"`) goes directly to the design seat. Genuine owner-decision
+  conflicts, including verbatim `R-*` owner rulings or unresolved product choices, first go to the
+  design seat to amend the owning design and author a contextualized `OQ-*` open question with the
+  decision, alternatives, and consequences. The item then waits in Vantage only on `question-open`.
+- **Mechanical failures never become owner decisions:** Infrastructure, access, missing-document,
+  repeat-contradiction, and other machinery failures route to `conflict-whale` or `drain`.
+  `conflict-owner` and `obstacle-owner` are retired hold reasons and must have no live emitter.
+- **Owner ruling, verbatim:** "Yes, let's get rid of conflict owner. Let's get rid of obstacle owner. Whatever tries to blame it on me with no path for me to fix it, figure out how to get every single one of those paths into an open question on the roadmap. Like, there is no other choice &#8212; like if you think that it needs to go to the owner, it must go to the roadmap. There isn't a way to say otherwise."
 - **Complete state-and-transition diagram with a named executable handler for every non-terminal
   state:** We must know every item, conflict, and hold path well enough to draw one clear diagram
   of all states and transitions and directly name the live handler (`drain`, `worker`, `designer`,
-  `whale`, or `owner`) for every non-terminal state. No non-terminal state may declare a prose-only
-  `drain` mover without a verified executable transition in `tillr-drain loop`.
+  or `whale`) for every non-terminal conflict or obstacle state. A committed open question remains
+  a `question-open` Vantage hold, not an owner conflict hold. No non-terminal state may declare a
+  prose-only `drain` mover without a verified executable transition in `tillr-drain loop`.
 
 *Enforced by:* [The escalation ladder](../design/escalation-ladder.md),
 [Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md),

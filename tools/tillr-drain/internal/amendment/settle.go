@@ -427,7 +427,8 @@ func MarkCallOwnerStatus(ctx context.Context, tx *store.Tx, call item.RewriteCal
 	return err
 }
 
-// MarkCallOwner settles a pending rewrite call as "owner" and records an owner conflict.
+// MarkCallOwner settles a pending rewrite call as "owner" and re-routes the report to
+// the design seat so a genuine owner choice becomes a contextualized open question.
 func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, designRunID, question string, at time.Time) error {
 	at = at.UTC()
 	if err := MarkCallOwnerStatus(ctx, tx, call, designRunID, at); err != nil {
@@ -437,13 +438,16 @@ func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, des
 	if strings.TrimSpace(question) != "" {
 		text += " Question: " + strings.TrimSpace(question)
 	}
+	text += " The design seat must resolve this from standing rulings, or amend the owning design with a contextualized Vantage OQ-* and context for every genuine owner-only choice."
 	return item.RecordConflict(tx, item.Conflict{
 		ConflictID:      "rewrite-call-" + call.CallID,
 		ItemID:          call.ItemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "owner",
-		WaitingOn:       "owner",
+		Status:          "whale",
+		WaitingOn:       "whale",
+		Mover:           "whale",
+		DesignRunID:     designRunID,
 		BlockedCriteria: []string{},
 	}, at)
 }

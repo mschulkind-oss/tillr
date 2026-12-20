@@ -402,14 +402,14 @@ func TestFreshAttemptConflictParksForOwnerRegardlessOfBlockDesignSeatOrHunks(t *
 				t.Fatal(err)
 			}
 
-			// Must park for owner (conflict-owner) even though body_ref and design seat are present.
+			// Mechanical repeat failures route to the whale, even when a design seat exists.
 			c := itemConflict(t, f)
-			if c.WaitingOn != "owner" || c.Status != "owner" {
-				t.Fatalf("expected owner park after fresh attempt conflict, got %+v", c)
+			if c.WaitingOn != "whale" || c.Status != "whale" {
+				t.Fatalf("expected whale park after fresh attempt conflict, got %+v", c)
 			}
 			next := mustPlan(t, l)[0].decision
-			if next.Action == ActionDispatch || next.Reason != ReasonConflictOwner {
-				t.Fatalf("expected conflict-owner hold with no further dispatch, got %+v", next)
+			if next.Action != ActionHold || next.Reason != ReasonConflictWhale {
+				t.Fatalf("expected conflict-whale hold with no further dispatch, got %+v", next)
 			}
 		})
 	}
@@ -446,8 +446,8 @@ func TestConflictsBeforeRetryDoNotCountTowardRestart(t *testing.T) {
 		}
 	}
 	held := mustPlan(t, l)[0].decision
-	if held.Action != ActionHold || held.Reason != ReasonConflictOwner {
-		t.Fatalf("expected conflict-owner hold at end of cycle 1, got %+v", held)
+	if held.Action != ActionHold || held.Reason != ReasonConflictWhale {
+		t.Fatalf("expected conflict-whale hold at end of cycle 1, got %+v", held)
 	}
 	latestRun := itemConflict(t, f).RunID
 

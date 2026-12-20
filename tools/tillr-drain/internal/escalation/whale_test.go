@@ -3,6 +3,7 @@ package escalation
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +18,9 @@ func TestRouteEscalation(t *testing.T) {
 		want Route
 	}{
 		{"whale active", Input{Whale: true}, Route{"whale", "whale", "whale"}},
-		{"no whale falls through", Input{}, Route{"owner", "owner", "owner"}},
-		{"owner-only skips an active whale", Input{OwnerOnly: true, Whale: true}, Route{"owner", "owner", "owner"}},
+		{"no whale stays on the whale", Input{}, Route{"whale", "whale", "whale"}},
+		{"owner-only legacy input stays on the whale", Input{OwnerOnly: true, Whale: true}, Route{"whale", "whale", "whale"}},
+		{"committed question uses question route", Input{Question: true}, Route{"question", "owner", ""}},
 	} {
 		if got := RouteEscalation(tc.in); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
@@ -97,8 +99,8 @@ func TestPromoteWhaleBoundPromotesOnlyAfterBound(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if c := conflicts["item-w"]; c.Status != "owner" || c.WaitingOn != "owner" || c.Mover != "owner" {
-		t.Fatalf("promoted conflict = %+v", c)
+	if c := conflicts["item-w"]; c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || !strings.Contains(c.Text, "Vantage OQ-*") {
+		t.Fatalf("re-routed conflict = %+v", c)
 	}
 	if got, err := PromoteWhaleBound(ctx, path, start.Add(2*WhaleEscalationBound), 0); err != nil || len(got) != 0 {
 		t.Fatalf("second promotion: %v %v", got, err)
@@ -202,8 +204,8 @@ func TestPromoteWhaleBoundSkipsTerminalItems(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if c := conflicts["item-active"]; c.Status != Owner || c.WaitingOn != Owner {
-			t.Fatalf("item-active conflict = %+v, want owner", c)
+		if c := conflicts["item-active"]; c.Status != "raised" || c.WaitingOn != "design" {
+			t.Fatalf("item-active conflict = %+v, want design", c)
 		}
 		for _, id := range []string{"item-resolved", "item-closed", "item-landed"} {
 			if c := conflicts[id]; c.Status != Whale {

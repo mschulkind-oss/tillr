@@ -26,16 +26,16 @@ func TestNewHoldFormatsEveryObstacleKind(t *testing.T) {
 			fields:        map[string]string{"MISSING": "AWS_PROFILE host credential for staging S3", "EVIDENCE": "aws sts get-caller-identity exited 253: Unable to locate credentials"},
 			wantReason:    "obstacle-access",
 			wantWhySub:    []string{"AWS_PROFILE host credential for staging S3", "Unable to locate credentials"},
-			wantMoverPref: "owner; ",
-			wantMoverSub:  "grant the access or answer with tillr drain retry",
+			wantMoverPref: "drain; ",
+			wantMoverSub:  "resolve the external access condition",
 		},
 		{
 			kind:          "owner",
 			fields:        map[string]string{"QUESTION": "Which exit code should unknown flags return?"},
-			wantReason:    "obstacle-owner",
+			wantReason:    "conflict-design",
 			wantWhySub:    []string{"Which exit code should unknown flags return?"},
-			wantMoverPref: "owner; ",
-			wantMoverSub:  "answer the question",
+			wantMoverPref: "design; ",
+			wantMoverSub:  "contextualized Vantage OQ-*",
 		},
 		{
 			kind:          "trunk",
@@ -262,12 +262,12 @@ func TestReadOmitsCloseRemedyWhenItemHasLandedRow(t *testing.T) {
 			if strings.Contains(got, "close") {
 				t.Errorf("%s still offers close after landed row: %q", id, got)
 			}
-			if !strings.Contains(got, "tillr drain retry --item "+id) {
+			if id == "item-landed-def" && !strings.Contains(got, "tillr drain retry --item "+id) {
 				t.Errorf("%s missing working retry command: %q", id, got)
 			}
 		}
-		if !strings.Contains(active["item-refused"].MoverText(), "tillr item close --item item-refused") {
-			t.Errorf("unlanded item lost close remedy: %q", active["item-refused"].MoverText())
+		if strings.Contains(active["item-refused"].MoverText(), "obstacle-owner") {
+			t.Errorf("unlanded owner obstacle emitted retired hold: %q", active["item-refused"].MoverText())
 		}
 		return nil
 	}); err != nil {

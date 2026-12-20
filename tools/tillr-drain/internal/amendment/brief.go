@@ -30,9 +30,7 @@ func BriefTask(ctx BriefContext) string {
 			"2. Write a split statement JSON (`item.SplitStatement`) to `%s` when F5 holds or the candidate must be carved.\n"+
 			"3. Answer no-change when the request is right as written by ending your report with:\n"+
 			"   NO-AMENDMENT: <non-empty reason>\n"+
-			"4. When the request collides with standing rulings or needs owner design rulings, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions and end with `NEXT-ACTOR: owner` (or `OBSTACLE: owner` naming the doc). Reserve raw `OBSTACLE: owner` without a draft design doc for genuine non-design operational/access/account blockers:\n"+
-			"   OBSTACLE: owner\n"+
-			"   QUESTION: <question for the owner>",
+			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap then holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to conflict-whale or drain.",
 		ctx.Call.CallID, ctx.Call.Caller, strings.Join(ctx.Call.Flaws, ", "), amendPath, splitPath,
 	)
 }
@@ -97,7 +95,7 @@ func BriefSettled(durableDir string) string {
 			"- P1: Saved request words never change; every `readings[].quote` must match the saved words byte for byte.\n"+
 			"- P3: Nothing is dropped and nothing is added; every non-standard criterion (c5+) must be `keep`, `replace`, or `move` (when deferring cases with `deferred_cases` and mandatory `remaining_followup`).\n"+
 			"- Standard criteria (c1–c4) and verdict-frozen criteria may not be replaced.\n"+
-			"- On a design/ruling collision, author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with explicit Vantage `OQ-*` open questions rather than wedging on a raw `OBSTACLE: owner` without a draft doc (reserve raw `OBSTACLE: owner` for non-design operational/access blockers).\n"+
+			"- On a design/ruling collision, amend the owning design and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner.\n"+
 			"- Write `amendment-statement.json` to `%s`, `split-statement.json` to `%s`, or end with `NO-AMENDMENT: <reason>` or `OBSTACLE: owner`.",
 		OutputPath(durableDir), SplitOutputPath(durableDir),
 	)

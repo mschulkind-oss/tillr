@@ -605,8 +605,8 @@ func TestContractEveryNonTerminalStateHasExecutableHandler(t *testing.T) {
 	if whaleRoute.WaitingOn != escalation.Whale || whaleRoute.Status != "whale" {
 		t.Errorf("active whale route = %+v, want waiting_on=%q status=\"whale\"", whaleRoute, escalation.Whale)
 	}
-	if ownerRoute.WaitingOn != escalation.Owner || ownerRoute.Status != "owner" {
-		t.Errorf("no-whale route = %+v, want waiting_on=%q status=\"owner\"", ownerRoute, escalation.Owner)
+	if ownerRoute.WaitingOn != escalation.Whale || ownerRoute.Status != "whale" {
+		t.Errorf("no-whale route = %+v, want waiting_on=%q status=\"whale\"", ownerRoute, escalation.Whale)
 	}
 	if drain.ReasonConflictWhale == drain.ReasonConflictOwner {
 		t.Errorf("ReasonConflictWhale (%q) must be distinct from ReasonConflictOwner (%q)", drain.ReasonConflictWhale, drain.ReasonConflictOwner)

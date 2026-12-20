@@ -1243,7 +1243,7 @@ func (l *Loop) trySettleRewriteCallDraftDesign(ctx context.Context, decision Dec
 	}
 	rc := *decision.RewriteCall
 	ref := qFile + "#" + qID
-	route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+	route := escalation.RouteEscalation(escalation.Input{Question: true})
 	bc := &item.Conflict{
 		ConflictID:          "rewrite-call-" + rc.CallID,
 		ItemID:              rc.ItemID,

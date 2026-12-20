@@ -54,7 +54,7 @@ func TestBriefBuildersIncludeSavedWordsFlawsCriteriaEarlierAndDiff(t *testing.T)
 		DurableDir:          "/tmp/durable",
 	}
 	task := BriefTask(ctx)
-	for _, want := range []string{"call-item-1-1", "operator", "F2, F3", "amendment-statement.json", "split-statement.json", "NO-AMENDMENT:", "OBSTACLE: owner"} {
+	for _, want := range []string{"call-item-1-1", "operator", "F2, F3", "amendment-statement.json", "split-statement.json", "NO-AMENDMENT:", "question-open"} {
 		if !strings.Contains(task, want) {
 			t.Errorf("BriefTask missing %q:\n%s", want, task)
 		}
@@ -286,7 +286,7 @@ func TestDesignCollisionBriefGuidancePrefersDraftDocWithVantageOQ(t *testing.T) 
 		},
 	}
 	for _, tc := range cases {
-		for _, want := range []string{"status: draft", "docs/design/", "OQ-*", "OBSTACLE: owner"} {
+		for _, want := range []string{"status: draft", "docs/design/", "OQ-*", "question-open"} {
 			if !strings.Contains(tc.text, want) {
 				t.Errorf("%s missing %q:\n%s", tc.name, want, tc.text)
 			}

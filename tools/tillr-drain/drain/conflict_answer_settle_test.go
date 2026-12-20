@@ -82,8 +82,8 @@ func TestConflictAnswerNonCommittingEndingsBypassCheck(t *testing.T) {
 		{
 			name:     "blocked naming owner",
 			report:   "Only owner can decide.\nNEXT-ACTOR: owner\nRESULT: blocked\n",
-			wantStat: "owner",
-			wantWait: "owner",
+			wantStat: "whale",
+			wantWait: "whale",
 		},
 		{
 			name:     "done with no commit naming build",
@@ -608,8 +608,8 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	}
 
 	cFinal, ok := conflictOf(t, f, "item-a")
-	if !ok || cFinal.Status != "owner" || cFinal.WaitingOn != "owner" {
-		t.Fatalf("identical repeat must route to owner, got %+v (ok=%v)", cFinal, ok)
+	if !ok || cFinal.Status != "whale" || cFinal.WaitingOn != "whale" {
+		t.Fatalf("identical repeat must route to whale, got %+v (ok=%v)", cFinal, ok)
 	}
 }
 
@@ -990,11 +990,11 @@ func TestConflictAnswerObstacleOwnerSettlesToConflictOwner(t *testing.T) {
 			t.Fatalf("expected 0 RefusalNodeOutput refusals, got %+v", res.RefusedSteps)
 		}
 		c, ok := conflictOf(t, f, "item-a")
-		if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner", c, ok)
+		if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
+			t.Fatalf("conflict = %+v (ok=%v), want status=whale waiting_on=whale", c, ok)
 		}
-		if p := decisionFor(t, l, "item-a").decision; p.Action != ActionHold || p.Reason != ReasonConflictOwner {
-			t.Fatalf("decision = %+v, want ActionHold/%s", p, ReasonConflictOwner)
+		if p := decisionFor(t, l, "item-a").decision; p.Reason == ReasonConflictOwner || p.Seat == "owner" {
+			t.Fatalf("decision emitted retired owner hold: %+v", p)
 		}
 	})
 
@@ -1016,8 +1016,8 @@ func TestConflictAnswerObstacleOwnerSettlesToConflictOwner(t *testing.T) {
 			t.Fatalf("expected 0 RefusalNodeOutput refusals, got %+v", res.RefusedSteps)
 		}
 		c, ok := conflictOf(t, f, "item-a")
-		if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
-			t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner", c, ok)
+		if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
+			t.Fatalf("conflict = %+v (ok=%v), want status=whale waiting_on=whale", c, ok)
 		}
 	})
 

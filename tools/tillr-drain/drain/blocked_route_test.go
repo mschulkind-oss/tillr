@@ -44,9 +44,9 @@ func routeLoop(t *testing.T, f loopFixture, steps *drain.ProcessSteps, stage dra
 	return loop
 }
 
-// The design run objects naming the owner, which is the only way a design conflict
-// reaches the owner (the owner's ruling of 2026-11-17).
-func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
+// The worker's owner question reaches the design seat. If that seat still asks the owner
+// without committing an OQ, the failure moves to the whale, never to an owner hold.
+func TestBlockedReportRoutesThroughDesignWithoutOwnerHold(t *testing.T) {
 	f := blockedRouteFixture(t, counting+"printf 'Conflict: c1 contradicts the API\nOBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: c1 contradicts the API\nRESULT: blocked\n'", counting+"printf 'Conflict: c1 requires an owner ruling\nNEXT-ACTOR: owner\nRESULT: blocked\n'")
 	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
@@ -59,11 +59,8 @@ func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v after %d stagings: %+v", err, len(stage.specs), stage.specs)
 	}
-	if result.Dispatched != 2 {
-		t.Fatalf("dispatched %d, want worker and one design run", result.Dispatched)
-	}
-	if len(stage.specs) != 2 || stage.specs[1].Backend != "designer" {
-		t.Fatalf("staging: %+v", stage.specs)
+	if result.Dispatched < 2 || len(stage.specs) < 2 || stage.specs[1].Backend != "designer" {
+		t.Fatalf("staging did not reach the design seat: dispatched=%d specs=%+v", result.Dispatched, stage.specs)
 	}
 	if got := itemStateOf(t, f.store, "item-route"); got != "blocked" {
 		t.Fatalf("state %s", got)
@@ -77,8 +74,8 @@ func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if waiting == nil || waiting.Waiter != "owner" || waiting.Reason != "c1 contradicts the API" || underlying != "in-queue" {
-			t.Fatalf("stored blocked metadata: %+v, from %q", waiting, underlying)
+		if waiting == nil || waiting.Waiter == "owner" || underlying != "in-queue" {
+			t.Fatalf("stored blocked metadata emitted owner hold: %+v, from %q", waiting, underlying)
 		}
 		return nil
 	})
@@ -95,7 +92,7 @@ func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
 			}
 		}
 	}
-	if last == nil || last["waiting_on"] != "owner" || !strings.Contains(last["text"].(string), "owner ruling") {
+	if last == nil || last["waiting_on"] == "owner" || !strings.Contains(last["text"].(string), "owner ruling") {
 		t.Fatalf("conflict: %+v", last)
 	}
 	if !strings.Contains(last["run_id"].(string), "item-route") || !strings.Contains(last["body_ref"].(string), "docs/work.md#work") {

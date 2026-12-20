@@ -58,7 +58,7 @@ func NewHold(itemID, runID, kind string, rawFields map[string]string, checks []s
 	case "access":
 		missing := OneLine(fields["MISSING"])
 		ev := FirstLine(fields["EVIDENCE"])
-		h.Mover = "owner"
+		h.Mover = "drain"
 		if missing != "" && ev != "" {
 			h.Reason = missing + " (" + ev + ")"
 		} else if missing != "" {
@@ -66,20 +66,12 @@ func NewHold(itemID, runID, kind string, rawFields map[string]string, checks []s
 		} else {
 			h.Reason = ev
 		}
-		if runID != "" {
-			h.Action = "grant the access or answer with tillr drain retry --item " + itemID + " --run " + runID + " --by <who> --why <reason>, or close the item (tillr item close --item " + itemID + ")"
-		} else {
-			h.Action = "grant the access or answer and retry the item, or close the item (tillr item close --item " + itemID + ")"
-		}
+		h.Action = "resolve the external access condition, then let drain retry the item; if it is a product choice, route it to the design seat for a contextualized Vantage OQ-*"
 	case "owner":
 		q := OneLine(fields["QUESTION"])
-		h.Mover = "owner"
+		h.Mover = "design"
 		h.Reason = q
-		if runID != "" {
-			h.Action = "answer the question with tillr drain retry --item " + itemID + " --run " + runID + " --by <who> --why <reason>, or close the item (tillr item close --item " + itemID + ")"
-		} else {
-			h.Action = "answer the question and retry the item, or close the item (tillr item close --item " + itemID + ")"
-		}
+		h.Action = "amend the owning design from settled rulings, or add a contextualized Vantage OQ-* with alternatives and consequences for a genuine owner decision"
 	case "trunk":
 		if len(checks) > 0 {
 			checksText := strings.Join(checks, ", ")
@@ -138,7 +130,9 @@ func NewHold(itemID, runID, kind string, rawFields map[string]string, checks []s
 // ReasonCode answers the planner hold reason for this obstacle kind.
 func (h Hold) ReasonCode() string {
 	switch h.Kind {
-	case "access", "owner", "trunk", "tooling", "seat", "definition":
+	case "owner":
+		return "conflict-design"
+	case "access", "trunk", "tooling", "seat", "definition":
 		return "obstacle-" + h.Kind
 	default:
 		return "obstacle-definition"
@@ -167,17 +161,9 @@ func (h Hold) MoverText() string {
 func (h Hold) WithoutCloseRemedy() Hold {
 	switch h.Kind {
 	case "access":
-		if h.RunID != "" {
-			h.Action = "grant the access or answer with tillr drain retry --item " + h.ItemID + " --run " + h.RunID + " --by <who> --why <reason>"
-		} else {
-			h.Action = "grant the access or answer and retry the item"
-		}
+		h.Action = "resolve the external access condition, then let drain retry the item"
 	case "owner":
-		if h.RunID != "" {
-			h.Action = "answer the question with tillr drain retry --item " + h.ItemID + " --run " + h.RunID + " --by <who> --why <reason>"
-		} else {
-			h.Action = "answer the question and retry the item"
-		}
+		h.Action = "amend the owning design from settled rulings, or add a contextualized Vantage OQ-* for a genuine owner decision"
 	case "trunk", "tooling", "seat":
 		h.Action = StripCloseRemedy(h.Action)
 	default:

@@ -19,12 +19,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
-	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/graphstore"
-	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,38 +43,12 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			d.Reason = ReasonQuestionRemoved
 			d.Seat = "operator"
 		}
-	case c.WaitingOn == "owner" && p.Tick.OwnerMigration && (c.Mover == "" || c.Mover == "owner"):
-		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
-			d.Reason, d.DeferredBy = exclReason, exclDeferred
-			break
-		}
-		// This is a real command run, not a fabricated terminal record or an
-		// ungated store repair. Its report travels through the same settlement.
-		if lane, ok := p.FreeLaneForItem(row.ItemID, row.Express); ok {
-			p.AssignLane(lane)
-			d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
-
-			d.Seat, d.BlockConflict = "design", &c
-			origin := c.DesignRunID
-			if origin == "" {
-				origin = c.RunID
-			}
-			report := "Original report from run `" + origin + "`:\n\n" + ownerReport(c) + "\nNEXT-ACTOR: owner\nRESULT: blocked\n"
-			d.RunRequest = commandRequest(WorkflowStage{Command: []string{"sh", "-c", "printf '%s' \"$1\"", "owner-question", report}}, row.ItemID, lane, attemptRunID(row.ItemID, d.Attempt))
-			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
-		} else {
-			d.Reason = ReasonNoLane
-		}
+	case c.WaitingOn == "owner" && c.Status != "question":
+		c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+		c.Text += "\n\nOwner escalation is obsolete. The design seat must settle this from documents, amend the owning design, or author a contextualized Vantage OQ-* open question in that design for a genuine owner-only decision."
+		return p.ConflictDecision(row, c)
 	case c.WaitingOn == "whale":
 		d.Reason = ReasonConflictWhale
-		d.DeferredBy = c.DesignRunID
-	case c.WaitingOn == "owner":
-		d.Reason = ReasonConflictOwner
-		if c.Mover != "" {
-			d.Seat = c.Mover
-		}
-		// The design run that handed the conflict over is named beside it, so a view
-		// says which run ended without an answer (design_unanswered.go).
 		d.DeferredBy = c.DesignRunID
 	case (row.IntakeSource == item.IntakeSourceGenerated || IsGeneratedItem(row.ItemID)) && !p.FiledRequests[row.ItemID]:
 		d.Action = ActionHold
@@ -243,6 +215,14 @@ func failedBackendFor(p *planner, itemID, runID string) string {
 	return ""
 }
 
+func ownerDecisionDesignInstruction(question string) string {
+	q := strings.TrimSpace(question)
+	if q != "" {
+		q = " Context: " + q
+	}
+	return "This conflict needs no owner hold. Resolve it from the standing rulings and repository evidence. If a genuine owner product choice remains, amend the owning design document and add a contextualized Vantage OQ-* open question, with the alternatives and consequences, so the roadmap holds on question-open." + q
+}
+
 // leadWithObstacleFinding puts the obstacle's finding, the field that names why it
 // blocks, ahead of the report, so the first line of the stored reason says why.
 func leadWithObstacleFinding(text string, obstacle Obstacle) string {
@@ -264,8 +244,11 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 		return err
 	}
 	defer s.Close()
-	var ownerNotice *notify.OwnerEscalationNotice
 	var landingAnswer *landingAnswerPublication
+	if c.Status == "owner" || (c.WaitingOn == "owner" && c.Status != "question") {
+		c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+		c.Text += "\n\n" + ownerDecisionDesignInstruction(c.Text)
+	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		// Recording a conflict moves the item to blocked, which item refuses for a
 		// terminal item. Such an item gets no conflict: its run is settled unjudged.
@@ -299,35 +282,11 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 				return err
 			}
 		}
-		if c.WaitingOn == "owner" && c.Status == "owner" {
-			if waiting, _, wErr := item.ReadWaitingOn(tx.Reader(), c.ItemID); wErr != nil {
-				return wErr
-			} else if waiting != nil && waiting.Waiter != "owner" && (waiting.Waiter == "design" || waiting.Waiter == "") {
-				reason, _, _ := strings.Cut(c.Text, "\n")
-				if _, err := item.SetState(ctx, tx, c.ItemID, StateBlocked, now, item.WaitingOn{
-					Waiter: "owner",
-					Reason: strings.TrimSpace(reason),
-					Source: "conflict:" + c.ConflictID,
-				}); err != nil {
-					return err
-				}
-			}
-			if err := ticketbridge.EnqueueNeedsInfo(tx, c.ItemID, c.Text, "conflict-"+c.RunID, now); err != nil {
-				return err
-			}
-			ownerNotice, err = escalation.PromoteOwnerHoldInTx(ctx, tx, c.ItemID, "obstacle-owner", c.Text, nil, now)
-			if err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err == nil {
 		if publishErr := publishLandingAnswer(landingAnswer); publishErr != nil {
 			return publishErr
-		}
-		if ownerNotice != nil {
-			_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
 		}
 	}
 	return err
@@ -411,11 +370,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 			switch designReadingOf(false, true, true, nextActor) {
 			case designObjectionOwner:
-				if c.DesignRunID == "" {
-					c.DesignRunID = d.RunRequest.RunID
-				}
-				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
-				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+				c.DesignRunID = d.RunRequest.RunID
+				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
+				c.Text += "\n\nThe design seat still returned an owner request without a committed Vantage OQ. Route the failure to the whale; do not emit an owner hold."
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
 				// with no owner act and no design commit.
@@ -546,10 +503,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		if err != nil {
 			return err
 		}
-		if bypass, mover := settleddecisions.RouteFirstConflict(cited, isRequest, c.FiledBy, attached); bypass {
+		if bypass, _ := settleddecisions.RouteFirstConflict(cited, isRequest, c.FiledBy, attached); bypass {
 			bypassSettled = true
-			route := escalation.RouteEscalation(escalation.Input{OwnerOnly: mover == settleddecisions.AuthorityOwner, Whale: attached})
-			c.Status, c.WaitingOn, c.DesignRunID, c.Mover = route.Status, route.WaitingOn, "", route.Mover
+			c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
+			c.Text += "\n\n" + ownerDecisionDesignInstruction(text)
 		}
 	}
 	if IsGeneratedItem(d.ItemID) {
@@ -559,8 +516,14 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		// obstacles go directly to owner. Any other report returns to the worker.
 		if question := generatedQuestion(d.ItemID, obstacle); obstacle.Problem == "" && question != "" {
 			if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
-				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
-				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+				if hasDesignSeat {
+					c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+					c.Text += "\n\n" + ownerDecisionDesignInstruction(text)
+				} else {
+					if err := l.routeEscalation(ctx, &c, false); err != nil {
+						return err
+					}
+				}
 			} else if hasDesignSeat {
 				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
@@ -570,8 +533,8 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		} else if designNextActor(text) == DesignNextOwner || (d.Seat == "design" && obstacle.Kind == ObstacleOwner) {
 			if d.Seat == "design" {
 				c.DesignRunID = d.RunRequest.RunID
-				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
-				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
+				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ; route it to the whale."
 			} else if hasDesignSeat {
 				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
@@ -593,11 +556,17 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		}
 	} else if d.Seat == "design" && (designNextActor(text) == DesignNextOwner || obstacle.Kind == ObstacleOwner) {
 		c.DesignRunID = d.RunRequest.RunID
-		route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
-		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+		c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
+		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ; route it to the whale."
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
-		ownerOnly := obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess
-		if err := l.routeEscalation(ctx, &c, ownerOnly); err != nil {
+		if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
+			if hasDesignSeat {
+				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+				c.Text += "\n\n" + ownerDecisionDesignInstruction(text)
+			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
+			}
+		} else if err := l.routeEscalation(ctx, &c, false); err != nil {
 			return err
 		}
 		answerRef := previous.AnswerHead
@@ -617,7 +586,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			c.Text += "\n\n" + instruction
 		}
 	} else if c.BodyRef == "" {
-		if isRequest && obstacle.Kind != "" && obstacle.Problem == "" {
+		if isRequest && obstacle.Kind != "" && obstacle.Kind != ObstacleOwner && obstacle.Problem == "" {
 			return l.recordObstacleHold(ctx, d, obstacle)
 		}
 		if hasDesignSeat && previous.TriageVersion == "" && previous.DesignRunID == "" {
@@ -1969,7 +1938,7 @@ func (l *Loop) holdOrphanedConflictCheck(ctx context.Context, o orphanedConflict
 func (l *Loop) routeOrphanedTriageConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
 	c, runID := o.conflict, o.conflict.DesignRunID
 	return l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
-		if err := refuseTerminalItem(tx.Reader(), o.itemID, "conflict-owner"); err != nil {
+		if err := refuseTerminalItem(tx.Reader(), o.itemID, "conflict-retry"); err != nil {
 			return err
 		}
 		route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
