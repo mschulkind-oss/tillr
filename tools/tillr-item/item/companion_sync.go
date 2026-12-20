@@ -192,6 +192,8 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 	}
 
 	// A task the ruling cancels is closed, never landed; a finished item is left alone.
+	// Close refuses an item an open item still depends on, so the closes run dependents first.
+	var closes []designMirrorTransition
 	for _, plan := range live {
 		for _, c := range plan.cancelled {
 			out.ids = append(out.ids, c.itemID)
@@ -211,9 +213,14 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			} else if lc, ok := d.LifecycleFor(""); ok {
 				closedState = lc.Closed
 			}
-			out.closes = append(out.closes, designMirrorTransition{id: c.itemID, toState: closedState, receipt: MoveReceipt{By: "tillr-item/sync", Reason: reason}})
+			closes = append(closes, designMirrorTransition{id: c.itemID, toState: closedState, receipt: MoveReceipt{By: "tillr-item/sync", Reason: reason}})
 		}
 	}
+	orderedCloses, err := closesDependentsFirst(r, closes)
+	if err != nil {
+		return out, err
+	}
+	out.closes = orderedCloses
 
 	// Blockers first, so a blocker is written before the item it blocks.
 	var ordered []planTask
@@ -309,6 +316,78 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			out.placements = append(out.placements, sourcePlacement{id, designItemID(parent)})
 		}
 		out.updates = append(out.updates, designMirrorTransition{id: id, toState: desired.State, waitingOn: wait, isPark: park, isUnpark: unpark, applyUpdate: true, payload: desired})
+	}
+	return out, nil
+}
+
+// closesDependentsFirst orders the cancelled-task closes so an item closes before the items
+// it is blocked by. The store's blocked-by edges decide the order, and plan order breaks ties;
+// a cycle keeps plan order for the rest, and Close then refuses the edge that cannot go first.
+func closesDependentsFirst(r *store.Reader, closes []designMirrorTransition) ([]designMirrorTransition, error) {
+	if len(closes) < 2 {
+		return closes, nil
+	}
+	hasEdges, err := hasReaderTable(r, "item_edges")
+	if err != nil {
+		return nil, Internalf("checking item_edges table: %v", err)
+	}
+	if !hasEdges {
+		return closes, nil
+	}
+	inSet := map[string]bool{}
+	for _, c := range closes {
+		inSet[c.id] = true
+	}
+	query := `SELECT item_id, blocked_by FROM item_edges`
+	hasKind, err := hasReaderColumn(r, "item_edges", "kind")
+	if err != nil {
+		return nil, Internalf("checking item_edges.kind column: %v", err)
+	}
+	if hasKind {
+		query += ` WHERE COALESCE(NULLIF(kind, ''), '` + EdgeKindBlockedBy + `') = '` + EdgeKindBlockedBy + `'`
+	}
+	rows, err := r.Query(query)
+	if err != nil {
+		return nil, Internalf("reading item edges: %v", err)
+	}
+	defer rows.Close()
+	blockers := map[string][]string{} // a cancelled item -> the cancelled items it is blocked by
+	dependents := map[string]int{}    // a cancelled item -> cancelled items still to close that are blocked by it
+	for rows.Next() {
+		var item, blocker string
+		if err := rows.Scan(&item, &blocker); err != nil {
+			return nil, Internalf("scanning item edges: %v", err)
+		}
+		if item != blocker && inSet[item] && inSet[blocker] {
+			blockers[item] = append(blockers[item], blocker)
+			dependents[blocker]++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, Internalf("reading item edges: %v", err)
+	}
+	done := make([]bool, len(closes))
+	out := make([]designMirrorTransition, 0, len(closes))
+	for len(out) < len(closes) {
+		progressed := false
+		for i, c := range closes {
+			if done[i] || dependents[c.id] > 0 {
+				continue
+			}
+			done[i], progressed = true, true
+			out = append(out, c)
+			for _, b := range blockers[c.id] {
+				dependents[b]--
+			}
+		}
+		if !progressed {
+			for i, c := range closes {
+				if !done[i] {
+					done[i] = true
+					out = append(out, c)
+				}
+			}
+		}
 	}
 	return out, nil
 }
