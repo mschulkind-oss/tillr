@@ -1477,11 +1477,11 @@ Last because it changes how tillr is delivered and nothing about what it does.
 70. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
     holds, so the pack's source copy can go. Related to entry 1, which decides the first build.
 
-71. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
+71. [What tillr changes for a consuming pipeline](../reference/tillr-separable-parts.md) and
     [the unbuilt units of the core and charter split](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units):
     all five separable-parts slices (`s1`–`s5`: `7aca104c`, `e375b693`, `c988c8df`, `a3f0cb26`,
-    `d6454051`) have landed while [`OQ-FQ7`](../design/tillr-separable-parts.md#OQ-FQ7) and
-    [`OQ-FQ8`](../design/tillr-separable-parts.md#OQ-FQ8) remain blocked on AutoQA leaving the
+    `d6454051`) have landed while [`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and
+    [`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8) remain blocked on AutoQA leaving the
     Icebox; the five unbuilt units in the core-and-charter split remain.
 
 72. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
@@ -1522,8 +1522,8 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
 - **AutoQA, tillr's exploratory testing of itself** ([design](../design/tillr-autoqa.md)). No
   AutoQA code exists. Its question, [`OQ-AQ2`](../design/tillr-autoqa.md#OQ-AQ2), is blocked until
   the design is picked up, and so are
-  [`OQ-FQ7`](../design/tillr-separable-parts.md#OQ-FQ7) and
-  [`OQ-FQ8`](../design/tillr-separable-parts.md#OQ-FQ8).
+  [`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and
+  [`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8).
 
 - **The goal monitor** ([design](../design/tillr-goal-monitor.md)): a goal as a recurring item
   whose criteria are a property of the system. Nothing is built. Picking it up means a use for a

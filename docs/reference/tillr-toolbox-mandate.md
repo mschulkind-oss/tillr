@@ -11,7 +11,7 @@ tags: [tillr, consumer, boundaries, reference]
 **Status:** Published 2026-12-10 at a consumer's request (TILLR-35). It sorts work into what
 tillr builds and what a consumer builds. The stable surface itself is in
 [the consumer contract](./tillr-consumer-contract.md); the reasons for the boundary are in
-[the separable-parts design](../design/tillr-separable-parts.md#6-why-the-boundary-is-where-it-is).
+[the separable-parts reference](./tillr-separable-parts.md#6-why-the-boundary-is-where-it-is).
 
 > **In short.** tillr builds general queue and workflow primitives that any use of the core
 > needs. A consumer keeps the domain logic: what its items mean, how they are judged, and how
@@ -21,7 +21,7 @@ tillr builds and what a consumer builds. The stable surface itself is in
 ## Terms
 
 - **Consumer, store, lane, lease, node, face and record:** as defined in
-  [the separable-parts design](../design/tillr-separable-parts.md#the-words-this-document-uses).
+  [the separable-parts reference](./tillr-separable-parts.md#the-words-this-document-uses).
 - **Primitive:** a general capability of the core that does not mention any one consumer's domain.
 - **Charter:** the file that turns tillr's core into one use. A **hook** is a command a charter
   names that tillr runs at a defined point, such as completing an item.
@@ -39,7 +39,7 @@ Each row names where it can be checked.
 | Queue, store and events | Items, their states and criteria, the run and event records, and read-only faces over them | [Commands and callable faces](./tillr-consumer-contract.md#commands-and-callable-faces) lists `tillr store`, `tillr item` and `tillr view` |
 | Worktree and lane lifecycle | Leasing a lane, staging its directory, and releasing it | [Lane lifecycle](./tillr-item-graphs.md#lane-lifecycle-write-scopes-and-chained-commits) and `tillr run release` in the contract |
 | Watchers and settlement | Detecting that a run died and recording it as `interrupted` | [Changes](./tillr-consumer-contract.md#changes), the 2026-12-02 entry |
-| Run, seat and budget orchestration | Dispatching runs to seats, and a charter budget on graph size | `GraphPolicy.MaxExpandedNodes` in [`definition.go`](../../tools/tillr/definition/definition.go) and hold `workflow-size-budget` in [the design](../design/tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each) |
+| Run, seat and budget orchestration | Dispatching runs to seats, and a charter budget on graph size | `GraphPolicy.MaxExpandedNodes` in [`definition.go`](../../tools/tillr/definition/definition.go) and hold `workflow-size-budget` in [the reference](./tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each) |
 | State machines | Transitions specified in `.sm` files and checked mechanically | [`lane-lease.sm`](../../tools/tillr-drain/internal/lanelease/lane-lease.sm) and [its reference](./lane-lease-transitions.md) |
 | Non-landing completion | An item finishes with no commit and no landing | [Exit requirements and no-commit completion](./tillr-item-graphs.md#exit-requirements-and-no-commit-completion) |
 | One-shot command execution | Running a plain command as a leased run, such as a CI step | `tillr run exec` in [the consumer contract](./tillr-consumer-contract.md#commands-and-callable-faces) |
@@ -64,12 +64,12 @@ judgment reaches tillr as a recorded verdict: `tillr item verdict record` takes 
 
 1. Check that the need is not already met: read
    [the consumer contract](./tillr-consumer-contract.md) and the
-   [consumer requests](../design/tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each).
+   [consumer requests](./tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each).
 2. State the need as behavior of a command or record, with the command you ran and what you
    expected. Do not describe your domain.
 3. Send it to the owner, who relays it. Replies come back as a
-   [section 7 entry or a ledger decision](../design/tillr-separable-parts.md#24-how-requests-and-answers-travel).
+   [section 7 entry or a ledger decision](./tillr-separable-parts.md#24-how-requests-and-answers-travel).
 4. Do not read the store's tables or import tillr's Go packages meanwhile; both are
-   [internal and may change daily](../design/tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
+   [internal and may change daily](./tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
 
 If tillr declines, the answer says which side of this boundary the need falls on.

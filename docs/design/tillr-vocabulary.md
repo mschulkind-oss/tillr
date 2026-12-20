@@ -89,7 +89,7 @@ Under the graph design the take-in, the gate run and the land attempt are nodes 
 
 ## 3. What a lane was, and the worktree as a resource
 
-**The word "lane" is retired.** It names four things at once: a slot in a fixed pool, a git worktree, a directory of per-run scratch, and a lease. Each has its own word: the **running-agent limit**, the **worktree**, the **scratch** and the **lease**. Nothing is left for "lane" to mean, so documents, the view and every new flag or record stop using it. The flags, stored rows, paths and events that carry it stay as aliases, including the three names [the stable surface](./tillr-separable-parts.md#21-the-stable-surface) gives consumers (`--lane-root`, `TILLR_LANE_ID` and `tillr run lanes`). [Section 6](#6-renames) lists each.
+**The word "lane" is retired.** It names four things at once: a slot in a fixed pool, a git worktree, a directory of per-run scratch, and a lease. Each has its own word: the **running-agent limit**, the **worktree**, the **scratch** and the **lease**. Nothing is left for "lane" to mean, so documents, the view and every new flag or record stop using it. The flags, stored rows, paths and events that carry it stay as aliases, including the three names [the stable surface](../reference/tillr-separable-parts.md#21-the-stable-surface) gives consumers (`--lane-root`, `TILLR_LANE_ID` and `tillr run lanes`). [Section 6](#6-renames) lists each.
 
 Two owner rulings set the model:
 
@@ -438,7 +438,7 @@ Which of the two landings ends the suspension is that design's question, not thi
 | "session" = the loop's process lifetime; `drain_sessions` | A **loop**'s lifetime | The observatory's glossary, store | **Rename the text**; alias the table |
 | `lane-<n>`, `express-<n>`, `desk-<doc>`, `lanes` table, `.tillr/lanes/`, `--lanes`, `lanes leased: M/K`, `no-lane`, `drain.lane-*` | Worktree, scratch, running-agent limit (`--max-agents`), `agent-limit` | Flags, store, paths, events, scheduler | **Replace in scheduling and add `--max-agents`** ([Section 3.5](#35-what-limits-how-many-agents-run-at-once)); keep `--lanes`, stored rows and old events as aliases |
 | Observatory `Lanes` (`LaneStrip`), `N/M lanes running` (`LanePill`), `#/lane/<id>` (`LanePage`) | **Running work**, `R of L running`, node execution on `#/item/<id>` | [`tools/tillr-view/`](../../tools/tillr-view/) ([Section 3.6](#36-what-the-observatory-shows-instead-of-lanes)) | **Replace the view surfaces** (`D-VO16`); keep `#/lane/<id>` as a route to stored lane records |
-| `--lane-root`, `TILLR_LANE_ID`, `tillr run lanes` | Worktree, scratch | [The stable surface](./tillr-separable-parts.md#21-the-stable-surface) | **Alias, and say so in that contract.** Consumers rely on them |
+| `--lane-root`, `TILLR_LANE_ID`, `tillr run lanes` | Worktree, scratch | [The stable surface](../reference/tillr-separable-parts.md#21-the-stable-surface) | **Alias, and say so in that contract.** Consumers rely on them |
 | `<lane>/durable/<run_id>` | **Scratch** | Paths, the worker's brief | **Rename with the lifecycle.** It is the directory that fills the disk |
 | Item state `landed` as final | **Landed** (provisional), then **proven** | The `git-landing` charter (in code, the landing definition), view | **To change ([OQ-VO6](#OQ-VO6)):** a derived "proven" shown in the view first; then a stored state, which is the charter's to add ([Section 4](#4-the-stages-of-a-change)) |
 | `fixer-main-…`, "trunk fixer" | **Mechanic** | Ids, code, events `drain.fixer-*` | Alias the id; say mechanic in the view and in documents |

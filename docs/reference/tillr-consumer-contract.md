@@ -66,7 +66,7 @@ Each utility runs either through the umbrella dispatcher as `tillr <noun> <face>
 
 The item-mutation face is `tillr item apply`, never `item add`: it applies an `item.record` read
 from `--input` as either an add or an update and records `item.add` or `item.update` accordingly
-(`Apply` in [`apply.go`](../../tools/tillr-item/item/apply.go), [`D-FQ4`](../design/tillr-separable-parts.md#D-FQ4)).
+(`Apply` in [`apply.go`](../../tools/tillr-item/item/apply.go), [`D-FQ4`](./tillr-separable-parts.md#D-FQ4)).
 
 ### Explicit-store flags
 

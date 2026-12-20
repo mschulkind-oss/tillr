@@ -694,7 +694,7 @@ with `restart_request`, `stop_request` and `initial` all absent — matching
 - **The loop (`tillr-drain`), not `tillr-keep`, writes and reads the record.** Consumer
   repositories and manual runs invoke `tillr-drain loop` either under
   [`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go) or directly
-  ([`tillr-separable-parts.md`](./tillr-separable-parts.md#21-the-stable-surface)). Recording
+  ([`docs/reference/tillr-separable-parts.md`](../reference/tillr-separable-parts.md#21-the-stable-surface)). Recording
   provenance in `tillr-drain` covers both without coupling `tillr-drain` to `tillr-keep` or
   launcher-specific environment variables, and reuses `presence.Owner` in
   [`tools/tillr-drain/presence/presence.go`](../../tools/tillr-drain/presence/presence.go). On a

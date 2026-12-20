@@ -56,18 +56,18 @@ was not delivered points at the repository.
 face (one subcommand of one program) reads and writes versioned JSON records, and its exit code is
 the contract. Go packages and the store's tables are not a supported interface. Which faces and
 records another program may rely on is
-[Section 2, "The contract between tillr and a consumer"](../design/tillr-separable-parts.md#2-the-contract-between-tillr-and-a-consumer),
-whose first part is [the stable surface](../design/tillr-separable-parts.md#21-the-stable-surface)
+[Section 2, "The contract between tillr and a consumer"](../reference/tillr-separable-parts.md#2-the-contract-between-tillr-and-a-consumer),
+whose first part is [the stable surface](../reference/tillr-separable-parts.md#21-the-stable-surface)
 and whose second is
-[what is internal](../design/tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
+[what is internal](../reference/tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
 
 **Reading order for an agent from another project:**
 
 1. This page, "Read this first".
-2. [What tillr promises a consumer](../design/tillr-separable-parts.md):
-   ["For a consumer's agent"](../design/tillr-separable-parts.md#for-a-consumers-agent), the
+2. [What tillr promises a consumer](../reference/tillr-separable-parts.md):
+   ["For a consumer's agent"](../reference/tillr-separable-parts.md#for-a-consumers-agent), the
    contract in Section 2, and
-   [Section 7](../design/tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each),
+   [Section 7](../reference/tillr-separable-parts.md#7-a-consumers-requests-and-the-state-of-each),
    which maps each request a consumer made to what the tree does.
 3. [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md):
    [Section 5](../design/tillr-core-and-git-landing.md#5-the-extension-points), the extension
@@ -80,7 +80,7 @@ and whose second is
 
 **How to ask for something.** Write the request in a document in your own repository, one
 numbered request per entry with the case that needs it, and ask the owner to relay it
-([how requests and answers travel](../design/tillr-separable-parts.md#24-how-requests-and-answers-travel)).
+([how requests and answers travel](../reference/tillr-separable-parts.md#24-how-requests-and-answers-travel)).
 A request that cuts against a settled ruling gets a reason and the ruling's id.
 
 ## How the pieces fit
@@ -116,6 +116,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | :--- | :--- | :--- | :--- |
 | [Authority, not approval](../reference/authority-not-approval.md) | Who may decide what: mechanical, delegated or the owner's; what the owner is asked; and that a judge is never the agent whose work is judged. | Built; each rule names its enforcement or says it has none | not shipped |
 | [Consumer contract](../reference/tillr-consumer-contract.md) | Stable consumer surface (CLI faces, explicit-store flags, exit codes `0..5`, `record.Envelope` v1, record kinds, `tillr run exec` environment, lane-name aliases), internal boundaries, and dated `Changes` feed. | Built | shipped |
+| [What tillr promises a consumer](../reference/tillr-separable-parts.md) | Boundary rationale, consumer-request record (`R2-1`–`R3-10`), 2026-11-17 graph-change ruling, request/answer protocol, and consumer stability promises ([`OQ-FQ7`](../design/tillr-autoqa.md#OQ-FQ7) and [`OQ-FQ8`](../design/tillr-autoqa.md#OQ-FQ8) moved to [AutoQA](../design/tillr-autoqa.md#62-open-questions)). | Built (`s1`–`s5`: `7aca104c`, `e375b693`, `c988c8df`, `a3f0cb26`, `d6454051`) | shipped |
 | [Gate](../reference/gate.md) | Check declarations, the fast tier before the merge and the heavy proof after it, remembered passes, the trunk fixer's gate and upstream drift. | Built | shipped |
 | [Gate check rules](../reference/gate-check-rules.md) | A red is read once, a check asserts what was recorded, a set-aside check is named and counted, and a cited commit is reachable or marked. | Built | not shipped |
 | [Gate non-ancestor precondition](../reference/gate-non-ancestor-precondition.md) | Broadened pre-gate ancestry guard (`replayOffBaseCandidate`, `verifyPreGateAncestry`) replaying off-base candidates onto `base_sha` where safe or holding disallowed-replay pairs as `candidate-record-mismatch`, plus defense-in-depth classification of `tillr-gate` exit `4` (`--base must resolve to an ancestor of --head`) via `GateOutcome.PreconditionError` without `acquitInstalledGateFault` or `gate-no-verdict` loops. | Built | not shipped |
@@ -187,7 +188,6 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | Document | Covers | Status | Pack |
 | :--- | :--- | :--- | :--- |
 | [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md) | tillr as a core of queues and graphs with one charter per use; where the Git-landing assumption is still wired in; the extension points; the unbuilt units. | Partly built: the charter file, the store that records it and a charter that lands nothing | shipped |
-| [What tillr promises a consumer](../design/tillr-separable-parts.md) | The stable surface of commands and records, what is internal, and the state of each request an example consumer makes. | Built (`s1`–`s5`: `7aca104c`, `e375b693`, `c988c8df`, `a3f0cb26`, `d6454051`); [OQ-FQ7](../design/tillr-separable-parts.md#OQ-FQ7) and [OQ-FQ8](../design/tillr-separable-parts.md#OQ-FQ8) are blocked on AutoQA | shipped |
 | [The vocabulary](../design/tillr-vocabulary.md) | One meaning for each word: item, node, run, session, worktree, and the words that are retired. | Partly built: the deny-list that replaces per-item fences and the `git-landing` name | not shipped |
 | [Landing principles](../design/landing-principles.md) | The durable landing rulings, the measurement behind each, and what enforces it. | Built; each principle says what is not enforced | shipped |
 | [The momentum principle](../design/momentum-principle.md) | The pile is the only throttle: no tick budget, spend ceiling or artificial pause. | Built: a standing ruling | not shipped |
