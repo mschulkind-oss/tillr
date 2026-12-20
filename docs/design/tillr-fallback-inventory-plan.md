@@ -227,6 +227,8 @@ Implements settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) (Option A) a
 
 ### Task side-duty-failure-policy: Raise visible alarms when side duties, logs, traces, or usage reports fail
 
+**Amended 2026-12-20:** for `spend-extract` and `usage-extract` only, an owner-filed request (2026-12-19) replaces the one-failure alarm with a per-run defect and a streak alarm (a spend extractor that cannot be run at all still raises on the first failure), specified and not yet built in [`side-duty-extraction-streak-alarm.md`](./side-duty-extraction-streak-alarm.md).
+
 Implements settled [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) (Option A) across `D10`, `D19`, `D34` (non-digest fields), `D35`, `P5`, `P6`, `P16`, `P25`, `R5`, `R6`, `R18`, `G9`, and `O3` (`R8` and `G24` having closed under [`OQ-GTC3`](../reference/gate-test-capacity.md#OQ-GTC3) and [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
