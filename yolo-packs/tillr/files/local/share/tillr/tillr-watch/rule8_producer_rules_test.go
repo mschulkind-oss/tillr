@@ -230,3 +230,32 @@ func TestSameClassTwiceRule(t *testing.T) {
 		t.Fatalf("notices after second class-a incident = %+v, want 1 for class-a", notices)
 	}
 }
+
+// A revert that stays not-possible for one landing is re-recorded on every heavy
+// proof while its fixer is open. Those re-records are one refusal of one landing, so
+// they must not count as a second repair refusal for the check.
+func TestRepairRefusedRuleCountsDistinctLandings(t *testing.T) {
+	rule := loadShippedRuleForTest(t, "drain-repair-refused")
+	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	s, e, now := openRuleEvalStore(t, rule, t0)
+
+	for i := range 3 {
+		appendRuleTestEvent(t, s, "drain.revert", "landing", "deadbeef4444", t0.Add(time.Duration(i)*time.Minute), map[string]any{
+			"landing":         "deadbeef4444",
+			"result":          "not-possible",
+			"repaired_checks": []map[string]string{{"check_id": "chk-e"}},
+		})
+	}
+	if notices := pendingAtRule(t, e, now, t0.Add(4*time.Minute)); len(notices) != 0 {
+		t.Fatalf("re-recorded refusal of one landing fired %+v, want 0", notices)
+	}
+
+	appendRuleTestEvent(t, s, "drain.revert", "landing", "deadbeef5555", t0.Add(5*time.Minute), map[string]any{
+		"landing":         "deadbeef5555",
+		"result":          "not-possible",
+		"repaired_checks": []map[string]string{{"check_id": "chk-e"}},
+	})
+	if notices := pendingAtRule(t, e, now, t0.Add(6*time.Minute)); len(notices) != 1 || notices[0].Bundle.Subject != "chk-e" {
+		t.Fatalf("second landing refused for chk-e: notices = %+v, want 1 for chk-e", notices)
+	}
+}
