@@ -25,7 +25,7 @@ summary: "How a repository declares lane environment variables once under [lanes
 related:
   - ./tillr-restart.md
   - ./authority-not-approval.md
-  - ../design/tillr-shared-install-paths.md
+  - ./tillr-shared-install-paths.md
   - tillr-lane-shims.md
   - ../design/tillr-native-agent-backend.md
   - ../design/tillr-vocabulary.md
@@ -57,7 +57,7 @@ sorted summary block to `## Facts carried` in `brief.md` whenever `[lanes.env]` 
 
 **Reads with:** [`tillr-restart.md`](./tillr-restart.md) (`tillr-drain loop --check` and live
 `.tillr.toml` reload), [`authority-not-approval.md`](./authority-not-approval.md) (terms),
-[`tillr-shared-install-paths.md`](../design/tillr-shared-install-paths.md) (`[lanes] protected_paths`
+[`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md) (`[lanes] protected_paths`
 precedent in `.tillr.toml` and `Exec`), [`tillr-lane-shims.md`](tillr-lane-shims.md)
 (preventative run boundaries), and
 [`tillr-native-agent-backend.md`](../design/tillr-native-agent-backend.md)
@@ -261,7 +261,7 @@ PRICE_FORMAT = "$$0.00"
   `cmd.Env` through `Exec` and receive the same `[lanes.env]` exports.
 - **Boundary with `OutOfFence` and `[lanes] protected_paths`:** `[lanes.env]` only populates process
   environment variables; it never widens `fence.txt`, `OutOfFence(durableDir)`, `TakeBoundary`, or
-  `paths.sh` ([`tillr-shared-install-paths.md`](../design/tillr-shared-install-paths.md)). Pairing
+  `paths.sh` ([`tillr-shared-install-paths.md`](./tillr-shared-install-paths.md)). Pairing
   `[lanes.env]` with `[lanes] protected_paths` exposes a shared directory by variable name while
   refusing shimmed writes to it.
 

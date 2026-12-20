@@ -1541,14 +1541,15 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   before it is built.
 
 - **A repository can declare shared install paths that lane workers may not write**
-  ([design](../design/tillr-shared-install-paths.md)). Built under designer's decision
-  [`D-SIP1`](../design/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
+  ([reference](../reference/tillr-shared-install-paths.md)). Built under designer's decision
+  [`D-SIP1`](../reference/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
   listed here without setting roadmap order: `.tillr.toml` `[lanes] protected_paths`
   (`lanes.protected_paths`) resolves per run into read-only `config.env` (`TILLR_PROTECTED_PATHS`)
   so the `install`, `cp`, `mv`, `ln`, `rm`, and `truncate` lane shims refuse writes to declared
   shared directories naming the setting, while per-run Linux mount confinement
-  ([`tillr-lane-shims.md`](../reference/tillr-lane-shims.md#OQ-LS3), Task `t4`)
-  can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
+  ([`tillr-lane-shims.md`](../reference/tillr-lane-shims.md#OQ-LS3), `LaneConfinement`)
+  is directed by `D-SIP1` to bind-mount the same resolved `[lanes] protected_paths` entries
+  read-only (not yet wired into `laneMountOps`).
 
 - **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Wave 2.5 DST and Wave 4 Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
 
