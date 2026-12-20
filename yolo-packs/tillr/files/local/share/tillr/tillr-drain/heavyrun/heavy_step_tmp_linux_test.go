@@ -4,19 +4,17 @@ package heavyrun
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
 func TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL(t *testing.T) {
 	if readyFile := os.Getenv("TILLR_TEST_STEP_TMP_LIFELINE"); readyFile != "" {
-		stepTmp := fmt.Sprintf("/tmp/th-%d-1", os.Getpid())
+		stepTmp := readyFile + ".step"
 		if err := os.Mkdir(stepTmp, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -34,27 +32,57 @@ func TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	readyFile := filepath.Join(dir, "ready.fifo")
-	if err := syscall.Mkfifo(readyFile, 0o600); err != nil {
-		t.Fatalf("mkfifo: %v", err)
+	readyFile := filepath.Join(dir, "ready")
+	logFile, err := os.Create(filepath.Join(dir, "helper.log"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer logFile.Close()
 
+	// A real file keeps the helper's supervisor and judge descendants from
+	// inheriting os/exec's test-output copy pipe from the outer test process.
 	parent := exec.Command(self, "-test.run=^TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL$")
 	parent.Env = append(os.Environ(), "TILLR_TEST_STEP_TMP_LIFELINE="+readyFile)
+	parent.Stdout = logFile
+	parent.Stderr = logFile
 	if err := parent.Start(); err != nil {
 		t.Fatalf("start helper parent: %v", err)
 	}
+	parentDone := make(chan error, 1)
+	go func() { parentDone <- parent.Wait() }()
 	defer func() {
-		if parent.Process != nil {
-			_ = parent.Process.Kill()
-			_ = parent.Wait()
+		_ = parent.Process.Kill()
+		select {
+		case <-parentDone:
+		default:
 		}
 	}()
 
-	raw, err := os.ReadFile(readyFile)
-	if err != nil {
-		t.Fatalf("read ready fifo: %v", err)
+	var raw []byte
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	for {
+		raw, err = os.ReadFile(readyFile)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			t.Fatalf("read ready file: %v", err)
+		}
+		select {
+		case err := <-parentDone:
+			log, _ := os.ReadFile(logFile.Name())
+			t.Fatalf("helper parent exited before readiness: %v\n%s", err, log)
+		case <-deadline.C:
+			log, _ := os.ReadFile(logFile.Name())
+			t.Fatalf("helper parent did not report readiness\n%s", log)
+		case <-t.Context().Done():
+			t.Fatalf("waiting for helper readiness: %v", t.Context().Err())
+		case <-ticker.C:
+		}
 	}
+	ticker.Stop()
 	stepTmp := strings.TrimSpace(string(raw))
 	if stepTmp == "" {
 		t.Fatal("helper child wrote empty stepTmp")
@@ -67,9 +95,14 @@ func TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL(t *testing.T) {
 	if err := parent.Process.Kill(); err != nil {
 		t.Fatalf("SIGKILL helper parent: %v", err)
 	}
-	_ = parent.Wait()
+	select {
+	case <-parentDone:
+	case <-time.After(10 * time.Second):
+		log, _ := os.ReadFile(logFile.Name())
+		t.Fatalf("helper parent did not exit after SIGKILL\n%s", log)
+	}
 
-	ticker := time.NewTicker(20 * time.Millisecond)
+	ticker = time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if _, err := os.Stat(stepTmp); os.IsNotExist(err) {

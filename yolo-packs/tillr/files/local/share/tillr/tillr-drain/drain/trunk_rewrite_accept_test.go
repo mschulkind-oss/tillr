@@ -44,6 +44,27 @@ func reauthor(t *testing.T, root, base, tip string) string {
 	return parent
 }
 
+func seedRewrite(t *testing.T, f refusalLoopFixture, lost, current string) {
+	t.Helper()
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(trunkHistoryDDL); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO trunk_history(id,observed_tip,lost_tip) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_tip=excluded.observed_tip,lost_tip=excluded.lost_tip`, current, lost)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for ref, sha := range map[string]string{observedTrunkRef: current, lostTrunkRef: lost} {
+		runGit(t, f.root, "update-ref", ref, sha)
+	}
+}
+
 func rewriteHistory(t *testing.T, f refusalLoopFixture) trunkHistory {
 	t.Helper()
 	r, err := store.OpenRead(context.Background(), f.storePath)
@@ -96,6 +117,7 @@ func TestAcceptedReauthoringLandsTheRetainedCandidate(t *testing.T) {
 	}
 	current := reauthor(t, f.root, base, lost)
 	runGit(t, f.root, "reset", "-q", "--hard", current)
+	seedRewrite(t, f, lost, current)
 	var result LoopResult
 	historyPass(t, l, &result)
 	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || !strings.HasPrefix(d.Reason, "trunk-rewritten: "+lost+" -> "+current) {
@@ -185,30 +207,31 @@ func TestAcceptBeforeTheLoopObservesTheRewrite(t *testing.T) {
 func TestAcceptRewriteRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
+		seed       bool
 		rewrite    func(t *testing.T, f refusalLoopFixture, base, lost string) (named, current string)
 	}{
-		{"tree-differs", "trees differ", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"tree-differs", "trees differ", false, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			runGit(t, f.root, "reset", "-q", "--hard", base)
 			c := ownerCommit(t, f.root, "other.txt")
 			return lost, c
 		}},
-		{"commit-count-differs", "commit counts differ", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"commit-count-differs", "commit counts differ", true, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			squashed := runGit(t, f.root, "commit-tree", lost+"^{tree}", "-p", base, "-m", "squashed")
 			runGit(t, f.root, "reset", "-q", "--hard", squashed)
 			return lost, squashed
 		}},
-		{"wrong-lost-tip", "the recorded lost tip is", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"wrong-lost-tip", "the recorded lost tip is", true, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			c := reauthor(t, f.root, base, lost)
 			runGit(t, f.root, "reset", "-q", "--hard", c)
 			return base, c
 		}},
-		{"current-off-trunk", "is not on the trunk", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"current-off-trunk", "is not on the trunk", false, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			c := reauthor(t, f.root, base, lost)
 			runGit(t, f.root, "reset", "-q", "--hard", base)
 			ownerCommit(t, f.root, "elsewhere.txt")
 			return lost, c
 		}},
-		{"green-off-both-histories", "on neither the trunk nor the lost history", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"green-off-both-histories", "on neither the trunk nor the lost history", true, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			runGit(t, f.root, "checkout", "-q", "-b", "side", base)
 			runGit(t, f.root, "update-ref", GreenRef, ownerCommit(t, f.root, "side.txt"))
 			runGit(t, f.root, "checkout", "-q", "main")
@@ -216,7 +239,7 @@ func TestAcceptRewriteRefusals(t *testing.T) {
 			runGit(t, f.root, "reset", "-q", "--hard", c)
 			return lost, c
 		}},
-		{"no-rewrite", "no rewrite is recorded", func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
+		{"no-rewrite", "no rewrite is recorded", false, func(t *testing.T, f refusalLoopFixture, base, lost string) (string, string) {
 			return lost, ownerCommit(t, f.root, "advance.txt")
 		}},
 	} {
@@ -229,7 +252,9 @@ func TestAcceptRewriteRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			named, current := tc.rewrite(t, f, base, lost)
-			if _, err := l.observeTrunk(context.Background(), ""); err != nil {
+			if tc.seed {
+				seedRewrite(t, f, lost, current)
+			} else if _, err := l.observeTrunk(context.Background(), ""); err != nil {
 				t.Fatal(err)
 			}
 			before := rewriteHistory(t, f)
