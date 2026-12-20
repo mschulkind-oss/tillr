@@ -2,11 +2,11 @@
 title: "Operator decisions inside tillr — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-20
 planning-actions: none
 depends-on:
   - operator-decisions-inside-tillr.md
-summary: "Reconciled at commit df35b7da94ec: s1, s2, s4, s5, s6, s7, s9, s10, s11 (initial detection and unconditional filing), s12, no_change close, and OBSTACLE: access (D-OD13) are landed on trunk; rework task s11b (after s11, no open question waits) delivers the 2026-12-01 D-OD8 invariant routing amendment; four tasks (s3, s8, s13, s14) remain waiting on OQ-OD3, OQ-OD1, or OQ-OD2."
+summary: "Reconciled at commit df35b7da94ec: s1, s2, s4, s5, s6, s7, s9, s10, s11 (initial detection and unconditional filing), s12, no_change close, and OBSTACLE: access (D-OD13) are landed on trunk; rework task s11b (after s11, no open question waits) delivers the 2026-12-01 D-OD8 invariant routing amendment; four tasks (s3, s8, s13, s14) were gated on OQ-OD3, OQ-OD1, or OQ-OD2, which the owner ruled on 2026-12-02 (Option A), so none still waits on an open question."
 ---
 
 # Operator decisions inside tillr — implementation plan
@@ -15,7 +15,7 @@ summary: "Reconciled at commit df35b7da94ec: s1, s2, s4, s5, s6, s7, s9, s10, s1
 **Design stamped at:** `ea4bc5736bd4cf15712b3286d4ad840f8fb1c761`
 **Tree surveyed at:** `df35b7da94ec` (2026-12-02)
 
-The task cuts, internal package boundaries, and store/event details below are engineering choices made for [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (`D-OD1` to `D-OD13`, designer's decisions; `D-OD8` amended 2026-12-01 and `D-OD13` added 2026-11-30 from operator requests); the owner may overturn any of them, and open questions [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) remain open for the owner's ruling (rewritten in plain prose in `d900d7b9` with no rulings recorded yet).
+The task cuts, internal package boundaries, and store/event details below are engineering choices made for [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (`D-OD1` to `D-OD14`, designer's decisions; `D-OD8` amended 2026-12-01, `D-OD13` added 2026-11-30, and `D-OD14` added 2026-12-20 from operator requests, with `D-OD14` built by its filed request rather than a task here); the owner may overturn any of them, and open questions [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) were ruled by the owner on 2026-12-02 (Option A), as recorded in the owning design's Decision Ledger.
 
 ## Ground truth on HEAD
 
@@ -29,11 +29,11 @@ The task cuts, internal package boundaries, and store/event details below are en
 - **Drain architecture ceiling (`TestArchitecture`):** Every task touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`. Never add a new domain `.go` file directly in `tools/tillr-drain/drain/` (place new logic under `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` and `*_aliases.go` files restricted to type aliases, re-exports, and forwarding wrappers of at most 10 lines, and never raise a field or mutex ceiling on `struct Loop`.
 - **Pack mirror and formatting:** Every task touching `tools/tillr*` or `config/tillr/*` must stage new files first, run `just format`, and run `just pack-sync` in the same commit so `yolo-packs/tillr/files/local/share/tillr/` stays identical.
 - **No subprocess `uvx` under `go test`:** Any new `tillr-item` or `tillr-drain` test exercising sync or question state must inject a stub `QuestionsCmd` or `vantage.ParseIndex` rather than invoking real `uvx`.
-- **Per-question hold mapping ([`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3)):**
-  - Tasks `s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, `s11b`, and `s12` depend on none of the three open questions (`s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, and `s12` have landed; `s11b` dispatches immediately).
-  - Tasks `s3` and `s8` require knowing whether technical obstacle judgments on filed requests and unrecorded/returning fault diagnoses run on the `design` seat or on a new dedicated seat ([`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3)).
-  - Task `s13` requires knowing whether a program repairs its own provably dead-holder stuck state on startup after filing the defect ([`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1)).
-  - Task `s14` requires knowing what tillr does when all four ready-work sources of [Section 5.7](./operator-decisions-inside-tillr.md#57-ready-work-filed-when-no-item-waited-for-a-lane) are empty ([`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2)).
+- **Settled owner rulings ([`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3)), all three ruled by the owner on 2026-12-02 (Option A); no task waits on an open question:**
+  - Tasks `s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, `s11b`, and `s12` depend on none of the three rulings (`s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, and `s12` have landed; `s11b` dispatches immediately).
+  - Tasks `s3` and `s8` implement Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3): technical obstacle judgments on filed requests and unrecorded/returning fault diagnoses run on the existing `design` seat.
+  - Task `s13` implements Option A of [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1): a tillr program repairs provably dead-holder stuck states it owns on startup after recording the finding and filing the defect task.
+  - Task `s14` implements Option A of [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2): when all four ready-work sources of [Section 5.7](./operator-decisions-inside-tillr.md#57-ready-work-filed-when-no-item-waited-for-a-lane) are empty, the drain stays idle and reports what rulings it is waiting on.
 
 ## Tasks
 
@@ -65,15 +65,14 @@ Route `OBSTACLE: tooling` from workflow agent nodes (`planned-build@v1` in [`too
 
 ### Task s3: Route request definition and seat obstacles to the judgment seat
 
-Send `OBSTACLE: definition` and `OBSTACLE: seat` (after exhausting same-seat backend escalation in `escalateSeat`) on filed requests — plus sound-tool `OBSTACLE: definition` findings from `defect-*` runs back onto their waiting items — to the judgment seat ruled in [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) rather than `Mover = "operator"`, supporting the four answer forms of [Section 5.1](./operator-decisions-inside-tillr.md#51-a-hold-answered-with-a-technical-decision) and quoting item-recorded answers in every later brief for that item. Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+Send `OBSTACLE: definition` and `OBSTACLE: seat` (after exhausting same-seat backend escalation in `escalateSeat`) on filed requests — plus sound-tool `OBSTACLE: definition` findings from `defect-*` runs back onto their waiting items — to the existing `design` seat (Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3), ruled 2026-12-02) rather than `Mover = "operator"`, supporting the four answer forms of [Section 5.1](./operator-decisions-inside-tillr.md#51-a-hold-answered-with-a-technical-decision) and quoting item-recorded answers in every later brief for that item. Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** none
-- **Waits on questions:**
-  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) — chooses whether technical judgments on filed requests run on the design seat (Option A) or a new dedicated seat (Option B)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./obstacles -run 'RequestDefinition|RequestSeat|ItemAnswerBrief|SoundToolAnswer'`
 - **Criteria:**
-  - **c1:** `OBSTACLE: definition` and post-escalation `OBSTACLE: seat` on a filed request dispatch the seat chosen in [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) (never setting `mover: "operator"`), staging the request's words, obstacle fields, run report and candidate if any, prior item answers, and reached design documents into its brief.
+  - **c1:** `OBSTACLE: definition` and post-escalation `OBSTACLE: seat` on a filed request dispatch the `design` seat per Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) (never setting `mover: "operator"`), staging the request's words, obstacle fields, run report and candidate if any, prior item answers, and reached design documents into its brief.
   - **c2:** That seat can finish with an answer recorded on the item in `.tillr/state.db` and quoted into every later run brief for that item (plus any gated `docs/` commit when the rule outlives the item), with a split statement handed to `FileSplit`, with a request rewrite handoff, or with an objection naming `owner` (`waiting_on: owner` with question and options).
   - **c3:** When a `defect-*` item's worker finds the tool sound and ends with `OBSTACLE: definition`, the judgment seat's answer is recorded onto every item that waited on that `defect-*` item and releases them with that answer in their next brief.
 
@@ -129,15 +128,14 @@ Have the drain wire a `blocked_by` edge for any active item fault whose declared
 
 ### Task s8: Diagnose unrecorded-cause and returning faults on the judgment seat
 
-Send item faults with `clearing_fact = none` — and faults whose `(reason, detail)` recurs on the same item after a prior clearing fact held — to the judgment seat ruled in [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) with the full evidence packet of [Section 5.4](./operator-decisions-inside-tillr.md#54-a-fault-cleared-and-an-item-whose-fault-returned), and retire remaining `operator` movers from `tools/tillr-drain/holdrules` (`D-OD11`). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+Send item faults with `clearing_fact = none` — and faults whose `(reason, detail)` recurs on the same item after a prior clearing fact held — to the existing `design` seat (Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3), ruled 2026-12-02) with the full evidence packet of [Section 5.4](./operator-decisions-inside-tillr.md#54-a-fault-cleared-and-an-item-whose-fault-returned), and retire remaining `operator` movers from `tools/tillr-drain/holdrules` (`D-OD11`). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** s3, s5, s7
-- **Waits on questions:**
-  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) — chooses whether fault diagnosis runs on the design seat (Option A) or a new dedicated seat (Option B)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./holdrules -run 'FaultDiagnosis|ReturningFault|NoOperatorMover'`
 - **Criteria:**
-  - **c1:** An active item fault with `clearing_fact = none`, or an item fault whose `(reason, detail)` is recorded again on the same item after its prior clearing fact held, dispatches the judgment seat chosen in [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) with the fault's reason and detail, run log, earlier item faults (both occurrences and prior clearing fact on a return), and trunk commits since the run's base.
+  - **c1:** An active item fault with `clearing_fact = none`, or an item fault whose `(reason, detail)` is recorded again on the same item after its prior clearing fact held, dispatches the `design` seat per Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) with the fault's reason and detail, run log, earlier item faults (both occurrences and prior clearing fact on a return), and trunk commits since the run's base.
   - **c2:** The judgment seat's ending either files a deduplicated `defect-*` item and binds it as the fault's `item` clearing fact, applies one of the four item-cause answers of `s3`, or clears the fault (`by` naming the seat run and its reason) when the fault judged nothing so the step runs again.
   - **c3:** `tools/tillr-drain/holdrules/holdrules.go` holds zero rows whose mover names `operator`, enforced by a unit test in `tools/tillr-drain/holdrules`.
 
@@ -194,12 +192,11 @@ Add a notification-only `tillr-watch` rule under `tools/tillr-watch/rules/` that
 
 ### Task s13: Repair drain-owned dead-holder stuck states at startup
 
-If the owner selects Option A on [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) (reconciled or cancelled via `- **Cancelled by ruling:**` if Option B is chosen), repair provably dead-holder stuck states owned by the drain at startup while leaving registrations owned by another tool as operator alerts under `D-OD8` ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), [Section 12](./operator-decisions-inside-tillr.md#12-the-build-in-slices-that-each-land-alone) Slice 13). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+Per Option A of [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) (ruled 2026-12-02), repair provably dead-holder stuck states owned by the drain at startup after recording the finding and filing the defect task, while leaving registrations owned by another tool as operator alerts under `D-OD8` ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), [Section 12](./operator-decisions-inside-tillr.md#12-the-build-in-slices-that-each-land-alone) Slice 13). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** s11b
-- **Waits on questions:**
-  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) — chooses whether a tillr program repairs its own provably dead-holder stuck state at startup after recording it (Option A) or stops and raises an alarm without repairing it (Option B)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./keep -run 'StartupStuckStateRepair'`
 - **Criteria:**
   - **c1:** When the drain starts and finds a stuck state it owns whose lock or registration holder is provably dead (such as a missing proof or lane worktree still locked in Git's registration by a dead PID), it records the finding per `s11` (`D-OD8`), repairs the dead registration/lock, records an event describing what it found and repaired, and continues running.
@@ -207,12 +204,11 @@ If the owner selects Option A on [`OQ-OD1`](./operator-decisions-inside-tillr.md
 
 ### Task s14: Report or fill an empty queue when no ordered work remains
 
-Implement the empty-queue behavior ruled in [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2) when all four ready-work sources of [Section 5.7](./operator-decisions-inside-tillr.md#57-ready-work-filed-when-no-item-waited-for-a-lane) are empty. Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+Implement Option A of [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2) (ruled 2026-12-02): stay idle and report what rulings the drain is waiting on when all four ready-work sources of [Section 5.7](./operator-decisions-inside-tillr.md#57-ready-work-filed-when-no-item-waited-for-a-lane) are empty. Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** none
-- **Waits on questions:**
-  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2) — chooses whether an empty drain idles naming the rulings it waits on (Option A), dispatches the design seat on the next roadmap entry (Option B), or takes from an owner-kept filler list (Option C)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'NoOrderedWork' && go -C tools/tillr-view test . -run 'NoOrderedWork'`
 - **Criteria:**
-  - **c1:** When every lane is idle and no ready work remains across mirrored designs, filed defects, split parts, or queued requests, the drain and `tillr-view` carry out the option ruled in [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2) (under Option A, idling with zero runs spent and reporting `"no ordered work: N entries wait on your rulings"` with links to the open questions; reconciled if Option B or C is ruled).
+  - **c1:** When every lane is idle and no ready work remains across mirrored designs, filed defects, split parts, or queued requests, the drain and `tillr-view` carry out Option A of [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2): idling with zero runs spent and reporting `"no ordered work: N entries wait on your rulings"` with links to the open questions.
