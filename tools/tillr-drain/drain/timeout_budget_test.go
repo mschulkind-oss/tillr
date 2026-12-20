@@ -90,6 +90,51 @@ func TestPlanForwardsNodeTimeoutToRunAgyCommand(t *testing.T) {
 	})
 }
 
+func TestBuiltinWorkThenJudgeTimeoutResolution(t *testing.T) {
+	isolateExplicitWorkflowInstall(t)
+	root := explicitGitLeanRepo(t)
+
+	builtIn, err := workflow.LoadWorkflow(root, "work-then-judge@v1", nil)
+	if err != nil {
+		t.Fatalf("load built-in work-then-judge@v1: %v", err)
+	}
+	if len(builtIn.Stages) != 2 {
+		t.Fatalf("built-in stages = %+v, want work and judge", builtIn.Stages)
+	}
+	for _, stage := range builtIn.Stages {
+		if stage.TimeoutMS != 0 {
+			t.Fatalf("built-in stage %q timeout_ms = %d, want omitted", stage.ID, stage.TimeoutMS)
+		}
+		if got := resolveStageTimeoutMS(stage, 0, 0); got != DefaultNodeTimeoutMS {
+			t.Errorf("stage %q without --default-node-timeout = %d, want %d", stage.ID, got, DefaultNodeTimeoutMS)
+		}
+		if got := resolveStageTimeoutMS(stage, 0, 4*60*60*1000); got != 4*60*60*1000 {
+			t.Errorf("stage %q with --default-node-timeout 4h = %d, want %d", stage.ID, got, 4*60*60*1000)
+		}
+	}
+
+	workflowsDir := filepath.Join(root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(workflowsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	custom := `{
+  "name": "custom-timeout",
+  "version": 1,
+  "stages": [
+    { "id": "work", "kind": "agent", "seat": "build", "access": "write", "timeout_ms": 900000 }
+  ],
+  "edges": []
+}`
+	writeForkFile(t, filepath.Join(workflowsDir, "custom-timeout@v1.json"), custom)
+	customWorkflow, err := workflow.LoadWorkflow(root, "custom-timeout@v1", nil)
+	if err != nil {
+		t.Fatalf("load custom workflow: %v", err)
+	}
+	if got := resolveStageTimeoutMS(customWorkflow.Stages[0], 0, 4*60*60*1000); got != 900000 {
+		t.Fatalf("custom explicit stage timeout with --default-node-timeout 4h = %d, want 900000", got)
+	}
+}
+
 func TestSingleWorkerAndConflictAnswerWorkflowTimeoutDefaults(t *testing.T) {
 	t.Parallel()
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
@@ -98,8 +143,8 @@ func TestSingleWorkerAndConflictAnswerWorkflowTimeoutDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load single-worker@v1.json: %v", err)
 	}
-	if len(sw.Stages) != 1 || sw.Stages[0].TimeoutMS != DefaultNodeTimeoutMS {
-		t.Fatalf("single-worker stages = %+v, want work stage timeout_ms=%d", sw.Stages, DefaultNodeTimeoutMS)
+	if len(sw.Stages) != 1 || sw.Stages[0].TimeoutMS != 0 {
+		t.Fatalf("single-worker stages = %+v, want omitted work stage timeout_ms", sw.Stages)
 	}
 
 	ca, err := workflow.LoadWorkflow(root, "conflict-answer@v1", nil)
