@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -146,6 +147,38 @@ func TestPIDLessRowWithLiveRunIDProcessKeepsBerth(t *testing.T) {
 // TestDeadPositivePIDWithoutStartMarkerFreesBerth pins that a row whose recorded
 // positive PID is gone, with no start marker, and with no live process carrying
 // its run ID, releases its berth.
+func TestStalePIDLessRunFromPriorDomainFreesBerth(t *testing.T) {
+	t.Parallel()
+	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	specs := []berthRunSpec{{itemID: "item-prior-domain"}}
+	seedBerthRuns(t, s, now, specs)
+
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := *here
+	prior.Domain = "prior-drain-domain"
+	work := &PendingWork{Owner: &prior}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		noBerth, err := runHoldsNoPoolBerth(r, now, "run-item-prior-domain", work, map[string]bool{})
+		if err != nil {
+			return err
+		}
+		if !noBerth {
+			t.Fatal("stale PID-less run from a prior domain still holds its pool berth")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDeadPositivePIDWithoutStartMarkerFreesBerth(t *testing.T) {
 	t.Parallel()
 	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"), true)

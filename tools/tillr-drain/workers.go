@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/record"
@@ -28,6 +31,9 @@ func workerStatus(w drain.Worker) string {
 }
 
 func workersFace(args []string) int {
+	if len(args) > 0 && args[0] == "reclaim" {
+		return reclaimWorkerFace(args[1:])
+	}
 	fs := newFlagSet("workers")
 	root := fs.String("root", ".", "the repository whose workers to list")
 	path := fs.String("store", "", "the store to read (default: <root>/.tillr/state.db)")
@@ -81,5 +87,33 @@ func workersFace(args []string) int {
 			return fail(drain.Externalf("writing workers: %v", err))
 		}
 	}
+	return record.ExitOK
+}
+
+func reclaimWorkerFace(args []string) int {
+	fs := newFlagSet("workers reclaim")
+	root := fs.String("root", ".", "the repository whose worker should be reclaimed")
+	path := fs.String("store", "", "the store to update (default: <root>/.tillr/state.db)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(fs)
+			return record.ExitOK
+		}
+		return fail(drain.Usagef("%v", err))
+	}
+	if fs.NArg() != 1 {
+		return fail(drain.Usagef("workers reclaim requires <run-id>"))
+	}
+	if *path == "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	reclaimed, err := drain.ReclaimGhostWorker(context.Background(), *path, fs.Arg(0), time.Now().UTC())
+	if err != nil {
+		return fail(err)
+	}
+	if !reclaimed {
+		return fail(drain.Usagef("workers reclaim %s: run changed before reclamation; retry", fs.Arg(0)))
+	}
+	fmt.Printf("reclaimed %s\n", fs.Arg(0))
 	return record.ExitOK
 }

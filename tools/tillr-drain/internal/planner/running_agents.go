@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/presence"
@@ -227,7 +228,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work, liveRuns); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, at, m.RunID, work, liveRuns); err != nil {
 					return nil, nil, err
 				} else if noBerth {
 					continue
@@ -275,7 +276,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		} else if stale {
 			continue
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID, work, liveRuns); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, at, runID, work, liveRuns); err != nil {
 			return nil, nil, err
 		} else if noBerth {
 			continue
@@ -479,14 +480,14 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 // PID with a start marker that is dead, or a row with no PID (or a positive PID
 // without a start marker) whose PID no longer exists, in the same loop domain.
 // A nil liveRuns means liveness is unknown: the berth is kept.
-func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveRuns map[string]bool) (bool, error) {
+func runHoldsNoPoolBerth(r *store.Reader, at time.Time, runID string, work *PendingWork, liveRuns map[string]bool) (bool, error) {
 	if runID == "" {
 		return false, nil
 	}
 	var state string
-	var runnerPID int64
+	var runnerPID, startedAtMS int64
 	var runnerStart sql.NullString
-	err := r.QueryRow(`SELECT state, COALESCE(runner_pid, 0), runner_start FROM runs WHERE run_id = ?`, runID).Scan(&state, &runnerPID, &runnerStart)
+	err := r.QueryRow(`SELECT state, COALESCE(runner_pid, 0), runner_start, COALESCE(started_at, 0) FROM runs WHERE run_id = ?`, runID).Scan(&state, &runnerPID, &runnerStart, &startedAtMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -520,6 +521,11 @@ func runHoldsNoPoolBerth(r *store.Reader, runID string, work *PendingWork, liveR
 			// Process liveness is unknown, or the recorded PID exists without a start
 			// marker to verify its identity: keep the berth.
 			return false, nil
+		}
+		// A PID-less row past spawn grace cannot still be a worker launch. Its
+		// prior-domain owner must not pin a ghost berth indefinitely.
+		if runnerPID <= 0 && startedAtMS > 0 && at.Sub(time.UnixMilli(startedAtMS)) >= procguard.NoPIDSpawnGrace {
+			return true, nil
 		}
 		// No live worker backs this row.
 		otherDomain, err := runOwnedByOtherDomain(r, runID, work)
@@ -1801,7 +1807,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				if work != nil && IsCommandRunInWork(work, m.RunID) {
 					continue
 				}
-				if noBerth, err := runHoldsNoPoolBerth(r, m.RunID, work, liveRuns); err != nil {
+				if noBerth, err := runHoldsNoPoolBerth(r, at, m.RunID, work, liveRuns); err != nil {
 					return nil, err
 				} else if noBerth {
 					continue
@@ -1832,7 +1838,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 				continue
 			}
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, runID, work, liveRuns); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, at, runID, work, liveRuns); err != nil {
 			return nil, err
 		} else if noBerth {
 			continue
@@ -2080,7 +2086,7 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 				continue
 			}
 		}
-		if noBerth, err := runHoldsNoPoolBerth(r, row.RunID.String, work, liveRuns); err != nil {
+		if noBerth, err := runHoldsNoPoolBerth(r, at, row.RunID.String, work, liveRuns); err != nil {
 			return OccupancySnapshot{}, err
 		} else if noBerth {
 			continue
