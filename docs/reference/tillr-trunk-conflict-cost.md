@@ -2,8 +2,7 @@
 title: "Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents"
 status: accepted
 stage: CURRENT
-updated: 2026-12-08
-next: "All three tasks (tcc1 in 95bd48b0, tcc2 in 93020db8, tcc3 in 4b9fecdb) are built on main and verified against 378b6576022d; ready to graduate to docs/reference/."
+updated: 2026-12-20
 depends-on:
   - ../design/landing-principles.md
   - ../design/tillr-conflict-avoidance-and-repair.md
@@ -18,7 +17,7 @@ tags:
   - gate
   - conflict
   - rebase
-  - design
+  - reference
 summary: "Reconciles the 2026-12-01 measurement (119 conflict refusals across 87 items, 7,970 minutes refusal-to-next-outcome) against HEAD (378b6576022d) and the eighteen landing principles. Rejects unconditional last-step build/verify rebases under the trunk-activity rule, ships in-place conflict repair on verified candidates instead of restarting planned builds at plan (tcc1 built in 95bd48b0 alongside non-cfix Go verdict inheritance), extends worktree-free pre-gate merge-tree checks to pre-verify with a live detached-gate reattach regression test (tcc2 built in 93020db8), and settles and ships shared-document append-tail splits under OQ-TCC1 Option A (12efcd7a; tcc3 built in 4b9fecdb) after pre-dispatch ReasonPathHeld removal (f2217ef5)."
 vantage:
   status-chip: true
