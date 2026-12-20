@@ -1350,7 +1350,7 @@ func loopFace(args []string) int {
 	laneRoot := fs.String("lane-root", "", "where the lanes' worktrees live (default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
 	backoffBase := fs.Duration("backoff-base", drain.DefaultBackoffBase, "the wait before the next attempt after the first consecutive infrastructure failure; each further one doubles it, up to 5m. It is a wait and not a stop: the loop reports the failure and keeps trying, because the pile still holds work")
 	fallbackPoll := fs.Duration("fallback-poll", drain.DefaultFallbackPollInterval, "fallback store reconciliation poll interval when no relayed notification arrives (D-SN6)")
-	defaultNodeTimeout := fs.Duration("default-node-timeout", time.Duration(drain.DefaultNodeTimeoutMS)*time.Millisecond, "default wall timeout for build, design, and evaluation (verify, review, docs, plan) workflow nodes without an explicit timeout_ms (0 disables)")
+	defaultNodeTimeout := fs.Duration("default-node-timeout", time.Duration(drain.DefaultNodeTimeoutMS)*time.Millisecond, "default wall timeout for build, design, and evaluation (verify, review, docs, plan) workflow nodes without an explicit timeout_ms (must be positive; 0 is refused because every run holds a finite lease)")
 	classifyUnanchored := fs.Bool("classify-unanchored", true, "classify write_paths for an unanchored repository request before a lane is allocated, even when no fork catalog file is present")
 	noNotify := fs.Bool("no-notify", false, "disable local notification relay subscription and rely on fallback polling only (D-SN7)")
 	policyPath := fs.String("policy", "", "the backend policy (default <root>/config/tillr/backend-policy.json)")
@@ -1595,8 +1595,8 @@ func loopFace(args []string) int {
 	}
 	*noNotify = noNotifyVal
 
-	if *defaultNodeTimeout < 0 {
-		return failStartup(drain.Usagef("--default-node-timeout must be zero or positive, got %s", *defaultNodeTimeout))
+	if err := validateDefaultNodeTimeout(*defaultNodeTimeout); err != nil {
+		return failStartup(err)
 	}
 	gatePolicy, absent, err := drain.ReadGatePolicy(*root)
 	if err != nil {
@@ -2396,6 +2396,16 @@ func checkBinary(args []string) func(context.Context, string) error {
 		}
 		return errors.New(detail)
 	}
+}
+
+// validateDefaultNodeTimeout refuses a --default-node-timeout that is not positive. Zero is
+// not an unlimited override: every run holds a finite lease expiry, and a zero used to be
+// treated as unset, silently emitting the 45-minute default into the run requests.
+func validateDefaultNodeTimeout(d time.Duration) error {
+	if d > 0 {
+		return nil
+	}
+	return drain.Usagef("--default-node-timeout must be a positive duration, got %s: 0 and negative values are refused because every run holds a finite lease; omit the flag to use the default of %s", d, time.Duration(drain.DefaultNodeTimeoutMS)*time.Millisecond)
 }
 
 // resolveLaneRoot returns the effective lane root and a human-readable reason for the choice.
