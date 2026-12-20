@@ -1198,7 +1198,10 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.closeIdleReader()
 	}()
 	if l.cfg.Root != "" {
-		if repoCfg, cfgErr := settings.Read(l.cfg.Root); cfgErr == nil && len(repoCfg.Tickets.Bridges) > 0 {
+		repoCfg, cfgErr := settings.ReadWithOverlay(l.cfg.Root)
+		if cfgErr != nil {
+			l.reportf("loop: ticket bridge configuration: %v\n", cfgErr)
+		} else if len(repoCfg.Tickets.Bridges) > 0 {
 			bridgeSup, supErr := ticketbridge.Start(ctx, ticketbridge.Options{
 				Root:      l.cfg.Root,
 				Store:     l.cfg.Store,

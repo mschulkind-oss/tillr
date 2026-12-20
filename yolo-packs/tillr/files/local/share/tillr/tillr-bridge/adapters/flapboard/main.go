@@ -27,6 +27,11 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(stdout, "usage: tillr-bridge-flapboard <capabilities|list|watch|get|update|file>")
+		fmt.Fprintln(stdout, "reads one ticket.adapter request envelope on stdin and writes the result envelope on stdout")
+		return contract.ExitOK
+	}
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "expected one adapter operation")
 		return contract.ExitUsage

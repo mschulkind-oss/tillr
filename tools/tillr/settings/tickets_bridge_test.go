@@ -220,3 +220,46 @@ func TestLoadTicketsBridgeValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalOverlayTicketsBridgeMergesAfterTracked(t *testing.T) {
+	root := writeScopeFixture(t, `[[tickets.bridge]]
+name = "tracked"
+adapter = ["tillr-bridge-fake"]
+`, `[[tickets.bridge]]
+name = "local-only"
+adapter = ["tillr-bridge-fake"]
+`)
+	s, err := ReadWithOverlay(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Tickets.Bridges) != 2 || s.Tickets.Bridges[0].Name != "tracked" || s.Tickets.Bridges[1].Name != "local-only" {
+		t.Fatalf("merged bridges = %+v, want [tracked local-only]", s.Tickets.Bridges)
+	}
+	// Tracked-only Read stays unchanged: the overlay is not applied.
+	plain, err := Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain.Tickets.Bridges) != 1 {
+		t.Fatalf("Read bridges = %+v, want only the tracked entry", plain.Tickets.Bridges)
+	}
+}
+
+func TestLocalOverlayTicketsBridgeRefusesDuplicateName(t *testing.T) {
+	root := writeScopeFixture(t, `[[tickets.bridge]]
+name = "fb"
+adapter = ["tillr-bridge-fake"]
+`, `[[tickets.bridge]]
+name = "fb"
+adapter = ["tillr-bridge-fake"]
+`)
+	_, err := ReadWithOverlay(root)
+	if err == nil {
+		t.Fatal("expected duplicate bridge name refusal")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, `"fb"`) || !strings.Contains(msg, "local.toml") || !strings.Contains(msg, ".tillr.toml") {
+		t.Fatalf("duplicate refusal should name bridge and both files: %v", err)
+	}
+}

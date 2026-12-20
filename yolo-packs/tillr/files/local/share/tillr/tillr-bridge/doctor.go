@@ -66,7 +66,7 @@ func runDoctor(args []string, stdout, stderr io.Writer, lookupEnv func(string) (
 		return contract.ExitUsage
 	}
 
-	cfg, err := settings.Read(absRoot)
+	cfg, err := settings.ReadWithOverlay(absRoot)
 	if err != nil {
 		fmt.Fprintf(stderr, "tillr-bridge doctor: %v\n", err)
 		return contract.ExitUsage

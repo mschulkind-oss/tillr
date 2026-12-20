@@ -251,7 +251,7 @@ func resolveBridgeTargets(cmd, repoFlag, storeFlag, bridgeFlag string, stderr io
 		return "", "", nil, contract.ExitUsage
 	}
 
-	cfg, err := settings.Read(absRoot)
+	cfg, err := settings.ReadWithOverlay(absRoot)
 	if err != nil {
 		fmt.Fprintf(stderr, "tillr-bridge %s: %v\n", cmd, err)
 		return "", "", nil, contract.ExitUsage

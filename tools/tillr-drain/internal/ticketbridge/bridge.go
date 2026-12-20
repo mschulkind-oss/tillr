@@ -275,7 +275,7 @@ func EnqueueInProgress(tx *store.Tx, repoRoot, itemID string, at time.Time) erro
 	if repoRoot == "" {
 		return nil
 	}
-	cfg, err := settings.Read(repoRoot)
+	cfg, err := settings.ReadWithOverlay(repoRoot)
 	if err != nil {
 		return nil
 	}

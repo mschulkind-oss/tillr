@@ -421,8 +421,9 @@ func parseToolProfiles(pathName string, values map[string]any) (map[string]ToolP
 	return profiles, nil
 }
 
-// ReadWithOverlay reads tracked settings and overlays only sync and scope from
-// the untracked .tillr/local.toml file.
+// ReadWithOverlay reads tracked settings and overlays sync, scope and tickets
+// (bridges, appended after the tracked entries) from the untracked
+// .tillr/local.toml file.
 func ReadWithOverlay(root string) (Settings, error) {
 	s, err := Read(root)
 	if err != nil {
@@ -449,8 +450,23 @@ func overlayLocal(root string, s Settings) (Settings, error) {
 		if !ok {
 			return Settings{}, fmt.Errorf("%s: %s: expected a table", pathName, table)
 		}
-		if table != "sync" && table != "scope" {
-			return Settings{}, fmt.Errorf("%s: table %s is not allowed in the local overlay (only sync or scope)", pathName, table)
+		if table != "sync" && table != "scope" && table != "tickets" {
+			return Settings{}, fmt.Errorf("%s: table %s is not allowed in the local overlay (only sync, scope or tickets)", pathName, table)
+		}
+		if table == "tickets" {
+			local, err := parseTickets(pathName, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			trackedPath := filepath.Join(root, ".tillr.toml")
+			for _, b := range local.Bridges {
+				for _, tracked := range s.Tickets.Bridges {
+					if tracked.Name == b.Name {
+						return Settings{}, fmt.Errorf("%s: tickets.bridge %q is also declared in %s; a bridge name must be unique across both files", pathName, b.Name, trackedPath)
+					}
+				}
+			}
+			s.Tickets.Bridges = append(s.Tickets.Bridges, local.Bridges...)
 		}
 		if table == "scope" {
 			cfg, err := parseScopeTable(pathName, values)

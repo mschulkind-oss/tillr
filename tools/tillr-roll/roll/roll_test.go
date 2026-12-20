@@ -1178,6 +1178,58 @@ func main() { os.Exit(1) }
 	}
 }
 
+func TestRollInstallsTillrBridgeAndFlapboardAdapter(t *testing.T) {
+	work := t.TempDir()
+	root, live, git := setupRollFixture(t, work, "")
+	distDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/tillr-view/web/dist/index.html")
+	git("commit", "-qm", "add view dist")
+	commit := git("rev-parse", "HEAD")
+	providersOf(t).setBuilds(t, map[string]string{"drain": commit, "view": commit})
+
+	var steps []string
+	deps := &Deps{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+		Stepped: func(step string, fn func() error) error {
+			steps = append(steps, step)
+			return Stepped(step, fn)
+		},
+		Run: func(args []string, opts RunOpts) (CmdResult, error) {
+			return Run(args, opts, nil)
+		},
+	}
+
+	status, err := Roll(root, live, true, commit, deps)
+	if err != nil || status != 0 {
+		t.Fatalf("Roll failed: status=%d err=%v steps=%v", status, err, steps)
+	}
+	for _, want := range []string{"build tillr-bridge", "smoke tillr-bridge", "build tillr-bridge-flapboard", "smoke tillr-bridge-flapboard"} {
+		found := false
+		for _, step := range steps {
+			found = found || step == want
+		}
+		if !found {
+			t.Fatalf("expected step %q, got %v", want, steps)
+		}
+	}
+	for _, name := range []string{"tillr-bridge", "tillr-bridge-flapboard"} {
+		bin := filepath.Join(live, name)
+		if info, err := os.Stat(bin); err != nil || info.IsDir() {
+			t.Fatalf("roll did not install %s beside the other binaries: err=%v", name, err)
+		}
+		if out, err := exec.Command(bin, "--help").CombinedOutput(); err != nil {
+			t.Fatalf("installed %s --help failed: err=%v out=%q", name, err, string(out))
+		}
+	}
+}
+
 func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
 	work := t.TempDir()
 	root, live, git := setupRollFixture(t, work, "")

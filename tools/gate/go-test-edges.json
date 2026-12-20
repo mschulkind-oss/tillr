@@ -187,11 +187,15 @@
   },
   "github.com/mschulkind-oss/tillr-drain/drain": {
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-bridge": [
+        "TestItemTransitionFlushesOutboxUnderRunningLoop"
+      ],
       "github.com/mschulkind-oss/tillr/cmd/git-identity": [
         "TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor"
       ]
     },
     "builds": [
+      "github.com/mschulkind-oss/tillr-bridge",
       "github.com/mschulkind-oss/tillr-cli",
       "github.com/mschulkind-oss/tillr-drain",
       "github.com/mschulkind-oss/tillr-gate",

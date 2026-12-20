@@ -63,6 +63,8 @@ type CmdProgram struct {
 // CmdPrograms lists the managed tillr binaries built from module subpackages.
 var CmdPrograms = []CmdProgram{
 	{Name: "tillr-audit", Module: "tillr", Pkg: "./cmd/tillr-audit"},
+	{Name: "tillr-bridge", Module: "tillr-bridge", Pkg: "."},
+	{Name: "tillr-bridge-flapboard", Module: "tillr-bridge", Pkg: "./adapters/flapboard"},
 }
 
 // TracePrefixes are diagnostic trace line prefixes filtered from failure details.
