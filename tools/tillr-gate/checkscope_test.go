@@ -371,6 +371,9 @@ func TestChecksScopeToChangedReadsWithExclusion(t *testing.T) {
 
 func TestChecksOfferSelectionAndCachedTreeHits(t *testing.T) {
 	root := scratch(t, "offer-selection")
+	// The results cache lives under TILLR_SCRATCH_DIR when it is set; a lane run sets it,
+	// so clear it to keep the cache at <git-common-dir>/tillr-gate these tests assert.
+	t.Setenv("TILLR_SCRATCH_DIR", "")
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
@@ -587,6 +590,9 @@ func TestChecksOfferEmptySelection(t *testing.T) {
 
 func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
 	root := scratch(t, "offer-option-c")
+	// The results cache lives under TILLR_SCRATCH_DIR when it is set; a lane run sets it,
+	// so clear it to keep the cache at <git-common-dir>/tillr-gate these tests assert.
+	t.Setenv("TILLR_SCRATCH_DIR", "")
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
