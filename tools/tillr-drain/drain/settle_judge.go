@@ -826,12 +826,16 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 	// real error completion). An unclaimed exit did no work: it must not bump the
 	// completion epoch or wake the land coordinator, or the pass re-plans in a loop.
 	claimed := false
-	clearGate := func() {
+	clearGate := func(completion *runCompletion) {
 		if cleared {
 			return
 		}
 		cleared = true
+		// A planner cannot observe the run as idle until its result is already queued.
 		l.mu.Lock()
+		if completion != nil {
+			l.pushCompletion(*completion)
+		}
 		if claimed {
 			l.gateLand.Gate.MarkDone(itemID, runID)
 		} else {
@@ -842,7 +846,7 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 			l.signalLandWake()
 		}
 	}
-	defer clearGate()
+	defer clearGate(nil)
 
 	handoffStart := time.Now()
 	at := l.cfg.Now().UTC()
@@ -852,8 +856,7 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 			return
 		}
 		claimed = true
-		clearGate()
-		l.sendCompletion(ctx, runCompletion{
+		clearGate(&runCompletion{
 			id:                  runID,
 			itemID:              itemID,
 			step:                ActionJudge,
@@ -877,8 +880,7 @@ func (l *Loop) runCoordinatedGate(ctx context.Context, itemID, runID string, _ *
 	timing.DecisionCounts = map[string]int{ActionJudge: 1}
 	timing.EndMS = l.cfg.Now().UnixMilli()
 	comp.fromGateCoordinator = true
-	clearGate()
-	l.sendCompletion(ctx, comp)
+	clearGate(&comp)
 }
 
 func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendingWork, timing *PassTiming) runCompletion {

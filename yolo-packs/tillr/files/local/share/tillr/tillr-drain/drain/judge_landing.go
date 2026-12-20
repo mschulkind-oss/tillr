@@ -594,12 +594,16 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 	// claimed is set only once this coordinator owns the candidate's land (or sends a
 	// real error completion); an unclaimed exit must not bump the completion epoch.
 	claimed := false
-	clearLand := func() {
+	clearLand := func(completion *runCompletion) {
 		if cleared {
 			return
 		}
 		cleared = true
+		// A planner cannot observe the run as idle until its result is already queued.
 		l.mu.Lock()
+		if completion != nil {
+			l.pushCompletion(*completion)
+		}
 		if claimed {
 			l.gateLand.Land.MarkDone(itemID, runID)
 		} else {
@@ -607,7 +611,7 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 		}
 		l.mu.Unlock()
 	}
-	defer clearLand()
+	defer clearLand(nil)
 
 	handoffStart := time.Now()
 	at := l.cfg.Now().UTC()
@@ -617,8 +621,7 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 			return false
 		}
 		claimed = true
-		clearLand()
-		l.sendCompletion(ctx, runCompletion{
+		clearLand(&runCompletion{
 			id:                  runID,
 			itemID:              itemID,
 			step:                ActionJudge,
@@ -642,8 +645,7 @@ func (l *Loop) runCoordinatedLand(ctx context.Context, itemID, runID string, _ *
 	timing.DecisionCounts = map[string]int{ActionJudge: 1}
 	timing.EndMS = l.cfg.Now().UnixMilli()
 	comp.fromLandCoordinator = true
-	clearLand()
-	l.sendCompletion(ctx, comp)
+	clearLand(&comp)
 	return true
 }
 

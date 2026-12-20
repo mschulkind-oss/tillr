@@ -303,12 +303,16 @@ func (l *Loop) findExaminableRuns(ctx context.Context) ([]examinableRun, error) 
 func (l *Loop) runCoordinatedExamination(ctx context.Context, itemID, runID string, _ *LoopResult) {
 	defer l.examinations.Done()
 	cleared := false
-	clearExamining := func() {
+	clearExamining := func(completion *runCompletion) {
 		if cleared {
 			return
 		}
 		cleared = true
+		// A planner cannot observe the run as idle until its result is already queued.
 		l.mu.Lock()
+		if completion != nil {
+			l.pushCompletion(*completion)
+		}
 		delete(l.examiningRuns, runID)
 		if n := l.examiningItems[itemID]; n <= 1 {
 			delete(l.examiningItems, itemID)
@@ -320,7 +324,7 @@ func (l *Loop) runCoordinatedExamination(ctx context.Context, itemID, runID stri
 			l.signalGateWake()
 		}
 	}
-	defer clearExamining()
+	defer clearExamining(nil)
 
 	handoffStart := time.Now()
 	at := l.cfg.Now().UTC()
@@ -329,8 +333,7 @@ func (l *Loop) runCoordinatedExamination(ctx context.Context, itemID, runID stri
 		if errors.Is(err, errRestartPending) || ctx.Err() != nil {
 			return
 		}
-		clearExamining()
-		l.sendCompletion(ctx, runCompletion{
+		clearExamining(&runCompletion{
 			id:                     runID,
 			itemID:                 itemID,
 			step:                   ActionSettle,
@@ -353,6 +356,5 @@ func (l *Loop) runCoordinatedExamination(ctx context.Context, itemID, runID stri
 	timing.DecisionCounts = map[string]int{ActionSettle: 1}
 	timing.EndMS = l.cfg.Now().UnixMilli()
 	examined.fromExamineCoordinator = true
-	clearExamining()
-	l.sendCompletion(ctx, examined)
+	clearExamining(&examined)
 }
