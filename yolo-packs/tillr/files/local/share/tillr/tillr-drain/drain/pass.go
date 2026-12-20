@@ -1475,9 +1475,6 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
 			return err
 		}
-		if decisions[i].Reason == ReasonNoPolicy {
-			return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
-		}
 		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
 			needContentVersions = true
 		}

@@ -2670,7 +2670,7 @@ exec "`+sibling(t, "item")+`" "$@"
 			return at
 		}
 
-		first := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+		first := f.newLoopAt(t, 4, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
 		got, err := first.Run(context.Background())
 		if err != nil {
 			return fmt.Errorf("the first loop failed: %w", err)
@@ -2746,10 +2746,15 @@ exec "`+sibling(t, "item")+`" "$@"
 			}
 		}
 
+		// The retry may resume a conflict's design handoff. The first pass deliberately has
+		// no design seat so repeated failures escalate to the owner; recovery supplies the
+		// seat before the loop builds its retry requests.
+		f.policy.Seats = map[string]string{"design": "fixture"}
+
 		// The next pass dispatches and lands all four. The adapter answers `done` for every
 		// item once STUB_RECOVER is set.
 		steps.ChildEnv = append(steps.ChildEnv, "STUB_RECOVER=1")
-		second := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+		second := f.newLoopAt(t, 4, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
 		again, err := second.Run(context.Background())
 		if err != nil {
 			return fmt.Errorf("the second loop failed: %w", err)

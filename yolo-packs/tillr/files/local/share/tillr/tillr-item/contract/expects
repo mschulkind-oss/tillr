@@ -18,6 +18,7 @@ table tillr-drain retries
 table tillr-drain workflow_selections
 table tillr-drain dispatches
 table tillr-drain node_artifacts
+table tillr-drain node_runs
 name-set tillr-drain retry-commands
 name-set tillr-drain acknowledgment-names
 name-set tillr-drain adapter-wall-exit
