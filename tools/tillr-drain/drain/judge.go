@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1339,7 +1340,7 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 		if trErr != nil {
 			return trErr
 		}
-		rows, err := r.Query(`SELECT criterion_id,text,claim_class FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, c.ItemID)
+		rows, err := r.Query(`SELECT criterion_id,text,claim_class FROM item_criteria WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), c.ItemID)
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -115,7 +116,7 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	} else {
 		d.noticesByDoc, d.notices = byDoc, all
 	}
-	if rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, criterion_id`); err == nil {
+	if rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")); err == nil {
 		for rows.Next() {
 			var c storeCriterion
 			if rows.Scan(&c.ItemID, &c.CriterionID, &c.Text, &c.State) == nil {

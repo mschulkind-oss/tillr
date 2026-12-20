@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/store"
@@ -435,7 +436,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				return err
 			}
 		}
-		rows, err := tx.Query(`SELECT criterion_id FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, d.ItemID)
+		rows, err := tx.Query(`SELECT criterion_id FROM item_criteria WHERE item_id = ? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), d.ItemID)
 		if err != nil {
 			return err
 		}

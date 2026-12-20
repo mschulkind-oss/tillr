@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -129,7 +130,7 @@ func (l *Loop) completeGraphWithoutCommit(ctx context.Context, d Decision, c Can
 		if settled {
 			return nil
 		}
-		rows, err := tx.Query(`SELECT criterion_id,text FROM item_criteria WHERE item_id=? AND claim_class=? ORDER BY criterion_id`, d.ItemID, item.ClaimVerification)
+		rows, err := tx.Query(`SELECT criterion_id,text FROM item_criteria WHERE item_id=? AND claim_class=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), d.ItemID, item.ClaimVerification)
 		if err != nil {
 			return err
 		}

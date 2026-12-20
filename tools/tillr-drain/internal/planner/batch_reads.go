@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -180,7 +181,7 @@ func readStoredBlockFieldsForItems(r *store.Reader, itemIDs []string) (map[strin
 		}
 		rows.Close()
 
-		cRows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE item_id IN (`+placeholders+`) ORDER BY item_id, criterion_id`, args...)
+		cRows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE item_id IN (`+placeholders+`) ORDER BY item_id, `+itemmeta.CriterionOrderSQL("criterion_id"), args...)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
 		}

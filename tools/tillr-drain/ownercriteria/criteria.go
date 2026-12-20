@@ -3,6 +3,7 @@ package ownercriteria
 import (
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -34,7 +35,7 @@ func ReadOwnerCriteria(r *store.Reader) (map[string]*OwnerCriterion, error) {
 	if !hasClass {
 		return out, nil
 	}
-	rows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE claim_class='owner-only' AND state <> 'done' ORDER BY item_id, criterion_id`)
+	rows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE claim_class='owner-only' AND state <> 'done' ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +59,7 @@ func ReadOwnerCriteriaForItem(r *store.Reader, itemID string) (*OwnerCriterion, 
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasClass); err != nil || !hasClass {
 		return nil, err
 	}
-	rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? AND claim_class='owner-only' AND state <> 'done' ORDER BY criterion_id LIMIT 1`, itemID)
+	rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? AND claim_class='owner-only' AND state <> 'done' ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id")+` LIMIT 1`, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +96,7 @@ func ReadOwnerCriteriaForItems(r *store.Reader, itemIDs []string) (map[string]*O
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE item_id IN (`+placeholders+`) AND claim_class='owner-only' AND state <> 'done' ORDER BY item_id, criterion_id`, args...)
+		rows, err := r.Query(`SELECT item_id, criterion_id, text FROM item_criteria WHERE item_id IN (`+placeholders+`) AND claim_class='owner-only' AND state <> 'done' ORDER BY item_id, `+itemmeta.CriterionOrderSQL("criterion_id"), args...)
 		if err != nil {
 			return nil, err
 		}

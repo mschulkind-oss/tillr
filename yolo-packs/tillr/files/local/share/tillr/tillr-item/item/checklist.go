@@ -2,7 +2,6 @@ package item
 
 import (
 	"bytes"
-	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,11 +11,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -296,57 +294,17 @@ func checkChecklistJSONKeys(raw json.RawMessage, shape reflect.Type, key string)
 	return nil
 }
 
-// CriterionOrderSQL returns a SQLite ORDER BY expression sorting c<N> criteria numerically
-// (c1, c2, ..., c10, c16) followed by non-c<N> criterion IDs in lexical order.
-func CriterionOrderSQL(col string) string {
-	if col == "" {
-		col = "criterion_id"
-	}
-	return fmt.Sprintf(
-		"CASE WHEN %s GLOB 'c[0-9]*' AND SUBSTR(%s, 2) NOT GLOB '*[^0-9]*' THEN 0 ELSE 1 END, "+
-			"CASE WHEN %s GLOB 'c[0-9]*' AND SUBSTR(%s, 2) NOT GLOB '*[^0-9]*' THEN CAST(SUBSTR(%s, 2) AS INTEGER) ELSE 0 END, %s",
-		col, col, col, col, col, col,
-	)
-}
+// CriterionOrderSQL forwards to itemmeta.CriterionOrderSQL, the single implementation.
+func CriterionOrderSQL(col string) string { return itemmeta.CriterionOrderSQL(col) }
 
-func parseCriterionNum(id string) (int, bool) {
-	if len(id) < 2 || id[0] != 'c' {
-		return 0, false
-	}
-	for i := 1; i < len(id); i++ {
-		if id[i] < '0' || id[i] > '9' {
-			return 0, false
-		}
-	}
-	n, err := strconv.Atoi(id[1:])
-	if err != nil {
-		return 0, false
-	}
-	return n, true
-}
+// parseCriterionNum forwards to itemmeta.ParseCriterionNum.
+func parseCriterionNum(id string) (int, bool) { return itemmeta.ParseCriterionNum(id) }
 
-// CompareCriterionID orders c<N> criterion IDs numerically and non-c<N> IDs lexically after them.
-func CompareCriterionID(a, b string) int {
-	na, oka := parseCriterionNum(a)
-	nb, okb := parseCriterionNum(b)
-	if oka != okb {
-		if oka {
-			return -1
-		}
-		return 1
-	}
-	if oka && na != nb {
-		return cmp.Compare(na, nb)
-	}
-	return cmp.Compare(a, b)
-}
+// CompareCriterionID forwards to itemmeta.CompareCriterionID.
+func CompareCriterionID(a, b string) int { return itemmeta.CompareCriterionID(a, b) }
 
-// SortCriteria sorts items in place by natural c<N> criterion ID order.
-func SortCriteria[T any](items []T, id func(T) string) {
-	slices.SortStableFunc(items, func(a, b T) int {
-		return CompareCriterionID(id(a), id(b))
-	})
-}
+// SortCriteria forwards to itemmeta.SortCriteria.
+func SortCriteria[T any](items []T, id func(T) string) { itemmeta.SortCriteria(items, id) }
 
 func hasChecklistCriteriaTable(r *store.Reader) (bool, error) {
 	var present bool

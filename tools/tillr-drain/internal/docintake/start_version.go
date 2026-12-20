@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -190,7 +191,7 @@ func readContentTableStats(r *store.Reader) (contentTableStats, bool) {
 	}
 	_, _ = h.Write([]byte{0xff})
 	err = readContentRows(r, `SELECT item_id, criterion_id, text, state, COALESCE(claim_class,'')
-		FROM item_criteria ORDER BY item_id, criterion_id`, nil, func(rows *sql.Rows) error {
+		FROM item_criteria ORDER BY item_id, `+itemmeta.CriterionOrderSQL("criterion_id"), nil, func(rows *sql.Rows) error {
 		var id, cid, text, state, cc string
 		if err := rows.Scan(&id, &cid, &text, &state, &cc); err != nil {
 			return err
@@ -407,7 +408,7 @@ func readItemContentVersions(r *store.Reader, _ VersionSchema, only *string) (ma
 		return nil, err
 	}
 	err = readContentRows(r, `SELECT i.item_id, json_array(i.criterion_id, i.text, i.state, COALESCE(i.claim_class,''))
-		FROM item_criteria i`+where+` ORDER BY i.item_id, i.criterion_id`, args, func(rows *sql.Rows) error {
+		FROM item_criteria i`+where+` ORDER BY i.item_id, `+itemmeta.CriterionOrderSQL("i.criterion_id"), args, func(rows *sql.Rows) error {
 		var id string
 		var value []byte
 		if err := rows.Scan(&id, &value); err != nil {

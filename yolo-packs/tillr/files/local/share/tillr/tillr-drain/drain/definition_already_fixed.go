@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkclaim"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -127,7 +128,7 @@ func (l *Loop) closingCheckAlreadyOnTrunk(ctx context.Context, d Decision, obs O
 		if words, err = item.RequestWords(r, d.ItemID); err != nil {
 			return err
 		}
-		rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, d.ItemID)
+		rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), d.ItemID)
 		if err != nil {
 			return err
 		}

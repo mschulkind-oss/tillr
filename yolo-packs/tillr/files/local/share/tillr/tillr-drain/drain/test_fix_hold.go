@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/disabledtests"
@@ -460,7 +462,7 @@ func itemFixesTestGroups(title string, criteria []string, prose, requestWords st
 }
 
 func readItemCriteriaTexts(r *store.Reader, itemID string) ([]string, error) {
-	rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, itemID)
+	rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id = ? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), itemID)
 	if err != nil {
 		return nil, err
 	}

@@ -1376,7 +1376,7 @@ func readCriteria(r *store.Reader, itemID string) ([]storeCriterion, error) {
 		liveSel = "COALESCE(live_check, '')"
 	}
 	rows, err := r.Query(`SELECT item_id, criterion_id, text, state, `+claimSel+`, `+liveSel+` FROM item_criteria
-		WHERE item_id = ? ORDER BY criterion_id`, itemID)
+		WHERE item_id = ? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -3434,7 +3434,7 @@ func readLiveProofSnapshot(r *store.Reader, root string, items []storeItem, edge
 		liveSel = "COALESCE(live_check, '')"
 	}
 	rows, err := r.Query(`SELECT item_id, criterion_id, text, state, COALESCE(claim_class, ''), ` + liveSel + `
-		FROM item_criteria WHERE claim_class = 'live-run' ORDER BY item_id, criterion_id`)
+		FROM item_criteria WHERE claim_class = 'live-run' ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id"))
 	if err != nil {
 		if isMissingTable(err) {
 			return snap, nil

@@ -8,6 +8,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -53,7 +54,7 @@ func ReadStoredBlockFields(r *store.Reader, id string) (StoredBlockFields, error
 	if err := r.QueryRow(`SELECT title, COALESCE(body_ref,'') FROM items WHERE item_id = ?`, id).Scan(&f.Title, &f.BodyRef); err != nil {
 		return StoredBlockFields{}, err
 	}
-	rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, id)
+	rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id = ? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), id)
 	if err != nil {
 		return StoredBlockFields{}, err
 	}

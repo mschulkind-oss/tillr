@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -207,7 +208,7 @@ func readOpenItemsForCoverage(ctx context.Context, r *store.Reader) []openCovera
 		return nil
 	}
 	critByItem := make(map[string][]string)
-	if crows, err := r.Query(`SELECT item_id, text FROM item_criteria ORDER BY item_id, criterion_id`); err == nil {
+	if crows, err := r.Query(`SELECT item_id, text FROM item_criteria ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")); err == nil {
 		for crows.Next() {
 			var id, text string
 			if crows.Scan(&id, &text) == nil {

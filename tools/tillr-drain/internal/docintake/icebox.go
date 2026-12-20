@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -615,7 +616,7 @@ func readItemWordsSources(r *store.Reader, itemID string, hasProse, hasCriteria 
 		}
 	}
 	if hasCriteria {
-		rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, itemID)
+		rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), itemID)
 		if err != nil {
 			return nil, err
 		}

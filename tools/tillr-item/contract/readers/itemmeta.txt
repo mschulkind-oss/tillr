@@ -2,6 +2,8 @@ AllStates
 CategoryInput
 ClassifyCategory
 CommentReceipt
+CompareCriterionID
+CriterionOrderSQL
 EnsureItemTables
 IdeaWordsFileName
 IdeaWordsPath
@@ -18,6 +20,7 @@ SeedCriterion
 SeedItem
 SeedItems
 ShouldPromoteFeatureRequest
+SortCriteria
 StateBlocked
 StateClosed
 StateInQueue
