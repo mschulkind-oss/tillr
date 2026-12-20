@@ -2,20 +2,23 @@
 title: "A blocking MCP call can replace harness-specific landing suspension"
 status: in-review
 stage: DESIGN
-updated: 2026-12-16
+updated: 2026-12-20
 tags: [design, landing, mcp, harness, stock-backends]
 summary: "Replace parked-tool-calls and promptless session replay with a stock MCP ending tool that validates, publishes an offer, blocks in the live harness process, and returns refusal text or a settled acknowledgement from the drain."
-next: "Rule OQ-BMLT1 through OQ-BMLT3, then turn this design into an implementation plan."
+next: "Rule OQ-BMLT1 through OQ-BMLT5, then turn this design into an implementation plan."
 depends-on:
   - ../reference/tillr-landing-call.md
   - ./landing-principles.md
 vantage:
   status-chip: true
 design-audit:
+  content-sha256: "8fe5082b818deb20e6e4e9f7c78993a231757f2bf89b7ae2c3c825c88bf41472"
   open-oqs:
     - OQ-BMLT1
     - OQ-BMLT2
     - OQ-BMLT3
+    - OQ-BMLT4
+    - OQ-BMLT5
 ---
 
 # A blocking MCP call can replace harness-specific landing suspension
@@ -32,7 +35,7 @@ design-audit:
 
 **Start at:** [Section 3](#3-call-blocks-moves-suspension-into-the-mcp-tool) for the protocol and ownership rules. [Section 5](#5-trade-offs-and-mitigations) carries the failure cases.
 
-**Needs your ruling:** [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), [`OQ-BMLT3`](#OQ-BMLT3).
+**Needs your ruling:** [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), [`OQ-BMLT3`](#OQ-BMLT3), [`OQ-BMLT4`](#OQ-BMLT4), [`OQ-BMLT5`](#OQ-BMLT5).
 
 **Reads with:** [the current landing-call reference](../reference/tillr-landing-call.md) (the behavior this design replaces), [landing principles](./landing-principles.md) (the serial landing and gate invariants that stay unchanged), and the [`git-lean` charter](../../config/tillr/charters/git-lean/README.md) (the smallest rollout lane).
 
@@ -51,7 +54,7 @@ Recorded 2026-12-16 from `git log --oneline -n 40` on the branch this section wa
 | 5 | `56256cf5`, `5abd4804` | Pi adapter blocking mode, `preflight.sh`, and `keep-going.ts` endings. |
 | 6 | `3fe7bef3`, `28189d21` | Claude launcher opts into `call-blocks`, and `call-blocks` lanes refuse promptless resume. |
 
-The implementation remains opt-in through `TILLR_CALL_BLOCKS=1` or a staged `ending-capability=call-blocks`. The open questions [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), and [`OQ-BMLT3`](#OQ-BMLT3) remain open for owner decision; the decisions in [Section 9](#9-open-questions) and [Section 10](#10-decision-ledger) are unchanged.
+The implementation remains opt-in through `TILLR_CALL_BLOCKS=1` or a staged `ending-capability=call-blocks`. The open questions [`OQ-BMLT1`](#OQ-BMLT1) through [`OQ-BMLT5`](#OQ-BMLT5) remain open for owner decision; the proposed decisions in [Section 10](#10-decision-ledger) remain unsettled.
 
 ## 1. Problem and goal
 
@@ -331,6 +334,17 @@ After stock Pi and stock Claude Code pass the `git-lean` matrix, make `call-bloc
 
 Then remove the Pi `parked-tool-calls` requirement from `pi --features` gating, remove the private Pi roll dependency, and retire replay-only resume paths when no retained `call-suspends` calls can need them. Because the blocking MCP server includes `surface_work` and preserves `isError: kind !== "surfaced"`, `parked-tool-calls` can retire without breaking `surface_work`. The fork can be deleted from build policy only after replay retention and in-flight runs are reconciled; deleting a binary first is not migration evidence.
 
+As verified on 2026-12-20, moving Pi from opt-in `call-blocks` to default-on and deleting `parked-tool-calls` spans more than `tools/tillr-run/backends/pi/`:
+
+- [`tools/tillr-run/backends/pi/ending-capability`](../../tools/tillr-run/backends/pi/ending-capability) currently declares `footer`, and `recordEndingCapabilities` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) overrides it for Pi by calling `probePiEndingCapability` (`probePiEndingCapabilityWithTiming`), which probes `pi --features` for `parked-tool-calls` and returns only `call-suspends` or `footer`.
+- [`tools/tillr-run/backends/pi/pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) sets `PI_REQUIRED_FEATURES="parked-tool-calls"` and runs `pi --features` unless `TILLR_ENDING_CAPABILITY=call-blocks`, `TILLR_CALL_BLOCKS=1`, or `TILLR_PI_FEATURES` is set.
+- [`tools/tillr-run/backends/pi/run-pi`](../../tools/tillr-run/backends/pi/run-pi) selects `call-blocks` only when `TILLR_CALL_BLOCKS=1` or staged `ending-capability` holds `call-blocks`, otherwise exports `TILLR_CALL_SUSPENDS=1` for `call-suspends` and invokes `tillr-run pi-landing-call-held` ([`tools/tillr-run/pihelper/landing_call_held.go`](../../tools/tillr-run/pihelper/landing_call_held.go)) for promptless `--session` replay. Under `call-blocks`, `awaitEndingCall` in [`tools/tillr-run/backends/pi/ending-call.ts`](../../tools/tillr-run/backends/pi/ending-call.ts) polls `landing-answer.json` and `landing-settled.json` directly.
+- `run-pi` passes 18 Pi CLI flags (`--print`, `--mode`, `--model`, `--thinking`, `--no-session`, `--no-tools`, `--no-skills`, `--no-context-files`, `--no-prompt-templates`, `--no-mcp`, `--no-extensions`, `-e`, `--session`, `--session-id`, `--subagents-model-settings`, `--exclude-tools`, `--skill`, `--append-system-prompt`). Neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a retired trio of fork-only flags (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches).
+- `PiDialect` in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and `usageFields` / `Details` in [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go) parse `turn_end` `message.usage` (`totalTokens`, `input`, `output`, `cacheRead`, `cacheWrite`, `reasoning`, and `cost.total`), outside `tools/tillr-run/backends/pi/`.
+- [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27) states verbatim: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."* Its ledger keeps `mschulkind-oss/tillr-pi` alongside `backends/pi/` until superseded.
+
+Settling which flags to remove and whether to keep or waive the staged coexistence sequence is tracked in [`OQ-BMLT4`](#OQ-BMLT4) and [`OQ-BMLT5`](#OQ-BMLT5).
+
 Codex and Agy become eligible as defaults when their probe passes. A backend with a stock-release regression falls back by capability selection for new runs; it does not receive a fork as the repair.
 
 ## 8. Observability and what done looks like
@@ -399,6 +413,36 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
+4. <a id="OQ-BMLT4"></a>💬 **OQ-BMLT4: Which Pi fork or migration flags should be dropped on the Pi fork-removal path?**
+
+   <!-- vantage: question id=OQ-BMLT4 leaning="Option A — verify against stock upstream Pi first and drop only flags that stock upstream Pi rejects, plus pi --features and Pi-only migration env vars when parked-tool-calls retires." -->
+
+   A filed Pi fork-removal request asks to remove *"the three legacy fork-only flags"* (and its criterion names *"the three legacy Pi fork CLI flags"*), but neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a three-flag set (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches). [`pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) checks only one fork feature (`PI_REQUIRED_FEATURES="parked-tool-calls"` via `pi --features`). [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) passes 18 Pi CLI flags—including `--no-context-files`, `--no-mcp`, `--exclude-tools`, `--session-id`, and the extension-registered `--subagents-model-settings`, each of which enforces active trim, probe isolation, design-seat tool stripping, cold-session creation, or subagent policy scoping—and reads three migration environment variables (`TILLR_CALL_BLOCKS`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES`, with `TILLR_CALL_BLOCKS` also read by [`tools/tillr-run/backends/claude/run-claude`](../../tools/tillr-run/backends/claude/run-claude)). A worker cannot guess which flags to delete without risking silent breakage of isolation or Claude compatibility.
+
+   - **Option A. Verify against stock upstream Pi first, then drop only unsupported CLI flags and retire `pi --features` with `parked-tool-calls`.** Run a verification pass against an unmodified stock upstream Pi binary to identify which CLI flags (if any) upstream Pi rejects and to confirm its `turn_end` usage schema; drop only those verified flags (replacing any lost isolation in adapter code) and retire `pi --features`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES` when [`OQ-BMLT5`](#OQ-BMLT5) retires `parked-tool-calls`.
+   - **Option B. Name the exact three Pi CLI flags in this ruling and drop them from `run-pi` / `pi-harness.sh` directly.** Specify the exact three CLI flags to remove (and accept the resulting change in startup trim, tool exclusion, probe flags, or session flags) without waiting for an upstream binary audit.
+   - **Option C. Drop the three adapter migration environment variables (`TILLR_CALL_BLOCKS` on Pi, `TILLR_CALL_SUSPENDS`, `TILLR_PI_FEATURES`) and leave Pi CLI flags unchanged except `pi --features`.** Retire the three environment toggles in `tools/tillr-run/backends/pi/` once Pi uses `call-blocks` unconditionally (keeping `TILLR_CALL_BLOCKS` in `tools/tillr-run/backends/claude/run-claude` until Claude also defaults on).
+
+   _Leaning:_ Option A. Audit against stock upstream Pi first so no active confinement or subagent-policy CLI flag is removed on speculation, and remove `pi --features`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES` alongside `parked-tool-calls` retirement under [`OQ-BMLT5`](#OQ-BMLT5).
+
+   **Answer:**
+   > _(empty; fill in when decided)_
+
+5. <a id="OQ-BMLT5"></a>💬 **OQ-BMLT5: Should Pi default `call-blocks` on and delete `parked-tool-calls` immediately, or follow the staged `git-lean` proof and coexistence window?**
+
+   <!-- vantage: question id=OQ-BMLT5 leaning="Option A — follow Section 7.2 and Section 7.3 in three slices: verify stock upstream Pi turn_end usage and git-lean matrix first, default Pi to call-blocks across tillr-run and tillr-drain with one coexistence window, then delete parked-tool-calls and pi-landing-call-held." -->
+
+   [Section 7.3](#73-retirement) gates defaulting `call-blocks` on behind stock Pi and stock Claude Code passing the `git-lean` matrix ([Section 7.2](#72-proving-sequence)) and keeps `call-suspends` for one migration window before deleting `parked-tool-calls` gating and promptless replay. In addition, [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."*) currently records `mschulkind-oss/tillr-pi` staying alongside `backends/pi/`. Defaulting Pi to `call-blocks` also requires changing `recordEndingCapabilities` / `probePiEndingCapability` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) (outside `tools/tillr-run/backends/pi/`), and verifying `turn_end` usage lives in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go).
+
+   - **Option A. Keep the staged retirement sequence ([Section 7.2](#72-proving-sequence) and [Section 7.3](#73-retirement)) in three sequential slices.** First verify stock upstream Pi `turn_end` usage parsing in `tools/tillr-run/extract/` and pass the `git-lean` matrix with opt-in `call-blocks`; next default Pi to `call-blocks` across `tools/tillr-run/backends/pi/` and `tools/tillr-drain/drain/landing_call.go` while keeping `call-suspends` for one coexistence window; finally delete `parked-tool-calls`, `pi --features` gating, and `pi-landing-call-held`, clarifying that `backends/pi/` stays supported under [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) on stock upstream Pi while retiring the `mschulkind-oss/tillr-pi` fork dependency.
+   - **Option B. Waive the `git-lean` matrix and coexistence window for Pi and cut over in one change.** Waive [Section 7.3](#73-retirement)'s proving and coexistence gates for Pi (accepting that any remaining retained `call-suspends` Pi sessions fall back to normal-prompt recovery), clarify that [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) retains `backends/pi/` on stock upstream Pi without the fork, expand build scope to include `tools/tillr-drain/drain/landing_call.go` and `tools/tillr-run/extract/`, default Pi to `call-blocks`, and delete `parked-tool-calls` and `pi-landing-call-held` immediately.
+   - **Option C. Keep `call-blocks` opt-in on Pi until [`OQ-BMLT1`](#OQ-BMLT1)–[`OQ-BMLT3`](#OQ-BMLT3) are settled for both Pi and Claude Code.** Defer both the default flip and `parked-tool-calls` removal, and allow only the independent `turn_end` usage verification in `tools/tillr-run/extract/` to proceed now.
+
+   _Leaning:_ Option A. Prove stock upstream Pi on `git-lean` and verify `turn_end` usage first, then flip the default across `tillr-run` and `tillr-drain` with one migration window before deleting `parked-tool-calls` and `pi-landing-call-held`.
+
+   **Answer:**
+   > _(empty; fill in when decided)_
+
 ## 10. Decision Ledger
 
 No owner ruling is settled yet. The engineering defaults are the leanings above and remain overturnable.
@@ -413,10 +457,12 @@ No owner ruling is settled yet. The engineering defaults are the leanings above 
 | `OQ-BMLT1` | Open | Choose the durable success record. | Determines terminal-file reconciliation. |
 | `OQ-BMLT2` | Open | Choose the timeout derivation and margin. | Determines how long a live call may wait. |
 | `OQ-BMLT3` | Open | Choose the stock harness proof required for capability selection. | Determines which releases may advertise `call-blocks`. |
+| `OQ-BMLT4` | Open | Identify which Pi CLI or migration flags to drop on the Pi fork-removal path. | Prevents deleting active isolation or cross-backend flags without an upstream audit or explicit owner list. |
+| `OQ-BMLT5` | Open | Decide whether Pi keeps [Section 7.3](#73-retirement)'s staged proof and coexistence window or cuts over to default-on `call-blocks` and deletes `parked-tool-calls` immediately (reconciling [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3)). | Determines whether Pi fork removal lands in one cutover commit or three sequential slices across `tillr-run` and `tillr-drain`. |
 
 ## 11. Acceptance criteria
 
-The design is ready to implement when all three open questions are ruled and an implementation plan can prove these observable outcomes:
+The design is ready to implement when all five open questions ([`OQ-BMLT1`](#OQ-BMLT1)–[`OQ-BMLT5`](#OQ-BMLT5)) are ruled and an implementation plan can prove these observable outcomes:
 
 1. Stock Pi can run a `git-lean` item through `call-blocks` without `parked-tool-calls`, a Pi fork, or a promptless `--session` call.
 2. Stock Claude Code can run the same item through the standard MCP server and stock hooks without `PreToolUse` deferral or promptless `--resume`.
