@@ -91,7 +91,7 @@ const Version = "0.1.0"
 // never an event, and registering it would claim a state transition that does not
 // exist.
 func init() {
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, WorkerStartedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, WorkerStartedKind, ActivityKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}

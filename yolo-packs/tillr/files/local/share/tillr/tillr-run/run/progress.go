@@ -352,12 +352,17 @@ func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log
 }
 
 func (w *workerRecords) append(ctx context.Context, kind string, payload any) error {
+	return w.appendAt(ctx, kind, time.Now().UTC(), payload)
+}
+
+// appendAt records an event stamped at the given time rather than the current one.
+func (w *workerRecords) appendAt(ctx context.Context, kind string, at time.Time, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	return w.s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &w.req.RunID, Payload: body, At: time.Now().UTC()})
+		_, err := tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &w.req.RunID, Payload: body, At: at.UTC()})
 		return err
 	})
 }

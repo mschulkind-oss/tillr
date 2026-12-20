@@ -362,6 +362,7 @@
         "run"
       ],
       "kinds": [
+        "run.activity",
         "run.adapter-fault",
         "run.allocate",
         "run.child-session",

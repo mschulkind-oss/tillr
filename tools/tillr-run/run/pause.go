@@ -233,6 +233,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 					return <-done, false, false, Internalf("recording worker progress and sessions: %v", err)
 				}
 			}
+			monitor.observeActivity(time.Now())
 			if monitor.observeFault() && ctx.Err() == nil {
 				// The adapter says it failed; the worker has nothing to repeat. End the group.
 				killErr := procgroup.Kill(cmd.Process.Pid)

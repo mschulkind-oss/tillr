@@ -67,6 +67,8 @@ type settledMonitor struct {
 	silenceTimedOut bool
 	stallDetector   *toolCallStallDetector
 	stall           *toolCallStall
+	// recorder records when the run shows work, for the drain's committed-run clock.
+	recorder *activityRecorder
 }
 
 // updateBlockingPause synchronizes idle timers with a live call-blocks offer.

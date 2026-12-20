@@ -1008,6 +1008,19 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		monitor.disabled = true
 	}
 	monitor.records = func() error { return workerRecords.sample(writeCtx, false) }
+	monitorPID := cmd.Process.Pid
+	monitor.recorder = newActivityRecorder(logPath, errPath, func() (string, error) {
+		readCPU := monitor.cpu
+		if readCPU == nil {
+			readCPU = groupCPU
+		}
+		return readCPU(monitorPID)
+	}, func(at time.Time) error {
+		return workerRecords.appendAt(writeCtx, ActivityKind, at, map[string]any{"run_id": req.RunID, "item_id": req.ItemID, "lane_id": req.LaneID})
+	})
+	monitor.recorder.reportErr = func(message string) error {
+		return workerRecords.append(writeCtx, "run.observation-error", map[string]string{"run_id": req.RunID, "item_id": req.ItemID, "lane_id": req.LaneID, "error": message})
+	}
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
 	silenceTimeout := opts.SilenceTimeout
