@@ -3,6 +3,7 @@ package scenario_test
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,6 +31,21 @@ func acquireWorld(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	// Go defaults test.parallel to GOMAXPROCS. Scenario worlds are process-heavy rather
+	// than CPU-bound, and worldSlots already bounds them independently. Preserve an
+	// explicit -parallel choice, but otherwise let all of the admitted worlds rendezvous.
+	parallelExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "test.parallel" {
+			parallelExplicit = true
+		}
+	})
+	if !parallelExplicit {
+		if err := flag.Set("test.parallel", fmt.Sprint(cap(worldSlots))); err != nil {
+			fmt.Fprintf(os.Stderr, "scenario_test: set parallel limit: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(runTests(m))
 }
 
