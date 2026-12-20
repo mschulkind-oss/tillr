@@ -36,6 +36,7 @@ func whyFace(args []string) int {
 	policyRef := fs.String("policy", "", "the loop's policy file; absent means no-policy, not a guessed backend")
 	lanesArg := fs.String("lanes", "", "running-agent limit or lanes offered by the loop: a comma-separated list, or a count N as the loop's --lanes takes it (lane-1..lane-N); default: the running loop's lanes when a loop is live for the root, otherwise all store lanes")
 	root := fs.String("root", ".", questionsRootHelp)
+	laneRootArg := fs.String("lane-root", "", "the lanes directory the loop measures worktrees under (default: drain.lane_root from .tillr.toml, else <root>/.tillr/items or <root>/.tillr/lanes if it exists)")
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	questionsIndex := fs.String("questions-index", "", "an index document `vantage-check index --format json` already produced, read instead of running the index command; `-` reads it from stdin (the observatory hands one cached walk to every planner it asks)")
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
@@ -164,7 +165,8 @@ func whyFace(args []string) int {
 		return fail(err)
 	}
 	if *root != "" {
-		wtSnap := measureWhyWorktreesFromInputs(*root, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
+		whyRoot := whyLaneRoot(*root, *laneRootArg, repositorySettings.Drain.LaneRoot, repositorySettings.Drain.LaneRootSet)
+		wtSnap := measureWhyWorktreesFromInputs(*root, whyRoot, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
 		tick.WorktreeSnapshot = &wtSnap
 		if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {
 			return fail(err)
@@ -584,8 +586,26 @@ func readWhyWorktreeInputs(r *store.Reader, availableLanes *[]string) (map[strin
 	return inUse, agentLimit
 }
 
-func measureWhyWorktreesFromInputs(root string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
-	laneRoot, _ := resolveLaneRoot(root, "")
+// whyLaneRoot resolves the lane root the loop measures and collects under: an explicit
+// --lane-root wins, then a configured drain.lane_root (relative to the repository root),
+// then the default, so `why` reports the same worktrees the budget overshoot check sees.
+func whyLaneRoot(root, explicit, configured string, configuredSet bool) string {
+	laneRoot := ""
+	switch {
+	case explicit != "":
+		laneRoot = explicit
+	case configuredSet && configured != "":
+		laneRoot = filepath.Join(root, filepath.FromSlash(configured))
+	default:
+		laneRoot, _ = resolveLaneRoot(root, "")
+	}
+	if abs, err := filepath.Abs(laneRoot); err == nil {
+		return abs
+	}
+	return laneRoot
+}
+
+func measureWhyWorktreesFromInputs(root, laneRoot string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
 	snap, _ := worktreebudget.MeasureLaneRoot(laneRoot, inUse)
 	snap.CountLimit = 0 // no count bound: only the disk check limits worktrees
 	snap.DiskBudgetBytes = bounds.EffectiveDiskBudgetBytes(agentLimit)
