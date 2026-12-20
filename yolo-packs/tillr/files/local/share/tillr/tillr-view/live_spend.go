@@ -70,8 +70,10 @@ var shellSegmentSplit = regexp.MustCompile(`&&|\|\||;|\||\n`)
 // this module cannot import it; both modules test the same command table so the two keep the
 // same answers.
 var checkCommandPrefixes = []string{
-	"uvx vantage-check", "vantage-check", "tillr-gate", "go run -C tools/tillr-gate",
-	"git status", "git diff", "git add", "git commit",
+	"uvx vantage-check", "vantage-check", "tillr-gate", "tools/gate/repo-gate",
+	"go run -C tools/tillr-gate", "go run -C tools/tillr ./cmd/tillr-docs-check",
+	"just fast-checks", "just format", "just pack-sync",
+	"git status", "git diff", "git add", "git commit", "git hash-object",
 }
 
 // isSearchShellCommand reports whether a shell command counts as a non-check call: some
