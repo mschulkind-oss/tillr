@@ -52,7 +52,7 @@ func TestExpansionBriefClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.
 			t.Fatal(err)
 		}
 		brief := string(raw)
-		for _, want := range []string{"## Precomputed context", "repo:build-contract", "tool-free", `"outcome": "no-decision"`, "tillr-drain context query <node_id> [--param k=v]", "use only"} {
+		for _, want := range []string{"## Precomputed context", "repo:build-contract", "tool-free", `"outcome": "no-decision"`, `"kind": "no-change"`, "explanation", "evidence", "Never emit repo with empty write_paths", "tillr-drain context query <node_id> [--param k=v]", "use only"} {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("classify brief missing precomputed context marker %q:\n%s", want, brief)
 			}
@@ -96,8 +96,9 @@ func TestExpansionBriefClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.
 
 type classifyReportSteps struct {
 	*workflowSteps
-	classifyReport string
-	briefs         map[string][]string
+	classifyReport   string
+	classifyDelivery string
+	briefs           map[string][]string
 }
 
 func (s *classifyReportSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -121,7 +122,11 @@ func (s *classifyReportSteps) Run(ctx context.Context, req run.Request) (run.Rec
 		if err := os.MkdirAll(outDir, 0o755); err != nil {
 			return run.Record{}, "", err
 		}
-		if err := os.WriteFile(filepath.Join(outDir, "delivery"), []byte(`{"kind":"repo","write_paths":["tools/item-a/built.go"]}`), 0o644); err != nil {
+		delivery := s.classifyDelivery
+		if delivery == "" {
+			delivery = `{"kind":"repo","write_paths":["tools/item-a/built.go"]}`
+		}
+		if err := os.WriteFile(filepath.Join(outDir, "delivery"), []byte(delivery), 0o644); err != nil {
 			return run.Record{}, "", err
 		}
 		durable := run.DurableDir(lane, req.RunID)
@@ -283,6 +288,59 @@ func TestClassifyBriefCapsFactsCarriedAndKeepsFullLog(t *testing.T) {
 	}
 	if !strings.Contains(string(log), "unique-classify-tail") {
 		t.Fatal("classify facts log did not preserve full output")
+	}
+}
+
+func TestClassifyRepoEmptyWritePathsStillRefused(t *testing.T) {
+	f, _ := generatedFixture(t)
+	path := filepath.Join(t.TempDir(), "delivery.json")
+	if err := os.WriteFile(path, []byte(`{"kind":"repo","write_paths":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := classifyDelivery(f.root, []nodeArtifact{{Name: "delivery", Type: "json", Location: path}}, false)
+	if d != nil || err == nil || !strings.Contains(err.Error(), "repo delivery needs write_paths") {
+		t.Fatalf("empty repo delivery = (%+v, %v), want repo delivery needs write_paths", d, err)
+	}
+}
+
+func TestClassifyNoChangeParsesAndSettlesWithoutWorkDispatch(t *testing.T) {
+	f, l, base := plannedFixture(t)
+	l.cfg.ClassifyUnanchored = true
+	l.cfg.Policy.Seats["classify"] = "fixture"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
+		return err
+	})
+	itemID := fileFixtureRequestWith(t, f, "Resolve the reported failure across the affected packages.\n", "build", singleWorkerWorkflow, nil, false)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE request_words SET seat_explicit = 1 WHERE item_id = ?`, itemID)
+		return err
+	})
+	steps := &classifyReportSteps{
+		workflowSteps:    base,
+		classifyReport:   "Classify findings: the request is already satisfied.\nRESULT: done\n",
+		classifyDelivery: `{"kind":"no-change","explanation":"the reported failure is stale","evidence":"the repository's real targeted test command passes"}`,
+	}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 4; i++ {
+		graphPass(t, l, result)
+		if itemStateOf(t, f.storePath, itemID) == "closed" {
+			break
+		}
+	}
+	if got := itemStateOf(t, f.storePath, itemID); got != "closed" {
+		t.Fatalf("item state = %q, want closed", got)
+	}
+	if len(steps.briefs["classify"]) != 1 || len(steps.briefs["work"]) != 0 {
+		t.Fatalf("classify briefs=%d work briefs=%d, want one classify and no work", len(steps.briefs["classify"]), len(steps.briefs["work"]))
+	}
+	delivery, err := l.recordedDelivery(context.Background(), itemID)
+	if err != nil {
+		t.Fatalf("recorded no-change delivery: %v", err)
+	}
+	if delivery.Kind != "no-change" || delivery.Explanation == "" || delivery.Evidence == "" {
+		t.Fatalf("recorded delivery = %+v, want explicit no-change evidence", delivery)
 	}
 }
 

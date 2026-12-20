@@ -6,16 +6,14 @@
       "id": "work",
       "kind": "agent",
       "seat": "build",
-      "access": "write",
-      "timeout_ms": 2700000
+      "access": "write"
     },
     {
       "id": "judge",
       "kind": "agent",
       "seat": "review",
       "access": "read_only",
-      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. State the verdict on its own line as `Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`, and list all concrete findings and blockers if rejecting. Finish with exactly one `RESULT:` line, matching the verdict: `RESULT: done` only for `Verdict: APPROVE` with no blockers; `RESULT: failed` for `Verdict: CHANGES REQUESTED` or any blocker (never `RESULT: done` with a `CHANGES REQUESTED` verdict); `RESULT: blocked` with an `OBSTACLE:` line only when an external obstacle stops the review.",
-      "timeout_ms": 2700000
+      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. State the verdict on its own line as `Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`, and list all concrete findings and blockers if rejecting. Finish with exactly one `RESULT:` line, matching the verdict: `RESULT: done` only for `Verdict: APPROVE` with no blockers; `RESULT: failed` for `Verdict: CHANGES REQUESTED` or any blocker (never `RESULT: done` with a `CHANGES REQUESTED` verdict); `RESULT: blocked` with an `OBSTACLE:` line only when an external obstacle stops the review."
     }
   ],
   "edges": [

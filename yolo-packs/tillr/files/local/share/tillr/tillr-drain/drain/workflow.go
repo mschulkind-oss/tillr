@@ -1667,6 +1667,39 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		return true, l.markExamined(ctx, d)
 	}
+	if delivery != nil && delivery.Kind == "no-change" {
+		if !l.nonLanding && (head != base || head != nodeBase || strings.TrimSpace(dirty) != "") {
+			detail := fmt.Sprintf("node %s reported no_change without a clean worktree at base", stage.ID)
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}
+			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+				return true, err
+			}
+			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+		if err := l.acceptNodeSettlementWithExtras(ctx, &d, artifacts, delivery, plannerFlaw); err != nil {
+			return true, err
+		}
+		finding := landingOfferFinding{
+			Cause:       "classify reported no repository change: " + strings.TrimSpace(delivery.Explanation),
+			Evidence:    strings.TrimSpace(delivery.Evidence),
+			WhyNoChange: strings.TrimSpace(delivery.Explanation),
+		}
+		prepared := false
+		outcome := l.settleSingleWorkerNoChange(ctx, d, *d.RunRequest, d.LaneID, "", target, base, finding, l.cfg.Now().UTC(), false, &prepared, result)
+		if outcome.err != nil {
+			return true, outcome.err
+		}
+		if outcome.stop != "" {
+			return true, retainedAfter(d.LaneID, outcome.stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
 	if !l.nonLanding && effectiveAccess == "write" && l.lanePatchRef(d.LaneID) == "" && head != "" && head != nodeBase && strings.TrimSpace(dirty) == "" {
 		unformatted, err := l.unformattedRepoFiles(ctx, target)
 		if err != nil {
