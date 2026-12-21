@@ -504,33 +504,39 @@ func TestSyncParksDocumentsTheRoadmapIceboxes(t *testing.T) {
 }
 
 // The two residue counters: open store items no block declares, and blocks whose item the
-// store holds as landed.
+// store holds in a landing terminal state.
 func TestSyncCountsUnsharedOpenAndStaleDocBlocks(t *testing.T) {
 	s := syncStore(t)
 	runSync(t, s, "",
 		doc("docs/a.md", goodBlock),
 		doc("docs/b.md", "### P\n<!-- tillr: item id=\"item-private\" paths=\"p/\" -->\n- **c1:** p\n"),
 		doc("docs/c.md", "### D\n<!-- tillr: item id=\"item-done\" paths=\"d/\" -->\n- **c1:** d\n"),
-		doc("docs/e.md", "### E\n<!-- tillr: item id=\"item-old-done\" paths=\"e/\" -->\n- **c1:** e\n"))
+		doc("docs/e.md", "### E\n<!-- tillr: item id=\"item-old-done\" paths=\"e/\" -->\n- **c1:** e\n"),
+		doc("docs/f.md", "### F\n<!-- tillr: item id=\"item-resolved\" paths=\"f/\" -->\n- **c1:** f\n"))
 	exec(t, s, `UPDATE items SET state = 'landed' WHERE item_id IN ('item-done', 'item-old-done')`)
+	exec(t, s, `UPDATE items SET state = 'resolved-elsewhere', resolves_via = 'doc:docs/decision.md' WHERE item_id = 'item-resolved'`)
 	exec(t, s, `UPDATE items SET updated_at = ? WHERE item_id = 'item-private'`, syncAt.Add(-3*time.Hour).UnixMilli())
 
 	// item-private loses its block and stays open; item-old-done loses its block and is
 	// landed, so it is neither residue nor stale; item-done keeps its block while landed.
 	report := runSync(t, s, "",
 		doc("docs/a.md", goodBlock),
-		doc("docs/c.md", "### D\n<!-- tillr: item id=\"item-done\" paths=\"d/\" -->\n- **c1:** d\n"))
+		doc("docs/c.md", "### D\n<!-- tillr: item id=\"item-done\" paths=\"d/\" -->\n- **c1:** d\n"),
+		doc("docs/f.md", "### F\n<!-- tillr: item id=\"item-resolved\" paths=\"f/\" -->\n- **c1:** f\n"))
 	if report.UnsharedOpen != 1 || strings.Join(report.UnsharedOpenIDs, ",") != "item-private" {
 		t.Fatalf("unshared_open %d %v", report.UnsharedOpen, report.UnsharedOpenIDs)
 	}
-	if report.StaleDocBlocks != 1 || strings.Join(report.StaleDocBlockIDs, ",") != "item-done" {
+	if report.StaleDocBlocks != 2 || strings.Join(report.StaleDocBlockIDs, ",") != "item-done,item-resolved" {
 		t.Fatalf("stale_doc_blocks %d %v", report.StaleDocBlocks, report.StaleDocBlockIDs)
 	}
 	if got := column(t, s, `SELECT state FROM items WHERE item_id = 'item-done'`); got != "landed" {
 		t.Fatalf("sync moved a landed item to %s", got)
 	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id = 'item-resolved'`); got != "resolved-elsewhere" {
+		t.Fatalf("sync moved a resolved item to %s", got)
+	}
 	text := item.SyncText(report, syncAt)
-	if !strings.Contains(text, "unshared_open: 1 (oldest 3h0m0s)") || !strings.Contains(text, "stale_doc_blocks: 1") {
+	if !strings.Contains(text, "unshared_open: 1 (oldest 3h0m0s)") || !strings.Contains(text, "stale_doc_blocks: 2") {
 		t.Fatalf("the text report does not carry the counters:\n%s", text)
 	}
 }

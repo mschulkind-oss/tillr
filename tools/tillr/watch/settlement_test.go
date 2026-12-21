@@ -458,6 +458,43 @@ func TestSettleLandedItemRelativeToAlertOpened(t *testing.T) {
 	}
 }
 
+func TestSettleAcceptsLinkedItemResolvedElsewhere(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+	s := watchStore(t)
+	seedItemsTable(t, s)
+	watchSQL(t, s, `INSERT INTO items(item_id, state, event_seq) VALUES ('item-resolved', 'resolved-elsewhere', 1)`)
+
+	r := Rule{
+		ID:       "resolved-item-store",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+		Delivery: Delivery{Receiver: "foreground"},
+	}
+	e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+	evaluateLifecycle(t, &e)
+	watchFact(t, s, now, `{"subject":"resolved-alert"}`)
+	evaluateLifecycle(t, &e)
+
+	var alertID string
+	lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='resolved-alert'`, &alertID)
+	if err := e.LinkAutoItem(ctx, alertID, AutoItemLinkOptions{ItemID: "item-resolved", By: "operator", Finding: "already fixed elsewhere"}); err != nil {
+		t.Fatalf("LinkAutoItem: %v", err)
+	}
+	if err := e.Settle(ctx, alertID, SettleOptions{By: "operator", Outcome: "fix-fault", ItemID: "item-resolved"}); err != nil {
+		t.Fatalf("Settle with linked resolved-elsewhere item: %v", err)
+	}
+	var state, outcome string
+	lifecycleRead(t, s, `SELECT settlement_state, outcome FROM alert_episodes WHERE alert_id='`+alertID+`'`, &state, &outcome)
+	if state != "settled" || outcome != "fix-fault" {
+		t.Fatalf("settlement = (%q, %q), want (settled, fix-fault)", state, outcome)
+	}
+}
+
 func TestSettleClosedItemRefusalAndExternalFixFallback(t *testing.T) {
 	register(t, "watch-test.fact")
 	ctx := context.Background()

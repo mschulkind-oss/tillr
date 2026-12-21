@@ -855,7 +855,8 @@ func validateSourceSettleItem(ctx context.Context, src ObservationSource, a epis
 	}
 	if lookup.terminal(itemID, state) {
 		itemSeq := lookup.terminalSeq(itemID)
-		if itemSeq <= a.openedSeq {
+		linkedResolvedElsewhere := state == "resolved-elsewhere" && a.trackingItemID.Valid && a.trackingItemID.String == itemID
+		if itemSeq <= a.openedSeq && !linkedResolvedElsewhere {
 			return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item", a.refuse(id), itemID, state, itemSeq, a.openedSeq)
 		}
 	}

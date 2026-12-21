@@ -256,6 +256,31 @@ func TestBlockedStateReleasesAfterNamedBlockerLands(t *testing.T) {
 	}
 }
 
+func TestBlockedStateReleasesAfterNamedBlockerResolvedElsewhere(t *testing.T) {
+	db := filepath.Join(scratch(t, "blocked-on-resolved-elsewhere"), "board.sqlite3")
+	for _, id := range []string{"item_042", "blocker"} {
+		it := base(id, id)
+		it.State = "in-queue"
+		if code, out := apply(t, db, envelope(t, "item.record", "rec-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %s", id, out)
+		}
+	}
+	if code, out := blockState(t, db, "item:blocker", "needs blocker to resolve"); code != 0 {
+		t.Fatalf("block: %d: %s", code, out)
+	}
+	if code, out := run(t, "state", "--store", db, "--item", "blocker", "--state", "resolved-elsewhere", "--resolves-via", "doc:docs/decision.md", "--now", "2026-11-21T01:00:00Z"); code != 0 {
+		t.Fatalf("resolve blocker: %d: %s", code, out)
+	}
+	if got := stateRow(t, db, "item_042"); got != "in-queue" {
+		t.Fatalf("dependent state = %q, want in-queue", got)
+	}
+	if code, out := run(t, "show", "--store", db, "--item", "item_042"); code != 0 {
+		t.Fatalf("show dependent: %d: %s", code, out)
+	} else if p := lifecyclePayload(t, out); p["waiting_on"] != nil || p["underlying_state"] != nil {
+		t.Fatalf("dependent retained blocked metadata: waiting_on=%v underlying_state=%v", p["waiting_on"], p["underlying_state"])
+	}
+}
+
 func TestBlockedStateRefusesDirectQueueMoveWhenRunIsUnanswered(t *testing.T) {
 	t.Run("unanswered worker run prints exact retry command", func(t *testing.T) {
 		db := filepath.Join(scratch(t, "blocked-unanswered-run"), "board.sqlite3")

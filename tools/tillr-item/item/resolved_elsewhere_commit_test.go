@@ -61,13 +61,13 @@ func TestResolvedElsewhereCommitWritesOneResolvedOutboxRow(t *testing.T) {
 	}
 }
 
-func TestResolvedElsewhereCommitReleasesItemWaiterOnlyForCommit(t *testing.T) {
+func TestResolvedElsewhereReleasesItemWaiter(t *testing.T) {
 	for _, tc := range []struct {
 		name, resolves string
 		released       bool
 	}{
 		{"commit", "commit:" + eocSHA, true},
-		{"doc", "doc:docs/api.md", false},
+		{"doc", "doc:docs/api.md", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := syncStore(t)

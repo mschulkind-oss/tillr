@@ -257,7 +257,8 @@ func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, item
 				}
 			}
 		}
-		if itemSeq <= a.openedSeq {
+		linkedResolvedElsewhere := st.String == "resolved-elsewhere" && a.trackingItemID.Valid && a.trackingItemID.String == itemID
+		if itemSeq <= a.openedSeq && !linkedResolvedElsewhere {
 			return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item", a.refuse(id), itemID, st.String, itemSeq, a.openedSeq)
 		}
 	}

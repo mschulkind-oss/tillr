@@ -194,11 +194,7 @@ func terminalSyncSibling(t *testing.T, st string) {
 		t.Fatalf("sync: %d %s", code, out)
 	}
 	got := decodeSync(t, out)
-	wantStale := 0
-	if st == "landed" {
-		wantStale = 1
-	}
-	if got.Payload.StaleDocBlocks != wantStale || strings.Join(got.Payload.Created, ",") != "item-sibling" {
+	if got.Payload.StaleDocBlocks != 1 || strings.Join(got.Payload.Created, ",") != "item-sibling" {
 		t.Fatalf("sync report: %s", out)
 	}
 	if after := snapshot(); !bytes.Equal(before, after) {

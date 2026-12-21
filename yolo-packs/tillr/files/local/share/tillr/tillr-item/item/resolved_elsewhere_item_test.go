@@ -8,10 +8,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestResolvedElsewhereItemReleasesItemWaiterOnlyWhenChainFulfils resolves a blocker with
-// `item:<target>` and checks whether its waiter is released. Targets and intermediate items are
-// set directly, so each case states its chain exactly.
-func TestResolvedElsewhereItemReleasesItemWaiterOnlyWhenChainFulfils(t *testing.T) {
+// TestResolvedElsewhereItemReleasesItemWaiter verifies that the resolved-elsewhere disposition
+// itself satisfies the wait regardless of the resolution target's state.
+func TestResolvedElsewhereItemReleasesItemWaiter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// chain sets each named item's state and resolves_via before the blocker resolves.
@@ -25,14 +24,14 @@ func TestResolvedElsewhereItemReleasesItemWaiterOnlyWhenChainFulfils(t *testing.
 			"item-mid":    {"resolved-elsewhere", "item:item-target"},
 			"item-target": {"landed", ""},
 		}, "item:item-mid", true},
-		{"self cycle", map[string][2]string{"item-target": {"resolved-elsewhere", "item:item-target"}}, "item:item-target", false},
+		{"self cycle", map[string][2]string{"item-target": {"resolved-elsewhere", "item:item-target"}}, "item:item-target", true},
 		{"two-item cycle", map[string][2]string{
 			"item-mid":    {"resolved-elsewhere", "item:item-target"},
 			"item-target": {"resolved-elsewhere", "item:item-mid"},
-		}, "item:item-mid", false},
-		{"in-queue target", map[string][2]string{"item-target": {"in-queue", ""}}, "item:item-target", false},
-		{"closed target", map[string][2]string{"item-target": {"closed", ""}}, "item:item-target", false},
-		{"doc-resolved target", map[string][2]string{"item-target": {"resolved-elsewhere", "doc:docs/api.md"}}, "item:item-target", false},
+		}, "item:item-mid", true},
+		{"in-queue target", map[string][2]string{"item-target": {"in-queue", ""}}, "item:item-target", true},
+		{"closed target", map[string][2]string{"item-target": {"closed", ""}}, "item:item-target", true},
+		{"doc-resolved target", map[string][2]string{"item-target": {"resolved-elsewhere", "doc:docs/api.md"}}, "item:item-target", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := syncStore(t)
