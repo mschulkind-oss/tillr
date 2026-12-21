@@ -21,10 +21,11 @@ import (
 )
 
 var (
-	drainBinOnce sync.Once
-	drainBinDirV string
-	drainBinPath string
-	drainBinErr  error
+	drainBinOnce      sync.Once
+	drainBinDirV      string
+	drainBinPath      string
+	drainBinErr       error
+	drainBinDirHandle *os.File
 
 	fixtureStoreTplOnce sync.Once
 	fixtureStoreTplPath string
@@ -114,7 +115,20 @@ func ensureDrainBinDir(t *testing.T) string {
 			drainBinErr = err
 			return
 		}
-		drain.RegisterTestCleanup(func() { _ = os.RemoveAll(dir) })
+		h, err := os.Open(dir)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			drainBinErr = fmt.Errorf("opening cached tillr-drain binary directory %q: %w", dir, err)
+			return
+		}
+		drainBinDirHandle = h
+		drain.RegisterTestCleanup(func() {
+			if drainBinDirHandle != nil {
+				_ = drainBinDirHandle.Close()
+				drainBinDirHandle = nil
+			}
+			_ = os.RemoveAll(dir)
+		})
 		drainBinDirV = dir
 		drainBinPath = filepath.Join(dir, "tillr-drain")
 		bundle := []struct {
@@ -147,6 +161,13 @@ func ensureDrainBinDir(t *testing.T) string {
 		for _, err := range errs {
 			if err != nil {
 				drainBinErr = err
+				if drainBinDirHandle != nil {
+					_ = drainBinDirHandle.Close()
+					drainBinDirHandle = nil
+				}
+				_ = os.RemoveAll(dir)
+				drainBinDirV = ""
+				drainBinPath = ""
 				return
 			}
 		}
