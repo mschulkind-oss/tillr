@@ -66,11 +66,18 @@ func HeavyFailureFingerprint(check HeavyCheck) string {
 	if !ok {
 		return ""
 	}
-	normalized := fixer.NormalizeFailureLine(line)
-	if normalized == "" {
+	signature := []string{fixer.NormalizeFailureLine(line)}
+	if detailLine, ok := fixer.ExtractFailingLine("", check.Detail, ""); ok {
+		detailLine = fixer.NormalizeFailureLine(detailLine)
+		if detailLine != "" && !slices.Contains(signature, detailLine) {
+			signature = append(signature, detailLine)
+		}
+	}
+	signature = slices.DeleteFunc(signature, func(line string) bool { return line == "" })
+	if len(signature) == 0 {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(normalized))
+	sum := sha256.Sum256([]byte(strings.Join(signature, "\n")))
 	return hex.EncodeToString(sum[:])
 }
 
