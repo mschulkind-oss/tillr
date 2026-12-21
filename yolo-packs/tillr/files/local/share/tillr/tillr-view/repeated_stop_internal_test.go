@@ -336,13 +336,16 @@ func TestStuckDrainBannerClearsAfterRecoveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readRunning before recovery: %v", err)
 	}
-	if !pBefore.Loop.Active || pBefore.Loop.RepeatedStop == nil {
-		t.Fatalf("expected active session before recovery window to retain repeated_stop, got %+v", pBefore.Loop)
+	if !pBefore.Loop.Active || pBefore.Loop.RepeatedStop == nil || !pBefore.Loop.RepeatedStopHistorical {
+		t.Fatalf("expected healthy active session before recovery window to label prior repeated_stop historical, got %+v", pBefore.Loop)
 	}
 	var out bytes.Buffer
 	renderRunning(&out, pBefore)
-	if !strings.Contains(out.String(), "stuck drain (restarted after repeated exits)") {
-		t.Fatalf("expected stuck drain banner before recovery window, got:\n%s", out.String())
+	if !strings.Contains(out.String(), "historical loop exits (current session healthy)") {
+		t.Fatalf("expected historical label for healthy session before recovery window, got:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "stuck drain") {
+		t.Fatalf("healthy session before recovery window shown as stuck drain:\n%s", out.String())
 	}
 
 	// At/past the recovery window (e.g. 2 hours later): banner clears.
@@ -358,8 +361,8 @@ func TestStuckDrainBannerClearsAfterRecoveryWindow(t *testing.T) {
 	if !pAfter.Loop.Active {
 		t.Fatalf("expected active loop after recovery, got %+v", pAfter.Loop)
 	}
-	if pAfter.Loop.RepeatedStop != nil {
-		t.Fatalf("expected stale repeated_stop to clear after recovery, got %+v", pAfter.Loop.RepeatedStop)
+	if pAfter.Loop.RepeatedStop == nil || !pAfter.Loop.RepeatedStopHistorical {
+		t.Fatalf("expected healthy session after recovery to keep prior repeated_stop as historical, got %+v", pAfter.Loop.RepeatedStop)
 	}
 	out.Reset()
 	renderRunning(&out, pAfter)
@@ -370,8 +373,8 @@ func TestStuckDrainBannerClearsAfterRecoveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal recovered running payload: %v", err)
 	}
-	if strings.Contains(string(rawJSON), `"repeated_stop"`) {
-		t.Fatalf("recovered running JSON still includes repeated_stop: %s", rawJSON)
+	if !strings.Contains(string(rawJSON), `"repeated_stop_historical":true`) {
+		t.Fatalf("recovered running JSON lost historical marker: %s", rawJSON)
 	}
 
 	// If the session later ends without a clean stop, the trailing abnormal streak still surfaces when inactive.
