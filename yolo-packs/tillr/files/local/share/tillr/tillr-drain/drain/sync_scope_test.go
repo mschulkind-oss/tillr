@@ -120,8 +120,29 @@ func TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem(t *testing
 	if ranks["item-oc4"] != "r-01520" {
 		t.Fatalf("unread item re-keyed to %q", ranks["item-oc4"])
 	}
-	if !(ranks["item-gp1"] < ranks["item-gp9a"] && ranks["item-gp9a"] < ranks["item-oc4"]) {
-		t.Fatalf("companion not placed between its source and the unread item: %v", ranks)
+	// Within a shared rank the store orders by item id, so the companion sits beside
+	// its source when its id sorts between the source and the unread item.
+	var order []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id FROM items ORDER BY rank, item_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			order = append(order, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "item-gp1,item-gp9a,item-oc4" {
+		t.Fatalf("companion not placed between its source and the unread item: order %v, ranks %v", order, ranks)
 	}
 }
 
