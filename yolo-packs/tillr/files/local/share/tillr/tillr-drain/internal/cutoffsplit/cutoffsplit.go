@@ -16,11 +16,12 @@ import (
 type Outcome string
 
 const (
-	Running Outcome = "running"
-	Ready   Outcome = "ready"
-	Blocked Outcome = "blocked"
-	Stuck   Outcome = "stuck"
-	Below   Outcome = "below"
+	Running      Outcome = "running"
+	Ready        Outcome = "ready"
+	Blocked      Outcome = "blocked"
+	CapacityWait Outcome = "capacity_wait"
+	Stuck        Outcome = "stuck"
+	Below        Outcome = "below"
 	// Skip is an item that counts nowhere in the split (not-due clock holds).
 	Skip Outcome = ""
 )
@@ -33,6 +34,8 @@ func Classify(below, isHold bool, reason string, running, declined bool) Outcome
 	switch {
 	case below:
 		return Below
+	case isHold && reason == drainmodel.ReasonAgentLimit:
+		return CapacityWait
 	case declined:
 		return Stuck
 	case running:
@@ -48,11 +51,13 @@ func Classify(below, isHold bool, reason string, running, declined bool) Outcome
 	}
 }
 
-// AboveCounts is the above-cutoff half of the split. StuckHeldIDs lists the stuck item IDs in the
-// order they were added.
+// AboveCounts is the above-cutoff half of the split. CapacityWait counts items waiting for a pool
+// slot, separate from StuckHeld, the genuine broken holds. StuckHeldIDs lists the stuck item IDs
+// in the order they were added.
 type AboveCounts struct {
 	Running      int      `json:"running"`
 	Ready        int      `json:"ready"`
+	CapacityWait int      `json:"capacity_wait"`
 	StuckHeld    int      `json:"stuck_held"`
 	Blocked      int      `json:"blocked"`
 	StuckHeldIDs []string `json:"stuck_held_ids,omitempty"`
@@ -76,6 +81,8 @@ func Add(above *AboveCounts, below *BelowCounts, itemID string, outcome Outcome)
 		above.Ready++
 	case Blocked:
 		above.Blocked++
+	case CapacityWait:
+		above.CapacityWait++
 	case Stuck:
 		above.StuckHeld++
 		above.StuckHeldIDs = append(above.StuckHeldIDs, itemID)

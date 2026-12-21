@@ -43,6 +43,36 @@ func TestClassifyAboveCutoffOutcomes(t *testing.T) {
 	}
 }
 
+func TestAgentLimitWaitsAreCountedSeparatelyFromStuckHolds(t *testing.T) {
+	var above AboveCounts
+	var below BelowCounts
+
+	for i, itemID := range []string{
+		"item-capacity-a", "item-capacity-b", "item-capacity-c", "item-capacity-d",
+		"item-capacity-e", "item-capacity-f", "item-capacity-g",
+	} {
+		outcome := Classify(false, true, drainmodel.ReasonAgentLimit, false, i == 0)
+		if outcome != CapacityWait {
+			t.Fatalf("Classify agent-limit wait %q = %q, want %q", itemID, outcome, CapacityWait)
+		}
+		Add(&above, &below, itemID, outcome)
+	}
+	if above.CapacityWait != 7 || above.StuckHeld != 0 {
+		t.Fatalf("capacity-only counts = %+v, want 7 capacity waits and 0 stuck holds", above)
+	}
+	if above.Stalled() {
+		t.Fatalf("capacity waits alone must not make the cutoff stalled: %+v", above)
+	}
+	if got := above.Banner(); got != "" {
+		t.Fatalf("capacity-only banner = %q, want empty", got)
+	}
+
+	Add(&above, &below, "item-broken", Classify(false, true, drainmodel.ReasonRetryCircuitBreaker, false, false))
+	if above.CapacityWait != 7 || above.StuckHeld != 1 {
+		t.Fatalf("above cutoff counts = %+v, want 7 capacity waits and 1 stuck hold", above)
+	}
+}
+
 // Cutoff-reached: every item is running, ready, or below the cutoff, so nothing is stuck above it
 // and no banner or stall is reported.
 func TestCutoffReachedIsNotStalled(t *testing.T) {
