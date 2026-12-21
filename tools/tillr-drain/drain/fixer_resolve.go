@@ -539,11 +539,12 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 		seen int64
 	}
 	var (
-		queued        []queuedFixer
-		lost          string
-		lastLanded    string
-		tipProofState string
-		hasTipProof   bool
+		queued            []queuedFixer
+		lost              string
+		lastLanded        string
+		lastLandedVerdict string
+		tipProofState     string
+		hasTipProof       bool
 	)
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(
@@ -599,11 +600,14 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 				tipProofState = st
 				hasTipProof = true
 			}
-			var landed string
-			if err := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE result='landed' AND COALESCE(trunk_after, '') != '' ORDER BY event_seq DESC, rowid DESC LIMIT 1`).Scan(&landed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err := r.QueryRow(`SELECT COALESCE(l.trunk_after, ''),
+				COALESCE((SELECT json_extract(e.payload, '$.result')
+					FROM events e WHERE e.kind = ? AND e.object_id = l.run_id
+					ORDER BY e.seq DESC LIMIT 1), 'pass')
+				FROM landings l WHERE l.result = 'landed' AND COALESCE(l.trunk_after, '') != ''
+				ORDER BY l.event_seq DESC, l.rowid DESC LIMIT 1`, GateVerdictKind).Scan(&lastLanded, &lastLandedVerdict); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			lastLanded = landed
 		}
 		return nil
 	}); err != nil || len(queued) == 0 {
@@ -613,7 +617,7 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 	tipFailed := hasTipProof && tipProofState == trunkproof.StateFailed
 	tipProved := hasTipProof && tipProofState == trunkproof.StateProved
 	landedOnTrunk := false
-	if lastLanded != "" && tipSHA != "" && !tipFailed && lost == "" {
+	if lastLanded != "" && lastLandedVerdict == "pass" && tipSHA != "" && !tipFailed && lost == "" {
 		if lastLanded == tipSHA {
 			landedOnTrunk = true
 		} else if ok, err := containsCommit(ctx, l.cfg.Root, lastLanded, tipSHA); err == nil && ok {

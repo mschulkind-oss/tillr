@@ -93,6 +93,45 @@ func TestStaleFixerAutoCancelOnCleanTrunkAdvance(t *testing.T) {
 	}
 }
 
+func TestTrunkFixerPassInheritedLandingDoesNotDuplicate(t *testing.T) {
+	ctx := context.Background()
+	f, l, queuedFixer, _ := fixerRoutingFixture(t)
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "advance with inherited red")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return recordFixtureLanding(tx, "item-inherited", "run-inherited", tip, 1)
+	})
+	if err := appendJudgment(ctx, f.storePath, GateVerdictKind, "run", "run-inherited", map[string]any{
+		"verdict_id": "verdict-inherited",
+		"result":     "pass-inherited",
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.cancelStaleQueuedFixers(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedFixers on pass-inherited landing: %v", err)
+	}
+	if got := fixerState(t, f, queuedFixer); got != StateInQueue {
+		t.Fatalf("queued fixer cancelled by pass-inherited landing: state=%s", got)
+	}
+
+	got, err := l.fileTrunkFixer(ctx, tip, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer at moved tip: %v", err)
+	}
+	if got != queuedFixer {
+		t.Fatalf("moved-tip fixer = %q, want existing %q", got, queuedFixer)
+	}
+	var count int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count)
+	})
+	if count != 1 {
+		t.Fatalf("fixer-main-* rows = %d, want exactly 1 after moved-tip observation", count)
+	}
+}
+
 func TestStaleFixerAutoCancelSkipsFailedTipAndCurrentTip(t *testing.T) {
 	ctx := context.Background()
 	f, l, oldFixer, _ := fixerRoutingFixture(t)
