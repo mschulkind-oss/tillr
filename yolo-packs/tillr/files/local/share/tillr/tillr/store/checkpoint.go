@@ -65,7 +65,7 @@ import (
 // in that window keeps the log appending; the cycle answers Restarted false, with the log's
 // length, and its caller tries again later.
 //
-// An owner's cycle also pauses this process's new reads of the store for two brief beats
+// An owner's cycle also pauses this process's new reads of the store for two beats
 // (read_fence.go): one around the pre-write and the pin, one around the restart write, so
 // that SQLite's single look for a free reader slot at the restart finds one even when the
 // process reads densely. The pause ends at once when the reads in flight end, or after
@@ -632,7 +632,7 @@ var cycleFenceBudget = checkpointFenceBudget
 
 func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointed, err error) {
 	checkpointWork.Add(1)
-	// An owner's cycle holds this process's new reads back for two brief beats (read_fence.go);
+	// An owner's cycle holds this process's new reads back for two writer-preferred beats (read_fence.go);
 	// every exit reopens the fence.
 	var fence *readFence
 	budget := cycleFenceBudget

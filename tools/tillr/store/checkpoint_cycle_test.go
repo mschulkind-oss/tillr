@@ -431,6 +431,49 @@ func TestDenseShortReadsWithConcurrentWritersRestartEveryCycle(t *testing.T) {
 	}
 }
 
+// Ordinary store readers may spend longer than the old 250 ms fence window on a large
+// read. A checkpoint must let such a reader finish without reporting FenceTimedOut.
+func TestCheckpointWaitsFor450msStoreReader(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	reader, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	opened := make(chan struct{})
+	readDone := make(chan error, 1)
+	go func() {
+		readDone <- reader.ReadTx(ctx, func(r *Reader) error {
+			var n int
+			if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+				return err
+			}
+			close(opened)
+			time.Sleep(450 * time.Millisecond)
+			return nil
+		})
+	}()
+	<-opened
+
+	c, err := owner.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-readDone; err != nil {
+		t.Fatal(err)
+	}
+	if !c.Restarted || c.FenceTimedOut {
+		t.Fatalf("checkpoint with a 450ms store reader = %+v, want RESTART with no fence timeout", c)
+	}
+}
+
 // A read left open ends the fence at its bound, not when the read ends: the cycle reports
 // FenceTimedOut, reopens the fence, and the reads queued behind it proceed while the open
 // read is still open. That is what keeps a defective caller from stalling a loop's heartbeat.

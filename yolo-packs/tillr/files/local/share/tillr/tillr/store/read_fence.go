@@ -18,11 +18,11 @@ import (
 // goroutines hold a slot most of the time, each for a few milliseconds, defeats that probe
 // cycle after cycle (docs/reference/store-checkpoint-restart.md, section 1).
 //
-// The fence is a short pause on this process's new reads of one store, never a lock anything
-// depends on for correctness. An owner cycle closes it for two brief beats and reopens it at
-// once when the readers in flight have finished, or when the cycle's budget
+// The fence is a pause on this process's new reads of one store, never a lock anything
+// depends on for correctness. An owner cycle closes it for two writer-preferred beats and
+// reopens it at once when the readers in flight have finished, or when the cycle's budget
 // (checkpointFenceBudget) runs out, so a read that never ends costs the cycle at most that
-// budget and never stalls the loop's heartbeat.
+// budget and never stalls the loop's heartbeat indefinitely.
 //
 // What waits at the fence: a top-level read transaction or query on an ordinary connection,
 // and the setup of a fresh handle (connecting, pinging, preparing a statement), which loads
@@ -33,8 +33,9 @@ import (
 // the owner's own connections (they carry no fence).
 
 // checkpointFenceBudget is the most one owner cycle waits for reads in flight, shared by its
-// two beats. It runs on its own timer, never on the caller's context.
-const checkpointFenceBudget = 250 * time.Millisecond
+// two beats. It runs on its own timer, never on the caller's context. The budget admits normal
+// large reads while the closed, writer-preferred gate prevents new reads replacing them.
+const checkpointFenceBudget = 5 * time.Second
 
 type readFence struct {
 	mu      sync.Mutex
