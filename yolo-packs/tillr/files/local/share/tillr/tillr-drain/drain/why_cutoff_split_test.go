@@ -10,6 +10,17 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestWhyBehindCutoffMarkerKeepsOtherHoldReason(t *testing.T) {
+	row := WhyRow{Reason: "question-owner", Why: "waiting for an answer"}
+	markWhyRowBehindCutoff(&row)
+	if !row.BehindCutoff || !strings.Contains(row.Reason, "question-owner") || !strings.Contains(row.Reason, "[behind-cutoff]") {
+		t.Fatalf("marked row = %+v", row)
+	}
+	if !strings.Contains(row.TableReason(), "[behind-cutoff]") || !strings.Contains(row.Why, "waiting for an answer") {
+		t.Fatalf("marked presentation = %+v", row)
+	}
+}
+
 // cutoffSplitFixture ranks item-m2 inside the v0.9 cutoff and item-post behind it, then sets the
 // cutoff. item-post is therefore held behind the cutoff, and item-m2 sits above it.
 func cutoffSplitFixture(t *testing.T) (refusalLoopFixture, *Loop) {

@@ -1984,6 +1984,9 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				}
 			}
 		}
+		if belowCutoff[it.ItemID] {
+			markWhyRowBehindCutoff(&row)
+		}
 		if waits := conditionWaits[it.ItemID]; len(waits) > 0 {
 			row.ConditionWaits = conditionWaitRefs(waits)
 			condInputs = append(condInputs, conditionRowInput{
@@ -2057,6 +2060,28 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	}
 	answer.HostedCI = hosted
 	return answer, nil
+}
+
+func markWhyRowBehindCutoff(row *WhyRow) {
+	if row == nil {
+		return
+	}
+	row.BehindCutoff = true
+	for _, value := range []*string{&row.Reason, &row.Why} {
+		if !strings.Contains(*value, "behind-cutoff") {
+			if *value != "" {
+				*value += "; "
+			}
+			*value += "[behind-cutoff]"
+		}
+	}
+	if !strings.Contains(row.TableReason(), "behind-cutoff") {
+		tableReason := row.TableReason()
+		if tableReason != "" {
+			tableReason += "; "
+		}
+		row.SetTableReason(tableReason + "[behind-cutoff]")
+	}
 }
 
 // releaseGoal states the active milestone cutoff for the summary banner. The drain is stalled

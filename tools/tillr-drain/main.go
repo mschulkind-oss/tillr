@@ -1221,8 +1221,85 @@ func cutoffFace(args []string) int {
 	if st.Cutoff.UpdatedAt != "" {
 		line += fmt.Sprintf(" (updated_at=%s updated_by=%s)", st.Cutoff.UpdatedAt, st.Cutoff.UpdatedBy)
 	}
+	if breakdown, err := cutoffAdmissionBreakdown(ctx, *path, st.Cutoff.Rank); err != nil {
+		return fail(err)
+	} else {
+		line += " " + breakdown
+	}
 	fmt.Println(line)
 	return record.ExitOK
+}
+
+type cutoffAdmissionCounts struct {
+	active, inQueue, blocked int
+	roadmap, requests        int
+	behind                   int
+}
+
+func (c cutoffAdmissionCounts) String() string {
+	return fmt.Sprintf("admitted: %d active (%d in-queue, %d blocked; %d roadmap, %d requests) | behind cutoff: %d",
+		c.active, c.inQueue, c.blocked, c.roadmap, c.requests, c.behind)
+}
+
+func cutoffAdmissionBreakdown(ctx context.Context, storePath, rank string) (string, error) {
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	var counts cutoffAdmissionCounts
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		finished := map[string]bool{}
+		for _, state := range declared.Parsed.AllFinished() {
+			finished[state] = true
+		}
+		var hasMilestone bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='roadmap_milestone')`).Scan(&hasMilestone); err != nil {
+			return err
+		}
+		milestone := "''"
+		if hasMilestone {
+			milestone = `COALESCE(roadmap_milestone, '')`
+		}
+		rows, err := r.Query(`SELECT COALESCE(rank, ''), state, ` + milestone + ` FROM items`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var itemRank, state, roadmapMilestone string
+			if err := rows.Scan(&itemRank, &state, &roadmapMilestone); err != nil {
+				return err
+			}
+			if state == "" || finished[state] {
+				continue
+			}
+			if itemRank != "" && itemRank > rank {
+				counts.behind++
+				continue
+			}
+			counts.active++
+			if state == "blocked" {
+				counts.blocked++
+			} else {
+				counts.inQueue++
+			}
+			if roadmapMilestone != "" {
+				counts.roadmap++
+			} else {
+				counts.requests++
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return "", err
+	}
+	return counts.String(), nil
 }
 
 // resolveAgentLimit reconciles --max-agents and its alias --lanes. Both set the

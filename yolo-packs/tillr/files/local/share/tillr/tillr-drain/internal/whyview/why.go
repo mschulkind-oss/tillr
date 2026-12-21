@@ -93,36 +93,38 @@ type WhyReadyStepHold struct {
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
 type WhyRow struct {
-	Place            int                      `json:"place,omitempty"`
-	ItemID           string                   `json:"item_id"`
-	Kind             string                   `json:"kind,omitempty"`
-	Title            string                   `json:"title"`
-	FiledBy          string                   `json:"filed_by,omitempty"`
-	RequestWords     string                   `json:"request_words,omitempty"`
-	CitedDecisions   []item.CitedDecision     `json:"cited_decisions,omitempty"`
-	ConflictRunID    string                   `json:"conflict_run_id,omitempty"`
-	ConflictEvidence string                   `json:"conflict_evidence,omitempty"`
-	State            string                   `json:"state"`
-	StatusBucket     string                   `json:"status_bucket,omitempty"`
-	Position         string                   `json:"position"`
-	Reason           string                   `json:"reason"`
-	Why              string                   `json:"why"`
-	Class            string                   `json:"class"`
-	Where            string                   `json:"where"`
-	Mover            string                   `json:"mover"`
-	Since            string                   `json:"since"`
-	ClassSource      string                   `json:"class_source"`
-	WaitingOn        []string                 `json:"waiting_on"`
-	Decision         planner.Decision         `json:"decision"`
-	LaneStatus       string                   `json:"lane_status,omitempty"`
-	LaneReason       string                   `json:"lane_reason,omitempty"`
-	Refusals         map[string]int           `json:"refusals,omitempty"`
-	Landing          *item.LandingReference   `json:"landing,omitempty"`
-	LinkedAlerts     []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
-	SplitParent      *WhySplitParent          `json:"split_parent,omitempty"`
-	SplitPart        *WhySplitPart            `json:"split_part,omitempty"`
-	DeferralSummary  *item.DeferralSummary    `json:"deferral_summary,omitempty"`
-	DeferredOrigin   *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
+	Place            int                  `json:"place,omitempty"`
+	ItemID           string               `json:"item_id"`
+	Kind             string               `json:"kind,omitempty"`
+	Title            string               `json:"title"`
+	FiledBy          string               `json:"filed_by,omitempty"`
+	RequestWords     string               `json:"request_words,omitempty"`
+	CitedDecisions   []item.CitedDecision `json:"cited_decisions,omitempty"`
+	ConflictRunID    string               `json:"conflict_run_id,omitempty"`
+	ConflictEvidence string               `json:"conflict_evidence,omitempty"`
+	State            string               `json:"state"`
+	StatusBucket     string               `json:"status_bucket,omitempty"`
+	Position         string               `json:"position"`
+	Reason           string               `json:"reason"`
+	Why              string               `json:"why"`
+	Class            string               `json:"class"`
+	// BehindCutoff makes cutoff membership explicit even when another hold reason wins.
+	BehindCutoff    bool                     `json:"behind_cutoff,omitempty"`
+	Where           string                   `json:"where"`
+	Mover           string                   `json:"mover"`
+	Since           string                   `json:"since"`
+	ClassSource     string                   `json:"class_source"`
+	WaitingOn       []string                 `json:"waiting_on"`
+	Decision        planner.Decision         `json:"decision"`
+	LaneStatus      string                   `json:"lane_status,omitempty"`
+	LaneReason      string                   `json:"lane_reason,omitempty"`
+	Refusals        map[string]int           `json:"refusals,omitempty"`
+	Landing         *item.LandingReference   `json:"landing,omitempty"`
+	LinkedAlerts    []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
+	SplitParent     *WhySplitParent          `json:"split_parent,omitempty"`
+	SplitPart       *WhySplitPart            `json:"split_part,omitempty"`
+	DeferralSummary *item.DeferralSummary    `json:"deferral_summary,omitempty"`
+	DeferredOrigin  *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
 	// QuestionHolds names every open question a held task waits on, with each question's
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
 	QuestionHolds     []rollup.Question                `json:"question_holds,omitempty"`

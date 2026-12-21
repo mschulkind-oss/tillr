@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -59,6 +60,7 @@ type statuslinePayload struct {
 	RunningLanes       int                `json:"running_lanes"`
 	TargetLanes        int                `json:"target_lanes"`
 	Queued             int                `json:"queued"`
+	AdmittedQueued     *int               `json:"admitted_queued,omitempty"`
 	Blocked            int                `json:"blocked"`
 	Alarms             int                `json:"alarms"`
 	CongestionState    string             `json:"congestion_state"`
@@ -305,11 +307,20 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 				activeItems[run.ItemID] = true
 			}
 		}
-		queued, blocked, err := countStatuslineQueue(r, domain.items, activeItems)
+		var cutoff heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+			return err
+		}
+		cutoffRank := ""
+		if cutoff.Cutoff != nil {
+			cutoffRank = cutoff.Cutoff.Rank
+		}
+		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoffRank, cutoff.Cutoff != nil)
 		if err != nil {
 			return err
 		}
 		out.Queued = queued
+		out.AdmittedQueued = admittedQueued
 		out.Blocked = blocked
 
 		activeAlarms, err := readAlarms(r, policyRoot, "", now)
@@ -413,8 +424,12 @@ func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary,
 // countStatuslineQueue classifies open items already loaded by readRunningDomain into
 // queued and blocked counts, using one indexed primary-key lookup on item_edges for
 // in-queue items not currently running.
-func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool) (queued, blocked int, err error) {
+func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoffRank string, cutoffActive bool) (queued int, admittedQueued *int, blocked int, err error) {
 	var candidateIDs []string
+	var admittedCount int
+	if cutoffActive {
+		admittedQueued = &admittedCount
+	}
 	for _, it := range items {
 		switch it.State {
 		case itemmeta.StateBlocked:
@@ -426,20 +441,29 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 		}
 	}
 	if len(candidateIDs) == 0 {
-		return queued, blocked, nil
+		return queued, admittedQueued, blocked, nil
 	}
 	blockedByEdge, err := readBlockedInQueueItems(r, candidateIDs)
 	if err != nil {
-		return 0, 0, err
+		return 0, nil, 0, err
+	}
+	rankByID := make(map[string]string, len(items))
+	if cutoffActive {
+		for _, it := range items {
+			rankByID[it.ItemID] = it.Rank
+		}
 	}
 	for _, id := range candidateIDs {
 		if blockedByEdge[id] {
 			blocked++
 		} else {
 			queued++
+			if cutoffActive && (rankByID[id] == "" || rankByID[id] <= cutoffRank) {
+				admittedCount++
+			}
 		}
 	}
-	return queued, blocked, nil
+	return queued, admittedQueued, blocked, nil
 }
 
 func readBlockedInQueueItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
@@ -555,6 +579,19 @@ func readStatuslineTrunk(r *store.Reader) (statuslineTrunk, error) {
 	return statuslineTrunk{}, nil
 }
 
+func statuslineQueuedCount(p statuslinePayload) string {
+	if p.Queued == 0 {
+		if p.AdmittedQueued != nil && *p.AdmittedQueued == 0 {
+			return "0/0 queued"
+		}
+		return ""
+	}
+	if p.AdmittedQueued != nil {
+		return fmt.Sprintf("%d/%d queued", *p.AdmittedQueued, p.Queued)
+	}
+	return fmt.Sprintf("%d queued", p.Queued)
+}
+
 func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, trunk statuslineTrunk, hasThru bool, now time.Time) string {
 	var parts []string
 
@@ -569,8 +606,8 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		if p.Charter != "" {
 			parts = append(parts, "charter: "+p.Charter)
 		}
-		if p.Queued > 0 {
-			parts = append(parts, fmt.Sprintf("%d queued", p.Queued))
+		if line := statuslineQueuedCount(p); line != "" {
+			parts = append(parts, line)
 		}
 		if p.Blocked > 0 {
 			parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
@@ -601,8 +638,8 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") {
 		parts = append(parts, stopReason)
 	}
-	if p.Queued > 0 {
-		parts = append(parts, fmt.Sprintf("%d queued", p.Queued))
+	if line := statuslineQueuedCount(p); line != "" {
+		parts = append(parts, line)
 	}
 	if p.Blocked > 0 {
 		parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))

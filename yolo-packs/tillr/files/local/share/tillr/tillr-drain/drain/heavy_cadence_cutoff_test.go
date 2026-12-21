@@ -261,7 +261,7 @@ func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t 
 		}
 	}
 	post := byID["item-post"]
-	if post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff v0.9" || post.Class != "parked" {
+	if post.Decision.Action != ActionHold || !strings.Contains(post.Reason, "held behind milestone cutoff v0.9") || !post.BehindCutoff || post.Class != "parked" {
 		t.Fatalf("item-post row = %+v, want hold(held behind milestone cutoff v0.9) class=parked", post)
 	}
 
@@ -357,7 +357,7 @@ func TestMilestoneCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testin
 			t.Fatalf("%s decision = %s (%s), want dispatch inside active milestone v0.9", id, row.Decision.Action, row.Reason)
 		}
 	}
-	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff v0.9" {
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || !strings.Contains(post.Reason, "held behind milestone cutoff v0.9") || !post.BehindCutoff {
 		t.Fatalf("item-post = %+v, want hold(held behind milestone cutoff v0.9)", post)
 	}
 
@@ -394,7 +394,7 @@ func TestMilestoneCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testin
 			t.Fatalf("%s decision = %s (%s), want dispatch before/at re-ranked anchor item-m2 (aq)", id, row.Decision.Action, row.Reason)
 		}
 	}
-	if post := byID["item-post"]; post.Decision.Action != ActionHold || post.Reason != "held behind milestone cutoff item-m2" {
+	if post := byID["item-post"]; post.Decision.Action != ActionHold || !strings.Contains(post.Reason, "held behind milestone cutoff item-m2") || !post.BehindCutoff {
 		t.Fatalf("item-post = %+v, want hold(held behind milestone cutoff item-m2)", post)
 	}
 }

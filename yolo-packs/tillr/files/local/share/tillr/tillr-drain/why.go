@@ -41,6 +41,7 @@ func whyFace(args []string) int {
 	questionsIndex := fs.String("questions-index", "", "an index document `vantage-check index --format json` already produced, read instead of running the index command; `-` reads it from stdin (the observatory hands one cached walk to every planner it asks)")
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print rows and summary as JSON")
+	aboveCutoff := fs.Bool("above-cutoff", false, "show only items admitted by the active milestone cutoff")
 	fs.Usage = func() { whyUsage(fs) }
 	// Go flags stop at the first positional. Accept the named item before or after flags.
 	itemID := ""
@@ -198,6 +199,9 @@ func whyFace(args []string) int {
 	}); err != nil {
 		return fail(err)
 	}
+	if *aboveCutoff {
+		filterWhyAboveCutoff(&answer)
+	}
 	answer.Trunk, answer.TrunkLine = whyTrunk(ctx, *root, *path, answer.Definition, tick.Now)
 	if questionsIndexStatus != nil {
 		answer.QuestionsIndex = questionsIndexStatus
@@ -244,7 +248,11 @@ func whyFace(args []string) int {
 					if line := formatWhyCutoff(answer.Cutoff); line != "" {
 						fmt.Println(line)
 					}
-					fmt.Println(answer.Summary.String())
+					if *aboveCutoff {
+						fmt.Println(whyAboveCutoffSummary(answer.Summary))
+					} else {
+						fmt.Println(answer.Summary.String())
+					}
 					if rewriteNote != "" {
 						fmt.Println(rewriteNote)
 					}
@@ -371,7 +379,11 @@ func whyFace(args []string) int {
 			}
 		}
 		if err == nil {
-			_, err = fmt.Fprintln(os.Stdout, answer.Summary.String())
+			if *aboveCutoff {
+				_, err = fmt.Fprintln(os.Stdout, whyAboveCutoffSummary(answer.Summary))
+			} else {
+				_, err = fmt.Fprintln(os.Stdout, answer.Summary.String())
+			}
 		}
 		if err == nil && answer.NoOrderedWork != nil && answer.NoOrderedWork.Idle {
 			for _, line := range answer.NoOrderedWork.FormatLines() {
@@ -611,6 +623,52 @@ func measureWhyWorktreesFromInputs(root, laneRoot string, inUse map[string]bool,
 	snap.DiskBudgetBytes = bounds.EffectiveDiskBudgetBytes(agentLimit)
 	snap.RunLogBytes = worktreebudget.MeasureRunLogs(root)
 	return snap
+}
+
+func filterWhyAboveCutoff(answer *drain.WhyAnswer) {
+	if answer == nil || answer.Cutoff == nil || answer.Cutoff.Cutoff == nil {
+		return
+	}
+	admitted := map[string]bool{}
+	rows := answer.Rows[:0]
+	for _, row := range answer.Rows {
+		if !row.BehindCutoff {
+			admitted[row.ItemID] = true
+			rows = append(rows, row)
+		}
+	}
+	answer.Rows = rows
+	for i := range answer.Conditions {
+		items := answer.Conditions[i].Items[:0]
+		for _, waiter := range answer.Conditions[i].Items {
+			if admitted[waiter.ItemID] {
+				items = append(items, waiter)
+			}
+		}
+		answer.Conditions[i].Items = items
+	}
+	groups := answer.Conditions[:0]
+	for _, group := range answer.Conditions {
+		if len(group.Items) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	answer.Conditions = groups
+}
+
+func whyAboveCutoffSummary(summary drain.WhySummary) string {
+	if summary.AboveCutoff == nil || summary.BelowCutoff == nil {
+		held := summary.NotDue
+		for _, n := range summary.Held {
+			held += n
+		}
+		return fmt.Sprintf("above cutoff: %d running, %d queued, %d blocked | behind cutoff: 0", summary.Running, summary.CouldRun, held)
+	}
+	return fmt.Sprintf("above cutoff: %d running, %d queued, %d blocked | behind cutoff: %d",
+		summary.AboveCutoff.Running,
+		summary.AboveCutoff.Ready,
+		summary.AboveCutoff.StuckHeld+summary.AboveCutoff.Blocked,
+		summary.BelowCutoff.Held)
 }
 
 func formatWhyCutoff(state *heavy.CutoffState) string {

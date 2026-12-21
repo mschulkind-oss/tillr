@@ -28,7 +28,8 @@ func TestMilestoneCutoffCLIRoundTrip(t *testing.T) {
 		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank, roadmap_milestone) VALUES
 			('item-1', 'item-1', 'in-queue', 1, 'a', 'v0.9: Reliable local storage'),
 			('item-2', 'item-2', 'in-queue', 1, 'am', 'v0.9: Reliable local storage'),
-			('item-3', 'item-3', 'in-queue', 1, 'b', 'v1.0: Offline client')`)
+			('item-3', 'item-3', 'in-queue', 1, 'b', 'v1.0: Offline client'),
+			('item-request', 'request', 'in-queue', 1, '', '')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -45,16 +46,32 @@ func TestMilestoneCutoffCLIRoundTrip(t *testing.T) {
 		t.Fatalf("stop-after json=%s err=%v", out, err)
 	}
 
-	// Status surfaces cutoff.
+	// Status surfaces cutoff and the exact admission breakdown.
 	code, out = invoke(t, "cutoff", "--store", storePath, "--status")
 	if code != 0 || !strings.Contains(string(out), "milestone cutoff v0.9") {
 		t.Fatalf("status exit=%d out=%s", code, out)
 	}
+	if !strings.Contains(string(out), "admitted: 3 active (3 in-queue, 0 blocked; 2 roadmap, 1 requests) | behind cutoff: 1") {
+		t.Fatalf("status missing admitted breakdown: %s", out)
+	}
 
-	// Why surfaces cutoff.
-	code, out = invoke(t, "why", "--store", storePath)
+	// Why surfaces cutoff, always marks behind-cutoff rows, and can show only admitted work.
+	code, out = invoke(t, "why", "--store", storePath, "--root", t.TempDir())
 	if code != 0 || !strings.Contains(string(out), "milestone cutoff v0.9") {
 		t.Fatalf("why exit=%d out=%s", code, out)
+	}
+	if !strings.Contains(string(out), "behind-cutoff") {
+		t.Fatalf("why missing behind-cutoff marker: %s", out)
+	}
+	code, above := invoke(t, "why", "--store", storePath, "--root", t.TempDir(), "--above-cutoff")
+	if code != 0 {
+		t.Fatalf("why --above-cutoff exit=%d out=%s", code, above)
+	}
+	if strings.Contains(string(above), "item-3") || !strings.Contains(string(above), "item-2") {
+		t.Fatalf("why --above-cutoff rows=%s", above)
+	}
+	if !strings.Contains(string(above), "above cutoff:") {
+		t.Fatalf("why --above-cutoff missing one-line summary: %s", above)
 	}
 
 	// Clear cutoff.

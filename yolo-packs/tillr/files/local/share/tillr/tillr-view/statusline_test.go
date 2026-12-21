@@ -21,6 +21,52 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
+			('above-1','Above one','in-queue',1,'a'),
+			('above-2','Above two','in-queue',2,'b'),
+			('below-1','Below one','in-queue',3,'z'),
+			('blocked','Blocked','blocked',4,'d')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
+			('release_cutoff', '{"target":"m","kind":"item","rank":"b","item_id":"above-2"}', 'operator', '', 'owner')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z"}, &out); code != record.ExitOK {
+		t.Fatalf("statusline exit %d: %s", code, out.String())
+	}
+	if got := strings.TrimSpace(out.String()); !strings.Contains(got, "2/3 queued") {
+		t.Fatalf("statusline = %q, want cutoff-aware queued count", got)
+	}
+
+	out.Reset()
+	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z", "--json"}, &out); code != record.ExitOK {
+		t.Fatalf("statusline --json exit %d: %s", code, out.String())
+	}
+	var payload statuslinePayload
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Queued != 3 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 {
+		t.Fatalf("queue counts = %+v", payload)
+	}
+}
+
 func TestStatuslineEmptyIdleStore(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
