@@ -959,7 +959,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			}
 		}
 		if d.Reason == ReasonRunLive && d.RunRequest != nil {
-			offerRetrying := liveWorkerRetryingOfferCheck(work, d, liveWorkers)
+			offerRetrying := liveWorkerRetryingOfferCheck(work, d, liveWorkers, tick.LaneRoot)
 			if stuck, err := stuckRunReason(r, d.RunRequest.RunID, at, offerRetrying); err != nil {
 				return answer, err
 			} else if stuck != "" {
@@ -2992,7 +2992,7 @@ func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSum
 	}
 }
 
-func liveWorkerRetryingOfferCheck(work *pendingWork, d Decision, liveWorkers []reportedWorker) bool {
+func liveWorkerRetryingOfferCheck(work *pendingWork, d Decision, liveWorkers []reportedWorker, laneRoot string) bool {
 	if work == nil || len(liveWorkers) == 0 {
 		return false
 	}
@@ -3004,12 +3004,21 @@ func liveWorkerRetryingOfferCheck(work *pendingWork, d Decision, liveWorkers []r
 		if node.RunRequest == nil || !live[node.RunRequest.RunID] || strings.TrimSpace(node.RunRequest.WorkingDir) == "" {
 			continue
 		}
-		laneDir := filepath.Dir(node.RunRequest.WorkingDir)
+		laneDir := offerCheckLaneDir(laneRoot, node.LaneID, node.RunRequest.WorkingDir)
 		if run.OfferCheckRunning(run.DurableDir(laneDir, node.RunRequest.RunID)) {
 			return true
 		}
 	}
 	return false
+}
+
+// offerCheckLaneDir resolves the lane directory a run's durable dir sits under. A WorkingDir
+// relative to the lane ("worktree") has no parent of its own, so the lane root and lane ID name it.
+func offerCheckLaneDir(laneRoot, laneID, workingDir string) string {
+	if filepath.IsAbs(workingDir) || laneRoot == "" {
+		return filepath.Dir(workingDir)
+	}
+	return filepath.Join(laneRoot, laneID)
 }
 
 func stuckRunReason(r *store.Reader, runID string, at time.Time, offerRetrying bool) (string, error) {

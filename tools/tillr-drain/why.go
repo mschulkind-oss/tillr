@@ -167,6 +167,7 @@ func whyFace(args []string) int {
 	}
 	if *root != "" {
 		whyRoot := whyLaneRoot(*root, *laneRootArg, repositorySettings.Drain.LaneRoot, repositorySettings.Drain.LaneRootSet)
+		tick.LaneRoot = whyRoot
 		wtSnap := measureWhyWorktreesFromInputs(*root, whyRoot, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
 		tick.WorktreeSnapshot = &wtSnap
 		if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {

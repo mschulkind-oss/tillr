@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ func TestWhyDoesNotHoldLiveWorkerRetryingOfferCheckAsEndingFailed(t *testing.T) 
 		_, err := tx.Append(event.Event{Kind: run.EndingCallFailedKind, ObjectType: "run", ObjectID: &runID, Payload: body, At: now.Add(-time.Minute)})
 		return err
 	})
-	durable := run.DurableDir(filepath.Dir(d.RunRequest.WorkingDir), runID)
+	durable := run.DurableDir(l.laneDirPath(d.LaneID), runID)
 	if err := os.MkdirAll(durable, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +36,7 @@ func TestWhyDoesNotHoldLiveWorkerRetryingOfferCheckAsEndingFailed(t *testing.T) 
 	var ans WhyAnswer
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
-		ans, err = Why(r, Pass{Now: now.Format(time.RFC3339Nano), StorePath: f.storePath}, l.cfg.Policy, nil)
+		ans, err = Why(r, Pass{Now: now.Format(time.RFC3339Nano), StorePath: f.storePath, LaneRoot: l.cfg.LaneRoot}, l.cfg.Policy, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)

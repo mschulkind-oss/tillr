@@ -170,6 +170,7 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 					AvailableLanes: lanesPtr,
 					ItemWorktrees:  l.cfg.ItemWorktrees,
 					StorePath:      l.cfg.Store,
+					LaneRoot:       l.cfg.LaneRoot,
 				}
 				answer, whyErr := Why(r, tick, policy, questions)
 				if whyErr != nil {

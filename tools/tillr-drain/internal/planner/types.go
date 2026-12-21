@@ -182,7 +182,10 @@ type Pass struct {
 	// A standalone plan with no stager compares the retained template instead.
 	BriefTemplate *string `json:"-"`
 	Root          string  `json:"-"`
-	StorePath     string  `json:"-"`
+	// LaneRoot is the lane root that run durable dirs live under, used to find a live
+	// offer-check marker when a run's WorkingDir is relative to its lane.
+	LaneRoot  string `json:"-"`
+	StorePath string `json:"-"`
 	// RunFaces is a fixed process observation supplied by the live loop.
 	// The planner does not consult the process table, even with StorePath set.
 	RunFaces map[string]bool `json:"-"`
