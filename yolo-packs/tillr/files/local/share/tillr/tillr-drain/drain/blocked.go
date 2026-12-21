@@ -355,6 +355,13 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "missing-output", Evidence: "obstacle missing next actor or evidence"}, "structured:obstacle")
 		}
 	}
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.RunRequest != nil {
+		if obs := parseObstacle(text); obs.Kind == ObstacleTooling && obs.Problem == "" {
+			if err := l.forgetNodeSession(ctx, d); err != nil {
+				return err
+			}
+		}
+	}
 	if d.BlockConflict != nil {
 		c := *d.BlockConflict
 		c.Text += "\n\nDesign run " + d.RunRequest.RunID + ":\n" + text

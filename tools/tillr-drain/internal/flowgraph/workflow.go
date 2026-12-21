@@ -119,6 +119,6 @@ func (e *PackSyncError) Error() string { return e.Err.Error() }
 
 func (e *PackSyncError) Unwrap() error { return e.Err }
 
-func MalformedConflictVerdictPrompt(err error) string {
-	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict to match this schema exactly: " + conflictcheck.VerdictSchemaDescription + " read_paths must cover every file touched by the candidate's own changes (and at least one existing path outside docs/ when the diff cites code or config). On contradiction, contradictions must be valid entries and category must be one of the five closed categories. Optional corrections may be used only for unambiguous wrong-symbol-or-type substitutions. End with RESULT: done."
+func MalformedConflictVerdictPrompt(verdictPath string, err error) string {
+	return "Your verdict output at " + verdictPath + " was invalid: " + err.Error() + ". Rewrite that absolute path to match this schema exactly: " + conflictcheck.VerdictSchemaDescription + " read_paths must cover every file touched by the candidate's own changes (and at least one existing path outside docs/ when the diff cites code or config). On contradiction, contradictions must be valid entries and category must be one of the five closed categories. Optional corrections may be used only for unambiguous wrong-symbol-or-type substitutions. End with RESULT: done."
 }

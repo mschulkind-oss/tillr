@@ -64,7 +64,7 @@ Node, seat, workflow, ending, evidence key, and identical repeat keep the meanin
 [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) declares two stages, one edge, and a commit-required exit without an `evaluator_slot`:
 
 - **`answer`:** `kind: "agent"`, `seat: "design"`, `access: "write"`. Reads `conflict.json` and writes the specification update (or ends blocked without committing when naming `NEXT-ACTOR: owner` or `NEXT-ACTOR: build`).
-- **`check`:** `kind: "agent"`, `seat: "review"`, `access: "read_only"`, `outputs: {"verdict": "json"}`. Audits the committed diff against `conflict.json` and the live tree at `head_sha`, writing `artifacts/verdict` as strict JSON.
+- **`check`:** `kind: "agent"`, `seat: "review"`, `access: "read_only"`, `outputs: {"verdict": "json"}`. Audits the committed diff against `conflict.json` and the live tree at `head_sha`, writing its verdict as strict JSON to the absolute output path printed in the node instructions. The target worktree is read-only, so a relative `artifacts/verdict` path is refused.
 - **Edge and exit:** `answer -> check`; `exit` sets `requires_nodes: ["answer", "check"]` and `requires_candidate: "commit_required"`.
 
 ```mermaid
@@ -121,7 +121,7 @@ flowchart LR
 
 ### 3.3 Verdict artifact contract
 
-`check` writes `artifacts/verdict` in its run directory. Before settlement, `checkNodeOutputs` in [`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) verifies the declared JSON output exists, and `validateConflictCheckVerdict` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) calls `ValidateVerdict` in [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go).
+`check` writes its verdict to the absolute path printed in the node instructions (the run directory's `verdict` output). Before settlement, `checkNodeOutputs` in [`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) verifies the declared JSON output exists, and `validateConflictCheckVerdict` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) calls `ValidateVerdict` in [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go).
 
 Example contradiction verdict:
 

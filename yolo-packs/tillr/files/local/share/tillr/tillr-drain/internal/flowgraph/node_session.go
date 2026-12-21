@@ -55,6 +55,14 @@ ORDER BY updated_at DESC LIMIT 1`, itemID, nodeID, seat, backend, route).
 	return binding, nil
 }
 
+// DeleteNodeSession drops the exact route's binding so the next dispatch starts a
+// fresh session rather than resuming a conversation that ended on a tooling obstacle.
+func DeleteNodeSession(tx *store.Tx, itemID, nodeID, seat, backend, route string) error {
+	_, err := tx.Exec(`DELETE FROM node_sessions WHERE item_id=? AND node_id=? AND seat=? AND backend=? AND route=?`,
+		itemID, nodeID, seat, backend, route)
+	return err
+}
+
 // WriteNodeSession records the handle chosen during staging. A reset on the same
 // key deliberately replaces the old binding with the newly minted session.
 func WriteNodeSession(tx *store.Tx, binding NodeSessionBinding) error {

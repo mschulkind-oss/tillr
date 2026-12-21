@@ -77,8 +77,8 @@ func scopeForLane(paths []string, lane string) []string {
 	return flowgraph.ScopeForLane(paths, lane)
 }
 
-func malformedConflictVerdictPrompt(err error) string {
-	return flowgraph.MalformedConflictVerdictPrompt(err)
+func malformedConflictVerdictPrompt(verdictPath string, err error) string {
+	return flowgraph.MalformedConflictVerdictPrompt(verdictPath, err)
 }
 
 func loadSingleWorkerWorkflow(root, seat string, policy *Policy) (*Workflow, error) {

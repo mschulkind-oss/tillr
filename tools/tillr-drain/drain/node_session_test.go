@@ -83,3 +83,40 @@ func TestStageNodeSessionStartsFreshForNonResumableAdapter(t *testing.T) {
 		t.Fatalf("non-resumable adapter kept node session: decision=%+v", d)
 	}
 }
+
+func TestToolingObstacleForgetsNodeSessionForRoute(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	adapter := filepath.Join(root, "fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\n")
+	binding := flowgraph.NodeSessionBinding{
+		ItemID: "item-a", NodeID: "check", Seat: "check", Backend: "fixture", Route: "model-a",
+		SessionID: "poisoned", LastRunID: "tooling-run", TranscriptLocator: "tooling-run.log", UpdatedAt: 1,
+	}
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error { return flowgraph.WriteNodeSession(tx, binding) }); err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{ItemID: "item-a", Seat: "check", Workflow: &Workflow{Stages: []WorkflowStage{{ID: "check", Seat: "check"}}}, RunRequest: &run.Request{RunID: "tooling-run", Backend: "fixture", Seat: "check", Command: []string{adapter, "--model", "model-a"}}}
+	loop := &Loop{cfg: LoopConfig{Root: root, Store: path}}
+	if err := loop.forgetNodeSession(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := flowgraph.ReadNodeSession(r, "item-a", "check", "check", "fixture", d.RunRequest.Route())
+		if err != nil {
+			return err
+		}
+		if got != nil {
+			t.Fatalf("binding survived a tooling obstacle: %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

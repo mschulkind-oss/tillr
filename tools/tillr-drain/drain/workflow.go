@@ -314,6 +314,24 @@ func (l *Loop) recordGraphEnding(ctx context.Context, d Decision, runID string, 
 	}
 }
 
+// forgetNodeSession ends the node's durable conversation on its exact route. A
+// tooling obstacle leaves that conversation holding a prompt about a verdict path the
+// tooling has since refused, so the next run must start fresh instead of resuming it.
+func (l *Loop) forgetNodeSession(ctx context.Context, d Decision) error {
+	nodeID, seat, ok := nodeSessionDecisionIdentity(&d)
+	if !ok || d.ItemID == "" || d.RunRequest == nil || l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.DeleteNodeSession(tx, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
+	})
+}
+
 func (l *Loop) recordNodeEnding(ctx context.Context, d Decision, runID string, kind graphstore.Kind, ending graphstore.Ending, source string) error {
 	if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
 		return nil
@@ -1630,7 +1648,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 			}
 			if formatResumePrompt != nil && !offered && stage.Kind == "agent" && !rec.Resumed {
-				*formatResumePrompt = malformedConflictVerdictPrompt(verdictErr)
+				*formatResumePrompt = malformedConflictVerdictPrompt(filepath.Join(nodeOutputsDir(l.cfg.Root, rec.RunID), "verdict"), verdictErr)
 				return true, nil
 			}
 			detail := "node " + stage.ID + ": " + verdictErr.Error()
