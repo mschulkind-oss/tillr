@@ -2,6 +2,7 @@ package splitclosing
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -321,5 +322,30 @@ func TestOperatorRetryStartsFreshCircuitBreakerBudget(t *testing.T) {
 	}
 	if len(st.Refusals) != 4 {
 		t.Fatalf("cumulative refusals = %q, want all four", st.Refusals)
+	}
+}
+
+// TestClosingCheckVerdictCarriesCommandResultsInReason pins the closing-check verdict
+// contract the brief states: command results go in an entry's reason, and a top-level
+// verification key is refused by the judge decoder, as the closing check reported.
+func TestClosingCheckVerdictCarriesCommandResultsInReason(t *testing.T) {
+	brief := FormatClosingBrief("parent", "closing-run", "/root", "abc", "def", "/out.json", "seats", nil, nil,
+		[]Criterion{{ID: "c1", Text: "First criterion", ClaimClass: "verification", Hash: item.CriterionHash("First criterion")}},
+		&item.SplitStatement{}, nil)
+	if strings.Contains(brief, "record your own command") || !strings.Contains(brief, "state each command and its result in that criterion's reason") {
+		t.Fatalf("closing brief does not place command results in the verdict reason:\n%s", brief)
+	}
+	const verdict = `{"evaluated_head":"abc","evaluated_tree":"def","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"` +
+		`h","verdict":"done","claim_class":"verification","reason":"go test -run TestX ./pkg passed","evidence":["commit:abc"]}]}`
+	dec := json.NewDecoder(strings.NewReader(verdict))
+	dec.DisallowUnknownFields()
+	var out item.JudgeOutput
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("verdict with command result in reason refused: %v", err)
+	}
+	dec = json.NewDecoder(strings.NewReader(`{"outcome":"pass","verification":{"command":"go test"},"verdicts":[]}`))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err == nil || !strings.Contains(err.Error(), `unknown field "verification"`) {
+		t.Fatalf("top-level verification key was not refused as unknown: %v", err)
 	}
 }

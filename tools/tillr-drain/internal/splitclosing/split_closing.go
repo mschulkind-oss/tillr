@@ -504,6 +504,7 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	fmt.Fprintf(&b, "Write your JSON verdict to %s.\n", evalOut)
 	fmt.Fprintf(&b, "The object must have evaluated_head=%q, evaluated_tree=%q, outcome (\"pass\" or \"fail\"), and verdicts covering every criterion below.\n", head, tree)
 	fmt.Fprintf(&b, "Each entry has criterion_id, criterion_hash, verdict (done, not-done, blocked, defective), claim_class, reason, and evidence (non-empty single-token locator strings).\n")
+	fmt.Fprintf(&b, "The object has only the keys named here; a top-level key such as verification is refused, so put command results in the entry reason.\n")
 	fmt.Fprintf(&b, "Each not-done entry must include a non-empty findings array (kind: gap|regression|unasked-change, case, paths).\n")
 	fmt.Fprintf(&b, "Every entry in findings[].paths must be a file:<repo-relative-path> or file:<repo-relative-path>:<line> locator, for example \"file:tools/tillr-drain/drain/pass.go\" or \"file:tools/tillr-drain/drain/pass.go:42\".\n")
 	fmt.Fprintf(&b, "A blocked entry also needs waiting_on (waiter: owner|design|plan|item:<id>).\n")
@@ -525,7 +526,7 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	}
 	fmt.Fprintf(&b, "\n## Method\nJudge every parent criterion against the trunk (evaluated_head=%s, evaluated_tree=%s) and the landed parts' commits.\n", head, tree)
 	fmt.Fprintf(&b, "Pass requires every criterion done; each not-done entry must include non-empty findings.\n\n")
-	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s) using named tests (the specific package and targeted `-run` pattern) that cover the parent criteria. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran, and record your own command and result as evidence in the verdict.\n\n", head)
+	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s) using named tests (the specific package and targeted `-run` pattern) that cover the parent criteria. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran, and state each command and its result in that criterion's reason.\n\n", head)
 	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n\n", evalOut)
 	fmt.Fprintf(&b, "## Stop conditions\nDo not edit the repository, commit, or write the store. If a criterion cannot be settled without an owner decision, mark it blocked with waiting_on.waiter = \"owner\".\n")
 	if len(words) > 0 && wordsSuffix != nil {
