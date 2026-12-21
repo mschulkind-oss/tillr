@@ -60,6 +60,29 @@ func TestARenderedBriefIsAddressedToAnUnattendedWorker(t *testing.T) {
 	}
 }
 
+func TestConflictCheckBriefNamesWritableVerdictOutput(t *testing.T) {
+	stager := &LaneStager{Root: t.TempDir()}
+	node := WorkflowStage{ID: "check", Seat: "review", Access: "read_only", Outputs: map[string]string{"verdict": "json"}}
+	brief, err := stager.workflowNodeBrief(StageSpec{RunID: "run-check", Node: &node}, "", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(nodeOutputsDir(stager.Root, "run-check"), "verdict")
+	if !strings.Contains(brief, "Output verdict (json): "+wantPath) {
+		t.Fatalf("brief does not name writable absolute verdict output %q:\n%s", wantPath, brief)
+	}
+	configPath := filepath.Join("..", "..", "..", "config", "tillr", "workflows", "conflict-answer@v1.json")
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, instruction := range []string{"absolute output path for `verdict`", "do not write to a relative `artifacts/verdict` path", "target worktree is read-only"} {
+		if !strings.Contains(string(config), instruction) {
+			t.Errorf("conflict-answer review prompt missing %q", instruction)
+		}
+	}
+}
+
 func TestConflictCheckBriefIncludesExactVerdictJSONFields(t *testing.T) {
 	stager := &LaneStager{Root: t.TempDir()}
 	node := WorkflowStage{

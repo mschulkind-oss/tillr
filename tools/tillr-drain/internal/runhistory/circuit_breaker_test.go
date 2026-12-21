@@ -756,6 +756,42 @@ func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T)
 			}
 		}
 
+		// item-tooling-obstacle: an infrastructure refusal in the review seat is excluded
+		// from the design/review alternation.
+		obstacleSteps := []struct {
+			attempt    int
+			node, seat string
+		}{
+			{1, "design", "design"}, {1, "check", "review"}, {2, "design", "design"},
+		}
+		for i, step := range obstacleSteps {
+			rid := fmt.Sprintf("run-item-tooling-obstacle-a%d-%s", step.attempt, step.node)
+			ts := baseAt.Add(time.Duration(i+20) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+				 VALUES (?, 'item-tooling-obstacle', 'lane-1', 'pi-review', ?, 2, ?, ?, '[]', ?, 100000)`,
+				rid, run.StateExited, ts, ts+1000, i+20,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome, seat) VALUES ('item-tooling-obstacle', ?, ?, ?, 'failed', ?)`,
+				step.attempt, step.node, rid, step.seat,
+			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO seat_dispatches (run_id, seat, backend) VALUES (?, ?, 'pi-review')`, rid, step.seat); err != nil {
+				return err
+			}
+			if step.node == "check" {
+				id := rid
+				if _, err := tx.Append(event.Event{Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &id,
+					Payload: []byte(`{"item_id":"item-tooling-obstacle","step":"obstacle-tooling"}`), At: baseAt.Add(time.Duration(i+20) * time.Minute)}); err != nil {
+					return err
+				}
+			}
+		}
+
 		// item-spin: 5 exit-0 plan attempts a1..a5 without landing.
 		for i := 1; i <= 5; i++ {
 			rid := "run-item-spin-a" + string(rune('0'+i))
@@ -782,7 +818,7 @@ func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T)
 	var got map[string]CircuitBreakerState
 	if err := st.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
-		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-pingpong", "item-spin"})
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-pingpong", "item-spin", "item-tooling-obstacle"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -794,10 +830,26 @@ func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T)
 	if !got["item-spin"].Tripped || got["item-spin"].TrippedBy != "non-converging" || got["item-spin"].TotalAttempts != 5 {
 		t.Fatalf("item-spin = %+v, want tripped by non-converging (5 attempts)", got["item-spin"])
 	}
+	if got["item-tooling-obstacle"].PingPongCycles != 0 || got["item-tooling-obstacle"].TrippedBy == "ping-pong" {
+		t.Fatalf("item-tooling-obstacle = %+v, want review tooling obstacle excluded from ping-pong", got["item-tooling-obstacle"])
+	}
 }
 
 // No-split answers leave the design/review alternation intact even though they do not
 // consume the pre-split build-attempt slot.
+func TestCircuitBreakerAcquittedReviewObstacleDoesNotCountAsPingPong(t *testing.T) {
+	t.Parallel()
+	attempts := []CircuitBreakerAttempt{
+		{RunID: "design-1", Attempt: 1, Seat: "design", StartedAt: 100},
+		{RunID: "review-obstacle", Attempt: 1, Seat: "review", StartedAt: 200, Acquitted: true},
+		{RunID: "design-2", Attempt: 2, Seat: "design", StartedAt: 300},
+	}
+	st := EvaluateCircuitBreaker("item-obstacle", attempts, CircuitBreakerReset{}, 0, 0)
+	if st.PingPongCycles != 0 || st.TrippedBy == "ping-pong" {
+		t.Fatalf("acquitted review obstacle = %+v, want no ping-pong cycle", st)
+	}
+}
+
 func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
 	t.Parallel()
 

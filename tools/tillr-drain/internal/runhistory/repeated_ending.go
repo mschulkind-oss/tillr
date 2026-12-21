@@ -746,7 +746,13 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			strings.Contains(runNodeID, "judge-reader") || strings.Contains(nodeRunID, "judge-reader") ||
 			strings.EqualFold(strings.TrimSpace(rr.seat.String), "judge") ||
 			strings.EqualFold(strings.TrimSpace(nm.seat), "judge")
+		isReview := strings.EqualFold(strings.TrimSpace(dispatchSeat[rr.runID]), "review") ||
+			strings.EqualFold(strings.TrimSpace(rr.seat.String), "review") ||
+			strings.EqualFold(strings.TrimSpace(nm.seat), "review")
 		infraRefusal := step == "" || step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict
+		if step == drainmodel.ReasonObstacleTooling && isReview {
+			acquitted = true
+		}
 		if step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict {
 			acquitted = true
 		}
