@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,25 +14,11 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// A conflict-answer run whose candidate failed its pre-gate rebase is returned to its
-// worker on the latest trunk. The lane must actually be moved onto the current trunk
-// tip before the next attempt is dispatched; left on the stale base, every attempt
-// repeats the same rebase conflict.
-func TestConflictAnswerReturnedAfterRebaseConflictRestagesLaneOnTrunkTip(t *testing.T) {
+// A conflict-answer run returned by OBSTACLE: trunk must be restaged from the trunk tip
+// on every retry. The stale objector commit is a base, not work this retry should restore.
+func TestConflictAnswerRestageAfterTrunkObstacleDoesNotRestoreStaleObjectorWork(t *testing.T) {
 	ctx := context.Background()
 	f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
-
-	writeForkFile(t, filepath.Join(f.root, "later.txt"), "trunk moved\n")
-	runGit(t, f.root, "add", "later.txt")
-	runGit(t, f.root, "commit", "-qm", "docs: trunk moves past the conflict base")
-	tip := runGit(t, f.root, "rev-parse", TrunkRef)
-	if tip == oldBase {
-		t.Fatal("trunk did not move")
-	}
-	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != c.HeadSHA {
-		t.Fatalf("lane starts at %s, want candidate %s", got, c.HeadSHA)
-	}
-
 	wf := &Workflow{
 		Name: "conflict-answer", Version: 1,
 		Stages: []WorkflowStage{
@@ -39,37 +26,78 @@ func TestConflictAnswerReturnedAfterRebaseConflictRestagesLaneOnTrunkTip(t *test
 			{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
 		},
 	}
-	d := Decision{
-		Action:        ActionDispatch,
-		ItemID:        c.ItemID,
-		LaneID:        c.LaneID,
-		Workflow:      wf,
-		NodeIndex:     0,
-		Attempt:       2,
-		Reason:        ReasonConflictAnswered,
-		ConflictID:    "conflict-1",
-		BlockConflict: &item.Conflict{ItemID: c.ItemID, ConflictID: "conflict-1", Status: "raised", WaitingOn: "design"},
-		Returned:      &ReturnedEnding{RunID: c.RunID, Cause: RefusalConflict, Detail: "docs/design/plan.md"},
-		RunRequest: &run.Request{
-			RunID: "run-" + c.ItemID + "-a2-n1", ItemID: c.ItemID, LaneID: c.LaneID,
-			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != c.HeadSHA {
+		t.Fatalf("lane starts at %s, want stale objector candidate %s", got, c.HeadSHA)
+	}
+	unlanded := Decision{
+		Workflow: wf,
+		BlockConflict: &item.Conflict{
+			ObjectorHeadSHA: c.HeadSHA, LastTakeInSHA: oldBase,
 		},
+		Returned: &ReturnedEnding{Cause: RefusalNoOp, Detail: "RESULT: no_change\nThe answer commit is missing."},
 	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: tip}, l.cfg.Now())
-	})
-	staged, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{})
-	if err != nil {
-		t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+	if conflictAnswerSkipsObjectorHead(unlanded) {
+		t.Fatal("an unrelated no-op must preserve a genuinely unlanded first-attempt objector")
 	}
-	if len(staged) != 1 {
-		t.Fatalf("staged %d decisions, want 1\n%s", len(staged), report.String())
-	}
-	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != tip {
-		t.Fatalf("lane HEAD = %s after staging the returned conflict-answer run, want trunk tip %s (stale base %s)\n%s", got, tip, oldBase, report.String())
-	}
-	if _, err := os.Stat(filepath.Join(c.Worktree, "later.txt")); err != nil {
-		t.Fatalf("lane lacks the trunk's file: %v", err)
+
+	var previousBase = oldBase
+	for retry := 1; retry <= 3; retry++ {
+		name := "trunk-" + strconv.Itoa(retry) + ".txt"
+		writeForkFile(t, filepath.Join(f.root, name), "trunk advanced\n")
+		runGit(t, f.root, "add", name)
+		runGit(t, f.root, "commit", "-qm", "docs: trunk advances before retry")
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+		if tip == previousBase {
+			t.Fatalf("retry %d: trunk did not advance", retry)
+		}
+
+		d := Decision{
+			Action:     ActionDispatch,
+			ItemID:     c.ItemID,
+			LaneID:     c.LaneID,
+			Workflow:   wf,
+			NodeIndex:  0,
+			Attempt:    retry + 1,
+			Reason:     ReasonConflictAnswered,
+			ConflictID: "conflict-1",
+			BlockConflict: &item.Conflict{
+				ItemID: c.ItemID, ConflictID: "conflict-1", Status: "raised", WaitingOn: "design",
+				ObjectorHeadSHA: c.HeadSHA, LastTakeInSHA: oldBase,
+			},
+			Returned: &ReturnedEnding{
+				RunID: c.RunID, Cause: RefusalNoOp,
+				Detail: "OBSTACLE: trunk\n\nThe stale conflict base is not current trunk.",
+			},
+			RunRequest: &run.Request{
+				RunID:  "run-" + c.ItemID + "-a" + strconv.Itoa(retry+1) + "-n1",
+				ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+			},
+		}
+		if !conflictAnswerSkipsObjectorHead(d) {
+			t.Fatalf("retry %d: trunk obstacle still pins stale objector head %s", retry, c.HeadSHA)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: tip}, l.cfg.Now())
+		})
+		staged, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{})
+		if err != nil {
+			t.Fatalf("retry %d stageDispatches: %v\n%s", retry, err, report.String())
+		}
+		if len(staged) != 1 {
+			t.Fatalf("retry %d staged %d decisions, want 1\n%s", retry, len(staged), report.String())
+		}
+		if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != tip {
+			t.Fatalf("retry %d lane HEAD = %s, want current trunk %s", retry, got, tip)
+		}
+		if _, err := os.Stat(filepath.Join(c.Worktree, "feature.txt")); !os.IsNotExist(err) {
+			t.Fatalf("retry %d restored stale objector work feature.txt (stat err=%v)", retry, err)
+		}
+		for _, file := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if got := l.laneFile(c.LaneID, file); got != tip {
+				t.Fatalf("retry %d recorded %s = %s, want %s", retry, file, got, tip)
+			}
+		}
+		previousBase = tip
 	}
 }
 
@@ -285,17 +313,21 @@ func TestConflictAnswerWithNoObjectorCommitsStagesOnMovedTrunkTipAndLands(t *tes
 	_ = answerHead
 }
 
-func TestConflictAnswerAfterTrunkObstacleReturnSkipsStaleObjectorHead(t *testing.T) {
+func TestConflictAnswerAfterTrunkObstacleReturnSkipsOnlyStaleObjectorHead(t *testing.T) {
 	d := Decision{
 		Workflow: &Workflow{Name: "conflict-answer", Version: 1},
 		BlockConflict: &item.Conflict{
-			ObjectorHeadSHA: "stale-objector",
+			ObjectorHeadSHA: "unlanded-objector",
 			LastTakeInSHA:   "older-trunk",
 		},
-		Returned: &ReturnedEnding{Cause: RefusalNoOp},
+		Returned: &ReturnedEnding{Cause: RefusalNoOp, Detail: "OBSTACLE: trunk\n\ntrunk advanced"},
 	}
 	if !conflictAnswerSkipsObjectorHead(d) {
 		t.Fatal("a conflict retry returned from a trunk obstacle must not re-pin stale objector_head_sha")
+	}
+	d.Returned.Detail = "RESULT: no_change\nThe answer commit is missing."
+	if conflictAnswerSkipsObjectorHead(d) {
+		t.Fatal("an unrelated no-op must preserve a genuinely unlanded objector head")
 	}
 }
 
