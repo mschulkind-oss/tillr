@@ -368,7 +368,7 @@ model. Keep single-choice policies unchanged.
 For standalone adapters, test a custom brief with literal braces, a writable log directory
 and a working directory matching the target. Remove inherited session identity while
 preserving required certificates and explicit runtime settings. On macOS, include the
-lane shims and child cleanup in the native execution check, and cover the remaining `/proc` reads in `tools/tillr-run/run/liveness.go` and `tools/tillr-run/run/settled.go` (`children.go` already handles missing procfs). For standard Pi, count a
+lane shims and child cleanup in the native execution check (missing procfs in `tools/tillr-run/run/{children,liveness,settled}.go` is now tolerated). For standard Pi, count a
 response once even if a tool turn repeats usage and only `responseId` identifies it.
 Preserve provider-reported cost rather than replacing it with an estimate.
 
