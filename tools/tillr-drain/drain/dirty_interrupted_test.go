@@ -558,13 +558,14 @@ func (s *dirtyNormalExitSteps) Run(ctx context.Context, req run.Request) (run.Re
 	return rec, "RESULT: done\n", nil
 }
 
-func assertFenceEscapeRefusal(t *testing.T, f refusalLoopFixture, runID string) {
+func assertFenceEscapeRefusals(t *testing.T, f refusalLoopFixture, runIDs ...string) {
 	t.Helper()
 	fixtureRead(t, f, func(r *store.Reader) error {
 		events, err := r.EventsOfKind(0, RefusalKind)
 		if err != nil {
 			return err
 		}
+		seen := map[string]bool{}
 		for _, ev := range events {
 			var payload struct {
 				Step   string `json:"step"`
@@ -573,12 +574,21 @@ func assertFenceEscapeRefusal(t *testing.T, f refusalLoopFixture, runID string) 
 			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 				return err
 			}
-			if ev.ObjectID != nil && *ev.ObjectID == runID && payload.Step == RefusalFence &&
-				strings.Contains(payload.Detail, "boundary-scope-escape: the candidate worktree is not clean, so the commit is not the change that was judged") {
-				return nil
+			if ev.ObjectID != nil && payload.Step == RefusalFence {
+				if !strings.Contains(payload.Detail, "boundary-scope-escape: the candidate worktree is not clean, so the commit is not the change that was judged") {
+					continue
+				}
+				seen[*ev.ObjectID] = true
 			}
 		}
-		t.Fatalf("missing boundary-scope-escape RefusalFence for %s", runID)
+		if len(seen) != len(runIDs) {
+			t.Fatalf("boundary-scope-escape refusals joined to %v, want %d distinct runs", seen, len(runIDs))
+		}
+		for _, runID := range runIDs {
+			if !seen[runID] {
+				t.Fatalf("missing boundary-scope-escape RefusalFence joined to run %s", runID)
+			}
+		}
 		return nil
 	})
 }
@@ -596,10 +606,14 @@ func TestNormalExitClaimingCommitWithDirtyWorktreeRefusesBoundaryScopeEscape(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Rejected != 1 || result.RefusedSteps[RefusalFence] != 1 || result.Landed != 0 {
-			t.Fatalf("expected normal-exit dirty workflow commit to be refused as RefusalFence, got %+v", result)
+		if result.Rejected != 2 || result.RefusedSteps[RefusalFence] != 2 || result.Landed != 0 {
+			t.Fatalf("expected two distinct normal-exit dirty workflow runs to be refused at RefusalFence, got %+v", result)
 		}
-		assertFenceEscapeRefusal(t, f, "run-item-a-a1-n1")
+		assertFenceEscapeRefusals(t, f, "run-item-a-a1-n1", "run-item-a-a2-n1")
+		c, ok := conflictOf(t, f, "item-a")
+		if !ok || c.Status != "whale" || c.WaitingOn != "whale" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
+			t.Fatalf("expected a bounded identical-repeat whale hold, got %+v (ok=%v)", c, ok)
+		}
 	})
 
 	t.Run("single_run", func(t *testing.T) {
@@ -624,8 +638,8 @@ func TestNormalExitClaimingCommitWithDirtyWorktreeRefusesBoundaryScopeEscape(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Rejected < 1 || result.RefusedSteps[RefusalFence] < 1 || result.Landed != 0 {
-			t.Fatalf("expected normal-exit dirty single-run commit to be refused as RefusalFence, got %+v", result)
+		if result.Rejected != 2 || result.RefusedSteps[RefusalFence] != 2 || result.Landed != 0 {
+			t.Fatalf("expected two distinct bounded normal-exit dirty single-run refusals at RefusalFence, got %+v", result)
 		}
 		steps.mu.Lock()
 		defer steps.mu.Unlock()
@@ -637,6 +651,6 @@ func TestNormalExitClaimingCommitWithDirtyWorktreeRefusesBoundaryScopeEscape(t *
 		if len(steps.requests) != result.RefusedSteps[RefusalFence] {
 			t.Fatalf("%d runs for %d fence refusals: every run must end at the fence, none by continuation", len(steps.requests), result.RefusedSteps[RefusalFence])
 		}
-		assertFenceEscapeRefusal(t, f, "run-item-a-a1-n1")
+		assertFenceEscapeRefusals(t, f, "run-item-a-a1-n1", "run-item-a-a2-n1")
 	})
 }

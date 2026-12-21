@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/graphstore"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // refuse records one candidate's refusal: the step that made it, and the loop's own
@@ -21,12 +22,24 @@ func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResu
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "refusal"); err != nil {
 		return err
 	}
+	seenRun := false
+	if candidate.RunID != "" && l.cfg.Store != "" {
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='run' AND object_id=?)`, RefusalKind, candidate.RunID).Scan(&seenRun)
+		}); err != nil {
+			return err
+		}
+	}
 	l.mu.Lock()
-	result.Rejected++
+	if !seenRun {
+		result.Rejected++
+	}
 	if result.RefusedSteps == nil {
 		result.RefusedSteps = map[string]int{}
 	}
-	result.RefusedSteps[step]++
+	if !seenRun {
+		result.RefusedSteps[step]++
+	}
 	if !slices.Contains(result.RefusedItems, candidate.ItemID) {
 		result.RefusedItems = append(result.RefusedItems, candidate.ItemID)
 	}
