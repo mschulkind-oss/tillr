@@ -602,10 +602,9 @@ func (l *Loop) isCommitAncestor(ctx context.Context, dir, ancestor, descendant s
 // and refs/heads/main, advances BaseSHAFile and ItemBaseSHAFile, and appends a
 // drain.base-advanced event when the base moved.
 //
-// Lookup is scoped to runID's durable directory. A stale rebased-base.json whose
-// effective_base_sha (or effective_node_base_sha) is not an ancestor of the
-// candidate/current run's worktree HEAD is ignored and removed instead of failing
-// settlement with settle-failed across clear-fault.
+// Lookup is scoped to runID's durable directory. A stale rebased-base.json with
+// unrelated staged or effective bases is removed instead of failing settlement
+// with settle-failed across clear-fault.
 func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
@@ -622,11 +621,8 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 			staged := strings.TrimSpace(rb.StagedBaseSHA)
 			eff := strings.TrimSpace(rb.EffectiveBaseSHA)
 			nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
-			itemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
-			validRefusedRestage := staged != "" && eff != "" && itemBase != "" &&
-				(itemBase == eff || l.isCommitAncestor(ctx, worktree, itemBase, staged)) &&
-				l.isCommitAncestor(ctx, worktree, itemBase, eff)
-			staleStaged := staged != "" && eff != "" && !l.isCommitAncestor(ctx, worktree, staged, eff) && !validRefusedRestage
+			staleStaged := staged != "" && eff != "" &&
+				!rb.MatchesStagedBase(ctx, worktree, l.laneFile(lane, BaseSHAFile), l.laneFile(lane, ItemBaseSHAFile))
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
 			// A receipt whose effective base is not on the trunk tip was written before the trunk

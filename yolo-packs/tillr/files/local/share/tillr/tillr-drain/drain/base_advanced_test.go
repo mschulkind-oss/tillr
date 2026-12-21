@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,17 +230,53 @@ func TestValidateLandingOfferAndSettleBaseWithRefusedLaneStagedBase(t *testing.T
 		Commit: newHead,
 		Base:   targetSHA,
 	}
+	assertLaneBases := func(wantBase, wantItemBase string) {
+		t.Helper()
+		if got := l.laneFile(cand.LaneID, BaseSHAFile); got != wantBase {
+			t.Fatalf("%s = %s, want %s", BaseSHAFile, got, wantBase)
+		}
+		if got := l.laneFile(cand.LaneID, ItemBaseSHAFile); got != wantItemBase {
+			t.Fatalf("%s = %s, want %s", ItemBaseSHAFile, got, wantItemBase)
+		}
+	}
+	assertForgedResultRefused := func() {
+		t.Helper()
+		// Keep the staged and effective bases intact; forge only the result head.
+		path := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rb trunkgreen.RebasedBase
+		if err := json.Unmarshal(original, &rb); err != nil {
+			t.Fatal(err)
+		}
+		rb.RebasedToHead = refusedStagedBase
+		forged, err := json.Marshal(rb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, forged, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.validateLandingOffer(ctx, d, rec, targetSHA, offer); err == nil ||
+			!strings.Contains(err.Error(), "rebased_to_head "+refusedStagedBase+" is not an ancestor of HEAD") {
+			t.Fatalf("validateLandingOffer with forged result: %v, want off-HEAD refusal", err)
+		}
+		if err := os.WriteFile(path, original, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertForgedResultRefused()
+	assertLaneBases(refusedStagedBase, itemBase)
 	if _, err := l.validateLandingOffer(ctx, d, rec, targetSHA, offer); err != nil {
 		t.Fatalf("validateLandingOffer: %v", err)
 	}
-	if got := l.laneFile(cand.LaneID, BaseSHAFile); got != targetSHA {
-		t.Fatalf("BaseSHAFile = %s, want %s", got, targetSHA)
-	}
-	if got := l.laneFile(cand.LaneID, ItemBaseSHAFile); got != targetSHA {
-		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
-	}
+	assertLaneBases(targetSHA, targetSHA)
 
-	// Calling settleRebasedBase again remains idempotent.
+	// Re-verification still checks the result head after settlement replaced the pin.
+	assertForgedResultRefused()
 	rebasedFrom, err := l.settleRebasedBase(ctx, cand.LaneID, cand.ItemID, runID, targetSHA, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("idempotent settleRebasedBase: %v", err)
@@ -247,24 +284,17 @@ func TestValidateLandingOfferAndSettleBaseWithRefusedLaneStagedBase(t *testing.T
 	if rebasedFrom != origHead {
 		t.Fatalf("rebasedFrom = %s, want %s", rebasedFrom, origHead)
 	}
-
-	// A receipt cannot claim a different, off-HEAD rebase result even when the
-	// effective base and refused-staged lineage otherwise look valid.
-	rb, ok, err := trunkgreen.ReadRebasedBase(durableDir)
-	if err != nil || !ok {
-		t.Fatalf("ReadRebasedBase: ok=%v err=%v", ok, err)
-	}
-	rb.RebasedToHead = refusedStagedBase
-	forged, err := json.Marshal(rb)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(durableDir, trunkgreen.RebasedBaseFile), forged, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := l.settleRebasedBase(ctx, cand.LaneID, cand.ItemID, runID, targetSHA, time.Now().UTC()); err == nil {
-		t.Fatal("forged rebased_to_head outside HEAD was accepted")
-	}
+	assertLaneBases(targetSHA, targetSHA)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id=?`, baseAdvancedKind, runID).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("drain.base-advanced count = %d, want 1", count)
+		}
+		return nil
+	})
 }
 
 func TestSettleRebasedBaseIgnoresOrphanedTrunkOverlapTarget(t *testing.T) {

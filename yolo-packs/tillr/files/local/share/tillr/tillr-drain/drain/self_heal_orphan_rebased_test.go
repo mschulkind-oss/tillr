@@ -286,9 +286,6 @@ func TestSettleRebasedBaseRemovesReceiptWithNonAncestorStagedBase(t *testing.T) 
 
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	laneDir := l.laneDirPath("lane-1")
-	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
-
 	runGit(t, f.root, "checkout", "-q", "-b", "side-staged", base)
 	writeForkFile(t, filepath.Join(f.root, "staged-only.txt"), "staged only\n")
 	runGit(t, f.root, "add", "staged-only.txt")
@@ -317,18 +314,40 @@ func TestSettleRebasedBaseRemovesReceiptWithNonAncestorStagedBase(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rbPath, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, effectiveSHA, l.cfg.Now().UTC()); err != nil {
-		t.Fatalf("settleRebasedBase retained non-ancestor staged_base_sha: %v", err)
-	}
-	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
-		t.Fatalf("invalid receipt was not removed, stat err = %v", statErr)
-	}
-	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, effectiveSHA, l.cfg.Now().UTC()); err != nil {
-		t.Fatalf("second settlement after clearing invalid receipt failed: %v", err)
+	for _, tc := range []struct {
+		name     string
+		laneBase string
+		itemBase string
+	}{
+		{"shared ancestor only", base, base},
+		{"only item base matches result", base, effectiveSHA},
+		{"only lane base matches result", effectiveSHA, base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), tc.laneBase+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), tc.itemBase+"\n")
+			if err := os.WriteFile(rbPath, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 1; attempt <= 2; attempt++ {
+				from, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, effectiveSHA, l.cfg.Now().UTC())
+				if err != nil {
+					t.Fatalf("settlement %d of unrelated receipt: %v", attempt, err)
+				}
+				if from != "" {
+					t.Errorf("settlement %d returned rebased_from_head %s for unrelated receipt", attempt, from)
+				}
+				if got := l.laneFile("lane-1", BaseSHAFile); got != tc.laneBase {
+					t.Errorf("after settlement %d, %s = %s, want unchanged %s", attempt, BaseSHAFile, got, tc.laneBase)
+				}
+				if got := l.laneFile("lane-1", ItemBaseSHAFile); got != tc.itemBase {
+					t.Errorf("after settlement %d, %s = %s, want unchanged %s", attempt, ItemBaseSHAFile, got, tc.itemBase)
+				}
+				if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+					t.Errorf("after settlement %d, invalid receipt was not removed, stat err = %v", attempt, statErr)
+				}
+			}
+		})
 	}
 }
 
