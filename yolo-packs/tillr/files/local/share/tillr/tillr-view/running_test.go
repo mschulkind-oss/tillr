@@ -117,59 +117,101 @@ func TestRunningSeparatesExaminationsFromWorkerCapacityAndStatusline(t *testing.
 }
 
 func TestRunningHealthySessionLabelsPriorRepeatedStopsHistorical(t *testing.T) {
-	h := newRunningHarness(t)
-	currentNow := h.now.Add(time.Hour)
-	crashAt := currentNow.Add(-2 * time.Minute)
-	writeRepeatedLoopRecord(t, h.loopDir, "drain-1-1.json", "fault", "old loop crashed", "item-old", "land", crashAt)
-	writeRepeatedLoopRecord(t, h.loopDir, "drain-2-2.json", "fault", "old loop crashed", "item-old", "land", crashAt.Add(time.Minute))
+	t.Run("fresh heartbeat with examinations", func(t *testing.T) {
+		h := newRunningHarness(t)
+		currentNow := h.now.Add(time.Hour)
+		startedAt := currentNow.Add(-2*time.Minute - 55*time.Second)
+		lastCrashAt := startedAt.Add(-time.Second)
+		for i := 0; i < 5; i++ {
+			writeRepeatedLoopRecord(t, h.loopDir, fmt.Sprintf("drain-%d-%d.json", i+1, i+1), "fault", "old loop crashed", "item-old", "land", lastCrashAt.Add(-time.Duration(4-i)*time.Second))
+		}
 
-	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	startedAt := crashAt.Add(90 * time.Second)
-	if _, err := db.Exec(`INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES('sess-current',?,?,?,NULL)`, startedAt.UnixMilli(), currentNow.UnixMilli()-500, currentNow.UnixMilli()+30_000); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	allocation, err := json.Marshal(map[string]any{
-		"run_id": "run-current", "item_id": "item-live", "lane_id": "lane-1",
-		"backend": "pi", "started_at": startedAt.Add(10 * time.Second).Format(time.RFC3339),
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL;
+			INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES('lane-3','leased',NULL,NULL),('lane-4','leased',NULL,NULL);
+			INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES('sess-current',?,?,?,NULL)`, startedAt.UnixMilli(), currentNow.UnixMilli()-500, currentNow.UnixMilli()+30_000); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, currentNow)
+		if err != nil {
+			t.Fatalf("readRunning: %v", err)
+		}
+		if !payload.Loop.Active || len(payload.Active) != 0 || payload.Lanes.Examinations != 2 {
+			t.Fatalf("fixture is not a healthy examination-only session: loop=%+v active=%d examinations=%d", payload.Loop, len(payload.Active), payload.Lanes.Examinations)
+		}
+		if payload.Loop.RepeatedStop == nil || payload.Loop.RepeatedStop.Count != 5 {
+			t.Fatalf("prior exit count = %+v, want five", payload.Loop.RepeatedStop)
+		}
+		if !payload.Loop.RepeatedStopHistorical {
+			t.Fatalf("prior exits are not marked historical: %+v", payload.Loop)
+		}
+		var out bytes.Buffer
+		renderRunning(&out, payload)
+		text := out.String()
+		if !strings.Contains(text, "historical loop exits") {
+			t.Fatalf("prior exits are not labeled historical:\n%s", text)
+		}
+		if strings.Contains(text, "stuck drain") {
+			t.Fatalf("healthy current session was marked stuck by prior session exits:\n%s", text)
+		}
+		if strings.Contains(text, "restarts with tillr-drain loop") {
+			t.Fatalf("healthy current session was told to restart:\n%s", text)
+		}
 	})
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE lanes SET run_id='run-current' WHERE lane_id='lane-1'`); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?, 'run.allocate', 'run', 'run-current', ?)`, startedAt.Add(10*time.Second).UnixMilli(), string(allocation)); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
 
-	payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, currentNow)
-	if err != nil {
-		t.Fatalf("readRunning: %v", err)
-	}
-	if !payload.Loop.Active {
-		t.Fatalf("current loop is not active: %+v", payload.Loop)
-	}
-	var out bytes.Buffer
-	renderRunning(&out, payload)
-	text := out.String()
-	if !strings.Contains(text, "historical") {
-		t.Fatalf("prior exits are not labeled historical:\n%s", text)
-	}
-	if strings.Contains(text, "stuck drain") {
-		t.Fatalf("healthy current session was marked stuck by prior session exits:\n%s", text)
-	}
-	if strings.Contains(text, "restarts with tillr-drain loop") {
-		t.Fatalf("healthy current session was told to restart:\n%s", text)
-	}
-	if got := fmt.Sprint(payload.Loop.RepeatedStop); !strings.Contains(got, "old loop crashed") {
-		t.Fatalf("historical crash evidence was discarded: %s", got)
+	for _, tc := range []struct {
+		name            string
+		active          bool
+		crashDuringRun  bool
+		heartbeatOffset time.Duration
+	}{
+		{name: "stalled session", active: false, heartbeatOffset: -10 * time.Second},
+		{name: "repeated stops in current session", active: true, crashDuringRun: true, heartbeatOffset: -500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRunningHarness(t)
+			currentNow := h.now.Add(time.Hour)
+			startedAt := currentNow.Add(-3 * time.Minute)
+			firstCrashAt := startedAt.Add(-time.Second)
+			if tc.crashDuringRun {
+				firstCrashAt = startedAt.Add(time.Second)
+			}
+			writeRepeatedLoopRecord(t, h.loopDir, "drain-1-1.json", "fault", "loop still crashing", "item-old", "land", firstCrashAt)
+			writeRepeatedLoopRecord(t, h.loopDir, "drain-2-2.json", "fault", "loop still crashing", "item-old", "land", firstCrashAt.Add(time.Second))
+
+			db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES('sess-current',?,?,?,NULL)`, startedAt.UnixMilli(), currentNow.Add(tc.heartbeatOffset).UnixMilli(), currentNow.Add(tc.heartbeatOffset).UnixMilli()); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, currentNow)
+			if err != nil {
+				t.Fatalf("readRunning: %v", err)
+			}
+			if payload.Loop.Active != tc.active {
+				t.Fatalf("loop active = %v, want %v: %+v", payload.Loop.Active, tc.active, payload.Loop)
+			}
+			var out bytes.Buffer
+			renderRunning(&out, payload)
+			text := out.String()
+			if payload.Loop.RepeatedStopHistorical || !strings.Contains(text, "stuck drain") || !strings.Contains(text, "restarts with tillr-drain loop") {
+				t.Fatalf("stalled/current-session repeated exits were not warned as stuck:\n%s\nloop: %+v", text, payload.Loop)
+			}
+		})
 	}
 }
