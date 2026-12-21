@@ -339,8 +339,9 @@ func TestVerifyTriageReleasesLaneForNextDispatch(t *testing.T) {
 	}
 }
 
-// Three distinct findings go back to the build step together, including the
-// reproduction commands, without requiring an operator retry.
+// Each verifier refusal names a different defect. The build step is returned the current
+// verdict's finding with its reproduction command, not earlier verdicts (current verify
+// findings are the verdict; see TestVerifyFeedbackKeepsOnlyUnansweredFindings).
 func TestVerifyNotDoneReturnsThreeDistinctFindings(t *testing.T) {
 	l, s, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
 		return &verifyReturnSteps{workflowSteps: w, always: true, varyFinding: true}
@@ -349,11 +350,9 @@ func TestVerifyNotDoneReturnsThreeDistinctFindings(t *testing.T) {
 	if s.verifies != 3 || s.plans != 1 || s.gates != 0 {
 		t.Fatalf("verifies=%d plans=%d gates=%d", s.verifies, s.plans, s.gates)
 	}
-	for _, defect := range []string{"missing check", "wrong input", "stale output"} {
-		want := "c2: uncovered: " + defect + "\nReproduce: check --finding " + fmt.Sprintf("%q", defect)
-		if !strings.Contains(s.repairText[2], want) {
-			t.Errorf("third return is missing %q", want)
-		}
+	want := "c2: uncovered: stale output\nReproduce: check --finding " + fmt.Sprintf("%q", "stale output")
+	if !strings.Contains(s.repairText[2], want) {
+		t.Errorf("third return is missing %q", want)
 	}
 	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind); n != 0 {
 		t.Fatalf("operator holds: %d", n)
