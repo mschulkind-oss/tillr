@@ -159,6 +159,7 @@ exit 0
 		"--land", land,
 		"--verdict", always(t, "verdict", 0),
 	)
+	s.cmd.Env = append(append(os.Environ(), f.env...), "PATH="+pathWithDrainBinary(t, s.exe))
 	s.cmd.Stdout, s.cmd.Stderr = outFile, outFile
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -181,10 +182,21 @@ exit 0
 	}
 
 	// Replace the binary and restart the loop in place while -cfix is live.
+	beforeBuilds := buildLines(s.output(t))
+	if len(beforeBuilds) != 1 {
+		t.Fatalf("want one build line before restart, got %v\n%s", beforeBuilds, s.output(t))
+	}
+	loopPID := s.cmd.Process.Pid
 	s.replaceBinary(t)
 	answer := s.restart(t)
 	if !strings.Contains(answer, "restarted") {
 		t.Fatalf("restart answer = %q, want restarted\n%s", answer, s.output(t))
+	}
+	if s.cmd.Process.Pid != loopPID || !alive(loopPID) {
+		t.Fatalf("loop PID changed across in-place restart: before=%d after=%d\n%s", loopPID, s.cmd.Process.Pid, s.output(t))
+	}
+	if afterBuilds := buildLines(s.output(t)); len(afterBuilds) != 2 || afterBuilds[0] == afterBuilds[1] {
+		t.Fatalf("build lines = %v, want the changed binary to take over in place\n%s", afterBuilds, s.output(t))
 	}
 
 	// Give the successor loop time to run its startup reap and first pass.
