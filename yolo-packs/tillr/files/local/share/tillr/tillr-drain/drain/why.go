@@ -472,7 +472,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	if err != nil {
 		return answer, readFailure(err)
 	}
-	blast, err := statepartition.AssessSnapshot(r)
+	blast, err := statepartition.AssessSnapshotForItems(r, openItemIDs)
 	if err != nil {
 		return answer, readFailure(err)
 	}
