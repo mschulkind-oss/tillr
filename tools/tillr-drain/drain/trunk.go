@@ -2312,7 +2312,31 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 	}
 	suspect := append(out.SuspectPaths, rangeSuspects...)
 	fixerGate := GateOutcome{SuspectPaths: suspect, FailingChecks: fixerChecks, CheckWatches: out.CheckWatches, CheckLogs: filterCheckLogs(out.CheckLogs, fixerChecks)}
-	fixerID, fixerErr := l.fileTrunkFixer(ctx, mainSHA, fixerChecks, fixerGate)
+	var fixerID string
+	var fixerErr error
+	if out.Stalled {
+		// A repeated stall is one unpinnable range-level cause. Keep its identity
+		// on the tip so later observations can extend the same repair without
+		// splitting A, A+B, and B into duplicate scoped items.
+		fixerID = TrunkFixerID(mainSHA)
+		previous, readErr := l.fixerNamedChecks(ctx, fixerID)
+		if readErr != nil {
+			return readErr
+		}
+		seen := make(map[string]bool, len(previous)+len(fixerChecks))
+		merged := make([]string, 0, len(previous)+len(fixerChecks))
+		for _, check := range append(previous, fixerChecks...) {
+			if check != "" && !seen[check] {
+				seen[check] = true
+				merged = append(merged, check)
+			}
+		}
+		fixerChecks = merged
+		fixerGate.FailingChecks = merged
+		fixerID, fixerErr = l.fileSingleScopedFixer(ctx, fixerID, "", mainSHA, merged, merged, fixerGate, "", "")
+	} else {
+		fixerID, fixerErr = l.fileTrunkFixer(ctx, mainSHA, fixerChecks, fixerGate)
+	}
 	if fixerErr != nil {
 		l.reportf("loop: could not file %s: %v; continuing dispatch\n", TrunkFixerID(mainSHA), fixerErr)
 		// There is no fixer holding the queue. Remember the red judgment and the
