@@ -965,6 +965,28 @@ func TestStageDispatchesBetweenNodeRebaseRecoversMissingWorktree(t *testing.T) {
 	})
 }
 
+func TestRestageMissingWorktreeForBetweenNodeRebasePrefersNodeHead(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, base, _ := ordinaryCandidateFixture(t)
+	laneDir := l.laneDirPath(c.LaneID)
+	worktree := l.laneTarget(c.LaneID)
+	runGit(t, f.root, "update-ref", itemPinRef(c.ItemID), c.HeadSHA)
+	runGit(t, worktree, "commit", "--allow-empty", "-qm", "advance the handoff without moving the item pin")
+	nodeHead := runGit(t, worktree, "rev-parse", "HEAD")
+	runGit(t, f.root, "worktree", "remove", "--force", worktree)
+
+	// The evaluator can prepare a continuation without a StageSpec. Its
+	// recorded checkout still takes precedence over the mutable item pin.
+	d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, NodeBaseSHA: nodeHead}
+	fresh, err := l.restageMissingWorktreeForBetweenNodeRebase(ctx, &d, nil, laneDir, worktree, c.RunID, base, "fixture", base)
+	if err != nil || fresh {
+		t.Fatalf("restore the node checkout: fresh=%v err=%v", fresh, err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != nodeHead {
+		t.Fatalf("restored head = %s, want node head %s, not the item pin %s", got, nodeHead, c.HeadSHA)
+	}
+}
+
 func TestStageDispatchesBetweenNodeRebaseConflictFromReturnedEvaluator(t *testing.T) {
 	t.Run("returned-worker-session", func(t *testing.T) {
 		ctx := context.Background()
