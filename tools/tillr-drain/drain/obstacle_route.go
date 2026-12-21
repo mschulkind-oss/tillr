@@ -56,7 +56,7 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 	target := l.laneTarget(lane)
 	base := l.settleBase(lane, mainSHA)
 	head := l.headOf(ctx, lane)
-	candidate := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: base, HeadSHA: head}
+	candidate := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: base, HeadSHA: head, BypassReplayMemo: o.Kind == ObstacleTrunk}
 	if o.Kind == ObstacleTooling && o.Problem == "" && !triage.IsGeneratedRepair(req.ItemID) && l.cfg.Store != "" {
 		if wmRes, wmErr := l.checkToolingObstacleMethod(ctx, req.ItemID, req.RunID, o); wmErr != nil {
 			return laneOutcome{err: wmErr}, true
@@ -102,6 +102,17 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		RefuseNoOp: func(ctx context.Context, headSHA, detail, key string) error {
 			c := candidate
 			c.HeadSHA = headSHA
+			if o.Kind == ObstacleTrunk && l.laneBasedOnTrunk(lane) && l.cfg.Root != "" {
+				freshTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+				if err != nil {
+					return err
+				}
+				if moved, err := l.moveLaneOntoTip(ctx, lane, headSHA, freshTip); err != nil {
+					return err
+				} else if moved != "" {
+					c.BaseSHA, c.HeadSHA = freshTip, moved
+				}
+			}
 			c.RefusalDetail, c.EvidenceKey = detail, key
 			return l.refuse(ctx, c, result, RefusalNoOp)
 		},

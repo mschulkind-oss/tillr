@@ -175,6 +175,39 @@ func TestATrunkObstacleIsReplayedOnTheBase(t *testing.T) {
 			t.Fatalf("refusal %+v, states %v", p, steps.states)
 		}
 	})
+	t.Run("refreshes the staged base and bypasses replay memory", func(t *testing.T) {
+		steps := &obstacleSteps{known: true}
+		f, l, work := obstacleFixture(t, steps, "item-a")
+		lane := work.Decision.LaneID
+		oldBase := work.BaseSHA
+
+		// A prior base replay is normally reusable. A trunk obstacle must still run
+		// the check again, then stage its returned worker on the newer trunk.
+		seed, err := l.runReplay(context.Background(), steps, Candidate{
+			ItemID: "item-a", RunID: "memo-seed", LaneID: lane, BaseSHA: oldBase,
+		}, oldBase, []string{"go-build"})
+		if err != nil || !seed.Known {
+			t.Fatalf("seed replay = %+v, %v", seed, err)
+		}
+
+		writeForkFile(t, filepath.Join(f.root, "trunk-advanced.txt"), "fresh trunk\n")
+		runGit(t, f.root, "add", "trunk-advanced.txt")
+		runGit(t, f.root, "commit", "-qm", "trunk: advance after worker staging")
+		freshBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		settleReport(t, f, l, work, report)
+		if len(steps.revs) != 2 {
+			t.Fatalf("replays = %v, want one seed plus one fresh obstacle replay", steps.revs)
+		}
+		if got := steps.revs[len(steps.revs)-1]; got != oldBase {
+			t.Fatalf("obstacle replay base = %s, want the run base %s (fresh return is %s)", got, oldBase, freshBase)
+		}
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if got := l.laneFile(lane, name); got != freshBase {
+				t.Fatalf("%s = %s, want %s", name, got, freshBase)
+			}
+		}
+	})
 }
 
 // A tooling obstacle files one defect item per command, holds the item behind it with the

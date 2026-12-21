@@ -1689,7 +1689,7 @@ func objectorHeadStale(c *item.Conflict) bool {
 // conflictAnswerSkipsObjectorHead reports whether a conflict-answer@v1 run should stage
 // on the current trunk tip rather than pinning to BlockConflict.ObjectorHeadSHA: either
 // because ObjectorHeadSHA carries no build commits (ObjectorHeadSHA == LastTakeInSHA)
-// or because the prior design candidate was refused at landing with a merge conflict.
+// or because the prior design candidate was returned for a fresh trunk-based retry.
 func conflictAnswerSkipsObjectorHead(d Decision) bool {
 	if d.BlockConflict == nil || d.Workflow == nil || d.Workflow.Name != "conflict-answer" {
 		return false
@@ -1697,7 +1697,7 @@ func conflictAnswerSkipsObjectorHead(d Decision) bool {
 	if objectorHeadStale(d.BlockConflict) {
 		return true
 	}
-	if d.Returned != nil && d.Returned.Cause == RefusalConflict {
+	if d.Returned != nil && (d.Returned.Cause == RefusalConflict || d.Returned.Cause == RefusalNoOp) {
 		return true
 	}
 	return d.ConflictAnswerOnTrunk

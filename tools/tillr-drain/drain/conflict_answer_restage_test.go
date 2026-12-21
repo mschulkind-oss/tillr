@@ -285,6 +285,20 @@ func TestConflictAnswerWithNoObjectorCommitsStagesOnMovedTrunkTipAndLands(t *tes
 	_ = answerHead
 }
 
+func TestConflictAnswerAfterTrunkObstacleReturnSkipsStaleObjectorHead(t *testing.T) {
+	d := Decision{
+		Workflow: &Workflow{Name: "conflict-answer", Version: 1},
+		BlockConflict: &item.Conflict{
+			ObjectorHeadSHA: "stale-objector",
+			LastTakeInSHA:   "older-trunk",
+		},
+		Returned: &ReturnedEnding{Cause: RefusalNoOp},
+	}
+	if !conflictAnswerSkipsObjectorHead(d) {
+		t.Fatal("a conflict retry returned from a trunk obstacle must not re-pin stale objector_head_sha")
+	}
+}
+
 // When ObjectorHeadSHA has unlanded build commits on top of LastTakeInSHA, the first
 // conflict-answer@v1 dispatch preserves ObjectorHeadSHA. If that candidate is then
 // refused at landing with RefusalConflict, the retry must advance to current trunk tip

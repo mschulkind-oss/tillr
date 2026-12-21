@@ -250,7 +250,7 @@ const memoLeasePoll = 100 * time.Millisecond
 // its own in-process flight, and a definite Known outcome is persisted. Targeted Go subset
 // replays and any check whose registry digest cannot be resolved bypass the memo.
 func (l *Loop) runCheckReplay(ctx context.Context, replay ReplayStep, candidate Candidate, rev, check string) (ReplayOutcome, error) {
-	memoOK := l.cfg.Store != "" && (candidate.WholeCheckReplay || !isReplayGoCheck(check))
+	memoOK := l.cfg.Store != "" && !candidate.BypassReplayMemo && (candidate.WholeCheckReplay || !isReplayGoCheck(check))
 	digest := ""
 	if memoOK {
 		digest = basereplaymemo.RegistryDigest(ctx, l.cfg.Root, rev)

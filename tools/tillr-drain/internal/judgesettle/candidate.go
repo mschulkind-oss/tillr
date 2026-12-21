@@ -98,6 +98,7 @@ type Candidate struct {
 	ReenabledErr       error                    `json:"-"` // the disabled list could not be read at base or head
 	GatedForLand       bool                     `json:"-"` // set by verifyOnly when candidateGatedKind committed and handed off to Step 5
 	SkipFastGateTiming bool                     `json:"-"` // relandings are outside ordinary fast-gate timing
+	BypassReplayMemo   bool                     `json:"-"` // a stated trunk obstacle must run tree checks on its stated base
 	// Request is the run.request that produced this candidate. It is held so a
 	// conflict-fix run can be built from the same backend, command and timeout instead of
 	// inventing a second request. It is not persisted: the candidate is a value a step
