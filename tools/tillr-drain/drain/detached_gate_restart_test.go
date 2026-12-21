@@ -186,16 +186,12 @@ func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bo
 	}
 	var execMu sync.Mutex
 	var capturedEnv []string
-	l1.cfg.Restart = &RestartConfig{
-		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
-		Exec: func(_ string, _ []string, env []string) error {
-			execMu.Lock()
-			capturedEnv = append([]string(nil), env...)
-			execMu.Unlock()
-			return nil
-		},
-	}
+	l1.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(_ string, _ []string, env []string) error {
+		execMu.Lock()
+		capturedEnv = append([]string(nil), env...)
+		execMu.Unlock()
+		return nil
+	})
 
 	var reportBuf bytes.Buffer
 	l1.cfg.Report = &reportBuf
@@ -462,14 +458,10 @@ PY
 			t.Fatal(err)
 		}
 		execed := false
-		l.cfg.Restart = &RestartConfig{
-			Executable: exe,
-			Check:      func(context.Context, string) error { return nil },
-			Exec: func(string, []string, []string) error {
-				execed = true
-				return nil
-			},
-		}
+		l.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(string, []string, []string) error {
+			execed = true
+			return nil
+		})
 
 		_ = prepareReadyCandidate(t, f, l, "item-a")
 		cB := prepareReadyCandidate(t, f, l, "item-b")
@@ -774,16 +766,12 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 	}
 	var execMu sync.Mutex
 	var capturedEnv []string
-	l1.cfg.Restart = &RestartConfig{
-		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
-		Exec: func(_ string, _ []string, env []string) error {
-			execMu.Lock()
-			capturedEnv = append([]string(nil), env...)
-			execMu.Unlock()
-			return nil
-		},
-	}
+	l1.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(_ string, _ []string, env []string) error {
+		execMu.Lock()
+		capturedEnv = append([]string(nil), env...)
+		execMu.Unlock()
+		return nil
+	})
 
 	var reportBuf1 bytes.Buffer
 	l1.cfg.Report = &reportBuf1
@@ -1275,11 +1263,7 @@ func TestAdoptedExaminationLeaseRespectsMaxConcurrentGates(t *testing.T) {
 	if err := writeForkSafe(exe, []byte("replacement-binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	l1.cfg.Restart = &RestartConfig{
-		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
-		Exec:       func(_ string, _ []string, _ []string) error { return nil },
-	}
+	l1.cfg.Restart = fixtureRestartConfig(t, exe, nil, nil)
 
 	ctx1, cancel1 := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel1()
