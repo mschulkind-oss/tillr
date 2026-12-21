@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -277,17 +278,12 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	l.attachMechanicReadings(ctx, &payload)
 	at := l.cfg.Now().UTC()
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
+	var continuation *Decision
+	if len(successor) > 0 {
+		continuation = successor[0]
+	}
 	var landingAnswer *landingAnswerPublication
-	err := storelog.WriteJudgmentTx(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx, seen int) error {
-		if len(successor) > 0 {
-			if err := retireConflictedSuccessor(tx, successor[0], at); err != nil {
-				return err
-			}
-		}
-		// The predecessor may already have a refusal, but each successor has its own claim.
-		if seen > 0 {
-			return nil
-		}
+	err := l.writeConflictRefusal(ctx, candidate.RunID, payload, continuation, at, func(tx *store.Tx) error {
 		if repeated {
 			if candidate.HeadSHA != "" {
 				if _, err := item.RecordHold(tx, item.HoldRecord{
@@ -310,6 +306,36 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 		return err
 	}
 	return publishLandingAnswer(landingAnswer)
+}
+
+// writeConflictRefusal retires the unlaunched continuation even on replay. A
+// between-node conflict can also supersede a different refusal of the producer:
+// otherwise that refusal keeps returning the very checkout that just conflicted.
+func (l *Loop) writeConflictRefusal(ctx context.Context, runID string, payload refusalPayload, successor *Decision, at time.Time, after func(*store.Tx) error) error {
+	return storelog.WriteJudgmentTx(ctx, l.cfg.Store, RefusalKind, "run", runID, payload, at, func(tx *store.Tx, seen int) error {
+		if err := retireConflictedSuccessor(tx, successor, at); err != nil {
+			return err
+		}
+		if seen > 0 {
+			if successor == nil {
+				return nil
+			}
+			// JudgmentSeen already found a refusal in the current epoch, so
+			// the latest refusal cannot predate that epoch.
+			var step string
+			if err := tx.QueryRow(`SELECT COALESCE(json_extract(payload,'$.step'),'') FROM events
+ WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&step); err != nil {
+				return err
+			}
+			if step == RefusalConflict {
+				return nil
+			}
+			if err := appendEffect(tx, RefusalKind, runID, payload, at); err != nil {
+				return err
+			}
+		}
+		return after(tx)
+	})
 }
 
 // conflictRepeatsIn answers whether a conflict with this key repeats an earlier conflict

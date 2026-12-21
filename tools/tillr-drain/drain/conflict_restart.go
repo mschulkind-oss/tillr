@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -145,13 +144,7 @@ func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, l
 	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
 	at := l.cfg.Now().UTC()
-	return storelog.WriteJudgmentTx(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx, seen int) error {
-		if err := retireConflictedSuccessor(tx, successor, at); err != nil {
-			return err
-		}
-		if seen > 0 {
-			return nil
-		}
+	return l.writeConflictRefusal(ctx, candidate.RunID, payload, successor, at, func(tx *store.Tx) error {
 		if err := closeLandingCall(tx, candidate.RunID, "conflict-restart", at); err != nil {
 			return err
 		}

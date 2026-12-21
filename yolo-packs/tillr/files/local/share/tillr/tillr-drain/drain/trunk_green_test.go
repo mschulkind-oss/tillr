@@ -1495,3 +1495,160 @@ func TestBetweenNodeRebaseUpdatesBaseForPreVerifyS1AndFence(t *testing.T) {
 		t.Fatalf("changeFenceEscapeAt = (%q, %v), want empty", escape, escaped)
 	}
 }
+
+func TestBetweenNodeConflictReturnsRetainedCheckoutToProducer(t *testing.T) {
+	for _, state := range []string{"fresh", "previously-logged-return", "previously-recorded-return"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := context.Background()
+			const itemID = "item-custom-flows-live-e2e-bench-cfb0"
+			const priorRun = "run-" + itemID + "-a23-n1"
+			const successorRun = "run-" + itemID + "-a23-n2"
+			f, l := passFixture(t, itemID, "item-blocker")
+			var report strings.Builder
+			configure := func(l *Loop) {
+				l.cfg.ItemWorktrees = true
+				l.currentPolicy().Seats = map[string]string{"build": "fixture"}
+				l.cfg.Report = &report
+				l.cfg.Stage = &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+					Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+			}
+			configure(l)
+			wfJSON := `{"name":"two-piece","version":1,"stages":[
+				{"id":"piece1","kind":"agent","seat":"build","access":"write"},
+				{"id":"piece2","kind":"agent","seat":"build","access":"write"}],
+				"edges":[{"from_node":"piece1","to_node":"piece2"}]}`
+			var wf Workflow
+			if err := json.Unmarshal([]byte(wfJSON), &wf); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/two-piece@v1.json"), wfJSON)
+			runGit(t, f.root, "add", "config/tillr/workflows/two-piece@v1.json")
+			runGit(t, f.root, "commit", "-qm", "two-piece workflow")
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			if err := l.cfg.Stage.Stage(ctx, StageSpec{ItemID: itemID, LaneID: itemID, RunID: priorRun,
+				Backend: "fixture", BaseSHA: base, WorkingDir: WorktreeDir}); err != nil {
+				t.Fatal(err)
+			}
+			worktree := l.laneTarget(itemID)
+			writeForkFile(t, filepath.Join(worktree, "base.txt"), "candidate piece\n")
+			runGit(t, worktree, "commit", "-qam", "first piece")
+			conflicting := runGit(t, worktree, "rev-parse", "HEAD")
+			writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk piece\n")
+			runGit(t, f.root, "commit", "-qam", "blocker landed")
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, l.laneDirPath(itemID), trunkgreen.Status{
+				State: trunkgreen.StateCheckRepairedOnTip, StagedBaseSHA: base, TargetSHA: tip,
+				UpdatedAt: l.cfg.Now().Format(time.RFC3339),
+			}); err != nil || !wrote {
+				t.Fatalf("recording rebase target: wrote=%v, err=%v", wrote, err)
+			}
+			producer := Decision{Action: ActionDispatch, ItemID: itemID, LaneID: itemID, Attempt: 23, Workflow: &wf,
+				NodeBaseSHA: base, RunRequest: &run.Request{RunID: priorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture"}}
+			node := producer
+			node.NodeIndex, node.NodeBaseSHA, node.Seat = 1, conflicting, "build"
+			node.RunRequest = &run.Request{RunID: successorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture", WorkingDir: WorktreeDir}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				at := l.cfg.Now()
+				if _, err := tx.Exec(`UPDATE items SET workflow='two-piece@v1' WHERE item_id=?`, itemID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES(?,'item-blocker','blocked_by')`, itemID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq)
+					VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`, base, tip, base, tip); err != nil {
+					return err
+				}
+				if err := appendEffect(tx, dispatchStartedKind, priorRun, pendingWork{Decision: producer, BaseSHA: base}, at); err != nil {
+					return err
+				}
+				ts := at.Format(time.RFC3339)
+				if err := applyTerminal(tx, run.Record{RunID: priorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: ts, FinishedAt: ts, EndCause: run.EndNormalExit}); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,23,'piece1',?,'passed')`, itemID, priorRun); err != nil {
+					return err
+				}
+				if state == "previously-logged-return" {
+					// A retained candidate's earlier verdict is not a judgment of its later
+					// conflict against the landed blocker.
+					ws := &WorkerSession{RunID: priorRun, LaneID: itemID, BaseSHA: base, HeadSHA: conflicting, Workflow: &wf, Attempt: 23}
+					if err := appendEffect(tx, RefusalKind, priorRun, refusalPayload{ItemID: itemID, Step: RefusalVerifyNotDone, WorkerSession: ws}, at); err != nil {
+						return err
+					}
+					return appendEffect(tx, examinationDoneKind, priorRun, struct{}{}, at)
+				}
+				return appendEffect(tx, nodeAdvancedKind, successorRun, pendingWork{Decision: node, BaseSHA: tip, Ready: true, ParentRunID: priorRun}, at)
+			})
+
+			if state != "fresh" {
+				// Old drains pinned the recovered head and advanced the lane boundary,
+				// but left the existing checkout at the refused commit.
+				runGit(t, f.root, "update-ref", pinRef(priorRun), conflicting)
+				if err := l.recordBetweenNodeBaseFiles(l.laneDirPath(itemID), itemID, "", tip, tip); err != nil {
+					t.Fatal(err)
+				}
+				if state == "previously-recorded-return" {
+					// The older cancellation could restore the handoff despite the recorded return.
+					if err := l.recordConflict(ctx, Candidate{RunID: priorRun, ItemID: itemID, LaneID: itemID, BaseSHA: base, HeadSHA: conflicting},
+						LandOutcome{TrunkBefore: tip, ConflictPaths: []string{"base.txt"}}, "", "conflict", false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, l = passFixtureForExisting(t, f)
+				configure(l)
+			}
+			stageTick := func() *Decision {
+				t.Helper()
+				p := mustPlanItem(t, l, itemID)
+				ok, claim, err := l.applyPlan(ctx, p, tip, l.cfg.Now())
+				if err != nil || !ok || claim == nil {
+					t.Fatalf("claim: ok=%v err=%v\n%s", ok, err, report.String())
+				}
+				staged, cancelled, err := l.stageAssignedRun(ctx, claim.Decision, claim.BaseSHA, l.cfg.Now(), &LoopResult{})
+				if err != nil || (staged == nil && !cancelled) {
+					t.Fatalf("stage: staged=%+v cancelled=%v err=%v\n%s", staged, cancelled, err, report.String())
+				}
+				return staged
+			}
+			if got := stageTick(); got != nil {
+				t.Fatalf("conflicting candidate staged: reason=%s base=%s head=%s (candidate %s, old base %s, trunk %s)\n%s", got.Reason, got.NodeBaseSHA, l.headOf(ctx, itemID), conflicting, base, tip, report.String())
+			}
+			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != conflicting {
+				t.Fatalf("conflict did not leave the existing checkout at %s: %s", conflicting, got)
+			}
+			// The next process sees only the persisted refusal, handoff and warm checkout.
+			_, l = passFixtureForExisting(t, f)
+			configure(l)
+			staged := stageTick()
+			if staged == nil || staged.NodeIndex != 0 || staged.Returned == nil || staged.Returned.Cause != RefusalConflict || staged.Returned.RunID != priorRun {
+				t.Fatalf("next tick did not dispatch the producer: %+v\n%s", staged, report.String())
+			}
+			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != tip {
+				t.Fatalf("returned checkout HEAD = %s, want trunk %s", got, tip)
+			}
+			wantConflicts := 1
+			if state == "previously-recorded-return" {
+				wantConflicts = 0
+			}
+			if strings.Count(report.String(), "could not be rebased onto") != wantConflicts || strings.Count(report.String(), "returned it to its producer") != wantConflicts ||
+				strings.Contains(report.String(), "restored missing worktree") || strings.Contains(report.String(), "collected idle worktree") {
+				t.Fatalf("want %d conflict return(s) without worktree churn:\n%s", wantConflicts, report.String())
+			}
+			if got := runGit(t, f.root, "rev-parse", pinRef(priorRun)); got != conflicting {
+				t.Fatalf("conflict evidence pin = %s, want %s", got, conflicting)
+			}
+			result := &LoopResult{Ticks: 2}
+			if err := l.launchStagedRun(ctx, *staged, l.cfg.Now(), nil, result); err != nil {
+				t.Fatal(err)
+			}
+			completion, ok := l.waitCompletion(hangGuard)
+			if !ok || completion.id != staged.RunRequest.RunID || completion.outcome.err != nil || result.Dispatched != 1 || !l.cfg.Steps.(*recordingSteps).ran(itemID) {
+				t.Fatalf("producer did not launch on tick 2: %+v", completion)
+			}
+		})
+	}
+}
