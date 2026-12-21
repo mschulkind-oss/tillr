@@ -125,6 +125,7 @@
         "drain.generated-block",
         "drain.graph-changed",
         "drain.graph-completed",
+        "drain.heavy-cleanup-recovered",
         "drain.heavy-fault",
         "drain.heavy-fault-cleared",
         "drain.heavy-progress",

@@ -120,6 +120,7 @@ WhyAnswer
 WhyDocPrereqInputs
 WhyForItem
 WhyRow
+WhySummary
 Worker
 Workers
 WorkflowRules
