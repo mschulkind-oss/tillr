@@ -2573,6 +2573,20 @@ func (s *localHoldSnapshot) heldFor(itemID string) (string, bool, error) {
 	return hold.reason, true, nil
 }
 
+func (l *Loop) localHoldsChangedSince(s *localHoldSnapshot) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.held) != len(s.holds) {
+		return true
+	}
+	for id, hold := range l.held {
+		if observed, ok := s.holds[id]; !ok || observed != hold {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Loop) applyLocalHoldSnapshot(s *localHoldSnapshot) {
 	if len(s.dropped) == 0 {
 		return

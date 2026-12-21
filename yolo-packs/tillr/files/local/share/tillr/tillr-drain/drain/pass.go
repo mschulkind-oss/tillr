@@ -1619,10 +1619,10 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	}); err != nil {
 		return err
 	}
-	l.applyLocalHoldSnapshot(holds)
 	if earlyReturn {
 		return nil
 	}
+	l.applyLocalHoldSnapshot(holds)
 	if hasQueueNodes && l.cfg.Store != "" {
 		tip := ""
 		if refs != nil {
@@ -1696,6 +1696,13 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	cutoffSnapshot := &plannedCutoffSnapshot{}
 	postPlanRead := func(r *store.Reader) error {
 		var err error
+		if l.localHoldsChangedSince(holds) {
+			refreshed, refreshErr := l.readLocalHoldSnapshot(r)
+			if refreshErr != nil {
+				return refreshErr
+			}
+			holds = refreshed
+		}
 		decisionItemIDs := make([]string, 0, len(decisions))
 		for i := range decisions {
 			if decisions[i].ItemID != "" {
@@ -1776,6 +1783,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 				}
 			}
 		}
+		l.applyLocalHoldSnapshot(holds)
 		return nil
 	}
 	if singleReader != nil {
