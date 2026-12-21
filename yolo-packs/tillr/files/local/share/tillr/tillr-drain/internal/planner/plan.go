@@ -1672,7 +1672,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)
 		} else if faultHeld {
-			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held"}
+			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held", SupersedesRunID: fault.RunID}
+			if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.DesignRunID == fault.RunID {
+				decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
+			}
 			identifyDecision(&decision)
 		} else if reason := tick.LoopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done || workSuperseded) && docintake.HoldEnabled(def, reason) {
 			// The loop will not stage this item (Loop.heldFor), so it is held before any
@@ -3358,6 +3361,17 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		hasConflict = false
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
+		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item.ItemID) {
+			cb := p.circuitBreakers[item.ItemID]
+			decision.Action, decision.Reason = drainmodel.ActionHold, cb.Reason()
+			decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
+			decision.SupersedesRunID = p.Latest[item.ItemID]
+			if p.LatestFinished[item.ItemID] != "" {
+				decision.SupersedesRunID = p.LatestFinished[item.ItemID]
+			}
+			identifyDecision(&decision)
+			return decision
+		}
 		// A raised conflict the design seat would answer waits behind an unlanded
 		// blocked_by dependency: dispatching conflict-answer then only spins.
 		if conflict.Status == "raised" && conflict.WaitingOn != "owner" && conflict.WaitingOn != "whale" && p.dependencyBlocked(edges) {

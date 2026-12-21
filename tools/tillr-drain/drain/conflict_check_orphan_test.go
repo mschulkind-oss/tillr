@@ -125,6 +125,37 @@ func orphanFault(t *testing.T, f refusalLoopFixture) (ItemFault, bool) {
 	return fault, ok
 }
 
+func finishOrphanRecoveryCheck(t *testing.T, f refusalLoopFixture, l *Loop, runID string) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "designer",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: "2026-12-05T01:25:00Z", FinishedAt: "2026-12-05T01:28:56Z",
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',3,'check',?,'passed')`, runID); err != nil {
+			return err
+		}
+		conflicts, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := conflicts["item-a"]
+		c.Status, c.WaitingOn, c.DesignRunID = "awaiting", "design", runID
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	dir := nodeOutputsDir(f.root, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "verdict"), []byte(orphanPassVerdict), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // reconcileAcrossRestart runs one reconcile pass, then a second Loop on the same store.
 func reconcileAcrossRestart(t *testing.T, f refusalLoopFixture, l *Loop) *Loop {
 	t.Helper()
@@ -309,27 +340,41 @@ func TestOrphanedConflictCheckAlreadyDoneRecordAndForeignLease(t *testing.T) {
 func TestOrphanedConflictCheckRepeatHoldsOnceAndRetryClearsIt(t *testing.T) {
 	f, l := newOrphanCheck(t, orphanCheck{})
 	l = reconcileAcrossRestart(t, f, l)
-	// The conflict was raised once; the design seat's next check passes and loses its candidate too.
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		c := orphanConflict(t, f)
-		c.Status, c.WaitingOn, c.DesignRunID = "awaiting", "design", orphanCheckRunID
-		return item.RecordConflict(tx, c, l.cfg.Now())
-	})
+	firstRecovery := planFor(t, l, "item-a")
+	if firstRecovery.Action != ActionDispatch || firstRecovery.BlockConflict == nil || firstRecovery.BlockConflict.ConflictID != "conflict-run-item-a-a1" {
+		t.Fatalf("first recovery plan = %+v, want one conflict dispatch", firstRecovery)
+	}
+
+	// A fresh restart run loses the same conflict's candidate too. The planner and
+	// reconciler must stop this second generation by its conflict and run identity,
+	// rather than dispatching a third identical recovery.
+	secondCheckRunID := firstRecovery.RunRequest.RunID
+	if secondCheckRunID == orphanCheckRunID {
+		t.Fatalf("recovery reused the orphaned run ID %q", secondCheckRunID)
+	}
+	finishOrphanRecoveryCheck(t, f, l, secondCheckRunID)
 	l = reconcileAcrossRestart(t, f, l)
 	fault, ok := orphanFault(t, f)
-	if !ok || fault.Reason != ReasonSettleFailed || fault.RunID != orphanCheckRunID || !strings.Contains(fault.Detail, retryCommand("item-a", orphanCheckRunID, "")) {
-		t.Fatalf("fault = %+v (%v), want settle-failed naming the check run and its retry command", fault, ok)
+	if !ok || fault.Reason != ReasonSettleFailed || fault.RunID != secondCheckRunID || !strings.Contains(fault.Detail, retryCommand("item-a", secondCheckRunID, "")) {
+		t.Fatalf("fault = %+v (%v), want settle-failed naming the second check run and its retry command", fault, ok)
 	}
-	if c := orphanConflict(t, f); c.Status != "awaiting" || c.DesignRunID != orphanCheckRunID {
-		t.Fatalf("conflict = %s run %q, want awaiting on the check run", c.Status, c.DesignRunID)
+	if c := orphanConflict(t, f); c.Status != "awaiting" || c.DesignRunID != secondCheckRunID {
+		t.Fatalf("conflict = %s run %q, want awaiting on the second check run", c.Status, c.DesignRunID)
+	}
+	stopped := planFor(t, l, "item-a")
+	if stopped.Action != ActionHold || stopped.Reason != ReasonSettleFailed || stopped.SupersedesRunID != secondCheckRunID || stopped.ConflictID != "conflict-run-item-a-a1" || stopped.BlockConflict == nil || stopped.BlockConflict.DesignRunID != secondCheckRunID {
+		t.Fatalf("second loss plan = %+v, want hold naming conflict and missing candidate", stopped)
 	}
 	before := orphanCount(t, f, `SELECT COUNT(*) FROM events`)
 	reconcileAcrossRestart(t, f, l)
 	if after := orphanCount(t, f, `SELECT COUNT(*) FROM events`); after != before {
 		t.Fatalf("events grew %d -> %d across a pass and a restart while the hold stands", before, after)
 	}
+	if again := planFor(t, l, "item-a"); again.Action != ActionHold || again.Reason != ReasonSettleFailed {
+		t.Fatalf("third planner pass = %+v, want the second-loss hold", again)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := desk.AuthorizeDesignRetry(context.Background(), tx, runhistory.RetryRequest{ItemID: "item-a", RunID: orphanCheckRunID, By: "op", Why: "retry"}, l.cfg.Now(), refuseTerminalItem, nil, "")
+		_, err := desk.AuthorizeDesignRetry(context.Background(), tx, runhistory.RetryRequest{ItemID: "item-a", RunID: secondCheckRunID, By: "op", Why: "retry"}, l.cfg.Now(), refuseTerminalItem, nil, "")
 		return err
 	})
 	if c := orphanConflict(t, f); c.Status != "raised" {
