@@ -44,6 +44,32 @@ func TestResolveLandlockEdgePathsHandlesSubtestNames(t *testing.T) {
 	}
 }
 
+func TestResolveLandlockEdgePathsGrantsRepoGateNoPythonHooks(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, err := LoadEdges(repoRoot)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+	reads, builds, _ := ResolveLandlockEdgePaths(
+		edges["github.com/mschulkind-oss/tillr-repo-gate"],
+		nil,
+		[]string{"TestNoPythonCleanRepoPasses"},
+	)
+	pol := landlock.BuildPolicy(landlock.PolicyOptions{
+		RepoRoot:   repoRoot,
+		ReadPaths:  reads,
+		BuildDirs:  builds,
+		ScratchDir: t.TempDir(),
+	})
+	want := filepath.Join(repoRoot, ".githooks")
+	if !slices.Contains(pol.ReadOnly, want) {
+		t.Fatalf("no-python Landlock policy does not grant %s: %v", want, pol.ReadOnly)
+	}
+}
+
 func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
