@@ -63,6 +63,13 @@ Admit this wave only after Milestone 1 is verified. Consolidate the remaining re
 14. **Complete Context DAG and `/trace` polish.** Run the unified Context DAG and Designer Context pass, exercise `plan`, `judge`, and `design` seat backtests on the blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [Observatory redesign](reference/observatory-redesign.md).
 15. **Finish lean-charter consumer follow-ups.** File split-closing defects automatically, collapse duplicate repeated-refusal alerts while a split advances, and add a periodic post-landing smoke signal for repositories without a green ref.
 16. **Retire stale-base document-block failures.** When a candidate predates the block's addition on trunk, classify retirement as `stale-base` or defer it to rebase instead of holding `settle-failed` plus a design conflict.
+17. **Eliminate `tillr-drain` D-state stalls and `siblings.selfDigest` SHA-256 overhead.** Cache or avoid repeated full-binary SHA-256 hashing and reduce filesystem lock waits during steady-state drain passes. *(high priority)*
+18. **Bypass `reads` path filtering on `OBSTACLE: trunk` `base_sha` replays.** Force-run named `CHECKS` in `tillr-gate` when replaying a trunk obstacle against `base_sha` so checks whose `reads` filter does not match a zero-diff base still execute.
+19. **Reap dead zero-record `run-live` runs in-loop and enforce lane caps on restart.** Detect dead runs with 0-byte `run.record.json` (such as failed lazy-unpack launches) without waiting indefinitely in `run-live`, and enforce the configured ordinary lane cap when adopting reserved runs on restart.
+20. **Bound `.tillr/` directory growth.** Enforce hard size bounds and retention cleanup across `.tillr/` artifacts beyond largest-first idle worktree eviction so multi-gigabyte directories cannot accumulate in consumer repositories.
+21. **Prevent `heavy-repair-*` trunk repairs from starving behind ordinary queue items.** Schedule trunk heavy-repair items ahead of normal queue work so red-trunk repairs do not wait at the back of the queue.
+22. **Stop `sync-design` from re-queuing in-review `stage: DESIGN` documents with open questions.** Avoid withdrawing verdicts and re-queuing in-review design documents that still have open questions on every trunk landing.
+23. **Warn in `tillr doctor` and drain startup on empty `tier: heavy` gates and unconditional pre-commit `go test ./...`.** Fail fast or warn before launching lanes when `after-merge` heavy proof is configured with zero `tier: heavy` checks, or when `.git/hooks/pre-commit` runs `go test ./...` unconditionally in lane workers.
 
 ## Milestone 3: Dead-Code and Carrying-Cost Strip-Down
 
@@ -360,7 +367,7 @@ model. Keep single-choice policies unchanged.
 For standalone adapters, test a custom brief with literal braces, a writable log directory
 and a working directory matching the target. Remove inherited session identity while
 preserving required certificates and explicit runtime settings. On macOS, include the
-lane shims and child cleanup in the native execution check. For standard Pi, count a
+lane shims and child cleanup in the native execution check, and cover the remaining `/proc` reads in `tools/tillr-run/run/liveness.go` and `tools/tillr-run/run/settled.go` (`children.go` already handles missing procfs). For standard Pi, count a
 response once even if a tool turn repeats usage and only `responseId` identifies it.
 Preserve provider-reported cost rather than replacing it with an estimate.
 
