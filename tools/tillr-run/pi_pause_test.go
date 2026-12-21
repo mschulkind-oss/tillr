@@ -202,7 +202,12 @@ while True: time.sleep(.01)
 				t.Fatal("straggler completed before kill")
 			}
 			log, err := os.ReadFile(filepath.Join(lane, "run.log"))
-			if err != nil || string(log) != "not readiness\n{\"type\":\"session\",\"id\":\"fixture\"}\n" {
+			// The stream is forwarded unchanged; the runner then appends its restart notice.
+			notice := "\nContinue the same attempt after the restart, from where you stopped.\n"
+			if !honors {
+				notice = "\nThe session was interrupted by a restart. Preserve existing work and continue the same attempt.\nThe command was interrupted by a restart and may be run again.\n"
+			}
+			if err != nil || string(log) != "not readiness\n{\"type\":\"session\",\"id\":\"fixture\"}\n"+notice {
 				t.Fatalf("JSON stream changed: %q %v", log, err)
 			}
 			req.Resume = true
