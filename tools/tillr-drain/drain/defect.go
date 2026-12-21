@@ -41,11 +41,18 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 		}
 	}
 	if triage.IsEphemeralToolingCommand(o.Field("COMMAND")) {
-		if err := l.recordObstacleHold(ctx, d, o); err != nil {
-			return err
+		if d.RunRequest == nil {
+			return Externalf("ephemeral tooling obstacle needs its reporting run")
 		}
-		l.reportf("loop: %s named a tooling obstacle on shell or git plumbing: no defect item filed, held for operator\n", d.ItemID)
-		return nil
+		c := Candidate{
+			ItemID:        d.ItemID,
+			LaneID:        d.LaneID,
+			RunID:         d.RunRequest.RunID,
+			RefusalDetail: triage.EphemeralToolingRefusalDetail(o.Field("COMMAND")),
+			EvidenceKey:   triage.EphemeralToolingEvidenceKey(o.Field("COMMAND"), o.Field("EVIDENCE")),
+		}
+		l.reportf("loop: %s named an ephemeral tooling obstacle: no defect item filed, returned to its worker\n", d.ItemID)
+		return l.refuse(ctx, c, &LoopResult{}, RefusalNoOp)
 	}
 	if !l.toolingPathsExistInRepo(o, d.LaneID) {
 		if err := l.recordObstacleHold(ctx, d, o); err != nil {

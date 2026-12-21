@@ -164,9 +164,12 @@ func TestRouteObstacleToolingMissingPathsHoldsForOperator(t *testing.T) {
 	}
 }
 
-func TestRouteObstacleToolingOnPlumbingHoldsWithoutDefect(t *testing.T) {
+func TestRouteObstacleToolingOnPlumbingReturnsToWorkerWithoutDefect(t *testing.T) {
 	t.Parallel()
-	var held, filed bool
+	var held, filed, refused, forgotten, abandoned bool
+	var detail, key string
+	command := "git rev-parse --verify HEAD"
+	evidence := "fatal: Needed a single revision"
 	out := RouteObstacle(context.Background(), RouteInput{
 		ItemID:   "item-a",
 		LaneID:   "lane-1",
@@ -175,15 +178,22 @@ func TestRouteObstacleToolingOnPlumbingHoldsWithoutDefect(t *testing.T) {
 		Backend:  "pi-build",
 		BaseSHA:  "base",
 		HeadSHA:  "base",
-		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "git rev-parse --verify HEAD", "EVIDENCE": "fatal: Needed a single revision", "PATHS": "tools/tillr-drain"}},
+		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": command, "EVIDENCE": evidence, "PATHS": "tools/tillr-drain"}},
 	}, RouteDeps{
-		HasRequestWords:   func(context.Context, string) bool { return false },
-		ToolingPathsExist: func(context.Context, Obstacle) bool { return true },
+		HasRequestWords: func(context.Context, string) bool { return false },
+		RefuseNoOp: func(_ context.Context, _ string, gotDetail, gotKey string) error {
+			refused, detail, key = true, gotDetail, gotKey
+			return nil
+		},
+		ForgetSegment: func(string) { forgotten = true },
 		RecordObstacleHold: func(context.Context, Obstacle) error {
 			held = true
 			return nil
 		},
-		AbandonFromBase: func(context.Context, string, string, string, string, string) string { return "" },
+		AbandonFromBase: func(context.Context, string, string, string, string, string) string {
+			abandoned = true
+			return "returned"
+		},
 		FileDefectItem: func(context.Context, string, Obstacle) (string, error) {
 			filed = true
 			return "defect-should-not-file", nil
@@ -191,14 +201,14 @@ func TestRouteObstacleToolingOnPlumbingHoldsWithoutDefect(t *testing.T) {
 		HoldBehindDefect: func(context.Context, string, string) error { return nil },
 		Reportf:          func(string, ...any) {},
 	})
-	if !out.Handled || out.Err != nil {
-		t.Fatalf("RouteObstacle(tooling on plumbing) = %+v, want Handled=true, Err=nil", out)
+	if !out.Handled || !out.Refused || out.Err != nil || out.Stop != "returned" {
+		t.Fatalf("RouteObstacle(tooling on plumbing) = %+v, want handled worker return", out)
 	}
-	if filed {
-		t.Fatal("tooling obstacle on git plumbing filed a defect item")
+	if held || filed || !refused || !forgotten || !abandoned {
+		t.Fatalf("held=%v filed=%v refused=%v forgotten=%v abandoned=%v", held, filed, refused, forgotten, abandoned)
 	}
-	if !held {
-		t.Fatal("tooling obstacle on git plumbing was not held for operator")
+	if detail == "" || key != EphemeralToolingEvidenceKey(command, evidence) {
+		t.Fatalf("detail=%q key=%q, want worker guidance and deterministic key", detail, key)
 	}
 }
 

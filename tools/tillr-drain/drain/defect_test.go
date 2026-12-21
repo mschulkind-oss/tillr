@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -141,6 +142,45 @@ func TestFileDefectItemRejectsLaneLocalScratchCommand(t *testing.T) {
 		}
 		if count != 0 {
 			t.Fatalf("defect item count = %d, want 0", count)
+		}
+		return nil
+	})
+}
+
+func TestHoldToolingDefectReturnsAdHocShellFailureToWorker(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	command := `python3 -c "print('probe')"`
+	evidence := "transient probe output: pid=1234"
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-ad-hoc-shell", ItemID: "item-a"}}
+	obs := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{
+		"COMMAND": command, "EVIDENCE": evidence, "PATHS": "missing/ad-hoc-path",
+	}}
+	if err := l.holdToolingDefect(ctx, d, obs); err != nil {
+		t.Fatalf("holdToolingDefect: %v", err)
+	}
+
+	p := refusalOf(t, f, d.RunRequest.RunID)
+	if p.Step != RefusalNoOp || p.Evidence != triage.EphemeralToolingEvidenceKey(command, evidence) || !strings.Contains(p.Detail, "defect-") {
+		t.Fatalf("ad-hoc tooling refusal = %+v", p)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var defects, holds int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind='drain.obstacle-hold' AND object_id=?`, d.ItemID).Scan(&holds); err != nil {
+			return err
+		}
+		if defects != 0 || holds != 0 {
+			t.Fatalf("defects=%d obstacle holds=%d, want 0/0", defects, holds)
+		}
+		waiting, _, err := item.ReadWaitingOn(r, d.ItemID)
+		if err != nil {
+			return err
+		}
+		if waiting != nil && strings.HasPrefix(waiting.Waiter, "item:defect-") {
+			t.Fatalf("item unexpectedly blocked behind defect: %+v", waiting)
 		}
 		return nil
 	})

@@ -1,6 +1,9 @@
 package triage
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNormalizeToolingErrorCanonicalizesTempPathsAndPIDs(t *testing.T) {
 	t.Parallel()
@@ -117,12 +120,51 @@ func TestIsEphemeralToolingCommandKeepsRepoToolDefects(t *testing.T) {
 		"just check-ci",
 		"tillr-gate check",
 		"go test ./internal/triage",
+		"go test -run 'TestAlpha|TestBeta' ./internal/triage",
+		"make test",
+		"npm run lint",
+		"python3 -m pytest",
+		"python3 scripts/go-affected-test.py",
 		"tools/tillr-drain/bin/tillr-drain loop",
 		"",
 	} {
 		if IsEphemeralToolingCommand(command) {
 			t.Fatalf("IsEphemeralToolingCommand(%q) = true, want false", command)
 		}
+	}
+}
+
+func TestIsEphemeralToolingCommandClassifiesAdHocShellFailures(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"grep -rn needle .",
+		"jq . result.json",
+		"cd tools/tillr && go test ./...",
+		"go test ./... | tail -n 20",
+		`python3 -c "print('hi')"`,
+		`node -e "throw new Error('x')"`,
+		"perl -pe 's/a/b/' file",
+		"python3 -",
+		"python3",
+		"/tmp/probe.sh",
+		"python3 /var/tmp/check.py",
+		"python3 /workspace/.tillr/lanes/item-a/scratch/run-1/probe.py",
+	} {
+		if !IsEphemeralToolingCommand(command) {
+			t.Errorf("IsEphemeralToolingCommand(%q) = false, want true", command)
+		}
+	}
+}
+
+func TestEphemeralToolingEvidenceKeyNormalizesTransientDetails(t *testing.T) {
+	t.Parallel()
+	a := EphemeralToolingEvidenceKey("grep  -rn  needle .", "open /tmp/tc-123-1: pid=44 failed")
+	b := EphemeralToolingEvidenceKey("grep -rn needle .", "open /tmp/tc-987-2: PID: 99 failed")
+	if a != b || !strings.HasPrefix(a, "tooling-ephemeral:") {
+		t.Fatalf("ephemeral evidence keys differ:\n  %q\n  %q", a, b)
+	}
+	if detail := EphemeralToolingRefusalDetail("grep -rn needle ."); !strings.Contains(detail, "defect-") || !strings.Contains(detail, ObstacleContract) {
+		t.Fatalf("refusal detail = %q, want worker guidance and obstacle contract", detail)
 	}
 }
 

@@ -195,14 +195,127 @@ func ToolingCommandName(command string) string {
 // is one of these failed in a lane's scratch shell, not in a repository tool, so it files no
 // defect item: the defect would be junk, and holding the item behind it waits on nothing.
 var ephemeralToolingCommands = map[string]bool{
-	"sh": true, "bash": true, "git": true, "env": true, "awk": true, "sed": true, "rg": true, "fd": true,
-	"xargs": true, "cat": true, "echo": true, "true": true, "false": true, "test": true, "[": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "fish": true, "ksh": true, "ash": true, "csh": true, "tcsh": true,
+	"cd": true, "pwd": true, "export": true, "unset": true, "eval": true, "exec": true, "source": true, ".": true,
+	"env": true, "command": true, "builtin": true, "time": true, "timeout": true, "nohup": true, "nice": true, "stdbuf": true,
+	"xargs": true, "true": true, "false": true, "test": true, "[": true, "[[": true, "printf": true, "echo": true,
+	"read": true, "sleep": true, "kill": true, "pkill": true, "pgrep": true, "ps": true, "lsof": true,
+	"git": true, "awk": true, "gawk": true, "mawk": true, "sed": true, "rg": true, "grep": true, "egrep": true, "fgrep": true,
+	"fd": true, "find": true, "cat": true, "head": true, "tail": true, "less": true, "more": true, "wc": true, "sort": true,
+	"uniq": true, "cut": true, "tr": true, "tee": true, "diff": true, "cmp": true, "comm": true, "patch": true, "jq": true, "yq": true,
+	"ls": true, "stat": true, "file": true, "du": true, "df": true, "mkdir": true, "rmdir": true, "mktemp": true, "rm": true,
+	"cp": true, "mv": true, "ln": true, "chmod": true, "chown": true, "touch": true, "dirname": true, "basename": true,
+	"realpath": true, "readlink": true, "which": true, "whereis": true, "type": true, "date": true, "uname": true, "id": true,
+	"whoami": true, "curl": true, "wget": true, "tar": true, "gzip": true, "gunzip": true, "zip": true, "unzip": true,
+	"sha256sum": true, "md5sum": true, "base64": true, "xxd": true, "od": true, "hexdump": true, "strings": true,
+	"seq": true, "yes": true, "expr": true, "bc": true,
 }
 
-// IsEphemeralToolingCommand reports whether a tooling obstacle's COMMAND runs shell or git
-// plumbing rather than a repository tool, so the loop files no defect item for it.
+var ephemeralInterpreters = map[string]bool{
+	"python": true, "python2": true, "python3": true, "node": true, "nodejs": true, "deno": true, "bun": true,
+	"perl": true, "ruby": true, "php": true, "lua": true, "rscript": true,
+}
+
+// IsEphemeralToolingCommand reports whether a tooling obstacle's COMMAND is an ad-hoc
+// shell command rather than a repository-tracked tool or a declared check.
 func IsEphemeralToolingCommand(command string) bool {
-	return ephemeralToolingCommands[ToolingCommandName(command)]
+	if strings.TrimSpace(command) == "" {
+		return false
+	}
+	name := ToolingCommandName(command)
+	if ephemeralToolingCommands[name] || hasUnquotedShellOperator(command) {
+		return true
+	}
+	for _, word := range strings.Fields(command) {
+		word = strings.Trim(word, "`\"'")
+		if strings.HasPrefix(word, "/tmp/") || strings.HasPrefix(word, "/var/tmp/") || laneScratchPathRe.MatchString(word) {
+			return true
+		}
+	}
+	return ephemeralInterpreters[strings.ToLower(name)] && isInlineInterpreterInvocation(command)
+}
+
+func hasUnquotedShellOperator(command string) bool {
+	var quote rune
+	escaped := false
+	for i, r := range command {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+		case '\n', ';', '|', '<', '>', '`':
+			return true
+		case '$':
+			if i+1 < len(command) && command[i+1] == '(' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isInlineInterpreterInvocation(command string) bool {
+	words := strings.Fields(command)
+	for len(words) > 0 && isEnvironmentAssignment(strings.Trim(words[0], "`\"'")) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	name := strings.ToLower(path.Base(strings.Trim(words[0], "`\"'")))
+	args := words[1:]
+	for i, raw := range args {
+		arg := strings.Trim(raw, "`\"'")
+		if arg == "--" {
+			return len(args) == i+1
+		}
+		if arg == "-" || arg == "-c" || arg == "-e" || arg == "--eval" || arg == "-E" {
+			return true
+		}
+		if (name == "perl" || name == "ruby") && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsAny(arg[1:], "ec") {
+			return true
+		}
+		if arg == "-m" {
+			return i+1 >= len(args)
+		}
+	}
+	for _, raw := range args {
+		arg := strings.Trim(raw, "`\"'")
+		if arg != "" && !strings.HasPrefix(arg, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+func isEnvironmentAssignment(word string) bool {
+	eq := strings.IndexByte(word, '=')
+	return eq > 0 && !strings.Contains(word[:eq], "/")
+}
+
+// EphemeralToolingEvidenceKey identifies the normalized ad-hoc command failure so an
+// identical repeat can escalate through the ordinary ending-repeat ladder.
+func EphemeralToolingEvidenceKey(command, evidence string) string {
+	return "tooling-ephemeral:" + CanonicalDefectCommand(command) + "\x00" + NormalizeToolingError(evidence)
+}
+
+// EphemeralToolingRefusalDetail sends an ad-hoc shell failure back to its worker without
+// turning a lane-local mistake or transient process failure into queue repair work.
+func EphemeralToolingRefusalDetail(command string) string {
+	return fmt.Sprintf("The ad-hoc or shell/git plumbing command `%s` is not a repository tooling defect, so no defect-* item was filed. Adjust or re-run the command in this lane if it was a shell error or transient failure. OBSTACLE: tooling is reserved for reproducible defects in repository-tracked tools or declared gate checks. %s", strings.TrimSpace(command), ObstacleContract)
 }
 
 // NormalizeToolingError normalizes a tooling obstacle's error text for deduplication:
