@@ -23,7 +23,7 @@ Open one when a system stops delivering reliably and several repairs or investig
 3. **Give every scout, worker and verifier that same path as the single shared context anchor.** Pass the saved revision, role, task number and permissions. Have each read the plan before acting. Scouts return dated observations. Workers own only their assigned files. Independent verifiers replay the failure and check the user-visible result on the landed version. None maintain side plans.
 4. **Gate each batch on evidence.** Save the Before result before workers touch the system. After landing, send verifier results to a cold investigator. Before launching another batch, require a committed update to What We Have Tried and the batch's Before/After boxes with dated command output. Record failures and partial results too. If interrupted mid-batch, verify what actually landed before assigning remaining work.
 
-For tillr, `whale-recovery-mode` delegates the recovery record and evidence cycle to this skill. That mode still requires explicit owner invocation, a named director and owner-declared exit. It governs operational control and reserves irreversible actions for the owner. Opening a plan grants no authority to operate the system. Confirm commands against current local help. Never treat historical command examples as permissions or edit the store to bypass a missing control.
+Opening a plan grants no authority to operate the system. Confirm commands against current local help. Never treat historical command examples as permissions or edit the store to bypass a missing control.
 
 ## Document Structure
 
