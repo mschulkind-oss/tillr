@@ -54,6 +54,10 @@ func LiveRunWorkerPIDs(storePath string) (map[string]int, error) {
 	}
 	ProcScans.Add(1)
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		// A system without procfs (macOS) has no process table, so no worker process can be live.
+		return map[string]int{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
