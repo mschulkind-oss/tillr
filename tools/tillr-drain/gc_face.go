@@ -70,6 +70,7 @@ func gcFace(args []string) int {
 		MaxLoopRunsSet:                     true,
 		MaxItemsPerPass:                    *maxItems,
 		WorktreeDiskBudgetBytes:            diskBudget,
+		WorktreePreservePaths:              repositorySettings.Pool.PreservePaths,
 		TrunkRef:                           repositorySettings.TrunkRef(),
 		DryRun:                             *dryRun,
 		Now:                                time.Now().UTC(),

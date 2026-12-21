@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -363,6 +364,86 @@ func TestRunReclaimsCleanIdlePausedBlockedAndDeskWorktreesOnlyOverBudget(t *test
 	}
 	if skips["item-blocked-dirty"] != "dirty-worktree" || skips["item-paused-unlanded"] != "unlanded-commits" {
 		t.Fatalf("protected skip reasons = %+v", skips)
+	}
+}
+
+func TestRunOverBudgetEvictsLargestHeldIdleWorktreeUntilBelowBudget(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	lanesRoot := filepath.Join(root, ".tillr", "items")
+	ids := []string{"item-held-small", "item-held-medium", "item-held-large"}
+	if err := os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("payload.bin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO holds(hold_id,item_id,state,cause,authorized_mover,created_at,updated_at) VALUES(?,?,'active','owner-question','owner',1,1)`, "hold-"+id, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, id := range ids {
+		wt := addWorktree(t, root, filepath.Join(lanesRoot, id), env)
+		file, err := os.Create(filepath.Join(wt, "payload.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := int64((i + 1) << 20)
+		if err := file.Truncate(size); err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mt := time.Now().Add(time.Duration(i-2) * time.Hour)
+		setDirTimes(t, filepath.Join(lanesRoot, id), mt)
+	}
+
+	before, err := worktreebudget.MeasureLaneRoot(lanesRoot, nil)
+	if err != nil {
+		t.Fatalf("measure lane root: %v", err)
+	}
+	budget := before.TotalBytes - (2 << 20)
+	if budget <= 0 {
+		t.Fatalf("invalid test budget %d", budget)
+	}
+	rep, err := Run(ctx, noPendingCheckouts, Options{
+		Root: root, Store: storePath, LaneRoot: lanesRoot, RetainAge: 7 * 24 * time.Hour,
+		WorktreeDiskBudgetBytes: budget, TrunkRef: "refs/heads/main", GitEnv: env,
+	})
+	if err != nil || len(rep.Errors) != 0 {
+		t.Fatalf("Run: %v errors=%v", err, rep.Errors)
+	}
+
+	if len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Name != "item-held-large" {
+		t.Fatalf("pruned worktrees = %+v, skipped = %+v, before = %d, budget = %d; want only largest item-held-large", rep.PrunedWorktrees, rep.Skipped, before.TotalBytes, budget)
+	}
+	after, err := worktreebudget.MeasureLaneRoot(lanesRoot, nil)
+	if err != nil {
+		t.Fatalf("remeasure lane root: %v", err)
+	}
+	if after.TotalBytes > budget {
+		t.Fatalf("total after GC = %d, budget = %d", after.TotalBytes, budget)
+	}
+	for _, id := range []string{"item-held-small", "item-held-medium"} {
+		if !dirExists(filepath.Join(lanesRoot, id, "worktree")) {
+			t.Errorf("smaller idle worktree %s was removed", id)
+		}
 	}
 }
 

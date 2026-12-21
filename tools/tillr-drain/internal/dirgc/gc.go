@@ -18,6 +18,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -68,6 +69,7 @@ type Options struct {
 	ShardMaxBytesSet                   bool
 	MaxItemsPerPass                    int
 	WorktreeDiskBudgetBytes            int64
+	WorktreePreservePaths              []string
 	TrunkRef                           string
 	RollScanRoots                      []string
 	IncludeDefaultRollRoots            bool
@@ -148,6 +150,15 @@ func ParseDuration(raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("duration must be >= 0, got %q", raw)
 	}
 	return d, nil
+}
+
+type budgetWorktreeCandidate struct {
+	laneRoot string
+	name     string
+	path     string
+	modTime  time.Time
+	reason   string
+	bytes    int64
 }
 
 type storeSnapshot struct {
@@ -236,18 +247,82 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	// 1. Prune stale terminal lane directories and reclaim clean idle/terminal
 	// per-item worktrees under .tillr/lanes, .tillr/items, and any explicit LaneRoot.
 	laneRoots := CollectLaneRoots(root, opts.LaneRoot)
-	var laneBytes int64
-	for _, laneRoot := range laneRoots {
-		laneBytes += dirBytes(laneRoot)
+	measureLaneRoots := func() (map[string]map[string]worktreebudget.ItemUsage, int64, error) {
+		usageByRoot := make(map[string]map[string]worktreebudget.ItemUsage, len(laneRoots))
+		var total int64
+		for _, laneRoot := range laneRoots {
+			measured, err := worktreebudget.MeasureLaneRoot(laneRoot, snap.activeLanes, opts.WorktreePreservePaths...)
+			if err != nil {
+				return nil, 0, err
+			}
+			usageByRoot[laneRoot] = measured.Items
+			total += measured.TotalBytes
+		}
+		return usageByRoot, total, nil
+	}
+	usageByRoot, laneBytes, err := measureLaneRoots()
+	if err != nil {
+		return rep, err
 	}
 	overWorktreeBudget := opts.WorktreeDiskBudgetBytes > 0 && laneBytes > opts.WorktreeDiskBudgetBytes
+	var budgetCandidates []budgetWorktreeCandidate
 	for _, laneRoot := range laneRoots {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, overWorktreeBudget, &rep, &prunedTotal, withinBudget)
+		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, overWorktreeBudget, usageByRoot[laneRoot], &budgetCandidates, &rep, &prunedTotal, withinBudget)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
+		}
+	}
+	if overWorktreeBudget && opts.WorktreeDiskBudgetBytes > 0 {
+		_, laneBytes, err = measureLaneRoots()
+		if err != nil {
+			return rep, err
+		}
+		sort.Slice(budgetCandidates, func(i, j int) bool {
+			if budgetCandidates[i].bytes != budgetCandidates[j].bytes {
+				return budgetCandidates[i].bytes > budgetCandidates[j].bytes
+			}
+			if !budgetCandidates[i].modTime.Equal(budgetCandidates[j].modTime) {
+				return budgetCandidates[i].modTime.Before(budgetCandidates[j].modTime)
+			}
+			if budgetCandidates[i].laneRoot != budgetCandidates[j].laneRoot {
+				return budgetCandidates[i].laneRoot < budgetCandidates[j].laneRoot
+			}
+			return budgetCandidates[i].name < budgetCandidates[j].name
+		})
+		nextCandidate := 0
+		for pass := 0; pass < 2 && laneBytes > opts.WorktreeDiskBudgetBytes; pass++ {
+			for nextCandidate < len(budgetCandidates) && laneBytes > opts.WorktreeDiskBudgetBytes {
+				candidate := budgetCandidates[nextCandidate]
+				nextCandidate++
+				if !withinBudget() {
+					rep.DeferredCount++
+					continue
+				}
+				removed, err := pruneGCEntry(ctx, pending, root, candidate.laneRoot, opts, Entry{
+					Kind: "worktree", Name: candidate.name, Path: candidate.path,
+					Reason: candidate.reason, Bytes: candidate.bytes, ModTime: candidate.modTime,
+				}, true, &rep, &prunedTotal)
+				if err != nil {
+					rep.Errors = append(rep.Errors, err.Error())
+					continue
+				}
+				if removed {
+					laneBytes -= candidate.bytes
+					if laneBytes < 0 {
+						laneBytes = 0
+					}
+				}
+			}
+			if nextCandidate == len(budgetCandidates) {
+				break
+			}
+			_, laneBytes, err = measureLaneRoots()
+			if err != nil {
+				return rep, err
+			}
 		}
 	}
 	gcIdlePoolSlotBranches(ctx, root, laneRoots, opts, &rep)
@@ -574,8 +649,12 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					Action string `json:"action"`
 					Reason string `json:"reason"`
 				}
-				if json.Unmarshal(raw, &decision) == nil && decision.Action == "hold" && (decision.Reason == "intake-source-paused" || strings.HasPrefix(decision.Reason, "intake-source-paused: ")) {
-					snap.budgetReclaimItems[itemID] = true
+				if json.Unmarshal(raw, &decision) == nil && decision.Action == "hold" {
+					if isPreserveHoldReason(decision.Reason) && snap.activeItems[itemID] {
+						snap.heldItems[itemID] = true
+					} else if decision.Reason == "intake-source-paused" || strings.HasPrefix(decision.Reason, "intake-source-paused: ") {
+						snap.budgetReclaimItems[itemID] = true
+					}
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -664,20 +743,30 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 			rows.Close()
 		}
 
-		// Active holds protect unlanded worktrees from reclamation.
+		// Preserve holds protect unlanded worktrees. Ordinary holds are idle and
+		// become budget-reclaimable, matching the drain overshoot collector.
 		if hasTable(r, "holds") {
-			rows, err := rowsForLane(`SELECT DISTINCT item_id FROM holds WHERE state = 'active'`, ` AND item_id = ?`)
+			query := `SELECT DISTINCT item_id, '' FROM holds WHERE state = 'active'`
+			filter := ` AND item_id = ?`
+			if hasColumn(r, "holds", "cause") {
+				query = `SELECT item_id, COALESCE(cause, '') FROM holds WHERE state = 'active'`
+			}
+			rows, err := rowsForLane(query, filter)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying holds: %w", err)
 			}
 			for rows.Next() {
-				var itemID string
-				if err := rows.Scan(&itemID); err != nil {
+				var itemID, cause string
+				if err := rows.Scan(&itemID, &cause); err != nil {
 					rows.Close()
 					return err
 				}
-				if itemID != "" {
-					snap.heldItems[itemID] = true
+				if itemID == "" || !snap.activeItems[itemID] {
+					continue
+				}
+				snap.heldItems[itemID] = true
+				if !isPreserveHoldReason(cause) {
+					snap.budgetReclaimItems[itemID] = true
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -833,6 +922,10 @@ func isItemTerminal(def definition.Definition, hasDef bool, kind, state string) 
 	}
 }
 
+func isPreserveHoldReason(reason string) bool {
+	return reason == drainmodel.ReasonPreserveFailed || reason == drainmodel.ReasonPreserveIncomplete
+}
+
 func isRunTerminal(state, finishedAt string) bool {
 	switch state {
 	case "running", "paused", "interrupted":
@@ -853,6 +946,8 @@ func gcLaneRoot(
 	snap *storeSnapshot,
 	opts Options,
 	overWorktreeBudget bool,
+	laneUsage map[string]worktreebudget.ItemUsage,
+	budgetCandidates *[]budgetWorktreeCandidate,
 	rep *Report,
 	prunedTotal *int,
 	withinBudget func() bool,
@@ -959,12 +1054,20 @@ func gcLaneRoot(
 				if budgetReclaim {
 					reason = "disk-budget-idle-worktree"
 				}
-				wtCandidates = append(wtCandidates, worktreeCandidate{
+				candidate := worktreeCandidate{
 					name:    name,
 					wtPath:  wtPath,
 					modTime: modTime,
 					reason:  reason,
-				})
+				}
+				if overWorktreeBudget {
+					*budgetCandidates = append(*budgetCandidates, budgetWorktreeCandidate{
+						laneRoot: laneRoot, name: name, path: wtPath,
+						modTime: modTime, reason: reason, bytes: laneUsage[name].WorktreeBytes,
+					})
+				} else {
+					wtCandidates = append(wtCandidates, candidate)
+				}
 			}
 			continue
 		}
@@ -976,12 +1079,20 @@ func gcLaneRoot(
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
 				dirty, statusErr := isWorktreeDirty(ctx, wtPath, opts.GitEnv)
 				if statusErr == nil && !dirty {
-					wtCandidates = append(wtCandidates, worktreeCandidate{
+					candidate := worktreeCandidate{
 						name:    name,
 						wtPath:  wtPath,
 						modTime: modTime,
 						reason:  "terminal-worktree",
-					})
+					}
+					if overWorktreeBudget {
+						*budgetCandidates = append(*budgetCandidates, budgetWorktreeCandidate{
+							laneRoot: laneRoot, name: name, path: wtPath,
+							modTime: modTime, reason: candidate.reason, bytes: laneUsage[name].WorktreeBytes,
+						})
+					} else {
+						wtCandidates = append(wtCandidates, candidate)
+					}
 				}
 			}
 			continue
@@ -1034,47 +1145,13 @@ func gcLaneRoot(
 			rep.DeferredCount++
 			return
 		}
-		entry.Bytes = dirBytes(entry.Path)
-		if !opts.DryRun {
-			unlock, acquired, err := lanelock.TryCollect(laneRoot, entry.Name)
-			if err != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("locking %s for collection: %v", entry.Path, err))
-				return
-			}
-			if !acquired {
-				entry.Reason = "lane-busy"
-				rep.Skipped = append(rep.Skipped, entry)
-				return
-			}
-			defer unlock()
-			dir := filepath.Join(laneRoot, entry.Name)
-			reason, err := recheckLane(ctx, pending, opts, dir, entry, hasWT)
-			if err != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("rechecking %s: %v", entry.Path, err))
-				return
-			}
-			if reason != "" {
-				entry.Reason = reason
-				rep.Skipped = append(rep.Skipped, entry)
-				return
-			}
-			if hasWT {
-				err = removeWorktreeAndBranch(ctx, root, filepath.Join(dir, "worktree"), opts.GitEnv)
-				removedAnyWT = true
-			}
-			if entry.Kind == "lane" || err != nil {
-				if err := os.RemoveAll(entry.Path); err != nil {
-					rep.Errors = append(rep.Errors, fmt.Sprintf("removing %s %s: %v", entry.Kind, entry.Path, err))
-					return
-				}
-			}
+		removed, err := pruneGCEntry(ctx, pending, root, laneRoot, opts, entry, hasWT, rep, prunedTotal)
+		if err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+			return
 		}
-		*prunedTotal++
-		rep.FreedBytes += entry.Bytes
-		if entry.Kind == "lane" {
-			rep.PrunedLanes = append(rep.PrunedLanes, entry)
-		} else {
-			rep.PrunedWorktrees = append(rep.PrunedWorktrees, entry)
+		if removed && hasWT {
+			removedAnyWT = true
 		}
 	}
 	for _, c := range candidates {
@@ -1099,6 +1176,60 @@ func gcLaneRoot(
 		prune(Entry{Kind: "worktree", Name: c.name, Path: c.wtPath, Reason: c.reason, ModTime: c.modTime}, true)
 	}
 	return removedAnyWT, nil
+}
+
+func pruneGCEntry(
+	ctx context.Context,
+	pending PendingCheckoutReader,
+	root, laneRoot string,
+	opts Options,
+	entry Entry,
+	hasWT bool,
+	rep *Report,
+	prunedTotal *int,
+) (bool, error) {
+	if entry.Bytes == 0 {
+		entry.Bytes = dirBytes(entry.Path)
+	}
+	if !opts.DryRun {
+		unlock, acquired, err := lanelock.TryCollect(laneRoot, entry.Name)
+		if err != nil {
+			return false, fmt.Errorf("locking %s for collection: %w", entry.Path, err)
+		}
+		if !acquired {
+			entry.Reason = "lane-busy"
+			rep.Skipped = append(rep.Skipped, entry)
+			return false, nil
+		}
+		defer unlock()
+		dir := filepath.Join(laneRoot, entry.Name)
+		reason, err := recheckLane(ctx, pending, opts, dir, entry, hasWT)
+		if err != nil {
+			return false, fmt.Errorf("rechecking %s: %w", entry.Path, err)
+		}
+		if reason != "" {
+			entry.Reason = reason
+			rep.Skipped = append(rep.Skipped, entry)
+			return false, nil
+		}
+		var removeErr error
+		if hasWT {
+			removeErr = removeWorktreeAndBranch(ctx, root, filepath.Join(dir, "worktree"), opts.GitEnv)
+		}
+		if entry.Kind == "lane" || removeErr != nil {
+			if err := os.RemoveAll(entry.Path); err != nil {
+				return false, fmt.Errorf("removing %s %s: %w", entry.Kind, entry.Path, err)
+			}
+		}
+	}
+	*prunedTotal++
+	rep.FreedBytes += entry.Bytes
+	if entry.Kind == "lane" {
+		rep.PrunedLanes = append(rep.PrunedLanes, entry)
+	} else {
+		rep.PrunedWorktrees = append(rep.PrunedWorktrees, entry)
+	}
+	return true, nil
 }
 
 // recheckLane runs with the collection lock held through removal. A claim
