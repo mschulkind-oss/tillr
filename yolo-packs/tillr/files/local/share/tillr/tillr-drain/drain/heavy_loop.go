@@ -34,6 +34,14 @@ import (
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
+const HeavyCleanupRecoveredKind = "drain.heavy-cleanup-recovered"
+
+func init() {
+	if err := event.Register(HeavyCleanupRecoveredKind, Utility); err != nil {
+		panic(err)
+	}
+}
+
 type heavyParentCtxKey struct{}
 
 // detachedPool returns the shared warm detached-worktree pool for this loop.
@@ -188,6 +196,9 @@ func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
 func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	if l.isRestartReplaced() {
 		return errRestartPending
+	}
+	if err := l.recoverStaleHeavyCleanup(ctx); err != nil {
+		return err
 	}
 	step, ok := l.cfg.Steps.(HeavyStep)
 	if !ok {
@@ -378,6 +389,33 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			return
 		}
 	}()
+	return nil
+}
+
+func (l *Loop) recoverStaleHeavyCleanup(ctx context.Context) error {
+	if l == nil || l.cfg.Root == "" {
+		return nil
+	}
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		return err
+	}
+	_, recovered, err := heavyrun.RecoverHeavyCleanupGuardsDetailed(ctx, l.cfg.Root, dir, withWorktreeRegistryLock)
+	if err != nil || len(recovered) == 0 || l.cfg.Store == "" {
+		return err
+	}
+	trunk := l.trunkRef()
+	for _, cleanup := range recovered {
+		payload := map[string]any{
+			"guard":          cleanup.Guard,
+			"supervisor_pid": cleanup.Marker.PID,
+			"start_ticks":    cleanup.Marker.StartTicks,
+			"checkout":       cleanup.Marker.Checkout,
+		}
+		if err := appendJudgment(ctx, l.cfg.Store, HeavyCleanupRecoveredKind, "trunk", trunk, payload, l.nowTimeUTC()); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

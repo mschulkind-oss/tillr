@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -98,6 +100,111 @@ func TestHeavyLandingTriggersDoNotReadOrWriteRollingWatermark(t *testing.T) {
 		t.Fatalf("retired row changed: %s %d", watermark, count)
 	}
 }
+func TestHeavyLoopSelfHealsDeadSupervisorCleanupMarker(t *testing.T) {
+	ctx := context.Background()
+	newLoop := func(t *testing.T) (*Loop, string, string) {
+		t.Helper()
+		root, tip := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, tip)
+		storePath := filepath.Join(scratchUnderDurable(t), "store.db")
+		s, err := store.InitFixture(ctx, storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root: root, Store: storePath, LaneRoot: scratchUnderDurable(t),
+				Steps: heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+					return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+				}},
+				Now: time.Now, Report: io.Discard,
+			},
+		}
+		return l, root, tip
+	}
+
+	t.Run("dead-supervisor", func(t *testing.T) {
+		l, root, tip := newLoop(t)
+		abandoned := filepath.Join(scratchUnderDurable(t), "abandoned-worktree")
+		heavyGit(t, root, "worktree", "add", "--detach", abandoned, tip)
+		cmd := exec.Command("sh", "-c", "exit 0")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		startTicks, err := heavyrun.HeavyProcessStartTicks(cmd.Process.Pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		guard := filepath.Join(root, ".git", "tillr-gate", heavyrun.HeavyCleanupGuard)
+		if err := os.MkdirAll(filepath.Dir(guard), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := heavyrun.HeavyCleanupMarker{PID: cmd.Process.Pid, StartTicks: startTicks, Checkout: abandoned}
+		if err := os.WriteFile(guard, []byte(marker.Format()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyState.WG.Wait()
+		if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
+			t.Fatalf("dead supervisor checkout remained: %v", err)
+		}
+		if _, err := os.Stat(guard); !os.IsNotExist(err) {
+			t.Fatalf("dead supervisor marker remained: %v", err)
+		}
+		s, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var audits int
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.heavy-cleanup-recovered' AND json_extract(payload,'$.supervisor_pid')=?`, cmd.Process.Pid).Scan(&audits)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if audits != 1 {
+			t.Fatalf("cleanup audit events=%d, want 1", audits)
+		}
+	})
+
+	t.Run("live-supervisor", func(t *testing.T) {
+		l, root, tip := newLoop(t)
+		retained := filepath.Join(scratchUnderDurable(t), "live-worktree")
+		heavyGit(t, root, "worktree", "add", "--detach", retained, tip)
+		pid, startTicks, err := heavyrun.HeavySupervisorIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		guard := filepath.Join(root, ".git", "tillr-gate", heavyrun.HeavyCleanupGuard)
+		if err := os.MkdirAll(filepath.Dir(guard), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := heavyrun.HeavyCleanupMarker{PID: pid, StartTicks: startTicks, Checkout: retained}
+		if err := os.WriteFile(guard, []byte(marker.Format()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyState.WG.Wait()
+		if _, err := os.Stat(retained); err != nil {
+			t.Fatalf("live supervisor checkout touched: %v", err)
+		}
+		if _, err := os.Stat(guard); err != nil {
+			t.Fatalf("live supervisor marker touched: %v", err)
+		}
+	})
+}
+
 func TestHeavyRedProofRecordsTipFailureWithoutFixerOrBisection(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)

@@ -558,6 +558,20 @@ func RecoverHeavyCleanupGuards(ctx context.Context, root, dir string) (string, e
 }
 
 func RecoverHeavyCleanupGuardsWithLock(ctx context.Context, root, dir string, withLock func(context.Context, string, func() error) error) (string, error) {
+	unconfirmed, _, err := RecoverHeavyCleanupGuardsDetailed(ctx, root, dir, withLock)
+	return unconfirmed, err
+}
+
+type HeavyCleanupRecovery struct {
+	Guard  string
+	Marker HeavyCleanupMarker
+}
+
+// RecoverHeavyCleanupGuardsDetailed returns the guards recovered during this call.
+// The result excludes live or unconfirmed supervisors so callers can audit cleanup
+// without treating an untouched marker as a recovery.
+func RecoverHeavyCleanupGuardsDetailed(ctx context.Context, root, dir string, withLock func(context.Context, string, func() error) error) (string, []HeavyCleanupRecovery, error) {
+	var recovered []HeavyCleanupRecovery
 	for _, name := range []string{HeavyCleanupGuard, HeavyReplayGuard} {
 		guard := filepath.Join(dir, name)
 		raw, err := os.ReadFile(guard)
@@ -565,28 +579,29 @@ func RecoverHeavyCleanupGuardsWithLock(ctx context.Context, root, dir string, wi
 			continue
 		}
 		if err != nil {
-			return fmt.Sprintf("cannot read %s: %v", guard, err), nil
+			return fmt.Sprintf("cannot read %s: %v", guard, err), recovered, nil
 		}
 		marker, err := parseHeavyCleanupMarker(raw)
 		if err != nil {
-			return fmt.Sprintf("independent process recovery must inspect and clear %s (%v)", guard, err), nil
+			return fmt.Sprintf("independent process recovery must inspect and clear %s (%v)", guard, err), recovered, nil
 		}
 		running, err := HeavySupervisorRunning(marker.PID, marker.StartTicks)
 		if err != nil {
-			return fmt.Sprintf("cannot confirm supervisor %d (start_ticks=%s) for %s: %v", marker.PID, marker.StartTicks, guard, err), nil
+			return fmt.Sprintf("cannot confirm supervisor %d (start_ticks=%s) for %s: %v", marker.PID, marker.StartTicks, guard, err), recovered, nil
 		}
 		if running {
-			return fmt.Sprintf("supervisor %d (start_ticks=%s) is still running for %s", marker.PID, marker.StartTicks, guard), nil
+			return fmt.Sprintf("supervisor %d (start_ticks=%s) is still running for %s", marker.PID, marker.StartTicks, guard), recovered, nil
 		}
 		if err := finishHeavyCleanupGuard(ctx, root, dir, guard, marker, withLock); err != nil {
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return "", recovered, ctx.Err()
 			}
-			return fmt.Sprintf("finishing %s failed: %v", guard, err), nil
+			return fmt.Sprintf("finishing %s failed: %v", guard, err), recovered, nil
 		}
 		HeavyProgressReport(ctx, "loop: heavy recovered %s after supervisor %d (%s) exited\n", name, marker.PID, marker.StartTicks)
+		recovered = append(recovered, HeavyCleanupRecovery{Guard: name, Marker: marker})
 	}
-	return "", nil
+	return "", recovered, nil
 }
 
 func finishHeavyCleanupGuard(ctx context.Context, root, dir, guard string, marker HeavyCleanupMarker, withLock func(context.Context, string, func() error) error) error {
