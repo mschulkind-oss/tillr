@@ -129,6 +129,10 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			DecidedBy  string
 			DecidedAt  time.Time
 		}
+		latestJudgeFindings struct {
+			RunID  string
+			Detail string
+		}
 	)
 
 	recordQuestion := func(runID, q string) {
@@ -330,6 +334,20 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			return readFailure(err)
 		}
 		dRows.Close()
+
+		err = r.QueryRow(
+			`SELECT COALESCE(object_id, ''), COALESCE(json_extract(payload, '$.detail'), '')
+			   FROM events
+			  WHERE kind = ? AND object_type = 'run' AND json_valid(payload)
+			    AND json_extract(payload, '$.item_id') = ?
+			    AND json_extract(payload, '$.step') IN (?, ?)
+			    AND COALESCE(json_extract(payload, '$.detail'), '') <> ''
+			  ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, itemID, RefusalVerifyNotDone, ReasonEvalFailed,
+		).Scan(&latestJudgeFindings.RunID, &latestJudgeFindings.Detail)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return readFailure(err)
+		}
 
 		decRows, err := r.Query(
 			`SELECT decision_id, text, COALESCE(scope_ref, ''), decided_by, decided_at
@@ -559,6 +577,14 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			fmt.Fprintf(&b, "\n- **Obstacle answered**%s (at `%s`; %s):\n%s\n",
 				runLabel, a.At, a.Via, quoteBriefLines(a.Answer))
 		}
+	}
+	if detail := strings.TrimSpace(latestJudgeFindings.Detail); detail != "" {
+		b.WriteString("\n## Latest judge findings\n\n")
+		b.WriteString("Address every current finding from the latest judge refusal; do not repeat the rejected attempt or carry forward superseded findings.\n")
+		if latestJudgeFindings.RunID != "" {
+			fmt.Fprintf(&b, "\nJudge run `%s`:\n", latestJudgeFindings.RunID)
+		}
+		b.WriteString("\n" + quoteBriefLines(detail) + "\n")
 	}
 	if len(retries) > 0 {
 		b.WriteString("\n## Retry reasons\n\n")
