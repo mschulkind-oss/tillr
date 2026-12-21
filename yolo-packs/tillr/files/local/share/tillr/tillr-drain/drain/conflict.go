@@ -64,6 +64,9 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		return "", false, err
 	}
 	landed.TrunkBefore = mainSHA
+	if stale, err := l.staleGraduationConflict(ctx, candidate, mainSHA, landed.ConflictPaths); stale || err != nil {
+		return "", false, err
+	}
 	// Reapply only the worker's change. The pinned prepared head retains the gate
 	// evidence, but its loop-owned retirement must be regenerated after repair, not
 	// attributed to the worker as an edit of its own item block.

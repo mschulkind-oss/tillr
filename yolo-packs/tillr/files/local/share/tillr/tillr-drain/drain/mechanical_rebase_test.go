@@ -156,6 +156,39 @@ func TestMechanicalRebasePassBoundExhaustionReturnsToProducer(t *testing.T) {
 	}
 }
 
+func TestGraduationSquashConflictOnMovedTrunkIsRetryableStaleBase(t *testing.T) {
+	l, c, _, stager := conflictBaseFixture(t, true)
+	c.ItemID = "item-graduate-design-shared"
+
+	if _, _, err := l.conflictFix(context.Background(), c, LandOutcome{
+		Result:        LandSquashConflict,
+		ConflictPaths: []string{"CONFLICT (content): Merge conflict in shared.txt"},
+	}, &LoopResult{}, &PassTiming{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(stager.specs) != 0 {
+		t.Fatalf("stale graduation staged %d repair specs, want 0", len(stager.specs))
+	}
+
+	s, err := store.OpenRead(context.Background(), l.cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var stale, conflict int
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload, '$.item_id')=?`, "drain.stale-base", c.ItemID).Scan(&stale); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, RefusalKind, c.RunID).Scan(&conflict)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stale != 1 || conflict != 0 {
+		t.Fatalf("stale-base/conflict events = %d/%d, want 1/0", stale, conflict)
+	}
+}
+
 func TestNonZeroConflictMarkersReturnToProducer(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, true)
 

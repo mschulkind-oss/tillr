@@ -853,11 +853,11 @@ func checkCompanionPlanBytes(root, relPlan string, planBytes []byte, opts CheckP
 // companionHandoffRef matches a Markdown document path named on an `Implementation hand-off:` line.
 var companionHandoffRef = regexp.MustCompile(`[A-Za-z0-9_./-]+\.md\b`)
 
-// companionOwnerDocs lists the repo-relative paths a `*-delivery-plan.md` may pair with as its
-// owning design when its mechanical strip names no document: the `<stem>.md` sibling named by
-// the plan's `depends-on`, and every Markdown path on an `Implementation hand-off:` line. Each
-// candidate resolves beside the plan and as written from the repository root. Other
-// `depends-on` entries never qualify, so an unrelated dependency cannot stand in for the design.
+// companionOwnerDocs lists the repo-relative documents that may replace a mechanically named
+// companion-plan parent after that parent is removed. Ordinary plans may follow a head-tree
+// depends-on target, while delivery plans retain their stricter <stem>.md pairing rule.
+// Implementation hand-off references are candidates for both forms. Each candidate resolves
+// beside the plan and as written from the repository root.
 func companionOwnerDocs(planPath string, planBytes []byte) []string {
 	dir := path.Dir(planPath)
 	var out []string
@@ -867,14 +867,13 @@ func companionOwnerDocs(planPath string, planBytes []byte) []string {
 		}
 		out = append(out, path.Clean(path.Join(dir, ref)), path.Clean(ref))
 	}
-	if stem, ok := strings.CutSuffix(path.Base(planPath), "-delivery-plan.md"); ok {
-		sibling := stem + ".md"
-		deps, _ := frontmatterValues(planBytes, "depends-on")
-		for _, dep := range deps {
-			dep, _, _ = strings.Cut(dep, "#")
-			if path.Base(strings.TrimSpace(dep)) == sibling {
-				add(strings.TrimSpace(dep))
-			}
+	stem, delivery := strings.CutSuffix(path.Base(planPath), "-delivery-plan.md")
+	deps, _ := frontmatterValues(planBytes, "depends-on")
+	for _, dep := range deps {
+		dep, _, _ = strings.Cut(dep, "#")
+		dep = strings.TrimSpace(dep)
+		if !delivery || path.Base(dep) == stem+".md" {
+			add(dep)
 		}
 	}
 	for _, line := range splitLines(planBytes) {
