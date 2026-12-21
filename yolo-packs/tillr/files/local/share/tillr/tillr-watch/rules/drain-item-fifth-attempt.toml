@@ -9,12 +9,12 @@
 # 10:47 (attempt 8) because every attempt after the fifth and every retry,
 # failover, judge, or conflict-fix run matched as a new instance.
 #
-# Materially-new condition: match only primary run.allocate starts on every
-# fifth attempt milestone (attempts 5, 10, 15, ...), excluding failover,
-# restart, fresh, interrupted, judge, and cfix runs. An unsettled alert stays
-# open across intermediate attempts until landing or terminal item state, while
-# a settled alert stays closed across the next four attempts and reopens only
-# if the item accumulates five more attempts without landing.
+# Materially-new condition: wait for a completed drain refusal and match only
+# every fifth consecutive repeat of the same failed ending. Live runs and
+# healthy workflow-node advances stay quiet, while changed refusals reset the
+# streak. An unsettled alert stays open across later rework until landing or a
+# terminal item state; a settled alert stays closed until the next repeated
+# fifth-refusal milestone.
 #
 # An open episode also resolves when its subject item is held: a drain.operator-hold,
 # drain.obstacle-hold, or drain.item-fault, or a judge-unreadable refusal. A held
@@ -27,7 +27,7 @@ severity = "warning"
 
 [rule.reads]
 events = [
-  "run.allocate",
+  "drain.refusal",
   "land.landing",
   "drain.operator-hold",
   "drain.obstacle-hold",
@@ -38,14 +38,14 @@ events = [
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
-match = 'event.kind == "run.allocate" and event.post_landing_attempt >= 5 and event.post_landing_attempt % 5 == 0'
+match = 'event.kind == "drain.refusal" and event.consecutive_refusal_attempts >= 5 and event.consecutive_refusal_attempts % 5 == 0 and event.step != "judge-unreadable"'
 clear_when = '(event.kind == "land.landing" and event.result == "landed") or event.kind == "drain.operator-hold" or event.kind == "drain.obstacle-hold" or event.kind == "drain.item-fault" or (event.kind == "drain.refusal" and event.step == "judge-unreadable")'
-fingerprint = ["post_landing_attempt"]
+fingerprint = ["consecutive_refusal_attempts"]
 
 [rule.guidance]
-summary = "{{subject}} started attempt {{event.post_landing_attempt}} ({{event.run_id}}) without landing"
+summary = "{{subject}} reached attempt {{event.post_landing_attempt}} with repeated refusal {{event.consecutive_refusal_attempts}} ({{event.object_id}}) without landing"
 check = [
-  "Run tillr drain why {{subject}} --store <path> and inspect the run records, refusals, obstacles, and gate verdicts for {{subject}} (and .tillr/loop/run-* logs for prior attempts) to read why each previous attempt ended."
+  "Run tillr drain why {{subject}} --store <path> and inspect the run records, refusals, obstacles, and gate verdicts for {{subject}} (and .tillr/loop/run-* logs for the previous attempts) to read why each previous attempt ended on the same failed result."
 ]
 do = [
   "Establish the recurring cause across the previous attempts of {{subject}} (such as a missing capability, conflicting request words, or an unaddressed failure) and fix, amend, split, or answer it instead of letting further attempts repeat the same ending."

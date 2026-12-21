@@ -99,6 +99,28 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		t.Helper()
 		appendAllocateTo(s, runID, itemID, node, laneID, attempt, at)
 	}
+	appendRefusalTo := func(st *store.Store, runID, itemID, step string, attempt, streak int, at time.Time) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"run_id": runID, "item_id": itemID, "step": step, "detail": "same " + step,
+			"attempt": attempt, "post_landing_attempt": attempt,
+			"consecutive_refusal_attempts": streak,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj := runID
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: at, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendRefusal := func(runID, itemID, step string, attempt, streak int, at time.Time) {
+		t.Helper()
+		appendRefusalTo(s, runID, itemID, step, attempt, streak, at)
+	}
 	appendLandedTo := func(st *store.Store, itemID, runID string, at time.Time) {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{
@@ -189,6 +211,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	now = now.Add(18 * time.Hour)
 	fifthRun := fmt.Sprintf("run-%s-a5-n1", incidentItem)
 	appendAllocate(fifthRun, incidentItem, "plan", "lane-5", 5, now)
+	appendRefusal(fifthRun, incidentItem, "gate", 5, 5, now)
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != incidentItem || first[0].Bundle.Severity != "warning" {
 		t.Fatalf("want one warning notice for %s on 5th attempt, got %+v", incidentItem, first)
@@ -238,6 +261,10 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	appendAllocate("run-item-reused-a5-n2", "item-reused", "work", "lane-6", 5, now)
 	appendAllocate("run-"+longSlug+"-a5-n1", longItem, "plan", "lane-7", 5, now)
 	appendAllocate("run-item-already-closed-a5-n1", "item-already-closed", "plan", "lane-8", 5, now)
+	appendRefusal("run-item-plain-a5", "item-plain", "gate", 5, 5, now)
+	appendRefusal("run-item-reused-a5-n2", "item-reused", "gate", 5, 5, now)
+	appendRefusal("run-"+longSlug+"-a5-n1", longItem, "gate", 5, 5, now)
+	appendRefusal("run-item-already-closed-a5-n1", "item-already-closed", "gate", 5, 5, now)
 
 	multi := pending()
 	gotSubjects := make([]string, 0, len(multi))
@@ -292,6 +319,9 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 			allNow = allNow.Add(3 * time.Hour)
 		}
 		appendAllocateTo(allStore, fmt.Sprintf("run-item-spread-a%d-n1", attempt), "item-spread", "plan", "lane-1", attempt, allNow)
+		if attempt == 5 {
+			appendRefusalTo(allStore, fmt.Sprintf("run-item-spread-a%d-n1", attempt), "item-spread", "gate", attempt, 5, allNow)
+		}
 	}
 	// At allNow (+12h), item-rapid's 10m window has aged out while item-spread's 5th attempt just started.
 	skipped, err := allEval.Evaluate(ctx)
@@ -436,6 +466,17 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 	// Attempt 5 opens one warning alert (even when starting on -n2 or a hashed run ID).
 	now = now.Add(5 * time.Minute)
 	appendAllocate(fmt.Sprintf("run-%s-a5-n2", itemID), "plan", "plan", "lane-1", 5, now)
+	body, err := json.Marshal(map[string]any{"item_id": itemID, "post_landing_attempt": 5, "consecutive_refusal_attempts": 5, "step": "gate", "detail": "same gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := fmt.Sprintf("run-%s-a5-n2", itemID)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	first := evalAndPending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != itemID {
 		t.Fatalf("attempt 5: want 1 notice for %s, got %+v", itemID, first)
@@ -492,6 +533,17 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 	now = now.Add(4 * time.Minute)
 	tenthRun := fmt.Sprintf("run-%s-a10-n1", itemID)
 	appendAllocate(tenthRun, "plan", "plan", "lane-1", 10, now)
+	body, err = json.Marshal(map[string]any{"item_id": itemID, "post_landing_attempt": 10, "consecutive_refusal_attempts": 10, "step": "gate", "detail": "same gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj = tenthRun
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	reopenedNotices := evalAndPending()
 	if len(reopenedNotices) != 1 || reopenedNotices[0].AlertID != alertID {
 		t.Fatalf("attempt 10 should reopen settled alert %s, got %+v", alertID, reopenedNotices)
@@ -654,6 +706,17 @@ func TestDrainItemFifthAttemptRulePostLandingAttempts(t *testing.T) {
 	now = now.Add(time.Hour)
 	eighthRun := fmt.Sprintf("run-%s-a8-n1", itemID)
 	appendAllocate(eighthRun, 8, 5, now)
+	body, err := json.Marshal(map[string]any{"item_id": itemID, "post_landing_attempt": 5, "consecutive_refusal_attempts": 5, "step": "gate", "detail": "same gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := eighthRun
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	notices := evalAndPending()
 	if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID || notices[0].Bundle.Subject != itemID {
 		t.Fatalf("post-landing attempt 5 (cumulative 8): want 1 notice for %s, got %+v", itemID, notices)
@@ -734,6 +797,17 @@ func TestDrainItemFifthAttemptRuleResolvesOnHoldAndReopensAtNextMilestone(t *tes
 		now = now.Add(time.Hour)
 	}
 	allocate(firstRun, 5)
+	body, err := json.Marshal(map[string]any{"item_id": itemID, "post_landing_attempt": 5, "consecutive_refusal_attempts": 5, "step": "gate", "detail": "same gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := firstRun
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	open := pending()
 	if len(open) != 1 || open[0].Bundle.Subject != itemID {
 		t.Fatalf("want one fifth-attempt notice for %s, got %+v", itemID, open)
@@ -757,8 +831,85 @@ func TestDrainItemFifthAttemptRuleResolvesOnHoldAndReopensAtNextMilestone(t *tes
 
 	now = now.Add(time.Hour)
 	allocate(retryRun, 10)
+	body, err = json.Marshal(map[string]any{"item_id": itemID, "post_landing_attempt": 10, "consecutive_refusal_attempts": 10, "step": "gate", "detail": "same gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj = retryRun
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	reopened := pending()
 	if len(reopened) != 1 || reopened[0].Bundle.Subject != itemID || !strings.Contains(reopened[0].Bundle.Guidance.Summary, "attempt 10") {
 		t.Fatalf("want reopened attempt-10 notice for %s, got %+v", itemID, reopened)
+	}
+}
+
+func TestDrainItemFifthAttemptWaitsForRepeatedFailedEnding(t *testing.T) {
+	const itemID = "item-request-live-rework"
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "drain-item-fifth-attempt" })
+	if idx < 0 {
+		t.Fatal("missing fifth-attempt rule")
+	}
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rules[idx]}, Clock: func() time.Time { return now }}
+	appendEvent := func(kind string, payload map[string]any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj := itemID
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &obj, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() []watch.Notice {
+		t.Helper()
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		n, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	appendEvent("run.allocate", map[string]any{
+		"run_id": "run-item-request-live-rework-a5-n3", "item_id": itemID,
+		"attempt": 5, "post_landing_attempt": 5, "node": "review",
+	})
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("live healthy rework opened fifth-attempt alert: %+v", got)
+	}
+	appendEvent("drain.refusal", map[string]any{
+		"item_id": itemID, "step": "verify-not-done", "detail": "a new finding",
+		"post_landing_attempt": 5, "consecutive_refusal_attempts": 1,
+	})
+	if got := pending(); len(got) != 0 {
+		t.Fatalf("a non-repeating refusal opened fifth-attempt alert: %+v", got)
+	}
+	appendEvent("drain.refusal", map[string]any{
+		"item_id": itemID, "step": "verify-not-done", "detail": "same finding",
+		"post_landing_attempt": 5, "consecutive_refusal_attempts": 5,
+	})
+	if got := pending(); len(got) != 1 || got[0].Bundle.Subject != itemID {
+		t.Fatalf("fifth repeated refusal: %+v", got)
 	}
 }

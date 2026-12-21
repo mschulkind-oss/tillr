@@ -54,6 +54,10 @@ const (
 
 // Only a loop restart continues a writer's existing candidate. Failover and
 // other node retries still restart at the node boundary.
+func isConflictAnswerWorkflow(d Decision) bool {
+	return d.BlockConflict != nil && d.Workflow != nil && d.Workflow.Name == "conflict-answer"
+}
+
 func restartWriter(d Decision) bool {
 	if !d.WorkflowRestart || d.Workflow == nil {
 		return false
@@ -402,6 +406,8 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.WorkflowRestart = false
 	next.UnreadFooter = ""
 	next.UnreadReportRestart = false
+	next.OrphanedRestart = false
+	next.OrphanedRepeat = false
 	next.NodeInfraFailures = 0
 	next.InfrastructureFrom = ""
 	next.WorkflowRelease = false

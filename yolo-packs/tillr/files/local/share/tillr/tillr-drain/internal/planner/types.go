@@ -270,7 +270,11 @@ type Decision struct {
 	UnreadFooter      string             `json:"unread_footer,omitempty"`
 	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
 	// report: a second unreadable ending takes the report-missing refusal, not a restart.
-	UnreadReportRestart   bool                   `json:"unread_report_restart,omitempty"`
+	UnreadReportRestart bool `json:"unread_report_restart,omitempty"`
+	// OrphanedRestart marks the one orphan replay allowed for a conflict-answer node.
+	OrphanedRestart bool `json:"orphaned_restart,omitempty"`
+	// OrphanedRepeat routes a consecutive orphan of that replay into fault settlement.
+	OrphanedRepeat        bool                   `json:"orphaned_repeat,omitempty"`
 	NodeInfraFailures     int                    `json:"node_infra_failures,omitempty"`
 	WorkflowRelease       bool                   `json:"workflow_release,omitempty"`
 	FreshNodeStage        bool                   `json:"fresh_node_stage,omitempty"`

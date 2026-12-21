@@ -466,6 +466,9 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	if len(candidate.SplitSignals) > 0 {
 		payload.SplitSignals = append([]string(nil), candidate.SplitSignals...)
 	}
+	if err := l.annotateRefusalAttempts(ctx, candidate, &payload); err != nil {
+		return err
+	}
 	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
@@ -496,6 +499,58 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	}
 	if step == RefusalFence && drainmodel.ShouldEscalateNoSplitFence(candidate.PieceScope != nil || candidate.ReadOnlyEscape != nil, candidate.RefusalDetail) {
 		return l.escalateNoSplitFence(ctx, candidate)
+	}
+	return nil
+}
+
+func (l *Loop) annotateRefusalAttempts(ctx context.Context, candidate Candidate, payload *refusalPayload) error {
+	payload.ConsecutiveRefusalAttempts = 1
+	payload.Attempt = drainmodel.AttemptFromRunID(candidate.ItemID, candidate.RunID)
+	if candidate.Request != nil {
+		if candidate.Request.Attempt > 0 {
+			payload.Attempt = candidate.Request.Attempt
+		}
+		payload.PostLandingAttempt = candidate.Request.PostLandingAttempt
+	}
+	if payload.PostLandingAttempt == 0 {
+		payload.PostLandingAttempt = payload.Attempt
+	}
+	if l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	var kind, raw string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT kind, payload FROM events
+			WHERE json_valid(payload) AND json_extract(payload,'$.item_id')=?
+			AND kind IN (?, 'land.landing')
+			ORDER BY seq DESC LIMIT 1`, candidate.ItemID, RefusalKind).Scan(&kind, &raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if kind != RefusalKind {
+		return nil
+	}
+	var previous refusalPayload
+	if err := json.Unmarshal([]byte(raw), &previous); err != nil {
+		return err
+	}
+	same := previous.Step == payload.Step && previous.Evidence == payload.Evidence && previous.Detail == payload.Detail
+	if same && previous.Attempt == payload.Attempt && previous.ConsecutiveRefusalAttempts > 0 {
+		payload.ConsecutiveRefusalAttempts = previous.ConsecutiveRefusalAttempts
+	} else if same {
+		payload.ConsecutiveRefusalAttempts = previous.ConsecutiveRefusalAttempts + 1
+		if payload.ConsecutiveRefusalAttempts == 1 {
+			payload.ConsecutiveRefusalAttempts = 2
+		}
 	}
 	return nil
 }

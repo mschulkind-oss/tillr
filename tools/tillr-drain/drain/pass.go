@@ -289,6 +289,19 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 	return d, nil
 }
 
+// conflictAnswerOrphanedRestartRepeats reports the structural repeat of an orphan
+// replay without charging the item's attempt budget or scanning run history.
+func conflictAnswerOrphanedRestartRepeats(d Decision) bool {
+	if !isConflictAnswerWorkflow(d) || d.RunRequest == nil {
+		return false
+	}
+	if d.OrphanedRestart {
+		return true
+	}
+	_, turns, kind := splitRunID(d.RunRequest.RunID)
+	return turns >= 1 && kind == "restart" && d.WorkflowRestart && d.InfrastructureFrom == "" && !d.UnreadReportRestart && d.RepeatedCall == nil
+}
+
 func pendingDecisionExcept(r *store.Reader, work *pendingWork, at time.Time, inputs *RunInputs, template *string, policy *Policy, shut map[string]bool, gates int, exceptLane, exceptRunID string, waiting bool) (Decision, error) {
 	return pendingDecisionInternal(r, work, at, inputs, template, policy, shut, gates, exceptLane, exceptRunID, waiting, nil, nil)
 }
@@ -341,6 +354,13 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			}
 		}
 		if len(leases) == 0 && !quotaHeld && (rec == nil || (rec.State != run.StatePaused && (rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0))) {
+			if isConflictAnswerWorkflow(d) && conflictAnswerOrphanedRestartRepeats(d) {
+				d.From, d.To, d.Action, d.Reason = "running", "held", ActionSettle, ReasonSettleFailed
+				d.OrphanedRepeat = true
+				d.WorkflowRestart = false
+				identifyDecision(&d)
+				return d, nil
+			}
 			workCopy := *work
 			request := *d.RunRequest
 			// An evaluator with no record keeps its id, so a live judge's verdict is
@@ -352,6 +372,9 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			}
 			d.RunRequest = &request
 			d.WorkflowRestart = true
+			if isConflictAnswerWorkflow(d) {
+				d.OrphanedRestart = true
+			}
 			d.UnreadFooter = ""
 			workCopy.Decision, workCopy.Ready, workCopy.Orphaned = d, true, false
 			return pendingDecisionInternal(r, &workCopy, at, inputs, template, policy, shut, gates, exceptLane, exceptRunID, waiting, reachedRepair, reachedCandidate)
@@ -3024,7 +3047,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if work == nil || work.Done || work.Examining || work.Examiner != nil {
 				return nil
 			}
-			if d.Action == ActionSettle && work.Candidate != nil && d.Reason != ReasonItemAlreadyTerminal && !d.WorkflowRelease {
+			if d.Action == ActionSettle && work.Candidate != nil && d.Reason != ReasonItemAlreadyTerminal && !d.WorkflowRelease && !d.OrphanedRepeat {
 				return nil
 			}
 			if d.Action == ActionSettle && d.RunRequest != nil && (work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != d.RunRequest.RunID) {
@@ -4726,6 +4749,65 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 	return false, false, nil
 }
 
+func (l *Loop) settleConflictAnswerOrphanedRepeat(ctx context.Context, work *pendingWork, d Decision) error {
+	stageID := "unknown"
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		stageID = d.Workflow.Stages[d.NodeIndex].ID
+	}
+	preserveBase, pinHead := work.BaseSHA, ""
+	if isConflictAnswerNode(d, "check") {
+		pinHead = d.NodeBaseSHA
+		if pinHead == "" {
+			pinHead = work.BaseSHA
+		}
+		preserveBase = pinHead
+	} else if !l.nonLanding && !l.laneWorktreeMissing(d.LaneID) {
+		var err error
+		pinHead, err = l.revParse(ctx, l.laneTarget(d.LaneID), "HEAD")
+		if err != nil {
+			return err
+		}
+	}
+	detail := fmt.Sprintf("conflict-answer node %s orphaned repeatedly across restart (%s)", stageID, d.RunRequest.RunID)
+	if !l.nonLanding && !(work.LaneReleased && work.Candidate == nil) && !l.laneWorktreeMissing(d.LaneID) {
+		pinned, err := l.git(ctx, l.lanePinRepository(d.LaneID), "for-each-ref", "--format=%(objectname)", pinRef(d.RunRequest.RunID))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(pinned) == "" && pinHead != "" {
+			if err := l.pinLane(ctx, d.LaneID, d.ItemID, d.RunRequest.RunID, pinHead); err != nil {
+				return err
+			}
+		}
+		if err := l.preserveWorkFromBase(ctx, d.LaneID, d.RunRequest.RunID, preserveBase, detail); err != nil {
+			if stop := l.retainUnpreserved(ctx, d.LaneID, d.RunRequest.RunID, pinHead, err); stop != "" {
+				return retainedAfter(d.LaneID, stop)
+			}
+		}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	if err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		return run.TimeOutLeaseReclaimedRun(tx, d.RunRequest.RunID, l.cfg.Now().UTC())
+	}); err != nil {
+		s.Close()
+		return err
+	}
+	s.Close()
+	if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+		return err
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID, BaseSHA: work.BaseSHA, HeadSHA: pinHead}, ReasonSettleFailed, detail); err != nil {
+		return err
+	}
+	if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, pinHead, detail); stop != "" {
+		return retainedAfter(d.LaneID, stop)
+	}
+	return l.markExamined(ctx, work.Decision)
+}
+
 // launchExamination runs the claimed settlement or judgment independently;
 // the completion is a wake trigger and measurement, not its durable outcome.
 func (l *Loop) launchExamination(ctx context.Context, d Decision, work *pendingWork, at time.Time, passTiming *PassTiming, watched []string) {
@@ -4883,6 +4965,8 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		}
 		endRelease()
 		completion.outcome.err = err
+	} else if d.OrphanedRepeat {
+		completion.outcome.err = l.settleConflictAnswerOrphanedRepeat(ctx, work, d)
 	} else if d.Action == ActionSettle && len(work.Decision.Parallel) > 0 {
 		endParallel := timeHandoffPhase(ctx, "settle_parallel")
 		completion.outcome = l.settleParallel(ctx, work, local, timing, watched)

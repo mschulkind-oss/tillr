@@ -130,6 +130,8 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 	d.WorkflowRestart = true
 	d.UnreadFooter = ""
 	d.UnreadReportRestart = false
+	d.OrphanedRestart = false
+	d.OrphanedRepeat = false
 	d.InfrastructureFrom = ""
 	d.Returned, d.WorkerSessionReason = nil, ""
 	d.Action, d.Reason = ActionDispatch, ReasonRepeatingCallFresh

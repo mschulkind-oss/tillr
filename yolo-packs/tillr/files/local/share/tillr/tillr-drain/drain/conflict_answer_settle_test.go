@@ -1327,3 +1327,59 @@ func TestConflictAnswerRunningDoesNotTriggerReconciliationFault(t *testing.T) {
 		return nil
 	})
 }
+
+func TestConflictAnswerOrphanedRestartRepeats(t *testing.T) {
+	wf := &Workflow{Name: "conflict-answer"}
+	conflict := &item.Conflict{ConflictID: "conflict-a"}
+	base := Decision{
+		Workflow: wf, BlockConflict: conflict,
+		RunRequest: &run.Request{RunID: "run-item-a-a1-n1"},
+	}
+	if conflictAnswerOrphanedRestartRepeats(base) {
+		t.Fatal("a first orphaned run is not a repeat")
+	}
+	base.OrphanedRestart = true
+	if !conflictAnswerOrphanedRestartRepeats(base) {
+		t.Fatal("an orphaned restart orphaned again must repeat")
+	}
+	legacy := base
+	legacy.OrphanedRestart = false
+	legacy.WorkflowRestart = true
+	legacy.RunRequest = &run.Request{RunID: "run-item-a-a1-n1-100-restart"}
+	if !conflictAnswerOrphanedRestartRepeats(legacy) {
+		t.Fatal("a legacy pure orphan chain must stop on rollout")
+	}
+	legacy.InfrastructureFrom = "run-infrastructure"
+	if conflictAnswerOrphanedRestartRepeats(legacy) {
+		t.Fatal("a mixed-provenance legacy chain gets one stamped orphan restart")
+	}
+}
+
+func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	previous := refusalPayload{
+		ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence",
+		Attempt: 4, PostLandingAttempt: 4, ConsecutiveRefusalAttempts: 4,
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, RefusalKind, "run-item-a-a4-n1", previous, l.cfg.Now())
+	})
+	candidate := Candidate{
+		ItemID: "item-a", RunID: "run-item-a-a5-n1",
+		Request: &run.Request{RunID: "run-item-a-a5-n1", Attempt: 5, PostLandingAttempt: 5},
+	}
+	current := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
+	if err := l.annotateRefusalAttempts(context.Background(), candidate, &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Attempt != 5 || current.PostLandingAttempt != 5 || current.ConsecutiveRefusalAttempts != 5 {
+		t.Fatalf("repeated refusal annotation = %+v", current)
+	}
+	changed := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "different failure", Evidence: "new-evidence"}
+	if err := l.annotateRefusalAttempts(context.Background(), candidate, &changed); err != nil {
+		t.Fatal(err)
+	}
+	if changed.ConsecutiveRefusalAttempts != 1 {
+		t.Fatalf("changed ending streak = %d, want 1", changed.ConsecutiveRefusalAttempts)
+	}
+}

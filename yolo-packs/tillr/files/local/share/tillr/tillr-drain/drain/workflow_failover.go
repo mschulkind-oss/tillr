@@ -143,6 +143,8 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 	}
 	d.RunRequest = request
 	d.WorkflowRestart = true
+	d.OrphanedRestart = false
+	d.OrphanedRepeat = false
 	d.SelectSeat = false
 	if d.InfrastructureFrom != rec.RunID {
 		d.InfrastructureFrom = ""
