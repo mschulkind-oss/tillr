@@ -37,13 +37,13 @@ func previewPlacements(r *store.Reader, plan syncPlan) ([]SyncPlacement, error) 
 		}
 	}
 	if exists {
-		rows, err := r.Query(`SELECT item_id,rank,state FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`)
+		rows, err := r.Query(`SELECT item_id,rank,state,roadmap_file != '' FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var v orderedItem
-			if err := rows.Scan(&v.id, &v.rank, &v.state); err != nil {
+			if err := rows.Scan(&v.id, &v.rank, &v.state, &v.roadmap); err != nil {
 				rows.Close()
 				return nil, err
 			}

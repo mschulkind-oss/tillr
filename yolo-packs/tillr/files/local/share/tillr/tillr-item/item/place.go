@@ -31,7 +31,10 @@ func (d Destination) Valid() bool {
 	return n == 1 && (d.To == "" || d.To == "first" || d.To == "last")
 }
 
-type orderedItem struct{ id, rank, state string }
+type orderedItem struct {
+	id, rank, state string
+	roadmap         bool
+}
 
 // Place changes only ordering and its update receipt. A crowded gap is repaired in
 // this same transaction, preserving the other items' relative order. Empty keys
@@ -62,7 +65,7 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	if id == "" || !d.Valid() {
 		return record.Envelope{}, Usagef("place needs an item and exactly one of --to first|last, --before <item>, --after <item>")
 	}
-	rows, err := tx.Reader().Query(`SELECT item_id,rank,state FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`)
+	rows, err := tx.Reader().Query(`SELECT item_id,rank,state,roadmap_file != '' FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`)
 	if err != nil {
 		return record.Envelope{}, Internalf("reading item order: %v", err)
 	}
@@ -70,7 +73,7 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	index := map[string]int{}
 	for rows.Next() {
 		var v orderedItem
-		if err := rows.Scan(&v.id, &v.rank, &v.state); err != nil {
+		if err := rows.Scan(&v.id, &v.rank, &v.state, &v.roadmap); err != nil {
 			rows.Close()
 			return record.Envelope{}, err
 		}
@@ -202,6 +205,9 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 		return 0, Internalf("reading the placement receipt: %v", err)
 	}
 	key, respaced := scopedInsertionKeys(target.id, rest, pos, allowed)
+	if respaced != nil && len(respaced) == 0 {
+		return 0, Rejectionf("placement-gap-exhausted", target.id, "cannot place item %q without changing a roadmap rank", target.id)
+	}
 	write := func(v orderedItem, key string) error {
 		payload, _, err := readStoredItem(tx.Reader(), v.id)
 		if err != nil {
@@ -290,20 +296,68 @@ func insertionKeys(rest []orderedItem, pos int) (string, []string) {
 	if keys := unrankedTailKeys(rest, pos); keys != nil {
 		return "", keys
 	}
-	// Eight base-36 digits leave wide gaps on both ends and between every pair.
-	const space int64 = 2821109907456 // 36^8
-	keys := make([]string, len(rest)+1)
-	stride := space / int64(len(keys)+1)
-	for i := range keys {
-		n := int64(i+1) * stride
-		buf := [8]byte{}
-		for j := 7; j >= 0; j-- {
-			buf[j] = RankAlphabet[n%36]
-			n /= 36
+	return "", intervalInsertionKeys(rest, pos)
+}
+
+// intervalInsertionKeys widens the re-keyed interval only as far as needed to
+// find a gap. Roadmap-governed rows are hard boundaries and keep their ranks.
+// An empty, non-nil result means no writable interval can hold the placement.
+func intervalInsertionKeys(rest []orderedItem, pos int) []string {
+	for width := 1; width <= len(rest)+1; width++ {
+		first := max(0, pos-width+1)
+		last := min(pos, len(rest)+1-width)
+		for start := first; start <= last; start++ {
+			end := start + width
+			lo, hi := "", ""
+			if start > 0 {
+				lo = rest[start-1].rank
+			}
+			if end < len(rest)+1 {
+				index := end
+				if index > pos {
+					index--
+				}
+				hi = rest[index].rank
+			}
+			fresh := make([]string, 0, width)
+			cursor := lo
+			for i := start; i < end; i++ {
+				if i != pos {
+					index := i
+					if index > pos {
+						index--
+					}
+					if rest[index].roadmap {
+						fresh = nil
+						break
+					}
+				}
+				next, ok := betweenKeys(cursor, hi)
+				if !ok {
+					fresh = nil
+					break
+				}
+				fresh = append(fresh, next)
+				cursor = next
+			}
+			if len(fresh) != width {
+				continue
+			}
+			keys := make([]string, len(rest)+1)
+			for i := range keys {
+				if i != pos {
+					index := i
+					if index > pos {
+						index--
+					}
+					keys[i] = rest[index].rank
+				}
+			}
+			copy(keys[start:end], fresh)
+			return keys
 		}
-		keys[i] = string(buf[:])
 	}
-	return "", keys
+	return []string{}
 }
 
 // betweenKeys returns a strict lexical gap, or false when a prefix ending in
@@ -357,7 +411,16 @@ func betweenKeys(lo, hi string) (string, bool) {
 // Otherwise it is insertionKeys.
 func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map[string]bool) (string, []string) {
 	key, keys := insertionKeys(rest, pos)
-	if allowed == nil || keys == nil || scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil {
+	if keys == nil {
+		return key, keys
+	}
+	// Equal neighbors cannot leave a lexical gap. The target may still take the
+	// tie without rewriting either row when id order supplies the exact slot.
+	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
+		rest[pos-1].id < target && target < rest[pos].id {
+		return rest[pos].rank, nil
+	}
+	if allowed == nil || (len(keys) > 0 && scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil) {
 		return key, keys
 	}
 	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target, "", rest, pos, back, allowed) == nil {
@@ -417,6 +480,11 @@ func tiedRunKeysBefore(rest []orderedItem, pos int) []string {
 	for start > 0 && rest[start-1].rank == tie {
 		start--
 	}
+	for i := start; i < pos; i++ {
+		if rest[i].roadmap {
+			return nil
+		}
+	}
 	lo := ""
 	if start > 0 {
 		lo = rest[start-1].rank
@@ -452,9 +520,17 @@ func tiedRunKeys(rest []orderedItem, pos int) []string {
 	if pos <= 0 || pos >= len(rest) || rest[pos-1].rank == "" || rest[pos-1].rank != rest[pos].rank {
 		return nil
 	}
+	for i := pos - 1; i >= 0 && rest[i].rank == rest[pos].rank; i-- {
+		if rest[i].roadmap {
+			return nil
+		}
+	}
 	tie := rest[pos].rank
 	end := pos
 	for end < len(rest) && rest[end].rank == tie {
+		if rest[end].roadmap {
+			return nil
+		}
 		end++
 	}
 	hi := ""

@@ -75,7 +75,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 					rank = appendRank[p.ItemID]
 				}
 			}
-			all[p.ItemID] = orderedItem{p.ItemID, rank, p.State}
+			all[p.ItemID] = orderedItem{id: p.ItemID, rank: rank, state: p.State, roadmap: p.RoadmapFile != ""}
 			created[p.ItemID] = fw.created[p.ItemID]
 		}
 	}
@@ -104,6 +104,9 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 	}
 	insert := func(id, from string, rest []orderedItem, pos int) error {
 		key, keys := scopedInsertionKeys(id, rest, pos, plan.allowed)
+		if len(keys) == 0 && keys != nil {
+			return Rejectionf("placement-gap-exhausted", id, "cannot place item %q without changing a roadmap rank", id)
+		}
 		if err := scopedPlacementRefusal(id, from, rest, pos, keys, plan.allowed); err != nil {
 			return err
 		}

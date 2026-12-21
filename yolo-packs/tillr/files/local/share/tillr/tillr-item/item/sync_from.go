@@ -13,7 +13,7 @@ import (
 // events: a per-item EXISTS rescanned every update event's payload once for each item,
 // inside sync's write transaction, and held the store's write lock for about 49 seconds
 // on 2026-11-28 (TestPlaceFromOrderReadsTheUpdateEventsOnce).
-const placeFromOrder = `SELECT item_id,rank,state,
+const placeFromOrder = `SELECT item_id,rank,state,roadmap_file != '',
    item_id IN (SELECT object_id FROM events WHERE kind=? AND object_type='item'
      AND object_id IS NOT NULL AND json_extract(payload,'$.placed_from')=?)
    FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`
@@ -33,7 +33,7 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 	for rows.Next() {
 		var v orderedItem
 		var sibling bool
-		if err := rows.Scan(&v.id, &v.rank, &v.state, &sibling); err != nil {
+		if err := rows.Scan(&v.id, &v.rank, &v.state, &v.roadmap, &sibling); err != nil {
 			rows.Close()
 			return err
 		}
@@ -67,6 +67,9 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 		}
 	}
 	if _, keys := scopedInsertionKeys(id, rest, pos, allowed); keys != nil {
+		if len(keys) == 0 {
+			return Rejectionf("placement-gap-exhausted", id, "cannot place item %q without changing a roadmap rank", id)
+		}
 		if err := scopedPlacementRefusal(id, from, rest, pos, keys, allowed); err != nil {
 			return err
 		}
