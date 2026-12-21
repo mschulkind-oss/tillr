@@ -704,8 +704,9 @@ func ReadSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, err
 // behind the active milestone cutoff, is blocked on a non-design waiter (such
 // as owner or another item), is blocked on the design waiter with an open owner
 // question (an unoverridden recorded question wait), or has an unfinished
-// blocked_by dependency edge. A design-waiter block without a recorded question
-// wait (and ahead of cutoff) is not held: the design seat must dispatch.
+// blocked_by dependency edge, or is held by the latest intake-source-paused
+// dispatch decision. A design-waiter block without a recorded question wait (and
+// ahead of cutoff) is not held: the design seat must dispatch.
 func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
@@ -763,6 +764,32 @@ func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, e
 				return nil, err
 			}
 			rows.Close()
+		}
+
+		holdArgs := make([]any, 0, len(batch)+3)
+		holdArgs = append(holdArgs, args...)
+		holdArgs = append(holdArgs, drainmodel.ActionHold, drainmodel.ReasonIntakeSourcePaused, drainmodel.ReasonIntakeSourcePaused+": %")
+		holdRows, err := r.Query(`SELECT d.item_id FROM dispatches d
+			WHERE d.item_id IN (`+ph+`)
+			AND d.action = ? AND (d.reason = ? OR d.reason LIKE ?)
+			AND d.decision_id = (SELECT d2.decision_id FROM dispatches d2 WHERE d2.item_id = d.item_id ORDER BY d2.dispatched_at DESC, d2.decision_id DESC LIMIT 1)`, holdArgs...)
+		if err != nil && !strings.Contains(err.Error(), "no such table:") {
+			return nil, err
+		}
+		if err == nil {
+			for holdRows.Next() {
+				var id string
+				if err := holdRows.Scan(&id); err != nil {
+					holdRows.Close()
+					return nil, err
+				}
+				out[id] = true
+			}
+			if err := holdRows.Err(); err != nil {
+				holdRows.Close()
+				return nil, err
+			}
+			holdRows.Close()
 		}
 
 		edgeArgs := make([]any, 0, len(batch)+1)

@@ -93,6 +93,116 @@ func TestCollectActiveAgentPoolsHoldsBerthOnlyForCleanlyHandedOffNodes(t *testin
 	}
 }
 
+// TestCollectActiveAgentPoolsReleasesIntakePausedTimedOutLandingCall pins the pool
+// regression where an unleased, ready workflow still names a timed-out worker because an
+// older landing call parked its session. Intake pause means there is no handoff to resume;
+// the stale run must not occupy the ordinary pool's fifth berth. A genuine clean-exit
+// handoff, on the other hand, keeps its place between nodes.
+func TestCollectActiveAgentPoolsReleasesIntakePausedTimedOutLandingCall(t *testing.T) {
+	prevPaused := pausedPendingWorkFn
+	RegisterPausedPendingWork(func(*store.Reader, *PendingWork) (bool, error) { return false, nil })
+	t.Cleanup(func() { pausedPendingWorkFn = prevPaused })
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	const abandonedItem = "item-abandoned-land"
+	const abandonedRun = "run-item-abandoned-land"
+	const handoffItem = "item-clean-handoff"
+	const handoffRun = "run-item-clean-handoff"
+	liveRuns := map[string]bool{}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 1; i <= 4; i++ {
+			itemID := "item-live-" + string(rune('0'+i))
+			runID := "run-" + itemID
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'build', 0, ?)`, itemID, itemID, nowMS); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-build', 'build', ?, 'running', ?, 0, 'running', 0, '')`, runID, itemID, itemID, nowMS-1000); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, ?)`, itemID, runID, nowMS+60000); err != nil {
+				return err
+			}
+			liveRuns[runID] = true
+		}
+		for _, spec := range []struct {
+			itemID string
+			runID  string
+			state  string
+			cause  string
+		}{
+			{abandonedItem, abandonedRun, run.StateTimedOut, run.EndLeaseReclaimed},
+			{handoffItem, handoffRun, run.StateExited, run.EndNormalExit},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'build', 0, ?)`, spec.itemID, spec.itemID, nowMS); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-build', 'build', ?, 'running', ?, 0, 'running', 0, '')`, spec.runID, spec.itemID, spec.itemID, nowMS-2000); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE runs SET state = ?, exit_code = NULL, end_cause = ?, finished_at = ? WHERE run_id = ?`, spec.state, spec.cause, nowMS, spec.runID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, action, reason, dispatched_at) VALUES(?, ?, 'hold', ?, ?)`, "hold-abandoned", abandonedItem, "intake-source-paused: generated", nowMS); err != nil {
+			return err
+		}
+		callID := "call-older-parked-land"
+		_, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(?, 'call.offered', 'call', ?, ?)`, nowMS-3000, callID, `{"run_id":"`+abandonedRun+`","item_id":"`+abandonedItem+`"}`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	workflow := func() *flowgraph.Workflow {
+		return &flowgraph.Workflow{
+			Name: "build-review", Version: 1,
+			Stages: []flowgraph.WorkflowStage{{ID: "build", Seat: "build", Access: "write"}, {ID: "review", Seat: "review", Access: "read"}},
+			Edges:  []flowgraph.WorkflowEdge{{From: "build", To: "review"}},
+		}
+	}
+	workFor := func(itemID, runID string) *PendingWork {
+		return &PendingWork{Ready: true, Decision: Decision{
+			ItemID: itemID, LaneID: itemID, Seat: "build", Workflow: workflow(),
+			RunRequest: &run.Request{ItemID: itemID, RunID: runID, Backend: "agy-build", Seat: "build"},
+		}}
+	}
+	collect := func(t *testing.T, works map[string]*PendingWork) map[string]string {
+		t.Helper()
+		var ordinary map[string]string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			ordinary, _, err = CollectActiveAgentPools(r, now, works, nil, nil, liveRuns)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ordinary
+	}
+
+	ordinary := collect(t, map[string]*PendingWork{abandonedItem: workFor(abandonedItem, abandonedRun)})
+	if len(ordinary) != 4 {
+		t.Fatalf("intake-paused timed-out parked land call holds ghost berth: active ordinary runs = %v, want 4 live workers", ordinary)
+	}
+	if _, held := ordinary[abandonedRun]; held {
+		t.Fatalf("abandoned timed-out run %s still holds an ordinary berth", abandonedRun)
+	}
+
+	ordinary = collect(t, map[string]*PendingWork{handoffItem: workFor(handoffItem, handoffRun)})
+	if _, held := ordinary[handoffRun]; !held {
+		t.Fatalf("genuine clean-exit handoff %s lost its fifth ordinary berth", handoffRun)
+	}
+	if len(ordinary) != 5 {
+		t.Fatalf("genuine clean-exit handoff changed ordinary occupancy to %d, want 5", len(ordinary))
+	}
+}
+
 // TestUnleasedDesignBlockedOnOpenOwnerQuestionReleasesBerth pins that an unleased ready
 // item blocked on the design waiter with an open owner question holds no pool berth. The
 // design seat must be able to dispatch on the next pass, so the item's run cannot keep
