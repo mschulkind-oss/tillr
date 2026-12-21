@@ -18,7 +18,7 @@ func TestAutoSettleInvestigatedResolvedOnLanding(t *testing.T) {
 	}{
 		{"landed fix-fault", true, "landed", "fix-fault", true, true, "fix-fault"},
 		{"landed filed", true, "landed", "filed", true, true, "fix-fault"},
-		{"resolved-elsewhere fix-rule", true, "resolved-elsewhere", "fix-rule", true, true, "fix-rule"},
+		{"resolved-elsewhere fix-rule", true, "resolved-elsewhere", "fix-rule", true, true, "external-fix"},
 		{"closed item", true, "closed", "fix-fault", true, false, ""},
 		{"item still queued", true, "in-queue", "fix-fault", true, false, ""},
 		{"uninvestigated", false, "landed", "fix-fault", true, false, ""},

@@ -92,7 +92,9 @@ func (changes *episodeChanges) autoSettleInvestigated(rd StateQuerier, storeRd *
 			continue
 		}
 		outcome := "fix-fault"
-		if relation == "fix-rule" {
+		if state == "resolved-elsewhere" {
+			outcome = OutcomeExternalFix
+		} else if relation == "fix-rule" {
 			outcome = "fix-rule"
 		}
 		settleRes, stepErr := Step(context.Background(), StateResolved, EventSettle, SettleInput{
