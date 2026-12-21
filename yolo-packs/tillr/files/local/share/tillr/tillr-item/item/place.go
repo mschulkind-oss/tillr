@@ -204,7 +204,7 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 	if err := tx.Reader().QueryRow(`SELECT event_seq FROM items WHERE item_id=?`, target.id).Scan(&seq); err != nil {
 		return 0, Internalf("reading the placement receipt: %v", err)
 	}
-	key, respaced := scopedInsertionKeys(target.id, rest, pos, allowed)
+	key, respaced := scopedInsertionKeys(target, rest, pos, allowed, why != placeSyncImport)
 	if respaced != nil && len(respaced) == 0 {
 		return 0, Rejectionf("placement-gap-exhausted", target.id, "cannot place item %q without changing a roadmap rank", target.id)
 	}
@@ -275,7 +275,7 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 
 // insertionKeys is the shared allocation for writing placement and scoped
 // previews. A non-nil slice supplies every key after crowded-order respacing.
-func insertionKeys(rest []orderedItem, pos int) (string, []string) {
+func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool) (string, []string) {
 	lo, hi := "", ""
 	if pos > 0 {
 		lo = rest[pos-1].rank
@@ -296,13 +296,20 @@ func insertionKeys(rest []orderedItem, pos int) (string, []string) {
 	if keys := unrankedTailKeys(rest, pos); keys != nil {
 		return "", keys
 	}
-	return "", intervalInsertionKeys(rest, pos)
+	return "", intervalInsertionKeys(target, rest, pos, preserveTarget)
 }
 
 // intervalInsertionKeys widens the re-keyed interval only as far as needed to
-// find a gap. Roadmap-governed rows are hard boundaries and keep their ranks.
-// An empty, non-nil result means no writable interval can hold the placement.
-func intervalInsertionKeys(rest []orderedItem, pos int) []string {
+// find a gap. Before allocating a wholly new interval, it keeps the target's
+// existing key when that key fits the requested slot. Roadmap-governed rows are
+// hard boundaries and keep their ranks. An empty, non-nil result means no
+// writable interval can hold the placement.
+func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool) []string {
+	if preserveTarget {
+		if keys := targetPreservingInsertionKeys(target, rest, pos); keys != nil {
+			return keys
+		}
+	}
 	for width := 1; width <= len(rest)+1; width++ {
 		first := max(0, pos-width+1)
 		last := min(pos, len(rest)+1-width)
@@ -360,6 +367,83 @@ func intervalInsertionKeys(rest []orderedItem, pos int) []string {
 	return []string{}
 }
 
+func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos int) []string {
+	if target.rank == "" {
+		return nil
+	}
+	for width := 1; width <= len(rest)+1; width++ {
+		first := max(0, pos-width+1)
+		last := min(pos, len(rest)+1-width)
+		for start := first; start <= last; start++ {
+			end := start + width
+			lo, hi := "", ""
+			if start > 0 {
+				lo = rest[start-1].rank
+				if lo == "" || lo >= target.rank {
+					continue
+				}
+			}
+			if end < len(rest)+1 {
+				index := end
+				if index > pos {
+					index--
+				}
+				hi = rest[index].rank
+				if hi != "" && target.rank >= hi {
+					continue
+				}
+			}
+			fresh := make([]string, 0, width)
+			cursor := lo
+			valid := true
+			for i := start; i < end; i++ {
+				if i != pos {
+					index := i
+					if index > pos {
+						index--
+					}
+					if rest[index].roadmap {
+						valid = false
+						break
+					}
+				}
+				if i == pos {
+					fresh = append(fresh, target.rank)
+					cursor = target.rank
+					continue
+				}
+				upper := hi
+				if i < pos {
+					upper = target.rank
+				}
+				next, ok := betweenKeys(cursor, upper)
+				if !ok {
+					valid = false
+					break
+				}
+				fresh = append(fresh, next)
+				cursor = next
+			}
+			if !valid || len(fresh) != width {
+				continue
+			}
+			keys := make([]string, len(rest)+1)
+			for i := range keys {
+				if i != pos {
+					index := i
+					if index > pos {
+						index--
+					}
+					keys[i] = rest[index].rank
+				}
+			}
+			copy(keys[start:end], fresh)
+			return keys
+		}
+	}
+	return nil
+}
+
 // betweenKeys returns a strict lexical gap, or false when a prefix ending in
 // zeros leaves none. A length bound makes repeated moves repair rather than grow
 // keys without limit. Empty hi means the list's end, not an unranked neighbour.
@@ -409,21 +493,21 @@ func betweenKeys(lo, hi string) (string, bool) {
 // (!InOrder), it allocates a single key below the tie for target alone; when that
 // is refused too, the new item takes the tie key if id order holds the placement.
 // Otherwise it is insertionKeys.
-func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map[string]bool) (string, []string) {
-	key, keys := insertionKeys(rest, pos)
+func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowed map[string]bool, preserveTarget bool) (string, []string) {
+	key, keys := insertionKeys(target, rest, pos, preserveTarget)
 	if keys == nil {
 		return key, keys
 	}
 	// Equal neighbors cannot leave a lexical gap. The target may still take the
 	// tie without rewriting either row when id order supplies the exact slot.
 	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
-		rest[pos-1].id < target && target < rest[pos].id {
+		rest[pos-1].id < target.id && target.id < rest[pos].id {
 		return rest[pos].rank, nil
 	}
-	if allowed == nil || (len(keys) > 0 && scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil) {
+	if allowed == nil || (len(keys) > 0 && scopedPlacementRefusal(target.id, "", rest, pos, keys, allowed) == nil) {
 		return key, keys
 	}
-	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target, "", rest, pos, back, allowed) == nil {
+	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target.id, "", rest, pos, back, allowed) == nil {
 		return "", back
 	}
 	// When every tied item before pos is terminal (for example, a closed or landed
@@ -461,7 +545,7 @@ func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map
 	// store orders by item id, so this holds the placement only when the id already
 	// sorts between the two neighbors; otherwise the refusal stands.
 	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
-		rest[pos-1].id < target && target < rest[pos].id {
+		rest[pos-1].id < target.id && target.id < rest[pos].id {
 		return rest[pos].rank, nil
 	}
 	return key, keys

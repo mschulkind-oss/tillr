@@ -46,6 +46,7 @@ symbol faults Read
 symbol faults ReadForItems
 symbol heavy Green
 symbol heavy HeavyStatus
+symbol heavy MilestoneCutoff
 symbol heavy ProofAge
 symbol heavy ReadCutoff
 symbol heavy ReadCutoffFromReader
