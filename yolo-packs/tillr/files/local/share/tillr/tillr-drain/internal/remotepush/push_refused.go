@@ -39,9 +39,18 @@ func NFFDetail(detail string) *PushStateError {
 	return &PushStateError{Kind: PushKindNFF, Detail: hint + "\n" + detail, Escalated: "operator"}
 }
 
-// PushCommand runs `git push --porcelain` and answers a *RefusedPushError when the porcelain
-// status for the ref says the remote moved. Server declines, hook failures and
-// transport failures do not trigger replay.
+// NFFRefusalDetail preserves the ref-specific refusal marker beneath an NFF
+// state. Only this marker qualifies for the loop's guarded remote replay; text
+// from hooks or other command failures remains an operator-held NFF state.
+func NFFRefusalDetail(detail string) *PushStateError {
+	state := NFFDetail(detail)
+	state.cause = &RefusedPushError{Detail: detail}
+	return state
+}
+
+// PushCommand runs `git push --porcelain` and records a guarded refusal marker
+// when the porcelain status for the ref says the remote moved. Server declines,
+// hook failures and transport failures do not trigger replay.
 func PushCommand(ctx context.Context, root string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"push", "--porcelain"}, args...)...)
 	cmd.Dir = root
@@ -58,10 +67,10 @@ func PushCommand(ctx context.Context, root string, args ...string) error {
 	}
 	detail := fmt.Sprintf("git: %v: %s", err, strings.Join(lines, "\n"))
 	switch {
+	case RefusedLine.MatchString(stdout.String()):
+		return NFFRefusalDetail(detail)
 	case IsNFFPushOutput(stdout.String() + "\n" + stderr.String()):
 		return NFFDetail(detail)
-	case RefusedLine.MatchString(stdout.String()):
-		return &RefusedPushError{Detail: detail}
 	case RemoteRejectedLine.MatchString(stdout.String()):
 		return &PushStateError{Kind: PushKindRemoteDeclined, Detail: detail, Escalated: "operator"}
 	default:

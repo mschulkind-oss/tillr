@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,7 +75,8 @@ func TestPushRemoteSyncNFFClassification(t *testing.T) {
 func (p *pushFixture) refused(t *testing.T) error {
 	t.Helper()
 	err := pushTrunk(context.Background(), p.f.root, settings.Push{})
-	if _, ok := err.(*refusedPushError); !ok {
+	var refused *refusedPushError
+	if !errors.As(err, &refused) {
 		t.Fatalf("push of a trunk behind the remote = %v, want a refused push", err)
 	}
 	return err

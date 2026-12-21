@@ -234,8 +234,9 @@ func TestPushCommandNFFClassification(t *testing.T) {
 	if !IsNFFPushOutput(state.Detail) {
 		t.Fatalf("PushStateError.Detail = %q, want IsNFFPushOutput=true", state.Detail)
 	}
-	if strings.Contains(err.Error(), "RefusedPushError") {
-		t.Fatalf("non-fast-forward rejection was classified for automatic retry: %q", err)
+	var refused *RefusedPushError
+	if !errors.As(err, &refused) {
+		t.Fatalf("porcelain refusal lost its guarded replay marker: %T (%v)", err, err)
 	}
 
 	// Simulate a non-porcelain lock-ref failure via pre-push hook -> PushKindNFF with hint.
@@ -249,6 +250,10 @@ func TestPushCommandNFFClassification(t *testing.T) {
 	}
 	if !strings.Contains(state.Detail, "Pull and rebase") {
 		t.Fatalf("PushKindNFF detail missing pull/rebase hint: %q", state.Detail)
+	}
+	refused = nil
+	if errors.As(err, &refused) {
+		t.Fatal("NFF-looking hook output acquired the porcelain replay marker")
 	}
 
 	// Non-NFF hook failure stays PushKindFailed.
