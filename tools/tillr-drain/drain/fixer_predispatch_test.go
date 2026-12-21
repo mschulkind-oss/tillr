@@ -625,6 +625,10 @@ func TestPreDispatchTipVerification_NonGoUntouchedReadsAndUnpinnableSuiteAndTipM
 			}
 			return appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": red}, l.cfg.Now())
 		})
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "go-test-tillr-drain.json"), `{"id":"go-test-tillr-drain","scope":"tree","tier":"heavy","reads":["tools/tillr-drain/"]}`+"\n")
 		writeForkFile(t, filepath.Join(f.root, "base.txt"), "advance trunk\n")
 		runGit(t, f.root, "commit", "-qam", "chore: advance")
 
