@@ -1382,19 +1382,20 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 		return err
 	}
 	branch := LaneBranch(s.LaneRoot, spec.LaneID)
-	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
-		if err := s.clearWorktree(ctx, worktree); err != nil {
-			return err
-		}
-		_, err := s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, pinnedSHA)
-		if err := s.clearFailedAdd(ctx, worktree, err); err != nil {
-			return err
-		}
-		s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
-		return nil
-	}); err != nil {
+	if err := s.clearWorktree(ctx, worktree); err != nil {
 		return err
 	}
+	var addErr error
+	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
+		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, pinnedSHA)
+		return addErr
+	}); err != nil {
+		if addErr != nil {
+			return s.clearFailedAdd(ctx, worktree, addErr)
+		}
+		return err
+	}
+	s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
 	return nil
 }
 
@@ -1590,23 +1591,30 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 			return nil
 		}
 	}
-	err = withWorktreeRegistryLock(ctx, s.Root, func() error {
-		endClear := timeHandoffPhase(ctx, "clear_worktree")
-		if err := s.clearWorktree(ctx, worktree); err != nil {
-			endClear()
-			return err
-		}
+	endClear := timeHandoffPhase(ctx, "clear_worktree")
+	if err := s.clearWorktree(ctx, worktree); err != nil {
 		endClear()
+		return err
+	}
+	endClear()
+	var addErr error
+	err = withWorktreeRegistryLock(ctx, s.Root, func() error {
 		endAdd := timeHandoffPhase(ctx, "worktree_add")
-		_, err := s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, spec.BaseSHA)
+		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, spec.BaseSHA)
 		endAdd()
-		return s.clearFailedAdd(ctx, worktree, err)
+		return addErr
 	})
-	return err
+	if err != nil {
+		if addErr != nil {
+			return s.clearFailedAdd(ctx, worktree, addErr)
+		}
+		return err
+	}
+	return nil
 }
 
-// clearFailedAdd runs under the worktree registry lock after a `git worktree add` answered
-// addErr. A killed or cancelled add leaves its registration locked "initializing", which
+// clearFailedAdd runs after a `git worktree add` answered addErr and its registry lock was
+// released. A killed or cancelled add leaves its registration locked "initializing", which
 // git neither removes nor prunes, so the lane would sit with a lock no live process holds
 // until some later staging happened to clear it. The lock is released and the half-made
 // worktree removed now, on a context the failure did not cancel; a registration a live
@@ -1616,12 +1624,7 @@ func (s *LaneStager) clearFailedAdd(ctx context.Context, worktree string, addErr
 		return nil
 	}
 	cleanup := context.WithoutCancel(ctx)
-	if err := releaseAbandonedRegistration(cleanup, s.Root, worktree); err != nil {
-		return addErr
-	}
-	_, _ = s.git(cleanup, s.Root, "worktree", "remove", "--force", worktree)
-	_ = os.RemoveAll(worktree)
-	_, _ = s.git(cleanup, s.Root, "worktree", "prune")
+	_ = s.clearWorktree(cleanup, worktree)
 	return addErr
 }
 
@@ -1887,24 +1890,27 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 		}
 		return nil
 	}
-	// A `git worktree add` killed mid-checkout leaves its registration locked
-	// "initializing", which neither remove nor prune clears; with no live process holding
-	// it, it is unlocked here. A registration a live process holds, or one locked on
-	// purpose, is refused before anything is deleted.
-	if err := releaseAbandonedRegistration(ctx, s.Root, worktree); err != nil {
+	// Each registry mutation takes its own short coordination turn. Removal,
+	// directory deletion and pruning are not one critical section: a slow Git
+	// checkout never makes unrelated stages wait behind this lane.
+	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
+		return releaseAbandonedRegistration(ctx, s.Root, worktree)
+	}); err != nil {
 		return err
 	}
-	// A worktree that is not registered answers "not a working tree" and is removed below; a
-	// registered one that git refuses to remove has its directory removed here and its
-	// registration pruned after.
-	_, _ = s.git(ctx, s.Root, "worktree", "remove", "--force", worktree)
+	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
+		_, _ = s.git(ctx, s.Root, "worktree", "remove", "--force", worktree)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(worktree); err != nil {
 		return Externalf("clearing the lane's worktree %s: %v", worktree, err)
 	}
-	if _, err := s.git(ctx, s.Root, "worktree", "prune"); err != nil {
+	return withWorktreeRegistryLock(ctx, s.Root, func() error {
+		_, err := s.git(ctx, s.Root, "worktree", "prune")
 		return err
-	}
-	return nil
+	})
 }
 
 // git runs one git command in a directory and answers its stdout. A failure is reported with

@@ -211,7 +211,7 @@ func TestACommittedCleanOfferIsDeferredAndRecordedAsPiRecordsIt(t *testing.T) {
 	if decision != "defer" || reason != "" {
 		t.Fatalf("got (%q, %q), want (defer, '')", decision, reason)
 	}
-	want := map[string]any{"call_id": "toolu_1", "commit": head, "base": f.base, "transcript": f.transcript}
+	want := map[string]any{"call_id": "toolu_1", "tool": "land", "commit": head, "base": f.base, "transcript": f.transcript}
 	if got := f.offer(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("offer = %#v, want %#v", got, want)
 	}
@@ -1209,8 +1209,8 @@ func TestBuildEndingOfferResolvesRebasedBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildEndingOffer(land): %v", err)
 	}
-	if offer["base"] != effectiveBase || offer["commit"] != head {
-		t.Fatalf("unexpected offer: base=%v (want %s), commit=%v (want %s)", offer["base"], effectiveBase, offer["commit"], head)
+	if offer["tool"] != "land" || offer["base"] != effectiveBase || offer["commit"] != head {
+		t.Fatalf("unexpected offer: tool=%v base=%v (want %s), commit=%v (want %s)", offer["tool"], offer["base"], effectiveBase, offer["commit"], head)
 	}
 }
 

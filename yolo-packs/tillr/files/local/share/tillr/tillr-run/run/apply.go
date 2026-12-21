@@ -242,9 +242,11 @@ type Record struct {
 // ChildCostUSD the children's, and ParentReadCalls and ParentSearchBashCalls count the
 // parent's own `read` calls and non-check shell calls. Each is nil when unreported.
 type Usage struct {
-	Details *UsageDetails `json:"details,omitempty"`
-	Tokens  *int64        `json:"tokens,omitempty"`
-	CostUSD *float64      `json:"cost_usd,omitempty"`
+	Details       *UsageDetails `json:"details,omitempty"`
+	Tokens        *int64        `json:"tokens,omitempty"`
+	CostUSD       *float64      `json:"cost_usd,omitempty"`
+	PartialTokens bool          `json:"partial_tokens,omitempty"`
+	PartialCost   bool          `json:"partial_cost,omitempty"`
 
 	ParentTokens          *int64   `json:"parent_tokens,omitempty"`
 	ParentCostUSD         *float64 `json:"parent_cost_usd,omitempty"`

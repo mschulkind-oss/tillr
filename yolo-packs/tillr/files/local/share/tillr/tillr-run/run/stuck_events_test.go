@@ -12,6 +12,23 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestNormalizeEndingToolNameCoversOfferedEndingCalls(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"land", "land"},
+		{"mcp__tillr__land", "land"},
+		{"obstacle", "obstacle"},
+		{"mcp__tillr__obstacle", "obstacle"},
+		{"no_change", "no_change"},
+		{"mcp__tillr__no_change", "no_change"},
+		{"surface_work", "surface_work"},
+		{"mcp__tillr__surface_work", "surface_work"},
+	} {
+		if got := normalizeEndingToolName(tc.input); got != tc.want {
+			t.Errorf("normalizeEndingToolName(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
 func TestRunStuckEventsRegistered(t *testing.T) {
 	for _, kind := range []string{RepromptKind, EndingCallFailedKind} {
 		reg, err := event.Lookup(kind)

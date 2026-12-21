@@ -749,6 +749,10 @@ func normalizeEndingToolName(name string) string {
 		return "land"
 	case "obstacle", "mcp__tillr__obstacle":
 		return "obstacle"
+	case "no_change", "mcp__tillr__no_change":
+		return "no_change"
+	case "surface_work", "mcp__tillr__surface_work":
+		return "surface_work"
 	default:
 		return ""
 	}

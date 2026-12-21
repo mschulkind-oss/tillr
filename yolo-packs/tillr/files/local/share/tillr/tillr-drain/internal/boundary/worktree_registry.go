@@ -78,10 +78,32 @@ func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, drainmodel.Externalf("opening worktree registry coordination: %v", err)
 	}
-	if _, err := lock.Acquire(ctx, registryLockBound(path)); err != nil {
-		return nil, drainmodel.Externalf("waiting for worktree registry coordination: %v", err)
+	bound := registryLockBound(path)
+	started := time.Now()
+	for {
+		acquired, err := lock.TryAcquire()
+		if err != nil {
+			return nil, drainmodel.Externalf("waiting for worktree registry coordination: %v", err)
+		}
+		if acquired {
+			return lock.Release, nil
+		}
+		waited := time.Since(started)
+		if bound > 0 && waited >= bound {
+			return nil, drainmodel.Externalf("waiting for worktree registry coordination at %s: timed out after %s", path, waited.Round(time.Millisecond))
+		}
+		pause := 25 * time.Millisecond
+		if bound > 0 && pause > bound-waited {
+			pause = bound - waited
+		}
+		timer := time.NewTimer(pause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, drainmodel.Externalf("waiting for worktree registry coordination at %s: %v", path, ctx.Err())
+		case <-timer.C:
+		}
 	}
-	return lock.Release, nil
 }
 
 // UnlockRegisteredWorktree runs under the worktree registry lock. Git can still

@@ -1176,6 +1176,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}
 		offer := map[string]any{
 			"call_id":    req.CallID,
+			"tool":       "land",
 			"commit":     head,
 			"base":       effectiveBase,
 			"transcript": req.Transcript,

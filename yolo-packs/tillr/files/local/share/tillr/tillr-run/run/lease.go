@@ -320,13 +320,25 @@ type claim struct {
 // and `ReleaseLane` is the operator's way to free one a crashed run left as `leased` with no
 // lease written.
 func ReapExpiredLeases(ctx context.Context, tx *store.Tx, now time.Time) ([]Release, error) {
+	return ReapExpiredLeasesWithUsage(ctx, tx, now, nil)
+}
+
+// ReapExpiredLeasesWithUsage is ReapExpiredLeases with usage recovered from the
+// backend log by the caller before opening the SQLite transaction. The reaper
+// applies only measured entries, so an extractor miss remains unreported rather
+// than inventing a zero.
+func ReapExpiredLeasesWithUsage(ctx context.Context, tx *store.Tx, now time.Time, usageByRun map[string]*Usage) ([]Release, error) {
 	expired, err := expiredLeases(tx.Reader(), now)
 	if err != nil {
 		return nil, err
 	}
 	releases := make([]Release, 0, len(expired))
 	for _, lane := range expired {
-		release, err := freeLane(ctx, tx, lane, ReasonLeaseExpired, now)
+		var usage *Usage
+		if lane.runID != nil {
+			usage = usageByRun[*lane.runID]
+		}
+		release, err := freeLane(ctx, tx, lane, ReasonLeaseExpired, now, usage)
 		if err != nil {
 			return nil, err
 		}
@@ -337,6 +349,13 @@ func ReapExpiredLeases(ctx context.Context, tx *store.Tx, now time.Time) ([]Rele
 
 // ReleaseLaneInTx closes a proven-dead group's members in the caller's ownership transaction.
 func ReleaseLaneInTx(ctx context.Context, tx *store.Tx, laneID, reason string, now time.Time) (Release, error) {
+	return ReleaseLaneInTxWithUsage(ctx, tx, laneID, reason, now, nil)
+}
+
+// ReleaseLaneInTxWithUsage closes the run with usage measured before the
+// transaction was opened. It is used by lease reclamation, while ordinary
+// releases keep usage unknown when no terminal record exists.
+func ReleaseLaneInTxWithUsage(ctx context.Context, tx *store.Tx, laneID, reason string, now time.Time, usage *Usage) (Release, error) {
 	lane, found, err := readLane(tx.Reader(), laneID)
 	if err != nil {
 		return Release{}, err
@@ -344,7 +363,7 @@ func ReleaseLaneInTx(ctx context.Context, tx *store.Tx, laneID, reason string, n
 	if !found || lane.state != LaneStateLeased {
 		return refused(laneID, ReasonLaneFree, now), nil
 	}
-	return freeLane(ctx, tx, lane, reason, now)
+	return freeLane(ctx, tx, lane, reason, now, usage)
 }
 
 // ReleaseLane is design §5.6's standalone release face: it frees one lane and records
@@ -380,7 +399,7 @@ func ReleaseLane(ctx context.Context, s *store.Store, laneID, reason string, now
 			release = refused(laneID, ReasonLeaseUnexpired, now)
 			return nil
 		}
-		release, err = freeLane(ctx, tx, lane, reason, now)
+		release, err = freeLane(ctx, tx, lane, reason, now, nil)
 		return err
 	})
 	if err != nil {
@@ -494,7 +513,7 @@ func nullableInt(v sql.NullInt64) *int64 {
 // release event beside it says a release, not the run, ended it. A run that already has
 // a row is left alone: its own record is the better account, and the release then only
 // unleases the lane.
-func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now time.Time) (Release, error) {
+func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now time.Time, usage *Usage) (Release, error) {
 	release := Release{
 		LaneID:      lane.laneID,
 		ReleasedAt:  now.UTC().Format(time.RFC3339),
@@ -527,7 +546,7 @@ func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now 
 		for _, id := range ids {
 			member := lane
 			member.runID = &id
-			if _, err = closeRun(ctx, tx, member, now); err != nil {
+			if _, err = closeRun(ctx, tx, member, now, nil); err != nil {
 				return Release{}, err
 			}
 		}
@@ -537,7 +556,7 @@ func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now 
 		if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE group_id=? AND lane_id=?`, *lane.runID, lane.laneID); err != nil {
 			return Release{}, err
 		}
-		closed, err := closeRun(ctx, tx, lane, now)
+		closed, err := closeRun(ctx, tx, lane, now, usage)
 		if err != nil {
 			return Release{}, err
 		}
@@ -586,7 +605,7 @@ func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now 
 // a binary that predates the claim — is not closed: there is no start to state, and a
 // record invented around an absence is worse than none. The release event is still
 // written, so the lane is freed and the freeing is accounted for.
-func closeRun(ctx context.Context, tx *store.Tx, lane lease, now time.Time) (bool, error) {
+func closeRun(ctx context.Context, tx *store.Tx, lane lease, now time.Time, usage *Usage) (bool, error) {
 	runID := *lane.runID
 	var existing int
 	if err := tx.QueryRow(
@@ -628,6 +647,7 @@ func closeRun(ctx context.Context, tx *store.Tx, lane lease, now time.Time) (boo
 		EndCause:   EndLeaseReclaimed,
 		StartedAt:  started.UTC().Format(time.RFC3339),
 		FinishedAt: finished.Format(time.RFC3339),
+		Usage:      usage,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

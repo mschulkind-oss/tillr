@@ -71,6 +71,38 @@ type laneState struct {
 	LeasedUntil *string `json:"leased_until"`
 }
 
+func TestReapExpiredLeasesPersistsMeasuredPartialUsage(t *testing.T) {
+	s, _ := leaseFixture(t)
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	until := claim(t, s, "lane-partial", "run-partial", started, 1_000)
+	tokens, cost := int64(125), 0.0125
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := run.ReapExpiredLeasesWithUsage(context.Background(), tx, time.UnixMilli(until), map[string]*run.Usage{
+			"run-partial": {Tokens: &tokens, CostUSD: &cost, PartialTokens: true, PartialCost: true},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var gotTokens int64
+	var gotCost float64
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT usage_tokens, usage_cost_usd FROM runs WHERE run_id='run-partial'`).Scan(&gotTokens, &gotCost)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, found := storedRun(t, s, "run-partial")
+	if !found {
+		t.Fatal("reclaimed run is missing from the status read face")
+	}
+	if gotTokens != 125 || gotCost != 0.0125 {
+		t.Fatalf("stored usage = (%d, %f), want (125, 0.0125)", gotTokens, gotCost)
+	}
+	if rec.Usage == nil || !rec.Usage.PartialTokens || !rec.Usage.PartialCost {
+		t.Fatalf("record usage = %+v, want partial flags", rec.Usage)
+	}
+}
+
 func lane(t *testing.T, s *store.Store, laneID string) (laneState, bool) {
 	t.Helper()
 	var lanes []struct {

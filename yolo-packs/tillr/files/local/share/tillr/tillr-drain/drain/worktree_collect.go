@@ -1998,6 +1998,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			return err
 		}
 		releaseFailed = ev.ReleaseFailed
+		partialUsage, err := l.expiredLeaseUsage(ctx, s, at)
+		if err != nil {
+			return err
+		}
 		pendingBusy := l.takeBusyWrites()
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
 			var before, after int64
@@ -2015,7 +2019,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err != nil {
 				return err
 			}
-			released, err := reapAllowedExpiredLeases(ctx, tx, at, ev.ReleaseFailed)
+			released, err := reapAllowedExpiredLeases(ctx, tx, at, ev.ReleaseFailed, partialUsage)
 			if err != nil {
 				return err
 			}
@@ -2311,9 +2315,46 @@ func (l *Loop) releaseReapedRuns(ctx context.Context, s *store.Store, at time.Ti
 	return nil
 }
 
-func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, releaseFailed map[string]bool) ([]run.Release, error) {
+func (l *Loop) expiredLeaseUsage(ctx context.Context, s *store.Store, at time.Time) (map[string]*run.Usage, error) {
+	usage := map[string]*run.Usage{}
+	var candidates [][2]string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased' AND leased_until IS NOT NULL AND leased_until <= ?`, at.UTC().UnixMilli())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pair [2]string
+			if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+				return err
+			}
+			if pair[1] != "" {
+				candidates = append(candidates, pair)
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
+	for _, pair := range candidates {
+		found, err := l.partialUsageForRun(pair[0], pair[1])
+		if err != nil {
+			// A log that cannot be read must not keep an expired lane stranded.
+			// It remains an unreported-spend run, while the lane reap proceeds.
+			l.reportf("loop: reading partial usage for %s: %v\n", pair[1], err)
+			continue
+		}
+		if found != nil {
+			usage[pair[1]] = found
+		}
+	}
+	return usage, nil
+}
+
+func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, releaseFailed map[string]bool, partialUsage map[string]*run.Usage) ([]run.Release, error) {
 	if len(releaseFailed) == 0 {
-		return run.ReapExpiredLeases(ctx, tx, at)
+		return run.ReapExpiredLeasesWithUsage(ctx, tx, at, partialUsage)
 	}
 	rows, err := tx.Reader().Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased' AND leased_until IS NOT NULL AND leased_until <= ?`, at.UTC().UnixMilli())
 	if err != nil {
@@ -2339,7 +2380,7 @@ func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, r
 		if el.runID != "" && releaseFailed[el.runID] {
 			continue
 		}
-		rel, err := run.ReleaseLaneInTx(ctx, tx, el.laneID, run.ReasonLeaseExpired, at)
+		rel, err := run.ReleaseLaneInTxWithUsage(ctx, tx, el.laneID, run.ReasonLeaseExpired, at, partialUsage[el.runID])
 		if err != nil {
 			return nil, err
 		}
