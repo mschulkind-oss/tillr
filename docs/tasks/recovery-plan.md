@@ -6,14 +6,14 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-21, revision `c7699076`: Batch 4 missed the output target. Three of five checks pass.** The [loaded hour](#loaded-output-hour) ended at 07:54:08 UTC (2:54:08 AM EST) with zero landings. Both express requests had started before the clock. Pause new dispatch. The coordinator should route the [trunk failures](#preserved-candidate-and-trunk-repair) for focused replay before another trial. [Checkpoint misses fell](#full-checkpoint-hours), but task 17 still lacks a five-worker comparison.
+**2026-12-21, Batch 4, Trial 2 from `6c701829`: three of five checks pass.** [One of two requests landed](#trial-2-audit). Pause new dispatch. The coordinator should route the split brief's template read failure for focused replay and collect consumer results for tasks 2 through 10 before another trial.
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not invoke recovery mode, authorize a restart or change queue policy.
 
 ## End-State Contract
 
-- [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs. [Zero of two](#loaded-output-hour) on 2026-12-21. The window also failed the pre-dispatch start rule.
-- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). Consumer reruns remain unverified.
+- [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs. [Trial 2: one of two](#trial-2-audit) on 2026-12-21, timed before dispatch.
+- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). [Zero of nine confirmed](#trial-2-audit) on consumer builds as of 10:34 UTC.
 - [x] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs. Passed on the [crowded fixture](#crowded-fixture), 2026-12-21.
 - [x] **Unattended recovery.** Replay the rejected judge, stale conflict retry, lost candidate, abandoned worker slot and resolved blocker. Each progresses automatically or stops once with the true reason and next actor. No repeated operator retry. [Five replays passed](#batch-4-verification), 2026-12-21.
 - [x] **Honest status.** One inspection of a fixed snapshot reconciles ordinary and express capacity, live workers, triage, examinations, ready work, cutoff exclusions, capacity waits and genuine blockers. A previous crash cannot flag the healthy session as stuck. [Event 291180](#store-fence-replay) reconciled these counts and labeled old exits historical, 2026-12-21.
@@ -276,6 +276,26 @@ The attached fixer first tried an unsupported `left_undone` on a generated item 
 1. Replay `go -C tools/tillr-view test -count=1 . -run '^Test(StuckDrainBannerClearsAfterRecoveryWindow|RunningHealthySessionLabelsPriorRepeatedStopsHistorical)$'`. Reconcile the old five-minute banner expectation with the healthy-session contract through the existing objections. Keep the stalled and current-crash controls. For the receipt case, first check whether `intervalInsertionKeys` actually preserves the fixture's target rank before changing `insertOrdered`.
 2. Check the complete candidate failure list, not just the fixer summaries. In the operating checkout, `rg -- '--- FAIL:' .tillr/loop/run-item-request-f46a9ded22-a4-n2/change-logs/09-go-affected.log` returned the four tests above plus `TestContractExpectedReaderSymbols` (missing `MilestoneCutoff`) and `TestSilenceWatchdogDoesNotTriggerWhileProcessTreeIsBusy` (`stream-silence`). The earlier focused watchdog pass did not hold here. Reproduce all six on the base and candidate separately before assigning cause. Require both failed checks to pass before releasing the preserved candidate.
 
+### Trial 2 audit
+
+**2026-12-21, 09:32:56 to 10:32:56 UTC (4:32:56 to 5:32:56 AM EST): one qualifying final.** Repeat the [landing join](#loaded-output-hour) and [checkpoint counts](#full-checkpoint-hours) with `e.seq >= 301329 AND e.ts >= 1797845576000 AND e.ts < 1797849176000`. Trace `events` by item and run as above. The two preselected express requests were in queue at `01trial1` and `01trial2` (301327 and 301328). The loop was absent at 301329. The restart request and build `6c701829` followed (301330 and 301331). `min(runs.started_at)` by item gave 09:33:41 and 09:33:42 UTC, both after the clock started.
+
+All three rows had `kind=final`, `result=landed`. Only the first completed a named request.
+
+| UTC / event | Item | Trunk result |
+| --- | --- | --- |
+| 09:42:33 / 301900 | `item-request-da96eb2202` | `c283d14d`, landed the refusal alert routing fix. |
+| 10:07:56 / 303468 | `item-part-7097e318785617f9eb481ef2ee26eb1fc0cc82f868b93a49cfdc5d2cea6a86d9` | `02e4525a`, split part only: seat and dispatch reason. |
+| 10:18:04 / 304149 | `defect-7d7047522440` | `d684389f`, generated lock test repair, not consumer output. |
+
+**The second request remained blocked.** The judge first flagged the configured template at 301837, then the bundled template at 302912. The drain split `item-request-dd2d7427c9` at 303068 and 303069. Its other child, `item-part-fa6f921bb8b2fe6433131044a7827b5bcd522b241d1466ba023cd48556ab4bf2`, returned to `in-queue` after the repair (304175 and 304176). Two infrastructure errors followed (304288 and 304551). The next candidate failed `go-affected` at 10:31:40. The base replay passed (304973 to 304976).
+
+**Next:** Replay `TestReadOnlySplitBrief` cases under the same `go-affected --landlock` check. In event 304976's `checks`, the stager tests got `permission denied` reading both the Git Lean and bundled templates. Make both readable in the test fixture without weakening the sandbox, then verify the child and parent closing check. A later landing cannot change this hour.
+
+**WAL:** 13 missed restarts, longest streak three (302960 to 302962), zero fence timeouts and empty `open_reads` throughout the misses. The [same overlap calculation](#full-checkpoint-hours) peaked at two runs for 839 seconds. There were 33 worker start events, eight gate verdicts and 12 item updates. Task 17 still lacks comparable load.
+
+**Consumer delivery, 10:34 UTC:** Repeated the [Flapboard list and show checks](#publication-and-consumer-replays) on all 18 reports updated since 06:35:39 UTC. The ten resolved threads for tasks 2 through 10 still ended with tillr's comments. The only consumer confirmation was from yolo-jail at 08:34:58 UTC on `b54710065c`: `tillr-view status --store .tillr` identified the directory and named `.tillr/state.db` instead of reporting `disk I/O error (10)`. This verifies the [earlier directory request](#loaded-output-hour), outside the nine. Six distinct in-scope consumer replays are still needed.
+
 ## Root Causes (Verified vs. Suspected)
 
 ### Verified in the baseline store and code, 2026-12-21
@@ -367,7 +387,7 @@ Run four batches in order. Each has six independent assignments. Use the existin
 
 ### Batch 4: Move the next item without operator intervention
 
-- [ ] **Before:** Reproduce the manual dependency removal, rejected alert settlement, blocked retry, dirty preserved lane, silent command killed around 17 minutes despite a four-hour budget and repeated split consultation. Record the two ready consumer IDs for the output trial. **Result, 2026-12-21:** the [pre-batch snapshot](#store-fence-replay) had zero ready rows. A matched pre-change replay of all six was not recorded. The [later pair](#loaded-output-hour) started before the clock, so it cannot satisfy this check.
+- [ ] **Before:** Reproduce the manual dependency removal, rejected alert settlement, blocked retry, dirty preserved lane, silent command killed around 17 minutes despite a four-hour budget and repeated split consultation. Record the two ready consumer IDs for the output trial. **Result, 2026-12-21:** the [pre-batch snapshot](#store-fence-replay) had zero ready rows. A matched pre-change replay of all six was not recorded. The [first pair](#loaded-output-hour) started before the clock. [Trial 2](#trial-2-audit) recorded both requests before dispatch, not a pre-batch replay.
 
 | Task and case | Files | Finish condition |
 | --- | --- | --- |
@@ -378,7 +398,7 @@ Run four batches in order. Each has six independent assignments. Use the existin
 | 23. Distinguish quiet work from a dead child, `item-request-33e6a11742`. | `tillr-run/run/pause.go`, `settled.go`, `silence_test.go` | A simulated productive 17-minute command survives on observable tool progress. Still terminate dead children and enforce the wall timeout. |
 | 24. Reuse a no-split decision, `item-request-6994a2f85b`. | `D/split.go`, `split_test.go` | Attempts two through five with unchanged scope and trigger produce one consultation and allow the next build. A material scope change permits another. Do not invent a new threshold while the decision is open. |
 
-- [ ] **After:** Replay all six and run the unattended pair for 60 minutes. Record the landing rows, exclusions and any stalled transition. Check every contract result, not just the last batch. **Result, 2026-12-21:** [six focused replays passed](#batch-4-verification), but [no pair was ready](#trial-admission). The [later hour](#loaded-output-hour) returned zero landings. The store candidate stopped on red trunk and the scout answer lacked a next actor. The busy-process watchdog also failed in the candidate gate. Keep this check open pending the focused repairs, a valid pre-dispatch pair and consumer verification.
+- [ ] **After:** Replay all six and run the unattended pair for 60 minutes. Record the landing rows, exclusions and any stalled transition. Check every contract result, not just the last batch. **Result, 2026-12-21:** [six focused replays passed](#batch-4-verification), but [no pair was ready](#trial-admission). The [later hour](#loaded-output-hour) returned zero landings. The store candidate stopped on red trunk and the scout answer lacked a next actor. The busy-process watchdog also failed in the candidate gate. [Trial 2](#trial-2-audit) landed one of the two named requests. Keep this check open until both land in one qualifying hour.
 
 ## Evaluation Protocol & Stop Rules
 
