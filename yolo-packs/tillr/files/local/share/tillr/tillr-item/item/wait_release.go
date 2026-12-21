@@ -62,11 +62,20 @@ func fulfilsWaitChain(r *store.Reader, itemID string, seen map[string]bool) (boo
 	if state != "resolved-elsewhere" {
 		return false, nil
 	}
-	via, ok := strings.CutPrefix(strings.TrimSpace(resolvesVia), "item:")
-	if !ok {
-		return true, nil
+	pointerKind, pointerValue, ok := strings.Cut(strings.TrimSpace(resolvesVia), ":")
+	if !ok || strings.TrimSpace(pointerValue) == "" {
+		return false, nil
 	}
-	return fulfilsWaitChain(r, strings.TrimSpace(via), seen)
+	switch pointerKind {
+	case "item":
+		return fulfilsWaitChain(r, strings.TrimSpace(pointerValue), seen)
+	case "commit":
+		return commitPointerShape.MatchString(pointerValue), nil
+	case "doc":
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) error {

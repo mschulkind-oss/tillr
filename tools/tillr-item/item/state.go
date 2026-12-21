@@ -148,6 +148,17 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 			return record.Envelope{}, Rejectionf("blocked-state-invalid", itemID,
 				"item %q cannot move from %q to blocked", itemID, payload.State)
 		}
+		// A dependency can settle before the dependent records its wait. Do not
+		// persist a stale block when the named item already has a proven terminal outcome.
+		if payload.State != lc.Blocked {
+			fulfilledBy, err := LandedBlocker(tx.Reader(), &next)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			if fulfilledBy != "" {
+				return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
+			}
+		}
 		if payload.State != lc.Blocked || payload.UnderlyingState == "" {
 			payload.UnderlyingState = payload.State
 		}
@@ -210,14 +221,9 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if from != state {
 		commitSHA = resolvedElsewhereCommit(state, receipt.ResolvesVia)
 		if state == "resolved-elsewhere" {
-			via, isItem := strings.CutPrefix(strings.TrimSpace(receipt.ResolvesVia), "item:")
-			if !isItem {
-				releasesWaiters = true
-			} else {
-				releasesWaiters, err = fulfilsWait(tx.Reader(), strings.TrimSpace(via))
-				if err != nil {
-					return record.Envelope{}, err
-				}
+			releasesWaiters, err = fulfilsWait(tx.Reader(), itemID)
+			if err != nil {
+				return record.Envelope{}, err
 			}
 		}
 	}
