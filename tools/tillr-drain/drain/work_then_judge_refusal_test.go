@@ -17,10 +17,11 @@ import (
 
 type workThenJudgeNormalFailSteps struct {
 	*gitLeanSteps
-	mu             sync.Mutex
-	rejectAttempts int
-	judgeCalls     int
-	workBriefs     []string
+	mu              sync.Mutex
+	rejectAttempts  int
+	judgeCalls      int
+	workBriefs      []string
+	rejectionReport string
 }
 
 func (s *workThenJudgeNormalFailSteps) judgeCallCount() int {
@@ -63,6 +64,9 @@ func (s *workThenJudgeNormalFailSteps) Run(ctx context.Context, req run.Request)
 		s.mu.Unlock()
 		if reject {
 			report = fmt.Sprintf("# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nVerdict: CHANGES REQUESTED\n\nFinding %d: tools/item-a/result.txt is missing required validation.\nRESULT: failed\n", call)
+			if s.rejectionReport != "" {
+				report = s.rejectionReport
+			}
 		}
 	default:
 		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
@@ -208,6 +212,73 @@ func TestWorkThenJudgeNormalExitFailureRecordsRefusalAndRetries(t *testing.T) {
 	}
 	if len(steps.workBriefs) < 2 || !strings.Contains(steps.workBriefs[1], "Finding 1: tools/item-a/result.txt is missing required validation.") {
 		t.Fatalf("attempt 2 work brief missing judge findings: %q", steps.workBriefs)
+	}
+}
+
+func TestWorkThenJudgeNextBuildBriefIncludesLatestFindings(t *testing.T) {
+	const superseded = "Finding old: superseded requirement."
+	current := []string{
+		"Finding 1: missing retry edge case.",
+		"Finding 2: wrong path is left untested.",
+		"Finding 3: error output is not checked.",
+		"Finding 4: cleanup is incomplete.",
+	}
+	for _, workflow := range []string{"work-then-judge", "work-then-judge-long"} {
+		t.Run(workflow, func(t *testing.T) {
+			f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+			if workflow == "work-then-judge-long" {
+				workflowPath := filepath.Join(f.root, "config", "tillr", "workflows", "work-then-judge-long@v1.json")
+				workflowBytes, err := os.ReadFile(filepath.Join(f.root, "config", "tillr", "workflows", "work-then-judge@v1.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				workflowBytes = []byte(strings.Replace(string(workflowBytes), `"name": "work-then-judge"`, `"name": "work-then-judge-long"`, 1))
+				writeForkFile(t, workflowPath, string(workflowBytes))
+				runGit(t, f.root, "add", workflowPath)
+				runGit(t, f.root, "commit", "-qm", "load work-then-judge-long workflow")
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET workflow=? WHERE item_id='item-a'`, workflow+"@v1"); err != nil {
+					return err
+				}
+				return appendEffect(tx, RefusalKind, "superseded-judge-run", refusalPayload{
+					ItemID: "item-a",
+					Step:   RefusalVerifyNotDone,
+					Detail: superseded,
+				}, l.cfg.Now())
+			})
+
+			steps := &workThenJudgeNormalFailSteps{
+				gitLeanSteps:   base,
+				rejectAttempts: 1,
+				rejectionReport: "# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nVerdict: CHANGES REQUESTED\n\n" +
+					strings.Join(current, "\n") + "\n\nRESULT: failed\n",
+			}
+			l.cfg.Steps = steps
+
+			result := &LoopResult{}
+			for i := 0; i < 12 && len(steps.workBriefs) < 2; i++ {
+				if _, err := l.pass(context.Background(), result); err != nil {
+					t.Fatal(err)
+				}
+				drainOwned(t, l, result)
+			}
+			if len(steps.workBriefs) != 2 {
+				t.Fatalf("work briefs = %d, want first build and retried build", len(steps.workBriefs))
+			}
+			brief := steps.workBriefs[1]
+			if !strings.Contains(brief, "## Latest judge findings") {
+				t.Fatalf("next build brief missing latest judge findings section:\n%s", brief)
+			}
+			for _, finding := range current {
+				if !strings.Contains(brief, finding) {
+					t.Errorf("next build brief missing %q", finding)
+				}
+			}
+			if strings.Contains(brief, superseded) {
+				t.Errorf("next build brief retained superseded finding %q", superseded)
+			}
+		})
 	}
 }
 
