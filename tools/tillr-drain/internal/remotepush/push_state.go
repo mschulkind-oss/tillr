@@ -49,9 +49,11 @@ type PushStateError struct {
 	ResetTarget            string
 	NoRefLine              bool
 	Escalated              string
+	cause                  error
 }
 
 func (e *PushStateError) Error() string { return e.Detail }
+func (e *PushStateError) Unwrap() error { return e.cause }
 
 type RemoteRollRange struct {
 	Base string `json:"base"`
