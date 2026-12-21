@@ -472,6 +472,10 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	if err != nil {
 		return answer, readFailure(err)
 	}
+	blast, err := statepartition.AssessSnapshot(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
 	for _, pl := range part.Placements {
 		answer.Summary.BucketCounts[pl.Bucket]++
 	}
@@ -992,6 +996,22 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			d.RunRequest = nil
 			d.Parallel = nil
 			identifyDecision(&d)
+		}
+		quarantineReason := ""
+		quarantineAdmission := false
+		if blast.HasFaults() && !blast.AllowsItem(it.ItemID) {
+			quarantineReason = blast.RefusalReason(it.ItemID)
+			if d.Action == ActionDispatch || d.Action == ActionRetry {
+				quarantineAdmission = true
+				d.Action = ActionHold
+				d.Reason = ReasonBlocked
+				d.From = "held"
+				d.To = ""
+				d.LaneID = ""
+				d.RunRequest = nil
+				d.Parallel = nil
+				identifyDecision(&d)
+			}
 		}
 		planned := d
 		lc := lifecycleFor(def, it.Kind)
@@ -1972,6 +1992,28 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			row.DependencyNotices = noticesByDoc[it.DesignDoc]
 		}
 		row.StatusBucket = part.Of(it.ItemID)
+		if quarantineReason != "" {
+			roots := blast.QuarantineRoots(it.ItemID)
+			if quarantineAdmission {
+				oldBucket := row.StatusBucket
+				if oldBucket != statepartition.BucketInvalid {
+					row.StatusBucket = statepartition.BucketHeld
+					if answer.Summary.BucketCounts[oldBucket] > 0 {
+						answer.Summary.BucketCounts[oldBucket]--
+					}
+					answer.Summary.BucketCounts[statepartition.BucketHeld]++
+				}
+				row.Why = quarantineReason
+				row.Reason = ReasonBlocked
+				row.SetTableReason(quarantineReason)
+				if len(roots) > 0 {
+					row.Mover = "drain; reconcile the active faulty root: " + strings.Join(roots, ", ")
+				}
+			} else if len(roots) > 0 && !(len(roots) == 1 && roots[0] == it.ItemID) {
+				row.Why += "; " + quarantineReason
+				row.SetTableReason(quarantineReason)
+			}
+		}
 		if row.StatusBucket == statepartition.BucketInvalid {
 			for _, f := range part.Faults {
 				if f.ItemID == it.ItemID {

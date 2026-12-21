@@ -431,6 +431,8 @@ type BlastRadius struct {
 	Faults      []Fault         `json:"faults"`
 	GlobalHalt  bool            `json:"global_halt"`
 	Quarantined map[string]bool `json:"quarantined"`
+
+	quarantineRoots map[string][]string
 }
 
 // HasFaults reports whether any reconciliation faults were detected.
@@ -456,6 +458,13 @@ func (b BlastRadius) QuarantinedItems() []string {
 	return out
 }
 
+// QuarantineRoots returns the active faulty root items that make itemID unavailable.
+func (b BlastRadius) QuarantineRoots(itemID string) []string {
+	roots := append([]string(nil), b.quarantineRoots[itemID]...)
+	sort.Strings(roots)
+	return roots
+}
+
 // RefusalReason returns a human-readable refusal explanation when itemID is disallowed, or "".
 func (b BlastRadius) RefusalReason(itemID string) string {
 	if b.AllowsItem(itemID) {
@@ -470,12 +479,15 @@ func (b BlastRadius) RefusalReason(itemID string) string {
 		}
 	}
 	if len(kinds) == 0 && b.Quarantined[itemID] {
+		if roots := b.QuarantineRoots(itemID); len(roots) > 0 {
+			return fmt.Sprintf("item %s is quarantined as part of a faulty dependency subgraph rooted at %s", itemID, strings.Join(roots, ", "))
+		}
 		return fmt.Sprintf("item %s is quarantined as part of a faulty dependency subgraph", itemID)
 	}
 	if b.GlobalHalt {
 		return "global reconciliation halt: " + strings.Join(kinds, "; ")
 	}
-	return "reconciliation quarantine: " + strings.Join(kinds, "; ")
+	return fmt.Sprintf("reconciliation quarantine rooted at %s: %s", itemID, strings.Join(kinds, "; "))
 }
 
 // Digest identifies the faults of b, so an unchanged fault set is recorded once.
@@ -488,8 +500,26 @@ func (b BlastRadius) Digest() string {
 func AssessBlastRadius(s Snapshot) BlastRadius {
 	faults := Reconcile(s)
 	b := BlastRadius{
-		Faults:      faults,
-		Quarantined: map[string]bool{},
+		Faults:          faults,
+		Quarantined:     map[string]bool{},
+		quarantineRoots: map[string][]string{},
+	}
+	states := map[string]string{}
+	for id, state := range s.BlockerStates {
+		states[id] = state
+	}
+	for id, state := range s.SplitPartStates {
+		states[id] = state
+	}
+	for _, it := range s.Items {
+		states[it.ItemID] = it.State
+	}
+	seed := func(id string) {
+		if id == "" || terminalStates[states[id]] {
+			return
+		}
+		b.Quarantined[id] = true
+		b.quarantineRoots[id] = sortedUnique(append(b.quarantineRoots[id], id)...)
 	}
 	for _, f := range faults {
 		if f.Scope == ScopeShared {
@@ -501,28 +531,40 @@ func AssessBlastRadius(s Snapshot) BlastRadius {
 			// publication while refusing genuine cross-table contradictions.
 			continue
 		}
-		if f.ItemID != "" {
-			b.Quarantined[f.ItemID] = true
-		}
+		seed(f.ItemID)
 		for _, id := range f.ItemIDs {
-			if id != "" {
-				b.Quarantined[id] = true
-			}
+			seed(id)
 		}
 	}
-	if len(b.Quarantined) > 0 && len(s.Blockers) > 0 {
+	dependencies := map[string][]string{}
+	for itemID, blockers := range s.Blockers {
+		dependencies[itemID] = append(dependencies[itemID], blockers...)
+	}
+	for itemID, parts := range s.SplitRequiredParts {
+		dependencies[itemID] = append(dependencies[itemID], parts...)
+	}
+	if len(b.Quarantined) > 0 && len(dependencies) > 0 {
 		for changed := true; changed; {
 			changed = false
-			for itemID, blockers := range s.Blockers {
-				if b.Quarantined[itemID] {
+			for itemID, blockers := range dependencies {
+				if terminalStates[states[itemID]] {
 					continue
 				}
+				var roots []string
 				for _, by := range blockers {
 					if b.Quarantined[by] {
-						b.Quarantined[itemID] = true
-						changed = true
-						break
+						roots = append(roots, b.quarantineRoots[by]...)
 					}
+				}
+				roots = sortedUnique(roots...)
+				if len(roots) == 0 {
+					continue
+				}
+				combined := sortedUnique(append(b.quarantineRoots[itemID], roots...)...)
+				if !b.Quarantined[itemID] || strings.Join(combined, "\x00") != strings.Join(b.quarantineRoots[itemID], "\x00") {
+					b.Quarantined[itemID] = true
+					b.quarantineRoots[itemID] = combined
+					changed = true
 				}
 			}
 		}

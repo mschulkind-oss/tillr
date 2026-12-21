@@ -336,6 +336,28 @@ func TestAssessBlastRadiusOQTSM3(t *testing.T) {
 	})
 }
 
+func TestAssessBlastRadiusIgnoresTerminalAndUnrelatedFaults(t *testing.T) {
+	t.Parallel()
+	path := newStore(t,
+		item("historical", "landed"),
+		item("dependent", "in-queue"),
+		`INSERT INTO item_edges (item_id, blocked_by) VALUES ('dependent', 'historical')`,
+		item("unrelated", "blocked"), run("unrelated-run", "unrelated", "lane-other", "running"),
+	)
+	read(t, path, func(r *store.Reader) {
+		blast, err := statepartition.AssessSnapshot(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !blast.AllowsItem("dependent") {
+			t.Fatalf("terminal historical fault quarantined dependent: %s", blast.RefusalReason("dependent"))
+		}
+		if blast.AllowsItem("unrelated") {
+			t.Fatal("active unrelated fault was not quarantined at its own root")
+		}
+	})
+}
+
 func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testing.T) {
 	t.Parallel()
 	path := newStore(t,
@@ -683,8 +705,8 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 			if !blast.AllowsItem("item-dependent") {
 				t.Fatalf("open dependent item-dependent must not be quarantined; reason=%q", blast.RefusalReason("item-dependent"))
 			}
-			if blast.AllowsItem("item-bare-landed") {
-				t.Fatalf("genuine non-split landed item without receipt must still be quarantined")
+			if !blast.AllowsItem("item-bare-landed") {
+				t.Fatalf("terminal historical fault must not quarantine item-bare-landed")
 			}
 			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultLandedNoReceipt || blast.Faults[0].ItemID != "item-bare-landed" {
 				t.Fatalf("faults = %+v, want only statepartition.FaultLandedNoReceipt for item-bare-landed", blast.Faults)
@@ -731,8 +753,8 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if blast.AllowsItem(parentID) || blast.AllowsItem("item-dependent") {
-				t.Fatalf("expected parent and dependent to be quarantined when required part is unlanded, got %+v", blast)
+			if !blast.AllowsItem(parentID) || !blast.AllowsItem("item-dependent") {
+				t.Fatalf("terminal parent fault quarantined the terminal subgraph, got %+v", blast)
 			}
 			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultLandedNoReceipt || blast.Faults[0].ItemID != parentID {
 				t.Fatalf("faults = %+v, want statepartition.FaultLandedNoReceipt for %s", blast.Faults, parentID)

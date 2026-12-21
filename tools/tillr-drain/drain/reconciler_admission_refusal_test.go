@@ -53,6 +53,7 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		steps := &admissionProbeSteps{ran: make(chan string, 8), release: release}
 		f := newRefusalLoopFixture(t, "item-bad", "item-dep", "item-ok", "item-inflight")
 		l := f.loop(t, steps, &itemContentStager{})
+		l.staleRunsRepaired = true
 		dispatched := false
 		defer func() {
 			close(release)
@@ -66,8 +67,8 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		var result LoopResult
 
 		// Seed:
-		// - item-bad: landed with no final receipt (FaultLandedNoReceipt, per-item contradiction)
-		// - item-dep: in-queue, blocked by item-bad (planner sees blocker as terminal, so only subgraph quarantine stops it)
+		// - item-bad: blocked while a run is live (an active per-item contradiction)
+		// - item-dep: in-queue, blocked by item-bad
 		// - item-ok: in-queue, independent (must continue!)
 		// - item-inflight: already running with a queued completion (must settle cleanly!)
 		s, err := store.Open(ctx, f.storePath, true)
@@ -76,7 +77,8 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			for _, q := range []string{
-				`UPDATE items SET state='landed' WHERE item_id='item-bad'`,
+				`UPDATE items SET state='blocked' WHERE item_id='item-bad'`,
+				`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES ('run-bad','item-bad','lane-bad','fixture','running',1,0)`,
 				`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-dep', 'item-bad', 'blocked_by')`,
 				`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES ('run-inflight','item-inflight','lane-1','fixture','running',1,0)`,
 			} {
@@ -129,8 +131,7 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 			t.Fatalf("independent item-ok should have been admitted, started=%v", started)
 		}
 
-		// Verify: structured reconciliation fault event emitted, item-bad row untouched, and
-		// item-inflight completion was drained cleanly.
+		// Verify item-bad stayed untouched and in-flight settlement still drained.
 		if l.pendingCompletions() != 0 {
 			t.Fatalf("in-flight completion was not drained cleanly")
 		}
@@ -139,31 +140,70 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s2.Close()
-		var evCount int
-		var badState, rawPayload string
+		var badState string
 		if err := s2.ReadTx(ctx, func(r *store.Reader) error {
 			if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-bad'`).Scan(&badState); err != nil {
 				return err
 			}
-			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.ReconciliationFaultKind).Scan(&evCount); err != nil {
-				return err
-			}
-			return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, statepartition.ReconciliationFaultKind).Scan(&rawPayload)
+			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if badState != "landed" {
-			t.Fatalf("reconciler mutated item-bad state to %q, want landed", badState)
+		if badState != "blocked" {
+			t.Fatalf("reconciler mutated item-bad state to %q, want blocked", badState)
 		}
-		if evCount != 1 {
-			t.Fatalf("reconciliation fault event count = %d, want 1", evCount)
-		}
-		var payload statepartition.ReconciliationEventPayload
-		if err := json.Unmarshal([]byte(rawPayload), &payload); err != nil {
+	})
+
+	t.Run("terminal-history-does-not-quarantine-dependent", func(t *testing.T) {
+		steps := &admissionProbeSteps{ran: make(chan string, 4)}
+		f := newRefusalLoopFixture(t, "item-historical", "item-dependent")
+		l := f.loop(t, steps, &itemContentStager{})
+		holdWALKeeper(t, f.storePath)
+		ctx := context.Background()
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			for _, q := range []string{
+				`UPDATE items SET state='landed' WHERE item_id='item-historical'`,
+				`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-dependent', 'item-historical', 'blocked_by')`,
+				`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1,'drain.item-fault','item','item-historical','{"item_id":"item-historical","reason":"stage-failed","detail":"cleared historical hold"}')`,
+				`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (2,'drain.item-fault-cleared','item','item-historical','{"item_id":"item-historical","reason":"stage-failed"}')`,
+			} {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+
+		active, err := store.OpenRead(ctx, f.storePath)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if payload.GlobalHalt || len(payload.Faults) == 0 {
-			t.Fatalf("unexpected payload: %+v", payload)
+		if err := active.ReadTx(ctx, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if len(faults) != 0 {
+				t.Fatalf("cleared historical fault remained active: %+v", faults)
+			}
+			return nil
+		}); err != nil {
+			active.Close()
+			t.Fatal(err)
+		}
+		active.Close()
+
+		if _, err := l.pass(ctx, &LoopResult{}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case id := <-steps.ran:
+			if id != "item-dependent" {
+				t.Fatalf("started %q, want item-dependent", id)
+			}
+		case <-time.After(hangGuard):
+			t.Fatal("terminal historical contradiction quarantined item-dependent")
 		}
 	})
 
