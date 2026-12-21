@@ -1256,6 +1256,7 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		unpinnableGo []string
 		skippedNonGo []string
 		activeNonGo  []string
+		retired      []string
 	)
 	for _, id := range allChecks {
 		switch {
@@ -1268,16 +1269,39 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		}
 	}
 
-	// Unpinnable whole-module Go suite checks only: never run 6-shard suites at dispatch.
-	if len(goSelectors) == 0 && len(nonGoChecks) == 0 && len(unpinnableGo) > 0 {
-		if err := l.resolveProvedFixers(ctx); err != nil {
-			return false, "", err
+	// Whole-module go-test-* checks are never replayed as a six-shard suite at dispatch.
+	// Still, a module suite removed from the tip's declarations is retired like any other
+	// plain check ID; otherwise it can hold the repair slot forever on a check that can no
+	// longer be judged.
+	liveWholeModule := unpinnableGo[:0]
+	for _, id := range unpinnableGo {
+		if _, declared := fixer.ReadCheckReadsAtCommit(ctx, l.cfg.Root, currentTip, id); !declared {
+			retired = append(retired, id)
+			continue
 		}
-		stillOpen, err := l.isFixerStillOpen(ctx, d.ItemID)
-		if err != nil {
-			return false, "", err
+		liveWholeModule = append(liveWholeModule, id)
+	}
+	unpinnableGo = liveWholeModule
+
+	if len(goSelectors) == 0 && len(nonGoChecks) == 0 {
+		if len(unpinnableGo) == 0 && len(retired) > 0 {
+			l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
+			reason := fmt.Sprintf("every check the fixer names (%s) is retired or undeclared at the trunk tip %s: no declared failing check remains", strings.Join(retired, ", "), currentTip)
+			if err := l.resolveFixerPassingOnTip(ctx, d.ItemID, currentTip, allChecks, reason); err != nil {
+				return false, "", err
+			}
+			return false, currentTip, nil
 		}
-		return stillOpen, currentTip, nil
+		if len(unpinnableGo) > 0 {
+			if err := l.resolveProvedFixers(ctx); err != nil {
+				return false, "", err
+			}
+			stillOpen, err := l.isFixerStillOpen(ctx, d.ItemID)
+			if err != nil {
+				return false, "", err
+			}
+			return stillOpen, currentTip, nil
+		}
 	}
 
 	for _, id := range nonGoChecks {
@@ -1290,8 +1314,16 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 	}
 
 	// If every check is a non-Go check with untouched reads (or unpinnable go-test-*),
-	// skip replay with zero subprocesses.
+	// skip replay with zero subprocesses. Drop any retired whole-module IDs from the
+	// criterion before dispatching for the still-declared checks.
 	if len(goSelectors) == 0 && len(activeNonGo) == 0 {
+		if len(retired) > 0 {
+			l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
+			payload := fixer.TipCheckPayload{CheckedTip: currentTip, LastConfirmedRedTip: lastConfirmedRedTip}
+			if err := l.recordFixerTipUpdate(ctx, d.ItemID, currentTip, nil, payload, fixer.SliceDiff(allChecks, retired)); err != nil {
+				return false, "", err
+			}
+		}
 		return true, currentTip, nil
 	}
 
@@ -1326,7 +1358,6 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		passed          []string
 		absent          []string
 		failed          []string
-		retired         []string
 		disabledPassed  []string
 		disabledAbsent  []string
 		compileErrors   []string
