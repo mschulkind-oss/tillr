@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
@@ -1265,6 +1266,21 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		}
 		green = state.WatermarkSHA
 	}
+	if len(redChecks) == 1 {
+		open, openErr := l.openFixerFor(ctx, redChecks)
+		if openErr != nil {
+			return false, openErr
+		}
+		if open == "" {
+			attributed, attrErr := l.culpritLandingAttribution(ctx, *candidate, green, redSHA, redChecks[0], gate)
+			if attrErr != nil {
+				return false, attrErr
+			}
+			if attributed != "" {
+				redSHA = attributed
+			}
+		}
+	}
 	suspectPaths, err := l.rangePaths(ctx, green, redSHA)
 	if err != nil {
 		return false, err
@@ -1310,6 +1326,83 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		FailingChecks: append([]string(nil), redChecks...),
 	}
 	return true, nil
+}
+
+func sameStrings(a, b []string) bool {
+	left := append([]string(nil), a...)
+	right := append([]string(nil), b...)
+	sort.Strings(left)
+	sort.Strings(right)
+	return slices.Equal(left, right)
+}
+
+// culpritLandingAttribution shares the heavy runner's episode cache for base replays,
+// while never treating an unrecorded trunk commit as a culprit landing.
+func (l *Loop) culpritLandingAttribution(ctx context.Context, candidate Candidate, green, red, checkID string, gate GateOutcome) (string, error) {
+	if green == "" || green == red || l.cfg.Root == "" {
+		return "", nil
+	}
+	reads := CheckWatches(gate.CheckWatches, []string{checkID})
+	check := HeavyCheck{CheckID: checkID, Detail: gate.RepairDetail, Reads: reads, LogPath: gate.CheckLogs[checkID]}
+	failure := heavyrun.HeavyFailureFingerprint(check)
+	if failure == "" {
+		return "", nil
+	}
+	landings, err := heavyLandings(ctx, l.cfg.Root, l.cfg.Store, green, red)
+	if err != nil || len(landings) == 0 {
+		return "", err
+	}
+	dir, err := heavyrun.HeavyDirectory(ctx, l.cfg.Root)
+	if err != nil {
+		return "", err
+	}
+	records := heavyrun.ReadHeavyAttributions(dir)
+	if prior, ok := records[checkID]; ok && prior.Base == green && prior.Failure == failure && sameStrings(prior.Reads, reads) {
+		first, provedTip := -1, -1
+		for i, sha := range landings {
+			if sha == prior.FirstRed {
+				first = i
+			}
+			if sha == prior.Tip {
+				provedTip = i
+			}
+		}
+		if first >= 0 && provedTip >= 0 && first <= provedTip {
+			return prior.FirstRed, nil
+		}
+	}
+	step, ok := l.cfg.Steps.(ReplayStep)
+	if !ok {
+		return "", nil
+	}
+	lo, hi, first := 0, len(landings)-1, -1
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		out, replayErr := l.runReplay(ctx, step, candidate, landings[mid], []string{checkID})
+		if replayErr != nil {
+			return "", replayErr
+		}
+		if !out.Known {
+			return "", nil
+		}
+		if len(out.Red) > 0 {
+			first = mid
+			hi = mid - 1
+		} else {
+			lo = mid + 1
+		}
+	}
+	if first < 0 {
+		return "", nil
+	}
+	culprit := landings[first]
+	if err := heavyrun.WriteHeavyAttribution(dir, heavyrun.HeavyAttribution{
+		CheckID: checkID, Failure: failure, Reads: append([]string(nil), reads...),
+		Base: green, FirstRed: culprit, Tip: red,
+	}); err != nil {
+		return "", err
+	}
+	return culprit, nil
 }
 
 // openFixerFor answers an unresolved trunk fixer that already names every one of checks.

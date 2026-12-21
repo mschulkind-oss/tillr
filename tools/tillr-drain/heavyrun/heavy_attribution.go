@@ -95,6 +95,16 @@ func writeHeavyAttributions(dir string, records map[string]HeavyAttribution) err
 	return os.WriteFile(filepath.Join(dir, HeavyAttributionsFile), append(raw, '\n'), 0o644)
 }
 
+// WriteHeavyAttribution records one check episode in the shared attribution cache.
+func WriteHeavyAttribution(dir string, attribution HeavyAttribution) error {
+	if attribution.CheckID == "" {
+		return nil
+	}
+	records := ReadHeavyAttributions(dir)
+	records[attribution.CheckID] = attribution
+	return writeHeavyAttributions(dir, records)
+}
+
 func normalizedReads(reads []string) []string {
 	out := append([]string(nil), reads...)
 	sort.Strings(out)

@@ -787,6 +787,8 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 			reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
 		} else if l.worktreeMissingChecksPresentOnTrunk(ctx, candidate.Worktree, mainSHA) {
 			reason = "trunk provides gate check declarations missing from candidate base " + shortSHA(candidate.BaseSHA)
+		} else if l.disabledTestsChangedSince(ctx, mergeBase, mainSHA) {
+			reason = "trunk disabled a flaky test since base " + shortSHA(candidate.BaseSHA)
 		} else {
 			return candidate, nil
 		}
@@ -853,6 +855,19 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	l.reportf("loop: pre-rebased %s onto %s before gate (%s)\n",
 		candidate.ItemID, shortSHA(rebaseTarget), reason)
 	return candidate, nil
+}
+
+func (l *Loop) disabledTestsChangedSince(ctx context.Context, base, tip string) bool {
+	if l.cfg.Root == "" || base == "" || tip == "" {
+		return false
+	}
+	cfg, err := settings.Read(l.cfg.Root)
+	if err != nil {
+		return false
+	}
+	path := filepath.ToSlash(cfg.DisabledTestsPath())
+	changed, err := heavyGitOutput(ctx, l.cfg.Root, "diff", "--name-only", base, tip, "--", path)
+	return err == nil && strings.TrimSpace(changed) != ""
 }
 
 // worktreeMissingChecksPresentOnTrunk reports whether the candidate worktree has no *.json
