@@ -823,6 +823,7 @@
     ],
     "read_tests": {
       "tools/gate/go-test-edges.json": [
+        "TestResolveLandlockEdgePathsGrantsRepoGateNoPythonHooks",
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
