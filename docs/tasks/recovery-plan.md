@@ -6,7 +6,7 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-The drain landed one trunk repair and **zero consumer items** in the baseline hour. Five live workers hid the delivery failure. Start with **Batch 1**. The cold investigator owns its Before check and must reconcile work in flight against the code inspected at `2946ab60` before dispatch.
+The drain landed one trunk repair and **zero consumer items** in the baseline hour. Five live workers hid the delivery failure. **2026-12-21, revision `cbaf74cf`: keep Batch 4 paused.** The corrective batch stopped two loops, but status still misreports admission and prior exits. The next cold investigator should start with the [frozen comparison](#frozen-comparison), then check the failing drain tests and remaining checkpoint readers before the coordinator releases more work.
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not invoke recovery mode, authorize a restart or change queue policy.
 
@@ -14,7 +14,7 @@ Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved
 
 - [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs.
 - [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem.
-- [ ] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs.
+- [x] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs. Passed on the [crowded fixture](#crowded-fixture), 2026-12-21.
 - [ ] **Unattended recovery.** Replay the rejected judge, stale conflict retry, lost candidate, abandoned worker slot and resolved blocker. Each progresses automatically or stops once with the true reason and next actor. No repeated operator retry.
 - [ ] **Honest status.** One inspection of a fixed snapshot reconciles ordinary and express capacity, live workers, triage, examinations, ready work, cutoff exclusions, capacity waits and genuine blockers. A previous crash cannot flag the healthy session as stuck.
 
@@ -71,9 +71,52 @@ Verified 2026-12-21. `git merge-base --is-ancestor <commit> HEAD` passed for the
 
 **Ruled out for this snapshot:** five ordinary workers overrunning a four-worker limit (one was express), and an empty queue (650 open). A later sync restored some rank tokens but did not prevent the next rewrite. Do not use sync as the repair. Publication, consumer resolution and the effect on a fresh hour remain unmeasured here.
 
+### Landed batches, 2026-12-21 UTC
+
+`git log --oneline 2946ab60..cbaf74cf` identifies the changes below. All results are fresh checks on the combined revision, not reconstructed pre-dispatch results. Run `go test -v -count=1 -run '<test prefix>' <package>` from the owning module using the named cases below and in the task rows. `tillr-item --version`, `tillr-drain --version` and `tillr-view --version` all reported `cbaf74cf`, built at 04:56:12 UTC.
+
+| Work | Observed result |
+| --- | --- |
+| Batch 1, tasks 1 to 3: bounded placement `34eb4ed0`, paused slot `99b8cc2c`, long judge `797de3e3` | `TestPlaceLastExhaustedGap` passed but covers a different boundary from the unranked tail. `TestCollectActiveAgentPoolsReleasesIntakePaused` left four ordinary slots occupied and retained a genuine fifth handoff. `TestWorkThenJudgeLongNormalExitFailure` recorded the refusal and selected attempt two. |
+| Batch 1, tasks 4 to 6: shared gate slots `3e76019f`, retired checks `5818a0c8`, skipped targets `6e931ad4` | `TestHeavyCheckSlotsUseSharedLaneCache`, `TestFixerResolveRetiredHeavyChecks` and `TestSyncReportsSkippedOpenRoadmapEntries` passed. The read-only common directory did not block the slot test. Retired checks cleared; declared failures and unknown verdicts stayed visible. The `.mjs` diagnostic included path and reason. The separate runner check `TestPiPauseAtGapAndStraggler` passed both restart cases (`0789b9b6`). |
+| Batch 2, tasks 7 to 9: resumed base `b9f9763d`, seat `af811761`, restage `ff561eef` | `TestStagedBaseFences` accepted the single design edit and rejected the scope escape. `TestWorkThenJudgeSeatDispatchAfterRetry` dispatched `tricky`, `review`, `tricky` on both workflows. `TestConflictAnswerRestageAfterTrunkObstacle` matched checkout and base to trunk on three retries. |
+| Batch 2, tasks 10 to 12: orphan recovery `f88f2a9f`, tooling `2ad64928`, findings `2c96ef81`, `8472bbaa`, `54583b6d` | `TestOrphanedConflictCheckRepeat` recovered once across restart, then held on the second loss and third pass. `TestTrunkReleaseKeepsTooling` kept the wait on unrelated green; `TestToolingDefectTerminalState` cleared it on terminal resolution. `TestWorkThenJudgeNextBuildBrief` kept the four current findings, not stale ones. `TestVerifyNotDoneReturnsThreeDistinctFindings` passed. |
+| Batch 3, tasks 13 to 16: inspection `2946ab60`, roles `4d3c6f41`, capacity `53be8a0a`, open members `768d742b`, pack `7203b976` | `TestWhyBehindCutoff`, `TestRunningCapacityIsReportedByRole`, `TestAgentLimitWaits`, `TestMilestoneCutoffUsesOpen`, `TestMilestoneCutoffRejectsMilestone` and `TestReadCutoffRefreshesMilestone` passed. Seven waits counted as zero stuck. An empty milestone was refused. The frozen comparison below found gaps these tests miss. |
+| Batch 3, tasks 17 and 18: reuse the pass `929452a4`, owner hold `99524aa5` | `TestObserveCutoffStalledReusesPassSnapshotFor650Items` passed with the database renamed after planning: 325 per side, observer under 200 ms. `TestWorkflowOrderOpenOwnerQuestion` distinguished a published question from an unread answer. `TestHeavyLoopSelfHealsDeadSupervisorCleanupMarker` also passed for dead and live supervisors (`aef4c1d7`). |
+| Corrective batch: contracts `fb773bf4`, placement `6659dbbd` and `b0ba45bf`, status `91f9d10c`, settlement `cbaf74cf` | All three drain contracts passed. Placement passed, status failed in part and both settlement cases advanced as detailed below. |
+
+Contract replay: `(cd tools/tillr-drain && go test -v -count=1 -run '^Test(EventContractTillrDrainKinds|ContractNameSets|ContractDrainSurface)$' .)`.
+
+**Delivery credit:** 0 of 9 verified here, not a claim that zero tickets are resolved. The local roll and fixture results do not establish publication, reproduction in each consumer and Flapboard resolution. The coordinator still needs those three records by task. The unattended 60-minute trial has not started.
+
+### Crowded fixture
+
+On 2026-12-21, both `TestPlaceAfterRankedQueueDoesNotUseUnrankedTailAsOpenBoundary` and `TestPlaceAndRoadmapSyncPreserveUnrankedTail` had passed in `tools/tillr-item/item`. The first checks placement only; the second uses a smaller partial sync. To check both steps together, seed a disposable store with the first test's 649 ranks and 64 empty ranks, marking all 713 as roadmap rows. Include the drain schema: the item-only store initially lacked `drain_sessions`. Set `tillr-drain cutoff --stop-after item-ranked-082` (`a00082`). Pass `--store` with the fixture path to every command. Compare `SELECT item_id,rank FROM items ORDER BY rank='',rank,item_id` and `tillr-drain why --above-cutoff --json` for the original IDs before and after each command:
+
+1. Add the unranked alert and run `tillr-item place --item item-request-fce7bd8f56 --to last --by tillr-alert-route --via tillr-drain`. Position **650**, rank `z00565m`. Zero changed ranked rows, zero changed tail rows, same 83 admitted IDs.
+2. Run `tillr-item sync --root . --json` on that store. Zero changes in either group, same 83 IDs and same alert rank. Sync imported additional rows: position 1,165 of 1,232 overall, still 650 within the fixture. This tests the specified order, not the exact historical branch at event 280068.
+
+### Frozen comparison
+
+**2026-12-21, 05:00:21 UTC, event 287014.** One SQLite backup from the read-only connection, with copied loop records and question index. The database checksum matched before and after the reads. The snapshot WAL ended at zero bytes. Use the same `--store` for `tillr-drain cutoff --status --json`, `tillr-drain why --json` with and without `--above-cutoff`, `tillr-view running` and `tillr-view statusline`. Pin `--now` where supported and inspect text and JSON. The copied backend policy failed validation because it omitted the `scout` mapping. Both `why` reads used the default without `--policy` and warned of a stale question index. Do not infer live dispatch eligibility from these rows.
+
+- **Cutoff passed.** Both paths ended at `item-external-ticket-bridge-etb8`, `r-00080`, not the closed `r-00090` design. The filtered ID set exactly matched the 112 unmarked rows of 651 (539 behind). Of 112, zero ran or were ready, two waited for `no-lane`, 86 were stuck and 24 had reason `blocked`. Neither capacity wait counted as stuck.
+- **Admission failed.** Rebuild `countStatuslineQueue` by excluding blocked items and open dependency edges other than `derived_from`. That gives 344 queued and 307 blocked. Intersect those 344 IDs with the filtered rows: **54**, not the displayed **53**. `milestoneCutoffHold` exempts the generated repair `heavy-repair-go-sig-tools-tillr-github.com-mschulkind-oss-til-3` at `zi2zi2hu`; the statusline uses rank alone. Comparing 53 directly to 112 would mix populations.
+- **Roles partly reconciled.** `why` counted three leases: two examinations and one worker. `running` identified that worker as the orphaned repair awaiting recovery, not a live process. Ordinary 0/4, express 0/1, triage zero, two examinations. The statusline showed 0/4. The two examining requests were the two `no-lane` rows.
+- **Exit labeling failed.** `running` reported a current heartbeat but called five December 20 exits a stuck drain and recommended restart. At 2 minutes 55 seconds, the session was inside `repeatedStopRecoveryWindow` with examinations but no active new run. `TestRunningHealthySessionLabelsPriorRepeatedStopsHistorical` passed with a new worker, not this case.
+- **Two tests failed.** In `tools/tillr-drain`, `go test -count=1 ./drain -run '^Test(WhySplitsSummaryStalledAboveCutoff|WhySummaryJSONCarriesCutoffBannerWhenStalled)$'` selects the failures. Both fixtures use `no-lane` to expect a stuck hold and banner. `Classify` correctly returned one capacity wait, zero stuck and no banner. Preserve the capacity rule and test the banner with a genuine blocker.
+
+### Live settlement and checkpoints
+
+**2026-12-21, 04:56:12 to 05:03:22 UTC, events 286861 through 287174.** Separate the build timestamp from `drain.build-started` at 04:57:25 UTC (event 286918). Query `events` by `object_id` and `kind` in these ranges and join `landings` as in the hour probe. Both `TestSettleRebasedBaseRemovesReceiptWithNonAncestorStagedBase` and `TestAcquitRedDoesNotReattachTerminalFixer` passed.
+
+- From 03:20:45 until the roll, `item-request-c52ca99aeb` had 157 `drain.item-fault` events containing `effective_base_sha`. Two more came before the new session (286878 and 286903), zero after it started. The drain cleared the fault at 286924, examined the refusal and raised a repeated no-op conflict for design at 286959. The item remains blocked, not delivered.
+- After `fixer-main-0789b9b6bbe4-af04a4` resolved at 284215, `item.update` payloads through 286860 named it in `waiting_on` 14 times each for `item-request-6a89317121` and `item-request-b125739b71`. From 286861 through 287174 the same query found zero reattachments. Both landed (`final`, `landed`, events 287049 and 287124). These were already in flight, not a preselected trial pair.
+- The hour probe restricted to this roll window found **16 missed checkpoint restarts**, ten in the new session with a streak of ten. In that session `readPassPlansStore` appeared six times (oldest 794 ms), `reconcileOrphanedConflictChecks` reached 4,440 ms. Across all 16 misses `observeCutoffStalled` appeared zero times in `open_reads`. At event 287110 the WAL was 65,829,392 bytes. The shorter observer did not restore checkpoints. This is not a full comparison hour.
+
 ## Root Causes (Verified vs. Suspected)
 
-### Verified in the store and code, 2026-12-21
+### Verified in the baseline store and code, 2026-12-21
 
 **One alert rewrote 649 other ranks.** At 03:16:34 UTC the alert router added `item-request-fce7bd8f56` at event 280068. The next 650 distinct items all changed rank under `tillr-alert-route`, including that one target. Admission rose to 509. At 03:19:30 UTC another 439 updates restored roadmap ranks and admission fell to 114. The conflict write-scope item moved from `r-03040` to `lsd9scyy` and back. Compare membership at each step, not just the endpoints.
 
@@ -106,7 +149,7 @@ WHERE roadmap_milestone LIKE 'Milestone 2:%' OR rank='r-00090' ORDER BY rank DES
 
 - The exhausted-gap fallback explains the alert's eight-digit ranks. Replay the recorded order in task 1 and trace the branch. The event history proves the rewrite, not which branch executed.
 - A parked call may still reserve a timed-out slot. The fifth admission in task 2 would disprove that on this revision. Likewise, do not assume the existing retired-check handling fails until task 5 reproduces the replay.
-- The cutoff observer may delay write-ahead log (WAL) checkpoints. Task 17 must measure it separately from the more frequent planner reads. A faster observer with continuing misses rules out that change as a sufficient repair.
+- Other readers may delay write-ahead log (WAL) checkpoints. The post-roll misses rule out the cutoff change as sufficient. Compare the same hour probe after measuring planner and reconciliation reads separately; overlapping readers alone do not prove causation.
 - These failures may explain lost output together. Only the final unattended pair can show whether the repairs restore delivery.
 
 ## Next Batches
@@ -117,7 +160,7 @@ Run four batches in order. Each has six independent assignments. Use the existin
 
 ### Batch 1: Let consumer work start and finish
 
-- [ ] **Before:** Capture the alert order, ranks and admitted IDs before filing. Replay the abandoned slot, rejected long judge and locked sandbox from forms-auto-qa, the retired check from yolo-jail and the fourth roadmap link from matt-pi. Record which still fail at the dispatch revision.
+- [ ] **Before:** Capture the alert order, ranks and admitted IDs before filing. Replay the abandoned slot, rejected long judge and locked sandbox from forms-auto-qa, the retired check from yolo-jail and the fourth roadmap link from matt-pi. Record which still fail at the dispatch revision. **Result, 2026-12-21:** events 280068 through 280718 show 649 collateral rewrites. The baseline lacks a saved admission map and all five consumer replays at dispatch. Do not backfill them from later tests.
 
 | Task and case | Files | Finish condition |
 | --- | --- | --- |
@@ -128,11 +171,11 @@ Run four batches in order. Each has six independent assignments. Use the existin
 | 5. Retire obsolete replay checks, `item-request-58ccd65850`. | `D/fixer_resolve.go`, `+fixer_resolve_test.go` | Replay `verifyTrunkFixerBeforeDispatch`. Removed `doc-lint` alone cannot consume another slot. Keep declared failures and report unknown heavy verdicts separately. |
 | 6. Explain skipped links, `item-request-d16df06793`. | `I/sync_roadmap.go`, `companion_plan_sync_test.go` | `skippedOpenRoadmapEntries` includes the fourth numbered `.mjs` target with path and unsupported-target reason in `sync --dry-run`. |
 
-- [ ] **After:** Rerun all six cases. Compare both queue snapshots to the initial map. Show that a worker takes the freed slot, gets review feedback, retries and runs its check. Record publication and resolution for each passing consumer case. Keep the WAL issue open.
+- [ ] **After:** Rerun all six cases. Compare both queue snapshots to the initial map. Show that a worker takes the freed slot, gets review feedback, retries and runs its check. Record publication and resolution for each passing consumer case. Keep the WAL issue open. **Result, 2026-12-21:** all six focused cases passed at `cbaf74cf`, including zero rank or admission changes in both comparisons. Separate fixtures do not show one consumer worker completing the whole sequence. Publication, resolution and WAL recovery remain open.
 
 ### Batch 2: Stop repeating failed attempts
 
-- [ ] **Before:** Replay the consumer reports of roughly 110 unrelated files charged to one edit, a lost promotion, three stale restages, 36 conflict attempts, an early tooling release and four missing findings. Compare against the focused tests above. These counts are reports, not new local measurements.
+- [ ] **Before:** Replay the consumer reports of roughly 110 unrelated files charged to one edit, a lost promotion, three stale restages, 36 conflict attempts, an early tooling release and four missing findings. Compare against the focused tests above. These counts are reports, not new local measurements. **Result, 2026-12-21:** the focused baseline at `2946ab60` passed the narrower paths above. The six reported counts and failures lack a matched pre-dispatch replay.
 
 | Task and case | Files | Finish condition |
 | --- | --- | --- |
@@ -143,11 +186,11 @@ Run four batches in order. Each has six independent assignments. Use the existin
 | 11. Preserve tooling waits, `item-request-815690b7a3`. | `D/trunk_release.go`, `trunk_release_test.go` | Unrelated trunk advancement starts zero dependent attempts. Resolving the actual tooling defect releases the dependent once. |
 | 12. Pass judge findings to the next builder, `item-request-163d8bcdf8`. | `D/retry_brief.go`, `work_then_judge_refusal_test.go` | The staged brief contains all four current findings without requiring store access. Superseded findings are absent. |
 
-- [ ] **After:** Replay all six through dispatch or settlement, including the restart. Record the actual checkout, seat, findings and attempt count. Check publication and consumer resolution against the nine-case denominator.
+- [ ] **After:** Replay all six through dispatch or settlement, including the restart. Record the actual checkout, seat, findings and attempt count. Check publication and consumer resolution against the nine-case denominator. **Result, 2026-12-21:** all six focused paths passed at `cbaf74cf`: three trunk restages, promoted retry, four findings, one orphan recovery, correct scope and tooling waits. Consumer publication and resolution remain unverified.
 
 ### Batch 3: Make the drain report what can move
 
-- [ ] **Before:** On one 650-item fixture, capture the combined lease count, hold reasons, milestone endpoint, worker roles and question routing. Measure read durations and collect an hour of checkpoint events with the same load.
+- [ ] **Before:** On one 650-item fixture, capture the combined lease count, hold reasons, milestone endpoint, worker roles and question routing. Measure read durations and collect an hour of checkpoint events with the same load. **Result, 2026-12-21:** the fixed hour had 78 misses, longest streak seven. The 650-row inspection had 114 admitted. The earlier display showed 5/4. Those observations were not one frozen capture with question routing.
 
 | Task and case | Files | Finish condition |
 | --- | --- | --- |
@@ -158,7 +201,7 @@ Run four batches in order. Each has six independent assignments. Use the existin
 | 17. Shorten the cutoff read, `item-request-784e090fc3`. | `D/pass.go`, `why_cutoff_split_test.go` | Reuse membership or narrow the read transaction. With 650 items, `observeCutoffStalled` holds the checkpoint fence for at most 250 ms. Report duration and remaining readers. |
 | 18. Identify the real next actor, `item-request-467e8d23b7`. | `D/workflow_order.go`, `+workflow_order_test.go` | Replay Vantage's open owner question on the swap-in task. Name the question and owner for the owner-directed ending. Keep `node-answer-unread` for an unreadable answer. |
 
-- [ ] **After:** Compare `tillr-view running`, `tillr-drain cutoff`, `tillr-drain why --json` and `tillr-drain why --above-cutoff --json` on the same snapshot. Reconcile IDs, roles and reasons. Replay all six cases and compare the next full hour of checkpoint counts, streaks and reader ages. A freed slot is not proof of checkpoint recovery.
+- [ ] **After:** Compare `tillr-view running`, `tillr-drain cutoff`, `tillr-drain why --json` and `tillr-drain why --above-cutoff --json` on the same snapshot. Reconcile IDs, roles and reasons. Replay all six cases and compare the next full hour of checkpoint counts, streaks and reader ages. A freed slot is not proof of checkpoint recovery. **Result, 2026-12-21:** [event 287014](#frozen-comparison) reconciled the endpoint, filter and capacity waits but not queued admission or historical exits. Two drain tests failed. The [short checkpoint window](#live-settlement-and-checkpoints) missed ten restarts in the new session. The matched hour remains open.
 
 ### Batch 4: Move the next item without operator intervention
 
