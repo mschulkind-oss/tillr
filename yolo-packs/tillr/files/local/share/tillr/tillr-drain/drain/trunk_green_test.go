@@ -522,7 +522,7 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 		if err := appendEffect(tx, nodeAdvancedKind, successorRun, pendingWork{Decision: node, BaseSHA: base, Ready: true, ParentRunID: parentRun}, at); err != nil {
 			return err
 		}
-		if err := appendEffect(tx, dispatchStartedKind, successorRun, pendingWork{Decision: node, BaseSHA: tip, Ready: true}, at); err != nil {
+		if err := appendEffect(tx, dispatchStartedKind, successorRun, pendingWork{Decision: node, BaseSHA: base, Ready: true}, at); err != nil {
 			return err
 		}
 		_, err := run.LeaseLane(tx, itemID, successorRun, nil, at)
@@ -665,6 +665,9 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 	l.gatePolicy.LaneBase = "green"
 	runGit(t, f.root, "update-ref", "refs/tillr/green", base)
 	plan := mustPlanItem(t, l, itemID)
+	if plan.start == nil || plan.start.base != tip {
+		t.Fatalf("return did not get a new trunk-tip start: %+v", plan.start)
+	}
 	d := plan.decision
 	if d.RunRequest.RunID != returnedRun || d.NodeIndex != 0 || d.Returned == nil || d.Returned.RunID != priorRun || d.Returned.Cause != RefusalConflict {
 		t.Fatalf("next plan did not return to the producer: %+v", d)

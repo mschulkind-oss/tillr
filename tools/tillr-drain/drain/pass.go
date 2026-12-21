@@ -1829,9 +1829,12 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		var start *plannedStart
 		work := folds.works[d.ItemID]
-		if refs != nil && isDispatch(d) && !d.WorkflowRestart && (work == nil || !work.Ready) {
+		// A retired successor can still carry Ready in its historical record.
+		// A conflict return is a new start, not a continuation of that record.
+		conflictReturn := freshConflictReturn(d)
+		if refs != nil && isDispatch(d) && !d.WorkflowRestart && (conflictReturn || work == nil || !work.Ready) {
 			start = &plannedStart{tip: refs.Tip, base: refs.Tip, purePass: refs.PurePass, unprovedSet: refs.UnprovedSet}
-			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) && !freshConflictReturn(d) {
+			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) && !conflictReturn {
 				var err error
 				start.green, err = refs.Proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 				if err == nil && start.green != "" {
