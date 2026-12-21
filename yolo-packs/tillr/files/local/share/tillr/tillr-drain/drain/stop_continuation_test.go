@@ -39,7 +39,7 @@ with open(path) as f:
     request = json.load(f)
 payload = request['payload']
 if not payload.get('resume'):
-    assert payload['timeout_ms'] == 1000, payload
+    assert payload['timeout_ms'] == 2700000, payload
     payload['timeout_ms'] = 100
 else:
     payload['timeout_ms'] = 0

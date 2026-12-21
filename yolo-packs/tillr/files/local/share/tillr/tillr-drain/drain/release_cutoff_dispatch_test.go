@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,12 +48,15 @@ func milestoneCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 	}); err != nil {
 		t.Fatalf("Why: %v", err)
 	}
-	const wantReason = "held behind milestone cutoff v0.9"
-	if whyReason != wantReason {
-		t.Fatalf("why reason for item-post = %q, want %q", whyReason, wantReason)
+	if !strings.HasPrefix(whyReason, milestoneHoldReason) || strings.Count(whyReason, "[behind-cutoff]") != 1 {
+		t.Fatalf("why reason for item-post = %q, want %q with one [behind-cutoff] marker", whyReason, milestoneHoldReason)
 	}
 	return f, l, whyReason
 }
+
+// milestoneHoldReason is the planner's hold reason. The why table appends the behind-cutoff
+// marker to it; the dispatch decision carries the bare milestone reason.
+const milestoneHoldReason = "held behind milestone cutoff v0.9"
 
 // TestMilestoneCutoffBlocksDispatchAfterRestart pins that an ordinary item the drain
 // reports as "held behind milestone cutoff" is not dispatched by a pass run after a
@@ -75,8 +79,8 @@ func TestMilestoneCutoffBlocksDispatchAfterRestart(t *testing.T) {
 		t.Fatal("restarted dispatch pass ran no in-cutoff item; the held assertion is vacuous")
 	}
 	for _, p := range mustPlan(t, restarted) {
-		if p.decision.ItemID == "item-post" && p.decision.Reason != whyReason {
-			t.Fatalf("restarted pass reason = %q, want %q (matching why)", p.decision.Reason, whyReason)
+		if p.decision.ItemID == "item-post" && p.decision.Reason != milestoneHoldReason {
+			t.Fatalf("restarted pass reason = %q, want %q (matching why)", p.decision.Reason, milestoneHoldReason)
 		}
 	}
 }
@@ -108,8 +112,8 @@ func TestMilestoneCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
 		if p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry {
 			t.Fatalf("restarted pass dispatched the persisted continuation for item-post (%s, %s) while why reports %q", p.decision.Action, p.decision.Reason, whyReason)
 		}
-		if p.decision.Action != ActionHold || p.decision.Reason != whyReason {
-			t.Fatalf("restarted continuation = (%s, %q), want (hold, %q) matching why", p.decision.Action, p.decision.Reason, whyReason)
+		if p.decision.Action != ActionHold || p.decision.Reason != milestoneHoldReason {
+			t.Fatalf("restarted continuation = (%s, %q), want (hold, %q) matching why", p.decision.Action, p.decision.Reason, milestoneHoldReason)
 		}
 	}
 	if !sawHeld {

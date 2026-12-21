@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -384,13 +386,40 @@ func TestFixHeavyChecks_MultiPackageAndSharedSignatureScoping(t *testing.T) {
 		t.Fatalf("fixHeavyChecks: %v", err)
 	}
 	fixers := h.fixers()
-	if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
-		t.Fatalf("got %d fixers %v, want [%s] (culprit-deduplicated)", len(fixers), fixers, TrunkFixerID(tip))
+	if len(fixers) != 4 {
+		t.Fatalf("got %d fixers %v, want four cause scopes", len(fixers), fixers)
 	}
-	txt := h.fixerText(fixers[0])
-	for _, want := range []string{"TestAlpha", "TestBeta", "TestGamma", "TestDelta", "tillr-docs"} {
-		if !strings.Contains(txt, want) {
-			t.Fatalf("fixer %s missing %q: %s", fixers[0], want, txt)
+	checksByFixer := map[string][]string{}
+	for _, id := range fixers {
+		text := h.fixerText(id)
+		_, selectorList, ok := strings.Cut(text, "(red: ")
+		if ok {
+			selectorList, _, _ = strings.Cut(selectorList, ")")
+			for _, check := range []string{"TestAlpha", "TestBeta", "TestGamma", "TestDelta", "tillr-docs"} {
+				if strings.Contains(selectorList, check) {
+					checksByFixer[id] = append(checksByFixer[id], check)
+				}
+			}
+		}
+	}
+	var shared []string
+	for _, checks := range checksByFixer {
+		if slices.Contains(checks, "TestAlpha") || slices.Contains(checks, "TestBeta") {
+			shared = checks
+		}
+	}
+	if !slices.Contains(shared, "TestAlpha") || !slices.Contains(shared, "TestBeta") || len(shared) != 2 {
+		t.Fatalf("shared signature scope = %v, want only Alpha and Beta", shared)
+	}
+	for _, want := range []string{"TestGamma", "TestDelta", "tillr-docs"} {
+		matches := 0
+		for _, checks := range checksByFixer {
+			if slices.Contains(checks, want) {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("%s selector coverage = %d scopes, want exactly one: %v", want, matches, checksByFixer)
 		}
 	}
 }
@@ -600,22 +629,52 @@ func TestRouteTrunkFixer_DeduplicatesScopesByTrunkSHA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := TrunkFixerID(red); got != want {
-		t.Fatalf("routeTrunkFixer = %q, want %q", got, want)
+	if got == TrunkFixerID(red) {
+		t.Fatalf("distinct causes reused unscoped trunk fixer ID %q", got)
+	}
+	gotAgain, err := l.routeTrunkFixer(ctx, red, []string{"check-a", "check-b"}, GateOutcome{
+		SuspectPaths: []string{"tools/tillr-drain/drain/"},
+		CheckLogs:    map[string]string{"check-a": logA, "check-b": logB},
+	}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAgain != got {
+		t.Fatalf("repeated route ID = %q, want stable %q", gotAgain, got)
 	}
 	var count int
-	var text string
+	var texts []string
 	fixtureRead(t, f, func(r *store.Reader) error {
 		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count); err != nil {
 			return err
 		}
-		return r.QueryRow(`SELECT c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=?`, got).Scan(&text)
+		rows, err := r.Query(`SELECT c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' ORDER BY i.item_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var text string
+			if err := rows.Scan(&text); err != nil {
+				return err
+			}
+			texts = append(texts, text)
+		}
+		return rows.Err()
 	})
-	if count != 1 {
-		t.Fatalf("filed %d fixer items for one SHA", count)
+	if count != 2 {
+		t.Fatalf("filed %d fixer items for two causes after repeat, want 2", count)
 	}
-	if !strings.Contains(text, "check-a") || !strings.Contains(text, "check-b") {
-		t.Fatalf("combined fixer lacks both checks: %q", text)
+	for _, check := range []string{"check-a", "check-b"} {
+		found := 0
+		for _, text := range texts {
+			if strings.Contains(text, check) {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Fatalf("%s selector coverage = %d scopes, want exactly one: %v", check, found, texts)
+		}
 	}
 }
 
@@ -623,7 +682,8 @@ func TestFileTrunkFixer_MergesDisjointCheckIntoBlockedSameSHA(t *testing.T) {
 	f, l := oqgp7Fixture(t)
 	ctx := context.Background()
 	red := runGit(t, f.root, "rev-parse", TrunkRef)
-	id, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(red), "", red, []string{"check-a"}, []string{"check-a"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/"}}, "", "")
+	id := fixer.ScopedTrunkFixerID(red, "check:check-a", 2)
+	id, err := l.fileSingleScopedFixer(ctx, id, "", red, []string{"check-a"}, []string{"check-a"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/"}}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,12 +691,13 @@ func TestFileTrunkFixer_MergesDisjointCheckIntoBlockedSameSHA(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, id)
 		return err
 	})
-	got, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(red), "", red, []string{"check-b"}, []string{"check-b"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/b"}}, "", "")
+	otherID := fixer.ScopedTrunkFixerID(red, "check:check-b", 2)
+	got, err := l.fileSingleScopedFixer(ctx, otherID, "", red, []string{"check-b"}, []string{"check-b"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/b"}}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != id {
-		t.Fatalf("second fixer id = %q, want %q", got, id)
+	if got != otherID || got == id {
+		t.Fatalf("second fixer id = %q, want distinct scoped ID %q (blocked ID %s)", got, otherID, id)
 	}
 	var count int
 	var text string
@@ -646,8 +707,8 @@ func TestFileTrunkFixer_MergesDisjointCheckIntoBlockedSameSHA(t *testing.T) {
 		}
 		return r.QueryRow(`SELECT c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=?`, id).Scan(&text)
 	})
-	if count != 1 || !strings.Contains(text, "check-a") || !strings.Contains(text, "check-b") {
-		t.Fatalf("blocked same-SHA fixer not merged: count=%d text=%q", count, text)
+	if count != 2 || !strings.Contains(text, "check-a") || strings.Contains(text, "check-b") {
+		t.Fatalf("disjoint check attached to blocked fixer: count=%d text=%q", count, text)
 	}
 }
 

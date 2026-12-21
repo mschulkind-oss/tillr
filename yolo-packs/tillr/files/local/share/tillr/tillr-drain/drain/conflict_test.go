@@ -12,7 +12,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // conflictAdapter is the model's first attempt in these cases: it changes the one file the
@@ -64,6 +67,11 @@ func landingEnvelope(t *testing.T, result string, conflicts []string) string {
 // what makes the next squash a conflict, and the marker file keeps the move to one commit.
 func conflictLandScript(t *testing.T, root, first, second string, secondCode int) string {
 	t.Helper()
+	return conflictLandScriptWithTrunkMove(t, root, first, second, secondCode, true)
+}
+
+func conflictLandScriptWithTrunkMove(t *testing.T, root, first, second string, secondCode int, moveTrunk bool) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "land")
 	script := fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -73,7 +81,7 @@ for arg in "$@"; do
   if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
   prev=$arg
 done
-if [ ! -f %[1]q/land-once ]; then
+if %[5]t && [ ! -f %[1]q/land-once ]; then
   touch %[1]q/land-once
   echo trunk > %[1]q/base.txt
   git -C %[1]q add base.txt
@@ -83,7 +91,7 @@ if [ ! -f %[1]q/land-once ]; then
 fi
 printf '%%s\n' '%[3]s' | sed "s/__RUN_ID__/$run_id/g"
 exit %[4]d
-`, root, first, second, secondCode)
+`, root, first, second, secondCode, moveTrunk)
 	if err := writeForkSafe(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the land stub failed: %v", err)
 	}
@@ -157,51 +165,178 @@ func TestASquashConflictStagesOneConflictFixRunWithTheMarkersInItsBrief(t *testi
 	}
 }
 
-// TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun verifies D-JL12:
-// on the second identical conflict within the current retry cycle (here run 3 repeating
-// run 2's conflict), the drain discards the candidate, resets the lane to the current trunk,
-// and returns the item so the planner starts a fresh attempt from its first stage (run 4).
-// Only when that fresh attempt conflicts again at landing does the drain park the item for
-// the operator (conflict-owner).
+// TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun verifies D-JL12
+// both before the breaker limit and when a distinct first conflict spends one more attempt.
 func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) {
-	f := newLoopFixture(t, stub(t, "adapter", conflictAdapter))
-	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
-	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
-	land := conflictLandScript(t, f.root, conflict, conflict, 1)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}, limit: 6, stop: cancel}
-	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0)), stage, os.Stderr)
+	for _, tc := range []struct {
+		name      string
+		moveTrunk bool
+		attempts  int
+		trip      string
+	}{
+		{"same-tip-conflict-parks-below-limit", false, 3, ""},
+		{"moved-tip-first-conflict-reaches-limit", true, 4, "attempts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "item_041"
+			f := newLoopFixture(t, stub(t, "adapter", conflictAdapter))
+			fixtureAt(t, f.store, itemRecord(id, "in-queue"))
+			conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
+			land := conflictLandScriptWithTrunkMove(t, f.root, conflict, conflict, 1, tc.moveTrunk)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}, limit: 6, stop: cancel}
+			budget := &conflictBudgetStager{Stager: stage, storePath: f.store}
+			steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
+			loop := f.newLoopWith(t, 1, steps, budget, os.Stderr)
 
-	result, err := loop.Run(ctx)
+			result, err := loop.Run(ctx)
+			if err != nil {
+				t.Fatalf("the loop failed: %v (staged %d)", err, len(stage.specs))
+			}
+			if result.Landed != 0 || result.Dispatched != tc.attempts || len(stage.specs) != tc.attempts {
+				t.Fatalf("landed %d, dispatched %d, staged %d; want no landing and %d runs: %s", result.Landed, result.Dispatched, len(stage.specs), tc.attempts, result.Detail)
+			}
+			refusals := refusalsOf(t, eventsOf(t, f.store))
+			if len(refusals) != tc.attempts {
+				t.Fatalf("refusals %+v, want one conflict per run", refusals)
+			}
+			for i, r := range refusals {
+				if r.step != drain.RefusalConflict || r.runID != stage.specs[i].RunID {
+					t.Fatalf("refusal %+v, want conflict for %s", r, stage.specs[i].RunID)
+				}
+			}
+			returned := stage.specs[tc.attempts-2]
+			if returned.Returned == nil || returned.Returned.Cause != drain.RefusalConflict || !strings.Contains(returned.Returned.Detail, "base.txt") {
+				t.Fatalf("the returned run's brief does not carry the conflict: %+v", returned.Returned)
+			}
+			restarted := stage.specs[tc.attempts-1]
+			if restarted.Conflict != nil || strings.HasSuffix(restarted.RunID, "-cfix") || restarted.Returned == nil || !restarted.Returned.Restart || restarted.Returned.RunID != returned.RunID {
+				t.Fatalf("the fresh restart was not staged from the repeated conflict: %+v", restarted)
+			}
+			want := []conflictCharge{{0, 0, drain.ReasonReady}}
+			for i := 1; i < tc.attempts; i++ {
+				want = append(want, conflictCharge{i, i, drain.ReasonReturned})
+			}
+			budget.requireCharges(t, want)
+			requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip)
+		})
+	}
+}
+
+// conflictBudgetStager reads the breaker and the persisted planner dispatch in the
+// same snapshot, before this run can contribute to the next decision.
+type conflictBudgetStager struct {
+	drain.Stager
+	storePath string
+	charges   []conflictCharge
+	readErr   error
+}
+
+type conflictCharge struct {
+	total, failed int
+	reason        string
+}
+
+func (s *conflictBudgetStager) Stage(ctx context.Context, spec drain.StageSpec) error {
+	if s.readErr == nil {
+		s.readErr = s.observeDispatch(ctx, spec)
+	}
+	return s.Stager.Stage(ctx, spec)
+}
+
+func (s *conflictBudgetStager) observeDispatch(ctx context.Context, spec drain.StageSpec) error {
+	db, err := store.OpenRead(ctx, s.storePath)
 	if err != nil {
-		t.Fatalf("the loop failed: %v (staged %d)", err, len(stage.specs))
+		return err
 	}
-	if result.Landed != 0 {
-		t.Fatalf("the loop landed %d, want none: %s", result.Landed, result.Detail)
+	defer db.Close()
+	return db.ReadTx(ctx, func(r *store.Reader) error {
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{spec.ItemID})
+		if err != nil {
+			return err
+		}
+		cb := states[spec.ItemID]
+		if cb.Tripped || cb.Reset != (runhistory.CircuitBreakerReset{}) {
+			return fmt.Errorf("%s dispatched with a tripped or reset breaker: %+v", spec.RunID, cb)
+		}
+		charge := conflictCharge{total: cb.TotalAttempts, failed: cb.FailedAttempts}
+		if err := r.QueryRow(`SELECT reason FROM dispatches WHERE item_id=? AND run_id=? AND action='dispatch' ORDER BY rowid DESC LIMIT 1`, spec.ItemID, spec.RunID).Scan(&charge.reason); err != nil {
+			return fmt.Errorf("planner dispatch for %s: %w", spec.RunID, err)
+		}
+		s.charges = append(s.charges, charge)
+		return nil
+	})
+}
+
+func (s *conflictBudgetStager) requireCharges(t *testing.T, want []conflictCharge) {
+	t.Helper()
+	if s.readErr != nil {
+		t.Fatal(s.readErr)
 	}
-	if result.Dispatched != 4 || len(stage.specs) != 4 {
-		t.Fatalf("the loop dispatched %d run(s) and staged %d, want original, fix, return and one fresh restart: %s", result.Dispatched, len(stage.specs), result.Detail)
+	if len(s.charges) != len(want) {
+		t.Fatalf("breaker at dispatches = %+v, want %+v", s.charges, want)
 	}
-	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
-		t.Fatalf("the post-restart conflict does not wait on its mover: %s", result.Detail)
-	}
-	refusals := refusalsOf(t, eventsOf(t, f.store))
-	if len(refusals) != 4 {
-		t.Fatalf("refusals %+v, want one conflict per run", refusals)
-	}
-	for _, r := range refusals {
-		if r.step != drain.RefusalConflict {
-			t.Fatalf("refusal %+v, want %q", r, drain.RefusalConflict)
+	for i, got := range s.charges {
+		if got != want[i] {
+			t.Errorf("dispatch %d: breaker and planner reason = %+v, want %+v", i+1, got, want[i])
 		}
 	}
-	returned := stage.specs[2]
-	if returned.Returned == nil || returned.Returned.Cause != drain.RefusalConflict || !strings.Contains(returned.Returned.Detail, "base.txt") {
-		t.Fatalf("the returned run's brief does not carry the conflict: %+v", returned.Returned)
+}
+
+func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, result drain.LoopResult, id, lastRun string, attempts int, trippedBy string) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.OpenRead(ctx, f.store)
+	if err != nil {
+		t.Fatal(err)
 	}
-	restarted := stage.specs[3]
-	if restarted.Conflict != nil || strings.HasSuffix(restarted.RunID, "-cfix") {
-		t.Fatalf("the fresh restart was staged as a conflict-fix run instead of a fresh attempt: %+v", restarted)
+	defer db.Close()
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		cb := states[id]
+		if cb.ItemID != id || cb.TotalAttempts != attempts || cb.FailedAttempts != attempts || cb.Tripped != (trippedBy != "") || cb.TrippedBy != trippedBy || cb.Reset != (runhistory.CircuitBreakerReset{}) {
+			return fmt.Errorf("final breaker = %+v, want %d charged conflicts, trip %q and no reset", cb, attempts, trippedBy)
+		}
+		conflicts, err := item.ReadConflictsForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		c := conflicts[id]
+		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" || c.RunID != lastRun {
+			return fmt.Errorf("final conflict = %+v, want whale mover on %s", c, lastRun)
+		}
+		want := drain.ReasonConflictWhale
+		if trippedBy != "" {
+			want = cb.Reason()
+		}
+		if !strings.Contains(result.Detail, fmt.Sprintf("%s (%s)", id, want)) {
+			return fmt.Errorf("live loop stop = %q, want %s", result.Detail, want)
+		}
+		lanes := []string{"lane-1"}
+		ans, err := drain.WhyForItem(r, drain.Pass{Root: f.root, StorePath: f.store, Now: now.Format(time.RFC3339), AvailableLanes: &lanes}, f.policy, nil, id)
+		if err != nil {
+			return err
+		}
+		for _, row := range ans.Rows {
+			if row.ItemID != id {
+				continue
+			}
+			d := row.Decision
+			if d.Action != drain.ActionHold || d.Reason != want || d.RunRequest != nil || d.ConflictID != c.ConflictID || d.BlockConflict == nil || d.BlockConflict.Status != c.Status || d.BlockConflict.WaitingOn != c.WaitingOn || d.BlockConflict.Mover != c.Mover {
+				return fmt.Errorf("planner decision = %+v; want hold %q with persisted mover and conflict", d, want)
+			}
+			if trippedBy != "" && d.SupersedesRunID != lastRun {
+				return fmt.Errorf("breaker hold supersedes %s, want %s", d.SupersedesRunID, lastRun)
+			}
+			return nil
+		}
+		return fmt.Errorf("%s missing from Why", id)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

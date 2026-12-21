@@ -83,6 +83,10 @@ func fixtureWrite(t *testing.T, f refusalLoopFixture, change func(*store.Tx) err
 func TestInputVersionSnapshotMatchesPerItemReads(t *testing.T) {
 	ids := []string{"item-a", "item-b", "item-c", "item-d", "item-e"}
 	f, _ := passFixture(t, ids...)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_cost_usd) VALUES('nullable-run',NULL,'lane-1','fixture','exited',1,1,NULL)`)
+		return err
+	})
 	s, err := store.OpenRead(context.Background(), f.storePath)
 	if err != nil {
 		t.Fatal(err)

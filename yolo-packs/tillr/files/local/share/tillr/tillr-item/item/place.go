@@ -498,6 +498,13 @@ func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowe
 	if keys == nil {
 		return key, keys
 	}
+	// If the crowded gap has no available token, a target that sorts after the
+	// lower neighbor can keep that neighbor's rank. It then sorts after that
+	// lower tie and before the next rank, without re-keying the lower or upper row.
+	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos].rank != "" &&
+		rest[pos-1].rank < rest[pos].rank && rest[pos-1].id < target.id {
+		return rest[pos-1].rank, nil
+	}
 	// Equal neighbors cannot leave a lexical gap. The target may still take the
 	// tie without rewriting either row when id order supplies the exact slot.
 	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&

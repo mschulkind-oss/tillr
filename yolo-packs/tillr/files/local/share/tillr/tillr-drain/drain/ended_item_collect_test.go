@@ -391,7 +391,10 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 			name: "running-node",
 			setup: func(t *testing.T, f refusalLoopFixture, itemID, runID string) {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE node_runs SET outcome = 'running' WHERE run_id = ?`, runID)
+					if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'running' WHERE run_id = ?`, runID); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`UPDATE runs SET state = ?, finished_at = 0 WHERE run_id = ?`, run.StateRunning, runID)
 					return err
 				})
 			},
@@ -412,7 +415,7 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 					if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ?`, runID); err != nil {
 						return err
 					}
-					_, err := tx.Exec(`UPDATE runs SET state = ? WHERE run_id = ?`, run.StateRunning, runID)
+					_, err := tx.Exec(`UPDATE runs SET state = ?, finished_at = 0 WHERE run_id = ?`, run.StateRunning, runID)
 					return err
 				})
 			},
@@ -464,6 +467,24 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 					}
 					return nil
 				})
+			}
+
+			// Leave the node outcome untouched. Once the run exits and the
+			// lease is gone, a stale node cannot keep a closed item forever.
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE runs SET state = ?, finished_at = ? WHERE run_id = ?`, run.StateExited, l.cfg.Now().UnixMilli(), runID); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE lanes SET state = 'idle', retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, itemID)
+				return err
+			})
+			if err := l.reclaimEndedItemLanes(ctx); err != nil {
+				t.Fatalf("reclaimEndedItemLanes after settlement: %v", err)
+			}
+			for _, path := range []string{worktree, scratchDir} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("settled item path %s should be collected: stat err=%v", path, err)
+				}
 			}
 		})
 	}

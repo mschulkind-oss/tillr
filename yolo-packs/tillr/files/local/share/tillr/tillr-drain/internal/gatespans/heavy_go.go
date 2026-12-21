@@ -111,6 +111,8 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		pendingSeen        = map[string]bool{}
 		pendingOutput      = map[string][]string{}
 		pendingTimedOut    = map[string]string{}
+		shardPackages      = map[string]map[string]bool{}
+		packageFooters     = map[string]bool{}
 		caseOutput         = map[caseKey][]string{}
 		caseTimedOut       = map[caseKey]string{}
 		activeTest         string
@@ -172,6 +174,10 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 					break
 				}
 				recordCase(pkg, top)
+				if shardPackages[top] == nil {
+					shardPackages[top] = map[string]bool{}
+				}
+				shardPackages[top][pkg] = true
 				key := caseKey{pkg: pkg, test: top}
 				if len(pendingOutput[top]) > 0 && len(caseOutput[key]) == 0 {
 					caseOutput[key] = append(caseOutput[key], pendingOutput[top]...)
@@ -231,8 +237,17 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 				break
 			}
 			pkg := fields[0]
+			packageFooters[pkg] = true
 			if len(pendingTests) > 0 {
+				var remaining []string
+				remainingSeen := map[string]bool{}
 				for _, t := range pendingTests {
+					packages := shardPackages[t]
+					if len(packages) > 0 && !packages[pkg] {
+						remaining = append(remaining, t)
+						remainingSeen[t] = true
+						continue
+					}
 					recordCase(pkg, t)
 					key := caseKey{pkg: pkg, test: t}
 					if len(pendingOutput[t]) > 0 {
@@ -243,15 +258,26 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 					if pendingTimedOut[t] != "" {
 						caseTimedOut[key] = pendingTimedOut[t]
 					}
+					for expected := range packages {
+						if !packageFooters[expected] && !remainingSeen[t] {
+							remaining = append(remaining, t)
+							remainingSeen[t] = true
+							break
+						}
+					}
 				}
-				pendingTests = nil
-				pendingSeen = map[string]bool{}
+				pendingTests = remaining
+				pendingSeen = remainingSeen
+				for name := range pendingOutput {
+					if !remainingSeen[name] {
+						delete(pendingOutput, name)
+						delete(pendingTimedOut, name)
+					}
+				}
 			} else if !pkgHasNamedFailure[pkg] {
 				unpinnable = true
 				break
 			}
-			pendingOutput = map[string][]string{}
-			pendingTimedOut = map[string]string{}
 			activeTest = ""
 			continue
 		}

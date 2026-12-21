@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -410,16 +411,29 @@ func TestToolingObstacleAnsweredByRecordedMethodReturnsToWorkerWithoutDefectHold
 
 				s, _ := store.Open(ctx, f.storePath, false)
 				defer s.Close()
+				// pip has no shim-compatible reproduction, so the failed method escalates once to
+				// the operator as a hold on item-bravo and files no defect item.
 				var failures, defects, failedEvents int
 				var itemState string
+				var hold obstacles.Hold
+				var holds int
 				_ = s.ReadTx(ctx, func(r *store.Reader) error {
 					_ = r.QueryRow(`SELECT count(*) FROM working_method_failures WHERE item_id = 'item-bravo' AND method_key = 'pip/offline-wheelhouse'`).Scan(&failures)
 					_ = r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects)
 					_ = r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-bravo'`).Scan(&itemState)
-					return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'drain.working-method-failed'`).Scan(&failedEvents)
+					_ = r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'drain.working-method-failed'`).Scan(&failedEvents)
+					active, _, err := obstacles.Read(r)
+					if err != nil {
+						return err
+					}
+					hold, holds = active["item-bravo"], len(active)
+					return nil
 				})
-				if failures != 1 || failedEvents != 1 || defects != 1 || itemState != StateBlocked {
-					t.Fatalf("failures=%d failedEvents=%d defects=%d state=%q, want 1/1/1/blocked", failures, failedEvents, defects, itemState)
+				if failures != 1 || failedEvents != 1 || defects != 0 || itemState == StateBlocked {
+					t.Fatalf("failures=%d failedEvents=%d defects=%d state=%q, want 1/1/0/not blocked", failures, failedEvents, defects, itemState)
+				}
+				if holds != 1 || hold.Kind != ObstacleTooling || hold.Mover != "operator" {
+					t.Fatalf("obstacle holds=%d item-bravo=%+v, want one tooling hold for the operator", holds, hold)
 				}
 			})
 		})

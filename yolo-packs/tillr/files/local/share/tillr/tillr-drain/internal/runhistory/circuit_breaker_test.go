@@ -206,72 +206,87 @@ func TestReadCircuitBreakerStatesAcquitsStaleBaseGateNoVerdict(t *testing.T) {
 	defer st.Close()
 
 	baseAt := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
-	// Four exited-1 runs with a gate:no-verdict refusal would trip the 4-attempt ceiling.
-	// Only the stale-base run whose gate verdict passed is acquitted; the control runs charge.
-	itemIDs := []string{"item-stale-pass", "item-stale-fail", "item-no-stale"}
-	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
-		for _, itemID := range itemIDs {
-			for i := 1; i <= 4; i++ {
-				rid := "run-" + itemID + "-" + string(rune('0'+i))
-				ts := baseAt.Add(time.Duration(i) * time.Minute)
+	// Only the conjunction of stale base, no-verdict refusal, and passing
+	// gate verdict acquits the run and its spend. Check each prefix, not just
+	// the final hold, so a missed charge cannot cancel a duplicate charge.
+	cases := []struct {
+		id, verdict      string
+		stale, noVerdict bool
+	}{
+		{"item-stale-pass", "pass", true, true},
+		{"item-stale-fail", "fail", true, true},
+		{"item-no-stale", "", false, true},
+		{"item-fresh-pass", "pass", false, true},
+		{"item-stale-candidate-refusal", "pass", true, false},
+	}
+	var itemIDs []string
+	for _, tc := range cases {
+		itemIDs = append(itemIDs, tc.id)
+	}
+	for i := 1; i <= 4; i++ {
+		ts := baseAt.Add(time.Duration(i) * time.Minute)
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, tc := range cases {
+				rid := fmt.Sprintf("run-%s-a%d", tc.id, i)
 				if _, err := tx.Exec(
-					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq)
-					 VALUES (?, ?, 'lane-1', 'agy', ?, 1, ?, ?, '[]', ?)`,
-					rid, itemID, run.StateExited, ts.UnixMilli(), ts.Add(time.Second).UnixMilli(), i,
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+					 VALUES (?, ?, 'lane-1', 'agy', ?, 1, ?, ?, '[]', ?, 100)`,
+					rid, tc.id, run.StateExited, ts.UnixMilli(), ts.Add(time.Second).UnixMilli(), i,
 				); err != nil {
 					return err
 				}
-				objID := rid
+				causes := "[]"
+				if tc.noVerdict {
+					causes = `[{"cause":"gate:no-verdict"}]`
+				}
 				if _, err := tx.Append(event.Event{
-					Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &objID,
-					Payload: []byte(`{"item_id":"` + itemID + `","step":"gate","refusal_causes":[{"cause":"gate:no-verdict"}]}`),
+					Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &rid,
+					Payload: fmt.Appendf(nil, `{"item_id":%q,"step":"gate","refusal_causes":%s}`, tc.id, causes),
 					At:      ts,
 				}); err != nil {
 					return err
 				}
-				if itemID == "item-no-stale" {
-					continue
+				if tc.verdict != "" {
+					if _, err := tx.Append(event.Event{
+						Kind: storelog.GateVerdictKind, ObjectType: "run", ObjectID: &rid,
+						Payload: fmt.Appendf(nil, `{"result":%q}`, tc.verdict), At: ts,
+					}); err != nil {
+						return err
+					}
 				}
-				result := "pass"
-				if itemID == "item-stale-fail" {
-					result = "fail"
-				}
-				if _, err := tx.Append(event.Event{
-					Kind: storelog.GateVerdictKind, ObjectType: "run", ObjectID: &objID,
-					Payload: []byte(`{"result":"` + result + `"}`), At: ts,
-				}); err != nil {
-					return err
-				}
-				if _, err := tx.Append(event.Event{
-					Kind: staleBaseRecordedKind, ObjectType: "run", ObjectID: &objID,
-					Payload: []byte(`{"run_id":"` + rid + `","item_id":"` + itemID + `"}`), At: ts,
-				}); err != nil {
-					return err
+				if tc.stale {
+					if _, err := tx.Append(event.Event{
+						Kind: staleBaseRecordedKind, ObjectType: "run", ObjectID: &rid,
+						Payload: fmt.Appendf(nil, `{"run_id":%q,"item_id":%q}`, rid, tc.id), At: ts,
+					}); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	var got map[string]CircuitBreakerState
-	if err := st.ReadTx(ctx, func(r *store.Reader) error {
-		var err error
-		got, err = ReadCircuitBreakerStatesForItems(r, itemIDs)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if got["item-stale-pass"].Tripped || got["item-stale-pass"].FailedAttempts != 0 {
-		t.Fatalf("item-stale-pass = %+v, want acquitted (not tripped, 0 failed attempts)", got["item-stale-pass"])
-	}
-	if !got["item-stale-fail"].Tripped || got["item-stale-fail"].TrippedBy != "attempts" {
-		t.Fatalf("item-stale-fail = %+v, want tripped by attempts (a failed gate still charges)", got["item-stale-fail"])
-	}
-	if !got["item-no-stale"].Tripped || got["item-no-stale"].TrippedBy != "attempts" {
-		t.Fatalf("item-no-stale = %+v, want tripped by attempts (no stale base, still charged)", got["item-no-stale"])
+		var got map[string]CircuitBreakerState
+		if err := st.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			got, err = ReadCircuitBreakerStatesForItems(r, itemIDs)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range cases {
+			want, trip := i, ""
+			if tc.id == "item-stale-pass" {
+				want = 0
+			} else if i == 4 {
+				trip = "attempts"
+			}
+			cb := got[tc.id]
+			if cb.ItemID != tc.id || cb.TotalAttempts != want || cb.FailedAttempts != want || cb.CumulativeTokens != int64(100*want) || cb.Tripped != (trip != "") || cb.TrippedBy != trip || cb.Reset != (CircuitBreakerReset{}) {
+				t.Fatalf("%s after run %d = %+v, want %d charged attempts, %d tokens, trip %q and no reset", tc.id, i, cb, want, 100*want, trip)
+			}
+		}
 	}
 }
 

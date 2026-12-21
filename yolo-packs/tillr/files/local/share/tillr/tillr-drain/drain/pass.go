@@ -1029,7 +1029,7 @@ func readInputVersionSnapshot(r *store.Reader) (*inputVersionSnapshot, error) {
 	rows, err = r.Query(`SELECT item_id, run_id, event_seq FROM (
 		SELECT item_id, run_id, event_seq, ROW_NUMBER() OVER (
 			PARTITION BY item_id ORDER BY started_at DESC, event_seq DESC, rowid DESC) AS row_number
-		FROM runs) ranked_runs WHERE row_number = 1`)
+		FROM runs WHERE item_id IS NOT NULL) ranked_runs WHERE row_number = 1`)
 	if err != nil {
 		return nil, err
 	}
