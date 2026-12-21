@@ -25,12 +25,27 @@ type MilestoneCutoff = heavy.MilestoneCutoff
 
 // ReadCutoff reads the milestone cutoff from drain_runtime_config.
 func ReadCutoff(ctx context.Context, storePath string) (CutoffState, error) {
-	return heavy.ReadCutoff(ctx, storePath)
+	if storePath == "" {
+		return CutoffState{}, nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return CutoffState{}, err
+	}
+	defer s.Close()
+	var out CutoffState
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		return ReadCutoffFromReader(r, &out)
+	})
+	return out, err
 }
 
 // ReadCutoffFromReader reads the milestone cutoff inside an existing read transaction.
 func ReadCutoffFromReader(r *store.Reader, out *CutoffState) error {
-	return heavy.ReadCutoffFromReader(r, out)
+	if err := heavy.ReadCutoffFromReader(r, out); err != nil {
+		return err
+	}
+	return refreshOpenMilestoneCutoff(r, out.Cutoff)
 }
 
 // SetCutoff resolves target (item ID, synced ## milestone heading/prefix, or rank
@@ -199,13 +214,9 @@ func resolveMilestoneCutoff(r *store.Reader, target string) (MilestoneCutoff, er
 			if matched, err := matchMilestoneHeading(milestones, norm); err != nil {
 				return MilestoneCutoff{}, err
 			} else if matched != "" {
-				var itemID, rank string
-				err := r.QueryRow(
-					`SELECT item_id, rank FROM items WHERE roadmap_milestone = ? AND rank != '' ORDER BY rank DESC, item_id DESC LIMIT 1`,
-					matched,
-				).Scan(&itemID, &rank)
+				itemID, rank, err := openMilestoneBoundary(r, matched)
 				if errors.Is(err, sql.ErrNoRows) {
-					return MilestoneCutoff{}, fmt.Errorf("cutoff: milestone %q has no ranked items", matched)
+					return MilestoneCutoff{}, fmt.Errorf("cutoff: milestone %q has no open ranked items", matched)
 				}
 				if err != nil {
 					return MilestoneCutoff{}, err
@@ -232,6 +243,37 @@ func resolveMilestoneCutoff(r *store.Reader, target string) (MilestoneCutoff, er
 		}, nil
 	}
 	return MilestoneCutoff{}, fmt.Errorf("cutoff: --stop-after %q did not match any item, synced milestone, or valid rank token", target)
+}
+
+// openMilestoneBoundary selects the last live member of a milestone. Roadmap ranks
+// form an r- namespace; if present, legacy placement ranks cannot move that boundary
+// into a different namespace and accidentally lift later-milestone work into range.
+func openMilestoneBoundary(r *store.Reader, milestone string) (string, string, error) {
+	var itemID, rank string
+	err := r.QueryRow(
+		`SELECT item_id, rank FROM items
+WHERE roadmap_milestone = ? AND rank != ''
+  AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')
+ORDER BY CASE WHEN rank GLOB 'r-*' THEN 0 ELSE 1 END, rank DESC, item_id DESC LIMIT 1`,
+		milestone,
+	).Scan(&itemID, &rank)
+	return itemID, rank, err
+}
+
+func refreshOpenMilestoneCutoff(r *store.Reader, cutoff *MilestoneCutoff) error {
+	if cutoff == nil || cutoff.Kind != "milestone" || cutoff.Milestone == "" {
+		return nil
+	}
+	itemID, rank, err := openMilestoneBoundary(r, cutoff.Milestone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cutoff.ItemID = itemID
+	cutoff.Rank = rank
+	return nil
 }
 
 func matchMilestoneHeading(milestones []string, norm string) (string, error) {

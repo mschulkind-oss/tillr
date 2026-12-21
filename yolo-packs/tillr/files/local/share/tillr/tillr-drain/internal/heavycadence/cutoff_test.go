@@ -9,6 +9,97 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestMilestoneCutoffUsesOpenRankedMembers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const milestone = "Milestone 2: Active consumers"
+	const laterMilestone = "Milestone 4: Later work"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range []struct {
+			id, state, rank, milestone string
+		}{
+			{"item-open-first", "in-queue", "r-00070", milestone},
+			{"item-open-boundary", "blocked", "r-00080", milestone},
+			{"item-open-legacy-rank", "in-queue", "z0000000", milestone},
+			{"item-closed-boundary", "landed", "r-00090", milestone},
+			{"item-later-milestone", "in-queue", "r-00090", laterMilestone},
+			{"item-legacy-rank", "in-queue", "z0000000", laterMilestone},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,rank,roadmap_milestone) VALUES(?,?,?,?,?,?)`,
+				row.id, row.id, "in-queue", 1, row.rank, row.milestone); err != nil {
+				return err
+			}
+			if row.state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, row.state, row.id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	cutoff, _, err := SetCutoff(ctx, storePath, "Milestone 2", "operator", "alice", time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cutoff.ItemID != "item-open-boundary" || cutoff.Rank != "r-00080" {
+		t.Fatalf("initial cutoff = %+v, want current open boundary item-open-boundary at r-00080", cutoff)
+	}
+
+	if err := func() error {
+		s, err := store.Open(ctx, storePath, false)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-open-boundary'`)
+			return err
+		})
+	}(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := ReadCutoff(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Cutoff == nil || state.Cutoff.ItemID != "item-open-first" || state.Cutoff.Rank != "r-00070" {
+		t.Fatalf("refreshed cutoff = %+v, want remaining open boundary item-open-first at r-00070", state.Cutoff)
+	}
+}
+
+func TestMilestoneCutoffRejectsMilestoneWithoutOpenRankedMembers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,rank,roadmap_milestone) VALUES('closed','closed','in-queue',1,'r-00010','Empty milestone')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='closed'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if _, _, err := SetCutoff(ctx, storePath, "Empty milestone", "operator", "alice", time.Now(), nil); err == nil {
+		t.Fatal("expected error for milestone without open ranked members")
+	}
+}
+
 func TestMilestoneCutoffStoreRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
