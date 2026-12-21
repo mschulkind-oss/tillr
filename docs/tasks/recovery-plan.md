@@ -6,14 +6,14 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-21, Batch 4, Trial 3 from `2ba67054`: three of five checks pass.** [One of two requests landed](#trial-3-audit). Pause new dispatch. The coordinator should route the foreign-child test for a focused replay and collect consumer results for tasks 2 through 10. Keep both retry breakers in place.
+**2026-12-21, revision based on `c4cc13d4`, [Batch 5](#batch-5-repair-trunk-and-diagnose-the-held-front-of-the-queue).** The loop is live but starved. The last completed heavy proof failed 36 tests. None of the 62 admitted queued items can start. The coordinator should route trunk repair and the highest-ranked hold investigations together. Preserve the running proof, keep the breakers and whale conflicts in place, and pause new trial dispatch. Three of five contract checks pass.
 
-Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not invoke recovery mode, authorize a restart or change queue policy.
+Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not authorize a restart, a retry or a change to queue policy.
 
 ## End-State Contract
 
 - [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs. [Trial 3: one of two](#trial-3-audit) on 2026-12-21, timed before dispatch.
-- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). [Zero of nine confirmed](#trial-3-audit) on consumer builds as of 11:58 UTC.
+- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). [Zero of nine confirmed](#after-trial-3-what-reached-trunk) on consumer builds as of 15:48 UTC.
 - [x] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs. Passed on the [crowded fixture](#crowded-fixture), 2026-12-21.
 - [x] **Unattended recovery.** Replay the rejected judge, stale conflict retry, lost candidate, abandoned worker slot and resolved blocker. Each progresses automatically or stops once with the true reason and next actor. No repeated operator retry. [Five replays passed](#batch-4-verification), 2026-12-21.
 - [x] **Honest status.** One inspection of a fixed snapshot reconciles ordinary and express capacity, live workers, triage, examinations, ready work, cutoff exclusions, capacity waits and genuine blockers. A previous crash cannot flag the healthy session as stuck. [Event 291180](#store-fence-replay) reconciled these counts and labeled old exits historical, 2026-12-21.
@@ -326,47 +326,97 @@ Attempt 2 passed review but `go-edges` failed on trunk (`trunk-already-red`, 306
 
 **Consumer delivery, 11:58 UTC:** Repeated the [Flapboard list and show checks](#publication-and-consumer-replays). All ten resolved threads still ended with tillr's comments. The only report updated since 10:34 UTC concerned a between-node rebase loop, outside the nine. Zero confirmed consumer replays, six needed.
 
-## Root Causes (Verified vs. Suspected)
+### After Trial 3: what reached trunk
 
-### Verified in the baseline store and code, 2026-12-21
+**2026-12-21 UTC.** Repeated both trial joins and checkpoint probes with the stated sequence and time fences. Same finals and misses, still **one of two in each hour**. Using time alone also counts the placement updates at 301327, 301328 and 306429. Do not move either start. From the end of Trial 3 through event 322019, the landing join returned only two generated repairs (313632 and 313725). Neither finishes a trial request.
 
-**One alert rewrote 649 other ranks.** At 03:16:34 UTC the alert router added `item-request-fce7bd8f56` at event 280068. The next 650 distinct items all changed rank under `tillr-alert-route`, including that one target. Admission rose to 509. At 03:19:30 UTC another 439 updates restored roadmap ranks and admission fell to 114. The conflict write-scope item moved from `r-03040` to `lsd9scyy` and back. Compare membership at each step, not just the endpoints.
+At `c4cc13d4`, `git log -n 30 --oneline` and `git reflog -n 17 --format='%h %gs' main` showed **15 cherry-picks and two automated landings** after `7dba79b4`. The following work changed the running build, not the delivery score:
 
-Run these queries through the same read-only connection. The first compares each update with its last recorded rank. The second traces the example. The last checks the current milestone endpoint and its competing rank.
+| Change | Effect and limits |
+| --- | --- |
+| Closing verdict instructions `fa6127b1`, template grants `2ba67054`, edge inputs `7a4911c8`, run-specific cleanup `7dba79b4` | The schema instructions address an extra verdict field, not the missing judgment context below. The stager candidate still needs its own sandbox replay. The cleanup change landed for Trial 3, not a green proof. |
+| Rebase and collection `3417a0e7`, review output and tooling accounting `0ee22029`, collection interlock `53b8e21e` | The reporting consumer, forms-auto-qa, still saw the rebase loop after two upgrades. Do not repeat a collection-only fix. The Trial 3 audit itself landed as `cc0e5f71`. |
+| Tip suite declaration `12c1496e`, serialized replay output `aa5fef6e` | These are the two generated landings above. Both rolls failed the scenario suite (313945, 314253). The second produced another parked fixer. |
+| Ephemeral returns `380d300c`, mirror `f45f6ccf`, cold checkout test `1ad865cf`, finish returns before collection `b3f9f909`, ignore retired successors `5322a791` | The test preceded the implementation. The next forms-auto-qa report confirmed collection and scratch improvements but still reported rebase repeats and a read-only review path. |
+| Verdict reprompt and session reset `b830ffde`, record conflicts despite old refusals `c8acc567` | Addresses the next two reports. No subsequent successful replay in that reporting thread at inspection. |
+| Explicit design retry for raised `f16279e5` and answered `b80ba1e9` conflicts, restart from base `7459d57a`, mirror `c4cc13d4` | At 15:34:30 UTC yolo-jail reported clearing four missing-work faults, one accepted design retry and a restart on `c4cc13d4`. Helped there. Neither intervention authorizes a local release or proves automatic recovery. |
 
-```sql
-WITH prior AS (
-  SELECT object_id, max(seq) AS last_seq, json_extract(payload,'$.rank') AS old_rank
-  FROM events WHERE seq < 280069 AND kind IN ('item.add','item.update')
-    AND json_type(payload,'$.rank') IS NOT NULL GROUP BY object_id
-)
-SELECT json_extract(payload,'$.placed_by'), count(DISTINCT object_id),
-       sum(old_rank != json_extract(payload,'$.rank'))
-FROM events JOIN prior USING(object_id) WHERE seq BETWEEN 280069 AND 280718 GROUP BY 1;
-SELECT seq, object_id, json_extract(payload,'$.rank') FROM events
-WHERE object_id='item-conflict-answer-write-scope-base-caw1'
-  AND seq BETWEEN 279628 AND 281365 ORDER BY seq;
-SELECT item_id, state, rank, roadmap_milestone FROM items
-WHERE roadmap_milestone LIKE 'Milestone 2:%' OR rank='r-00090' ORDER BY rank DESC;
+**Consumer count, 15:48 UTC:** `flapboard list --project tillr --limit 1000 --json` returned 443 reports (126 triaged, three in progress); `flapboard attention --for tillr` returned no pending attention. `flapboard show <id> --json` on the ten [original threads](#publication-and-consumer-replays) still ended with tillr's 06:35 comments. **Zero of nine confirmed.** The directory, collection and explicit recovery confirmations above are outside the nine. Route tasks 2, 3, 4 and 7 to forms-auto-qa, 5 to yolo-jail, 6 and 8 to matt-pi, 9 and 10 to Flapboard. Require the reporting project to supply the revision, command and observed result.
+
+**Task 17, 14:47 to 15:47 UTC:** the hour probe returned 23 misses, longest streak three, zero fence timeouts and zero open-reader samples. Zero overlapping finished `run-%` intervals, worker starts, gates, updates or landings. Two build starts inside the hour. This idle hour cannot replace the [loaded comparison](#full-checkpoint-hours). `why` also shows a design conflict on `item-request-784e090fc3`: preserve an atomic planning snapshot versus splitting reads over 250 ms. Measure before proposing either a consistency change or a new limit.
+
+### Why there is no ready pair
+
+**2026-12-21, 15:47 to 15:51 UTC (10:47 to 10:51 AM EST).** Use the operating checkout and rolled binaries. Match `--version` and digest to `drain.build-started` (321418, `c4cc13d4`). The unversioned launcher instead reported the closed `r-00090` endpoint and 98 admitted. `tillr-view running --json` at 321940 showed a live loop, ordinary 0/4, express 0/2 and zero examinations. `dispatch-scope --status --json` returned `all`.
+
+```sh
+store=.tillr/state.db
+policy=$(tillr-drain config --store "$store" | awk '$1=="active_policy" {print $2; exit}')
+tillr-view running --store "$store" --json
+tillr-drain cutoff --store "$store"
+uvx vantage-check index --format json | tillr-drain why --store "$store" --questions-index - --policy "$policy" --above-cutoff --json
 ```
 
-`git grep -nE 'insertionKeys|milestoneCutoffHold|resolveDynamicMilestoneCutoff|resolveMilestoneCutoff|isWorkThenJudgeRejected|isWorkThenJudgeNormalFailure|acquireHeavyCheckSlot|func Classify|observeCutoffStalled' 2946ab60 -- tools` locates the mechanisms:
+- **Rank counts:** `cutoff` listed 97 admitted (62 in queue and 35 blocked), 548 behind. Rebuild with `SELECT item_id,state FROM items WHERE state IN ('in-queue','blocked') AND rank <= 'r-00080'`, including empty ranks as `cutoffAdmissionBreakdown` does.
+- **Dispatch counts:** `why` at 322019 matched the reasons at 321952 without policy. Compare `rows[].item_id` with that query. Remove the unranked icebox goal monitor (`why --json item-design-design-tillr-goal-monitor` marks it behind). Add eight heavy repairs and seven slow checks above the boundary by exemption. The result is **111: 85 stuck, 26 dependency or other `blocked` reasons, zero ready, running or waiting for capacity**. Use the reason prefix before the first colon, not `status_bucket`.
+- **All 62 queued rows are held:** 40 breakers, nine blocked by other work (including the five bridge successors), six open questions, two missing run links, two unjudged runs, one tooling obstacle, one repeated infrastructure failure and one candidate mismatch. A larger pool cannot help.
+- **The other 49 planner rows have stored state `blocked`:** 23 whale conflicts, two more breakers, 17 `blocked` reasons, two each for access, design conflict and repeated infrastructure failure, one unread answer. Rank `000` belongs to five parked trunk fixers. The next ranked part and ordinary trial request both have breakers.
 
-- In `place.go`, when a gap, tied run and unranked tail all fail, `insertionKeys` allocates eight-digit keys for the **entire** list. Placement writes every changed key. `milestoneCutoffHold` compares ranks even for ranked express requests outside the milestone. Moving unrelated ranks changes admission without changing policy.
-- Both milestone lookup at configuration and refresh on read select the highest ranked member regardless of state. The closed heavy-red design at `r-00090` ties a Milestone 4 item. The last open bridge slice is `r-00080`.
-- Both judge rejection helpers require the literal `work-then-judge`. The standard rejection test passes but does not exercise `work-then-judge-long`. `acquireHeavyCheckSlot` creates shared slots under the Git common directory, which requires write access there.
-- `running.go` counts leased lanes together. `cutoffsplit.Classify` puts ordinary capacity holds in its default stuck bucket. `observeCutoffStalled` rereads membership and checks declines per plan inside a read transaction.
+### Hold inventory at event 322019
 
-### Suspected, with a way to disprove each claim
+**2026-12-21 UTC.** For each `why` row join `runs.item_id` to `events.object_id` by run ID, also reading item events and `drain.refusal` by `payload.item_id`. Use `ReadCircuitBreakerStatesForItems` for generation, reset and acquittal boundaries. The groups below route investigations by observed failure, not by presumed blame. Numbers after a slash are event sequences, not commit IDs. A historical refusal can precede the current generation.
 
-- The exhausted-gap fallback explains the alert's eight-digit ranks. Replay the recorded order in task 1 and trace the branch. The event history proves the rewrite, not which branch executed.
-- A parked call may still reserve a timed-out slot. The fifth admission in task 2 would disprove that on this revision. Likewise, do not assume the existing retired-check handling fails until task 5 reproduces the replay.
-- Other readers may delay write-ahead log (WAL) checkpoints. The post-roll misses rule out the cutoff change as sufficient. Compare the same hour probe after measuring planner and reconciliation reads separately; overlapping readers alone do not prove causation.
-- These failures may explain lost output together. Only the final unattended pair can show whether the repairs restore delivery.
+**42 breakers.** `CircuitBreakerState.Reason` displayed 18 failure-limit only, 15 token-limit only, three both, two non-convergence only, two non-convergence plus tokens, one design/review loop only and one loop plus non-convergence and tokens. The limits are four failures, 15 million tokens, five non-converging attempts and two design/review cycles. A token stop need not include even one failed build. The reason can omit non-convergence once failures reach four.
 
-## Next Batches
+| Investigation group | Members and representative evidence | Required disposition before any new attempt |
+| --- | --- | --- |
+| Trunk or gate interference (4) | Trial 2 split-call part / 304976, `item-request-5280dc9a36` / 282984, `item-design-design-external-ticket-bridge` / 283316, `item-request-2b64d60e83` / 306857 then 307762 | Compare the preserved candidate and repaired base under the same checks. Separate acquitted failures from remaining review and offer defects. A trunk pass alone cannot release these. |
+| Possibly superseded (2) | `item-external-ticket-bridge-etb3` / 19677 and `item-request-d46f08af71` / 50524 have final receipts despite being queued | Compare the landed artifact and current criteria, revision and later reopen history. Reconcile proved coverage or isolate remaining scope, never build twice from the receipt alone. |
+| Scope, definition or conflict (9) | `item-request-b386e52b3e`, `item-request-d718d5a217`, `item-request-c71e401abe`, `item-request-63eae344c7`, `item-request-4c731bde3f` hit question write boundaries (238159, 205308, 245085, 238682, 94516). `item-request-9c6c4ff9e3`, `item-request-8f1fb234dd` hit document conflicts (211837, 206793). `item-request-9037ee2f79` raised a definition conflict (206102); `item-request-25fb184e21` returned no next actor (293412). | Resolve the specific scope or decision, check current document and tool permissions and require a bounded answer with an actor. Keep real owner questions open. |
+| Offer or missing output (9) | `item-request-dcc8b11abf`, `item-request-f86af83cb9` used invalid criterion IDs (221936, 193661). `item-request-095a17f17a` lacked design output (153277). `item-request-a0f70d0112`, `item-request-e74d3e3c0f`, `item-request-fc711d36f9` lacked a new commit (111585, 111694, 207310). `item-request-8c2e8d06a5`, `item-request-b9a7dfb04a`, `item-request-0623aa73d7` named invalid trunk checks (103039, 153339, 91731). | Replay the actual brief and offer validator against staged base and HEAD. Correct misleading instructions or the candidate. A request to deflake a test is not proof the test caused the stop. |
+| Review findings or missing tests (18) | `item-request-4b46912f16`, `item-request-97f4ea51fe`, `item-request-834d5b7abc`, `item-request-d90c81823f`, `item-request-64b2e14b62`, `item-request-15cf247408`, `item-request-eaa7205bbc`, `item-graduate-design-tillr-state-machines`, `item-request-c600f92353`, `item-request-24f5fb7436`, `item-request-f78dfc2d6c`, `item-request-803cc96647`, `item-request-b8764e8944`, `item-request-8c1a074f21`, `item-request-e5f84ddd65`, `item-request-dd859be8b5`, `item-request-1bd7540caa`, `item-request-ada707c6c6`. Examples: missing dispatch regression (202323), excessive shim exception (127442), contradictory brief (162981). | Replay each disputed criterion against current trunk and the last judged candidate. Separate product defects, outdated tests, already landed fixes and invalid criteria. Require a failing case and correction, or contrary evidence for a mistaken finding. |
 
-Run four batches in order. Each has six independent assignments. Use the existing worker where one is active. Verify before patching, especially for already landed fixes. A matched reproduction that passes needs publication and evidence, not another implementation. Reuse the named requests. Where only a case is named, search for existing work before filing anything.
+**23 `conflict-whale` rows.** Inspect `why` text and the originating `item.conflict`, not just the waiting actor. These are objections, not independent proof of a flake.
+
+| Group | Evidence and disposition |
+| --- | --- |
+| Five scenario fixers | `fixer-main-` suffixes `a28fdd9b8272`, `c283d14d2760`, `d684389f10c9`, `7dba79b4d04b`, `aa5fef6e7587` match roll failures 301065, 302273, 304476, 307840, 314253. Each lacked a named failing case. Preserve separate tips until a common reproducer and proof cover each. |
+| Eight heavy repairs | Whole-check gate, drain and tillr-gate objections lack a named case or usable lane command. The docs check reports a forbidden lifecycle recipe. Signature repairs for gate, tillr-gate and tillr-item report denied reads; tillr-trace reports a non-reproducing cohort selection failure. Require the original detached sandbox and matched control. Fix declarations or fixtures only after locating the difference. |
+| Eight slow checks | `go-affected`, `go-build`, `go-edges`, `go-vet`, `documents`, `go-test-tillr-run`, `go-test-tillr-view`, `go-test-tillr-watch`. Reports include mismatched profiles, wall-only overruns and whole-suite costs. Bind profile to run and input, compare CPU and wall separately and correct unsupported criteria before assigning a speedup. |
+| Two generated defects | `defect-c4939c707a79` claims work already present; `defect-b8b4d76541d9` lacks a reproducible shim-compatible criterion. Verify the former against current HEAD and require a sanctioned reproducer for the latter. Neither is a blind retry. |
+
+**Remaining 46 rows.** This accounts for every other primary reason at the same watermark. Match the unique `item-part-` prefixes below to full row IDs before opening their evidence. Multiple holds can coexist. Recompute after any change.
+
+| Rows | Evidence to resolve, without clearing unrelated waits |
+| --- | --- |
+| 9 queued dependency waits | Follow `item-external-ticket-bridge-etb4` through `etb8` back to the `etb3` receipt conflict. Trace `item-part-f505dd3a` via `item-part-32d70990` to `item-request-fc4dfae20a`, `item-tillr-queue-rescue-qr1b` to `qr1`, and `item-request-808b0f1952` to `item-request-9c6c4ff9e3`. Require proof at the upstream item. |
+| 10 blocked split parents | Verify open or closed required parts on `item-request-dd2d7427c9`, `item-request-5bf5fd044e`, `item-request-e27b1fce13`, `item-request-e317b5c634`, `item-request-975fd07805`. For the other five, separate the three [judgment failures](#verified-on-the-stalled-path-2026-12-21) from incomplete coverage (`item-request-61ed1486be`, 179509) and a missing extension (`item-request-121ded3e24`, 228490). Require a valid parent verdict, not a parts count. |
+| 7 explicit stops or surfaced blockers | Respect spend and operator stops on `item-part-23f58bcc`, `item-request-1029d07285`, `item-request-a395d73890`. Compare repeated no-op or review evidence on `item-request-c52ca99aeb` and `item-request-71f1ab68f8`. Replay the original trunk check or deadline on `item-part-a8d843b2` and `item-request-5fb19f7b56`. |
+| 9 question and design waits | Require the actual answer for `item-request-d5dfda9253`, `item-request-8ecfeed7dc`, `item-request-e46c083dd9`, `item-part-0dff1d0a`, `item-request-b61df3dad0`, `item-request-6994a2f85b`. Distinguish an unread answer (`item-request-5755458555`) from design choices about planner consistency (`item-request-784e090fc3`) and proof lag (`item-request-de064804f5`). |
+| 6 infrastructure or access holds | Probe the missing log and temporary space for `item-request-847be7709d` and `defect-bac86813aa55`, the rebase command for `item-request-4a20dbfeea` and the repeated endings for `item-request-aa1990427d`, `item-request-526e1de8fd`, `item-graduate-design-statemap-liveness`. Require a changed condition and successful bounded probe. |
+| 5 missing or inconsistent outcomes | Recover run links for `defect-c90e7811e137` and `item-request-92ac9125b2`, judgments for `item-request-fcd7065a00` and `item-request-93683f4b59`, and compare the recorded candidate with the lane for `item-design-tasks-reliability-roadmap-audit`. Preserve conflicting artifacts. |
+
+### Heavy proof and ignored alarms
+
+**2026-12-21, 15:51 UTC.** `tillr-view statusline` showed `red 1d` and one alarm. `git rev-parse refs/tillr/green` gave `36cfeaa445c0`, proved December 10 at 05:44:51 UTC. The keeper's `loop: green=` line showed 274h7m40s since proof, 358 landings since green, 49 disabled, no unavailable checks and `heavy=running`. Split `failing=` on commas and compare with `why.trunk.failing_checks[].check_id`: identical **36**. These belong to the last completed red proof, **not** 36 fresh failures on the running tip.
+
+Read `drain.heavy-progress` in event order by `payload.tip_sha`, then inspect the failed `checks` of the matching `heavy.json` and the original shard output, not just the individual replay summaries. The proofs for `7dba79b4`, `3417a0e7` and `c8acc567` ended cancelled (310064, 310746, 321416). The completed `0ee22029` proof ended red at 313366. On `c4cc13d4` the proof started at 321433, passed `go-test-tillr` at 321843 and was still running `go-test-tillr-drain` at 322140 (15:55:43 UTC). At 16:00 UTC the keeper still reported `heavy=running` for that build. Preserve the result before any planned restart. Recheck against the current tip after any advance.
+
+| Completed proof | Observed failures |
+| --- | --- |
+| `tillr/scenario` (1) | `TestScenarioTrunkFixer` missed the `fixer-hold` barrier. This is a named failure, unlike the separate roll timeouts. |
+| `tillr-drain/drain` (32) | Includes two cutoff strings with an extra marker, two child tests scanning NULL as an item ID, fixer grouping and release assertions, conflict and split transitions, sandbox scratch denial, timeouts and the history regression below. The [replay assignments](#batch-5-repair-trunk-and-diagnose-the-held-front-of-the-queue) partition all 32 by file. |
+| `tillr-gate` (3) | `TestEdgesFileHonestAndEnvRead` disputed the stager template declarations, `TestCheckDeclarationsCoverSelectionInputs` found missing hooks coverage and `TestResolveLandlockEdgePathsGrantsRepoGateNoPythonHooks` could not read the edge file. |
+
+**Reproduced on `c4cc13d4`:** `GOMAXPROCS=2 go -C tools/tillr-drain test -v -count=1 ./drain -run '^TestWhyDoesNotScaleWithFinishedHistory$'` failed with 487 versus 753 SQL rows for five versus 100 finished items. Both used 286 queries, one event row and three open items. Heavy failures 308985, 311814 and 320983 name the same test. A diagnostic `go test -overlay` added a stack sample at every successful `countingRows.Next` in `tools/tillr/store/read_counters.go`. Differencing stacks between `measureWhy` counter reads accounted for **all 266 extra rows**: 95 items, 95 runs and 76 receipts through `whyInternal`, `AssessSnapshot`, `ReadSnapshot`. This is not a wall-clock flake.
+
+**The operator signal did not prove action.** The owner reports recurring healthy check-ins while new tickets displaced repairs. That is a report, not a measured 20-minute cadence. The configured health cadence is two minutes. `why` listed five episodes under `unsettled-watch-alerts`: cutoff stall, proof lag, temporary space, saved work and resolution elsewhere after a run. The first two were uninvestigated in `alert_episodes`. The stall resolved at 321443 and reopened for the thirteenth occurrence at 321844. Escalation 321845 already included blocked fixers.
+
+Group `whale.duty.delivered` by `payload.payload.responsibility` and `payload.decision` in events 321418 through 322039: eight drain-health and two trunk-roll escalations, 91 urgent watch notices. `SELECT count(*) FROM whale_duty_progress` returned zero. `SELECT max(seq) FROM events WHERE kind='loop.cycle.closed'` returned 283949. Neither a scheduler record nor an alert wake proves that a human or agent received a briefing, acted or closed a verified check-in.
+
+### Earlier batch assignments and results
+
+Batches 1 through 4 are the historical work orders. Their open boxes preserve missing or failed evidence. Do not redispatch them. Use the dated results above for later publication and replay evidence.
 
 **File key:** all paths start in `tools/`. `D/` means `tillr-drain/drain/`, `P/` means `tillr-drain/internal/planner/`, `I/` means `tillr-item/item/`. A bare filename inherits the preceding directory in its row. `+` marks a new test file. Each row owns only its listed files within that batch. Serialize integration and generated pack updates. If work crosses a boundary, stop and have the investigator revise the assignment first.
 
@@ -430,11 +480,114 @@ Run four batches in order. Each has six independent assignments. Use the existin
 
 - [ ] **After:** Replay all six and run the unattended pair for 60 minutes. Record the landing rows, exclusions and any stalled transition. Check every contract result, not just the last batch. **Result, 2026-12-21:** [six focused replays passed](#batch-4-verification), but [no pair was ready](#trial-admission). The [later hour](#loaded-output-hour) returned zero landings. The store candidate stopped on red trunk and the scout answer lacked a next actor. The busy-process watchdog also failed in the candidate gate. [Trial 2](#trial-2-audit) and [Trial 3](#trial-3-audit) each landed one of two named requests. Keep this check open until both land in one qualifying hour.
 
+## Root Causes (Verified vs. Suspected)
+
+### Verified in the baseline store and code, 2026-12-21
+
+**One alert rewrote 649 other ranks.** At 03:16:34 UTC the alert router added `item-request-fce7bd8f56` at event 280068. The next 650 distinct items all changed rank under `tillr-alert-route`, including that one target. Admission rose to 509. At 03:19:30 UTC another 439 updates restored roadmap ranks and admission fell to 114. The conflict write-scope item moved from `r-03040` to `lsd9scyy` and back. Compare membership at each step, not just the endpoints.
+
+Run these queries through the same read-only connection. The first compares each update with its last recorded rank. The second traces the example. The last checks the current milestone endpoint and its competing rank.
+
+```sql
+WITH prior AS (
+  SELECT object_id, max(seq) AS last_seq, json_extract(payload,'$.rank') AS old_rank
+  FROM events WHERE seq < 280069 AND kind IN ('item.add','item.update')
+    AND json_type(payload,'$.rank') IS NOT NULL GROUP BY object_id
+)
+SELECT json_extract(payload,'$.placed_by'), count(DISTINCT object_id),
+       sum(old_rank != json_extract(payload,'$.rank'))
+FROM events JOIN prior USING(object_id) WHERE seq BETWEEN 280069 AND 280718 GROUP BY 1;
+SELECT seq, object_id, json_extract(payload,'$.rank') FROM events
+WHERE object_id='item-conflict-answer-write-scope-base-caw1'
+  AND seq BETWEEN 279628 AND 281365 ORDER BY seq;
+SELECT item_id, state, rank, roadmap_milestone FROM items
+WHERE roadmap_milestone LIKE 'Milestone 2:%' OR rank='r-00090' ORDER BY rank DESC;
+```
+
+`git grep -nE 'insertionKeys|milestoneCutoffHold|resolveDynamicMilestoneCutoff|resolveMilestoneCutoff|isWorkThenJudgeRejected|isWorkThenJudgeNormalFailure|acquireHeavyCheckSlot|func Classify|observeCutoffStalled' 2946ab60 -- tools` locates the mechanisms:
+
+- In `place.go`, when a gap, tied run and unranked tail all fail, `insertionKeys` allocates eight-digit keys for the **entire** list. Placement writes every changed key. `milestoneCutoffHold` compares ranks even for ranked express requests outside the milestone. Moving unrelated ranks changes admission without changing policy.
+- Both milestone lookup at configuration and refresh on read select the highest ranked member regardless of state. The closed heavy-red design at `r-00090` ties a Milestone 4 item. The last open bridge slice is `r-00080`.
+- Both judge rejection helpers require the literal `work-then-judge`. The standard rejection test passes but does not exercise `work-then-judge-long`. `acquireHeavyCheckSlot` creates shared slots under the Git common directory, which requires write access there.
+- `running.go` counts leased lanes together. `cutoffsplit.Classify` puts ordinary capacity holds in its default stuck bucket. `observeCutoffStalled` rereads membership and checks declines per plan inside a read transaction.
+
+### Verified on the stalled path, 2026-12-21
+
+**The drain can land without repairing the proof.** `tillr-drain config` reported post-gate, tip base and `decouple_trunk=true` (120 minutes or 30 commits). Under [normal heavy policy](../reference/heavy-gate-decoupling-and-release-mode.md), a failed scheduled suite creates repair work, not a universal merge lock. A milestone cutoff is not release stabilization. Direct cherry-picks do not traverse the drain at all. Neither route proves the tip. A running or cancelled proof cannot advance `refs/tillr/green`. Keep that distinction: the [36 failures](#heavy-proof-and-ignored-alarms) need repair, but the [111 holds](#why-there-is-no-ready-pair) explain the empty lanes.
+
+**The highest-ranked repairs cannot execute their brief.** `fileScenarioRollTrunkFailure` passes `scenario-suite` and `GateOutcome{RepairDetail: detail}` without structured checks. For `fixer-main-7dba79b4d04b`, event 307840 captured a package timeout, 307881 named tooling, and 307883 recorded the objection: empty checks, 301.592 seconds, a `launchDrainOnWorld` wait stack and no named test. The lane cannot run the whole package. Five filings left five blocked items, not five repairs. `trunk-red-no-repair` treats adding a fixer as a match even if it subsequently parks. `drain-slot-idle` watches for ready work, not zero eligibility. The separate cutoff alarm actually fired.
+
+**Judgment context is lost.** Both shard parts landed (297024, 298766), but `closing-item-request-3f468ef455-1` exited normally and failed validation at 298840: empty amendment instead of `amend-item-request-3f468ef455-1`. `settleCheck` in `internal/splitclosing/split_closing.go` constructs `item.JudgeOptions` without `AmendmentID` or `EditRevision`. Compare `item-request-e51def143f` (190000, same omission) and `item-request-a20fd3ff98` (201411, edit zero instead of two). Keep the stale-verdict rejection. Separately, `validateLandingOffer` still rejects the same `no_change` staged-base mismatch for the part under `item-request-fc4dfae20a` (292619, 310774, 319650, 321439). A new binary did not settle it.
+
+### Verified gaps in whale check-ins
+
+1. **The scheduler chooses the wrong facts.** In `internal/dutysched/unified.go`, `readFacts` selects up to 100 oldest queued items without a running row. It excludes every blocked fixer and ignores rank and cutoff. The trunk query takes the oldest 100 historical failure or pending events, not the current proof. Both counts were 100 at events 321983 and 322017. `Step` equates empty facts with completion. It evaluates each responsibility separately, without selecting the highest-priority outstanding action across them.
+2. **A successful callback does not mean the operator saw anything.** `startWhaleDutyActor` supplies a `Deliver` function that just returns nil. `Evaluate` sets the quiet period before delivery, then records delivery on nil error. The watch cadence of `1ns` becomes zero milliseconds in `whale_duties`. `git grep -n 'RecordProgress(' -- tools/tillr-drain` found no production caller beyond its definition. This explains the gap between [delivery counts and progress](#heavy-proof-and-ignored-alarms), not what a particular person read through other channels.
+3. **A check-in can miss the priority failure.** The [playbook](../../yolo-packs/tillr/skills/whale/checkin-playbook.md) requires evidence on the top three held items. `evalCorksAudited` in `tools/tillr/loops/verifier.go` accepts nonnegative counts, including zero checked and zero found with an empty action list. It does not reconcile them with the store. `readStatuslineTrunk` looks back only ten progress rows and favors an uncleared fault. The last `drain.heavy-fault` was cleanup event 232528 (December 20, 09:47:43 UTC). `SELECT count(*) FROM events WHERE kind='drain.heavy-fault-cleared' AND seq<=322019` returned zero. That explains `red 1d`, not the age of the last green proof. A current heartbeat proves neither health nor delivery.
+
+### Suspected, with a way to disprove each claim
+
+- The exhausted-gap fallback may explain the baseline rank rewrite. Only a branch trace on the original ordering can distinguish it from another placement path. The crowded fixture passed. Do not reopen the abandoned-slot or retired-check repairs unless their consumer cases fail.
+- Scenario timeouts may share the named barrier failure, and some heavy assertions may be outdated rather than regressions. Compare the named test and active timeout stacks on the same staged binaries. A different blocked test disproves the common cause. Compare each assertion with the owning contract and a failing control before changing it.
+- An old receipt may cover reopened work, or the work may have changed. Compare the request revision and surviving criteria with the landed tree. A new unsatisfied criterion rules out supersession. Likewise, inspect the original staged checkout before blaming collection for the `no_change` mismatch.
+- Reader contention may still explain some misses. Capture timed reads and restart attempts under matching load. Misses without an overlapping reader disprove a reader-only explanation. Do not infer checkpoint health from the freed slot.
+- The missing duty handoff may have let new tickets displace the repairs. Test an attached operator with a fresh ticket, five parked fixers and a restart. If a verified repair remains first and a false healthy report is refused end to end, investigate the other check-in path rather than adding another timer.
+
+## Next Batches
+
+**First restore a green trunk and get admitted work moving.** Keep the [file key](#earlier-batch-assignments-and-results). Within a batch, rows can run in parallel. Outside `tools/`, `root/` means repository root. A read-only assignment has no write set. The cold investigator alone edits this plan. A new failure outside the named files needs a revised assignment, not an improvised patch. Preserve the running proof and all held candidates.
+
+### Batch 5: Repair trunk and diagnose the held front of the queue
+
+- [ ] **Before:** Save the current proof's terminal result or explicit interruption, failing IDs and logs by tip. Reproduce each failure and freeze the [hold inventory](#hold-inventory-at-event-322019) with the same policy. **Partial, 2026-12-21:** 36 failures on `0ee22029`, history regression reproduced on `c4cc13d4`, five parked fixers, zero ready. The tip proof was still running at 322140. Start read-only diagnosis now, not a second heavy run.
+
+| Task | Files | Finish condition |
+| --- | --- | --- |
+| 25. Make scenario failures actionable. | `tillr-roll/roll/roll.go`, `roll_test.go`, `D/post_landing.go`, `post_landing_roll_test.go`, `tillr-drain/internal/runhistory/refusal_cases.go`, `D/refusal_cases_test.go` | Replay the five roll failures. Preserve test identity, timeout and a sanctioned focused command through the staged fixer evidence. An ambiguous package timeout routes once to tooling with the missing evidence, not another empty fixer. Independently replay `TestScenarioTrunkFixer` against staged binaries. |
+| 26. Bound the `why` read (one drain failure). | `D/why.go`, `why_history_scaling_test.go`, `tillr/statepartition/snapshot.go`, `statepartition_test.go` | Evaluate `ReadSnapshotForItems` with the required dependency and fault roots. Compare with full assessment on contradictory receipts and connected blockers. Same quarantine and rows, no growth in queries, SQL rows or events. Do not remove the safety check. |
+| 27. Verify the three gate failures. | `tillr-gate/goaffected/selection_test.go`, `tillr-gate/shards/landlock_edges_test.go`, `gate/go-test-edges.json`, `gate/checks/go-affected.json`, `gate/checks/go-test-tillr-gate.json` | Replay with and without the detached sandbox. Reconcile actual inputs, both template grants and hook coverage. Prove undeclared paths still fail. Do not grant the repository wholesale. |
+| 28. Separate drain contract drift from regressions (eight cases). | Read only: `D/release_cutoff_dispatch_test.go`, `trunk_test.go`, `trunk_release_test.go`, `fixer_predispatch_test.go` | Replay both cutoff cases, three fixer grouping cases, both release cases and the unpinnable suite using `12c1496e` as a control. Identify intended marker, grouping and base containment for each. |
+| 29. Replay settlement and conflict failures (eleven cases). | Read only: `D/decision_collision_test.go`, `landing_refusal_test.go`, `planned_verify_return_test.go`, `base_advanced_test.go`, `design_repeat_test.go`, `conflict_restart_e2e_test.go`, `conflict_test.go`, `split_call_test.go`, `obstacle_route_test.go`, `working_methods_test.go` | Trace each failed transition, including both split calls, against the landed retry and conflict changes. Name the first divergent decision and owning file for each. |
+| 30. Replay lifecycle and environment failures (twelve cases). | Read only: `D/lane_children_test.go`, `killed_worktree_add_test.go`, `why_stuck_run_test.go`, `store_busy_test.go`, `stop_continuation_test.go`, `receipt_budget_test.go`, `timeout_budget_test.go`, `start_version_test.go`, `window_start_test.go`, `rolling_stall_test.go`, `dirty_interrupted_test.go` | Include both NULL scans. Compare shard and isolated execution, permissions, lease state and deadlines. Preserve raw failures even when a focused test passes. |
+| 31. Audit every admitted hold, in rank order. | Read only: `tillr-drain/internal/runhistory/repeated_ending.go`, `P/plan.go`, `D/retries.go`, `trunk.go`, `trunk_release.go` and the store | For each of 42 breakers and 23 whale conflicts, identify triggering generation, actual causes, candidate and base, contrary evidence, next actor and permitted disposition. Reconcile the other 46 rows by dependency, owner question, resource, missing evidence or failed transition. Start with rank `000` and both trial blockers. Return the first independent consumer work that can safely progress. |
+| 32. Collect consumer evidence now. | Read only: original threads and task 2 through 10 files above | Obtain the [nine consumer results](#after-trial-3-what-reached-trunk) or name the missing evidence and reporting project for each. Keep collection independent of proof runtime. |
+
+- [ ] **After:** Reconcile all 36 names and any new tip failures against identical checks. Record pass, reproducible defect or unresolved discrepancy per case. Require the three repairs above to pass their matched controls and all 111 rows to have an evidenced next actor. A cold investigator must assign any remaining red cases by exact production and test file before proceeding. Do not turn a missing replay into a pass.
+
+### Batch 6: Recover held work and enforce priority at check-in
+
+- [ ] **Before:** Capture the first failed transition for each row below on the combined revision, plus the active proof, highest ranks and real responder state. Replay the [ignored alarms](#heavy-proof-and-ignored-alarms) with a new ticket arriving, then detach and restart the responder. Record what the operator actually receives, not just `delivered` events.
+
+| Task | Files | Finish condition |
+| --- | --- | --- |
+| 33. Restore split judgment context. | `tillr-drain/internal/splitclosing/split_closing.go`, `split_closing_test.go`, `D/split_closing_test.go` | Bind amendment and edit revision to what the judge saw at start, carry them through restart and settlement. Replay `item-request-3f468ef455`, `item-request-e51def143f`, `item-request-a20fd3ff98`; accept unchanged valid verdicts, reject intervening edits. Preserve `c5`. Missing extension output (`item-request-121ded3e24`) and invalid coverage (`item-request-61ed1486be`) must still hold. |
+| 34. Recover the original offer, not a replacement. | `D/landing_call.go`, `landing_call_test.go` | Replay the `item-request-fc4dfae20a` part with the recorded call, staged base and worktree. Settle once if valid or stop once naming the mismatch and actor across restart. Preserve unknown edits. |
+| 35. Verify both trial candidates in isolation. | Read only: `tillr-run/run/children_test.go`, `gate-timing-declarations.json`, `D/stage.go`, `stager_bridge.go`, `tillr-drain/internal/stager/readonly_brief.go`, `readonly_brief_test.go` (last two on the preserved part) | Use [attempt four](#trial-3-audit) and the candidate from 304867. Show bounded child reply under early exit and either notification order, valid criterion IDs, and the split-brief cases under `go-affected --landlock`. If still red, return the failing case for a repair assignment. Neither breaker is released by the replay. |
+| 36. Make the priority decision from current facts. | `tillr-drain/internal/dutysched/unified.go`, `unified_test.go`, `plan.go`, `plan_test.go` | Use current proof, admitted ranks, ready and live counts, blocked fixers, unsettled alerts and last evidenced advance. Coalesce by responsibility. At the next safe boundary put unowned trunk repair and starved admission ahead of routine ticket interrupts. Name the highest blocker, actor, next action, plan revision and age. Preserve pressure across restart and unrelated progress. |
+| 37. Deliver to a real responder. | `D/post_landing.go`, `post_landing_test.go`, `tillr-drain/internal/dutysched/scheduler.go`, `scheduler_test.go`, `tillr-watch/wait.go`, `+wait_duty_test.go` | Replace the no-op with the existing foreground path. A receiver test observes one actionable handoff per unchanged escalation, none when absent. Failed delivery stays outstanding. Record progress only on a fact advancing that subject. Acknowledgment, ticket arrival and repeated polls neither clear nor flood it. |
+| 38. Keep the stall visible. | `tillr-watch/rules/trunk-red-no-repair.toml`, `tillr-watch/trunk_red_no_repair_rule_test.go`, `tillr-watch/rules/drain-cutoff-stalled.toml`, `tillr-watch/drain_cutoff_stalled_rule_test.go`, `tillr-view/statusline.go`, `statusline_test.go` | A filed but blocked fixer is not a moving repair. Preserve or renew escalation on non-progress. Distinguish stale fault, last completed proof and current run after more than ten progress events. Show starvation with zero ready and actionable holds; intentional pauses and an empty queue are controls. |
+| 39. Refuse a false healthy check-in. | `root/config/tillr/loops/periodic-checkin.json`, `tillr/loops/verifier.go`, `verifier_test.go`, `builtin_loops_test.go`, `root/yolo-packs/tillr/skills/whale/checkin-playbook.md` | Require a current watermark, proof state, top held IDs, role and readiness counts, unsettled alerts, named action and evidence of change or escalation. Verify against store facts. Refuse zero-audit, stale, unrelated or healthy claims on a red or starved snapshot. Permit an honest degraded report without closing the outstanding duty. |
+
+- [ ] **After:** Independently replay all cases, including a real attached check-in through the verifier. Demonstrate a named admitted item moving from corrected hold to normal dispatch and a new run or settlement event without altering priority. Recheck that unrelated holds remain. Record a completed green heavy proof for the integrated tip, `refs/tillr/green` at that tip, the roll result, and the disabled list with no failures hidden by new exclusions. A running proof, green subcheck or named repair alone does not pass. Do not stall independent repairs or consumer verification while the proof runs.
+
+### Batch 7: Measure unattended delivery and checkpoint load
+
+- [ ] **Before:** On the proved version record two independent, actually ready consumer requests, active policy, cutoff, store watermark and UTC start before either dispatch. Save the task 2 through 10 scorecard and the baseline concurrency and writes. No eligible pair means no trial.
+
+| Task | Files | Finish condition |
+| --- | --- | --- |
+| 40. Verify output. | Read only: `D/why.go`, `tillr-view/running.go`, store | Run the [hour probe](#what-is-not-working--dated-evidence) and trace both parents through the normal gate. Two distinct final consumer landings inside 60 minutes, no intervention. |
+| 41. Verify task 17 separately. | Read only: `D/pass.go`, `why_cutoff_split_test.go`, `tillr/store/read_counters.go`, store and WAL headers | Use the [overlap method](#full-checkpoint-hours) with five workers and comparable writes. Report seconds at five versus 163, updates versus 1,951, misses, streaks, fence timeouts, reader ages and WAL reuse. Replay the 650-item observer at no more than 250 ms. A lighter hour stays unmatched. |
+| 42. Verify consumer delivery. | Read only: task 32 evidence and original threads | Match at least six distinct consumer passes to published fixes and resolved reports. Do not count the two slot reports twice or substitute unrelated confirmations. |
+
+- [ ] **After:** Publish the dated joins, exclusions, matched load and per-task scorecard here. Recheck all five contract outcomes and leave task 17 open without a comparable hour. Recheck the current proof and the next duty after the trial. A miss requires a new cold investigation, not another unchanged hour.
+
 ## Evaluation Protocol & Stop Rules
 
 1. **Before every batch**, record `git rev-parse HEAD`, deployed revision, time, workload and the actual failing or already passing cases. Preserve the original hour. Use isolated fixtures for mutating reproductions. Workers run `go test -count=1 -run '<case>' <package>` from the owning module, naming each test and checking that it ran. Follow [operating rulings](../reference/operating-rulings.md) and [landing principles](../design/landing-principles.md). Focused checks do not replace delivery gates.
 2. **After every landing group**, an independent verifier repeats the same cases on the landed revision and checks the published consumer path. Record date, command, result, before/after delta, unresolved cases and next actor. For delivery credit add the reachable fix, publication proof, reproduction and resolution against the task number. A cold investigator commits those results in What We Have Tried and both batch checkboxes **before** the coordinator releases the next group. Leave failed checks open.
 3. **For the output trial**, keep the cutoff. Check `tillr-drain dispatch-scope --status --json` and confirm both named requests are admitted and ready. If authorized to narrow the trial, use `dispatch-scope --only` with explicit `--deps --safety-repairs`. The pool does not override the cutoff. Start the clock before dispatch. Join the hour's landing rows to the named run histories and count only distinct trial IDs with `kind=final`, `result=landed` through normal automation. No manual retry, dependency deletion, state flip or hand-landing. An idle or assisted window is invalid.
-4. **Stop immediately** on a safety regression, missing evidence, conflicting assignment or repeated unchanged failure. Do not reset a breaker to get another attempt. Do not count occupied lanes, triage or commits as output. Do not bulk-close blocked items, duplicate requests or wait for a full clean run, keeper refresh or green-reference catch-up to start a focused reproduction. Defer bridge, installer, benchmark, documentation and broad rewrite work without deleting it. Keep actual trunk safety repairs in scope.
-5. **If a batch misses its check**, pause and send the first failed transition to a new cold investigator. **Zero landings in a valid hour means the recovery failed.** One falls short: identify the stalled item and transition and re-plan before another trial. Even two cannot compensate for another failed contract check. After interruption the coordinator must never diagnose or re-plan inline.
-6. **Retire only after all five pass.** Record the proof, graduate protections into code, tests and reference docs and remove temporary controls with approval. If recovery mode is active, its director still owes the owner a convergence report and the owner declares exit. Then delete this plan and its inbound links.
+4. **No blind release.** A whale conflict or breaker requires an item-specific record of cause, corrected input or landed fix, matched replay, remaining scope, cost boundary and authorized next actor. Keep it held if any part is missing. Never bulk retry, override a real question or treat a new build as a disposition. Follow the [duty design](../design/ticket-triage-and-whale-duties.md): finish the bounded action, then take the highest-pressure repair. Do not preempt workers, reorder the roadmap, impose a new merge lock or add a second timer.
+5. **Stop immediately** on a safety regression, missing evidence, conflicting assignment or repeated unchanged failure. Do not reset a breaker to get another attempt. Do not count occupied lanes, triage or commits as output. Do not bulk-close blocked items, duplicate requests or wait for a full clean run, keeper refresh or green-reference catch-up to start a focused reproduction. Defer bridge, installer, benchmark, documentation and broad rewrite work without deleting it. Keep actual trunk safety repairs in scope.
+6. **If a batch misses its check**, pause and send the first failed transition to a new cold investigator. **Zero landings in a valid hour means the recovery failed.** One falls short: identify the stalled item and transition and re-plan before another trial. Even two cannot compensate for another failed contract check. After interruption the coordinator must never diagnose or re-plan inline.
+7. **Retire only after all five pass.** Also require the matched task 17 hour, current trunk proof and priority replay. Record the proof, graduate protections into code, tests and reference docs and remove temporary controls with approval. Report the results and obtain owner sign-off. Then delete this plan and its inbound links.
