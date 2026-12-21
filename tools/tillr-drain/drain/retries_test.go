@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -82,6 +83,129 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 	})
 	if conflictCount != 2 {
 		t.Fatalf("conflict event count = %d, want 2 (raised/design then re-raised/design)", conflictCount)
+	}
+}
+
+func TestAuthorizeRetryClearsOnlyRetryOwnedBlockedState(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name         string
+		setup        func(*testing.T, refusalLoopFixture, *Loop, string, string)
+		wantState    string
+		wantWaiter   string
+		wantDispatch bool
+	}{
+		{
+			name: "retry-owned verifier hold",
+			setup: func(t *testing.T, f refusalLoopFixture, l *Loop, id, runID string) {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := item.SetState(ctx, tx, id, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "owner", Reason: "retry required"}); err != nil {
+						return err
+					}
+					_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: id, RunID: runID, Reason: reasonVerifyTriage, Detail: "verifier repeat needs retry"})
+					return err
+				})
+			},
+			wantState:    StateInQueue,
+			wantDispatch: true,
+		},
+		{
+			name: "open owner question survives",
+			setup: func(t *testing.T, f refusalLoopFixture, l *Loop, id, runID string) {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := item.SetState(ctx, tx, id, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "owner", Reason: "owner question"}); err != nil {
+						return err
+					}
+					return item.RecordConflict(tx, item.Conflict{
+						ConflictID: "conflict-owner-question", ItemID: id, RunID: runID,
+						Text: "May the API change?", Status: "question", WaitingOn: "owner",
+						QuestionRef: "docs/design/question.md#OQ-1", QuestionHead: "head", QuestionRunID: runID,
+					}, l.cfg.Now())
+				})
+			},
+			wantState:  StateBlocked,
+			wantWaiter: "owner",
+		},
+		{
+			name: "unmet dependency survives",
+			setup: func(t *testing.T, f refusalLoopFixture, l *Loop, id, _ string) {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-blocker','Blocker',?,?)`, StateInQueue, l.cfg.Now().UnixMilli()); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES(?, 'item-blocker', 'blocked_by')`, id); err != nil {
+						return err
+					}
+					_, err := item.SetState(ctx, tx, id, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "item:item-blocker", Reason: "needs dependency"})
+					return err
+				})
+			},
+			wantState:  StateBlocked,
+			wantWaiter: "item:item-blocker",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, id := provenanceFixture(t, true, "build the thing")
+			runID := "run-retry-blocked"
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(
+					`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,artifact_refs,started_at,finished_at) VALUES(?,?, 'lane-1','fixture',?,0,'[]',1,1)`,
+					runID, id, run.StateExited,
+				)
+				return err
+			})
+			tc.setup(t, f, l, id, runID)
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := AuthorizeRetry(ctx, tx, RetryRequest{
+					ItemID: id, RunID: runID, By: "operator", Why: "authorized retry", At: l.cfg.Now().Add(time.Second),
+				}); err != nil {
+					return err
+				}
+				var state string
+				if err := tx.Reader().QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+					return err
+				}
+				if state != tc.wantState {
+					t.Fatalf("state inside retry transaction = %q, want %q", state, tc.wantState)
+				}
+				var retries int
+				if err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM retries WHERE item_id=? AND supersedes_run_id=?`, id, runID).Scan(&retries); err != nil {
+					return err
+				}
+				if retries != 1 {
+					t.Fatalf("retry authorizations inside transaction = %d, want 1", retries)
+				}
+				return nil
+			})
+
+			var state string
+			var waiting *item.WaitingOn
+			fixtureRead(t, f, func(r *store.Reader) error {
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+					return err
+				}
+				var err error
+				waiting, _, err = item.ReadWaitingOn(r, id)
+				return err
+			})
+			if state != tc.wantState {
+				t.Fatalf("state after retry = %q, want %q", state, tc.wantState)
+			}
+			if tc.wantWaiter == "" {
+				if waiting != nil {
+					t.Fatalf("released item still has waiting_on = %+v", waiting)
+				}
+			} else if waiting == nil || waiting.Waiter != tc.wantWaiter {
+				t.Fatalf("waiting_on = %+v, want waiter %q", waiting, tc.wantWaiter)
+			}
+			if tc.wantDispatch {
+				decision := decisionFor(t, l, id).decision
+				if decision.Action != ActionDispatch && decision.Action != ActionRetry {
+					t.Fatalf("authorized retry is not runnable: %+v", decision)
+				}
+			}
+		})
 	}
 }
 

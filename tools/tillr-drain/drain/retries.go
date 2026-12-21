@@ -522,7 +522,16 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	}
 	releaseBlocked := false
+	retryOwnsBlockedWait := true
 	if state == lc.Blocked {
+		waiting, _, err := item.ReadWaitingOn(tx.Reader(), req.ItemID)
+		if err != nil {
+			return Retry{}, readFailure(err)
+		}
+		if waiting != nil && strings.HasPrefix(waiting.Waiter, "item:") {
+			retryOwnsBlockedWait = false
+		}
+
 		// A run that ended on an obstacle-owner hold leaves its item blocked on the owner
 		// with no conflict to close. The retry answers that hold, so the item returns to
 		// the queue even when a verify-triage fault names the same run.
@@ -533,6 +542,11 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		conflicts, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return Retry{}, readFailure(err)
+		}
+		if c, ok := conflicts[req.ItemID]; ok && c.Status == "question" {
+			// A published owner question remains a separate human decision. Authorizing
+			// the preceding retry cannot answer or clear it.
+			retryOwnsBlockedWait = false
 		}
 		if staleConflict != nil {
 			// The owner hold is cleared with the stale conflict superseded: it is closed
@@ -567,14 +581,14 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 					}
 				}
 			}
-		} else if triage.Reason != reasonVerifyTriage || ownerHeld {
+		} else if retryRouteOut.ClearFault || triage.Reason != reasonVerifyTriage || ownerHeld {
 			releaseBlocked = true
 		}
 	}
 	// A split parent waiting on its parts stays blocked on waiting_on.source="split": the
 	// retry is recorded above, and the split closing check releases the hold it names.
 	// checkSplitMove refuses a move of such a parent back to the queue.
-	if (state == StateInProgress || releaseBlocked) && !splitHeld {
+	if (state == StateInProgress || (releaseBlocked && retryOwnsBlockedWait)) && !splitHeld {
 		if _, err := item.SetState(ctx, tx, req.ItemID, lc.Ready, at); err != nil {
 			return Retry{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
 		}
