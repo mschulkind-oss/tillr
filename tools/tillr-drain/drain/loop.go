@@ -2903,7 +2903,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			// on a cold lane, before the judge can prepare its own inputs.
 			// A split-part taking the donor whole also needs the donor candidate
 			// staged onto the lane before its evaluator runs.
-			if !l.nonLanding && decision.Workflow != nil && decision.NodeIndex > 0 && !decision.WorkflowRestart && len(decision.ReusedNodes) == 0 && !decision.FreshNodeStage {
+			if !l.nonLanding && decision.Workflow != nil && decision.NodeIndex > 0 && !decision.WorkflowRestart && len(decision.ReusedNodes) == 0 && !decision.FreshNodeStage && !freshConflictReturn(decision) {
 				handled, rebaseErr := l.betweenNodeRebaseTrunkGreen(ctx, &decision, nil, mainSHA, result)
 				if rebaseErr != nil {
 					if holdErr := l.holdStageFailed(ctx, decision, "between-node rebase", rebaseErr); holdErr != nil {
@@ -3187,7 +3187,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				continue
 			}
 			spec.InputPaths = paths
-			if !revertedSession {
+			if !revertedSession && !freshConflictReturn(decision) {
 				spec.Continue = spec.Continue || (decision.NodeIndex > 0 && !freshRetry && !freshCandidateReturn && decision.RetryCandidate == nil) || decision.WorkflowRestart
 			}
 			if decision.NodeIndex >= 1 && spec.KeptHeadSHA == "" &&

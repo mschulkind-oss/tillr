@@ -457,14 +457,21 @@ func TestRunPrioritizesTerminalWorktreesOverLargerHeldWorktrees(t *testing.T) {
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES
- ('item-held','held','in-queue',1),('item-ready','ready','in-queue',1),('defect-closed','closed','in-queue',1)`); err != nil {
+ ('item-held','held','in-queue',1),('item-ready','ready','in-queue',1),('defect-closed','closed','in-queue',1),('defect-live','live','in-queue',1)`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='defect-closed'`); err != nil {
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id IN ('defect-closed','defect-live')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES
- ('run-defect-closed','defect-closed','defect-closed','test','paused',1,0)`); err != nil {
+ ('run-defect-closed','defect-closed','defect-closed','test','paused',1,0), ('run-defect-live','defect-live','defect-live','test','running',1,0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, PRIMARY KEY(item_id, attempt, node_id))`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES
+ ('defect-closed',1,'build','run-defect-closed','running'),('defect-live',1,'build','run-defect-live','running')`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO holds(hold_id,item_id,state,cause,authorized_mover,created_at,updated_at)
@@ -478,6 +485,7 @@ func TestRunPrioritizesTerminalWorktreesOverLargerHeldWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed := addWorktree(t, root, filepath.Join(laneRoot, "defect-closed"), env)
+	live := addWorktree(t, root, filepath.Join(laneRoot, "defect-live"), env)
 	held := addWorktree(t, root, filepath.Join(laneRoot, "item-held"), env)
 	ready := addWorktree(t, root, filepath.Join(laneRoot, "item-ready"), env)
 	if err := os.WriteFile(filepath.Join(held, "payload.bin"), make([]byte, 64*1024), 0o644); err != nil {
@@ -493,8 +501,8 @@ func TestRunPrioritizesTerminalWorktreesOverLargerHeldWorktrees(t *testing.T) {
 	}
 	opts.MaxItemsPerPass = 0
 	rep, err = Run(ctx, noPendingCheckouts, opts)
-	if err != nil || len(rep.Errors) != 0 || dirExists(held) || !dirExists(ready) {
-		t.Fatalf("pressure GC must remove the held checkout but retain the ready one: err=%v report=%+v", err, rep)
+	if err != nil || len(rep.Errors) != 0 || dirExists(held) || !dirExists(ready) || !dirExists(live) {
+		t.Fatalf("pressure GC must remove the held checkout but retain ready and live checkouts: err=%v report=%+v", err, rep)
 	}
 }
 

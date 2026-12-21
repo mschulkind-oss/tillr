@@ -1575,14 +1575,16 @@ func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, d
 	if spec != nil && spec.KeptHeadSHA != "" {
 		candidates = append(candidates, spec.KeptHeadSHA)
 	}
-	if decision.ItemID != "" {
-		candidates = append(candidates, itemPinRef(decision.ItemID))
-	}
 	if decision.NodeBaseSHA != "" {
 		candidates = append(candidates, decision.NodeBaseSHA)
 	}
 	if prevRunID != "" {
 		candidates = append(candidates, "refs/tillr/runs/"+prevRunID)
+	}
+	// The item's mutable pin may belong to an earlier refused attempt. Prefer
+	// the checkout bound to this node or its predecessor when one is available.
+	if decision.ItemID != "" {
+		candidates = append(candidates, itemPinRef(decision.ItemID))
 	}
 	var restoreHead string
 	for _, ref := range candidates {

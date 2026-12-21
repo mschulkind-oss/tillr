@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -464,8 +465,9 @@ func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
 func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *testing.T) {
 	ctx := context.Background()
 	const itemID = "item-custom-flows-live-e2e-bench-cfb0"
-	const priorRun = "run-" + itemID + "-a1-n1"
-	const successorRun = "run-" + itemID + "-a1-n2"
+	const priorRun = "run-" + itemID + "-a23-n1"
+	const successorRun = "run-" + itemID + "-a23-n2"
+	const returnedRun = "run-" + itemID + "-a30-n1"
 	f, l := passFixture(t, itemID)
 	l.cfg.ItemWorktrees = true
 	l.currentPolicy().Seats = map[string]string{"build": "fixture"}
@@ -512,12 +514,12 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 	}
 
 	node := Decision{Action: ActionDispatch, Reason: "workflow-next-node", ItemID: itemID, LaneID: itemID,
-		Attempt: 1, Workflow: &wf, NodeIndex: 1, NodeStartRunID: priorRun, NodeBaseSHA: conflicting,
+		Attempt: 23, Workflow: &wf, NodeIndex: 1, NodeStartRunID: priorRun, NodeBaseSHA: conflicting,
 		RunRequest: &run.Request{RunID: successorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture", WorkingDir: WorktreeDir},
 	}
-	claimSuccessor := func(tx *store.Tx) error {
+	claimSuccessor := func(tx *store.Tx, parentRun string) error {
 		at := l.cfg.Now()
-		if err := appendEffect(tx, nodeAdvancedKind, successorRun, pendingWork{Decision: node, BaseSHA: base, Ready: true, ParentRunID: priorRun}, at); err != nil {
+		if err := appendEffect(tx, nodeAdvancedKind, successorRun, pendingWork{Decision: node, BaseSHA: base, Ready: true, ParentRunID: parentRun}, at); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, successorRun, pendingWork{Decision: node, BaseSHA: tip, Ready: true}, at); err != nil {
@@ -531,6 +533,10 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 		if _, err := tx.Exec(`UPDATE items SET workflow='two-piece@v1' WHERE item_id=?`, itemID); err != nil {
 			return err
 		}
+		// A previously completed run (not the latest ending) owns attempt 29.
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,?,?,'fixture','exited',1,2,1)`, "run-"+itemID+"-a29-n1", itemID, itemID); err != nil {
+			return err
+		}
 		producer := node
 		producer.NodeIndex, producer.NodeStartRunID, producer.NodeBaseSHA = 0, "", base
 		producer.RunRequest = &run.Request{RunID: priorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture"}
@@ -541,10 +547,10 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 		if err := applyTerminal(tx, run.Record{RunID: priorRun, ItemID: itemID, LaneID: itemID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: ts, FinishedAt: ts, EndCause: run.EndNormalExit}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,1,'piece1',?,'passed'),(?,1,'piece2',?,'running')`, itemID, priorRun, itemID, successorRun); err != nil {
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,23,'piece1',?,'passed'),(?,23,'piece2',?,'running')`, itemID, priorRun, itemID, successorRun); err != nil {
 			return err
 		}
-		return claimSuccessor(tx)
+		return claimSuccessor(tx, priorRun)
 	})
 
 	if staged, cancelled, err := l.stageAssignedRun(ctx, node, tip, l.cfg.Now(), &LoopResult{}); err != nil || staged != nil || !cancelled {
@@ -566,14 +572,64 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 		return err
 	})
 
-	// Before the next planning read, the background GC sees an idle returned lane
-	// under pressure next to terminal defect worktrees.
-	_, closed, _, _, _ := stageFixtureItemDir(t, f, "defect-closed", "run-defect-closed-a1-n1")
-	_, resolved, _, _, _ := stageFixtureItemDir(t, f, "defect-resolved", "run-defect-resolved-a1-n1")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state=CASE item_id WHEN 'defect-closed' THEN 'closed' ELSE 'resolved-elsewhere' END WHERE item_id IN ('defect-closed','defect-resolved')`)
+	// Even if a different successor already caused a refusal for this run, the
+	// deduplicated refusal must still retract this new claim before cancellation.
+	fixtureWrite(t, f, func(tx *store.Tx) error { return claimSuccessor(tx, priorRun) })
+	if err := l.recordConflict(ctx, Candidate{RunID: priorRun, ItemID: itemID, LaneID: itemID, HeadSHA: conflicting},
+		LandOutcome{ConflictPaths: []string{"base.txt"}}, "", "same candidate", false, &node); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.cancelStaging(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, retired, err := unlaunchedClaimDisposition(r, successorRun)
+		if err == nil && !retired {
+			t.Fatal("deduplicating the refusal left the successor's claim restorable")
+		}
 		return err
 	})
+
+	// Exercise applyPlanRecorded's real collection interlock. The decline cannot
+	// start a run or make its scratch proof of a finished attempt.
+	declinedPlan := mustPlanItem(t, l, itemID)
+	if got := declinedPlan.decision.RunRequest.RunID; got != returnedRun {
+		t.Fatalf("attempt to decline = %s, want %s", got, returnedRun)
+	}
+	unlock, locked, err := lanelock.TryCollect(f.laneRoot, itemID)
+	if err != nil || !locked {
+		t.Fatalf("hold collection stripe: acquired=%v err=%v", locked, err)
+	}
+	generation, observed := "", tip
+	ok, claim, err := l.applyPlanTrunk(ctx, declinedPlan, &observed, l.cfg.Now(), &generation)
+	unlock()
+	if err != nil || ok || claim != nil {
+		t.Fatalf("collection interlock: ok=%v claim=%+v err=%v", ok, claim, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var reason string
+		if err := r.QueryRow(`SELECT json_extract(payload,'$.reason') FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.run_id')=?`, dispatchDeclinedKind, itemID, returnedRun).Scan(&reason); err != nil {
+			return err
+		}
+		if reason != "lane collection in progress" {
+			t.Fatalf("decline for %s = %q", returnedRun, reason)
+		}
+		return nil
+	})
+
+	// Before the next planning read, the background GC sees an idle returned lane
+	// under pressure next to terminal defect worktrees.
+	_, closed, _, _, _ := stageFixtureItemDir(t, f, "defect-3c2697c97dc4", "run-defect-3c2697c97dc4-a1-n1")
+	_, resolved, _, _, _ := stageFixtureItemDir(t, f, "defect-00b9f5b6b872", "run-defect-00b9f5b6b872-a1-n1")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=CASE item_id WHEN 'defect-3c2697c97dc4' THEN 'closed' ELSE 'resolved-elsewhere' END WHERE item_id IN ('defect-3c2697c97dc4','defect-00b9f5b6b872')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE node_runs SET outcome='running' WHERE item_id IN ('defect-3c2697c97dc4','defect-00b9f5b6b872')`)
+		return err
+	})
+	returnedScratch := filepath.Join(laneDir, "scratch", returnedRun, "stage-output.txt")
+	writeCollectFile(t, returnedScratch, strings.Repeat("a", 5400))
 	l.cfg.WorktreeDiskBudgetOverride = 1
 	l.runWorktreeCollection(ctx)
 	for _, gone := range []string{closed, resolved} {
@@ -585,25 +641,40 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 		t.Fatalf("returned worktree was collected: %v\n%s", err, report.String())
 	}
 
+	if _, err := os.Stat(returnedScratch); err != nil {
+		t.Fatalf("scratch for the unlaunched return was collected: %v\n%s", err, report.String())
+	}
+
 	// A drain upgraded mid-livelock can still have the pre-fix cancellation's
 	// replayed node-advanced event. Even cold, that claim must not restore the pin.
 	runGit(t, f.root, "worktree", "remove", "--force", worktree)
-	fixtureWrite(t, f, claimSuccessor)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// An intervening read-only node can own the handoff without owning its
+		// checkout. The recorded input SHA, not the handoff's run ID, was refused.
+		node.NodeStartRunID = ""
+		return claimSuccessor(tx, "run-"+itemID+"-a23-reader")
+	})
 	if staged, cancelled, err := l.stageAssignedRun(ctx, node, tip, l.cfg.Now(), &LoopResult{}); err != nil || staged != nil || !cancelled {
 		t.Fatalf("stage pre-fix replay: staged=%+v cancelled=%v err=%v\n%s", staged, cancelled, err, report.String())
 	}
 	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
 		t.Fatalf("pre-fix replay restored the refused checkout: %v", err)
 	}
+	// Latest trunk differs from the proved base. A conflict return must not
+	// be offered on green or carry the predecessor's NodeBaseSHA into staging.
+	l.gatePolicy.LaneBase = "green"
+	runGit(t, f.root, "update-ref", "refs/tillr/green", base)
 	plan := mustPlanItem(t, l, itemID)
 	d := plan.decision
-	if d.NodeIndex != 0 || d.Returned == nil || d.Returned.RunID != priorRun || d.Returned.Cause != RefusalConflict {
+	if d.RunRequest.RunID != returnedRun || d.NodeIndex != 0 || d.Returned == nil || d.Returned.RunID != priorRun || d.Returned.Cause != RefusalConflict {
 		t.Fatalf("next plan did not return to the producer: %+v", d)
 	}
-	generation := ""
-	ok, claim, err := l.applyPlanTrunk(ctx, plan, &tip, l.cfg.Now(), &generation)
+	ok, claim, err = l.applyPlanTrunk(ctx, plan, &tip, l.cfg.Now(), &generation)
 	if err != nil || !ok || claim == nil {
 		t.Fatalf("claim returned producer: ok=%v err=%v\n%s", ok, err, report.String())
+	}
+	if claim.BaseSHA != tip || claim.Decision.NodeBaseSHA != tip {
+		t.Fatalf("return claimed from stale base: base=%q node=%q want=%q", claim.BaseSHA, claim.Decision.NodeBaseSHA, tip)
 	}
 	staged, cancelled, err := l.stageAssignedRun(ctx, claim.Decision, claim.BaseSHA, l.cfg.Now(), &LoopResult{})
 	if err != nil || staged == nil || cancelled {
@@ -612,7 +683,7 @@ func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *tes
 	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != tip {
 		t.Fatalf("returned producer HEAD = %s, want %s", got, tip)
 	}
-	if strings.Contains(report.String(), "lane collection in progress") || strings.Count(report.String(), "before between-node rebase") != 1 {
+	if strings.Count(report.String(), "lane collection in progress") != 1 || strings.Count(report.String(), "before between-node rebase") != 1 {
 		t.Fatalf("production trace repeated or blocked dispatch:\n%s", report.String())
 	}
 }
@@ -757,12 +828,13 @@ func TestStageDispatchesBetweenNodeRebaseRecoversMissingWorktree(t *testing.T) {
 		laneDir := l.laneDirPath(c.LaneID)
 		target := l.laneTarget(c.LaneID)
 
-		// Node 0 commits piece1.txt on oldBase and pins the item head.
+		// Leave the mutable item pin on an earlier candidate. Recover the
+		// newer checkout bound to the successor instead.
 		writeForkFile(t, filepath.Join(target, "piece1.txt"), "piece 1\n")
 		runGit(t, target, "add", "piece1.txt")
 		runGit(t, target, "commit", "-qm", "feat: piece 1")
 		p1Head := runGit(t, target, "rev-parse", "HEAD")
-		runGit(t, f.root, "update-ref", itemPinRef(c.ItemID), p1Head)
+		runGit(t, f.root, "update-ref", itemPinRef(c.ItemID), c.HeadSHA)
 
 		// Trunk advances and trunk-green.json records green-advanced.
 		writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")

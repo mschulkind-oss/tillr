@@ -733,6 +733,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 			rows.Close()
 		}
 
+		endedRunsOfTerminalItems := map[string]bool{}
 		// Runs
 		if hasTable(r, "runs") {
 			rows, err := rowsForLane(`SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, '') FROM runs`, ` WHERE lane_id = ?1 OR item_id = ?1`)
@@ -757,6 +758,8 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					if itemID != "" {
 						snap.activeItems[itemID] = true
 					}
+				} else if snap.terminalItems[itemID] != "" {
+					endedRunsOfTerminalItems[runID] = true
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -817,7 +820,10 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					snap.runItem[runID] = itemID
 				}
 				_, itemTerminal := snap.terminalItems[itemID]
-				if outcome == "" || outcome == "running" || (!itemTerminal && outcome == "interrupted") {
+				// A stale node projection does not outlive its ended run on a
+				// closed item. With no run row it may still be an unlaunched claim.
+				nodeActive := (outcome == "" || outcome == "running") && !endedRunsOfTerminalItems[runID]
+				if nodeActive || (!itemTerminal && outcome == "interrupted") {
 					if itemID != "" {
 						snap.activeLanes[itemID] = true
 						unsettledItems[itemID] = true

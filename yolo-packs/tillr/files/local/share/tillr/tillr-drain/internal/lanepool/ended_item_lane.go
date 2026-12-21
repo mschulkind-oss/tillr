@@ -408,17 +408,24 @@ func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, 
 	}
 	finished := drainmodel.IsStaticTerminalState(itemState)
 
-	rows, err := QueryEndedLaneRows(r, `SELECT run_id, outcome FROM node_runs WHERE item_id = ?`, itemID)
+	rows, err := QueryEndedLaneRows(r, `SELECT n.run_id, n.outcome, EXISTS(
+		SELECT 1 FROM runs r WHERE r.run_id = n.run_id AND r.item_id = n.item_id
+		AND r.state IN ('exited', 'failed-to-start', 'timed-out', 'paused', 'interrupted')
+	) FROM node_runs n WHERE n.item_id = ?`, itemID)
 	if err != nil {
 		return false, err
 	}
 	for rows.Next() {
 		var runID, outcome string
-		if err := rows.Scan(&runID, &outcome); err != nil {
+		var endedRun bool
+		if err := rows.Scan(&runID, &outcome, &endedRun); err != nil {
 			rows.Close()
 			return false, err
 		}
-		if outcome == "" || outcome == "running" || (!finished && outcome == "interrupted") || leasedRunIDs[runID] || activeRunIDs[runID] {
+		// Keep a possibly unlaunched claim, but do not let a stale node
+		// projection outlive its ended run on a closed item.
+		nodeActive := (outcome == "" || outcome == "running") && !(finished && endedRun)
+		if nodeActive || (!finished && outcome == "interrupted") || leasedRunIDs[runID] || activeRunIDs[runID] {
 			rows.Close()
 			return true, nil
 		}

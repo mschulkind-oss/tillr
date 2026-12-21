@@ -597,11 +597,11 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							return itemErr
 						}
 						for _, ps := range itemScratchByLane[laneID] {
-							collectable, _, _, _, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+							collectable, orphaned, _, _, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 							if runErr != nil {
 								return runErr
 							}
-							if !collectable {
+							if !collectable || orphaned {
 								continue
 							}
 							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
@@ -674,11 +674,11 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							return nil
 						}
 						for _, ps := range itemScratchByLane[laneID] {
-							collectable, _, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+							collectable, orphaned, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 							if psErr != nil {
 								return psErr
 							}
-							if !collectable {
+							if !collectable || orphaned {
 								continue
 							}
 							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
@@ -700,7 +700,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					} else {
 						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 					}
-					if !terminal && state == StateInQueue && waitReason == "" {
+					ready := !terminal && state == StateInQueue && waitReason == ""
+					if ready {
 						// A ready lane can be offered or returned to its producer even
 						// when no run or already-computed plan owns it yet.
 						inUse[laneID] = true
@@ -720,11 +721,13 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							if ps.runID == latestRunID {
 								continue
 							}
-							collectable, _, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+							collectable, orphaned, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 							if psErr != nil {
 								return psErr
 							}
-							if !collectable {
+							// A rejected dispatch can leave scratch without a runs row;
+							// the next claim may reuse that run ID.
+							if !collectable || (ready && orphaned) {
 								continue
 							}
 							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{

@@ -1831,7 +1831,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		work := folds.works[d.ItemID]
 		if refs != nil && isDispatch(d) && !d.WorkflowRestart && (work == nil || !work.Ready) {
 			start = &plannedStart{tip: refs.Tip, base: refs.Tip, purePass: refs.PurePass, unprovedSet: refs.UnprovedSet}
-			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) {
+			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) && !freshConflictReturn(d) {
 				var err error
 				start.green, err = refs.Proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 				if err == nil && start.green != "" {
@@ -3081,7 +3081,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					}
 				}
 			}
-			if work != nil && (work.Ready || d.WorkflowRestart) && work.BaseSHA != "" {
+			if !freshConflictReturn(d) && work != nil && !work.Done && (work.Ready || d.WorkflowRestart) && work.BaseSHA != "" {
 				base = work.BaseSHA
 			}
 			if d.BlockConflict != nil {
@@ -3151,7 +3151,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			// A fork's base comes from staging its checkout, not from the trunk observation.
-			if d.Workflow != nil && d.NodeBaseSHA == "" && !evaluatorNode(d) && targetRow.Delivery.ActiveFork() == "" {
+			if d.Workflow != nil && (d.NodeBaseSHA == "" || freshConflictReturn(d)) && !evaluatorNode(d) && targetRow.Delivery.ActiveFork() == "" {
 				d.NodeBaseSHA = base
 			}
 			if d.Workflow != nil {

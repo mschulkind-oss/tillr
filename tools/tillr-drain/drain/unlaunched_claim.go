@@ -193,14 +193,17 @@ func (l *Loop) retirePreviouslyRefusedSuccessor(ctx context.Context, d Decision)
 	}
 	var refused bool
 	err := l.readStore(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`WITH predecessor AS (
-  SELECT json_extract(payload,'$.parent_run_id') AS run_id FROM events
-  WHERE object_type='run' AND object_id=? AND kind IN (?,?) ORDER BY seq DESC LIMIT 1
-)
-SELECT EXISTS(SELECT 1 FROM events e JOIN predecessor p ON e.object_id=p.run_id
+		// The graph parent and the node's checkout source can differ (for example
+		// when a read-only handoff inherited the writer's checkout).
+		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events e
  WHERE e.object_type='run' AND e.kind=? AND json_extract(e.payload,'$.step')=?
- AND e.seq > COALESCE((SELECT MAX(seq) FROM events WHERE object_type='run' AND object_id=p.run_id AND kind=?),0))`,
-			d.RunRequest.RunID, nodeAdvancedKind, graphChangedKind, RefusalKind, RefusalConflict, storelog.CandidateRegateKind).Scan(&refused)
+ AND (e.object_id=? OR e.object_id=(
+   SELECT json_extract(payload,'$.parent_run_id') FROM events
+   WHERE object_type='run' AND object_id=? AND kind IN (?,?) ORDER BY seq DESC LIMIT 1
+ ) OR (?<>'' AND json_extract(e.payload,'$.item_id')=? AND json_extract(e.payload,'$.head_sha')=?))
+ AND e.seq > COALESCE((SELECT MAX(seq) FROM events WHERE object_type='run' AND object_id=e.object_id AND kind=?),0))`,
+			RefusalKind, RefusalConflict, d.NodeStartRunID, d.RunRequest.RunID, nodeAdvancedKind, graphChangedKind,
+			d.NodeBaseSHA, d.ItemID, d.NodeBaseSHA, storelog.CandidateRegateKind).Scan(&refused)
 	})
 	if err != nil || !refused {
 		return false, err

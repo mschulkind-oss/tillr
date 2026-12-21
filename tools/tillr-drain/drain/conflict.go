@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -240,6 +241,12 @@ func (l *Loop) nextItemAttempt(ctx context.Context, itemID string) (int, error) 
 	return next, nil
 }
 
+// A new conflict return starts on trunk even when it resumes a worker's conversation
+// or the producer is not node zero. Later successors can still carry Returned as context.
+func freshConflictReturn(d Decision) bool {
+	return d.Reason == ReasonReturned && !d.WorkflowRestart && d.Returned != nil && d.Returned.Cause == RefusalConflict
+}
+
 // recordConflict appends the `drain.refusal` that says the candidate hit a squash conflict,
 // with its evidence key (conflictEndingKey) and the conflict lines as its detail, and names
 // the fix run that answers it when one was staged. It is the record the identical-repeat
@@ -271,11 +278,15 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	at := l.cfg.Now().UTC()
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	var landingAnswer *landingAnswerPublication
-	err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+	err := storelog.WriteJudgmentTx(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx, seen int) error {
 		if len(successor) > 0 {
 			if err := retireConflictedSuccessor(tx, successor[0], at); err != nil {
 				return err
 			}
+		}
+		// The predecessor may already have a refusal, but each successor has its own claim.
+		if seen > 0 {
+			return nil
 		}
 		if repeated {
 			if candidate.HeadSHA != "" {
