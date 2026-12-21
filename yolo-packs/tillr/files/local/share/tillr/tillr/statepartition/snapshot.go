@@ -317,41 +317,8 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	if have["trunk_proofs"] {
-		if err := each(`SELECT coalesce(trunk_sha,''), proof_epoch, coalesce(state,'') FROM trunk_proofs ORDER BY trunk_sha`, func(rows *sql.Rows) error {
-			var tp TrunkProof
-			err := rows.Scan(&tp.TrunkSHA, &tp.ProofEpoch, &tp.State)
-			s.TrunkProofs = append(s.TrunkProofs, tp)
-			return err
-		}); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	if have["backend_windows"] {
-		hasClosure, err := hasColumn(r, "backend_windows", "closure_state")
-		if err != nil {
-			return Snapshot{}, err
-		}
-		hasGen, err := hasColumn(r, "backend_windows", "window_gen")
-		if err != nil {
-			return Snapshot{}, err
-		}
-		closureExpr := `'closed'`
-		if hasClosure {
-			closureExpr = `coalesce(closure_state,'')`
-		}
-		genExpr := `1`
-		if hasGen {
-			genExpr = `window_gen`
-		}
-		if err := each(`SELECT coalesce(backend,''), `+closureExpr+`, `+genExpr+`, reset_at FROM backend_windows ORDER BY backend`, func(rows *sql.Rows) error {
-			var bw BackendWindow
-			err := rows.Scan(&bw.Backend, &bw.ClosureState, &bw.WindowGen, &bw.ResetAt)
-			s.BackendWindows = append(s.BackendWindows, bw)
-			return err
-		}); err != nil {
-			return Snapshot{}, err
-		}
+	if err := readSharedProofState(r, have, &s); err != nil {
+		return Snapshot{}, err
 	}
 	if have["item_splits"] {
 		if err := each(`SELECT parent_id, statement FROM item_splits`, func(rows *sql.Rows) error {
@@ -398,6 +365,61 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// readSharedProofState reads the trunk proofs and backend windows, which every assessment
+// needs whole: a contradiction in either is a shared fault that halts every item.
+func readSharedProofState(r Reader, have map[string]bool, s *Snapshot) error {
+	each := func(query string, scan func(*sql.Rows) error) error {
+		rows, err := r.Query(query)
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return fmt.Errorf("statepartition: %w", err)
+			}
+		}
+		return rows.Err()
+	}
+	if have["trunk_proofs"] {
+		if err := each(`SELECT coalesce(trunk_sha,''), proof_epoch, coalesce(state,'') FROM trunk_proofs ORDER BY trunk_sha`, func(rows *sql.Rows) error {
+			var tp TrunkProof
+			err := rows.Scan(&tp.TrunkSHA, &tp.ProofEpoch, &tp.State)
+			s.TrunkProofs = append(s.TrunkProofs, tp)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	if have["backend_windows"] {
+		hasClosure, err := hasColumn(r, "backend_windows", "closure_state")
+		if err != nil {
+			return err
+		}
+		hasGen, err := hasColumn(r, "backend_windows", "window_gen")
+		if err != nil {
+			return err
+		}
+		closureExpr := `'closed'`
+		if hasClosure {
+			closureExpr = `coalesce(closure_state,'')`
+		}
+		genExpr := `1`
+		if hasGen {
+			genExpr = `window_gen`
+		}
+		if err := each(`SELECT coalesce(backend,''), `+closureExpr+`, `+genExpr+`, reset_at FROM backend_windows ORDER BY backend`, func(rows *sql.Rows) error {
+			var bw BackendWindow
+			err := rows.Scan(&bw.Backend, &bw.ClosureState, &bw.WindowGen, &bw.ResetAt)
+			s.BackendWindows = append(s.BackendWindows, bw)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReadSnapshotForItems reads a scoped snapshot for itemIDs without scanning finished
@@ -646,6 +668,9 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 				return Snapshot{}, err
 			}
 		}
+	}
+	if err := readSharedProofState(r, have, &s); err != nil {
+		return Snapshot{}, err
 	}
 	if have["item_splits"] {
 		known := map[string]bool{}

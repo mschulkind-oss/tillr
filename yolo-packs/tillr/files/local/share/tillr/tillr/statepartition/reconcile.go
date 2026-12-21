@@ -581,6 +581,56 @@ func AssessSnapshot(r Reader) (BlastRadius, error) {
 	return AssessBlastRadius(s), nil
 }
 
+// AssessSnapshotForItems computes the BlastRadius of itemIDs without scanning finished
+// history. Quarantine flows from a faulty blocker to the items it blocks, so the read also
+// covers every transitive blocker of itemIDs: a blocker's faults are otherwise out of scope.
+func AssessSnapshotForItems(r Reader, itemIDs []string) (BlastRadius, error) {
+	scope, err := blockerClosure(r, itemIDs)
+	if err != nil {
+		return BlastRadius{}, err
+	}
+	s, err := ReadSnapshotForItems(r, scope)
+	if err != nil {
+		return BlastRadius{}, err
+	}
+	return AssessBlastRadius(s), nil
+}
+
+// blockerClosure returns itemIDs plus every item they transitively depend on through blocked_by
+// edges.
+func blockerClosure(r Reader, itemIDs []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	queue := append([]string(nil), itemIDs...)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ? AND kind = 'blocked_by'`, id)
+		if err != nil {
+			return nil, fmt.Errorf("statepartition: %w", err)
+		}
+		for rows.Next() {
+			var by string
+			if err := rows.Scan(&by); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("statepartition: %w", err)
+			}
+			queue = append(queue, by)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("statepartition: %w", err)
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 func withItem(id string, evidence []string) []string {
 	return append([]string{"items:" + id}, evidence...)
 }

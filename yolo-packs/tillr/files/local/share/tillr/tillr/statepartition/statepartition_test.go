@@ -549,3 +549,82 @@ func TestReconcileSplitClosingRunOnBlockedSplitParent(t *testing.T) {
 		}
 	})
 }
+
+func TestReadSnapshotForItemsMatchesFullQuarantine(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// item-ghost is blocked with a running attempt and a final landed receipt: a blocked-with-
+	// running-attempt fault plus a contradictory receipt. item-dep is open and blocked by
+	// item-ghost, so the quarantine must reach item-dep through the blocker edge. item-ghost
+	// is not an open item, so only the dependency closure brings its faults into scope.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		stmts := []string{
+			`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+			`CREATE TABLE item_edges (item_id TEXT NOT NULL, blocked_by TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'blocked_by')`,
+			`CREATE TABLE landings (item_id TEXT NOT NULL, result TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'final')`,
+			`CREATE TABLE runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL, seat TEXT NOT NULL DEFAULT '')`,
+			`CREATE TABLE node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL, outcome TEXT NOT NULL)`,
+			`INSERT INTO items (item_id, state) VALUES ('item-ghost', 'blocked'), ('item-dep', 'in-queue'), ('item-free', 'in-queue')`,
+			`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-dep', 'item-ghost')`,
+			`INSERT INTO landings (item_id, result, kind) VALUES ('item-ghost', 'landed', 'final')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-ghost-1', 'item-ghost', '', 'running', 'build')`,
+			`INSERT INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES ('item-ghost', 1, 'build', 'run-ghost-1', 'running')`,
+		}
+		for _, q := range stmts {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	open := []string{"item-dep", "item-free"}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		full, err := ReadSnapshot(r)
+		if err != nil {
+			return err
+		}
+		scopedBlast, err := AssessSnapshotForItems(r, open)
+		if err != nil {
+			return err
+		}
+		fullBlast := AssessBlastRadius(full)
+		for _, id := range open {
+			if fullBlast.AllowsItem(id) != scopedBlast.AllowsItem(id) {
+				t.Errorf("AllowsItem(%s): full=%v scoped=%v", id, fullBlast.AllowsItem(id), scopedBlast.AllowsItem(id))
+			}
+			if got, want := scopedBlast.QuarantineRoots(id), fullBlast.QuarantineRoots(id); strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("QuarantineRoots(%s): scoped=%v full=%v", id, got, want)
+			}
+		}
+		if fullBlast.AllowsItem("item-dep") {
+			t.Errorf("full: item-dep should be quarantined through its blocker item-ghost")
+		}
+		if !fullBlast.AllowsItem("item-free") {
+			t.Errorf("full: item-free should stay allowed")
+		}
+		fullPart := PartitionOf(full)
+		scopedSnap, err := ReadSnapshotForItems(r, open)
+		if err != nil {
+			return err
+		}
+		scopedPart := PartitionOf(scopedSnap)
+		for _, id := range open {
+			if fullPart.Of(id) != scopedPart.Of(id) {
+				t.Errorf("bucket(%s): full=%q scoped=%q", id, fullPart.Of(id), scopedPart.Of(id))
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
