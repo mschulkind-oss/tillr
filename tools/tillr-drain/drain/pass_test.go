@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -382,60 +383,167 @@ func TestAReplacementLoopHonorsTheStoredBoundaryRefusal(t *testing.T) {
 }
 
 func TestAReplacementLoopSettlesTheStoredOutcomeWithoutRedispatch(t *testing.T) {
-	f, l := passFixture(t, "item-a")
-	l.pollOnly = true // Model losing the live handoff but retaining the worker's finish.
-	steps := &persistentSteps{store: f.storePath, started: make(chan struct{}), release: make(chan struct{})}
-	l.cfg.Steps = steps
-	l.cfg.Lanes = []string{"lane-1"}
-	// Keep the candidate inside the fixture's fence and supply the base artifact
-	// a production stager pins. Its candidate must survive the first Loop's disposal.
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]', body_ref = ''`)
-		return err
-	})
-	lane := l.lanePath("lane-1")
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "candidate.txt\n")
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemBaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
-	plan := mustPlan(t, l)[0]
-	runDir := RunDir(f.root, plan.decision.RunRequest.RunID)
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
-	plan.decision.RunRequest.WorkingDir = lane
-	ok, _, err := l.applyPlan(context.Background(), plan, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
-	if err != nil || !ok {
-		t.Fatalf("dispatch %v / %v", ok, err)
-	}
-	var initial LoopResult
-	l.launchRun(context.Background(), plan.decision, l.cfg.Now(), nil, &initial)
-	<-steps.started
-	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate\n")
-	runGit(t, lane, "add", "candidate.txt")
-	runGit(t, lane, "commit", "-qm", "candidate")
-	close(steps.release)
-	_ = receiveHandoffCompletion(t, l)
-	// No settlement by the original Loop: a second instance has only store facts.
-	replacement := f.loop(t, steps, &itemContentStager{})
-	replacement.cfg.Lanes = []string{"lane-1"}
-	replacement.cfg.Policy.Backends = l.cfg.Policy.Backends
-	var result LoopResult
-	stop, err := replacement.pass(context.Background(), &result)
-	if err != nil || stop != "" {
-		t.Fatalf("replacement pass: %s / %v", stop, err)
-	}
-	drainOwned(t, replacement, &result)
-	if result.Dispatched != 0 || result.Candidates != 1 || result.Landed != 1 {
-		t.Fatalf("replacement did not settle and judge exactly once: %+v", result)
-	}
-	plans := mustPlan(t, replacement)
-	if plans[0].decision.Action == ActionDispatch {
-		t.Fatal("replacement dispatched the item twice")
+	for _, commit := range []bool{true, false} {
+		name := "with commit"
+		if !commit {
+			name = "no commit"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, original := passFixture(t, "item-a", "item-b")
+			original.cfg.Lanes = []string{"lane-1"}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := run.EnsureLaneFree(tx, "lane-1"); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]', body_ref = '', state = ? WHERE item_id = 'item-a'`, StateBlocked)
+				return err
+			})
+			// Capture B's offer while the lane is free. A takes the checkout and
+			// exits before B can apply; B's own inputs and lease view are unchanged.
+			staleB := mustPlan(t, original)[1]
+			if d := staleB.decision; d.ItemID != "item-b" || d.Action != ActionDispatch || d.LaneID != "lane-1" {
+				t.Fatalf("B's original offer = %+v", d)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-a'`, StateInQueue)
+				return err
+			})
+			plan := mustPlan(t, original)[0]
+			if d := plan.decision; d.ItemID != "item-a" || d.Action != ActionDispatch || d.LaneID != "lane-1" {
+				t.Fatalf("A's offer = %+v", d)
+			}
+			ctx := context.Background()
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			ok, _, err := original.applyPlan(ctx, plan, base, original.cfg.Now())
+			if err != nil || !ok {
+				t.Fatalf("dispatch A: %v / %v", ok, err)
+			}
+			lane := original.lanePath("lane-1")
+			laneDir := original.laneDirPath("lane-1")
+			runID := plan.decision.RunRequest.RunID
+			writeForkFile(t, filepath.Join(laneDir, FenceFile), "candidate.txt\n")
+			seedRunRecordFiles(t, f.root, laneDir, runID, "", base)
+			if commit {
+				writeForkFile(t, filepath.Join(lane, "candidate.txt"), runID+"\n")
+				runGit(t, lane, "add", "candidate.txt")
+				runGit(t, lane, "commit", "-qm", "A's candidate")
+			}
+			head := runGit(t, lane, "rev-parse", "HEAD")
+			reportPath := filepath.Join(run.DurableDir(laneDir, runID), "report.md")
+			if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, reportPath, "Done.\nRESULT: done\n")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				at := original.cfg.Now().Format(time.RFC3339)
+				return applyTerminal(tx, run.Record{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: at, FinishedAt: at, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}})
+			})
+
+			steps := &recordingSteps{}
+			replacement := f.loop(t, steps, &itemContentStager{})
+			replacement.cfg.Lanes = original.cfg.Lanes
+			replacement.cfg.Policy.Backends = original.cfg.Policy.Backends
+			plans, leases, err := replacement.passPlans(ctx, replacement.cfg.Now())
+			if err != nil || len(leases) != 0 {
+				t.Fatalf("worker exit should free the lease: %+v / %v", leases, err)
+			}
+			if a, b := plans[0].decision, plans[1].decision; a.Action != ActionSettle || b.Action != ActionHold || b.Reason != ReasonNoLane {
+				t.Errorf("replacement planned A=%s, B=%s/%s on %s; want settle A, hold B for no lane", a.Action, b.Action, b.Reason, b.LaneID)
+			}
+			if err := replacement.readStore(ctx, func(r *store.Reader) error {
+				held, err := lanestate.HeldByLane(r)
+				if err != nil {
+					return err
+				}
+				if owner := held["lane-1"]; owner.ItemID != "item-a" || owner.RunID != runID {
+					t.Errorf("checkout lost its pending owner: %+v", held)
+				}
+				why, err := Why(r, Pass{AvailableLanes: &replacement.cfg.Lanes, Now: replacement.cfg.Now().Format(time.RFC3339Nano)}, replacement.cfg.Policy, nil)
+				if err != nil {
+					return err
+				}
+				if why.Summary.LanesReserved != 1 || strings.Join(why.Summary.ReservedHolders, ",") != "item-a" {
+					t.Errorf("why lost the settlement reservation: %s", why.Summary.String())
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before := eventCount(t, f.storePath)
+			ok, _, err = replacement.applyPlan(ctx, staleB, base, replacement.cfg.Now())
+			if err != nil || ok {
+				t.Fatalf("stale offer for B applied: %v / %v", ok, err)
+			}
+			assertOnlyDispatchDecline(t, f.storePath, before, staleB.decision, "lane is held by item-a")
+
+			var result LoopResult
+			passAndDrain := func(step string) {
+				t.Helper()
+				stop, err := replacement.pass(ctx, &result)
+				if err != nil || stop != "" {
+					t.Fatalf("replacement %s pass: %s / %v", step, stop, err)
+				}
+				drainOwned(t, replacement, &result)
+				if result.Dispatched != 0 {
+					t.Fatalf("replacement dispatched before finishing A: %+v", result)
+				}
+			}
+			// Leave the gate coordinator's claim unserviced until we have observed
+			// the recorded candidate without a settlement or gate lease.
+			replacement.mu.Lock()
+			replacement.gateLand.Gate.Active = commit
+			replacement.mu.Unlock()
+			passAndDrain("settlement")
+			replacement.mu.Lock()
+			replacement.gateLand.Gate.Active = false
+			replacement.mu.Unlock()
+			if commit {
+				if result.Landed != 0 {
+					t.Fatalf("replacement landed before gate claim: %+v", result)
+				}
+				if err := replacement.readStore(ctx, func(r *store.Reader) error {
+					var got string
+					if err := r.QueryRow(`SELECT json_extract(payload, '$.head_sha') FROM events WHERE kind = ? AND object_id = ?`, candidateReadyKind, runID).Scan(&got); err != nil {
+						return err
+					}
+					if got != head {
+						t.Errorf("settled head %s, want A's head %s", got, head)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				plans, leases, err := replacement.passPlans(ctx, replacement.cfg.Now())
+				if err != nil || len(leases) != 0 {
+					t.Fatalf("pre-gate lease view: %+v / %v", leases, err)
+				}
+				if a, b := plans[0].decision, plans[1].decision; a.Action != ActionJudge || b.Action != ActionHold || b.Reason != ReasonNoLane {
+					t.Fatalf("pre-gate plan A=%s, B=%s/%s on %s; want judge A, hold B for no lane", a.Action, b.Action, b.Reason, b.LaneID)
+				}
+				passAndDrain("judgment")
+				if result.Candidates != 1 || result.Landed != 1 || result.Rejected != 0 {
+					t.Fatalf("replacement did not judge A exactly once: %+v", result)
+				}
+				freshB := mustPlan(t, replacement)[1]
+				if b := freshB.decision; b.Action != ActionDispatch || b.LaneID != "lane-1" {
+					t.Fatalf("B did not get lane-1 after judgment: %+v", b)
+				}
+				ok, _, err := replacement.applyPlan(ctx, freshB, base, replacement.cfg.Now())
+				if err != nil || !ok {
+					t.Fatalf("B's fresh offer declined after release: %v / %v", ok, err)
+				}
+			} else {
+				if result.Candidates != 0 || result.Landed != 0 || result.Rejected != 1 {
+					t.Fatalf("no-commit outcome did not settle with one refusal: %+v", result)
+				}
+				// A is still first in the queue. Its retry can now take the checkout
+				// that the preceding run reserved until its no-op was recorded.
+				next := mustPlan(t, replacement)[0].decision
+				if !isDispatch(next) || next.LaneID != "lane-1" || next.RunRequest.RunID == runID {
+					t.Fatalf("no-commit exit did not release the lane for a new run: %+v", next)
+				}
+			}
+		})
 	}
 }
 

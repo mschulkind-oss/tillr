@@ -478,10 +478,10 @@ var settledRunEvents = []string{"drain.refusal", "drain.settled", "drain.examine
 // AbandonedPendingWork reports whether unfinished pending work for itemID, dispatched as
 // runID, holds its lane for nothing. Such work is abandoned when its item is terminal, its
 // run failed or timed out or was gate-failed, its candidate was refused as stale-base while
-// no runner is live, its item is held in a state with no runnable work, its run exited with no
-// candidate, its run was superseded by a newer run for the same item, or its exited run was a
-// non-landing seat or was already settled or refused. A run that exited with a candidate
-// awaiting examination still holds its lane, and so does any staged, running, or stopping run.
+// no runner is live, its item is held in a state with no runnable work, its run exited with
+// neither a candidate nor a matching run.finish, its run was superseded by a newer run for the
+// same item, or its exited run was a non-landing seat or was already settled or refused. Any
+// staged, running, or stopping run also holds its lane.
 // hasCandidate describes the work's recorded candidate; faultReason is its item's active fault.
 func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bool, faultReason string) (bool, error) {
 	staleBase := faultReason == staleBaseReason
@@ -526,9 +526,6 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bo
 	if runState != "exited" {
 		return false, nil
 	}
-	if !hasCandidate {
-		return true, nil
-	}
 	if nonLandingSeats[seat] {
 		return true, nil
 	}
@@ -540,7 +537,30 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bo
 	if newer > 0 {
 		return true, nil
 	}
-	return runSettled(r, runID)
+	if settled, err := runSettled(r, runID); err != nil || settled || hasCandidate {
+		return settled, err
+	}
+	// run.finish releases the worker lease before settlement can read the checkout.
+	// Until then, a recorded exit (even a no-op) still needs that checkout.
+	finished, err := hasExitedFinish(r, itemID, runID)
+	return !finished, err
+}
+
+func hasExitedFinish(r *store.Reader, itemID, runID string) (bool, error) {
+	var raw []byte
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'run.finish' AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`, runID).Scan(&raw)
+	if err == sql.ErrNoRows || (err != nil && strings.Contains(err.Error(), "no such table:")) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var finish struct {
+		RunID  string `json:"run_id"`
+		ItemID string `json:"item_id"`
+		State  string `json:"state"`
+	}
+	return json.Unmarshal(raw, &finish) == nil && finish.RunID == runID && finish.ItemID == itemID && finish.State == "exited", nil
 }
 
 func nonRunnablePendingHold(reason string) bool {

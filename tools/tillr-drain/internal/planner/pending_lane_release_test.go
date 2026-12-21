@@ -18,7 +18,7 @@ import (
 )
 
 // TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork pins that unfinished pending work holds
-// the single ordinary lane only while its run is live or awaits gate and land. Refused, ended,
+// the single ordinary lane while its run is live or awaits examination or judgment. Refused, ended,
 // superseded, and settled pending work releases the lane, so a ready item dispatches onto it.
 func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 	t.Parallel()
@@ -33,6 +33,8 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		seat       string
 		livePID    bool
 		candidate  bool
+		finish     bool
+		secondLane bool
 		newerRun   bool
 		settleKind string
 		itemState  string
@@ -57,6 +59,9 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 		{name: "intake-source-paused hold with live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, holdKind: "intake-source-paused: generated", wantHeld: true},
 		{name: "live runner holds", runState: "running", seat: "build", livePID: true, candidate: true, wantHeld: true},
 		{name: "exited build candidate awaiting land holds", runState: "exited", seat: "build", candidate: true, wantHeld: true},
+		{name: "stale exited row releases", runState: "exited", seat: "build"},
+		{name: "exited finish awaiting examination holds", runState: "exited", seat: "build", finish: true, wantHeld: true},
+		{name: "exited finish does not hold a second lane", runState: "exited", seat: "build", finish: true, wantHeld: true, secondLane: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +124,15 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 				if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(?, 'drain.started', 'run', 'run-pend', ?)`, nowMS, string(payload)); err != nil {
 					return err
 				}
+				if tc.finish {
+					code := 0
+					if err := runhistory.AppendEffect(tx, run.FinishKind, "run-pend", run.Record{
+						RunID: "run-pend", ItemID: "item-pend", LaneID: "lane-1", Backend: "agy-build", Seat: tc.seat,
+						State: run.StateExited, ExitCode: &code, StartedAt: now.Add(-time.Second).Format(time.RFC3339), FinishedAt: now.Format(time.RFC3339),
+					}, now); err != nil {
+						return err
+					}
+				}
 				if tc.candidate {
 					if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES(?, 'drain.red-cap', 'run', 'run-pend', '{"candidate":{}}')`, nowMS); err != nil {
 						return err
@@ -156,6 +170,11 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 				Seats:    map[string]string{"build": "agy-build"},
 			}
 			lanes := []string{"lane-1"}
+			wantLane := "lane-1"
+			if tc.secondLane {
+				lanes = append(lanes, "lane-2")
+				wantLane = "lane-2"
+			}
 			pass := Pass{Now: now.Format(time.RFC3339Nano), AvailableLanes: &lanes}
 			var got Decision
 			var held map[string]lanestate.HeldLane
@@ -186,14 +205,14 @@ func TestPlanPendingWorkLaneHoldFollowsAbandonedPendingWork(t *testing.T) {
 			if isHeld != tc.wantHeld {
 				t.Fatalf("HeldByLane lane-1 held = %v, want %v (%+v)", isHeld, tc.wantHeld, held["lane-1"])
 			}
-			if tc.wantHeld {
+			if tc.wantHeld && !tc.secondLane {
 				if got.Action == drainmodel.ActionDispatch {
 					t.Fatalf("item-queued action=%s reason=%s lane=%s, want no dispatch while the pending work holds lane-1", got.Action, got.Reason, got.LaneID)
 				}
 				return
 			}
-			if got.Action != drainmodel.ActionDispatch {
-				t.Fatalf("item-queued action=%s reason=%s, want dispatch once the pending work releases lane-1", got.Action, got.Reason)
+			if got.Action != drainmodel.ActionDispatch || got.LaneID != wantLane {
+				t.Fatalf("item-queued action=%s reason=%s lane=%s, want dispatch on %s", got.Action, got.Reason, got.LaneID, wantLane)
 			}
 		})
 	}

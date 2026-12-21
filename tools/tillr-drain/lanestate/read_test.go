@@ -248,6 +248,7 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 			{"item-live", "in-progress", "run-live", "running"},
 			{"item-closed", "closed", "run-closed", "running"},
 			{"item-candidate", "in-progress", "run-candidate", "exited"},
+			{"item-released", "in-progress", "run-released", "exited"},
 		} {
 			if _, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES(?, ?)`, row.item, row.state); err != nil {
 				return err
@@ -273,7 +274,7 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []string{"stale", "live", "closed", "candidate"} {
+	for _, id := range []string{"stale", "live", "closed", "candidate", "released"} {
 		appendRunEvent("run-"+id, "drain.started", map[string]any{
 			"decision": map[string]any{
 				"item_id":     "item-" + id,
@@ -283,6 +284,10 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 		})
 	}
 	appendRunEvent("run-candidate", "drain.red-cap", map[string]any{"candidate": map[string]any{}})
+	appendRunEvent("run-released", "run.finish", map[string]any{
+		"run_id": "run-released", "item_id": "item-released", "state": "exited", "exit_code": 0, "finished_at": "2026-12-17T12:00:00Z",
+	})
+	appendRunEvent("run-released", "drain.candidate-lane", map[string]any{"candidate": map[string]any{}, "released": true})
 
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		held, err := HeldByLane(r)
@@ -291,6 +296,9 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 		}
 		if _, ok := held["lane-item-stale"]; ok {
 			t.Errorf("exited run without candidate holds its lane: %+v", held["lane-item-stale"])
+		}
+		if _, ok := held["lane-item-released"]; ok {
+			t.Errorf("explicitly released work holds its lane: %+v", held["lane-item-released"])
 		}
 		if _, ok := held["lane-item-closed"]; ok {
 			t.Errorf("terminal item holds its lane: %+v", held["lane-item-closed"])
@@ -308,7 +316,7 @@ func TestHeldByLaneReleasesEndedWorkWithoutCandidate(t *testing.T) {
 }
 
 // AbandonedPendingWork releases a lane whose run ended in a failure, gate refusal, or
-// stale-base refusal, and keeps a lane whose run is live or exited with a candidate awaiting
+// stale-base refusal, and keeps a lane whose run is live or still needs its checkout for
 // examination.
 func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 	dir := t.TempDir()
@@ -329,6 +337,7 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		seat         string
 		newerRun     bool
 		settledKind  string
+		finishState  string
 		wantAbandon  bool
 	}{
 		{name: "gate-failed", runState: "gate-failed", hasCandidate: true, wantAbandon: true},
@@ -347,6 +356,15 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		{name: "timed-out with candidate", runState: "timed-out", hasCandidate: true, wantAbandon: true},
 		{name: "stale-base refused exited candidate", runState: "exited", hasCandidate: true, staleBase: true, wantAbandon: true},
 		{name: "exited without candidate", runState: "exited", wantAbandon: true},
+		{name: "exited finish awaiting examination", runState: "exited", finishState: "exited", seat: "build"},
+		{name: "mismatched finish state", runState: "exited", finishState: "timed-out", wantAbandon: true},
+		{name: "exited finish already examined", runState: "exited", finishState: "exited", settledKind: "drain.examined", wantAbandon: true},
+		{name: "exited finish already refused", runState: "exited", finishState: "exited", settledKind: "drain.refusal", wantAbandon: true},
+		{name: "exited finish already settled", runState: "exited", finishState: "exited", settledKind: "drain.settled", wantAbandon: true},
+		{name: "superseded exited finish", runState: "exited", finishState: "exited", newerRun: true, wantAbandon: true},
+		{name: "terminal item with exited finish", runState: "exited", finishState: "exited", itemState: "landed", wantAbandon: true},
+		{name: "fault-held exited finish", runState: "exited", finishState: "exited", faultReason: "settle-failed", wantAbandon: true},
+		{name: "non-landing seat with exited finish", runState: "exited", finishState: "exited", seat: "docs", wantAbandon: true},
 		{name: "exited with candidate awaiting examination", runState: "exited", hasCandidate: true, wantAbandon: false},
 		{name: "running stays held", runState: "running", hasCandidate: true, wantAbandon: false},
 		{name: "running stale-base stays held", runState: "running", staleBase: true, wantAbandon: false},
@@ -380,6 +398,13 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 			}
 			if c.newerRun {
 				if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, seat, state) VALUES(?, ?, 'lane', 'build', 'staged')`, "newer-"+item, item); err != nil {
+					return err
+				}
+			}
+			if c.finishState != "" {
+				if _, err := tx.Exec(`INSERT INTO events(ts, kind, object_type, object_id, payload)
+					VALUES(1, 'run.finish', 'run', ?, json_object('run_id', ?, 'item_id', ?, 'state', ?, 'exit_code', 0, 'finished_at', '2026-12-17T12:00:00Z'))`,
+					"run-"+item, "run-"+item, item, c.finishState); err != nil {
 					return err
 				}
 			}
