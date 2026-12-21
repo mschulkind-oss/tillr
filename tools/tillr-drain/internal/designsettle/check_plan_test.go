@@ -2,6 +2,8 @@ package designsettle
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -143,6 +145,83 @@ depends-on:
 			t.Fatalf("got = %q, want empty for Design-stamped-at-only refresh", got)
 		}
 	})
+}
+
+func TestValidateCompanionPlansAllowsGraduationDeletingCompanionPlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, _ := initGitRepo(t)
+	base := commitFile(t, dir, "docs/design/example.md", "---\nstage: DECIDED\n---\n# Example\n")
+	base = commitFile(t, dir, "docs/design/example-plan.md", "---\nstage: DECIDED\nplanning-actions: none\ndepends-on: [example.md]\n---\n## Tasks\n\n### Task s1: Broken after graduation\n- **Seat:** build\n- **After:** none\n")
+	if _, err := testGitRunner(ctx, dir, "rm", "docs/design/example.md", "docs/design/example-plan.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testGitRunner(ctx, dir, "commit", "-m", "graduate documents"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := testGitRunner(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ValidateCompanionPlans(ctx, dir, strings.TrimSpace(base), strings.TrimSpace(head), testGitRunner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("deleted companion plan was validated: %q", got)
+	}
+}
+
+func TestValidateCompanionPlansAcceptsGraduatedPlanRetargetedFromDeletedDesign(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, _ := initGitRepo(t)
+	base := commitFile(t, dir, "docs/design/example.md", "---\nstage: DECIDED\n---\n# Example\n")
+	commitFile(t, dir, "docs/design/example-plan.md", `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - example.md
+---
+## Tasks
+
+### Task s1: Build example
+- **Seat:** build
+- **After:** none
+- **Criteria:**
+  - **c1:** Example builds.
+`)
+	base = commitFile(t, dir, "docs/reference/example/README.md", "---\nstage: CURRENT\n---\n# Example\n")
+	if err := os.Remove(filepath.Join(dir, "docs/design/example.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testGitRunner(ctx, dir, "add", "-u", "docs/design/example.md"); err != nil {
+		t.Fatal(err)
+	}
+	head := commitFile(t, dir, "docs/design/example-plan.md", `---
+title: Example Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - ../reference/example/README.md
+---
+## Tasks
+
+### Task s1: Preserve example
+- **Seat:** build
+- **After:** none
+- **Criteria:**
+  - **c1:** Example survives graduation.
+`)
+
+	got, err := ValidateCompanionPlans(ctx, dir, base, head, testGitRunner)
+	if err != nil {
+		t.Fatalf("ValidateCompanionPlans: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("got = %q, want empty when the plan's head depends-on follows the deleted design to its reference doc", got)
+	}
 }
 
 // TestValidateCompanionPlansReadsCandidateHead pins that the companion-plan check

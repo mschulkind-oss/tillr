@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -118,6 +119,52 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// staleGraduationConflict records a landing conflict from a graduation run staged before the
+// current trunk. Graduation deletes and republishes the same documentation set, so a moved
+// base is a replay problem rather than a semantic conflict for the owner. The next dispatch
+// starts from the current trunk; no conflict-fix or owner wait is created.
+func (l *Loop) staleGraduationConflict(ctx context.Context, c Candidate, trunkSHA string, paths []string) (bool, error) {
+	if !strings.HasPrefix(c.ItemID, "item-graduate-") || c.BaseSHA == "" || trunkSHA == "" || c.BaseSHA == trunkSHA {
+		return false, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	finding := staleBase{
+		RunID:           c.RunID,
+		ItemID:          c.ItemID,
+		BaseSHA:         c.BaseSHA,
+		TrunkSHA:        trunkSHA,
+		RequiredBaseSHA: trunkSHA,
+		Lacks:           "current trunk at " + shortSHA(trunkSHA) + " before graduation landing",
+	}
+	if len(paths) > 0 {
+		finding.Lacks += " (" + strings.Join(conflictPaths(paths), ", ") + ")"
+	}
+	written := false
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "stale-base"); err != nil {
+			return err
+		}
+		if err := recordStaleBase(tx, finding, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if written {
+		l.reportf("loop: %s graduation on %s conflicted with moved trunk %s; restaging as stale-base\n", c.ItemID, shortSHA(c.BaseSHA), shortSHA(trunkSHA))
+		if _, err := l.refreshTrunkCache(ctx, trunkSHA); err != nil {
+			l.reportf("loop: refreshing trunk cache after graduation stale-base on %s: %v\n", c.ItemID, err)
+		}
+	}
+	return written, nil
 }
 
 // staleBlockedReport decides a run's `blocked` report before it becomes a conflict.
