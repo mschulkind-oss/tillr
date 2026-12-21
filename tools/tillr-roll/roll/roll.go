@@ -810,16 +810,46 @@ func RunScenarios(root, source, stage, work, tip, store string, buildEnv []strin
 	}
 	scenarioRun := fmt.Sprintf("scenario-%s-%s", shortHex(tip), shortHex(drainDigest))
 	scenarioEnv := withEnvVar(buildEnv, "TILLR_SCENARIO_BIN_DIR", stage)
+	timeout := verificationTimeout(deps)
+	var result CmdResult
 	if err := deps.stepped("scenario suite", func() error {
-		_, err := deps.run([]string{"go", "test", "-timeout", verificationTimeout(deps), "./scenario"}, RunOpts{
+		var err error
+		result, err = deps.run([]string{"go", "test", "-timeout", timeout, "./scenario"}, RunOpts{
 			Dir: filepath.Join(source, "tools/tillr"),
 			Env: scenarioEnv,
 		})
 		return err
 	}); err != nil {
-		return "", err
+		detail := scenarioFailureDetail(timeout, result.Stdout+"\n"+result.Stderr, FailureDetail(err))
+		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: detail}
 	}
 	return scenarioRun, nil
+}
+
+// Keep the timeout header and the testing alarm's running-test list ahead of the
+// stack tail: the roll-failed face carries only a flattened diagnostic, not the raw log.
+func scenarioFailureDetail(timeout, output, failure string) string {
+	detail := []string{"scenario timeout: " + timeout}
+	var running []string
+	alarm, inRunning := false, false
+	for _, line := range strings.Split(output, "\n") {
+		text := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "panic: test timed out after "):
+			detail = append(detail, text)
+			alarm = true
+		case alarm && text == "running tests:":
+			inRunning = true
+		case inRunning && strings.HasPrefix(text, "Test") && text != line:
+			running = append(running, text)
+		case inRunning:
+			inRunning = false
+		}
+	}
+	if len(running) > 0 {
+		detail = append(detail, "running tests: "+strings.Join(running, " "))
+	}
+	return strings.Join(append(detail, failure), "\n")
 }
 
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.

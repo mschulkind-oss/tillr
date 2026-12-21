@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 )
@@ -300,6 +302,77 @@ func ReadGoTestFailures(logRef string) GoTestLogResult {
 		res.Failures = append(res.Failures, r)
 	}
 	return res
+}
+
+const scenarioTestName = `Test[[:alnum:]_]+(?:/[[:alnum:]_.#-]+)*`
+
+var (
+	scenarioFailedTest  = regexp.MustCompile(`--- FAIL:[ \t]+(` + scenarioTestName + `)(?:\s|$)`)
+	scenarioFailedList  = regexp.MustCompile(`failing tests: (` + scenarioTestName + `(?:, ` + scenarioTestName + `)*)(?:\s|$)`)
+	scenarioRunningTest = regexp.MustCompile(`^\s*(` + scenarioTestName + `) \(([^\s)]+)\)(?:\s|$)`)
+	scenarioTimeout     = regexp.MustCompile(`(?:scenario timeout: |panic: test timed out after )(\S+)`)
+)
+
+// ScenarioRollCases reads named cases from the scenario roll diagnostic, including its
+// whitespace-flattened store form. A stack frame or package elapsed time is not a case.
+func ScenarioRollCases(detail string) []FailingCase {
+	var timeoutFlag string
+	if m := scenarioTimeout.FindStringSubmatch(detail); m != nil {
+		if d, err := time.ParseDuration(m[1]); err == nil && d > 0 {
+			timeoutFlag = " -timeout " + m[1]
+		}
+	}
+	var names []string
+	assertions := map[string]string{}
+	add := func(name, assertion string) {
+		if _, ok := assertions[name]; !ok {
+			names = append(names, name)
+			assertions[name] = assertion
+		}
+	}
+	for _, m := range scenarioFailedList.FindAllStringSubmatch(detail, -1) {
+		for _, name := range strings.Split(m[1], ", ") {
+			add(name, "go test reported this case failed")
+		}
+	}
+	for _, m := range scenarioFailedTest.FindAllStringSubmatch(detail, -1) {
+		add(m[1], "go test reported this case failed")
+	}
+	if _, running, ok := strings.Cut(detail, "running tests:"); ok {
+		for {
+			m := scenarioRunningTest.FindStringSubmatch(running)
+			if m == nil {
+				break
+			}
+			if _, err := time.ParseDuration(m[2]); err != nil {
+				break
+			}
+			add(m[1], "go test listed this case as running at the package timeout ("+m[2]+" elapsed)")
+			running = running[len(m[0]):]
+		}
+	}
+	parents := map[string]bool{}
+	for _, name := range names {
+		for i := strings.LastIndexByte(name, '/'); i >= 0; i = strings.LastIndexByte(name[:i], '/') {
+			parents[name[:i]] = true
+		}
+	}
+	var cases []FailingCase
+	for _, name := range names {
+		if parents[name] {
+			continue
+		}
+		parts := strings.Split(name, "/")
+		for i := range parts {
+			parts[i] = "^" + regexp.QuoteMeta(parts[i]) + "$"
+		}
+		cases = append(cases, FailingCase{
+			Name:      name,
+			Assertion: assertions[name],
+			Reproduce: "go -C tools/tillr test -count=1" + timeoutFlag + " -run '" + strings.Join(parts, "/") + "' ./scenario",
+		})
+	}
+	return cases
 }
 
 type DocumentFailure struct {

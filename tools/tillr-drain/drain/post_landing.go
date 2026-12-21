@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -688,6 +690,14 @@ func summarizeActionOutput(output []byte) string {
 		}
 		lines = append(lines, line)
 	}
+	// The roller has already summarized this failure from the unabridged Go output.
+	// Don't let generic test/stack-tail summarization drop its timeout or running tests.
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "tillr-roll: scenario suite: scenario timeout: ") {
+			return strings.Join(lines[i:], "\n")
+		}
+	}
+
 	var shardLines, failedTests, diagnostics []string
 	seenShards := map[string]bool{}
 	seenTests := map[string]bool{}
@@ -792,15 +802,52 @@ func (l *Loop) fileScenarioRollTrunkFailure(ctx context.Context, tip, output str
 	if !isScenario {
 		return
 	}
-	if detail == "" {
+	if _, current, ok := strings.Cut(failure.Error(), "tillr-roll: scenario suite: "); ok {
+		// Prefer this attempt's evidence over an older receipt for the same tip.
+		detail = current
+	} else if detail == "" {
 		detail = strings.TrimSpace(output)
+		if detail == "" {
+			detail = failure.Error()
+		}
 	}
-	if detail == "" {
-		detail = failure.Error()
+	cases := runhistory.ScenarioRollCases(detail)
+	if len(cases) == 0 {
+		const reproduce = "go -C tools/tillr-roll test -count=1 -run '^TestScenarioSuiteGatesRollAdmission$' ./roll"
+		evidence := fmt.Sprintf("Scenario roll at %s has no named test and no focused reproduction command. Record the configured timeout and the failed or still-running test names before filing a test repair; a package result or stack frame alone is not a test. Recorded roll failure: %s", shortSHA(tip), detail)
+		o := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{
+			"COMMAND":  reproduce,
+			"EVIDENCE": evidence,
+			"PATHS":    "tools/tillr-roll/roll tools/tillr-drain/drain/post_landing.go tools/tillr-drain/internal/runhistory/refusal_cases.go",
+		}}
+		if _, err := l.fileDefectItem(ctx, "scenario-roll-"+shortSHA(tip), o); err != nil {
+			l.reportf("loop: could not route unnamed scenario roll failure at %s to tooling: %v\n", shortSHA(tip), err)
+		}
+		return
 	}
-	note := fmt.Sprintf("Scenario suite failed for new drain build at %s (%s); live loop remains on previous binary", shortSHA(tip), heavyBrief(detail))
-	if _, fErr := l.fileTrunkFixerNoted(ctx, tip, []string{"scenario-suite"}, GateOutcome{RepairDetail: detail}, note); fErr != nil {
-		l.reportf("loop: could not file trunk failure for red scenario suite at %s: %v\n", shortSHA(tip), fErr)
+
+	logDir := filepath.Join(RunDir(l.cfg.Root, "scenario-roll-"+tip), "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		l.reportf("loop: could not keep scenario roll evidence at %s: %v\n", shortSHA(tip), err)
+		return
+	}
+	var checks []string
+	checkLogs := make(map[string]string, len(cases))
+	for i, c := range cases {
+		id := goTestPrefix + "tools/tillr:./scenario:" + c.Name
+		log := filepath.Join(logDir, fmt.Sprintf("%02d-scenario-suite.log", i))
+		body := fmt.Sprintf("fork-check: triage -- 1 case from the scenario roll at %s:\n  triage %s: staged-binary scenario suite\n       case: %s\n       assertion: %s\n       one case: %s\n\n%s\n", tip, id, c.Name, c.Assertion, c.Reproduce, detail)
+		if err := writeFileAtomic(log, []byte(body), 0o644); err != nil {
+			l.reportf("loop: could not keep scenario roll evidence at %s: %v\n", shortSHA(tip), err)
+			return
+		}
+		checks = append(checks, id)
+		checkLogs[id] = log
+	}
+	note := fmt.Sprintf("Scenario suite failed for new drain build at %s; live loop remains on previous binary", shortSHA(tip))
+	gate := GateOutcome{RepairDetail: detail, CheckLogs: checkLogs}
+	if _, err := l.fileTrunkFixerNoted(ctx, tip, checks, gate, note); err != nil {
+		l.reportf("loop: could not file trunk failure for red scenario suite at %s: %v\n", shortSHA(tip), err)
 	}
 }
 

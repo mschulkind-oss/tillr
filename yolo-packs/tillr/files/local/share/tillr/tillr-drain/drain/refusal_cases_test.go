@@ -3,9 +3,34 @@ package drain
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 )
+
+func TestScenarioRollCasesKeepsOnlyNamedLeafCasesWithFocusedCommands(t *testing.T) {
+	const diagnostic = `scenario timeout: 4m30s
+panic: test timed out after 4m30s
+running tests: TestScenarioRestartMidRun (4m20s) TestScenarioRestartMidRun/agy/v2.1 (4m19s)
+failing tests: TestScenarioTrunkFixer, TestScenarioTrunkFixer/pi
+--- FAIL: TestScenarioTrunkFixer/pi (3s)
+scenario_test.TestNotAResult.func1()
+FAIL github.com/mschulkind-oss/tillr/scenario 271.1s`
+	want := []FailingCase{
+		{Name: "TestScenarioTrunkFixer/pi", Assertion: "go test reported this case failed", Reproduce: "go -C tools/tillr test -count=1 -timeout 4m30s -run '^TestScenarioTrunkFixer$/^pi$' ./scenario"},
+		{Name: "TestScenarioRestartMidRun/agy/v2.1", Assertion: "go test listed this case as running at the package timeout (4m19s elapsed)", Reproduce: `go -C tools/tillr test -count=1 -timeout 4m30s -run '^TestScenarioRestartMidRun$/^agy$/^v2\.1$' ./scenario`},
+	}
+	for _, text := range []string{diagnostic, strings.Join(strings.Fields(diagnostic), " ")} {
+		if got := runhistory.ScenarioRollCases(text); !slices.Equal(got, want) {
+			t.Fatalf("ScenarioRollCases(%q) = %+v, want %+v", text, got, want)
+		}
+	}
+	if got := runhistory.ScenarioRollCases("scenario_test.TestScenarioTrunkFixer.func1() FAIL github.com/mschulkind-oss/tillr/scenario 301.592s"); len(got) != 0 {
+		t.Fatalf("inferred a named test from a stack frame: %+v", got)
+	}
+}
 
 const triageFixtureOneCase = "sh -c 'cd tools/tillr-drain && go test -run ^TestGatheredWriteFairness$ ./drain'"
 

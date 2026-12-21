@@ -177,10 +177,12 @@ func TestRollEnvNameMatchesRollProgram(t *testing.T) {
 func TestPostLandingRedScenarioSuiteStaysOnOldBinaryAndFilesTrunkFixer(t *testing.T) {
 	t.Parallel()
 	l, _, commit := actionFixture(t)
-	tip := commit("tools/tillr-drain/change")
+	l.cfg.LaneRoot = t.TempDir()
+	tip := commit("tools/tillr/scenario/landing_lifecycle_test.go")
 	l.cfg.PostLanding.Roll = settings.Roll{
-		Paths:   []string{"tools/tillr*/"},
-		Command: "echo 'scenario suite: TestScenarioIncidentPendingRollDoesNotHoldStarts failed' >&2; exit 1",
+		Paths: []string{"tools/tillr*/"},
+		Command: `printf '%s\n' 'tillr-roll: scenario suite: scenario timeout: 4m30s' 'panic: test timed out after 4m30s' \
+		  'running tests: TestScenarioTrunkFixer/pi (4m20s)' >&2; exit 1`,
 	}
 	ctx := context.Background()
 	l.afterLanding(ctx, tip)
@@ -208,6 +210,81 @@ func TestPostLandingRedScenarioSuiteStaysOnOldBinaryAndFilesTrunkFixer(t *testin
 		}
 		if fixerID != TrunkFixerID(tip) {
 			t.Fatalf("fixerID = %q, want %q", fixerID, TrunkFixerID(tip))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runID := "run-" + TrunkFixerID(tip) + "-a1-n1"
+	_, _, brief := stageTrunkFixerForTest(t, l.cfg.Root, l.cfg.LaneRoot, l.cfg.Store, TrunkFixerID(tip), tip, runID)
+	for _, want := range []string{
+		"case: TestScenarioTrunkFixer/pi", "scenario timeout: 4m30s", "running at the package timeout",
+		"reproduce only this case: go -C tools/tillr test -count=1 -timeout 4m30s -run '^TestScenarioTrunkFixer$/^pi$' ./scenario",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("staged fixer brief lacks %q", want)
+		}
+	}
+	if strings.Contains(brief, noCaseRecorded) {
+		t.Error("staged fixer reports empty failure evidence")
+	}
+	logs, err := filepath.Glob(filepath.Join(RunDir(l.cfg.Root, runID), "fixer.logs", "*.log"))
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("run-local scenario evidence = %v, %v; want one log", logs, err)
+	}
+}
+
+func TestFileScenarioRollTrunkFailureRoutesFiveUnnamedTimeoutsToOneToolingDefect(t *testing.T) {
+	l, _, commit := actionFixture(t)
+	ctx := context.Background()
+	// The five blocked fixers at the recovery watermark contained these package
+	// durations and stack frames, but none recorded an active Go test name.
+	for _, tc := range []struct{ event, frame, elapsed string }{
+		{"301065", "launchDrainOnWorld.func1", "301.491s"},
+		{"302273", "launchDrainOnWorld.func1", "301.730s"},
+		{"304476", "os/exec.(*Cmd).watchCtx", "301.524s"},
+		{"307840", "launchDrainOnWorld.func1", "301.592s"},
+		{"314253", "StartScenarioProvider.func1", "301.269s"},
+	} {
+		tip := commit("recorded-roll-" + tc.event)
+		detail := tc.frame + "() FAIL github.com/mschulkind-oss/tillr/scenario " + tc.elapsed + " FAIL"
+		s, err := store.Open(ctx, l.cfg.Store, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, "drain.roll-failed", tip, map[string]string{"step": "scenario suite", "detail": detail}, l.cfg.Now())
+		})
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			l.fileScenarioRollTrunkFailure(ctx, tip, "", errors.New("exit status 1"))
+		}
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var fixers, defects, conflicts int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixers); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'item.conflict'`).Scan(&conflicts); err != nil {
+			return err
+		}
+		if fixers != 0 || defects != 1 || conflicts != 0 {
+			t.Fatalf("fixers=%d tooling defects=%d conflicts=%d; want 0, 1, 0", fixers, defects, conflicts)
+		}
+		var detail string
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id LIKE 'defect-%'`).Scan(&detail); err != nil {
+			return err
+		}
+		for _, want := range []string{"no named test", "focused reproduction command", "301.491s"} {
+			if !strings.Contains(detail, want) {
+				t.Errorf("tooling evidence lacks %q: %s", want, detail)
+			}
 		}
 		return nil
 	}); err != nil {

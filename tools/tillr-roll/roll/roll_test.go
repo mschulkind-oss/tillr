@@ -1264,16 +1264,19 @@ func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
 	}
 
 	// 1. Red scenario suite refuses install and records drain.roll-failed(step="scenario suite").
-	var failedStep string
+	var failedStep, failedDetail string
 	redDeps := &Deps{
-		Stdout: io.Discard,
-		Stderr: io.Discard,
-		RecordFailure: func(_, _, step, _ string) {
-			failedStep = step
+		Stdout:              io.Discard,
+		Stderr:              io.Discard,
+		VerificationTimeout: "4m30s",
+		RecordFailure: func(_, _, step, detail string) {
+			failedStep, failedDetail = step, detail
 		},
 		Run: func(args []string, opts RunOpts) (CmdResult, error) {
 			if len(args) >= 5 && args[0] == "go" && args[1] == "test" && args[4] == "./scenario" {
-				return CmdResult{}, &ExitError{ExitCode: 1, Stderr: "--- FAIL: TestScenarioIncidentPendingRollDoesNotHoldStarts"}
+				out := "--- FAIL: TestScenarioTrunkFixer/pi (3s)\npanic: test timed out after 4m30s\n\trunning tests:\n\t\tTestScenarioRestartMidRun/agy (4m20s)\n\n" +
+					strings.Repeat("goroutine [select]:\nstack frame\n", 30) + "FAIL\tgithub.com/mschulkind-oss/tillr/scenario\t271.1s\n"
+				return CmdResult{Stdout: out}, &ExitError{ExitCode: 1, Stdout: out}
 			}
 			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
 				// Write a dummy binary at -o target.
@@ -1300,6 +1303,11 @@ func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
 	}
 	if failedStep != "scenario suite" {
 		t.Fatalf("RecordFailure step = %q, want %q", failedStep, "scenario suite")
+	}
+	for _, want := range []string{"scenario timeout: 4m30s", "failing tests: TestScenarioTrunkFixer/pi", "running tests: TestScenarioRestartMidRun/agy (4m20s)"} {
+		if !strings.Contains(failedDetail, want) {
+			t.Errorf("RecordFailure detail missing %q:\n%s", want, failedDetail)
+		}
 	}
 
 	// 2. Green scenario suite installs and records drain.scenario-admitted.
