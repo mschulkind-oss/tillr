@@ -10,6 +10,93 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestWALKeeperWaitsForLongAndBackToBackReaders(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	seed, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := OpenWALKeeper(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	reader, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	opened := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- ReadWALFenced(ctx, path, func() error {
+			return reader.ReadTx(ctx, func(r *store.Reader) error {
+				var n int
+				if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+					return err
+				}
+				close(opened)
+				time.Sleep(300 * time.Millisecond)
+				return nil
+			})
+		})
+	}()
+	<-opened
+
+	stop := make(chan struct{})
+	nextStarted := make(chan struct{})
+	var nextOnce sync.Once
+	var next sync.WaitGroup
+	next.Add(1)
+	go func() {
+		defer next.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := ReadWALFenced(ctx, path, func() error {
+				return reader.ReadTx(ctx, func(r *store.Reader) error {
+					nextOnce.Do(func() { close(nextStarted) })
+					var n int
+					if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+						return err
+					}
+					time.Sleep(250 * time.Millisecond)
+					return nil
+				})
+			}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	<-nextStarted
+
+	var checkpointed store.Checkpointed
+	err = CheckpointIfDue(ctx, CheckpointParams{
+		Owner: owner, FencePath: path, Due: true, Now: time.Now(),
+		AfterCheckpoint: func(c store.Checkpointed) { checkpointed = c },
+	})
+	close(stop)
+	next.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
+	if !checkpointed.Restarted || checkpointed.FenceTimedOut {
+		t.Fatalf("checkpoint with a 300ms reader and continuous 250ms readers = %+v, want RESTART with no fence timeout", checkpointed)
+	}
+}
+
 func TestWALKeeperFencesConcurrentReadersAndRestarts(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")

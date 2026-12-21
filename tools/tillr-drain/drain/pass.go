@@ -1478,16 +1478,18 @@ var (
 
 func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
 	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error {
-		return s.ReadTx(ctx, func(r *store.Reader) error {
-			if hook := readPassPlansReadStarted.Load(); hook != nil {
-				(*hook)()
-			}
-			started := time.Now()
-			err := fn(r)
-			if hook := readPassPlansReadFinished.Load(); hook != nil {
-				(*hook)(time.Since(started))
-			}
-			return err
+		return storelog.ReadWALFenced(ctx, l.cfg.Store, func() error {
+			return s.ReadTx(ctx, func(r *store.Reader) error {
+				if hook := readPassPlansReadStarted.Load(); hook != nil {
+					(*hook)()
+				}
+				started := time.Now()
+				err := fn(r)
+				if hook := readPassPlansReadFinished.Load(); hook != nil {
+					(*hook)(time.Since(started))
+				}
+				return err
+			})
 		})
 	}, nil, at, onlyItem, refs, plans, leases, wtSnap)
 }

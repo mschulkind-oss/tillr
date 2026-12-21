@@ -3,6 +3,8 @@ package storelog
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -50,6 +52,149 @@ const CheckpointAllowance = 30 * time.Second
 // 64 MiB at the store's 4 KiB page size), past which a Loop whose checkpoint cycles keep
 // missing the log's restart reports it, and again each time the frame count doubles.
 const LogReportFrames = 16384
+
+// WALReadFenceWait gives in-flight planner reads time to finish before a heartbeat's
+// checkpoint starts. It is deliberately longer than a normal pass-plans transaction but
+// still bounds a defective reader.
+const WALReadFenceWait = 5 * time.Second
+
+type walReadFence struct {
+	mu            sync.Mutex
+	readers       int
+	writerPending bool
+	writerActive  bool
+	changed       chan struct{}
+}
+
+var walReadFences sync.Map
+
+func walReadFenceFor(path string) *walReadFence {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	fence, _ := walReadFences.LoadOrStore(filepath.Clean(path), &walReadFence{changed: make(chan struct{})})
+	return fence.(*walReadFence)
+}
+
+func (f *walReadFence) signal() {
+	close(f.changed)
+	f.changed = make(chan struct{})
+}
+
+func (f *walReadFence) acquireReader(ctx context.Context) (func(), error) {
+	for {
+		f.mu.Lock()
+		if !f.writerPending && !f.writerActive {
+			f.readers++
+			f.mu.Unlock()
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					f.mu.Lock()
+					f.readers--
+					f.signal()
+					f.mu.Unlock()
+				})
+			}, nil
+		}
+		changed := f.changed
+		f.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (f *walReadFence) acquireWriter(ctx context.Context) (func(), error) {
+	for {
+		f.mu.Lock()
+		if !f.writerPending && !f.writerActive {
+			f.writerPending = true
+			f.signal()
+			f.mu.Unlock()
+			break
+		}
+		changed := f.changed
+		f.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	timer := time.NewTimer(WALReadFenceWait)
+	defer timer.Stop()
+	for {
+		f.mu.Lock()
+		if f.readers == 0 || ctx.Err() != nil {
+			cancelled := ctx.Err() != nil
+			f.writerPending = false
+			if cancelled {
+				f.signal()
+				f.mu.Unlock()
+				return nil, ctx.Err()
+			}
+			f.writerActive = true
+			f.signal()
+			f.mu.Unlock()
+			break
+		}
+		changed := f.changed
+		f.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			f.mu.Lock()
+			f.writerPending = false
+			f.signal()
+			f.mu.Unlock()
+			return nil, ctx.Err()
+		case <-timer.C:
+			// A stuck reader must not hold the heartbeat forever. Let SQLite's own
+			// checkpoint fence make its bounded attempt, while this fence keeps new
+			// planner readers behind the checkpoint.
+			f.mu.Lock()
+			if f.writerPending {
+				f.writerPending = false
+				f.writerActive = true
+				f.signal()
+			}
+			f.mu.Unlock()
+			goto acquired
+		}
+	}
+
+acquired:
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.writerActive = false
+			f.signal()
+			f.mu.Unlock()
+		})
+	}, nil
+}
+
+// ReadWALFenced keeps a planner transaction's read lease ahead of a checkpoint only
+// while that transaction is active. Once a checkpoint requests the fence, new planner
+// reads wait so the in-flight transactions drain instead of being replaced forever.
+func ReadWALFenced(ctx context.Context, path string, read func() error) error {
+	if path == "" {
+		return read()
+	}
+	release, err := walReadFenceFor(path).acquireReader(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return read()
+}
 
 // OpenWALKeeper takes checkpoint ownership of the store at path.
 func OpenWALKeeper(ctx context.Context, path string) (*store.CheckpointOwner, error) {
@@ -103,6 +248,7 @@ func RecordCheckpoint(now time.Time, c store.Checkpointed, notRestarted int, pas
 // CheckpointParams supplies the state accessors and callbacks for CheckpointIfDue.
 type CheckpointParams struct {
 	Owner          *store.CheckpointOwner
+	FencePath      string
 	Due            bool
 	Now            time.Time
 	WaitClaimGate  func(ctx context.Context) error
@@ -128,6 +274,13 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 		if err := p.WaitClaimGate(ctx); err != nil && ctx.Err() != nil {
 			return err
 		}
+	}
+	if p.FencePath != "" {
+		release, err := walReadFenceFor(p.FencePath).acquireWriter(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	if p.RefreshSession != nil {
 		// A refresh that meets another connection's write lock is the same liveness write
