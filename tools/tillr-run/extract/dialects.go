@@ -566,6 +566,10 @@ func ClaudeDialect(streamText string) DialectResult {
 
 	for index, record := range records {
 		kind, _ := asString(record["type"])
+		if info := asMap(record["rate_limit_info"]); info != nil {
+			cur.hasData = true
+			cur.window = claudeWindow(info)
+		}
 		if st := claudeRFC3339(record["timestamp"]); st != "" {
 			if firstAt == "" {
 				firstAt = st

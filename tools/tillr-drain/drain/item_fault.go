@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -133,6 +134,26 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 		prior.Seq, prior.AtMS = 0, 0
 		if prior == f || prior.Reason == reasonVerifyTriage && f.Reason == reasonVerifyTriage {
 			return seq, nil
+		}
+	}
+	if f.Reason == ReasonCandidateMismatch && f.RunID != "" {
+		var clearedRaw []byte
+		err := tx.Reader().QueryRow(`SELECT payload FROM events
+			WHERE kind=? AND object_type='item' AND object_id=?
+			  AND json_extract(payload, '$.reason')=? AND json_extract(payload, '$.run_id')=?
+			ORDER BY seq DESC LIMIT 1`, itemFaultClearedKind, f.ItemID, f.Reason, f.RunID).Scan(&clearedRaw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil {
+			var cleared ItemFault
+			if err := json.Unmarshal(clearedRaw, &cleared); err != nil {
+				return 0, err
+			}
+			cleared.Seq, cleared.AtMS = 0, 0
+			if cleared == f {
+				return 0, nil
+			}
 		}
 	}
 	body, err := l.marshalItemFaultPayload(f)

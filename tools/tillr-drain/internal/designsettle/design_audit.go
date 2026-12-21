@@ -146,7 +146,7 @@ func SettleDesignAuditCandidate(ctx context.Context, in DesignAuditCandidateInpu
 	if !modified {
 		return in.HeadSHA, false, nil
 	}
-	if _, err := in.Git(ctx, in.Worktree, "commit", "--amend", "--no-edit"); err != nil {
+	if _, err := in.Git(ctx, in.Worktree, "-c", "core.hooksPath=/dev/null", "commit", "--amend", "--no-edit"); err != nil {
 		return in.HeadSHA, false, err
 	}
 	newHead, err := in.Git(ctx, in.Worktree, "rev-parse", "HEAD")

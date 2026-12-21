@@ -76,6 +76,41 @@ status: in-review
 		}
 	})
 
+	t.Run("judge amendment bypasses repository pre-commit hooks", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		doc := `---
+title: Hook isolated
+stage: DESIGN
+status: in-review
+---
+
+# Hook isolated
+
+## Open Questions
+
+1. **OQ-H1: Which way?**
+
+   <!-- vantage: question id=OQ-H1 -->
+
+   **Answer:**
+   > _(empty — fill in when decided)_
+`
+		head := commitFile(t, dir, "docs/design/hook.md", doc)
+		hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch judge-hook-ran\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, amended, err := SettleDesignAuditCandidate(ctx, DesignAuditCandidateInput{
+			ItemID: "item-design-hook", Seat: "design", Worktree: dir, BaseSHA: base, HeadSHA: head, Git: testGitRunner,
+		})
+		if err != nil || !amended {
+			t.Fatalf("judge amendment crossed repository hook: amended=%v err=%v", amended, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "judge-hook-ran")); !os.IsNotExist(err) {
+			t.Fatalf("repository pre-commit hook ran during judge amendment: %v", err)
+		}
+	})
+
 	t.Run("stamps item-comment candidate and clears at zero unanswered OQs", func(t *testing.T) {
 		dir, base := initGitRepo(t)
 		docOpen := `---
