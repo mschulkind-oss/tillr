@@ -107,8 +107,10 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 		}
 		type openRow struct {
 			id, title, state, prose string
+			linkEligible            bool
 		}
 		var open []openRow
+		activeSeen := false
 		for rows.Next() {
 			var row openRow
 			if err := rows.Scan(&row.id, &row.title, &row.state, &row.prose); err != nil {
@@ -121,12 +123,13 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 			if row.state == "not-started" || finishedState(declared.Parsed, row.state) || closedState(declared.Parsed, row.state) {
 				continue
 			}
+			row.linkEligible = true
 			if firstInQueueOnly {
-				if row.state != StateInQueue && row.state != StateInProgress {
-					continue
+				isActive := row.state == StateInQueue || row.state == StateInProgress
+				row.linkEligible = isActive && !activeSeen
+				if isActive {
+					activeSeen = true
 				}
-				open = append(open, row)
-				break
 			}
 			open = append(open, row)
 		}
@@ -137,6 +140,7 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 		rows.Close()
 
 		var whyByID map[string]WhyRow
+		var conflictsByItem map[string]item.Conflict
 		for _, row := range open {
 			criteria, err := readItemCriteriaTexts(r, row.id)
 			if err != nil {
@@ -176,15 +180,47 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 					whyByID[wr.ItemID] = wr
 				}
 			}
+			canProgress, why := row.linkEligible, ""
 			if wr, ok := whyByID[row.id]; ok {
-				if canProgress, why := itemCanProgressOnItsOwn(wr, policy); !canProgress {
-					skipped = append(skipped, skippedCheckLink{
-						ItemID:      row.id,
-						MatchedName: matchedName,
-						Why:         why,
-					})
-					continue
+				plannerCan, plannerWhy := itemCanProgressOnItsOwn(wr, policy)
+				if !row.linkEligible && plannerCan {
+					why = "matching item is not first in queue"
+				} else {
+					canProgress, why = plannerCan, plannerWhy
 				}
+			} else {
+				if conflictsByItem == nil {
+					conflictsByItem = map[string]item.Conflict{}
+					conflicts, conflictErr := item.ReadConflicts(r)
+					if conflictErr != nil {
+						return conflictErr
+					}
+					for _, conflict := range conflicts {
+						if conflict.Status == "raised" || conflict.Status == "question" {
+							conflictsByItem[conflict.ItemID] = conflict
+						}
+					}
+				}
+				if conflict, ok := conflictsByItem[row.id]; ok {
+					canProgress = false
+					why = "waiting on " + conflict.WaitingOn
+					if conflict.WaitingOn == "owner" && (policy == nil || len(policy.SeatList("design")) == 0) {
+						why = ReasonNoPolicy
+					}
+				} else if row.state == StateBlocked {
+					canProgress = false
+					why = "blocked"
+				} else if !row.linkEligible {
+					why = "matching item is not first in queue"
+				}
+			}
+			if !canProgress {
+				skipped = append(skipped, skippedCheckLink{
+					ItemID:      row.id,
+					MatchedName: matchedName,
+					Why:         why,
+				})
+				continue
 			}
 			foundID, foundName = row.id, matchedName
 			return nil

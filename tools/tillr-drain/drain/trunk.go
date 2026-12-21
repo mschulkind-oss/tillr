@@ -1615,11 +1615,19 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 	if len(scopes) == 0 {
 		return "", nil
 	}
-	checks := make([]string, 0, len(inputs))
+	firstID := ""
 	for _, sc := range scopes {
-		checks = append(checks, sc.Checks...)
+		scopedID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, len(scopes))
+		fallbackID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, 2)
+		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, redSHA, sc.Checks, sc.Checks, gate, note, waitingCandidate)
+		if err != nil {
+			return "", err
+		}
+		if firstID == "" || (waitingCandidate != "" && id == waitingCandidate) {
+			firstID = id
+		}
 	}
-	return l.fileSingleScopedFixer(ctx, TrunkFixerID(redSHA), "", redSHA, checks, checks, gate, note, waitingCandidate)
+	return firstID, nil
 }
 
 func (l *Loop) recordUnextractableRedAlarm(ctx context.Context, sha, checkID string) {
@@ -1802,11 +1810,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if supersededOpen[id] {
 				continue
 			}
-			sameTrunkSHA := IsTrunkFixer(id) && strings.EqualFold(TrunkFixerSHA(id), TrunkFixerSHA(TrunkFixerID(redSHA)))
-			if state == StateBlocked && !sameTrunkSHA && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
+			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
 				continue
 			}
-			if sameTrunkSHA || (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
 				matches = append(matches, openFixerMatch{id: id, state: state, fence: paths, text: text})
 			} else if id == fixerID && id == waitingCandidate {
 				selfFallback = &openFixerMatch{id: id, state: state, fence: paths, text: text}

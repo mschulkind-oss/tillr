@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -631,15 +630,13 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	// The job names the landings since the last pass, as the disabled-test job does
 	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
 	landingsNote := mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha))
-	// Deduplicate trunk fixers by culprit landing commit (fixer-main-<culprit-sha>),
-	// combining all failing checks/scopes attributed to that commit into one fixer item.
-	var scopeChecks []HeavyCheck
+	// One failure scope is one repair episode. Coalesced checks share the tip even
+	// when their individual first-red landings differ; distinct scopes stay parallel.
 	notes := []string{}
 	detail := []string{}
 	for _, sc := range scopes {
 		for _, id := range sc.Checks {
 			check := byID[id]
-			scopeChecks = append(scopeChecks, check)
 			if check.FirstRedLanding == "" && strings.TrimSpace(check.Detail) != "" {
 				notes = append(notes, "No landing is named for "+check.CheckID+" ("+heavyBrief(check.Detail)+"); start from the tip and run the check there")
 			} else if strings.HasPrefix(check.CheckID, goTestPrefix) && check.Detail != "" {
@@ -657,28 +654,23 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 		}
 	}
 	notes = append(notes, landingsNote)
-	byCulprit := map[string][]HeavyCheck{}
-	for _, check := range scopeChecks {
-		culprit := strings.TrimSpace(check.FirstRedLanding)
-		if culprit == "" {
-			culprit = sha
-		}
-		byCulprit[culprit] = append(byCulprit[culprit], check)
-	}
-	culprits := make([]string, 0, len(byCulprit))
-	for culprit := range byCulprit {
-		culprits = append(culprits, culprit)
-	}
-	sort.Strings(culprits)
-	for _, culprit := range culprits {
-		group := byCulprit[culprit]
-		groupChecks := make([]string, 0, len(group))
+	for _, sc := range scopes {
+		group := make([]HeavyCheck, 0, len(sc.Checks))
+		groupChecks := make([]string, 0, len(sc.Checks))
 		groupWatches := map[string][]string{}
-		for _, check := range group {
-			groupChecks = append(groupChecks, check.CheckID)
-			groupWatches[check.CheckID] = check.Reads
+		for _, id := range sc.Checks {
+			check := byID[id]
+			group = append(group, check)
+			groupChecks = append(groupChecks, id)
+			groupWatches[id] = check.Reads
 		}
-		culpritID := TrunkFixerID(culprit)
+		culprit := sha
+		if len(group) == 1 && fixer.IsNamedGoTestSelector(group[0].CheckID) {
+			if first := strings.TrimSpace(group[0].FirstRedLanding); first != "" {
+				culprit = first
+			}
+		}
+		culpritID := fixer.ScopedTrunkFixerID(culprit, sc.Key, len(scopes))
 		if _, err := l.fileSingleScopedFixer(ctx, culpritID, "", culprit, groupChecks, groupChecks, GateOutcome{
 			SuspectPaths: paths,
 			CheckWatches: groupWatches,

@@ -186,6 +186,12 @@ func (r HeavyRunner) SearchFirstRed(ctx context.Context, dir, base, tip string, 
 
 // FindFirstRed reuses a matching red episode or attributes the first red commit once.
 func (r HeavyRunner) FindFirstRed(ctx context.Context, run HeavyRun, check HeavyCheck) (string, error) {
+	// A timed-out pinned test is not a reusable scalar failure to replay solo:
+	// rerunning it can hang for the whole timeout again. Keep it attributed to the
+	// proved tip and let the next whole proof supersede or repeat the timeout.
+	if check.GoTimedOut {
+		return "", nil
+	}
 	failure := HeavyFailureFingerprint(check)
 	if failure == "" || r.Root == "" || run.BaseSHA == "" || run.TipSHA == "" {
 		return "", nil
