@@ -2,6 +2,7 @@ package gatespans
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,5 +182,66 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"f
 	stalled := DeclarationGoSuiteFailures(ctx, laneRoot, dir, "go-test-tillr-drain", HeavyDeclaration{Reads: []string{"tools/tillr-drain/"}}, stalledSuite)
 	if len(stalled) != 1 || stalled[0].CheckID != "go-test-tillr-drain" {
 		t.Fatalf("stalled fallback = %+v, want parent suite check", stalled)
+	}
+}
+
+func TestDeclarationGoSuiteFailuresKeepsMixedShardPackagesSeparate(t *testing.T) {
+	dir, _ := initGatespansGitRepo(t)
+	holdrulesDir := filepath.Join(dir, "tools", "tillr-drain", "holdrules")
+	if err := os.MkdirAll(holdrulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(holdrulesDir, "holdrules_test.go"), []byte("package holdrules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const module = "github.com/mschulkind-oss/tillr-drain"
+	const sameName = "TestSameName"
+	var log strings.Builder
+	log.WriteString("go-test-shards: " + module + "/sub shard 0 failed (exit 1):")
+	for i := 0; i < 33; i++ {
+		fmt.Fprintf(&log, " TestDrain%02d,", i)
+	}
+	log.WriteString(" " + sameName + "\n")
+	log.WriteString("go-test-shards: " + module + "/holdrules shard 0 failed (exit 1): " + sameName + "\n")
+	for i := 0; i < 33; i++ {
+		fmt.Fprintf(&log, "=== RUN   TestDrain%02d\n--- FAIL: TestDrain%02d (0.01s)\n", i, i)
+	}
+	log.WriteString("=== RUN   " + sameName + "\n--- FAIL: " + sameName + " (0.01s)\n")
+	log.WriteString("=== RUN   " + sameName + "\n--- FAIL: " + sameName + " (0.01s)\n")
+	log.WriteString("FAIL\nFAIL\t" + module + "/holdrules\t0.01s\nFAIL\nFAIL\t" + module + "/sub\t0.02s\n")
+	logPath := filepath.Join(t.TempDir(), "mixed.log")
+	if err := os.WriteFile(logPath, []byte(log.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := DeclarationGoSuiteFailures(context.Background(), "", dir, "go-test-tillr-drain", HeavyDeclaration{}, HeavyCheck{
+		CheckID: "go-test-tillr-drain",
+		Result:  "fail",
+		LogRef:  logPath,
+	})
+	var drainCases, holdrulesCases []string
+	for _, check := range got {
+		if !strings.HasPrefix(check.CheckID, "go-test:") {
+			t.Fatalf("mixed shard fell back to suite: %+v", got)
+		}
+		parts := strings.SplitN(strings.TrimPrefix(check.CheckID, "go-test:"), ":", 3)
+		if len(parts) != 3 {
+			t.Fatalf("malformed selector %q", check.CheckID)
+		}
+		switch parts[1] {
+		case module + "/sub":
+			drainCases = append(drainCases, parts[2])
+		case module + "/holdrules":
+			holdrulesCases = append(holdrulesCases, parts[2])
+		default:
+			t.Fatalf("unexpected package alias in selector %q", check.CheckID)
+		}
+	}
+	if len(drainCases) != 34 || len(holdrulesCases) != 1 || holdrulesCases[0] != sameName {
+		t.Fatalf("mixed selectors = %d drain, %v holdrules; want 34 drain and only %s in holdrules", len(drainCases), holdrulesCases, sameName)
+	}
+	if !slices.Contains(drainCases, sameName) {
+		t.Fatalf("same-name drain selector missing: %v", drainCases)
 	}
 }
