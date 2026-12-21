@@ -80,11 +80,11 @@ func testLandingRollLostWorker(t *testing.T, mode string) {
 	}
 	copyFile(t, filepath.Join(drainBinDir(t), "tillr"), filepath.Join(dir, "tillr"), nil)
 	t.Setenv("REAL_RUN_BIN", runBin)
-	wrapper := stub(t, "run-face", `if [ "$1" = exec ]; then echo "$$ $TILLR_RUN_ID" >> "$FACE_PIDS"; fi
+	wrapper := stub(t, "run-face", recordRollPID+`if [ "$1" = exec ]; then record_pid >> "$FACE_PIDS" || exit 1; fi
 exec "$REAL_RUN_BIN" "$@"`)
-	adapter := stub(t, "adapter", `if [ "$TILLR_ITEM_ID" = item_041 ]; then
+	adapter := stub(t, "adapter", recordRollPID+`if [ "$TILLR_ITEM_ID" = item_041 ]; then
     exec 3<>"$HOLD_FIFO"
-    echo "$$ $TILLR_RUN_ID" >> "$WORKER_PIDS"
+    record_pid >> "$WORKER_PIDS" || exit 1
     read -r line <&3
     [ "$line" = finish ] || exit 1
     echo done > other.txt
@@ -263,27 +263,18 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 			t.Fatal(err)
 		}
 	}
-	first := strings.Fields(lines(t, pids)[0])
-	reportedWorker, err := strconv.Atoi(first[0])
-	if err != nil || !alive(reportedWorker) {
-		t.Fatalf("the original worker did not survive exec: %v", first)
+	storeID, err := presence.StoreIdentity(f.store)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Both fixture processes wrote their own pids; every /proc read and signal below uses the
-	// outer pid of a process this test owns.
-	worker := proctest.Resolve(reportedWorker)
-	face := 0
-	for _, line := range lines(t, faces) {
-		fields := strings.Fields(line)
-		if fields[1] == first[1] {
-			face, _ = strconv.Atoi(fields[0])
-		}
+	workers := lines(t, pids)
+	if len(workers) != 1 {
+		t.Fatalf("expected one original worker record after exec, got %v", workers)
 	}
-	if face <= 0 || !alive(face) {
-		t.Fatalf("the original run face did not survive exec: %d", face)
-	}
-	face = proctest.Resolve(face)
+	first := parseRollPID(t, workers[0])
+	face, worker := matchRollRun(t, s.cmd.Process.Pid, storeID, faces, first)
 	if mode == "live" || mode == "schema" {
-		assertLiveRoll(t, s, db, first[1], fifo)
+		assertLiveRoll(t, s, db, first.runID, fifo)
 		return
 	}
 	// Freeze planning, not the worker: this lets why observe the missing processes
@@ -301,22 +292,30 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, pid := range []int{face, worker} {
-		if err := proctest.Signal(t, pid, syscall.SIGKILL); err != nil {
-			t.Fatal(err)
+	// Pin both outer PIDs before signaling the face, which can reparent the worker.
+	// proctest.Signal would resolve the number again as an inner PID.
+	targets := []*os.Process{face.open(t), worker.open(t)}
+	for _, target := range targets {
+		if err := target.Kill(); err != nil {
+			t.Fatalf("killing fixture PID %d: %v", target.Pid, err)
 		}
 	}
-	s.waitFor(t, "both fixture processes to go away or become zombies", func() bool {
-		for _, pid := range []int{face, worker} {
-			start, err := presence.ProcessStart(pid)
+	s.waitFor(t, "both fixture processes to exit and the run's live markers to clear", func() bool {
+		for _, target := range []rollTarget{face, worker} {
+			start, err := presence.ProcessStart(target.pid)
 			if err != nil && !presence.ProcessGone(err) {
 				t.Fatal(err)
 			}
-			if start != "" {
+			// ProcessStart returns an empty start for zombies.
+			if start == target.start {
 				return false
 			}
 		}
-		return true
+		live, err := presence.LiveRunIDs(storeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !live[first.runID]
 	})
 	why, err := exec.Command(drainBin(t), "why", "item_041", "--json", "--root", f.root, "--store", f.store, "--policy", policy).CombinedOutput()
 	if err != nil {
@@ -326,7 +325,7 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 	if err := json.Unmarshal(why, &row); err != nil {
 		t.Fatalf("why row: %v: %s", err, why)
 	}
-	if row.ItemID != "item_041" || row.Position != "held" || row.Reason != "run-awaits-recovery" || row.Decision.RunRequest == nil || row.Decision.RunRequest.RunID != first[1] {
+	if row.ItemID != "item_041" || row.Position != "held" || row.Reason != "run-awaits-recovery" || row.Decision.RunRequest == nil || row.Decision.RunRequest.RunID != first.runID {
 		t.Errorf("why did not show the original run awaiting recovery: %s", why)
 	}
 	if mode == "stop" {
@@ -370,17 +369,129 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 		t.Fatal(err)
 	}
 	s.waitFor(t, "replacement worker after the run vanished", func() bool { return len(lines(t, pids)) > 1 })
-	second := strings.Fields(lines(t, pids)[1])
-	pid, err := strconv.Atoi(second[0])
-	if err != nil || !alive(pid) || second[1] == first[1] {
-		t.Fatalf("expected a new live run, got %v after %v", second, first)
+	workers = lines(t, pids)
+	if len(workers) != 2 {
+		t.Fatalf("expected one replacement worker, got %v", workers)
 	}
+	second := parseRollPID(t, workers[1])
+	if second.runID == first.runID {
+		t.Fatalf("expected a new run, got %s again", first.runID)
+	}
+	matchRollRun(t, s.cmd.Process.Pid, storeID, faces, second)
 	var cause string
+	var count int
 	if err := db.ReadTx(context.Background(), func(r *store.Reader) error {
-		return r.QueryRow(`SELECT end_cause FROM runs WHERE run_id = ?`, first[1]).Scan(&cause)
-	}); err != nil || cause != run.EndLeaseReclaimed {
-		t.Fatalf("the original run was not reclaimed: cause %q, error %v", cause, err)
+		return r.QueryRow(`SELECT end_cause, (SELECT count(*) FROM runs WHERE item_id = 'item_041')
+			FROM runs WHERE run_id = ?`, first.runID).Scan(&cause, &count)
+	}); err != nil || cause != run.EndLeaseReclaimed || count != 2 {
+		t.Fatalf("expected one reclaimed run and one replacement: cause %q, runs %d, error %v", cause, count, err)
 	}
+}
+
+// Read stat in the recording shell itself, so the start time belongs to $$, not a helper.
+const recordRollPID = `record_pid() {
+    read -r stat < /proc/self/stat || return 1
+    set -- ${stat##*) }
+    shift 19 || return 1
+    printf '%s %s %s\n' "$$" "$TILLR_RUN_ID" "$1"
+}
+`
+
+type rollPIDRecord struct {
+	innerPID, runID, start string
+}
+
+func parseRollPID(t *testing.T, line string) rollPIDRecord {
+	t.Helper()
+	fields := strings.Fields(line)
+	if len(fields) != 3 {
+		t.Fatalf("malformed roll PID record: %q", line)
+	}
+	return rollPIDRecord{innerPID: fields[0], runID: fields[1], start: fields[2]}
+}
+
+type rollTarget struct {
+	pid   int
+	start string
+}
+
+func matchRollRun(t *testing.T, loopPID int, storeID, faces string, worker rollPIDRecord) (rollTarget, rollTarget) {
+	t.Helper()
+	var matches []rollPIDRecord
+	for _, line := range lines(t, faces) {
+		face := parseRollPID(t, line)
+		if face.runID == worker.runID {
+			matches = append(matches, face)
+		}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("expected one face record for %s, got %v", worker.runID, matches)
+	}
+	face := matchRollTarget(t, loopPID, storeID, matches[0])
+	return face, matchRollTarget(t, face.pid, storeID, worker)
+}
+
+func matchRollTarget(t *testing.T, ancestor int, storeID string, record rollPIDRecord) rollTarget {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matches []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 1 || pid == ancestor {
+			continue
+		}
+		dir := filepath.Join("/proc", entry.Name())
+		status, err := os.ReadFile(filepath.Join(dir, "status"))
+		if err != nil || nsLastField(string(status)) != record.innerPID || !hasAncestor(pid, ancestor) {
+			continue
+		}
+		start, err := presence.ProcessStart(pid)
+		if err != nil || start != record.start {
+			continue
+		}
+		env, err := presence.RunProcessEnvironment(dir, uint32(os.Geteuid()))
+		if err != nil {
+			if presence.ProcessGone(err) {
+				continue
+			}
+			t.Fatal(err)
+		}
+		var hasStore, hasRun bool
+		for kv := range strings.SplitSeq(string(env), "\x00") {
+			hasStore = hasStore || kv == "TILLR_LOOP_STORE="+storeID
+			hasRun = hasRun || kv == "TILLR_RUN_ID="+record.runID
+		}
+		if owned, err := proctest.Owned(pid); err != nil {
+			t.Fatal(err)
+		} else if owned && hasStore && hasRun {
+			matches = append(matches, pid)
+		}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("expected one owned process for inner PID %s, start %s, run %s under PID %d (store %s), got %v", record.innerPID, record.start, record.runID, ancestor, storeID, matches)
+	}
+	return rollTarget{pid: matches[0], start: record.start}
+}
+
+func (target rollTarget) open(t *testing.T) *os.Process {
+	t.Helper()
+	proc, err := os.FindProcess(target.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proc.Release() })
+	if err := proc.WithHandle(func(uintptr) {}); err != nil {
+		t.Fatalf("cannot pin fixture PID %d for signaling: %v", target.pid, err)
+	}
+	owned, ownErr := proctest.Owned(target.pid)
+	start, err := presence.ProcessStart(target.pid)
+	if !owned || ownErr != nil || err != nil || start != target.start {
+		t.Fatalf("fixture PID %d changed before signaling: owned=%v (%v), start=%q (%v), want %q", target.pid, owned, ownErr, start, err, target.start)
+	}
+	return proc
 }
 
 func blockSchemaMigration(t *testing.T, path string, refuseEvent bool) {
