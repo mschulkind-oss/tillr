@@ -147,8 +147,18 @@ func (l *Loop) nextWorkflowNode(ctx context.Context, d Decision) (int, error) {
 }
 
 func commandNodeHold(r *store.Reader, id string) (string, error) {
+	question, err := publishedOwnerQuestion(r, id)
+	if err != nil {
+		return "", err
+	}
+	if question {
+		// A published question is the planner's question-open (or question-removed)
+		// decision. An older workflow node must not replace the owner wait with a
+		// node retry, even when that node recorded failed rather than blocked.
+		return "", nil
+	}
 	var node, outcome, runID string
-	err := r.QueryRow(`SELECT n.node_id,n.outcome,n.run_id FROM node_runs n JOIN runs r ON r.run_id=n.run_id
+	err = r.QueryRow(`SELECT n.node_id,n.outcome,n.run_id FROM node_runs n JOIN runs r ON r.run_id=n.run_id
  WHERE n.item_id=? AND n.attempt=(SELECT MAX(attempt) FROM node_runs WHERE item_id=?)
  AND n.outcome IN ('failed','fault','refused','unjudged','repeating-call') ORDER BY n.rowid DESC LIMIT 1`, id, id).Scan(&node, &outcome, &runID)
 	if err == sql.ErrNoRows {
@@ -321,6 +331,18 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		return RefusalNodeOutput, nil
 	}
 	return fmt.Sprintf("%s: %s", ReasonNodeFailed, node), nil
+}
+
+// publishedOwnerQuestion reports whether the item's conflict is a committed owner
+// question. Its current document state, rather than an older node outcome, decides
+// whether the planner names question-open or question-removed.
+func publishedOwnerQuestion(r *store.Reader, id string) (bool, error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{id})
+	if err != nil {
+		return false, err
+	}
+	c, ok := conflicts[id]
+	return ok && c.Status == "question" && c.WaitingOn == "owner" && c.QuestionRef != "", nil
 }
 
 // unreadAnswerHold names a node recorded `blocked` whose own report does not say blocked.
