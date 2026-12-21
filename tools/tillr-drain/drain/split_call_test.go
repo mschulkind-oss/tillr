@@ -195,48 +195,41 @@ func TestVerifierSplitCallAtOrBelowLimitRecordsNoCallAndNonRequestItemsSplit(t *
 
 func TestVerifierSplitCallDoneVerdictNeverCallsSplit(t *testing.T) {
 	l, s, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
-		return &verifyReturnSteps{workflowSteps: w, verdict: "done"}
+		return &verifyReturnSteps{workflowSteps: w, acceptFirst: true, splitAnswer: "one shared invariant"}
 	})
-	// Configure tiny limits so the candidate exceeds both file_limit and added_line_limit.
-	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[candidate_size]\nfile_limit = 0\nadded_line_limit = 0\n")
-	cfg, err := settings.Read(f.root)
-	if err != nil {
-		t.Fatal(err)
+	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 0, AddedLineLimit: 0}
+	var call *item.SplitCall
+	runVerifyReturn(t, f, l, s, func() bool {
+		call = readPendingSplitCall(t, f, "item-a")
+		return call != nil
+	})
+	wantSignal := item.SplitSignal{Signal: item.SplitSignalS1, Files: 1, AddedLines: 1}
+	if s.verifies != 0 || call.BaseSHA != s.firstHead || call.DonorRef != pinRef(call.RunID) ||
+		call.DonorSHA != runGit(t, f.root, "rev-parse", call.DonorRef) ||
+		len(call.Signals) != 1 || call.Signals[0] != wantSignal {
+		t.Fatalf("pre-verify call = %+v, verifies=%d, want S1 on the pinned one-line candidate", call, s.verifies)
 	}
-	l.cfg.CandidateSizeLimits = &cfg.CandidateSize
-	// The pre-verify size check would otherwise route this oversized candidate to
-	// design before verify runs; an earlier no-split answer lets it reach the verifier.
-	seed, err := store.Open(context.Background(), l.cfg.Store, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := seed.WriteTx(context.Background(), func(tx *store.Tx) error {
-		if _, err := item.RecordSplitCall(context.Background(), tx, item.SplitCall{Caller: item.SplitCallerVerifier, Timestamp: l.cfg.Now(), ItemID: "item-a", RunID: "seed-run", DonorRef: pinRef("seed-run"), DonorSHA: "seed", BaseSHA: "seed",
-			Signals: []item.SplitSignal{{Signal: item.SplitSignalS1, Files: 1000, AddedLines: 100000}}, Status: item.SplitCallStatusPending}); err != nil {
-			return err
-		}
-		_, err := item.AnswerSplitNoSplit(context.Background(), tx, "item-a", "seed-design", "one shared invariant", l.cfg.Now())
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	seed.Close()
+
 	runVerifyReturn(t, f, l, s, func() bool { return s.lands >= 1 })
-	if s.lands != 1 {
-		t.Fatalf("lands = %d, want 1", s.lands)
+	if s.verifies != 1 || s.gates != 1 || s.lands != 1 || len(s.repairs) != 0 {
+		t.Fatalf("verifies=%d gates=%d lands=%d repairs=%d, want one verify, gate and landing without repair", s.verifies, s.gates, s.lands, len(s.repairs))
 	}
-	if err := l.readStore(context.Background(), func(r *store.Reader) error {
-		var n int
-		if err := r.QueryRow(`SELECT COUNT(*) FROM split_calls`).Scan(&n); err != nil {
+	if n := storeCount(t, f, `SELECT COUNT(DISTINCT json_extract(payload,'$.criterion_id')) FROM events
+		WHERE kind=? AND object_type='item' AND object_id='item-a' AND json_extract(payload,'$.evaluated_head')=?
+		AND json_extract(payload,'$.verdict')=? AND json_extract(payload,'$.actor_kind')=?`,
+		item.VerdictRecordKind, call.DonorSHA, item.VerdictDone, item.ActorAgent); n != 2 {
+		t.Fatalf("donor %s has %d verifier done criteria, want 2", call.DonorSHA, n)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		calls, err := item.ReadSplitCalls(r, "item-a")
+		if err != nil {
 			return err
 		}
-		if n != 1 {
-			t.Fatalf("split_calls = %d, want only the seeded no-split on a done verdict", n)
+		if len(calls) != 1 || calls[0].CallID != call.CallID || calls[0].Status != item.SplitCallStatusNoSplit {
+			t.Fatalf("split calls = %+v, want only the pre-verify call answered no-split", calls)
 		}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 }
 
 func TestVerifierSplitCallAlreadyAnsweredNoSplitDoesNotReRaise(t *testing.T) {
@@ -256,57 +249,44 @@ func TestVerifierSplitCallAlreadyAnsweredNoSplitDoesNotReRaise(t *testing.T) {
 		return err
 	})
 
-	// Equal size after no-split does not re-raise.
+	// A new run on identical evidence reuses the answer.
 	if err := l.recordRefusal(ctx, Candidate{
 		ItemID: parent, LaneID: "lane-1", RunID: "run-2",
 		Worktree: f.root, BaseSHA: base, HeadSHA: head,
 	}, RefusalVerifyNotDone); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.readStore(ctx, func(r *store.Reader) error {
-		p, err := item.PendingSplitCall(r, parent)
-		if err != nil || p != nil {
-			t.Fatalf("expected no pending split call without new evidence, got %+v, %v", p, err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM split_calls WHERE item_id=?`, parent); n != 1 {
+		t.Fatalf("identical evidence produced %d calls, want only the answered call", n)
 	}
 
-	// Minor growth after no-split does not re-raise.
-	_, minorHead := commitTestFiles(t, f.root, 1, 9, "minor-growth")
-	if err := l.recordRefusal(ctx, Candidate{
-		ItemID: parent, LaneID: "lane-1", RunID: "run-2b",
-		Worktree: f.root, BaseSHA: base, HeadSHA: minorHead,
-	}, RefusalVerifyNotDone); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.readStore(ctx, func(r *store.Reader) error {
-		p, err := item.PendingSplitCall(r, parent)
-		if err != nil || p != nil {
-			t.Fatalf("expected no pending split call on minor growth, got %+v, %v", p, err)
+	// Even minor growth changes the donor and requires a new answer. Answer it before
+	// the next change so a still-pending call cannot stand in for a fresh one.
+	for _, tc := range []struct {
+		runID                  string
+		files, linesPerFile    int
+		totalFiles, totalLines int64
+	}{
+		{runID: "minor-growth", files: 1, linesPerFile: 9, totalFiles: 4, totalLines: 12},
+		{runID: "larger-growth", files: 4, linesPerFile: 1, totalFiles: 8, totalLines: 16},
+	} {
+		_, changedHead := commitTestFiles(t, f.root, tc.files, tc.linesPerFile, tc.runID)
+		if err := l.recordRefusal(ctx, Candidate{
+			ItemID: parent, LaneID: "lane-1", RunID: tc.runID,
+			Worktree: f.root, BaseSHA: base, HeadSHA: changedHead,
+		}, RefusalVerifyNotDone); err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Substantial growth after what no-split saw DOES raise a new call.
-	_, biggerHead := commitTestFiles(t, f.root, 4, 1, "bigger-oversized")
-	if err := l.recordRefusal(ctx, Candidate{
-		ItemID: parent, LaneID: "lane-1", RunID: "run-3",
-		Worktree: f.root, BaseSHA: base, HeadSHA: biggerHead,
-	}, RefusalVerifyNotDone); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.readStore(ctx, func(r *store.Reader) error {
-		p, err := item.PendingSplitCall(r, parent)
-		if err != nil || p == nil || p.RunID != "run-3" {
-			t.Fatalf("expected new pending split call for larger candidate, got %+v, %v", p, err)
+		call := readPendingSplitCall(t, f, parent)
+		wantSignal := item.SplitSignal{Signal: item.SplitSignalS1, Files: tc.totalFiles, AddedLines: tc.totalLines, FileLimit: 2, AddedLineLimit: 5}
+		if call == nil || call.RunID != tc.runID || call.DonorSHA != changedHead || call.BaseSHA != base ||
+			len(call.Signals) != 1 || call.Signals[0] != wantSignal {
+			t.Fatalf("%s: split call = %+v, want new %s..%s call with %+v", tc.runID, call, base, changedHead, wantSignal)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := item.AnswerSplitNoSplit(ctx, tx, parent, "design-"+tc.runID, "shared invariant", l.cfg.Now())
+			return err
+		})
 	}
 }
 

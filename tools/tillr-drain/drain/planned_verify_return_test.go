@@ -26,7 +26,10 @@ type verifyReturnSteps struct {
 	*workflowSteps
 	expanded       bool
 	verdict        string // reason of the first verify's not-done finding
+	acceptFirst    bool   // the first verify also accepts
 	always         bool   // every verify refuses with that finding
+	splitAnswer    string // reason for answering a split call with no-split
+	reuseRepair    bool   // rebuild the previous repair after a replan
 	varyFinding    bool   // each verifier refusal names a different defect
 	findingLocator string // when set, scope c2's evidence to this file
 	cannotMeet     string // when set, the first repair run ends with this report
@@ -87,6 +90,15 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "build "+name)
 		return nil
 	}
+	commitRepair := func() {
+		if s.candidate == "" {
+			s.candidate = runGit(s.t, target, "rev-parse", "HEAD")
+		}
+		runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.candidate)
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/repair.txt"), "repair")
+		runGit(s.t, target, "add", ".")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "repair")
+	}
 	switch {
 	case req.NodeID == "plan":
 		s.plans++
@@ -104,7 +116,7 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		s.verifies++
 		head := runGit(s.t, target, "rev-parse", "HEAD")
 		verdict, reason := "done", "covered"
-		if s.verifies == 1 || s.always {
+		if (s.verifies == 1 && !s.acceptFirst) || s.always {
 			verdict, reason = "not-done", s.verdict
 			s.verified, s.verifiedRun = head, req.RunID
 			if s.varyFinding {
@@ -147,16 +159,7 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		} else if s.always {
 			// Rebuild the same repair commit, so subsequent verdicts see the same
 			// tree whether they repeat a finding or report a different one.
-			if s.candidate == "" {
-				s.candidate = runGit(s.t, target, "rev-parse", "HEAD")
-			}
-			runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.candidate)
-			if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
-				return run.Record{}, "", err
-			}
-			writeForkFile(s.t, filepath.Join(target, "tools/item-a/repair.txt"), "repair")
-			runGit(s.t, target, "add", ".")
-			runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "repair")
+			commitRepair()
 		} else {
 			if err := commit("repair.txt"); err != nil {
 				return run.Record{}, "", err
@@ -167,11 +170,16 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		if strings.HasPrefix(req.NodeID, "work/piece-") {
 			name = strings.TrimPrefix(req.NodeID, "work/piece-") + ".txt"
 		}
-		if err := commit(name); err != nil {
+		if s.reuseRepair {
+			commitRepair()
+		} else if err := commit(name); err != nil {
 			return run.Record{}, "", err
 		}
 	case req.NodeID == "" && req.Seat == "design":
-		// Repeated-unfixed verifier escalation dispatches a design run with no workflow node.
+		// Split and repeated-finding escalations both use design runs without a workflow node.
+		if s.splitAnswer != "" && strings.Contains(told, "Answer split call ") {
+			report = "SPLIT-ANSWER: no-split\nREASON: " + s.splitAnswer + "\n" + report
+		}
 	default:
 		return run.Record{}, "", fmt.Errorf("unexpected node %s", req.NodeID)
 	}
@@ -424,28 +432,44 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 	if _, ok := readEscalation(); ok {
 		t.Fatal("design settlement did not clear Signal A escalation")
 	}
-	// Attempt 4 reaches the S12 attempt signal before verify: its split call waits on the design
-	// seat. A no-split answer holds later S12 calls, so the candidate then reaches verify.
-	runVerifyReturn(t, f, l, s, func() bool { return pendingSplitCallFor(t, f, "item-a") })
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := item.AnswerSplitNoSplit(context.Background(), tx, "item-a", "design-s12-1", "one invariant spans the repair", l.cfg.Now())
-		return err
+	// Rebuild the same repair after the replan so later attempts test reuse, not a new donor.
+	s.reuseRepair = true
+	s.splitAnswer = "one invariant spans the repair"
+	var call *item.SplitCall
+	runVerifyReturn(t, f, l, s, func() bool {
+		call = readPendingSplitCall(t, f, "item-a")
+		return call != nil
 	})
-	runVerifyReturn(t, f, l, s, func() bool { return s.verifies == 4 })
+	if s.verifies != 3 || call.RunID != attemptRunID("item-a", 4)+"-n2" ||
+		call.BaseSHA != s.firstHead || call.DonorSHA != ru.HeadSHA || call.DonorRef != pinRef(call.RunID) ||
+		len(call.Signals) != 1 || call.Signals[0].Signal != item.SplitSignalS12 ||
+		call.Signals[0].Attempt != 4 || call.Signals[0].Files != 2 || call.Signals[0].AddedLines != 2 {
+		t.Fatalf("attempt-four pre-verify call = %+v, verifies=%d, want S12 on the rebuilt repair", call, s.verifies)
+	}
+	runsAtSplit := len(s.runs)
+	runVerifyReturn(t, f, l, s, func() bool { return s.verifies >= 4 })
+	postResetVerify := s.verifiedRun
+	afterSplit := s.runs[runsAtSplit:]
+	if len(afterSplit) != 2 || afterSplit[0].Seat != "design" || afterSplit[1].NodeID != "verify" || s.verified != call.DonorSHA {
+		t.Fatalf("after split: runs=%+v verified=%s, want design answer then verify on donor %s", afterSplit, s.verified, call.DonorSHA)
+	}
 	if _, ok := readEscalation(); ok {
 		t.Fatal("first refusal after design settlement escalated immediately")
 	}
 	runVerifyReturn(t, f, l, s, func() bool { _, ok := readEscalation(); return ok })
-	if _, ok := readEscalation(); !ok || s.verifies <= 4 {
-		t.Fatalf("after design settlement ok=%v, verifies=%d, want escalation only after a repeat in the new cycle", ok, s.verifies)
+	if next, ok := readEscalation(); !ok || s.verifies <= 4 || next.PreviousRunID != postResetVerify ||
+		next.RunID != s.verifiedRun || next.HeadSHA != call.DonorSHA || next.RepeatedFinding != ru.RepeatedFinding {
+		t.Fatalf("after design settlement escalation=%+v verifies=%d, want repeat of %s on donor %s", next, s.verifies, postResetVerify, call.DonorSHA)
+	}
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM split_calls WHERE item_id='item-a'`); n != 1 {
+		t.Fatalf("split_calls = %d, want only the attempt-four call", n)
 	}
 	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies+1 {
 		t.Fatalf("refusal history has %d events, want %d verifier refusals and the attempt-4 S12 refusal", n, s.verifies)
 	}
 }
 
-// pendingSplitCallFor reports whether the item has a split call waiting on the design seat.
-func pendingSplitCallFor(t *testing.T, f refusalLoopFixture, itemID string) bool {
+func readPendingSplitCall(t *testing.T, f refusalLoopFixture, itemID string) *item.SplitCall {
 	t.Helper()
 	var call *item.SplitCall
 	fixtureRead(t, f, func(r *store.Reader) error {
@@ -453,7 +477,7 @@ func pendingSplitCallFor(t *testing.T, f refusalLoopFixture, itemID string) bool
 		call, err = item.PendingSplitCall(r, itemID)
 		return err
 	})
-	return call != nil
+	return call
 }
 
 // A finding that says the plan was wrong starts the plan step again, as today.
