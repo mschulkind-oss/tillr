@@ -39,7 +39,7 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 Above the `tillr-drain` cutoff now. Verify the unattended drain's core reliability before admitting the next wave.
 
 1. **Make worker sessions continuous across the graph.** Preserve one session per seat across workflow nodes, and send only the delta on follow-up prompts so retries and handoffs do not repeat context or spend.
-2. **Repair remaining lane isolation and planning refusals.** Permit the lane shim's read-only `git -c core.hooksPath=/dev/null` fixture path, run `go test ./...` without `tillr-gate`, remove false `boundary-scope-escape` decisions from `conflict-answer`, and remove the planning `ReadTx` WAL stall.
+2. **Repair remaining lane isolation and planning refusals.** Permit the lane shim's read-only `git -c core.hooksPath=/dev/null` fixture path, run `go test ./...` without `tillr-gate`, and remove false `boundary-scope-escape` decisions from `conflict-answer`.
 3. **Escalate the builder model after repeated verification refusals.** After two consecutive `verify-not-done` judge refusals, route the next build to the stronger configured model instead of repeating the same attempt tier.
 4. **Keep the trunk green without bisection.** Advance `refs/tillr/green` cleanly through verified landings, and keep CI on `main` green.
 
@@ -114,6 +114,7 @@ Build the benchmark, judging, and platform capabilities after the lower mileston
 
 ## Recently shipped
 
+- **WAL checkpoint fences, preserved-lane recovery, and historical stop labels.** Released pass read fences sooner, batched local hold reads, retried race-only checkpoint misses with fair checkpoint fences, labeled prior repeated stops as historical in `tillr-view`, recovered preserved lanes after trunk repair, released retry-owned item blocks and proven dependency waits, preserved busy silent processes, and reused applicable `no-split` decisions.
 - **Deduplication, conflict-answer guards, and worktree eviction.** Auto-released resolved tooling-defect waits, settled `conflict-answer` without ping-pong and bounded orphan restarts, excluded `no-split` churn after answered design runs, deduplicated heavy-red attribution and per-SHA trunk fixers with acquittal release, returned ephemeral tooling obstacles to workers without filing blocking defects, and evicted idle worktrees largest-first.
 - **Core drain reliability and consumer-bug fixes.** Closed retry circuit-breaker bypasses, settled `no_change` landing calls, reclaimed ghost worker berths safely, replaced `release-mode` with `tillr-drain cutoff`, refreshed trunk obstacle retries and replay-memo bypasses, rejected failed judge endings before landing, preserved partial token/cost usage on reclaimed runs and bounded worktree registry waits, stopped canceled sweep CPU spins and dead keeper PID waits, reconciled failed final lands against committed receipts and closed `stage-failed` claims, coordinated offer checks with heavy gates, carried current judge findings without stale refusal accumulation, classified post-gate Claude quota refusals, and restaged graduation landing conflicts.
 - **Four-document project spine and canonical roadmap move.** Adopted `docs/charter.md`, `docs/operating-principles.md`, `docs/glossary.md`, and the `AGENTS.md` `Docs:` pointer, and moved the primary roadmap to `docs/roadmap.md`.
