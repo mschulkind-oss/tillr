@@ -384,17 +384,8 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		out.Loop.SessionNote = note
 		out.Loop.RepeatedStop = repeatedStopIfUnrecovered(repeated, active, session, now)
 		if repeated != nil && active && session != nil && session.StartedAtMS >= repeated.LastAtMS {
-			historical := out.Lanes.Examinations > 0
-			for _, run := range out.Active {
-				if run.StartedAtMS >= session.StartedAtMS {
-					historical = true
-					break
-				}
-			}
-			if historical {
-				out.Loop.RepeatedStop = repeated
-				out.Loop.RepeatedStopHistorical = true
-			}
+			out.Loop.RepeatedStop = repeated
+			out.Loop.RepeatedStopHistorical = true
 		}
 		if !active && !out.Loop.Stale && out.Loop.StopReason == "fault" && (out.Loop.SessionState == sessionStateStopped || out.Loop.SessionState == sessionStateNone) {
 			out.Loop.SessionState = sessionStateFault

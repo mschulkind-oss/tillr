@@ -117,6 +117,55 @@ func TestRunningSeparatesExaminationsFromWorkerCapacityAndStatusline(t *testing.
 }
 
 func TestRunningHealthySessionLabelsPriorRepeatedStopsHistorical(t *testing.T) {
+	t.Run("fresh heartbeat while idle", func(t *testing.T) {
+		h := newRunningHarness(t)
+		currentNow := h.now.Add(time.Hour)
+		startedAt := currentNow.Add(-2*time.Minute - 55*time.Second)
+		lastCrashAt := startedAt.Add(-time.Second)
+		for i := 0; i < 5; i++ {
+			writeRepeatedLoopRecord(t, h.loopDir, fmt.Sprintf("drain-%d-%d.json", i+1, i+1), "fault", "old loop crashed", "item-old", "land", lastCrashAt.Add(-time.Duration(4-i)*time.Second))
+		}
+
+		db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL;
+			INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES('sess-current',?,?,?,NULL)`, startedAt.UnixMilli(), currentNow.Add(-303*time.Millisecond).UnixMilli(), currentNow.Add(30*time.Second).UnixMilli()); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, currentNow)
+		if err != nil {
+			t.Fatalf("readRunning: %v", err)
+		}
+		if !payload.Loop.Active || len(payload.Active) != 0 || payload.Lanes.Examinations != 0 {
+			t.Fatalf("fixture is not a healthy idle session: loop=%+v active=%d examinations=%d", payload.Loop, len(payload.Active), payload.Lanes.Examinations)
+		}
+		if payload.Loop.RepeatedStop == nil || payload.Loop.RepeatedStop.Count != 5 {
+			t.Fatalf("prior exit count = %+v, want five", payload.Loop.RepeatedStop)
+		}
+		if !payload.Loop.RepeatedStopHistorical {
+			t.Fatalf("prior exits are not marked historical: %+v", payload.Loop)
+		}
+		var out bytes.Buffer
+		renderRunning(&out, payload)
+		text := out.String()
+		if !strings.Contains(text, "historical loop exits") {
+			t.Fatalf("prior exits are not labeled historical:\n%s", text)
+		}
+		if strings.Contains(text, "stuck drain") {
+			t.Fatalf("healthy idle session was marked stuck by prior session exits:\n%s", text)
+		}
+		if strings.Contains(text, "restarts with tillr-drain loop") {
+			t.Fatalf("healthy idle session was told to restart:\n%s", text)
+		}
+	})
+
 	t.Run("fresh heartbeat with examinations", func(t *testing.T) {
 		h := newRunningHarness(t)
 		currentNow := h.now.Add(time.Hour)
