@@ -924,6 +924,33 @@ type versionFolds struct {
 	works           map[string]*pendingWork
 	faults          map[string]ItemFault
 	contentVersions map[string]string // optional bulk snapshot for starts
+	inputs          *inputVersionSnapshot
+}
+
+type inputVersionItem struct {
+	values []any
+}
+
+type inputVersionRun struct {
+	id  sql.NullString
+	seq sql.NullInt64
+}
+
+type inputVersionLane struct {
+	state sql.NullString
+	run   sql.NullString
+	until sql.NullInt64
+}
+
+// inputVersionSnapshot holds the small relational facts used to bind planned decisions.
+// Loading these once avoids hundreds of item, run and lane queries while a read transaction
+// is open; sparse facts use the same sql.Null* values as the original per-item reads.
+type inputVersionSnapshot struct {
+	items         map[string]inputVersionItem
+	runs          map[string]inputVersionRun
+	lanes         map[string]inputVersionLane
+	ownerOwed     map[string]bool
+	hasClaimClass bool
 }
 
 func readVersionFolds(r *store.Reader) (versionFolds, error) {
@@ -947,7 +974,121 @@ func readVersionFoldsForItems(r *store.Reader, itemIDs []string) (versionFolds, 
 	if err != nil {
 		return versionFolds{}, err
 	}
-	return versionFolds{works: works, faults: faults}, nil
+	inputs, err := readInputVersionSnapshot(r)
+	if err != nil {
+		return versionFolds{}, err
+	}
+	return versionFolds{works: works, faults: faults, inputs: inputs}, nil
+}
+
+func readInputVersionSnapshot(r *store.Reader) (*inputVersionSnapshot, error) {
+	var hasExpress, hasExclusive, hasClaimClass bool
+	if err := r.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='express'),
+		EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive'),
+		EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasExpress, &hasExclusive, &hasClaimClass); err != nil {
+		return nil, err
+	}
+	expressColumn, exclusiveColumn := "0", "0"
+	if hasExpress {
+		expressColumn = "express"
+	}
+	if hasExclusive {
+		exclusiveColumn = "exclusive"
+	}
+	rows, err := r.Query(`SELECT item_id, state, rank, allowed_paths, design_doc, seat, ` + expressColumn + `, ` + exclusiveColumn + `, updated_at, event_seq FROM items`)
+	if err != nil {
+		return nil, err
+	}
+	inputs := &inputVersionSnapshot{
+		items:         make(map[string]inputVersionItem),
+		runs:          make(map[string]inputVersionRun),
+		lanes:         make(map[string]inputVersionLane),
+		ownerOwed:     make(map[string]bool),
+		hasClaimClass: hasClaimClass,
+	}
+	for rows.Next() {
+		var id string
+		var state, rank, allowed, design, seat sql.NullString
+		var express, exclusive bool
+		var updated, seq int64
+		if err := rows.Scan(&id, &state, &rank, &allowed, &design, &seat, &express, &exclusive, &updated, &seq); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		inputs.items[id] = inputVersionItem{values: []any{state, rank, allowed, design, seat, express, exclusive, updated, seq}}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = r.Query(`SELECT item_id, run_id, event_seq FROM (
+		SELECT item_id, run_id, event_seq, ROW_NUMBER() OVER (
+			PARTITION BY item_id ORDER BY started_at DESC, event_seq DESC, rowid DESC) AS row_number
+		FROM runs) ranked_runs WHERE row_number = 1`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var run inputVersionRun
+		if err := rows.Scan(&id, &run.id, &run.seq); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		inputs.runs[id] = run
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = r.Query(`SELECT lane_id, state, run_id, leased_until FROM lanes`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var lane inputVersionLane
+		if err := rows.Scan(&id, &lane.state, &lane.run, &lane.until); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		inputs.lanes[id] = lane
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if hasClaimClass {
+		rows, err = r.Query(`SELECT DISTINCT item_id FROM item_criteria WHERE claim_class='owner-only' AND state <> 'done'`)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			inputs.ownerOwed[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return inputs, nil
 }
 
 func pendingRunIDsForItems(works map[string]*pendingWork, itemIDs []string) []string {
@@ -1009,6 +1150,12 @@ func inputVersionFrom(r *store.Reader, d Decision, folds versionFolds) (string, 
 			}
 		}
 		itemInputs = []any{version}
+	} else if folds.inputs != nil {
+		row, ok := folds.inputs.items[d.ItemID]
+		if !ok {
+			return "", sql.ErrNoRows
+		}
+		itemInputs = row.values
 	} else {
 		// Settlement, judging and recorded holds keep their existing validation.
 		var itemState, rank, allowed, design, seat sql.NullString
@@ -1039,26 +1186,39 @@ func inputVersionFrom(r *store.Reader, d Decision, folds versionFolds) (string, 
 	}
 	var latest, laneState, laneRun sql.NullString
 	var seq, until sql.NullInt64
-	err := r.QueryRow(`SELECT run_id, event_seq FROM runs WHERE item_id = ? ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`, d.ItemID).Scan(&latest, &seq)
-	if err != nil && err != sql.ErrNoRows {
-		return "", err
-	}
-	if d.LaneID != "" {
-		err = r.QueryRow(`SELECT state, run_id, leased_until FROM lanes WHERE lane_id = ?`, d.LaneID).Scan(&laneState, &laneRun, &until)
+	var err error
+	if folds.inputs != nil {
+		latestRun := folds.inputs.runs[d.ItemID]
+		latest, seq = latestRun.id, latestRun.seq
+		lane := folds.inputs.lanes[d.LaneID]
+		laneState, laneRun, until = lane.state, lane.run, lane.until
+	} else {
+		err = r.QueryRow(`SELECT run_id, event_seq FROM runs WHERE item_id = ? ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`, d.ItemID).Scan(&latest, &seq)
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
+		}
+		if d.LaneID != "" {
+			err = r.QueryRow(`SELECT state, run_id, leased_until FROM lanes WHERE lane_id = ?`, d.LaneID).Scan(&laneState, &laneRun, &until)
+			if err != nil && err != sql.ErrNoRows {
+				return "", err
+			}
 		}
 	}
 	work, faults := folds.works[d.ItemID], folds.faults
 	// Bind the claim to the same owner-only readiness fact as the planner. A
 	// criterion may be added or ruled on between planning and the write lock.
-	var hasClaimClass, ownerOwed bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasClaimClass); err != nil {
-		return "", err
-	}
-	if hasClaimClass {
-		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM item_criteria WHERE item_id=? AND claim_class='owner-only' AND state <> 'done')`, d.ItemID).Scan(&ownerOwed); err != nil {
+	ownerOwed := false
+	if folds.inputs != nil {
+		ownerOwed = folds.inputs.ownerOwed[d.ItemID]
+	} else {
+		var hasClaimClass bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasClaimClass); err != nil {
 			return "", err
+		}
+		if hasClaimClass {
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM item_criteria WHERE item_id=? AND claim_class='owner-only' AND state <> 'done')`, d.ItemID).Scan(&ownerOwed); err != nil {
+				return "", err
+			}
 		}
 	}
 	triageVersion := ""

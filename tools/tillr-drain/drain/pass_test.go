@@ -80,6 +80,43 @@ func fixtureWrite(t *testing.T, f refusalLoopFixture, change func(*store.Tx) err
 	}
 }
 
+func TestInputVersionSnapshotMatchesPerItemReads(t *testing.T) {
+	ids := []string{"item-a", "item-b", "item-c", "item-d", "item-e"}
+	f, _ := passFixture(t, ids...)
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		legacy, err := readVersionFolds(r)
+		if err != nil {
+			return err
+		}
+		bulk, err := readVersionFoldsForItems(r, ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonNoLane}
+			want, err := inputVersionFrom(r, d, legacy)
+			if err != nil {
+				return err
+			}
+			got, err := inputVersionFrom(r, d, bulk)
+			if err != nil {
+				return err
+			}
+			if got != want {
+				t.Errorf("input version for %s changed\n got: %s\nwant: %s", id, got, want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAPassDeclinesDispatchWhenItemRunOrLeaseChanges(t *testing.T) {
 	for _, change := range []string{"item", "run", "lease"} {
 		t.Run(change, func(t *testing.T) {

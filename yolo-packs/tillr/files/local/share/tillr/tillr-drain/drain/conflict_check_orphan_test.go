@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -169,6 +171,53 @@ func reconcileAcrossRestart(t *testing.T, f refusalLoopFixture, l *Loop) *Loop {
 		t.Fatalf("reconcileOrphanedConflictChecks after restart: %v", err)
 	}
 	return restarted
+}
+
+func TestReconcileOrphanedConflictChecksReleasesReadBeforeVerdictIO(t *testing.T) {
+	f, l := newOrphanCheck(t, orphanCheck{})
+	now := time.Date(2026, 12, 5, 1, 20, 0, 0, time.UTC)
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	if err := l.refreshSession(context.Background(), now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	old := orphanedConflictVerdictPass
+	orphanedConflictVerdictPass = func(l *Loop, runID string) bool {
+		once.Do(func() { close(entered) })
+		<-release
+		return old(l, runID)
+	}
+	defer func() { orphanedConflictVerdictPass = old }()
+
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+	done := make(chan error, 1)
+	go func() {
+		done <- l.reconcileOrphanedConflictChecks(context.Background(), now)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(hangGuard):
+		t.Fatal("reconcile never reached verdict I/O")
+	}
+	writeMetaFrameForTest(t, f.storePath, "orphan-verdict-read-scope")
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(context.Background()); err != nil {
+		close(release)
+		t.Fatalf("checkpointIfDue: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("reconcileOrphanedConflictChecks: %v", err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("checkpoint cycles = %+v, want one restart without a read fence timeout", cycles)
+	}
 }
 
 func TestOrphanedConflictCheckWedgeWithoutReconcile(t *testing.T) {

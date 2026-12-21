@@ -1742,6 +1742,11 @@ func (l *Loop) reconcileOrphanedConflictChecks(ctx context.Context, at time.Time
 		return err
 	}
 	for _, o := range found {
+		// Verdict validation reads from the worktree filesystem and is deliberately after
+		// the SQLite snapshot closes. A slow or remote verdict read must not fence WAL.
+		if !orphanedConflictVerdictPass(l, o.conflict.DesignRunID) {
+			continue
+		}
 		if err := l.reconcileOrphanedConflictCheck(ctx, o, at); err != nil {
 			l.reportf("loop: %s conflict %s: orphaned check run %s not reconciled: %v\n", o.itemID, o.conflict.ConflictID, o.conflict.DesignRunID, err)
 		}
@@ -1769,7 +1774,11 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 	if err != nil {
 		return nil, err
 	}
-	works, byRun, err := readPendingHistory(r)
+	runIDs := make([]string, 0, len(candidates))
+	for _, itemID := range candidates {
+		runIDs = append(runIDs, conflicts[itemID].DesignRunID)
+	}
+	works, byRun, err := readPendingHistoryForItems(r, candidates, runIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1805,7 +1814,7 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE run_id = ? AND node_id = 'check' AND outcome = 'passed')`, runID).Scan(&checkPassed); err != nil {
 			return nil, err
 		}
-		if !checkPassed || !l.checkVerdictIsPass(runID) {
+		if !checkPassed {
 			continue
 		}
 		if hasClaims {
@@ -1839,6 +1848,10 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 		found = append(found, o)
 	}
 	return found, nil
+}
+
+var orphanedConflictVerdictPass = func(l *Loop, runID string) bool {
+	return l.checkVerdictIsPass(runID)
 }
 
 // checkVerdictIsPass reports whether runID's own verdict file strictly decodes as a pass with
