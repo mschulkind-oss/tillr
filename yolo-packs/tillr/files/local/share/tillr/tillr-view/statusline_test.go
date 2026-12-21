@@ -67,6 +67,42 @@ func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
 	}
 }
 
+func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
+			('item-cutoff','Cutoff item','in-queue',1,'r-00080'),
+			('heavy-repair-go-sig-tools-tillr-github.com-mschulkind-oss-til-3','Generated repair','in-queue',2,'zi2zi2hu')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
+			('release_cutoff', '{"target":"item-cutoff","kind":"item","rank":"r-00080","item_id":"item-cutoff"}', 'operator', '', 'owner')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z", "--json"}, &out); code != record.ExitOK {
+		t.Fatalf("statusline --json exit %d: %s", code, out.String())
+	}
+	var payload statuslinePayload
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Queued != 2 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 {
+		t.Fatalf("queue counts = %+v; generated repair behind the cutoff must match why --above-cutoff admission", payload)
+	}
+}
+
 func TestStatuslineEmptyIdleStore(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")

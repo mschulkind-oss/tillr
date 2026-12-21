@@ -313,11 +313,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
 			return err
 		}
-		cutoffRank := ""
-		if cutoff.Cutoff != nil {
-			cutoffRank = cutoff.Cutoff.Rank
-		}
-		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoffRank, cutoff.Cutoff != nil)
+		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoff.Cutoff)
 		if err != nil {
 			return err
 		}
@@ -426,10 +422,10 @@ func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary,
 // countStatuslineQueue classifies open items already loaded by readRunningDomain into
 // queued and blocked counts, using one indexed primary-key lookup on item_edges for
 // in-queue items not currently running.
-func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoffRank string, cutoffActive bool) (queued int, admittedQueued *int, blocked int, err error) {
+func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoff *heavy.MilestoneCutoff) (queued int, admittedQueued *int, blocked int, err error) {
 	var candidateIDs []string
 	var admittedCount int
-	if cutoffActive {
+	if cutoff != nil {
 		admittedQueued = &admittedCount
 	}
 	for _, it := range items {
@@ -449,10 +445,10 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 	if err != nil {
 		return 0, nil, 0, err
 	}
-	rankByID := make(map[string]string, len(items))
-	if cutoffActive {
+	itemByID := make(map[string]storeItem, len(items))
+	if cutoff != nil {
 		for _, it := range items {
-			rankByID[it.ItemID] = it.Rank
+			itemByID[it.ItemID] = it
 		}
 	}
 	for _, id := range candidateIDs {
@@ -460,12 +456,53 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 			blocked++
 		} else {
 			queued++
-			if cutoffActive && (rankByID[id] == "" || rankByID[id] <= cutoffRank) {
+			if cutoff != nil && !statuslineMilestoneCutoffHolds(cutoff, itemByID[id]) {
 				admittedCount++
 			}
 		}
 	}
 	return queued, admittedQueued, blocked, nil
+}
+
+// statuslineMilestoneCutoffHolds mirrors the planner's milestoneCutoffHold admission
+// predicate. Generated repairs are release-safe work and remain admitted even when a
+// lexical rank would put them behind the cutoff.
+func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeItem) bool {
+	if cutoff == nil || cutoff.Rank == "" {
+		return false
+	}
+	if statuslineIsGeneratedRepair(item.ItemID) {
+		return false
+	}
+	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && item.RoadmapMilestone == cutoff.Milestone {
+		return false
+	}
+	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
+		return false
+	}
+	if item.Express && (item.Rank == "" || item.Rank <= cutoff.Rank) {
+		return false
+	}
+	return item.Rank == "" || item.Rank > cutoff.Rank
+}
+
+func statuslineIsGeneratedRepair(itemID string) bool {
+	for _, prefix := range []string{
+		"fixer-",
+		"defect-",
+		"flaky-",
+		"slow-check-",
+		"heavy-repair-",
+		"sync-remote-",
+		"repair-disabled-",
+		"revert-main-",
+		"disable-main-",
+	} {
+		if strings.HasPrefix(itemID, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func readBlockedInQueueItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
