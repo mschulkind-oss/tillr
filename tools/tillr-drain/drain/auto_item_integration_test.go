@@ -190,9 +190,19 @@ func TestAutoItemLoopQuietRewakeTriggersAndAutoSettle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. Re-wake trigger: stalled (in-queue idle > 2h with no active lease)
+	// 4. In-queue idleness never wakes the operator (see tillr/watch/quiet.go); the stalled
+	// wake is for a blocked item waiting on a design seat.
 	now = now.Add(3 * time.Hour)
-	assertRewake("linked-item-stalled")
+	if _, err := eval.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var idleCause string
+	_ = s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COALESCE(quiet_wake_cause, '') FROM alert_episodes WHERE alert_id=?`, alertID).Scan(&idleCause)
+	})
+	if idleCause != "" {
+		t.Fatalf("quiet_wake_cause = %q for idle in-queue item, want no wake", idleCause)
+	}
 
 	// Resume quiet in-queue.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {

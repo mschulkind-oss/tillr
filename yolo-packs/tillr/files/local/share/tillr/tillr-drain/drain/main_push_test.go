@@ -177,7 +177,7 @@ func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
 	}
 }
 
-func TestPushFaceClassifiesRefusedTipWithoutRetry(t *testing.T) {
+func TestPushFaceHealsRefusedTipOntoRemote(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t, "tip")
 	if err := os.WriteFile(filepath.Join(f.repo, "local"), []byte("local\n"), 0o644); err != nil {
@@ -194,23 +194,21 @@ func TestPushFaceClassifiesRefusedTipWithoutRetry(t *testing.T) {
 	pushGit(t, other, "commit", "-qm", "remote payload")
 	pushGit(t, other, "push", "-q", "origin", drain.TrunkRef)
 
-	localTip := pushGit(t, f.repo, "rev-parse", "HEAD")
-	remoteTip := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef)
-	attempts := filepath.Join(f.repo, ".git", "push-attempts")
-	hook := fmt.Sprintf("#!/bin/sh\necho attempt >> %q\n", attempts)
-	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", "pre-push"), []byte(hook), 0o755); err != nil {
-		t.Fatal(err)
+	code, out := invoke(t, "push", "--root", f.repo, "--json")
+	var got pushResult
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("push exited %d, invalid JSON: %v\n%s", code, err, out)
 	}
-	f.checkJSON(t, "remote-sync-non-fast-forward", "tip", localTip, "operator", 1)
-	attemptRaw, err := os.ReadFile(attempts)
-	if err != nil || strings.Count(string(attemptRaw), "attempt") != 1 {
-		t.Fatalf("non-fast-forward push attempts = %q (%v), want one", attemptRaw, err)
+	if code != 0 || got.Kind != "push-ok" {
+		t.Fatalf("push exited %d: %+v; want push-ok after healing the refused tip", code, got)
 	}
-	if got := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef); got != remoteTip {
-		t.Fatalf("remote tip %s, want unchanged %s", got, remoteTip)
+	if got := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef); got != pushGit(t, f.repo, "rev-parse", "HEAD") {
+		t.Fatalf("remote tip %s, want the rebased local tip", got)
 	}
-	if got := pushGit(t, f.remote, "show", drain.TrunkRef+":remote"); got != "remote" {
-		t.Fatalf("remote payload = %q", got)
+	for _, name := range []string{"remote", "local"} {
+		if got := pushGit(t, f.remote, "show", drain.TrunkRef+":"+name); got != name {
+			t.Fatalf("remote %s payload = %q", name, got)
+		}
 	}
 }
 

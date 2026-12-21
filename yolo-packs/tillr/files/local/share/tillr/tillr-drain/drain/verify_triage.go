@@ -320,11 +320,23 @@ SELECT COALESCE(e.object_id,''), e.payload, e.seq > boundary.seq FROM events e C
 		}
 	}
 	var lines []string
-	for _, finding := range pending {
-		if finding.Criterion == "" {
-			lines = append(lines, finding.Reason)
-		} else {
-			lines = append(lines, finding.Text())
+	if current != nil && (len(current.Findings) > 0 || len(current.Passed) > 0) {
+		for _, finding := range current.Findings {
+			if finding.Criterion == "" {
+				lines = append(lines, finding.Reason)
+			} else {
+				lines = append(lines, finding.Text())
+			}
+		}
+	} else {
+		// A legacy refusal can lack structured current feedback. Preserve its prose
+		// fallback, but never merge old structured findings into a current verdict.
+		for _, p := range pending {
+			if p.Criterion == "" {
+				lines = append(lines, p.Reason)
+			} else {
+				lines = append(lines, p.Text())
+			}
 		}
 	}
 	return strings.Join(lines, "\n"), repeat, signalA, nil

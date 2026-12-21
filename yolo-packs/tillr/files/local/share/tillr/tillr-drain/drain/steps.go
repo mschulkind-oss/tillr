@@ -967,11 +967,11 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		return detachedGateHandle{}, Externalf("creating gate supervisor readiness pipe: %v", err)
 	}
 	cmd := exec.Command(self, "--tillr-gate-supervisor", specPath)
-	cmd.Env = append(os.Environ(),
-		"TILLR_RUN_ID="+candidate.RunID,
-		"TILLR_LANE_ID="+candidate.LaneID,
-		"TILLR_LOOP_STORE="+storePath,
-	)
+	subprocenv.FromHost().
+		WithSet("TILLR_RUN_ID", candidate.RunID).
+		WithSet("TILLR_LANE_ID", candidate.LaneID).
+		WithSet("TILLR_LOOP_STORE", storePath).
+		Apply(cmd)
 	cmd.Dir = worktree
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if s.priority.Mechanism() == "cgroup" {
