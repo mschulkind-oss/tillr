@@ -117,6 +117,69 @@ func testLockDir(t *testing.T, root string) string {
 	return filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "heavy-check-slots")
 }
 
+func TestHeavyCheckSlotsUseSharedLaneCacheWhenCommonDirIsReadOnly(t *testing.T) {
+	t.Setenv(heavyCheckHeldEnv, "")
+	t.Setenv(heavyCheckSlotLimitEnv, "1")
+	root := initHeavyLockRepo(t)
+	commit := exec.Command("git", "-C", root, "commit", "--allow-empty", "-qm", "init")
+	commit.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Tillr Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Tillr Test", "GIT_COMMITTER_EMAIL=test@example.invalid")
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	laneTwo := filepath.Join(t.TempDir(), "lane-two")
+	if out, err := exec.Command("git", "-C", root, "worktree", "add", "--detach", laneTwo, "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v %s", err, out)
+	}
+
+	common := strings.TrimSpace(testLockDirCommon(t, root))
+	// The file obstruction makes the write denial observable even when the test runner is root;
+	// ordinary users also get the intended denial from the read-only directory mode below.
+	if err := os.WriteFile(filepath.Join(common, "tillr-gate"), []byte("read-only common dir"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(common, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(common, 0o755) })
+	laneRoot := filepath.Join(t.TempDir(), "items")
+	t.Setenv("TILLR_REPO_COMMON_DIR", common)
+	t.Setenv("TILLR_LANE_ROOT", laneRoot)
+
+	first, err := acquireHeavyCheckSlot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan func(), 1)
+	go func() {
+		rel, err := acquireHeavyCheckSlot(laneTwo)
+		if err != nil {
+			t.Error(err)
+		}
+		acquired <- rel
+	}()
+	select {
+	case <-acquired:
+		t.Fatal("simultaneous lane bypassed the shared repository cap")
+	case <-time.After(300 * time.Millisecond):
+	}
+	first()
+	select {
+	case rel := <-acquired:
+		rel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("simultaneous lane did not acquire a released shared slot")
+	}
+}
+
+func testLockDirCommon(t *testing.T, root string) string {
+	t.Helper()
+	common, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(common))
+}
+
 func TestHeavyCheckSlotsBoundOfferGateAndProofTogether(t *testing.T) {
 	t.Setenv(heavyCheckHeldEnv, "")
 	t.Setenv(heavyCheckSlotLimitEnv, "2")
