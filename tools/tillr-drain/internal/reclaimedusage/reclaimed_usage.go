@@ -1,4 +1,4 @@
-package drain
+package reclaimedusage
 
 import (
 	"fmt"
@@ -8,12 +8,11 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
-// partialUsageForRun finds the per-run backend log left in a lane. Workflow
-// writes place it under nodes/<node>; the other layouts are retained for
-// ordinary and read-only runs. Reclamation runs after the process is gone, so
-// the file is an evidence snapshot rather than a live stream.
-func (l *Loop) partialUsageForRun(laneID, runID string) (*run.Usage, error) {
-	laneDir := l.laneDirPath(laneID)
+// ForRun finds the per-run backend log left in a lane. Workflow writes place it
+// under nodes/<node>; the other layouts are retained for ordinary and read-only
+// runs. Reclamation runs after the process is gone, so the file is an evidence
+// snapshot rather than a live stream.
+func ForRun(laneDir, runID string) (*run.Usage, error) {
 	patterns := []string{
 		filepath.Join(laneDir, runID+".log"),
 		filepath.Join(laneDir, "nodes", runID, runID+".log"),
@@ -42,7 +41,7 @@ func (l *Loop) partialUsageForRun(laneID, runID string) (*run.Usage, error) {
 				Tokens: found.Tokens, CostUSD: found.Cost, Details: found.UsageDetails,
 				PartialTokens: found.Tokens != nil, PartialCost: found.Cost != nil,
 			}
-			if best == nil || partialUsageScore(usage) > partialUsageScore(best) {
+			if best == nil || score(usage) > score(best) {
 				best = usage
 			}
 		}
@@ -50,7 +49,7 @@ func (l *Loop) partialUsageForRun(laneID, runID string) (*run.Usage, error) {
 	return best, nil
 }
 
-func partialUsageScore(usage *run.Usage) int64 {
+func score(usage *run.Usage) int64 {
 	if usage == nil {
 		return 0
 	}

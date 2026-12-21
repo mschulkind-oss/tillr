@@ -13,6 +13,7 @@ import (
 	"time"
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -68,6 +69,33 @@ func answeredDesignRunCircuitRetry(r *store.Reader, itemID, runID string) (answe
 		return false, false, err
 	}
 	return true, states[itemID].Tripped, nil
+}
+
+func latestRetryRunCommand(r *store.Reader, itemID string) string {
+	var latest string
+	if err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return desk.LatestRunCommand(r, itemID)
+		}
+		return noRetryCommand("the latest run cannot be read, so the loop moves from its recorded state (tillr drain why)")
+	}
+	answered, retryable, err := answeredDesignRunCircuitRetry(r, itemID, latest)
+	if err != nil {
+		return noRetryCommand("the latest run's retry state cannot be read, so the loop moves from its recorded state (tillr drain why)")
+	}
+	if answered && !retryable {
+		return fmt.Sprintf("Item %q's latest finished run is %s. %s", itemID, latest,
+			noRetryCommand("the loop moves, from the answered conflict's state (tillr drain why)"))
+	}
+	cmd, err := acceptedBuildRetryCommand(r, itemID, latest)
+	if err != nil {
+		return noRetryCommand("the latest run's acknowledgment cannot be read, so inspect it before retrying (tillr drain why)")
+	}
+	return fmt.Sprintf("Item %q's latest finished run is %s. A retry names it: %s", itemID, latest, cmd)
 }
 
 // AuthorizeRetry records one operator's authorization to re-dispatch an item's run, and

@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/reclaimedusage"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
@@ -45,6 +46,10 @@ var collectIdleWorktreesScanHook atomic.Pointer[func()]
 // collectIdleWorktreesReadHook is an optional test hook called when the
 // collection's one store snapshot begins.
 var collectIdleWorktreesReadHook atomic.Pointer[func()]
+
+func (l *Loop) partialUsageForRun(laneID, runID string) (*run.Usage, error) {
+	return reclaimedusage.ForRun(l.laneDirPath(laneID), runID)
+}
 
 func (l *Loop) liveChildProcessChecker() func(dir string) bool {
 	return LiveChildProcessChecker(l.cfg.Store, func(err error) {
