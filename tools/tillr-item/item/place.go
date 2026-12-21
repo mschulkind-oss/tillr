@@ -559,12 +559,11 @@ func tiedRunKeys(rest []orderedItem, pos int) []string {
 	return keys
 }
 
-// unrankedTailKeys answers a placement at or after an unranked tail. Unranked
-// rows sort after every ranked one, so the generic respace would rewrite every
-// key, the roadmap r-... band included. Instead each ranked row keeps its key
-// and the unranked tail, with the new item, takes ascending keys above the last
-// ranked key. It is nil when the tail does not begin at or before pos, or the
-// keys run out of room.
+// unrankedTailKeys answers a placement at or after an unranked tail. Empty
+// ranks deliberately sort after every ranked row and cannot represent their
+// relative position. Give only the new item a key above the ranked prefix;
+// leave every unrelated unranked row empty. An empty, non-nil result means the
+// ranked prefix has no room for another key and is a hard refusal boundary.
 func unrankedTailKeys(rest []orderedItem, pos int) []string {
 	start := len(rest)
 	for start > 0 && rest[start-1].rank == "" {
@@ -577,18 +576,19 @@ func unrankedTailKeys(rest []orderedItem, pos int) []string {
 	if start > 0 {
 		lo = rest[start-1].rank
 	}
-	keys := make([]string, 0, len(rest)+1)
-	for _, v := range rest[:start] {
-		keys = append(keys, v.rank)
+	key, ok := betweenKeys(lo, "")
+	if !ok {
+		return []string{}
 	}
-	for i := start; i <= len(rest); i++ {
-		next, ok := betweenKeys(lo, "")
-		if !ok {
-			return nil
+	keys := make([]string, len(rest)+1)
+	for i, v := range rest {
+		if i < pos {
+			keys[i] = v.rank
+		} else {
+			keys[i+1] = v.rank
 		}
-		keys = append(keys, next)
-		lo = next
 	}
+	keys[pos] = key
 	return keys
 }
 
