@@ -1014,7 +1014,7 @@ func (a brokenReceiptGate) Step(ctx context.Context, act dst.Action) (dst.Observ
 func TestDSTReceiptGateLookupError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
 	defer cancel()
-	a := brokenReceiptGate{&receiptAdapter{t: t, fixture: receiptCase("ordinary"), runner: continuationRunBin(t)}}
+	a := brokenReceiptGate{&receiptAdapter{t: t, fixture: receiptCase("ordinary"), tools: buildRecoveryLandingTools(t), runner: continuationRunBin(t)}}
 	r := dst.Replay(ctx, receiptCase("ordinary"), a, receiptEnabled, checkReceipt)
 	if r.Outcome != "driver" || r.Turn != 3 || len(r.Turns) != 3 || !strings.Contains(r.Reason, "gate tree") || r.Turns[2].Queued != 1 {
 		t.Fatalf("want joined gate tree error with one completion at turn 3; got %s/%s at %d: %s", r.Outcome, r.Code, r.Turn, r.Reason)

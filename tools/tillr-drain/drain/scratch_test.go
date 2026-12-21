@@ -33,7 +33,11 @@ var (
 // /tmp.
 func scratchUnderDurable(t *testing.T) string {
 	t.Helper()
-	cleanRoot := filepath.Clean(scratchParentRoot())
+	cleanRoot, err := filepath.Abs(scratchParentRoot())
+	if err != nil {
+		t.Fatalf("cannot resolve scratch parent: %v", err)
+	}
+	cleanRoot = filepath.Clean(cleanRoot)
 	scratchclean.SweepRootOnce(&sweptScratchRoots, cleanRoot, []string{"Test"})
 	key := scratchParentKey{t: t, root: cleanRoot}
 	val, _ := scratchParents.LoadOrStore(key, &scratchParentState{})
