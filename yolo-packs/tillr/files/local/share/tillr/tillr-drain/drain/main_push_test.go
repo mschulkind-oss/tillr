@@ -177,7 +177,7 @@ func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
 	}
 }
 
-func TestPushFaceRecordsSuccessfulRetryAfterRefusedTip(t *testing.T) {
+func TestPushFaceClassifiesRefusedTipWithoutRetry(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t, "tip")
 	if err := os.WriteFile(filepath.Join(f.repo, "local"), []byte("local\n"), 0o644); err != nil {
@@ -194,15 +194,23 @@ func TestPushFaceRecordsSuccessfulRetryAfterRefusedTip(t *testing.T) {
 	pushGit(t, other, "commit", "-qm", "remote payload")
 	pushGit(t, other, "push", "-q", "origin", drain.TrunkRef)
 
-	// The final tip is unknown until replay; predict it by checking the reported ref separately.
-	f.checkJSON(t, "push-ok", "tip", "*", "", 1)
-	if _, err := os.Stat(filepath.Join(f.repo, ".git", "land.lock")); err != nil {
-		t.Fatalf("push replay did not use land.lock: %v", err)
+	localTip := pushGit(t, f.repo, "rev-parse", "HEAD")
+	remoteTip := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef)
+	attempts := filepath.Join(f.repo, ".git", "push-attempts")
+	hook := fmt.Sprintf("#!/bin/sh\necho attempt >> %q\n", attempts)
+	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", "pre-push"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, file := range []string{"local", "remote"} {
-		if got := pushGit(t, f.remote, "show", drain.TrunkRef+":"+file); got != file {
-			t.Fatalf("remote %s contains %q", file, got)
-		}
+	f.checkJSON(t, "remote-sync-non-fast-forward", "tip", localTip, "operator", 1)
+	attemptRaw, err := os.ReadFile(attempts)
+	if err != nil || strings.Count(string(attemptRaw), "attempt") != 1 {
+		t.Fatalf("non-fast-forward push attempts = %q (%v), want one", attemptRaw, err)
+	}
+	if got := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef); got != remoteTip {
+		t.Fatalf("remote tip %s, want unchanged %s", got, remoteTip)
+	}
+	if got := pushGit(t, f.remote, "show", drain.TrunkRef+":remote"); got != "remote" {
+		t.Fatalf("remote payload = %q", got)
 	}
 }
 

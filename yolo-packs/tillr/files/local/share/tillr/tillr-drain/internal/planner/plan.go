@@ -3452,10 +3452,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	if repeated != nil && repeated.Route != runhistory.RepeatActionHold {
 		attempt.backend = repeated.Backend
 	}
-	// An operator's retry of a refused verify still repairs the candidate the verifier
-	// read, so that one ending outlives the retry that otherwise clears it.
+	// An operator's retry still repairs the latest verifier or judge refusal's
+	// candidate, so its findings outlive the retry that otherwise clears the ending.
 	var retriedVerify *ReturnedEnding
-	if retry != nil && !interrupted && repeated == nil && verifyBuildReturn(returned) {
+	if retry != nil && !interrupted && repeated == nil && returned != nil &&
+		(verifyBuildReturn(returned) || returned.Cause == runhistory.ReasonEvalFailed) {
 		retriedVerify = returned
 	}
 	if retry != nil || interrupted || repeated != nil {

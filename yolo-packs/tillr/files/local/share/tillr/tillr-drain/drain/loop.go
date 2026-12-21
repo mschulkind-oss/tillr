@@ -6394,21 +6394,20 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			}
 			return "", false, errItemFaultHeld
 		}
-		if ExitCode(err) == record.ExitExternal {
-			// A lander that wrote its final receipt and then lost its answer (SQLITE_BUSY on a
-			// later write) has delivered the candidate: run the same landed settlement path
-			// that a successful lander answer uses, never land it again.
-			if trunkAfter, found, rerr := l.finalLandedReceipt(ctx, candidate); rerr != nil {
-				return "", false, rerr
-			} else if found {
-				landed = LandOutcome{Result: LandLanded, TrunkAfter: trunkAfter}
-				if actionErr := l.afterLandSucceeded(ctx, candidate, landed); actionErr != nil {
-					return "", false, actionErr
-				}
-				err = nil
-			} else {
-				return "", false, l.landFault(ctx, candidate, err.Error())
+		// A lander can write its final receipt and then lose its answer through SQLITE_BUSY
+		// or another harness failure. The matching receipt is delivery proof regardless of
+		// the error's exit-code shape, so settle through the normal landed path and never
+		// spend the candidate twice.
+		if trunkAfter, found, rerr := l.finalLandedReceipt(ctx, candidate); rerr != nil {
+			return "", false, rerr
+		} else if found {
+			landed = LandOutcome{Result: LandLanded, TrunkAfter: trunkAfter}
+			if actionErr := l.afterLandSucceeded(ctx, candidate, landed); actionErr != nil {
+				return "", false, actionErr
 			}
+			err = nil
+		} else if ExitCode(err) == record.ExitExternal {
+			return "", false, l.landFault(ctx, candidate, err.Error())
 		} else {
 			return "", false, err
 		}

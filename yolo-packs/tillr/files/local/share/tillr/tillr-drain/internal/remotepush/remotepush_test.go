@@ -227,12 +227,15 @@ func TestPushCommandNFFClassification(t *testing.T) {
 	runGitTest(t, workA, "commit", "-m", "local advance")
 
 	err := PushCommand(context.Background(), workA, "origin", "refs/heads/main:refs/heads/main")
-	var refused *RefusedPushError
-	if !errors.As(err, &refused) {
-		t.Fatalf("PushCommand on NFF = %T (%v), want *RefusedPushError", err, err)
+	var state *PushStateError
+	if !errors.As(err, &state) || state.Kind != PushKindNFF {
+		t.Fatalf("PushCommand on NFF = %T (%v), want *PushStateError(%q)", err, err, PushKindNFF)
 	}
-	if !IsNFFPushOutput(err.Error()) {
-		t.Fatalf("RefusedPushError.Error() = %q, want IsNFFPushOutput=true", err.Error())
+	if !IsNFFPushOutput(state.Detail) {
+		t.Fatalf("PushStateError.Detail = %q, want IsNFFPushOutput=true", state.Detail)
+	}
+	if strings.Contains(err.Error(), "RefusedPushError") {
+		t.Fatalf("non-fast-forward rejection was classified for automatic retry: %q", err)
 	}
 
 	// Simulate a non-porcelain lock-ref failure via pre-push hook -> PushKindNFF with hint.
@@ -241,7 +244,6 @@ func TestPushCommandNFFClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = PushCommand(context.Background(), workA, "origin", "refs/heads/main:refs/heads/main")
-	var state *PushStateError
 	if !errors.As(err, &state) || state.Kind != PushKindNFF {
 		t.Fatalf("PushCommand on lock-ref = %T (%v), want *PushStateError(%q)", err, err, PushKindNFF)
 	}

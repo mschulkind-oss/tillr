@@ -177,10 +177,10 @@ func compareWithPreviousRefusal(r *store.Reader, itemID, runID string, current *
 	return comp, nil
 }
 
-// collectVerifyFeedback returns all unanswered findings. A later done verdict
-// answers the findings for that criterion; a different not-done finding does not.
-// Only a finding actually sent back to this candidate's writer can cause a hold.
-// Retry authorizations reset repeat detection, not what the worker needs to read.
+// collectVerifyFeedback returns the current verdict's findings while using prior
+// verdicts only to detect repeats. Legacy prose without structured current feedback is
+// retained verbatim. Only a finding actually sent back to this candidate's writer can
+// cause a hold; retry authorizations reset repeat detection, not current feedback.
 func collectVerifyFeedback(r *store.Reader, itemID, runID, writerID string, current *verifyFeedback) (detail, repeat string, err error) {
 	detail, repeat, _, err = collectVerifyFeedbackAndSignalA(r, itemID, runID, writerID, current)
 	return detail, repeat, err
@@ -320,11 +320,23 @@ SELECT COALESCE(e.object_id,''), e.payload, e.seq > boundary.seq FROM events e C
 		}
 	}
 	var lines []string
-	for _, p := range pending {
-		if p.Criterion == "" {
-			lines = append(lines, p.Reason)
-		} else {
-			lines = append(lines, p.Text())
+	if current != nil && (len(current.Findings) > 0 || len(current.Passed) > 0) {
+		for _, finding := range current.Findings {
+			if finding.Criterion == "" {
+				lines = append(lines, finding.Reason)
+			} else {
+				lines = append(lines, finding.Text())
+			}
+		}
+	} else {
+		// A legacy refusal can lack structured current feedback. Preserve its prose
+		// fallback, but never merge old structured findings into a current verdict.
+		for _, p := range pending {
+			if p.Criterion == "" {
+				lines = append(lines, p.Reason)
+			} else {
+				lines = append(lines, p.Text())
+			}
 		}
 	}
 	return strings.Join(lines, "\n"), repeat, signalA, nil

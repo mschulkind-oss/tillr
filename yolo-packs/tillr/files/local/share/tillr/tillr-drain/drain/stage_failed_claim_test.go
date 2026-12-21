@@ -27,6 +27,57 @@ type stageFailedCase struct {
 // staging faults with stage-failed while its lane worktree is kept. The hold must retract
 // the unlaunched claim in the same write, leave no runs row, keep the worktree on disk, and
 // stop the failed claim counting against the ordinary, express, or desk pool caps.
+func TestStageFailedHoldClosesExistingRunRecordAndReleasesPoolSlot(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, stubStager{})
+	const lane = "lane-1"
+	const runID = "run-item-a-stage-failed"
+	d := Decision{ItemID: "item-a", LaneID: lane, Action: ActionDispatch, Attempt: 1,
+		RunRequest: &run.Request{ItemID: "item-a", LaneID: lane, RunID: runID, Backend: "fixture", WorkingDir: WorktreeDir}}
+	at := time.Now().UTC()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.LeaseLane(tx, lane, runID, nil, at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq)
+			VALUES(?,?,?,'fixture','running',?,0,'[]',1)`, runID, d.ItemID, lane, at.UnixMilli())
+		return err
+	})
+	if err := appendJudgment(context.Background(), f.storePath, dispatchStartedKind, "run", runID, pendingWork{Decision: d}, at); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.holdStageFailed(context.Background(), d, "stage", errors.New("kept lane staging failed")); err != nil {
+		t.Fatalf("holdStageFailed: %v", err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		var finished int64
+		if err := r.QueryRow(`SELECT state, finished_at FROM runs WHERE run_id=?`, runID).Scan(&state, &finished); err != nil {
+			return err
+		}
+		if !isTerminalRunState(state) || finished == 0 {
+			t.Fatalf("failed run remains open: state=%q finished_at=%d", state, finished)
+		}
+		if laneState, leasedRun, _ := laneRow(t, f, lane); laneState == run.LaneStateLeased || leasedRun == runID {
+			t.Fatalf("lane remains leased to failed run: state=%s run=%s", laneState, leasedRun)
+		}
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		ordinary, expressPool, err := collectActiveAgentPools(r, at, works, nil, map[string]bool{"item-a": false})
+		if err != nil {
+			return err
+		}
+		if len(ordinary) != 0 || len(expressPool) != 0 {
+			t.Fatalf("pool cap occupants after stage-failed: ordinary=%v express=%v", ordinary, expressPool)
+		}
+		return nil
+	})
+}
+
 func TestStageFailedHoldRetractsKeptLaneClaimFromPoolCap(t *testing.T) {
 	cases := []struct {
 		name string

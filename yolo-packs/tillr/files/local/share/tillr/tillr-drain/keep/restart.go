@@ -124,6 +124,10 @@ func WaitForExit(pid int, opts WaitOpts, out io.Writer) {
 }
 
 func waitForExit(pid int, role string, opts WaitOpts, out io.Writer) bool {
+	return waitForExitFrom(pid, "", role, opts, out)
+}
+
+func waitForExitFrom(pid int, expectedStart, role string, opts WaitOpts, out io.Writer) bool {
 	reportInterval := opts.ReportInterval
 	if !opts.DisableReport && reportInterval == 0 {
 		reportInterval = 30 * time.Second
@@ -146,7 +150,7 @@ func waitForExit(pid int, role string, opts WaitOpts, out io.Writer) bool {
 	}
 
 	original, ok := procFn(pid)
-	if !ok || original.State == "Z" {
+	if !ok || original.State == "Z" || expectedStart != "" && original.Start != expectedStart {
 		return true
 	}
 	fmt.Fprintf(out, "restart: waiting for %s %d to exit\n", role, pid)
@@ -356,6 +360,22 @@ func signalProcessSIGTERM(pid int, start string) error {
 	return err
 }
 
+func liveOriginalPIDs(pids []int, starts map[int]string, procFn func(int) (ProcInfo, bool)) []int {
+	var live []int
+	for _, pid := range pids {
+		expected, tracked := starts[pid]
+		if !tracked {
+			live = append(live, pid)
+			continue
+		}
+		info, ok := procFn(pid)
+		if ok && info.State != "Z" && info.Start == expected {
+			live = append(live, pid)
+		}
+	}
+	return live
+}
+
 func uniqueSortedPIDs(sets ...[]int) []int {
 	seen := make(map[int]struct{})
 	for _, s := range sets {
@@ -563,6 +583,7 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 		keeperWaitOpts.Timeout = 30 * time.Second
 	}
 	var stuckKeepers []int
+	keeperStarts := make(map[int]string)
 	extraKeepers, err := findKeepersFn(root)
 	if err != nil {
 		return err
@@ -572,11 +593,12 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 		if !ok || info.State == "Z" {
 			continue
 		}
+		keeperStarts[kpid] = info.Start
 		fmt.Fprintf(out, "restart: stopping keeper %d\n", kpid)
 		if err := signalProcFn(kpid, info.Start); err != nil {
 			return err
 		}
-		if !waitForExit(kpid, "keeper", keeperWaitOpts, out) {
+		if !waitForExitFrom(kpid, info.Start, "keeper", keeperWaitOpts, out) {
 			stuckKeepers = append(stuckKeepers, kpid)
 		} else {
 			fmt.Fprintf(out, "restart: keeper %d exited\n", kpid)
@@ -590,6 +612,7 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 		}
 	}
 	var stuckLoops []int
+	loopStarts := make(map[int]string)
 	if len(loopPIDs) > 0 {
 		type loopTarget struct {
 			pid   int
@@ -604,6 +627,9 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 					continue
 				}
 				start = info.Start
+			}
+			if start != "" {
+				loopStarts[pid] = start
 			}
 			targets = append(targets, loopTarget{pid: pid, start: start})
 			fmt.Fprintf(out, "restart: stopping loop %d\n", pid)
@@ -626,7 +652,7 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 				}
 			}
 			for _, t := range targets {
-				if waitForExit(t.pid, "loop", opts.WaitOpts, out) {
+				if waitForExitFrom(t.pid, t.start, "loop", opts.WaitOpts, out) {
 					fmt.Fprintf(out, "restart: loop %d exited\n", t.pid)
 				} else {
 					stuckLoops = append(stuckLoops, t.pid)
@@ -640,13 +666,15 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 	}
 
 	// Verify no loop or keeper remains running before starting a new keeper.
+	stuckKeepers = liveOriginalPIDs(stuckKeepers, keeperStarts, procFn)
+	stuckLoops = liveOriginalPIDs(stuckLoops, loopStarts, procFn)
 	if canRescanLoops {
 		if remainingLoops, err := findLoopsFn(root); err == nil && len(remainingLoops) > 0 {
-			stuckLoops = uniqueSortedPIDs(stuckLoops, remainingLoops)
+			stuckLoops = uniqueSortedPIDs(stuckLoops, liveOriginalPIDs(remainingLoops, loopStarts, procFn))
 		}
 	}
 	if remainingKeepers, err := findKeepersFn(root); err == nil && len(remainingKeepers) > 0 {
-		stuckKeepers = uniqueSortedPIDs(stuckKeepers, remainingKeepers)
+		stuckKeepers = uniqueSortedPIDs(stuckKeepers, liveOriginalPIDs(remainingKeepers, keeperStarts, procFn))
 	}
 	if len(stuckLoops) > 0 || len(stuckKeepers) > 0 {
 		var parts []string

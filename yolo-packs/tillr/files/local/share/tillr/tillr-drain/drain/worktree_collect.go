@@ -1851,16 +1851,16 @@ func (l *Loop) sweepLaneScratch(ctx context.Context, lanes map[string]bool, maxR
 	}
 	_, activeRuns := l.inFlightLanesAndRuns()
 	rep, err := lanepool.SweepLaneScratchForStore(ctx, l.cfg.Store, lanepool.ScratchSweepOptions{
-		Root:            l.cfg.Root,
-		LaneRoot:        l.cfg.LaneRoot,
-		ActiveRuns:      activeRuns,
-		MaxItemsPerPass: dirgc.DefaultPeriodicMaxItems,
-		Lanes:           lanes,
-		MaxRunsPerLane:  maxRuns,
-		Now:             l.cfg.Now().UTC(),
-		PreservedFiles:  preservedScratchFiles,
-		HasLiveProcess:  l.liveChildProcessChecker(),
-		RemoveDir:       l.removeEndedDir,
+		Root:             l.cfg.Root,
+		LaneRoot:         l.cfg.LaneRoot,
+		ActiveRuns:       activeRuns,
+		MaxItemsPerPass:  dirgc.DefaultPeriodicMaxItems,
+		Lanes:            lanes,
+		MaxRunsPerLane:   maxRuns,
+		Now:              l.cfg.Now().UTC(),
+		PreservedFiles:   preservedScratchFiles,
+		HasLiveProcess:   l.liveChildProcessChecker(),
+		RemoveDirContext: l.removeEndedDirContext,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
