@@ -4,6 +4,7 @@ package itemfaultclear
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
@@ -23,8 +24,17 @@ const (
 // trunk history. An unknown commit is not contained.
 type Containment func(descendant, ancestor string) bool
 
-// Resolutions that end a fault held on an item. A closed item is not among them.
+// Resolutions that end a fault held on an item. Closing an ordinary item is not a
+// fulfilment, but a generated tooling-defect item may be ended without a landing once
+// its named tool is fixed on trunk or the defect is manually closed as no longer needed.
 var resolutions = map[string]bool{"landed": true, "resolved-elsewhere": true}
+
+func resolvesItemFault(itemID, state string) bool {
+	if resolutions[state] {
+		return true
+	}
+	return strings.HasPrefix(itemID, "defect-") && (state == "closed" || state == "done")
+}
 
 // RecordEdge writes the blocked_by edge from the faulted item to the blocker a fault
 // names. It is idempotent and records nothing for a fault with no item fact, a missing
@@ -50,7 +60,7 @@ type queryer interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// due answers each active item-fact fault whose blocker has landed or resolved elsewhere,
+// due answers each active item-fact fault whose blocker fulfilled or ended the named wait,
 // with that resolution.
 func due(r *store.Reader, q queryer, contains Containment) (map[string]string, []faults.Hold, error) {
 	held, err := faults.Read(r)
@@ -70,7 +80,7 @@ func due(r *store.Reader, q queryer, contains Containment) (map[string]string, [
 		case err != nil:
 			return nil, nil, err
 		}
-		if !resolutions[state] {
+		if !resolvesItemFault(f.ClearItem, state) {
 			continue
 		}
 		if state == "landed" {
@@ -131,9 +141,10 @@ func AnyDue(r *store.Reader, contains Containment) (bool, error) {
 	return len(out) > 0, err
 }
 
-// Sweep clears every active item-fact fault whose blocker has landed or resolved
-// elsewhere, appending drain.item-fault-cleared by "drain" with the blocker and its
-// resolution. It answers how many it cleared and writes nothing when none is due.
+// Sweep clears every active item-fact fault whose blocker has resolved, appending
+// drain.item-fault-cleared by "drain" with the blocker and resolution. It also removes the
+// now-satisfied blocked_by edge. It answers how many it cleared and writes nothing when
+// none is due.
 func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 	states, out, err := due(tx.Reader(), tx, contains)
 	if err != nil {
@@ -142,6 +153,9 @@ func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 	for i, f := range out {
 		extra := map[string]any{"blocker_item": f.ClearItem, "resolution": states[f.ItemID]}
 		if err := runhistory.ClearItemFaultWithTx(tx, f, at, by, extra); err != nil {
+			return i, err
+		}
+		if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND kind=?`, f.ItemID, f.ClearItem, edgeBlockedBy); err != nil {
 			return i, err
 		}
 	}

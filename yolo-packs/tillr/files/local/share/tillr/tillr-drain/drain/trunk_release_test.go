@@ -126,6 +126,57 @@ func TestAToolingWaitHoldsUntilTheDefectItemLands(t *testing.T) {
 	}
 }
 
+func TestToolingDefectTerminalStateReleasesStickyWaitOnNextPass(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []string{"closed", StateResolvedElsewhere, StateLanded} {
+		t.Run(state, func(t *testing.T) {
+			defect := DefectItemID("sticky defect " + state)
+			f, l := passFixture(t, "waiting", defect)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := item.SetState(ctx, tx, "waiting", StateBlocked, l.cfg.Now(), item.WaitingOn{
+					Waiter: "item:" + defect,
+					Reason: RefusalToolingDefect + ": named repair",
+				}); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO item_edges(item_id, blocked_by, kind) VALUES('waiting', ?, 'blocked_by')`, defect); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, defect)
+				return err
+			})
+
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var got string
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id='waiting'`).Scan(&got); err != nil {
+					return err
+				}
+				if got != StateInQueue {
+					t.Fatalf("state after defect became %s = %q, want %q", state, got, StateInQueue)
+				}
+				wait, _, err := item.ReadWaitingOn(r, "waiting")
+				if err != nil {
+					return err
+				}
+				if wait != nil {
+					t.Fatalf("waiting_on remained after defect became %s: %+v", state, wait)
+				}
+				var edges int
+				if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id='waiting' AND blocked_by=?`, defect).Scan(&edges); err != nil {
+					return err
+				}
+				if edges != 0 {
+					t.Fatalf("stale edge remained after defect became %s", state)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 // Closing the fixer a trunk-broken hold names releases every item held for that red on
 // the next pass without an operator retry or a separate proof step.
 func TestTrunkBrokenHoldReleasesOnPassWhenFixerIsClosed(t *testing.T) {

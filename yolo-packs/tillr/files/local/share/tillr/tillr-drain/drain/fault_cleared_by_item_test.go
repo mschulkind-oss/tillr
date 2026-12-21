@@ -70,3 +70,36 @@ func TestFaultClearedByItemClearsOnLandedOrResolvedElsewhereOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestFaultClearedByClosedToolingDefect(t *testing.T) {
+	for _, state := range []string{"closed", StateLanded, StateResolvedElsewhere} {
+		t.Run(state, func(t *testing.T) {
+			const defectID = "defect-tooling-fixed"
+			f, l := passFixture(t, "item-a", defectID)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := l.recordItemFaultTx(tx, ItemFault{ItemID: "item-a", Reason: ReasonStageFailed, Detail: "broken tool", ClearKind: "item", ClearItem: defectID}); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, defectID)
+				return err
+			})
+
+			if err := l.clearLandedItemFaults(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if held := itemFaultActive(t, f, "item-a"); held {
+				t.Fatalf("tooling defect state %s did not release item-a fault", state)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var count int
+				if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id='item-a' AND blocked_by=?`, defectID).Scan(&count); err != nil {
+					return err
+				}
+				if count != 0 {
+					t.Fatalf("stale blocked_by edge to %s remains after %s", defectID, state)
+				}
+				return nil
+			})
+		})
+	}
+}
