@@ -38,6 +38,33 @@ func TestCircuitBreakerDesignChurnTripsOnThirdBounce(t *testing.T) {
 // TestCircuitBreakerDesignChurnExcludesNoSplitAnswers pins SPLIT-ANSWER: a design run that
 // answered a verifier split-call with no-split is not a build<->design bounce. Returning a kept
 // donor to build for localized fixes must not trip design-churn, while genuine bounces still do.
+func TestCircuitBreakerDesignChurnRequiresConsecutiveUnappliedBounces(t *testing.T) {
+	t.Parallel()
+
+	for _, attempts := range [][]CircuitBreakerAttempt{
+		{
+			{RunID: "run-progress-build", Attempt: 1, Seat: "build", StartedAt: 100},
+			{RunID: "run-progress-design", Attempt: 1, Seat: "design", StartedAt: 200},
+			{RunID: "run-progress-review", Attempt: 1, Seat: "review", StartedAt: 300, Progress: true},
+			{RunID: "run-progress-build-2", Attempt: 2, Seat: "build", StartedAt: 400},
+			{RunID: "run-progress-design-2", Attempt: 2, Seat: "design", StartedAt: 500},
+		},
+		{
+			{RunID: "run-other-build", Attempt: 1, Seat: "build", StartedAt: 100},
+			{RunID: "run-other-plan", Attempt: 1, Seat: "plan", StartedAt: 200},
+			{RunID: "run-other-design", Attempt: 1, Seat: "design", StartedAt: 300},
+			{RunID: "run-other-scout", Attempt: 1, Seat: "scout", StartedAt: 400},
+			{RunID: "run-other-build-2", Attempt: 2, Seat: "build", StartedAt: 500},
+			{RunID: "run-other-design-2", Attempt: 2, Seat: "design", StartedAt: 600},
+		},
+	} {
+		st := EvaluateCircuitBreaker("item-break-streak", attempts, CircuitBreakerReset{}, 0, 0)
+		if st.Tripped || st.DesignChurnBounces != 1 {
+			t.Fatalf("non-consecutive bounces: got %+v, want one current bounce and not tripped", st)
+		}
+	}
+}
+
 func TestCircuitBreakerDesignChurnExcludesNoSplitAnswers(t *testing.T) {
 	t.Parallel()
 

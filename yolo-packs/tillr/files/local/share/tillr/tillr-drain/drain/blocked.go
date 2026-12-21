@@ -1560,11 +1560,6 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 		}
 		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "no-amendment recorded for conflict")}, true
 	case amendmentSettleSplit:
-		// A conflict-answer split files its children only when its plan commit lands on trunk;
-		// a run that committed nothing leaves the conflict for the design seat to answer again.
-		if decision.Workflow != nil && decision.Workflow.Name == "conflict-answer" {
-			return laneOutcome{}, false
-		}
 		statement, err := parseSplitStatement(ans.Raw)
 		if err != nil {
 			if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "split statement", err.Error()); refErr != nil {

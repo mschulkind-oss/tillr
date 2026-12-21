@@ -180,12 +180,16 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			}
 			lastPingPongSeat = ""
 			pingPongAlternations = 0
+			lastChurnSeat = ""
+			st.DesignChurnBounces = 0
 			continue
 		}
 		if a.Attempt > 0 && convergedAttempts[a.Attempt] {
 			continue
 		}
 		if a.Acquitted {
+			lastChurnSeat = ""
+			st.DesignChurnBounces = 0
 			continue
 		}
 		if a.Tokens > 0 {
@@ -205,13 +209,17 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			}
 		}
 		seat := strings.ToLower(strings.TrimSpace(a.Seat))
-		// A no-split design run is excluded from build<->design churn entirely: it neither
-		// counts a bounce nor becomes the seat the next build/design change is measured from.
+		// A no-split design run is auxiliary and excluded from the active build<->design streak.
+		// Any other seat, or real progress, breaks consecutiveness; an applied pass must not
+		// combine with later bounces into a synthetic loop.
 		if (seat == "build" || seat == "design") && !a.NoSplitAnswer {
 			if lastChurnSeat != "" && seat != lastChurnSeat {
 				st.DesignChurnBounces++
 			}
 			lastChurnSeat = seat
+		} else if seat != "" && !a.NoSplitAnswer {
+			lastChurnSeat = ""
+			st.DesignChurnBounces = 0
 		}
 		switch seat {
 		case "design", "review":

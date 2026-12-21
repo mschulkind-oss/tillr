@@ -827,6 +827,10 @@ func (l *Loop) completedReadOnlyArtifacts(d Decision, rec run.Record, log string
 	return true
 }
 
+func settlesFiledRequestConflictNoCommit(d Decision) bool {
+	return d.BlockConflict != nil && d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && d.RunRequest != nil
+}
+
 func (l *Loop) settleNode(ctx context.Context, d Decision, rec run.Record, log, base string, result *LoopResult, offered bool) (bool, error) {
 	return l.settleNodeFormat(ctx, d, rec, log, base, result, offered, nil)
 }
@@ -1553,7 +1557,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		noNewCommit := head == base || head == nodeBase || conflictAnswerAuditedNoOp(d, head, auditedHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
 		if noNewCommit {
-			if d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && designNextActor(log) == "" && d.RunRequest != nil {
+			if settlesFiledRequestConflictNoCommit(d) {
 				if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, d, *d.RunRequest, d.LaneID, head, base, log, l.cfg.Now().UTC()); handled {
 					if outcome.err != nil {
 						return true, outcome.err

@@ -4429,7 +4429,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	if noNewCommit {
-		if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.BodyRef == "" {
+		if settlesFiledRequestConflictNoCommit(decision) {
 			if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, decision, request, lane, headSHA, baseSHA, log, at); handled {
 				return outcome
 			}

@@ -116,12 +116,129 @@ func stripUncappedEnvPrefix(part string) string {
 	}
 }
 
+// shellWords tokenizes the command-shaped prefix needed by git bookkeeping matching.
+// SplitShellSegments already isolates operators, so this only needs to preserve whitespace
+// inside quotes and remove shell quoting from global git option values.
+func shellWords(part string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(part); i++ {
+		ch := part[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(ch)
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			flush()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if escaped {
+		cur.WriteByte('\\')
+	}
+	flush()
+	return out
+}
+
+var gitValueGlobalOptions = map[string]bool{
+	"-C": true, "-c": true, "--git-dir": true, "--work-tree": true,
+	"--namespace": true, "--super-prefix": true, "--config-env": true, "--exec-path": true,
+}
+
+var gitBooleanGlobalOptions = map[string]bool{
+	"-p": true, "--paginate": true, "-P": true, "--no-pager": true,
+	"--no-replace-objects": true, "--bare": true, "--literal-pathspecs": true,
+	"--glob-pathspecs": true, "--noglob-pathspecs": true, "--icase-pathspecs": true,
+	"--no-optional-locks": true, "--no-advice": true,
+}
+
+// isGitBookkeepingCommand applies the git bookkeeping floor independently of policy.
+func isGitBookkeepingCommand(part string) bool {
+	words := shellWords(part)
+	if len(words) == 0 || words[0] != "git" {
+		return false
+	}
+	for i := 1; i < len(words); {
+		word := words[i]
+		if word == "--" {
+			i++
+			if i >= len(words) {
+				return false
+			}
+			switch words[i] {
+			case "add", "commit", "status", "diff":
+				return true
+			default:
+				return false
+			}
+		}
+		if gitBooleanGlobalOptions[word] {
+			i++
+			continue
+		}
+		if gitValueGlobalOptions[word] {
+			if i+1 >= len(words) {
+				return false
+			}
+			i += 2
+			continue
+		}
+		attached := false
+		for option := range gitValueGlobalOptions {
+			if strings.HasPrefix(word, option+"=") || (option == "-C" || option == "-c") && strings.HasPrefix(word, option) && len(word) > len(option) {
+				attached = true
+				break
+			}
+		}
+		if attached {
+			i++
+			continue
+		}
+		switch word {
+		case "add", "commit", "status", "diff":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // IsUncappedShellCommand reports whether every non-empty, non-cd segment in command
-// starts with one of the uncapped prefixes, after any allowed leading env assignments.
+// starts with an allowed prefix or is built-in git bookkeeping.
 func IsUncappedShellCommand(command string, uncappedPrefixes []string) bool {
 	for _, raw := range SplitShellSegments(command) {
 		part := stripUncappedEnvPrefix(strings.TrimSpace(raw))
 		if part == "" || part == "cd" || strings.HasPrefix(part, "cd ") {
+			continue
+		}
+		if isGitBookkeepingCommand(part) {
 			continue
 		}
 		matched := false

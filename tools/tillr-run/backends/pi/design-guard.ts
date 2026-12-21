@@ -87,6 +87,82 @@ function stripUncappedEnvPrefix(part: string): string {
 	}
 }
 
+function shellWords(part: string): string[] {
+	const words: string[] = [];
+	let current = "";
+	let quote = "";
+	let escaped = false;
+	const flush = () => {
+		if (current !== "") {
+			words.push(current);
+			current = "";
+		}
+	};
+	for (const ch of part) {
+		if (escaped) {
+			current += ch;
+			escaped = false;
+			continue;
+		}
+		if (ch === "\\" && quote !== "'") {
+			escaped = true;
+			continue;
+		}
+		if (quote) {
+			if (ch === quote) quote = "";
+			else current += ch;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (/\s/.test(ch)) flush();
+		else current += ch;
+	}
+	if (escaped) current += "\\";
+	flush();
+	return words;
+}
+
+const GIT_VALUE_GLOBAL_OPTIONS = new Set([
+	"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path",
+]);
+const GIT_BOOLEAN_GLOBAL_OPTIONS = new Set([
+	"-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--bare",
+	"--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs",
+	"--no-optional-locks", "--no-advice",
+]);
+
+function isGitBookkeepingCommand(part: string): boolean {
+	const words = shellWords(part);
+	if (words[0] !== "git") return false;
+	for (let i = 1; i < words.length;) {
+		const word = words[i];
+		if (word === "--") {
+			i++;
+			if (["add", "commit", "status", "diff"].includes(words[i] ?? "")) return true;
+			return false;
+		}
+		if (GIT_BOOLEAN_GLOBAL_OPTIONS.has(word)) {
+			i++;
+			continue;
+		}
+		if (GIT_VALUE_GLOBAL_OPTIONS.has(word)) {
+			if (i + 1 >= words.length) return false;
+			i += 2;
+			continue;
+		}
+		if ([...GIT_VALUE_GLOBAL_OPTIONS].some((option) => word.startsWith(option + "=") ||
+			((option === "-C" || option === "-c") && word.startsWith(option) && word.length > option.length))) {
+			i++;
+			continue;
+		}
+		return ["add", "commit", "status", "diff"].includes(word);
+	}
+	return false;
+}
+
 export function isUncappedCommand(command: string, uncappedPrefixes: string[]): boolean {
 	const segments = splitShellSegments(command);
 	for (const raw of segments) {
@@ -94,6 +170,7 @@ export function isUncappedCommand(command: string, uncappedPrefixes: string[]): 
 		if (!part || part === "cd" || part.startsWith("cd ")) {
 			continue;
 		}
+		if (isGitBookkeepingCommand(part)) continue;
 		const matched = uncappedPrefixes.some((prefix) => part === prefix || part.startsWith(prefix + " "));
 		if (!matched) {
 			return false;

@@ -217,6 +217,24 @@ func TestClaudeDesignGuardPrepareIsIdempotentOnSameDurableDir(t *testing.T) {
 
 // Verification and commit commands stay exempt after the non-check shell cap is reached, so a
 // build worker can test and commit its edit; chained non-exempt parts still count against the cap.
+func TestUncappedShellHasBuiltInGitBookkeepingFloor(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []string{
+		"git status",
+		"git -C worktree --no-pager diff --stat",
+		"git -Cworktree add docs/a.md && git -C worktree commit -m x",
+	} {
+		if !IsUncappedShellCommand(cmd, nil) {
+			t.Errorf("git bookkeeping command %q counted against shell cap", cmd)
+		}
+	}
+	for _, cmd := range []string{"git -C worktree log -1", "git -C worktree grep needle"} {
+		if IsUncappedShellCommand(cmd, nil) {
+			t.Errorf("non-bookkeeping git command %q unexpectedly uncapped", cmd)
+		}
+	}
+}
+
 func TestClaudeDesignGuardExemptsVerificationAfterShellCap(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
