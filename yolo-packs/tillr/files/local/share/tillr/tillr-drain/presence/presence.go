@@ -160,6 +160,9 @@ func readRunProcessEnvironment(dir string, uid uint32, readFile func(string) ([]
 	return env, err
 }
 
+// procRoot is the process table scanned for live run processes.
+var procRoot = "/proc"
+
 // LiveRunIDs answers, from one process-table scan, every run ID a live process
 // carries for this store.
 func LiveRunIDs(storePath string) (map[string]bool, error) {
@@ -167,7 +170,11 @@ func LiveRunIDs(storePath string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		// A system without procfs (macOS) has no process table, so no run process can be live.
+		return map[string]bool{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +184,7 @@ func LiveRunIDs(storePath string) (map[string]bool, error) {
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		env, err := RunProcessEnvironment(filepath.Join("/proc", entry.Name()), uint32(os.Geteuid()))
+		env, err := RunProcessEnvironment(filepath.Join(procRoot, entry.Name()), uint32(os.Geteuid()))
 		if ProcessGone(err) {
 			continue
 		}

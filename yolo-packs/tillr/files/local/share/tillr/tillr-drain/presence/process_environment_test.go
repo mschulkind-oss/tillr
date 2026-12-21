@@ -33,3 +33,16 @@ func TestRunProcessEnvironmentReadErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveRunIDsTreatsMissingProcfsAsEmpty(t *testing.T) {
+	saved := procRoot
+	procRoot = filepath.Join(t.TempDir(), "missing-proc")
+	t.Cleanup(func() { procRoot = saved })
+	live, err := LiveRunIDs(t.TempDir())
+	if err != nil {
+		t.Fatalf("LiveRunIDs without procfs = %v, want nil error", err)
+	}
+	if len(live) != 0 {
+		t.Fatalf("LiveRunIDs without procfs = %v, want none", live)
+	}
+}
