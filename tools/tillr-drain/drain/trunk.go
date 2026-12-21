@@ -1522,19 +1522,11 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 	if len(scopes) == 0 {
 		return "", nil
 	}
-	firstID := ""
+	checks := make([]string, 0, len(inputs))
 	for _, sc := range scopes {
-		scopedID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, len(scopes))
-		fallbackID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, 2)
-		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, redSHA, sc.Checks, sc.Checks, gate, note, waitingCandidate)
-		if err != nil {
-			return "", err
-		}
-		if firstID == "" || (waitingCandidate != "" && id == waitingCandidate) {
-			firstID = id
-		}
+		checks = append(checks, sc.Checks...)
 	}
-	return firstID, nil
+	return l.fileSingleScopedFixer(ctx, TrunkFixerID(redSHA), "", redSHA, checks, checks, gate, note, waitingCandidate)
 }
 
 func (l *Loop) recordUnextractableRedAlarm(ctx context.Context, sha, checkID string) {
@@ -1717,10 +1709,11 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if supersededOpen[id] {
 				continue
 			}
-			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
+			sameTrunkSHA := IsTrunkFixer(id) && strings.EqualFold(TrunkFixerSHA(id), TrunkFixerSHA(TrunkFixerID(redSHA)))
+			if state == StateBlocked && !sameTrunkSHA && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
 				continue
 			}
-			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+			if sameTrunkSHA || (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
 				matches = append(matches, openFixerMatch{id: id, state: state, fence: paths, text: text})
 			} else if id == fixerID && id == waitingCandidate {
 				selfFallback = &openFixerMatch{id: id, state: state, fence: paths, text: text}
@@ -1773,8 +1766,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		if attached != "" {
 			fixerID = attached
 			var paths []string
-			if err := json.Unmarshal([]byte(oldFence), &paths); err != nil {
-				return err
+			if strings.TrimSpace(oldFence) != "" {
+				if err := json.Unmarshal([]byte(oldFence), &paths); err != nil {
+					return err
+				}
 			}
 			paths = TrunkFixerFenceWithGate(paths, fence, gatePaths)
 			seen := map[string]bool{}
@@ -1791,9 +1786,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 					continue
 				}
 				var dupPaths []string
-				if err := json.Unmarshal([]byte(dup.fence), &dupPaths); err == nil {
-					paths = TrunkFixerFenceWithGate(paths, dupPaths, gatePaths)
+				if strings.TrimSpace(dup.fence) != "" {
+					_ = json.Unmarshal([]byte(dup.fence), &dupPaths)
 				}
+				paths = TrunkFixerFenceWithGate(paths, dupPaths, gatePaths)
 				for _, check := range fixerChecks(dup.text) {
 					if !seen[check] {
 						checks = append(checks, check)
