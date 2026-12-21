@@ -31,6 +31,10 @@ func TestRepositoryGatePolicyUsesTipLaneBase(t *testing.T) {
 func gatePolicyStartup(t *testing.T, raw string) (string, string) {
 	t.Helper()
 	root := scratch(t, "gate-policy")
+	configDir := filepath.Join(root, "user-config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if raw != "" {
 		path := filepath.Join(root, "config", "tillr", "gate-policy.json")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -38,7 +42,9 @@ func gatePolicyStartup(t *testing.T, raw string) (string, string) {
 		}
 		writeFile(t, path, raw)
 	}
-	code, out := invoke(t, "loop", "--root", root,
+	backendPolicy := filepath.Join(root, "config", "tillr", "backend-policy.json")
+	code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=" + configDir},
+		"loop", "--root", root, "--policy", backendPolicy,
 		"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 	if code != 2 {
 		t.Fatalf("startup exit %d, want 2: %s", code, out)
