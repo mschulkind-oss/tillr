@@ -68,27 +68,37 @@ type runningPayload struct {
 // which ones are idle. The idle list is what makes "0 live runs" an answer rather than a
 // blank.
 type runningLanes struct {
-	Leased     int      `json:"leased"`
-	Total      int      `json:"total"`
-	Configured *int     `json:"configured,omitempty"`
-	Idle       []string `json:"idle"`
+	Leased       int             `json:"leased"`
+	Total        int             `json:"total"`
+	Configured   *int            `json:"configured,omitempty"`
+	Idle         []string        `json:"idle"`
+	Ordinary     runningLanePool `json:"ordinary"`
+	Express      runningLanePool `json:"express"`
+	Triage       runningLanePool `json:"triage"`
+	Examinations int             `json:"examinations"`
+}
+
+type runningLanePool struct {
+	Leased int `json:"leased"`
+	Total  int `json:"total"`
 }
 
 // runningLoop prefers the recorded live session over historical stop evidence.
 // Stale describes a stop file followed by newer events, only when no session is live.
 type runningLoop struct {
-	Session      *loopSession  `json:"session"`
-	Active       bool          `json:"active"`
-	SessionState string        `json:"session_state"`
-	SessionNote  string        `json:"session_note"`
-	StopReason   string        `json:"stop_reason"`
-	StopNote     string        `json:"stop_note"`
-	RecordPath   string        `json:"record_path,omitempty"`
-	RecordedAt   *time.Time    `json:"recorded_at,omitempty"`
-	Stale        bool          `json:"stale"`
-	StaleSeq     int64         `json:"stale_seq,omitempty"`
-	StaleNote    string        `json:"stale_note,omitempty"`
-	RepeatedStop *repeatedStop `json:"repeated_stop,omitempty"`
+	Session                *loopSession  `json:"session"`
+	Active                 bool          `json:"active"`
+	SessionState           string        `json:"session_state"`
+	SessionNote            string        `json:"session_note"`
+	StopReason             string        `json:"stop_reason"`
+	StopNote               string        `json:"stop_note"`
+	RecordPath             string        `json:"record_path,omitempty"`
+	RecordedAt             *time.Time    `json:"recorded_at,omitempty"`
+	Stale                  bool          `json:"stale"`
+	StaleSeq               int64         `json:"stale_seq,omitempty"`
+	StaleNote              string        `json:"stale_note,omitempty"`
+	RepeatedStop           *repeatedStop `json:"repeated_stop,omitempty"`
+	RepeatedStopHistorical bool          `json:"repeated_stop_historical,omitempty"`
 }
 
 // runningRun is one live run: the lane's lease, the run, the item it is for, and the two
@@ -286,6 +296,36 @@ func runningFace(args []string) (record.Envelope, int) {
 // one transaction, so the lanes, the runs and the allocations describe the same moment;
 // the loop result is a file beside the store, and the stale test joins it to that same
 // transaction's event head.
+func readRunningExpressLimit(r *store.Reader, session *loopSession) (*int, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		var raw string
+		err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key='express_lanes'`).Scan(&raw)
+		if err == nil {
+			if n, convErr := strconv.Atoi(strings.TrimSpace(raw)); convErr == nil && n >= 0 {
+				return &n, nil
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if session != nil {
+		express := 0
+		for _, laneID := range session.Lanes {
+			if strings.HasPrefix(laneID, "express-") {
+				express++
+			}
+		}
+		if express > 0 {
+			return &express, nil
+		}
+	}
+	return nil, nil
+}
+
 func readRunning(ctx context.Context, storePath, loopDir, laneRoot string, now time.Time) (runningPayload, error) {
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
@@ -343,6 +383,15 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		out.Loop.SessionState = sessionState
 		out.Loop.SessionNote = note
 		out.Loop.RepeatedStop = repeatedStopIfUnrecovered(repeated, active, session, now)
+		if repeated != nil && active && session != nil && session.StartedAtMS >= repeated.LastAtMS {
+			for _, run := range out.Active {
+				if run.StartedAtMS >= session.StartedAtMS {
+					out.Loop.RepeatedStop = repeated
+					out.Loop.RepeatedStopHistorical = true
+					break
+				}
+			}
+		}
 		if !active && !out.Loop.Stale && out.Loop.StopReason == "fault" && (out.Loop.SessionState == sessionStateStopped || out.Loop.SessionState == sessionStateNone) {
 			out.Loop.SessionState = sessionStateFault
 		}
@@ -354,6 +403,16 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 			return err
 		}
 		out.Lanes.Configured = configuredLanes
+		if configuredLanes != nil {
+			out.Lanes.Ordinary.Total = *configuredLanes
+		}
+		expressLanes, err := readRunningExpressLimit(r, session)
+		if err != nil {
+			return err
+		}
+		if expressLanes != nil {
+			out.Lanes.Express.Total = *expressLanes
+		}
 		if err := readFinishedEndings(r, domain, out.Finished); err != nil {
 			return err
 		}
@@ -511,10 +570,21 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 	for _, run := range domain.runs {
 		runsByID[run.RunID] = run
 	}
+	leasedLaneIDs := map[string]bool{}
 	for _, lane := range domain.lanes {
 		out.Lanes.Total++
+		pool := &out.Lanes.Ordinary
+		switch {
+		case strings.HasPrefix(lane.LaneID, "triage-"):
+			pool = &out.Lanes.Triage
+		case strings.HasPrefix(lane.LaneID, "express-"):
+			pool = &out.Lanes.Express
+		}
+		pool.Total++
 		if lane.State == laneStateLeased {
 			out.Lanes.Leased++
+			pool.Leased++
+			leasedLaneIDs[lane.LaneID] = true
 			continue
 		}
 		out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
@@ -569,6 +639,29 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			}
 		}
 		out.Active = append(out.Active, row)
+	}
+	for _, run := range out.Active {
+		if run.LaneID == "" || leasedLaneIDs[run.LaneID] {
+			continue
+		}
+		leasedLaneIDs[run.LaneID] = true
+		switch {
+		case strings.HasPrefix(run.LaneID, "triage-"):
+			out.Lanes.Triage.Leased++
+		case strings.HasPrefix(run.LaneID, "express-") || run.Express:
+			out.Lanes.Express.Leased++
+		default:
+			out.Lanes.Ordinary.Leased++
+		}
+	}
+	for _, lane := range domain.lanes {
+		if lane.State != laneStateLeased || lane.LeasedUntilMS != nil {
+			continue
+		}
+		if strings.HasPrefix(lane.LaneID, "express-") || strings.HasPrefix(lane.LaneID, "triage-") || seenActive[lane.RunID] {
+			continue
+		}
+		out.Lanes.Examinations++
 	}
 
 	// Preserve dead leased runs that readLanesWith already cleared from lane.RunID as
@@ -748,11 +841,23 @@ func readGateVerdicts(r *store.Reader) (map[string]gateVerdict, error) {
 // operator reads first; the stale sentence is beside it because a stop record that is no
 // longer the newest record is the failure this view exists to make visible.
 func renderRunning(w io.Writer, p runningPayload) {
-	laneTotal := p.Lanes.Total
-	if p.Lanes.Configured != nil {
-		laneTotal = *p.Lanes.Configured
+	if p.Lanes.Express.Leased > 0 || p.Lanes.Express.Total > 0 || p.Lanes.Triage.Leased > 0 || p.Lanes.Triage.Total > 0 || p.Lanes.Examinations > 0 {
+		if p.Lanes.Express.Leased == 0 && p.Lanes.Triage.Leased == 0 && p.Lanes.Examinations == 0 {
+			fmt.Fprintf(w, "lanes leased: %d/%d · capacity: %s · %s\n", p.Lanes.Ordinary.Leased, p.Lanes.Ordinary.Total, runningCapacityLine(p.Lanes), loopLine(p))
+		} else {
+			fmt.Fprintf(w, "capacity: %s · %s\n", runningCapacityLine(p.Lanes), loopLine(p))
+		}
+	} else {
+		laneTotal := p.Lanes.Ordinary.Total
+		if laneTotal == 0 {
+			laneTotal = p.Lanes.Total
+		}
+		leased := p.Lanes.Ordinary.Leased
+		if leased == 0 && p.Lanes.Leased > 0 && p.Lanes.Express.Leased == 0 && p.Lanes.Triage.Leased == 0 {
+			leased = p.Lanes.Leased
+		}
+		fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", leased, laneTotal, loopLine(p))
 	}
-	fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", p.Lanes.Leased, laneTotal, loopLine(p))
 	if line := profileLine(p.Profile); line != "" {
 		fmt.Fprintf(w, "%s\n", line)
 	}
@@ -763,7 +868,7 @@ func renderRunning(w io.Writer, p runningPayload) {
 		fmt.Fprintf(w, "%s\n", p.Loop.StaleNote)
 	}
 	if p.Loop.RepeatedStop != nil {
-		fmt.Fprintf(w, "%s\n", repeatedStopLine(p.Loop.Active, p.Loop.RepeatedStop))
+		fmt.Fprintf(w, "%s\n", repeatedStopLine(p.Loop.Active, p.Loop.RepeatedStopHistorical, p.Loop.RepeatedStop))
 	}
 	fmt.Fprintln(w)
 
@@ -812,6 +917,28 @@ func renderRunning(w io.Writer, p runningPayload) {
 			spanText(run.DurationMS), costText(run.CostUSD))
 	}
 	tw.Flush()
+}
+
+func runningCapacityLine(lanes runningLanes) string {
+	ordinaryLeased := lanes.Ordinary.Leased
+	ordinaryTotal := lanes.Ordinary.Total
+	if ordinaryLeased == 0 && ordinaryTotal == 0 && lanes.Express.Total == 0 && lanes.Triage.Total == 0 {
+		ordinaryLeased = lanes.Leased
+		ordinaryTotal = lanes.Total
+	}
+	parts := []string{fmt.Sprintf("ordinary %d/%d", ordinaryLeased, ordinaryTotal)}
+	if lanes.Express.Total > 0 {
+		parts = append(parts, fmt.Sprintf("express %d/%d", lanes.Express.Leased, lanes.Express.Total))
+	} else if lanes.Express.Leased > 0 {
+		parts = append(parts, fmt.Sprintf("express %d active", lanes.Express.Leased))
+	}
+	if lanes.Triage.Total > 0 {
+		parts = append(parts, fmt.Sprintf("triage %d/%d", lanes.Triage.Leased, lanes.Triage.Total))
+	} else if lanes.Triage.Leased > 0 {
+		parts = append(parts, fmt.Sprintf("triage %d active", lanes.Triage.Leased))
+	}
+	parts = append(parts, fmt.Sprintf("examinations %d", lanes.Examinations))
+	return strings.Join(parts, " · ")
 }
 
 func profileLine(prof *profileSummary) string {
@@ -880,7 +1007,7 @@ func loopLine(p runningPayload) string {
 	return "loop: no stop record"
 }
 
-func repeatedStopLine(active bool, rs *repeatedStop) string {
+func repeatedStopLine(active, historical bool, rs *repeatedStop) string {
 	cause := rs.Reason
 	if rs.Detail != "" && rs.Detail != rs.Reason {
 		cause += ": " + rs.Detail
@@ -888,8 +1015,14 @@ func repeatedStopLine(active bool, rs *repeatedStop) string {
 	firstAt := time.UnixMilli(rs.FirstAtMS).UTC().Format(time.RFC3339)
 	lastAt := time.UnixMilli(rs.LastAtMS).UTC().Format(time.RFC3339)
 	prefix := "stuck drain"
-	if active {
+	if historical {
+		prefix = "historical loop exits (current session healthy)"
+	} else if active {
 		prefix = "stuck drain (restarted after repeated exits)"
+	}
+	if historical {
+		return fmt.Sprintf("%s: loop exited %d times in a row (%s, %s..%s); current session is healthy",
+			prefix, rs.Count, cause, firstAt, lastAt)
 	}
 	return fmt.Sprintf("%s: loop exited %d times in a row (%s, %s..%s). Next: %s",
 		prefix, rs.Count, cause, firstAt, lastAt, rs.Next)
