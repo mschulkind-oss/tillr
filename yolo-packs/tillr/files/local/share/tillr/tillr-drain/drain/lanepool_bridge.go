@@ -155,11 +155,11 @@ func unprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]
 	return lanepool.UnprovedBlockersPure(r, green, unprovedSet, states, toLanepoolEdges(edges))
 }
 
-func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktree string) (bool, error) {
+func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktree, base string) (bool, error) {
 	l := &Loop{cfg: LoopConfig{Root: s.Root, LaneRoot: s.LaneRoot, Store: s.Store}}
 	h := l.lanepoolHost()
 	h.Git = s.git
-	return h.PreservedLaneDirtyCovered(ctx, lane, worktree)
+	return h.PreservedLaneDirtyCoveredAtBase(ctx, lane, worktree, base)
 }
 
 func (s *LaneStager) ProbeLane(ctx context.Context, lane, base string) error {

@@ -14,6 +14,16 @@ import (
 // for this checkout's original run. Incoming item ownership is irrelevant: the
 // committed head is admitted separately by refuseUnlandedCommit.
 func (h RepoHost) PreservedLaneDirtyCovered(ctx context.Context, lane, worktree string) (bool, error) {
+	return h.preservedLaneDirtyCovered(ctx, lane, worktree, "")
+}
+
+// PreservedLaneDirtyCoveredAtBase also recognizes a checkout moved to the exact
+// base being staged while its already-preserved dirty bytes remained in place.
+func (h RepoHost) PreservedLaneDirtyCoveredAtBase(ctx context.Context, lane, worktree, base string) (bool, error) {
+	return h.preservedLaneDirtyCovered(ctx, lane, worktree, strings.TrimSpace(base))
+}
+
+func (h RepoHost) preservedLaneDirtyCovered(ctx context.Context, lane, worktree, base string) (bool, error) {
 	if h.Store == "" {
 		return false, nil
 	}
@@ -52,7 +62,7 @@ func (h RepoHost) PreservedLaneDirtyCovered(ctx context.Context, lane, worktree 
 			continue
 		}
 		parent, err := h.git(ctx, worktree, "rev-parse", "--verify", p.Ref+"^1")
-		if err != nil || strings.TrimSpace(parent) != strings.TrimSpace(head) {
+		if err != nil || (strings.TrimSpace(parent) != strings.TrimSpace(head) && (base == "" || strings.TrimSpace(head) != base)) {
 			continue
 		}
 		if p.FilesOmitted > 0 || p.IndexFilesOmit > 0 {

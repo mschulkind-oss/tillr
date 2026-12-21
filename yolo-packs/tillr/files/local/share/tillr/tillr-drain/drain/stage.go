@@ -1453,13 +1453,50 @@ func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, wor
 // belongs to a lane whose latest prior run was interrupted (such as exit -1 or an
 // edit-stale cancellation) and has no live worker process, so staging can reset/clean
 // it instead of wedging the item on lane-holds-uncommitted-work.
-func (s *LaneStager) recoverableInterruptedDirtyWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) (bool, error) {
-	if s.Store == "" || spec.LaneID == "" {
+func (s *LaneStager) dirtyLaneActivelyOwned(ctx context.Context, spec StageSpec, laneDir, worktree string) (bool, error) {
+	if spec.LaneID == "" {
 		return false, nil
 	}
 	checker := LiveChildProcessChecker(s.Store, func(error) {})
 	if checker(laneDir) || checker(worktree) {
+		return true, nil
+	}
+	if s.Store == "" {
 		return false, nil
+	}
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var active bool
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		hasLanes, err := tableExists(r, "lanes")
+		if err != nil || !hasLanes {
+			return err
+		}
+		if err := r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM lanes WHERE lane_id = ? AND state = ? AND COALESCE(run_id, '') <> ?)`,
+			spec.LaneID, run.LaneStateLeased, spec.RunID,
+		).Scan(&active); err != nil || active {
+			return err
+		}
+		hasRuns, err := tableExists(r, "runs")
+		if err != nil || !hasRuns {
+			return err
+		}
+		return r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM runs WHERE lane_id = ? AND run_id <> ? AND state IN (?, ?))`,
+			spec.LaneID, spec.RunID, run.StateRunning, run.StatePaused,
+		).Scan(&active)
+	})
+	return active, err
+}
+
+func (s *LaneStager) recoverableInterruptedDirtyWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) (bool, error) {
+	active, err := s.dirtyLaneActivelyOwned(ctx, spec, laneDir, worktree)
+	if err != nil || active || s.Store == "" || spec.LaneID == "" {
+		return false, err
 	}
 	db, err := store.OpenRead(ctx, s.Store)
 	if err != nil {
@@ -1471,16 +1508,6 @@ func (s *LaneStager) recoverableInterruptedDirtyWorktree(ctx context.Context, sp
 		hasRuns, err := tableExists(r, "runs")
 		if err != nil || !hasRuns {
 			return err
-		}
-		var active bool
-		if err := r.QueryRow(
-			`SELECT EXISTS(SELECT 1 FROM runs WHERE lane_id = ? AND run_id <> ? AND state IN (?, ?))`,
-			spec.LaneID, spec.RunID, run.StateRunning, run.StatePaused,
-		).Scan(&active); err != nil {
-			return err
-		}
-		if active {
-			return nil
 		}
 		var priorRunID, state, endCause string
 		var exitCode sql.NullInt64
@@ -1533,7 +1560,15 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 			return err
 		}
 		if strings.TrimSpace(status) != "" {
-			covered, err := s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree)
+			active, err := s.dirtyLaneActivelyOwned(ctx, spec, laneDir, worktree)
+			if err != nil {
+				return err
+			}
+			if active {
+				first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
+				return laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "wait for the active worker or reclaim its lease deliberately", "lane %s is actively owned and holds uncommitted work (%s)", spec.LaneID, first)
+			}
+			covered, err := s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree, spec.BaseSHA)
 			if err != nil {
 				return err
 			}
@@ -1842,7 +1877,7 @@ func (s *LaneStager) refuseUnlandedCommit(ctx context.Context, spec StageSpec, w
 			}
 			covered := false
 			if strings.TrimSpace(status) != "" {
-				covered, err = s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree)
+				covered, err = s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree, spec.BaseSHA)
 				if err != nil {
 					return err
 				}
