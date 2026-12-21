@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,6 +46,24 @@ func cutoffSplitFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	return f, l
 }
 
+// stalledCutoffSplitFixture adds a genuine blocker to the above-cutoff item. A missing lane is
+// capacity pressure, not a stuck hold, so stalled-summary tests must not use it as the blocker.
+func stalledCutoffSplitFixture(t *testing.T) (refusalLoopFixture, *Loop) {
+	t.Helper()
+	f, l := cutoffSplitFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-item-m2",
+			ItemID:     "item-m2",
+			RunID:      "run-item-m2-a1",
+			Status:     "whale",
+			WaitingOn:  "whale",
+			Text:       "needs a coordinated decision",
+		}, l.cfg.Now())
+	})
+	return f, l
+}
+
 // whySummaryAt reads the why summary of the fixture store.
 func whySummaryAt(t *testing.T, f refusalLoopFixture, l *Loop) WhySummary {
 	t.Helper()
@@ -62,9 +81,9 @@ func whySummaryAt(t *testing.T, f refusalLoopFixture, l *Loop) WhySummary {
 	return summary
 }
 
-// Cutoff stalled: item-m2 above the cutoff has no lane, so it is stuck; item-post is below.
+// Cutoff stalled: item-m2 above the cutoff has a genuine hold; item-post is below.
 func TestWhySplitsSummaryStalledAboveCutoff(t *testing.T) {
-	f, l := cutoffSplitFixture(t)
+	f, l := stalledCutoffSplitFixture(t)
 	summary := whySummaryAt(t, f, l)
 	if summary.AboveCutoff == nil || summary.BelowCutoff == nil {
 		t.Fatalf("summary split missing with cutoff active: above=%+v below=%+v", summary.AboveCutoff, summary.BelowCutoff)
@@ -78,7 +97,7 @@ func TestWhySplitsSummaryStalledAboveCutoff(t *testing.T) {
 	if got := summary.AboveCutoff.Banner(); !strings.Contains(got, "Cutoff NOT reached: 1 items stuck in holds above cutoff") {
 		t.Fatalf("banner = %q", got)
 	}
-	if !strings.Contains(summary.String(), "cutoff split: above cutoff [running 0, ready 0, stuck 1, blocked 0]; below cutoff [held 1]") {
+	if !strings.Contains(summary.String(), "cutoff split: above cutoff [running 0, ready 0, capacity wait 0, stuck 1, blocked 0]; below cutoff [held 1]") {
 		t.Fatalf("text summary lacks split: %q", summary.String())
 	}
 }
@@ -140,7 +159,7 @@ func whySummaryJSONAt(t *testing.T, f refusalLoopFixture, l *Loop) map[string]js
 // Cutoff stalled: the --json summary carries the Cutoff NOT reached banner, the same text as the
 // text summary's banner line.
 func TestWhySummaryJSONCarriesCutoffBannerWhenStalled(t *testing.T) {
-	f, l := cutoffSplitFixture(t)
+	f, l := stalledCutoffSplitFixture(t)
 	got := whySummaryJSONAt(t, f, l)
 	var banner string
 	if err := json.Unmarshal(got["cutoff_banner"], &banner); err != nil {
