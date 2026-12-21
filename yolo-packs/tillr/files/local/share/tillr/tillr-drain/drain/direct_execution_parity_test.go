@@ -140,11 +140,11 @@ func TestFilingReadSkipsAlreadyScopedItemsAndScoutsUnscoped(t *testing.T) {
 	})
 }
 
-// TestToolingDefectAutoReleasesWhenTrunkAdvances verifies Operating Ruling 3.7:
-// when an item is blocked behind a tooling-defect (waiting_on item:defect-*), it stays
-// held while trunk HEAD remains at the recorded SHA, and automatically unblocks back
-// to in-queue (clearing waiting_on and its after edge) as soon as trunk HEAD advances
-// past the SHA where the tooling defect was recorded.
+// TestToolingDefectAutoReleasesWhenTrunkAdvances pins Operating Ruling 3.7 as it now stands:
+// an item blocked behind a tooling-defect (waiting_on item:defect-*) stays held while trunk HEAD
+// sits at the recorded SHA, and stays held after trunk advances while the defect is still open.
+// Only the defect closing or landing releases it (TestToolingDefectHoldReleasesOnlyWhenDefectCloses).
+// Commit 2ad64928 removed the trunk-advance release on purpose.
 func TestToolingDefectAutoReleasesWhenTrunkAdvances(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
@@ -187,7 +187,8 @@ func TestToolingDefectAutoReleasesWhenTrunkAdvances(t *testing.T) {
 		return nil
 	})
 
-	// Advance trunk HEAD past the recorded SHA while defect-* is still open (in-queue).
+	// Advance trunk HEAD past the recorded SHA while defect-* is still open: the tooling
+	// hold is not released by trunk movement alone, so waiting stays blocked on the defect.
 	ownerCommit(t, f.root, "trunk-fix.txt")
 	if err := l.releaseTrunkAcquittals(ctx); err != nil {
 		t.Fatal(err)
@@ -201,24 +202,18 @@ func TestToolingDefectAutoReleasesWhenTrunkAdvances(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if state != StateInQueue || w != nil {
-			t.Fatalf("after trunk advanced past recorded defect SHA, state=%q waiting_on=%+v; want %q and nil", state, w, StateInQueue)
+		if state != StateBlocked || w == nil || w.Waiter != "item:"+defect {
+			t.Fatalf("after trunk advanced past recorded defect SHA with defect open, state=%q waiting_on=%+v; want %q waiting on %s", state, w, StateBlocked, defect)
 		}
 		var edgeCount int
 		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, waiting, defect).Scan(&edgeCount); err != nil {
 			return err
 		}
-		if edgeCount != 0 {
-			t.Fatalf("stale defect edge count = %d, want 0", edgeCount)
+		if edgeCount == 0 {
+			t.Fatalf("defect edge count = 0 while defect is open, want it kept")
 		}
 		return nil
 	})
-
-	// Released item is immediately dispatchable on build when a lane is available.
-	l.cfg.Lanes = []string{"lane-1", "lane-2"}
-	if d := planFor(t, l, waiting); d.Action != ActionDispatch || d.Seat != "build" {
-		t.Fatalf("released item plan = %+v, want build dispatch", d)
-	}
 }
 
 // TestStaleBaseGateSupervisorCanceledWhenTrunkFixesBrokenBase verifies Operating Ruling 3.7:
