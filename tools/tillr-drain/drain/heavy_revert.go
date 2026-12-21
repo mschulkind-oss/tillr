@@ -301,7 +301,7 @@ func (l *Loop) fixerQuarantinedAtTip(ctx context.Context, r *store.Reader, fixer
 		return false, nil
 	}
 	var text string
-	if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&text); err != nil {
+	if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&text); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
 	checks := fixer.FixerRecordedChecks(text)
