@@ -55,13 +55,12 @@ func TestRollingStallPreservesNewlyObservedChecks(t *testing.T) {
 			}
 		}
 	}
-	criteriaA := fixerCriteria(t, storePath, TrunkFixerID(tip))
-	if len(criteriaA) != 1 || !strings.Contains(criteriaA[0], "red: A)") {
-		t.Fatalf("A's stall fixer missing: %v; %s", criteriaA, report.String())
+	criteria := fixerCriteria(t, storePath, TrunkFixerID(tip))
+	if len(criteria) != 1 || !strings.Contains(criteria[0], "red: A, B)") {
+		t.Fatalf("combined stall fixer missing A and B: %v; %s", criteria, report.String())
 	}
-	criteriaB := fixerCriteria(t, storePath, fixer.ScopedTrunkFixerID(tip, "check:B", 2))
-	if len(criteriaB) != 1 || !strings.Contains(criteriaB[0], "red: B)") {
-		t.Fatalf("B's consecutive stall lost: %v; %s", criteriaB, report.String())
+	if scoped := fixerCriteria(t, storePath, fixer.ScopedTrunkFixerID(tip, "check:B", 2)); len(scoped) != 0 {
+		t.Fatalf("duplicate scoped fixer remains: %v", scoped)
 	}
 }
 

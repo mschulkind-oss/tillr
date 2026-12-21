@@ -495,6 +495,77 @@ func TestRouteTrunkFixer_DeduplicatesAgainstRepairDisabledAndEmptyLogGuard(t *te
 	}
 }
 
+func TestRouteTrunkFixer_DeduplicatesScopesByTrunkSHA(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	logA := filepath.Join(t.TempDir(), "a.log")
+	logB := filepath.Join(t.TempDir(), "b.log")
+	if err := os.WriteFile(logA, []byte("--- FAIL: TestA (0.01s)\nfirst diagnostic\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logB, []byte("--- FAIL: TestB (0.02s)\ndifferent diagnostic\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := l.routeTrunkFixer(ctx, red, []string{"check-a", "check-b"}, GateOutcome{
+		SuspectPaths: []string{"tools/tillr-drain/drain/"},
+		CheckLogs:    map[string]string{"check-a": logA, "check-b": logB},
+	}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := TrunkFixerID(red); got != want {
+		t.Fatalf("routeTrunkFixer = %q, want %q", got, want)
+	}
+	var count int
+	var text string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=?`, got).Scan(&text)
+	})
+	if count != 1 {
+		t.Fatalf("filed %d fixer items for one SHA", count)
+	}
+	if !strings.Contains(text, "check-a") || !strings.Contains(text, "check-b") {
+		t.Fatalf("combined fixer lacks both checks: %q", text)
+	}
+}
+
+func TestFileTrunkFixer_MergesDisjointCheckIntoBlockedSameSHA(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	id, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(red), "", red, []string{"check-a"}, []string{"check-a"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, id)
+		return err
+	})
+	got, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(red), "", red, []string{"check-b"}, []string{"check-b"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/b"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != id {
+		t.Fatalf("second fixer id = %q, want %q", got, id)
+	}
+	var count int
+	var text string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=?`, id).Scan(&text)
+	})
+	if count != 1 || !strings.Contains(text, "check-a") || !strings.Contains(text, "check-b") {
+		t.Fatalf("blocked same-SHA fixer not merged: count=%d text=%q", count, text)
+	}
+}
+
 func TestFixerPackageBusy_SerializesOverlapAndAllowsDisjointConcurrent(t *testing.T) {
 	f, l := oqgp7Fixture(t)
 	ctx := context.Background()

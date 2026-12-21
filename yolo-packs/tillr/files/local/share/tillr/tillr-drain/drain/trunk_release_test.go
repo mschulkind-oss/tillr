@@ -507,6 +507,34 @@ func TestAcquittedCandidateReleasedByFixerCloseGatesSameCommitWithoutNewRun(t *t
 	}
 }
 
+func TestRevertRepairResolvesFixerAndReleasesAcquittedCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, reqID, fixer, _ := acquittedCandidateFixture(t)
+	repaired := ownerCommit(t, f.root, "revert-repair.txt")
+	if err := l.resolveFixersClearedByChecks(ctx, repaired, []string{"unit"}, "automatic revert repaired unit"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixerState(t, f, fixer); got != StateResolvedElsewhere {
+		t.Fatalf("cleared fixer state = %s, want %s", got, StateResolvedElsewhere)
+	}
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixerState(t, f, reqID); got != StateInQueue {
+		t.Fatalf("acquitted candidate state = %s, want %s", got, StateInQueue)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var green string
+		if err := r.QueryRow(`SELECT json_extract(payload,'$.green') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, FixerProvedKind, fixer).Scan(&green); err != nil {
+			return err
+		}
+		if green != repaired {
+			t.Fatalf("fixer proof green = %s, want %s", green, repaired)
+		}
+		return nil
+	})
+}
+
 // An acquitted candidate released when its fixer lands reaches the gate without a new
 // worker run.
 func TestAcquittedCandidateReleasedByFixerLandingGatesKeptCandidateWithoutNewRun(t *testing.T) {

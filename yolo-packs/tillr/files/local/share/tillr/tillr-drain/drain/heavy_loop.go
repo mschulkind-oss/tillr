@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -632,17 +633,13 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	landingsNote := mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha))
 	// Deduplicate trunk fixers by culprit landing commit (fixer-main-<culprit-sha>),
 	// combining all failing checks/scopes attributed to that commit into one fixer item.
-	var allChecks []string
 	var scopeChecks []HeavyCheck
-	watches := map[string][]string{}
 	notes := []string{}
 	detail := []string{}
 	for _, sc := range scopes {
 		for _, id := range sc.Checks {
-			allChecks = append(allChecks, id)
 			check := byID[id]
 			scopeChecks = append(scopeChecks, check)
-			watches[check.CheckID] = check.Reads
 			if check.FirstRedLanding == "" && strings.TrimSpace(check.Detail) != "" {
 				notes = append(notes, "No landing is named for "+check.CheckID+" ("+heavyBrief(check.Detail)+"); start from the tip and run the check there")
 			} else if strings.HasPrefix(check.CheckID, goTestPrefix) && check.Detail != "" {
@@ -660,14 +657,36 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 		}
 	}
 	notes = append(notes, landingsNote)
-	culpritID := TrunkFixerID(sha)
-	if _, err := l.fileSingleScopedFixer(ctx, culpritID, "", sha, allChecks, allChecks, GateOutcome{
-		SuspectPaths: paths,
-		CheckWatches: watches,
-		RepairDetail: strings.Join(detail, "; "),
-		CheckLogs:    l.heavyCheckLogs(tip, scopeChecks),
-	}, strings.Join(notes, ". "), ""); err != nil {
-		return err
+	byCulprit := map[string][]HeavyCheck{}
+	for _, check := range scopeChecks {
+		culprit := strings.TrimSpace(check.FirstRedLanding)
+		if culprit == "" {
+			culprit = sha
+		}
+		byCulprit[culprit] = append(byCulprit[culprit], check)
+	}
+	culprits := make([]string, 0, len(byCulprit))
+	for culprit := range byCulprit {
+		culprits = append(culprits, culprit)
+	}
+	sort.Strings(culprits)
+	for _, culprit := range culprits {
+		group := byCulprit[culprit]
+		groupChecks := make([]string, 0, len(group))
+		groupWatches := map[string][]string{}
+		for _, check := range group {
+			groupChecks = append(groupChecks, check.CheckID)
+			groupWatches[check.CheckID] = check.Reads
+		}
+		culpritID := TrunkFixerID(culprit)
+		if _, err := l.fileSingleScopedFixer(ctx, culpritID, "", culprit, groupChecks, groupChecks, GateOutcome{
+			SuspectPaths: paths,
+			CheckWatches: groupWatches,
+			RepairDetail: strings.Join(detail, "; "),
+			CheckLogs:    l.heavyCheckLogs(tip, group),
+		}, strings.Join(notes, ". "), ""); err != nil {
+			return err
+		}
 	}
 	return nil
 }

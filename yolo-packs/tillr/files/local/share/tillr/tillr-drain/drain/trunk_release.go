@@ -169,6 +169,11 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		return "", err
 	}
 	if state != StateLanded {
+		if quarantined, err := l.fixerQuarantinedAtTip(ctx, r, fixer); err != nil {
+			return "", err
+		} else if quarantined {
+			return underlying, nil
+		}
 		// If trunk has gone green (refs/tillr/green caught up to trunk tip or strictly
 		// passed the fixer's red commit), unblock waiters even if the fixer is still open.
 		if !defect {

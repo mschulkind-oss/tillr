@@ -151,6 +151,79 @@ func (l *Loop) heavySelectors(ids []string) map[string]string {
 	return out
 }
 
+func (l *Loop) resolveFixersClearedByChecks(ctx context.Context, repairedCommit string, ids []string, reason string) error {
+	if l.cfg.Store == "" || repairedCommit == "" || len(ids) == 0 {
+		return nil
+	}
+	covered := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		covered[strings.TrimSpace(id)] = true
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	at := l.cfg.Now().UTC()
+	resolved := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, state, text string
+			if err := rows.Scan(&id, &state, &text); err != nil {
+				return err
+			}
+			if finishedState(declared.Parsed, state) {
+				continue
+			}
+			checks := fixer.FixerRecordedChecks(text)
+			if len(checks) == 0 {
+				continue
+			}
+			allCovered := true
+			for _, check := range checks {
+				if !covered[check] {
+					allCovered = false
+					break
+				}
+			}
+			if !allCovered {
+				continue
+			}
+			var already bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.green')=?)`, FixerProvedKind, id, repairedCommit).Scan(&already); err != nil {
+				return err
+			}
+			if !already {
+				if err := appendEffect(tx, FixerProvedKind, id, fixerProof{FixerItem: id, Green: repairedCommit, ProvedAt: at.Format("2006-01-02T15:04:05.000Z"), Checks: checks}, at); err != nil {
+					return err
+				}
+			}
+			if state != StateInProgress {
+				if _, err := item.SetStateWithReceipt(ctx, tx, id, StateResolvedElsewhere, at, item.MoveReceipt{Reason: reason, By: Utility, ResolvesVia: "commit:" + repairedCommit}); err != nil {
+					return err
+				}
+			}
+			resolved = true
+		}
+		return rows.Err()
+	})
+	_ = s.Close()
+	if err == nil && resolved {
+		if err := recordTrunkRepair(ctx, l.cfg.Root, repairedCommit, reason); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
 // returnReverted sends a reverted landing's item back to its worker.
 // appendRevert records legacy revert evidence without invoking automatic remediation.
 func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusalPayload) error {
@@ -209,7 +282,141 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	}); err != nil {
 		return err
 	}
-	return publishLandingAnswer(landingAnswer)
+	if err := publishLandingAnswer(landingAnswer); err != nil {
+		return err
+	}
+	if p.Result == "reverted" || p.Result == "dropped" {
+		repaired := p.Tip
+		if p.Result == "reverted" && p.Revert != "" {
+			repaired = p.Revert
+		}
+		return l.resolveFixersClearedByChecks(ctx, repaired, p.Checks, "automatic "+p.Result+" cleared the failing trunk checks")
+	}
+	return nil
+}
+
+func (l *Loop) fixerQuarantinedAtTip(ctx context.Context, r *store.Reader, fixerID string) (bool, error) {
+	if l.cfg.Root == "" || !IsTrunkFixer(fixerID) {
+		return false, nil
+	}
+	var text string
+	if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&text); err != nil {
+		return false, err
+	}
+	checks := fixer.FixerRecordedChecks(text)
+	if len(checks) == 0 {
+		return false, nil
+	}
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tip == "" {
+		return false, err
+	}
+	cfg, err := settings.Read(l.cfg.Root)
+	if err != nil {
+		return false, err
+	}
+	list, err := disabledListAt(ctx, l.cfg.Root, tip, filepath.ToSlash(cfg.DisabledTestsPath()))
+	if err != nil {
+		return false, err
+	}
+	disabled := map[string]bool{}
+	for _, entry := range list.Disabled {
+		disabled[entry.Selector] = true
+	}
+	for _, check := range checks {
+		if !strings.HasPrefix(check, goTestPrefix) || !disabled[check] {
+			return false, nil
+		}
+	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return false, err
+	}
+	rows, err := r.Query(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'repair-disabled-%' AND c.criterion_id='trunk-green'`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state, repairText string
+		if err := rows.Scan(&state, &repairText); err != nil {
+			return false, err
+		}
+		if finishedState(declared.Parsed, state) {
+			continue
+		}
+		allCovered := true
+		for _, check := range checks {
+			if !mechanicjob.Covers(repairText, check) && !slices.Contains(fixer.FixerRecordedChecks(repairText), check) {
+				allCovered = false
+				break
+			}
+		}
+		if allCovered {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func (l *Loop) resolveFixersDisabledByQuarantine(ctx context.Context, disableCommit string, selectors []string) error {
+	if l.cfg.Store == "" || disableCommit == "" || len(selectors) == 0 {
+		return nil
+	}
+	disabled := make(map[string]bool, len(selectors))
+	for _, selector := range selectors {
+		if strings.HasPrefix(selector, goTestPrefix) {
+			disabled[selector] = true
+		}
+	}
+	if len(disabled) == 0 {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, state, text string
+			if err := rows.Scan(&id, &state, &text); err != nil {
+				return err
+			}
+			if state == StateInProgress || finishedState(declared.Parsed, state) {
+				continue
+			}
+			checks := fixer.FixerRecordedChecks(text)
+			if len(checks) == 0 {
+				continue
+			}
+			allDisabled := true
+			for _, check := range checks {
+				if !strings.HasPrefix(check, goTestPrefix) || !disabled[check] {
+					allDisabled = false
+					break
+				}
+			}
+			if !allDisabled {
+				continue
+			}
+			reason := "quarantine at " + disableCommit + " disabled every blocking test; the repair-disabled job remains open"
+			if _, err := item.SetStateWithReceipt(ctx, tx, id, StateResolvedElsewhere, at, item.MoveReceipt{Reason: reason, By: Utility, ResolvesVia: "commit:" + disableCommit}); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	})
 }
 
 func (l *Loop) returnReverted(ctx context.Context, of landingOf, landing, revertCommit string, ids []string, detail string) error {
@@ -630,6 +837,13 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	}
 	if landed.Result != LandLanded {
 		return fail("the lander answered %s", strings.TrimSpace(landed.Result+" "+landed.Reason+" "+strings.Join(landed.ConflictPaths, ", ")))
+	}
+	selectors := make([]string, 0, len(added))
+	for _, entry := range added {
+		selectors = append(selectors, entry.Selector)
+	}
+	if err := l.resolveFixersDisabledByQuarantine(ctx, landed.TrunkAfter, selectors); err != nil {
+		return err
 	}
 	l.reportf("loop: heavy %s disabled %d failed tests and listed them in %s\n", shortSHA(run.TipSHA), len(added), shortSHA(landed.TrunkAfter))
 	return nil
