@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,55 +480,108 @@ func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T)
 	runGit(t, f.root, "commit", "-qm", "trunk move")
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
 
-	// Wrap git in PATH to count exact git process invocations during the check.
+	// Wrap git in PATH to record each git process as its exact argv, one file
+	// per process so concurrent gate checks cannot interleave their records.
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()
-	logFile := filepath.Join(binDir, "git.log")
-	wrapper := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nexec %q \"$@\"\n", logFile, realGit)
+	argvDir := t.TempDir()
+	wrapper := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\0' \"$@\" > %q/$$.argv\nexec %q \"$@\"\n", argvDir, realGit)
 	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	l.cfg.ChildEnv = []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	l.checkActiveGatesOnTrunkMove(context.Background(), tip)
+	afterFirst := readGitInvocations(t, argvDir)
+	if len(afterFirst) != 4 {
+		t.Fatalf("expected 4 git processes (effective-base + merge-tree per candidate per trunk move), got %d: %q", len(afterFirst), afterFirst)
+	}
 	// Duplicate notification for the same tip must spawn zero additional processes.
 	l.checkActiveGatesOnTrunkMove(context.Background(), tip)
+	lines := readGitInvocations(t, argvDir)
+	if len(lines) != len(afterFirst) {
+		t.Fatalf("duplicate notification spawned %d extra git processes: %q", len(lines)-len(afterFirst), lines[len(afterFirst):])
+	}
 
-	raw, err := os.ReadFile(logFile)
-	if err != nil {
-		t.Fatalf("reading git log: %v", err)
-	}
-	var lines []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if line != "" {
-			lines = append(lines, line)
+	var parentQueries, mergeTrees int
+	for _, argv := range lines {
+		if len(argv) < 2 || argv[0] != "-C" || argv[1] != l.cfg.Root {
+			t.Fatalf("git process must run with -C and the repository root as separate argv entries: %q", argv)
 		}
-	}
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 git processes (effective-base + merge-tree per candidate per trunk move), got %d:\n%s", len(lines), raw)
-	}
-	var mergeTrees int
-	for _, line := range lines {
-		if strings.Contains(line, "merge-tree --write-tree") {
+		switch verb := gitVerb(argv); {
+		case verb == "merge-tree" && slices.Contains(argv, "--write-tree"):
 			mergeTrees++
-		} else if !strings.Contains(line, "show -s --format=%P") {
-			t.Fatalf("unexpected git command: %s", line)
+		case verb == "show" && slices.Contains(argv, "--format=%P"):
+			parentQueries++
+		default:
+			t.Fatalf("unexpected git command: %q", argv)
 		}
-		if strings.Contains(line, "worktree") {
-			t.Fatalf("squash check must not touch worktrees: %s", line)
+		if gitVerb(argv) == "worktree" {
+			t.Fatalf("squash check must not touch worktrees: %q", argv)
 		}
+	}
+	if parentQueries != 2 {
+		t.Fatalf("expected 2 parent queries, got %d: %q", parentQueries, lines)
 	}
 	if mergeTrees != 2 {
-		t.Fatalf("expected 2 merge-tree processes, got %d:\n%s", mergeTrees, raw)
+		t.Fatalf("expected 2 merge-tree --write-tree processes, got %d: %q", mergeTrees, lines)
 	}
 	if ctx1.Err() == nil {
 		t.Fatal("conflicting candidate c1 gate was not canceled")
 	}
 	if ctx2.Err() != nil {
 		t.Fatal("non-conflicting candidate c2 gate was canceled")
+	}
+}
+
+// readGitInvocations returns the argv of every git process the wrapper
+// recorded in argvDir. Each argument is NUL-terminated, so an argument
+// containing spaces or the word "worktree" stays one entry.
+func readGitInvocations(t *testing.T, argvDir string) [][]string {
+	t.Helper()
+	entries, err := os.ReadDir(argvDir)
+	if err != nil {
+		t.Fatalf("reading git argv records: %v", err)
+	}
+	var invocations [][]string
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(argvDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("reading git argv record %s: %v", entry.Name(), err)
+		}
+		invocations = append(invocations, strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"))
+	}
+	return invocations
+}
+
+// gitVerb returns the git subcommand in argv, skipping any leading `-C <dir>`
+// pairs so that a directory operand such as ".../worktree/repo" is never read
+// as a verb.
+func gitVerb(argv []string) string {
+	i := 0
+	for i+1 < len(argv) && argv[i] == "-C" {
+		i += 2
+	}
+	if i < len(argv) {
+		return argv[i]
+	}
+	return ""
+}
+
+// TestGitVerbSkipsDirectoryOperand is the negative control for the git argv
+// checks: a -C directory containing spaces and "worktree" is not a verb, while
+// a real worktree subcommand is.
+func TestGitVerbSkipsDirectoryOperand(t *testing.T) {
+	t.Parallel()
+	dir := "/tmp/scratch worktree/repo"
+	if got := gitVerb([]string{"-C", dir, "show", "-s", "--format=%P", "abc"}); got != "show" {
+		t.Fatalf("verb with worktree directory operand = %q, want show", got)
+	}
+	if got := gitVerb([]string{"-C", dir, "worktree", "add", "/x"}); got != "worktree" {
+		t.Fatalf("real worktree verb = %q, want worktree", got)
 	}
 }
 

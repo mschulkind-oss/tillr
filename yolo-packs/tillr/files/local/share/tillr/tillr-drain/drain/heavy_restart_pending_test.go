@@ -570,15 +570,11 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":
 		t.Fatal(err)
 	}
 	var execCount atomic.Int32
-	restartCfg := &RestartConfig{
-		Executable: binPath,
-		Argv:       []string{"tillr-drain"},
-		Check:      func(context.Context, string) error { return nil },
-		Exec: func(string, []string, []string) error {
-			execCount.Add(1)
-			return nil
-		},
-	}
+	restartCfg := fixtureRestartConfig(t, binPath, nil, func(string, []string, []string) error {
+		execCount.Add(1)
+		return nil
+	})
+	restartCfg.Argv = []string{"tillr-drain"}
 
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -715,12 +711,8 @@ fi`, callsLog, callsLog, tip2, proofEntered, proofRelease, unitLog))
 	if err := os.WriteFile(binPath, []byte("build-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	restartCfg := &RestartConfig{
-		Executable: binPath,
-		Argv:       []string{"tillr-drain"},
-		Check:      func(context.Context, string) error { return nil },
-		Exec:       func(string, []string, []string) error { return nil },
-	}
+	restartCfg := fixtureRestartConfig(t, binPath, nil, nil)
+	restartCfg.Argv = []string{"tillr-drain"}
 
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()

@@ -660,11 +660,7 @@ func TestExamineCoordinatorPendingRestartAndRollDoesNotSpinVerifyRun(t *testing.
 		if err := writeForkSafe(exe, []byte("next build"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		l.cfg.Restart = &RestartConfig{
-			Executable: exe,
-			Check:      func(context.Context, string) error { return nil },
-			Exec:       func(string, []string, []string) error { return nil },
-		}
+		l.cfg.Restart = fixtureRestartConfig(t, exe, nil, nil)
 
 		// Stage lane-1 with a committed build node and a finished verify (evaluator) run.
 		at := l.cfg.Now().UTC()

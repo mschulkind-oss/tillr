@@ -445,16 +445,12 @@ PY
 	}
 	var execMu sync.Mutex
 	var capturedEnv []string
-	l1.cfg.Restart = &RestartConfig{
-		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
-		Exec: func(_ string, _ []string, env []string) error {
-			execMu.Lock()
-			capturedEnv = append([]string(nil), env...)
-			execMu.Unlock()
-			return nil
-		},
-	}
+	l1.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(_ string, _ []string, env []string) error {
+		execMu.Lock()
+		capturedEnv = append([]string(nil), env...)
+		execMu.Unlock()
+		return nil
+	})
 
 	var reportBuf bytes.Buffer
 	l1.cfg.Report = &reportBuf

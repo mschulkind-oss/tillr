@@ -47,16 +47,12 @@ exit 1
 	}
 	var execMu sync.Mutex
 	var execed []string
-	l.cfg.Restart = &RestartConfig{
-		Executable: exe,
-		Check:      func(context.Context, string) error { return nil },
-		Exec: func(path string, argv, env []string) error {
-			execMu.Lock()
-			execed = append(execed, path)
-			execMu.Unlock()
-			return nil
-		},
-	}
+	l.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(path string, _, _ []string) error {
+		execMu.Lock()
+		execed = append(execed, path)
+		execMu.Unlock()
+		return nil
+	})
 
 	cA := prepareReadyCandidate(t, f, l, "item-a")
 	cB := prepareReadyCandidate(t, f, l, "item-b")

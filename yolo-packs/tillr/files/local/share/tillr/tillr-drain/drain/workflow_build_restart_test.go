@@ -89,7 +89,7 @@ printf 'RESULT: done\n'
 	}
 	defer out.Close()
 	s.cmd = exec.Command(s.exe, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "2", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
-	s.cmd.Env = append(os.Environ(), f.env...)
+	s.cmd.Env = append(append(os.Environ(), f.env...), "PATH="+pathWithDrainBinary(t, s.exe))
 	if marker != "" {
 		s.cmd.Env = append(s.cmd.Env, "TILLR_ROLL_TEST_MARKER="+marker)
 	}
@@ -106,9 +106,20 @@ printf 'RESULT: done\n'
 	for _, node := range []string{"three", "four"} {
 		first[node] = strings.Fields(lines(t, filepath.Join(dir, node+".started"))[0])[0]
 	}
+	beforeBuilds := buildLines(s.output(t))
+	if len(beforeBuilds) != 1 {
+		t.Fatalf("want one build line before restart, got %v\n%s", beforeBuilds, s.output(t))
+	}
+	loopPID := s.cmd.Process.Pid
 	s.replaceBinary(t)
 	if answer := s.restart(t); !strings.Contains(answer, "restarted") {
 		t.Fatalf("restart answer: %s", answer)
+	}
+	if s.cmd.Process.Pid != loopPID || !alive(loopPID) {
+		t.Fatalf("loop PID changed across in-place restart: before=%d after=%d\n%s", loopPID, s.cmd.Process.Pid, s.output(t))
+	}
+	if afterBuilds := buildLines(s.output(t)); len(afterBuilds) != 2 || afterBuilds[0] == afterBuilds[1] {
+		t.Fatalf("build lines = %v, want the changed binary to take over in place\n%s", afterBuilds, s.output(t))
 	}
 	writeFile(t, filepath.Join(dir, "release"), "done")
 	s.waitFor(t, "the replacement loop to advance past both readers", func() bool {

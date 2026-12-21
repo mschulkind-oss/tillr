@@ -609,17 +609,13 @@ func TestRestartMechanicalNotHeldDuringGateOrLandExecution(t *testing.T) {
 				t.Fatal(err)
 			}
 			execed := make(chan struct{}, 1)
-			l.cfg.Restart = &RestartConfig{
-				Executable: exe,
-				Check:      func(context.Context, string) error { return nil },
-				Exec: func(string, []string, []string) error {
-					select {
-					case execed <- struct{}{}:
-					default:
-					}
-					return nil
-				},
-			}
+			l.cfg.Restart = fixtureRestartConfig(t, exe, nil, func(string, []string, []string) error {
+				select {
+				case execed <- struct{}{}:
+				default:
+				}
+				return nil
+			})
 
 			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			done := make(chan struct{})

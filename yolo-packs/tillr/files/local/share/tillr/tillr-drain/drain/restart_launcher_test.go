@@ -40,7 +40,25 @@ func renderedPack(t *testing.T) (home string, env []string) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	env = append(os.Environ(), "HOME="+home, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+	base := gitEnv()
+	kept := make([]string, 0, len(base))
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_GLOBAL", "TILLR_SOURCE_ROOT",
+			"TILLR_LAUNCHER_RESOLVE", "TILLR_LAUNCHER_PREBUILD", "TILLR_LAUNCHER_VERBOSE":
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	configDir := filepath.Join(home, "empty-config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env = append(kept, "HOME="+home, "XDG_CONFIG_HOME="+configDir,
+		"GIT_CONFIG_GLOBAL="+filepath.Join(configDir, "gitconfig"),
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(home),
+		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
 		"GOCACHE="+goEnv("GOCACHE"), "GOMODCACHE="+goEnv("GOMODCACHE"), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local", "GOPROXY=off", "PATH="+pathWithoutDrainBinary())
 	return home, env
 }
@@ -75,6 +93,16 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 	}
 	home, env := renderedPack(t)
 	launcher := launcherPath(t, "tillr-drain")
+	resolved := exec.Command(launcher, "loop", "--help")
+	resolved.Dir = home
+	resolved.Env = append(env, "TILLR_LAUNCHER_RESOLVE=1")
+	resolvedPath, err := resolved.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resolving the rendered tillr-drain launcher: %v: %s", err, resolvedPath)
+	}
+	if !strings.Contains(filepath.ToSlash(strings.TrimSpace(string(resolvedPath))), filepath.ToSlash(filepath.Join(home, ".local", "share", "tillr"))) {
+		t.Fatalf("launcher resolved %q, want rendered install under %q", strings.TrimSpace(string(resolvedPath)), home)
+	}
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store)
 	policy := filepath.Join(scratch(t, "launcher-policy"), "policy.json")
@@ -143,8 +171,19 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(changed, []byte(strings.Replace(string(body), `"no-revision"`, `"new-build-no-revision"`, 1)), 0o644); err != nil {
+	edited := strings.Replace(string(body), `"no-revision"`, `"new-build-no-revision"`, 1)
+	if edited == string(body) {
+		t.Fatal("changed source did not contain no-revision to edit")
+	}
+	if err := os.WriteFile(changed, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	editedBody, err := os.ReadFile(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(editedBody) == string(body) {
+		t.Fatal("editing the rendered source changed no bytes")
 	}
 	if answer := restartVia(); !strings.Contains(answer, "restarted") {
 		t.Fatalf("changed source answered %q", answer)

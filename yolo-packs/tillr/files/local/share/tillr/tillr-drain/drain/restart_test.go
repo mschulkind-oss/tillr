@@ -46,24 +46,60 @@ func newRestartHarness(t *testing.T, onDisk []byte, check func(context.Context, 
 	if err := writeForkSafe(exe, onDisk, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// PATH resolves tillr-drain before any launcher does; an installed tillr-drain on the host
-	// PATH would otherwise be the candidate instead of the binary this harness wrote. The
-	// lookup is injected so parallel tests never mutate the process environment.
 	l.cfg.Restart = &RestartConfig{
 		Executable: exe, Argv: []string{"tillr-drain", "loop", "--root", f.root},
-		LookPath: func(name string) (string, error) {
-			if name == "tillr-drain" {
-				return exe, nil
-			}
-			return exec.LookPath(name)
-		},
-		Check: check,
+		LookPath: fixtureRestartLookPath(exe),
+		Check:    check,
 		Exec: func(path string, argv, env []string) error {
 			h.execed, h.env = argv, env
 			return nil
 		},
 	}
 	return h
+}
+
+// Inject the lookup per loop: PATH takes precedence over Executable, and
+// parallel fixtures cannot replace the process environment.
+func fixtureRestartLookPath(executable string) func(string) (string, error) {
+	return func(name string) (string, error) {
+		if name == "tillr-drain" {
+			return executable, nil
+		}
+		return exec.LookPath(name)
+	}
+}
+
+func fixtureRestartConfig(t *testing.T, executable string, check func(context.Context, string) error, replace func(string, []string, []string) error) *RestartConfig {
+	t.Helper()
+	want, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gateRestart serializes both callbacks under restartMu.
+	var checked string
+	return &RestartConfig{
+		Executable: executable,
+		LookPath:   fixtureRestartLookPath(executable),
+		Check: func(ctx context.Context, path string) error {
+			checked = path
+			if path != want {
+				t.Errorf("restart checked %q, want %q", path, want)
+			}
+			if check != nil {
+				return check(ctx, path)
+			}
+			return nil
+		},
+		Exec: func(path string, argv, env []string) error {
+			if checked != want || path != want {
+				t.Errorf("restart checked %q and executed %q, want both %q", checked, path, want)
+			}
+			if replace != nil {
+				return replace(path, argv, env)
+			}
+			return nil
+		},
+	}
 }
 
 func (h *restartHarness) request(t *testing.T, n int) []restart.Request {
@@ -230,16 +266,12 @@ func testWorkerStartWhileRestartWaits(t *testing.T, phase string, delayReplaceme
 	if err := writeForkSafe(exe, []byte("replacement"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	l.cfg.Restart = &RestartConfig{Executable: exe,
-		Check: func(ctx context.Context, _ string) error {
-			if delayReplacement != nil {
-				delayReplacement(ctx)
-			}
-			return nil
-		},
-		Exec: func(string, []string, []string) error {
-			return nil
-		}}
+	l.cfg.Restart = fixtureRestartConfig(t, exe, func(ctx context.Context, _ string) error {
+		if delayReplacement != nil {
+			delayReplacement(ctx)
+		}
+		return nil
+	}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	var result LoopResult
