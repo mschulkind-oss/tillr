@@ -23,19 +23,19 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `in-flight` | initial, wait, locks=lane,trunk | worker | `1m` -> `blocked` | - |
-| `blocked` | terminal, held | - | - | - |
+| `in-flight` | initial, wait, locks=lane,trunk | worker | `1m` -> `blocked` | — |
+| `blocked` | terminal, held | — | — | — |
 
 ## Error Classes
 
 | Error | Retry policy | Escalate | Code | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
 | `fatal` | non_retryable | `blocked` | `ReasonFatal` | Cannot retry \| stop. |
-| `transient` | retryable | - | - | - |
+| `transient` | retryable | — | — | — |
 
 ## Transitions
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `in-flight` | `resolve(Reason, Attempts)` on_error `fatal` | - | - | - | `blocked` | - | - |
-| `in-flight` | `resolve(Reason, Attempts)` on_error `transient` | - | `Attempts < 3` (escalate -> `blocked`) escalate_effect `Cleanup` | - | `in-flight` | - | - |
+| `in-flight` | `resolve(Reason, Attempts)` on_error `fatal` | — | — | — | `blocked` | — | — |
+| `in-flight` | `resolve(Reason, Attempts)` on_error `transient` | — | `Attempts < 3` (escalate -> `blocked`) escalate_effect `Cleanup` | — | `in-flight` | — | — |
