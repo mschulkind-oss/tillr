@@ -39,7 +39,10 @@ type settledMonitor struct {
 	pid                                                int
 	bufferedEnvelope                                   bool
 	livenessInitialized                                bool
+	silenceLivenessInitialized                         bool
 	lastHead, lastProgressSig, lastLivenessCPU         string
+	lastSilenceCPU                                     string
+	silenceLivenessRevision                            int64
 	offset, startOffset                                int64
 	partial                                            []byte
 	settledAt                                          string
@@ -222,7 +225,32 @@ func (m *settledMonitor) silenceRevision() int64 {
 	if m.streamFreshnessOnly {
 		return m.freshnessRevision
 	}
-	return m.revision
+	return m.revision + m.silenceLivenessRevision
+}
+
+// initSilenceLiveness captures a baseline process-group CPU signature for every
+// backend. A streaming adapter may be silent for a long build while its child
+// processes are still consuming CPU, changing membership, or making child exits.
+func (m *settledMonitor) initSilenceLiveness() {
+	if m.silenceLivenessInitialized {
+		return
+	}
+	m.lastSilenceCPU = m.sampleLivenessCPU()
+	m.silenceLivenessInitialized = true
+}
+
+func (m *settledMonitor) observeSilenceLiveness() {
+	cpu := m.sampleLivenessCPU()
+	if !m.silenceLivenessInitialized {
+		m.lastSilenceCPU = cpu
+		m.silenceLivenessRevision++
+		m.silenceLivenessInitialized = true
+		return
+	}
+	if cpu != "" && cpu != m.lastSilenceCPU {
+		m.lastSilenceCPU = cpu
+		m.silenceLivenessRevision++
+	}
 }
 
 // initBufferedLiveness captures the baseline liveness signals (HEAD commit,

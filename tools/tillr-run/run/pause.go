@@ -163,7 +163,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return err, false, false, nil
 			default:
 			}
-			if obsErr := monitor.observe(); obsErr == nil && monitor.silence.noteProgress(monitor.silenceRevision()) {
+			obsErr := monitor.observe()
+			monitor.observeSilenceLiveness()
+			if obsErr == nil && monitor.silence.noteProgress(monitor.silenceRevision()) {
 				continue
 			}
 			if ctx.Err() == nil {
@@ -225,6 +227,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			sample = monitor.after(SettledSampleInterval)
 		case <-ticker.C:
+			monitor.initSilenceLiveness()
 			blockingPaused := monitor.updateBlockingPause()
 			monitor.updateOfferCheckPause()
 			if monitor.records != nil {

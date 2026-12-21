@@ -36,6 +36,23 @@ func TestHelperSilenceProcess(t *testing.T) {
 				}
 			}
 		}
+	case "busy":
+		readyFile := os.Getenv("TILLR_SILENCE_READY")
+		finishFile := os.Getenv("TILLR_SILENCE_FINISH")
+		if err := os.WriteFile(readyFile, nil, 0o644); err != nil {
+			os.Exit(2)
+		}
+		var work uint64
+		for {
+			work++
+			if work%10000 != 0 {
+				continue
+			}
+			if _, err := os.Stat(finishFile); err == nil {
+				break
+			}
+			runtime.Gosched()
+		}
 	case "unbounded":
 		readyFile := os.Getenv("TILLR_SILENCE_READY")
 		finishFile := os.Getenv("TILLR_SILENCE_FINISH")
@@ -153,6 +170,97 @@ func TestSilenceWatchdogTerminatesWedgedProcessGroupAndDetachedChild(t *testing.
 		if proctest.Alive(t, pid) {
 			t.Fatalf("process %d (%s) survived silence watchdog kill", pid, pf)
 		}
+	}
+}
+
+func TestSilenceWatchdogDoesNotTriggerWhileProcessTreeIsBusy(t *testing.T) {
+	dir := scratch(t)
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyFile := filepath.Join(dir, "ready")
+	finishFile := filepath.Join(dir, "finish")
+	t.Setenv("GO_WANT_SILENCE_HELPER", "1")
+	t.Setenv("TILLR_SILENCE_MODE", "busy")
+	t.Setenv("TILLR_SILENCE_READY", readyFile)
+	t.Setenv("TILLR_SILENCE_FINISH", finishFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	req := run.Request{
+		RunID:      "run-silent-busy",
+		LaneID:     "lane-silent-busy",
+		Backend:    "stub",
+		Command:    []string{self, "-test.run=^TestHelperSilenceProcess$"},
+		WorkingDir: ".",
+		TimeoutMS:  0,
+	}
+	opts := run.ExecOptions{
+		LaneRoot:       filepath.Join(dir, "lanes"),
+		Now:            time.Now().UTC(),
+		SilenceTimeout: 200 * time.Millisecond,
+		PausePoll:      10 * time.Millisecond,
+	}
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		env, err := run.Exec(ctx, s, req, opts)
+		done <- result{payload: env.Payload, err: err}
+	}()
+
+	for {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		select {
+		case res := <-done:
+			t.Fatalf("run ended before the busy child was ready: %v", res.err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the busy child")
+		default:
+			runtime.Gosched()
+		}
+	}
+
+	// Wait for several silence windows. No stdout or stderr is emitted, but the
+	// process group remains busy and repeatedly advances its CPU counters.
+	time.Sleep(600 * time.Millisecond)
+	select {
+	case res := <-done:
+		t.Fatalf("busy silent process was killed: %v", res.err)
+	default:
+	}
+	if err := os.WriteFile(finishFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("Exec: %v", res.err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(res.payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != run.StateExited || rec.EndCause != run.EndNormalExit {
+		t.Fatalf("got state=%q end_cause=%q, want exited/normal-exit", rec.State, rec.EndCause)
+	}
+	logRaw, err := os.ReadFile(filepath.Join(dir, "lanes", "lane-silent-busy", "run-silent-busy.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(logRaw)) != "" {
+		t.Fatalf("busy child unexpectedly wrote output: %q", logRaw)
 	}
 }
 
