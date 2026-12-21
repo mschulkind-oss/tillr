@@ -700,14 +700,29 @@ func ReadSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, err
 }
 
 // ReadHeldReadyItemIDs returns the subset of itemIDs whose unleased ready
-// workflow node cannot dispatch on the next pass because the item is blocked
-// on a non-design waiter (such as owner or another item) or has an unfinished
-// blocked_by dependency edge.
+// workflow node cannot dispatch on the next pass because the item is held
+// behind the active milestone cutoff, is blocked on a non-design waiter (such
+// as owner or another item), is blocked on the design waiter with an open owner
+// question (an unoverridden recorded question wait), or has an unfinished
+// blocked_by dependency edge. A design-waiter block without a recorded question
+// wait (and ahead of cutoff) is not held: the design seat must dispatch.
 func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
+	below, cutoffActive, err := BelowMilestoneCutoffIDs(r)
+	if err != nil {
+		return nil, err
+	}
+	if cutoffActive {
+		for _, id := range itemIDs {
+			if below[id] {
+				out[id] = true
+			}
+		}
+	}
+	var designBlocked []string
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
 		end := start + chunk
@@ -734,8 +749,12 @@ func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, e
 				}
 				if state == drainmodel.StateBlocked && rawWait != "" {
 					var wait item.WaitingOn
-					if uErr := json.Unmarshal([]byte(rawWait), &wait); uErr == nil && wait.Waiter != "" && wait.Waiter != "design" {
-						out[id] = true
+					if uErr := json.Unmarshal([]byte(rawWait), &wait); uErr == nil && wait.Waiter != "" {
+						if wait.Waiter != "design" {
+							out[id] = true
+						} else {
+							designBlocked = append(designBlocked, id)
+						}
 					}
 				}
 			}
@@ -771,6 +790,17 @@ func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, e
 			return nil, err
 		}
 		edgeRows.Close()
+	}
+	if len(designBlocked) > 0 {
+		waits, err := item.ReadQuestionWaits(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range designBlocked {
+			if len(waits[id].Refs) > 0 {
+				out[id] = true
+			}
+		}
 	}
 	return out, nil
 }

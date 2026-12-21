@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -90,4 +91,155 @@ func TestCollectActiveAgentPoolsHoldsBerthOnlyForCleanlyHandedOffNodes(t *testin
 			t.Errorf("%s (state=%s end_cause=%s) holds ordinary berth = %v, want %v", tc.itemID, tc.state, tc.endCause, held, tc.wantHolds)
 		}
 	}
+}
+
+// TestUnleasedDesignBlockedOnOpenOwnerQuestionReleasesBerth pins that an unleased ready
+// item blocked on the design waiter with an open owner question holds no pool berth. The
+// design seat must be able to dispatch on the next pass, so the item's run cannot keep
+// an ordinary berth while it waits for the answer.
+func TestUnleasedDesignBlockedOnOpenOwnerQuestionReleasesBerth(t *testing.T) {
+	prevPaused := pausedPendingWorkFn
+	RegisterPausedPendingWork(func(*store.Reader, *PendingWork) (bool, error) { return false, nil })
+	t.Cleanup(func() { pausedPendingWorkFn = prevPaused })
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	const itemID = "item-tillr-storage-t1"
+	const runID = "run-item-tillr-storage-t1-a7-n2"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'build', 0, ?)`, itemID, itemID, nowMS); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on=? WHERE item_id=?`, `{"waiter":"design","reason":"OQ-TS1 is open"}`, itemID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_question_waits(item_id, ref_key, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason, source) VALUES(?, 'OQ-TS1', 'docs/design/storage.md', 'OQ-TS1', '', '', '', 'needs owner answer', 'state')`, itemID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-build', 'build', ?, 'running', ?, 0, 'running', 0, '')`, runID, itemID, itemID, nowMS-1000)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	works := map[string]*PendingWork{itemID: {Ready: true, Decision: Decision{
+		ItemID: itemID, LaneID: itemID, Seat: "build",
+		Workflow: &flowgraph.Workflow{
+			Name: "build-review", Version: 1,
+			Stages: []flowgraph.WorkflowStage{{ID: "build", Seat: "build", Access: "write"}, {ID: "review", Seat: "review", Access: "read"}},
+			Edges:  []flowgraph.WorkflowEdge{{From: "build", To: "review"}},
+		},
+		RunRequest: &run.Request{ItemID: itemID, RunID: runID, Backend: "agy-build", Seat: "build"},
+	}}}
+
+	var ordinary map[string]string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		ordinary, _, rErr = CollectActiveAgentPools(r, now, works, nil, nil, map[string]bool{})
+		return rErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := ordinary[runID]; held {
+		t.Errorf("%s holds ordinary berth while blocked on design with an open owner question; want released", itemID)
+	}
+}
+
+// TestCollectActiveAgentPoolsHoldsNoBerthForUnleasedItemBehindMilestoneCutoff pins that an
+// unleased ready workflow item ranked behind the active milestone cutoff holds no ordinary
+// berth: the planner holds it (held behind milestone cutoff), so its dormant node must not
+// steal a berth from dispatchable work. An item at or ahead of the cutoff, and every item
+// once the cutoff is cleared, keep the berth; a live leased run keeps it regardless.
+func TestCollectActiveAgentPoolsHoldsNoBerthForUnleasedItemBehindMilestoneCutoff(t *testing.T) {
+	// Not parallel: it installs the paused-work hook that drain normally registers.
+	prevPaused := pausedPendingWorkFn
+	RegisterPausedPendingWork(func(*store.Reader, *PendingWork) (bool, error) { return false, nil })
+	t.Cleanup(func() { pausedPendingWorkFn = prevPaused })
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	cases := []struct {
+		itemID string
+		rank   string
+		leased bool
+	}{
+		{"item-ahead", "r-00050", false},
+		{"item-cutoff", "r-00090", false},
+		{"item-behind", "r-00860", false},
+		{"item-behind-leased", "r-00861", true},
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES(?, ?, 'operator', '', 'test')`,
+			heavy.CutoffKey, `{"target":"item-cutoff","kind":"item","rank":"r-00090","item_id":"item-cutoff"}`); err != nil {
+			return err
+		}
+		for _, tc := range cases {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, rank, seat, express, updated_at) VALUES(?, ?, 'in-queue', ?, 'build', 0, ?)`, tc.itemID, tc.itemID, tc.rank, nowMS); err != nil {
+				return err
+			}
+			if tc.leased {
+				if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, ?)`, tc.itemID, "run-"+tc.itemID, nowMS+60000); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	works := map[string]*PendingWork{}
+	for _, tc := range cases {
+		works[tc.itemID] = &PendingWork{Ready: true, Decision: Decision{
+			ItemID: tc.itemID, LaneID: tc.itemID, Seat: "build",
+			Workflow: &flowgraph.Workflow{
+				Name: "build-review", Version: 1,
+				Stages: []flowgraph.WorkflowStage{{ID: "build", Seat: "build", Access: "write"}, {ID: "review", Seat: "review", Access: "read"}},
+				Edges:  []flowgraph.WorkflowEdge{{From: "build", To: "review"}},
+			},
+			RunRequest: &run.Request{ItemID: tc.itemID, RunID: "run-" + tc.itemID, Backend: "agy-build", Seat: "build"},
+		}}
+	}
+
+	wantHolds := map[string]bool{"item-ahead": true, "item-cutoff": true, "item-behind": false, "item-behind-leased": true}
+	check := func(t *testing.T, want map[string]bool) {
+		t.Helper()
+		var ordinary map[string]string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var rErr error
+			ordinary, _, rErr = CollectActiveAgentPools(r, now, works, nil, nil, map[string]bool{})
+			return rErr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range cases {
+			_, held := ordinary["run-"+tc.itemID]
+			if held != want[tc.itemID] {
+				t.Errorf("%s holds ordinary berth = %v, want %v", tc.itemID, held, want[tc.itemID])
+			}
+		}
+	}
+	t.Run("cutoff set", func(t *testing.T) { check(t, wantHolds) })
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM drain_runtime_config WHERE key = ?`, heavy.CutoffKey)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("cutoff cleared", func(t *testing.T) {
+		check(t, map[string]bool{"item-ahead": true, "item-cutoff": true, "item-behind": true, "item-behind-leased": true})
+	})
 }
