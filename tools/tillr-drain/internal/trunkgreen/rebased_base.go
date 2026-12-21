@@ -66,6 +66,32 @@ func ReadRebasedBase(durableDir string) (RebasedBase, bool, error) {
 	return rb, true, nil
 }
 
+// MatchesStagedBase checks only the receipt's staged-base lineage. An off-trunk
+// staged base can move the bases only when it is the recorded lane pin and the
+// item base is shared by both histories. Once both bases match the result,
+// the original pin is no longer present, but re-verification cannot move either base.
+func (rb RebasedBase) MatchesStagedBase(ctx context.Context, worktree, laneBase, itemBase string) bool {
+	staged := strings.TrimSpace(rb.StagedBaseSHA)
+	eff := strings.TrimSpace(rb.EffectiveBaseSHA)
+	if isAncestor(ctx, worktree, staged, eff) {
+		return true
+	}
+	if staged == "" || eff == "" || itemBase == "" {
+		return false
+	}
+	if laneBase == rb.effectiveNodeBase() && itemBase == eff {
+		return true
+	}
+	return laneBase == staged && isAncestor(ctx, worktree, itemBase, staged) && isAncestor(ctx, worktree, itemBase, eff)
+}
+
+func (rb RebasedBase) effectiveNodeBase() string {
+	if nodeBase := strings.TrimSpace(rb.EffectiveNodeBaseSHA); nodeBase != "" {
+		return nodeBase
+	}
+	return strings.TrimSpace(rb.EffectiveBaseSHA)
+}
+
 // VerifyAndSettleRebasedBase verifies <durableDir>/rebased-base.json against
 // <laneDir>/trunk-green.json, refs/heads/main, and HEAD, then updates base_sha
 // and item_base_sha in laneDir (and runDir if present) when advancing.
@@ -148,17 +174,8 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_to_head %s is not an ancestor of HEAD", RebasedBaseFile, to)
 		}
 	}
-	if !isAncestor(ctx, worktree, staged, eff) {
-		// A refused lane can be restaged from its off-trunk commit. The item's base
-		// must prove the shared lineage, and the receipt must bind that staged tip to
-		// the HEAD which was actually rebased. PreviousBaseSHA alone is not authority.
-		validRefusedRestage := curItemBase != "" &&
-			(curItemBase == eff || isAncestor(ctx, worktree, curItemBase, staged)) &&
-			isAncestor(ctx, worktree, curItemBase, eff) &&
-			(strings.TrimSpace(rb.RebasedFromHead) == "" || isAncestor(ctx, worktree, staged, strings.TrimSpace(rb.RebasedFromHead)))
-		if !validRefusedRestage {
-			return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
-		}
+	if !rb.MatchesStagedBase(ctx, worktree, curBase, curItemBase) {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
 	}
 	authTarget := ""
 	authSource := FileName
@@ -189,10 +206,8 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of HEAD", RebasedBaseFile, eff)
 	}
 
-	nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
-	if nodeEff == "" {
-		nodeEff = eff
-	} else if nodeEff != eff {
+	nodeEff := rb.effectiveNodeBase()
+	if nodeEff != eff {
 		if !gitObjectExists(ctx, worktree, nodeEff+"^{commit}") {
 			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_node_base_sha %s is not a valid commit", RebasedBaseFile, nodeEff)
 		}
