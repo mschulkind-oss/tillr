@@ -17,9 +17,9 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `active` | initial | - | - | - |
-| `cleared` | terminal | - | - | - |
-| `superseded` | terminal | - | - | - |
+| `active` | initial | — | — | — |
+| `cleared` | terminal | — | — | — |
+| `superseded` | terminal | — | — | — |
 
 ## Transitions
 
@@ -31,5 +31,5 @@ hold on the same item_id and cause).
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `active` | `clear(HoldID, Mover, InputDigest)` | - | - | - | `cleared` | `hold_mover` | `ClearHold in tools/tillr-item/item/hold.go` |
-| `active` | `supersede(HoldID, NewHoldID)` | - | - | - | `superseded` | `hold_writer` | `RecordHold in tools/tillr-item/item/hold.go` |
+| `active` | `clear(HoldID, Mover, InputDigest)` | — | — | — | `cleared` | `hold_mover` | `ClearHold in tools/tillr-item/item/hold.go` |
+| `active` | `supersede(HoldID, NewHoldID)` | — | — | — | `superseded` | `hold_writer` | `RecordHold in tools/tillr-item/item/hold.go` |

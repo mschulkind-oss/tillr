@@ -285,8 +285,9 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	if err := publishLandingAnswer(landingAnswer); err != nil {
 		return err
 	}
+	const droppedRevert = "dropped"
 	switch p.Result {
-	case "reverted", "dropped":
+	case "reverted", droppedRevert:
 		repaired := p.Tip
 		if p.Result == "reverted" && p.Revert != "" {
 			repaired = p.Revert

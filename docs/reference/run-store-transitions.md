@@ -35,13 +35,13 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `staged` | initial | - | - | - |
-| `running` | initial | - | - | - |
-| `stopping` | normal | - | - | - |
-| `succeeded` | terminal | - | - | - |
-| `failed` | terminal | - | - | - |
-| `interrupted` | terminal | - | - | - |
-| `cancelled` | terminal | - | - | - |
+| `staged` | initial | — | — | — |
+| `running` | initial | — | — | — |
+| `stopping` | normal | — | — | — |
+| `succeeded` | terminal | — | — | — |
+| `failed` | terminal | — | — | — |
+| `interrupted` | terminal | — | — | — |
+| `cancelled` | terminal | — | — | — |
 
 ## Transitions
 
@@ -53,19 +53,19 @@ running guarded by generation compare-and-swap.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `staged` | `start(RunID, Generation)` | - | `generation + 1` | - | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `staged` | `succeed(RunID, Generation)` | - | - | - | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `staged` | `fail(RunID, Generation)` | - | `generation + 1` | - | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `staged` | `interrupt(RunID, Generation)` | - | `generation + 1` | - | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `staged` | `cancel(RunID, Generation)` | - | - | - | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `running` | `stop(RunID, Generation)` | - | - | - | `stopping` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `running` | `succeed(RunID, Generation)` | - | - | - | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `running` | `fail(RunID, Generation)` | - | `generation + 1` | - | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `running` | `interrupt(RunID, Generation)` | - | `generation + 1` | - | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `running` | `cancel(RunID, Generation)` | - | - | - | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `stopping` | `succeed(RunID, Generation)` | - | - | - | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `stopping` | `fail(RunID, Generation)` | - | `generation + 1` | - | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `stopping` | `interrupt(RunID, Generation)` | - | `generation + 1` | - | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `stopping` | `cancel(RunID, Generation)` | - | - | - | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `interrupted` | `resume(RunID, Generation)` | - | `generation + 1` | - | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
-| `failed` | `resume(RunID, Generation)` | - | `generation + 1` | - | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `staged` | `start(RunID, Generation)` | — | `generation + 1` | — | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `staged` | `succeed(RunID, Generation)` | — | — | — | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `staged` | `fail(RunID, Generation)` | — | `generation + 1` | — | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `staged` | `interrupt(RunID, Generation)` | — | `generation + 1` | — | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `staged` | `cancel(RunID, Generation)` | — | — | — | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `running` | `stop(RunID, Generation)` | — | — | — | `stopping` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `running` | `succeed(RunID, Generation)` | — | — | — | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `running` | `fail(RunID, Generation)` | — | `generation + 1` | — | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `running` | `interrupt(RunID, Generation)` | — | `generation + 1` | — | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `running` | `cancel(RunID, Generation)` | — | — | — | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `stopping` | `succeed(RunID, Generation)` | — | — | — | `succeeded` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `stopping` | `fail(RunID, Generation)` | — | `generation + 1` | — | `failed` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `stopping` | `interrupt(RunID, Generation)` | — | `generation + 1` | — | `interrupted` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `stopping` | `cancel(RunID, Generation)` | — | — | — | `cancelled` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `interrupted` | `resume(RunID, Generation)` | — | `generation + 1` | — | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |
+| `failed` | `resume(RunID, Generation)` | — | `generation + 1` | — | `running` | `runner` | `Apply in tools/tillr-run/run/apply.go` |

@@ -17,8 +17,8 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `open` | initial | - | - | - |
-| `closed` | initial | - | - | - |
+| `open` | initial | — | — | — |
+| `closed` | initial | — | — | — |
 
 ## Transitions
 
@@ -30,5 +30,5 @@ closure window.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `open` | `close_window(Backend, WindowGen, ResetAt)` | - | `window_gen + 1` | - | `closed` | `drain` | `closeBackendWindowTx in tools/tillr-drain/internal/policy/quota_window.go` |
-| `closed` | `reopen_window(Backend, WindowGen)` | - | `window_gen + 1` | - | `open` | `drain` | `ReopenBackendWindowWithGen in tools/tillr-drain/internal/policy/quota_window.go` |
+| `open` | `close_window(Backend, WindowGen, ResetAt)` | — | `window_gen + 1` | — | `closed` | `drain` | `closeBackendWindowTx in tools/tillr-drain/internal/policy/quota_window.go` |
+| `closed` | `reopen_window(Backend, WindowGen)` | — | `window_gen + 1` | — | `open` | `drain` | `ReopenBackendWindowWithGen in tools/tillr-drain/internal/policy/quota_window.go` |

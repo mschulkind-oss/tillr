@@ -51,14 +51,14 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `free` | initial | - | - | Lane checkout is idle, unleased, and available for a new worker lease, examination claim, or idle reclamation. |
+| `free` | initial | — | — | Lane checkout is idle, unleased, and available for a new worker lease, examination claim, or idle reclamation. |
 | `leased` | wait, locks=lane_lock | drain | `30m` -> `free` | Lane checkout is held by an active writer run under a live lease. |
-| `retaining-candidate` | normal | - | - | Lane checkout retains a finished run's unlanded candidate awaiting gate, verify, or landing (no-expiry retention lease). |
-| `examining` | normal | - | - | Lane checkout is held under a no-expiry examination lease while tillr-drain examines a finished run, releases a held candidate, or coordinates post-gate review. |
-| `read-only-group` | normal | - | - | Lane checkout is handed off to a read-only group ID so concurrent read-only post-gate readers for the same item share the lane without cross-item lease collision. |
-| `preserved` | normal | - | - | Lane checkout is preserved for inspection or failure recovery and excluded from ordinary worker dispatch until released or re-examined. |
-| `reclaiming` | normal | - | - | Idle ended-item lane row is mid-reclamation prior to deletion from the lanes table. |
-| `reclaimed` | terminal | - | - | Ended-item lane row has been deleted from the lanes table; no outgoing transitions are permitted. |
+| `retaining-candidate` | normal | — | — | Lane checkout retains a finished run's unlanded candidate awaiting gate, verify, or landing (no-expiry retention lease). |
+| `examining` | normal | — | — | Lane checkout is held under a no-expiry examination lease while tillr-drain examines a finished run, releases a held candidate, or coordinates post-gate review. |
+| `read-only-group` | normal | — | — | Lane checkout is handed off to a read-only group ID so concurrent read-only post-gate readers for the same item share the lane without cross-item lease collision. |
+| `preserved` | normal | — | — | Lane checkout is preserved for inspection or failure recovery and excluded from ordinary worker dispatch until released or re-examined. |
+| `reclaiming` | normal | — | — | Idle ended-item lane row is mid-reclamation prior to deletion from the lanes table. |
+| `reclaimed` | terminal | — | — | Ended-item lane row has been deleted from the lanes table; no outgoing transitions are permitted. |
 
 ## Transitions
 
@@ -112,5 +112,5 @@ Reclaims idle ended-item lane rows through free -> reclaiming -> reclaimed
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `free` | `begin_reclaim(LaneID, LeaseEpoch)` | `LaneEligibleForReclaim` | `LeaseEpoch > prev` | `MarkLaneReclaiming` -> `{LeaseEpoch}` | `reclaiming` | `drain` | `ReclaimIdleLane in tools/tillr-run/run/machines.go` |
-| `reclaiming` | `complete_reclaim(LaneID)` | `ReclaimDeletionReady` | - | `DeleteReclaimedLane` -> `{Deleted}` | `reclaimed` | `drain` | `ReclaimIdleLane in tools/tillr-run/run/machines.go` |
+| `reclaiming` | `complete_reclaim(LaneID)` | `ReclaimDeletionReady` | — | `DeleteReclaimedLane` -> `{Deleted}` | `reclaimed` | `drain` | `ReclaimIdleLane in tools/tillr-run/run/machines.go` |
 | `reclaiming` | `abort_reclaim(LaneID, LeaseEpoch)` | `ReclaimAborted` | `LeaseEpoch > prev` | `RestoreReclaimingLaneToFree` -> `{LeaseEpoch}` | `free` | `drain` | `ReclaimIdleLane in tools/tillr-run/run/machines.go` |

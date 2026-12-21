@@ -52,13 +52,13 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `unopened` | initial | - | - | No active alert episode row exists yet for (rule_id, subject_key), or a prior episode reached the terminal settled state and a new episode number is opening. |
-| `firing` | normal | - | - | Episode is open and actively firing without an active item-linked quiet hold. Settlement state may be uninvestigated, investigating, investigated, or settled. |
-| `holding` | normal | - | - | Episode is open and paused behind an actively progressing governing fix item (QuietActive); no wall-clock ceiling applies while the linked fix item remains active in-queue. |
-| `acknowledged` | normal | - | - | Episode has an actor single-instance acknowledgment for the current observed instance, moving settlement_state from uninvestigated to investigating. |
-| `silenced` | normal | - | - | Episode is suppressed by an active silence rule with settlement_state=settled and outcome=silence until the silence expires, is lifted, or its fingerprint/item changes. |
-| `resolved` | normal | - | - | Condition cleared (state=resolved) while settlement_state is not yet settled; the episode can still be investigated, settled manually or by auto-settle, silenced, or reopened on recurrence. |
-| `settled` | terminal | - | - | Episode is both resolved and settled (state=resolved, settlement_state=settled); no outgoing transitions are permitted. Any subsequent recurrence opens a new episode. |
+| `unopened` | initial | — | — | No active alert episode row exists yet for (rule_id, subject_key), or a prior episode reached the terminal settled state and a new episode number is opening. |
+| `firing` | normal | — | — | Episode is open and actively firing without an active item-linked quiet hold. Settlement state may be uninvestigated, investigating, investigated, or settled. |
+| `holding` | normal | — | — | Episode is open and paused behind an actively progressing governing fix item (QuietActive); no wall-clock ceiling applies while the linked fix item remains active in-queue. |
+| `acknowledged` | normal | — | — | Episode has an actor single-instance acknowledgment for the current observed instance, moving settlement_state from uninvestigated to investigating. |
+| `silenced` | normal | — | — | Episode is suppressed by an active silence rule with settlement_state=settled and outcome=silence until the silence expires, is lifted, or its fingerprint/item changes. |
+| `resolved` | normal | — | — | Condition cleared (state=resolved) while settlement_state is not yet settled; the episode can still be investigated, settled manually or by auto-settle, silenced, or reopened on recurrence. |
+| `settled` | terminal | — | — | Episode is both resolved and settled (state=resolved, settlement_state=settled); no outgoing transitions are permitted. Any subsequent recurrence opens a new episode. |
 
 ## Transitions
 
@@ -70,9 +70,9 @@ held episodes when the linked item stalls, blocks, closes, or recurs.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `unopened` | `fire(AlertID, RuleID, SubjectKey, HasActiveSilence, SilenceID)` | `HasActiveSilence` | - | `OpenSilencedEpisode` -> `{EpisodeState, SettlementState}` | `silenced` | `evaluator` | `(*episodeChanges).open in tools/tillr/watch/eval.go` |
-| `unopened` | `fire(AlertID, RuleID, SubjectKey, HasActiveSilence, SilenceID)` | `NoActiveSilence` | - | `OpenFiringEpisode` -> `{EpisodeState, SettlementState}` | `firing` | `evaluator` | `(*episodeChanges).open in tools/tillr/watch/eval.go` |
-| `firing` | `hold(AlertID, ItemID, ItemState, QuietActive, QuietReason)` | `IsQuietHoldActive` | - | `HoldBehindFixItem` -> `{QuietActive, QuietReason}` | `holding` | `evaluator` | `evaluateItemQuietState in tools/tillr/watch/quiet.go` |
+| `unopened` | `fire(AlertID, RuleID, SubjectKey, HasActiveSilence, SilenceID)` | `HasActiveSilence` | — | `OpenSilencedEpisode` -> `{EpisodeState, SettlementState}` | `silenced` | `evaluator` | `(*episodeChanges).open in tools/tillr/watch/eval.go` |
+| `unopened` | `fire(AlertID, RuleID, SubjectKey, HasActiveSilence, SilenceID)` | `NoActiveSilence` | — | `OpenFiringEpisode` -> `{EpisodeState, SettlementState}` | `firing` | `evaluator` | `(*episodeChanges).open in tools/tillr/watch/eval.go` |
+| `firing` | `hold(AlertID, ItemID, ItemState, QuietActive, QuietReason)` | `IsQuietHoldActive` | — | `HoldBehindFixItem` -> `{QuietActive, QuietReason}` | `holding` | `evaluator` | `evaluateItemQuietState in tools/tillr/watch/quiet.go` |
 | `holding` | `wake(AlertID, ItemID, ItemState, ShouldEmitWake, WakeCause)` | `ShouldWakeHeldEpisode` | `wake_cause_recorded` | `WakeHeldEpisode` -> `{EmitWake, WakeCause, ClearQuietWake}` | `firing` | `evaluator` | `evaluateItemQuietState in tools/tillr/watch/quiet.go` |
 
 ### acknowledgment_and_silence
@@ -82,13 +82,13 @@ episodes and applies silence rules across active or resolved episodes.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `firing` | `acknowledge(AlertID, By, HasSettlementCols, SettlementState)` | `CanAcknowledgeEpisode` | - | `AcknowledgeEpisode` -> `{EpisodeState, NextSettlementState}` | `acknowledged` | `operator` | `(Evaluator).Ack in tools/tillr/watch/lifecycle.go` |
-| `holding` | `acknowledge(AlertID, By, HasSettlementCols, SettlementState)` | `CanAcknowledgeEpisode` | - | `AcknowledgeEpisode` -> `{EpisodeState, NextSettlementState}` | `acknowledged` | `operator` | `(Evaluator).Ack in tools/tillr/watch/lifecycle.go` |
-| `firing` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | - | - | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
-| `holding` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | - | - | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
-| `acknowledged` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | - | - | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
-| `silenced` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | - | `silence_updated` | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
-| `resolved` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | `SilenceKeepsResolved` | - | `SilenceResolvedEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `settled` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
+| `firing` | `acknowledge(AlertID, By, HasSettlementCols, SettlementState)` | `CanAcknowledgeEpisode` | — | `AcknowledgeEpisode` -> `{EpisodeState, NextSettlementState}` | `acknowledged` | `operator` | `(Evaluator).Ack in tools/tillr/watch/lifecycle.go` |
+| `holding` | `acknowledge(AlertID, By, HasSettlementCols, SettlementState)` | `CanAcknowledgeEpisode` | — | `AcknowledgeEpisode` -> `{EpisodeState, NextSettlementState}` | `acknowledged` | `operator` | `(Evaluator).Ack in tools/tillr/watch/lifecycle.go` |
+| `firing` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | — | — | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
+| `holding` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | — | — | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
+| `acknowledged` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | — | — | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
+| `silenced` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | — | `silence_updated` | `SilenceActiveEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `silenced` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
+| `resolved` | `silence(AlertID, SilenceID, By, ItemID, KeepResolved, InlineInvestigate)` | `SilenceKeepsResolved` | — | `SilenceResolvedEpisode` -> `{EpisodeState, SettlementState, Outcome}` | `settled` | `operator` | `(Evaluator).Silence in tools/tillr/watch/silences.go` |
 
 ### investigation_and_settlement
 
@@ -105,7 +105,7 @@ item reaches landed or resolved-elsewhere.
 | `firing` | `settle(AlertID, By, Outcome, ItemID, ItemState, SettlementState, InlineInvestigate, AutoSettle)` | `CanSettleEpisode` | `settlement_state_settled` | `SettleEpisode` -> `{SettlementState, Outcome, ClearUnsettled}` | `firing` | `operator` | `(Evaluator).Settle in tools/tillr/watch/lifecycle.go` |
 | `holding` | `settle(AlertID, By, Outcome, ItemID, ItemState, SettlementState, InlineInvestigate, AutoSettle)` | `CanSettleEpisode` | `settlement_state_settled` | `SettleEpisode` -> `{SettlementState, Outcome, ClearUnsettled}` | `holding` | `operator` | `(Evaluator).Settle in tools/tillr/watch/lifecycle.go` |
 | `acknowledged` | `settle(AlertID, By, Outcome, ItemID, ItemState, SettlementState, InlineInvestigate, AutoSettle)` | `CanSettleEpisode` | `settlement_state_settled` | `SettleEpisode` -> `{SettlementState, Outcome, ClearUnsettled}` | `acknowledged` | `operator` | `(Evaluator).Settle in tools/tillr/watch/lifecycle.go` |
-| `resolved` | `settle(AlertID, By, Outcome, ItemID, ItemState, SettlementState, InlineInvestigate, AutoSettle)` | `CanAutoOrManualSettleResolved` | - | `SettleResolvedEpisode` -> `{SettlementState, Outcome, ClearUnsettled}` | `settled` | `evaluator` | `(*episodeChanges).autoSettleInvestigated in tools/tillr/watch/autosettle.go` |
+| `resolved` | `settle(AlertID, By, Outcome, ItemID, ItemState, SettlementState, InlineInvestigate, AutoSettle)` | `CanAutoOrManualSettleResolved` | — | `SettleResolvedEpisode` -> `{SettlementState, Outcome, ClearUnsettled}` | `settled` | `evaluator` | `(*episodeChanges).autoSettleInvestigated in tools/tillr/watch/autosettle.go` |
 
 ### resolution_and_reopen
 
@@ -115,13 +115,13 @@ new instances, silence expiry/lift, or recurrence while unsettled.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `firing` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | - | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `firing` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | - | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `holding` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | - | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `holding` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | - | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `acknowledged` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | - | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `acknowledged` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | - | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
-| `silenced` | `resolve(AlertID, Reason, SettlementState)` | - | - | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `firing` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | — | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `firing` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | — | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `holding` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | — | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `holding` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | — | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `acknowledged` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeSettled` | — | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `acknowledged` | `resolve(AlertID, Reason, SettlementState)` | `IsEpisodeUnsettled` | — | `ResolveUnsettledEpisode` -> `{EpisodeState}` | `resolved` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
+| `silenced` | `resolve(AlertID, Reason, SettlementState)` | — | — | `ResolveSettledEpisode` -> `{EpisodeState}` | `settled` | `evaluator` | `(*episodeChanges).resolveWithReason in tools/tillr/watch/eval.go` |
 | `firing` | `reopen(AlertID, Cause, SettlementState, HasActiveSilence, SilenceID)` | `CanReopenFiringEpisode` | `reopen_watermark_advanced` | `ReopenEpisode` -> `{EpisodeState, ClearSilence, ClearAck, ResetSettlement}` | `firing` | `evaluator` | `(*episodeChanges).reopen in tools/tillr/watch/eval.go` |
 | `acknowledged` | `reopen(AlertID, Cause, SettlementState, HasActiveSilence, SilenceID)` | `HasReopenCause` | `reopen_watermark_advanced` | `ReopenEpisode` -> `{EpisodeState, ClearSilence, ClearAck, ResetSettlement}` | `firing` | `evaluator` | `(*episodeChanges).reopen in tools/tillr/watch/eval.go` |
 | `silenced` | `reopen(AlertID, Cause, SettlementState, HasActiveSilence, SilenceID)` | `HasReopenCause` | `silence_lifted_or_expired` | `ReopenSilencedEpisode` -> `{EpisodeState, ClearSilence, ClearAck, ResetSettlement}` | `firing` | `evaluator` | `LiftSilence in tools/tillr/watch/silences.go` |

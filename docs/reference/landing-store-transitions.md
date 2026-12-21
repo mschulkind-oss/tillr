@@ -21,10 +21,10 @@ stateDiagram-v2
 
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| `prepared` | initial | - | - | - |
-| `publishing` | initial | - | - | - |
-| `recorded` | terminal | - | - | - |
-| `abandoned` | terminal | - | - | - |
+| `prepared` | initial | — | — | — |
+| `publishing` | initial | — | — | — |
+| `recorded` | terminal | — | — | — |
+| `abandoned` | terminal | — | — | — |
 
 ## Transitions
 
@@ -35,7 +35,7 @@ abandoned, after which the reclaimable row may be deleted.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `prepared` | `publish(RunID)` | - | - | - | `publishing` | `land` | `claimPrepareAndPublishTx in tools/tillr-land/land/landing_machine.go` |
-| `prepared` | `abandon(RunID)` | - | - | - | `abandoned` | `land` | `settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go` |
-| `publishing` | `record(RunID)` | - | - | - | `recorded` | `land` | `settleClaimRecordedTx in tools/tillr-land/land/landing_machine.go` |
-| `publishing` | `abandon(RunID)` | - | - | - | `abandoned` | `land` | `settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go` |
+| `prepared` | `publish(RunID)` | — | — | — | `publishing` | `land` | `claimPrepareAndPublishTx in tools/tillr-land/land/landing_machine.go` |
+| `prepared` | `abandon(RunID)` | — | — | — | `abandoned` | `land` | `settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go` |
+| `publishing` | `record(RunID)` | — | — | — | `recorded` | `land` | `settleClaimRecordedTx in tools/tillr-land/land/landing_machine.go` |
+| `publishing` | `abandon(RunID)` | — | — | — | `abandoned` | `land` | `settleClaimAbandonedTx in tools/tillr-land/land/landing_machine.go` |
