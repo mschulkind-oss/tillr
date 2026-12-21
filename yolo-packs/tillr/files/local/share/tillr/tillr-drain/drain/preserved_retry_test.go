@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -321,5 +322,46 @@ func TestOperatorRetryDonorIsNewestPerRun(t *testing.T) {
 	}
 	if got == nil || got.RunID != "run-a" || got.Summary != "a2" {
 		t.Fatalf("donor = %+v, want run-a's latest save a2", got)
+	}
+}
+
+// TestOperatorClearOfMissingPreservedRefRestartsFromBase holds an operator retry on a
+// deleted donor ref, clears the preserved-work-missing hold, and stages again: the
+// cleared hold authorizes a fresh start from the item's base, so the same missing donor
+// does not re-fault and nothing from it is applied.
+func TestOperatorClearOfMissingPreservedRefRestartsFromBase(t *testing.T) {
+	rf := newRetryFixture(t)
+	rf.saveDonor(t, "run-a", "tools/item-a/a.txt", "A1 content\n")
+	runGit(t, rf.f.root, "update-ref", "-d", preservedPrefix+"run-a")
+
+	if staged, _, _ := rf.stageRetry(t, rf.itemBase); len(staged) != 0 {
+		t.Fatalf("staged = %d, want a hold for the missing donor ref", len(staged))
+	}
+	if n := rf.holds(t, ReasonPreservedWorkMissing); n != 1 {
+		t.Fatalf("preserved-work-missing holds = %d, want 1", n)
+	}
+
+	fixtureWrite(t, rf.f, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		f, ok := faults["item-a"]
+		if !ok || f.Reason != ReasonPreservedWorkMissing {
+			return fmt.Errorf("active fault = %+v, want preserved-work-missing", f)
+		}
+		_, err = ClearItemFaultHoldBy(tx, "item-a", f.Seq, time.Now().UTC(), "whale")
+		return err
+	})
+
+	staged, report, err := rf.stageRetry(t, rf.itemBase)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("staged = %d, err = %v, want 1 fresh start from base (report: %s)", len(staged), err, report.String())
+	}
+	if n := rf.holds(t, ReasonPreservedWorkMissing); n != 1 {
+		t.Errorf("preserved-work-missing holds = %d after clear, want still 1 (no re-fault)", n)
+	}
+	if got := rf.laneFile(t, "tools/item-a/a.txt"); got != "original\n" {
+		t.Errorf("a.txt = %q, want base content: the cleared donor must not be applied", got)
 	}
 }

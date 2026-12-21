@@ -518,6 +518,11 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	if err := releaseRetainedRunProcessesLease(tx, f, at); err != nil {
 		return ItemFault{}, err
 	}
+	if f.Reason == ReasonPreservedWorkMissing {
+		if err := pruneItemPreservedDonors(tx, itemID, at); err != nil {
+			return ItemFault{}, err
+		}
+	}
 	if err := clearItemFaultBy(tx, f, at, by); err != nil {
 		return ItemFault{}, err
 	}
@@ -530,6 +535,29 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 		}
 	}
 	return f, nil
+}
+
+// pruneItemPreservedDonors records the operator's clearing of a preserved-work-missing
+// hold as authorization to restart the item from its base. Every donor the item still
+// has is pruned, so the next pass selects no donor and stages from trunk instead of
+// re-reading the same missing ref.
+func pruneItemPreservedDonors(tx *store.Tx, itemID string, at time.Time) error {
+	saved, err := ReadPreservedWork(tx.Reader())
+	if err != nil {
+		return err
+	}
+	pruned := map[string]bool{}
+	for _, p := range saved {
+		key := filepath.Clean(p.Repository) + "\x00" + p.Ref
+		if p.ItemID != itemID || p.Pruned || pruned[key] {
+			continue
+		}
+		pruned[key] = true
+		if err := appendWorkPrunedEffect(tx, p, at); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // retractStageFailedClaim settles every run already recorded for a stage-failed claim and
