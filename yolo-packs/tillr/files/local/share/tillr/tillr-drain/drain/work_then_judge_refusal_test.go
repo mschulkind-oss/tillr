@@ -327,6 +327,28 @@ func TestWorkThenJudgeChangesRequestedWithResultDoneRoutesBackToWork(t *testing.
 	}
 }
 
+func TestWorkThenJudgeFailVerdictRejectsDoneFooter(t *testing.T) {
+	report := "**Verdict: FAIL**\n\n- Blocker 1: missing edge-case test.\n\nRESULT: done\n"
+	exit0 := 0
+	rec := run.Record{
+		State:    run.StateExited,
+		ExitCode: &exit0,
+		EndCause: run.EndNormalExit,
+		StatedEnding: run.ResolveStatedEnding(run.StatedEndingInput{
+			Capability: run.EndingFooter,
+			State:      run.StateExited,
+			EndCause:   run.EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: report,
+		}),
+	}
+	d := Decision{Workflow: &Workflow{Name: "work-then-judge"}}
+	stage := WorkflowStage{Kind: "agent", ID: "judge"}
+	if !isWorkThenJudgeRejected(d, stage, rec, report, "", "done", false) {
+		t.Fatal("Verdict: FAIL with RESULT: done was accepted for gate or landing")
+	}
+}
+
 type workThenJudgeContradictionSteps struct {
 	*gitLeanSteps
 	mu          sync.Mutex

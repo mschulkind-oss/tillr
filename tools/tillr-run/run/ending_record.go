@@ -55,6 +55,13 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 	if IsExceptionEnd(in.State, in.EndCause) {
 		return nil
 	}
+	if verdict, ok := nonPassingVerdict(in.ReportBody); ok {
+		return &StatedEnding{
+			Cause:    "fail",
+			Evidence: "verdict " + verdict + " contradicts a successful run ending",
+			Source:   "footer",
+		}
+	}
 	if in.Backend == "command" {
 		if in.State == StateExited && in.ExitCode != nil {
 			if *in.ExitCode == 0 {
@@ -289,13 +296,6 @@ func statedEndingFromFooterReport(reportBody string) *StatedEnding {
 	}
 	switch resultWord {
 	case "done", "no_change":
-		if HasChangesRequestedVerdict(reportBody) {
-			return &StatedEnding{
-				Cause:    "fail",
-				Evidence: "verdict CHANGES REQUESTED contradicts RESULT: " + resultWord,
-				Source:   "footer",
-			}
-		}
 		return &StatedEnding{Cause: "submitted", Source: "footer"}
 	case "failed":
 		return &StatedEnding{Cause: "fail", Source: "footer"}
@@ -340,9 +340,36 @@ func reportHasResultFooter(reportBody string) bool {
 	return false
 }
 
+// HasNonPassingVerdict reports whether the last Verdict declaration is not an
+// explicit pass. A successful footer must never override a judge's rejection.
+func HasNonPassingVerdict(reportBody string) bool {
+	_, ok := nonPassingVerdict(reportBody)
+	return ok
+}
+
 // HasChangesRequestedVerdict reports whether reportBody declares a
 // Verdict: CHANGES REQUESTED line (ignoring Markdown emphasis/heading wrappers).
 func HasChangesRequestedVerdict(reportBody string) bool {
+	verdict, _ := lastVerdictDeclaration(reportBody)
+	return strings.HasPrefix(verdict, "changes requested") ||
+		strings.HasPrefix(verdict, "changes-requested") ||
+		strings.HasPrefix(verdict, "changesrequested")
+}
+
+func nonPassingVerdict(reportBody string) (string, bool) {
+	verdict, ok := lastVerdictDeclaration(reportBody)
+	if !ok {
+		return "", false
+	}
+	for _, pass := range []string{"pass", "passed", "approve", "approved", "accept", "accepted", "done", "clean", "success", "successful"} {
+		if verdict == pass || strings.HasPrefix(verdict, pass+" ") || strings.HasPrefix(verdict, pass+"-") || strings.HasPrefix(verdict, pass+"—") {
+			return "", false
+		}
+	}
+	return verdict, true
+}
+
+func lastVerdictDeclaration(reportBody string) (string, bool) {
 	var lastVerdict string
 	for _, line := range strings.Split(strings.ReplaceAll(reportBody, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -356,10 +383,7 @@ func HasChangesRequestedVerdict(reportBody string) bool {
 		}
 		lastVerdict = strings.ToLower(strings.TrimSpace(trimmed[len("verdict:"):]))
 	}
-	return strings.HasPrefix(lastVerdict, "changes requested") ||
-		strings.HasPrefix(lastVerdict, "changes-requested") ||
-		strings.HasPrefix(lastVerdict, "changes_requested") ||
-		strings.HasPrefix(lastVerdict, "changesrequested")
+	return lastVerdict, lastVerdict != ""
 }
 
 func strMap(m map[string]any, k string) string {

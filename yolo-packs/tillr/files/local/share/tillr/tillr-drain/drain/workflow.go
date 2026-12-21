@@ -2810,7 +2810,7 @@ func isWorkThenJudgeRejected(d Decision, stage WorkflowStage, rec run.Record, re
 		if rec.StatedEnding != nil && rec.StatedEnding.Cause == "fail" {
 			return true
 		}
-		return run.HasChangesRequestedVerdict(report) || run.HasChangesRequestedVerdict(log)
+		return run.HasNonPassingVerdict(report) || run.HasNonPassingVerdict(log)
 	}
 	return false
 }

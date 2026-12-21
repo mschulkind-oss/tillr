@@ -112,35 +112,35 @@ func (l *Loop) checkJudgeForLanding(ctx context.Context, c Candidate) (*JudgeRec
 			if err := bindSavedJudge(ctx, r, repo, c, c.Judge, &receipt.Options); err != nil {
 				return err
 			}
-			checked, err := item.CheckJudge(ctx, r, receipt.Raw, receipt.Options)
+		} else {
+			binding, err := item.ReadEvaluatorBinding(r, c.ItemID)
+			if err == nil && binding != receipt.Options.EvaluatorBinding {
+				return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment does not match workflow %q evaluator %q", binding.Workflow, binding.EvaluatorNode)
+			}
 			if err != nil {
 				return err
 			}
-			if checked.Outcome != "pass" {
-				return item.Rejectionf("evaluator-outcome", c.ItemID, "saved judgment did not pass")
+			latest, err := item.LatestAmendmentID(r, c.ItemID)
+			if err != nil {
+				return err
 			}
-			return nil
+			if receipt.Options.AmendmentID != latest {
+				return item.Rejectionf("amendment-stale", c.ItemID, "saved judgment was judged under amendment %q, but latest is %q", receipt.Options.AmendmentID, latest)
+			}
+			currentRev, err := item.CurrentEditRevision(r, c.ItemID)
+			if err != nil {
+				return err
+			}
+			if receipt.Options.EditRevision != currentRev {
+				return item.Rejectionf("edit-stale", c.ItemID, "saved judgment was judged under edit_revision %d, but current is %d", receipt.Options.EditRevision, currentRev)
+			}
 		}
-		binding, err := item.ReadEvaluatorBinding(r, c.ItemID)
-		if err == nil && binding != receipt.Options.EvaluatorBinding {
-			return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment does not match workflow %q evaluator %q", binding.Workflow, binding.EvaluatorNode)
-		}
+		checked, err := item.CheckJudge(ctx, r, receipt.Raw, receipt.Options)
 		if err != nil {
 			return err
 		}
-		latest, err := item.LatestAmendmentID(r, c.ItemID)
-		if err != nil {
-			return err
-		}
-		if receipt.Options.AmendmentID != latest {
-			return item.Rejectionf("amendment-stale", c.ItemID, "saved judgment was judged under amendment %q, but latest is %q", receipt.Options.AmendmentID, latest)
-		}
-		currentRev, err := item.CurrentEditRevision(r, c.ItemID)
-		if err != nil {
-			return err
-		}
-		if receipt.Options.EditRevision != currentRev {
-			return item.Rejectionf("edit-stale", c.ItemID, "saved judgment was judged under edit_revision %d, but current is %d", receipt.Options.EditRevision, currentRev)
+		if checked.Outcome != "pass" {
+			return item.Rejectionf("evaluator-outcome", c.ItemID, "saved judgment did not pass")
 		}
 		return nil
 	})

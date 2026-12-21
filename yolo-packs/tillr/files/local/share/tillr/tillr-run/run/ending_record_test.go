@@ -169,6 +169,24 @@ func TestResolveStatedEnding(t *testing.T) {
 		}
 	})
 
+	t.Run("non-passing verdict overrides landing offer", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(`{"tool":"land","call_id":"judge-fail"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallSuspends,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: "Verdict: FAIL\nRESULT: done\n",
+		})
+		if got == nil || got.Cause != "fail" {
+			t.Fatalf("got %+v, want judge failure before landing submission", got)
+		}
+	})
+
 	t.Run("backend-closed and refused-by-check and silent exit", func(t *testing.T) {
 		bc := ResolveStatedEnding(StatedEndingInput{
 			State:         StateExited,
@@ -213,6 +231,9 @@ func TestResolveStatedEnding(t *testing.T) {
 			"## Verdict: CHANGES REQUESTED\n\nBlocker 1\nRESULT: done\n",
 			"- **Verdict:** changes requested (fix X)\nRESULT: done\n",
 			"**Verdict: CHANGES_REQUESTED**\n\nRESULT: done\n",
+			"**Verdict: FAIL**\n\nMissing test.\nRESULT: done\n",
+			"Verdict: failed\nRESULT: done\n",
+			"Verdict: cannot-judge\nRESULT: no_change\n",
 		} {
 			got := ResolveStatedEnding(StatedEndingInput{
 				Capability: EndingFooter,
@@ -228,6 +249,7 @@ func TestResolveStatedEnding(t *testing.T) {
 
 		for _, body := range []string{
 			"**Verdict: APPROVE**\n\nLooks good.\n\nRESULT: done\n",
+			"**Verdict: PASS**\n\nLooks good.\n\nRESULT: done\n",
 			"Implemented detection for `CHANGES REQUESTED` verdict contradicting `RESULT: done`.\nRESULT: done\n",
 		} {
 			got := ResolveStatedEnding(StatedEndingInput{

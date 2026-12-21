@@ -411,6 +411,34 @@ func TestJudgeUnreadableWithInterruptedVerifyIsHeldNotReplanned(t *testing.T) {
 	}
 }
 
+func TestCheckJudgeForLandingRejectsFailReceiptWithDoneEnding(t *testing.T) {
+	ctx := context.Background()
+	_, l, _, c := prepareJudgeCandidate(t, "pass")
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("judgeCandidate = (%v, %v), refused=%v detail=%q", accepted, err, res.RefusedSteps, res.Detail)
+	}
+
+	var output item.JudgeOutput
+	if err := json.Unmarshal(judged.Judge.Raw, &output); err != nil {
+		t.Fatal(err)
+	}
+	output.Outcome = "fail"
+	output.Verdicts[0].Verdict = item.VerdictNotDone
+	output.Verdicts[0].Reason = "missing required edge-case test"
+	judged.Judge.Raw, err = json.Marshal(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := l.checkJudgeForLanding(ctx, judged); err == nil {
+		t.Fatal("checkJudgeForLanding accepted a FAIL receipt with a successful-looking ending")
+	} else if rejection, ok := item.RejectionOf(err); !ok || rejection.Rule != "evaluator-outcome" {
+		t.Fatalf("checkJudgeForLanding err = %v, want evaluator-outcome rejection", err)
+	}
+}
+
 // A judged landing of an item another path already closed settles as a terminal
 // item. It must not reach the item move, which refuses to leave the closed state
 // without a reason, and it must leave the closed item unchanged.
