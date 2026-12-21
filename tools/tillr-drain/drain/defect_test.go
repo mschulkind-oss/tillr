@@ -186,6 +186,66 @@ func TestHoldToolingDefectReturnsAdHocShellFailureToWorker(t *testing.T) {
 	})
 }
 
+// An ad-hoc shell failure returns its run to the worker with the lane's session, as an
+// obstacle return does. The run made no commit, so the refusal must carry the lane's head:
+// without one, the worker's session capture holds the item candidate-record-incomplete.
+func TestEphemeralToolingObstacleReturnsWithoutCandidateRecordFault(t *testing.T) {
+	ctx := context.Background()
+	f, l := designSeatFixture(t)
+	declareWorkerResumeFixture(t, l)
+	first := mustPlan(t, l)[0]
+	lane := first.decision.LaneID
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	dir := l.laneDirPath(lane)
+	writeForkFile(t, filepath.Join(dir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(dir, ItemFenceFile), "candidate.txt\n")
+	if ok, _, err := l.applyPlan(ctx, first, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: %v %v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{first.decision}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage: %v %+v", err, staged)
+	}
+	d := staged[0]
+	runID := d.RunRequest.RunID
+	command := `python3 -c "print('probe')"`
+	evidence := "transient probe output: pid=1234"
+	obs := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{
+		"COMMAND": command, "EVIDENCE": evidence, "PATHS": "missing/ad-hoc-path",
+	}}
+	if err := l.holdToolingDefect(ctx, d, obs); err != nil {
+		t.Fatalf("holdToolingDefect: %v", err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults[d.ItemID]; ok {
+			t.Fatalf("ephemeral obstacle raised a fault: %+v", fault)
+		}
+		return nil
+	})
+	p := refusalOf(t, f, runID)
+	if p.Step != RefusalNoOp || p.Evidence != triage.EphemeralToolingEvidenceKey(command, evidence) {
+		t.Fatalf("ephemeral tooling refusal = %+v", p)
+	}
+	if stop := l.abandon(ctx, lane, runID, runGit(t, l.laneTarget(lane), "rev-parse", "HEAD")); stop != "" {
+		t.Fatal(stop)
+	}
+	if err := l.markExamined(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	next := mustPlan(t, l)[0].decision
+	if next.Action != ActionDispatch || next.LaneID != lane {
+		t.Fatalf("returned turn action=%s reason=%s lane=%s, want a dispatch on lane %s", next.Action, next.Reason, next.LaneID, lane)
+	}
+}
+
 func TestToolingDefectConsumerRepoNeverFilesTillrLandGateDefect(t *testing.T) {
 	ctx := context.Background()
 
