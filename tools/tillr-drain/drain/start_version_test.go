@@ -92,6 +92,19 @@ func TestRerankViaPlaceDoesNotCancelPlannedStart(t *testing.T) {
 			_, err := tx.Exec(`UPDATE items SET rank = 'z' WHERE item_id = 'item-c'`)
 			return err
 		})
+		beforeMilestones := map[string]string{}
+		beforeRanks := map[string]string{}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			for _, id := range []string{"item-a", "item-b", "item-c"} {
+				var rank, milestone string
+				if err := tx.QueryRow(`SELECT rank, COALESCE(roadmap_milestone,'') FROM items WHERE item_id=?`, id).Scan(&rank, &milestone); err != nil {
+					return err
+				}
+				beforeRanks[id] = rank
+				beforeMilestones[id] = milestone
+			}
+			return nil
+		})
 		plans := mustPlan(t, l)
 		var first plannedApplication
 		for _, p := range plans {
@@ -109,12 +122,19 @@ func TestRerankViaPlaceDoesNotCancelPlannedStart(t *testing.T) {
 			if _, err := item.Place(ctx, tx, "item-c", item.Destination{Before: "item-b"}, later, "owner", "test"); err != nil {
 				return err
 			}
-			var rank string
-			if err := tx.QueryRow(`SELECT rank FROM items WHERE item_id = 'item-a'`).Scan(&rank); err != nil {
-				return err
-			}
-			if rank == "a" {
-				t.Error("Place did not respace item-a")
+			for _, id := range []string{"item-a", "item-b", "item-c"} {
+				var rank, milestone string
+				if err := tx.QueryRow(`SELECT rank, COALESCE(roadmap_milestone,'') FROM items WHERE item_id=?`, id).Scan(&rank, &milestone); err != nil {
+					return err
+				}
+				if milestone != beforeMilestones[id] {
+					t.Errorf("Place changed cutoff/milestone for %s: before=%q after=%q", id, beforeMilestones[id], milestone)
+				}
+				if id == "item-a" || id == "item-b" {
+					if rank != beforeRanks[id] {
+						t.Errorf("Place rewrote unrelated rank for %s: before=%q after=%q", id, beforeRanks[id], rank)
+					}
+				}
 			}
 			return nil
 		})
