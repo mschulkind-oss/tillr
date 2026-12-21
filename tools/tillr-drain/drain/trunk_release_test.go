@@ -24,16 +24,17 @@ func TestTrunkAcquittalWaitsUntilTheSelectedBaseContainsTheRepair(t *testing.T) 
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "fixer landed")
 	repaired := runGit(t, f.root, "rev-parse", TrunkRef)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// The wait exists before the fixer lands, as it does in production: the trunk-broken
+		// hold is recorded while the fixer is still open.
+		if _, err := item.SetState(ctx, tx, "acquitted", StateBlocked, l.cfg.Now(), item.WaitingOn{
+			Waiter: "item:" + fixer, Reason: RefusalTrunkAlreadyRed + ": scratch on " + base,
+		}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixer); err != nil {
 			return err
 		}
-		if err := recordFixtureLanding(tx, fixer, "fixture-run", repaired, 1); err != nil {
-			return err
-		}
-		_, err := item.SetState(ctx, tx, "acquitted", StateBlocked, l.cfg.Now(), item.WaitingOn{
-			Waiter: "item:" + fixer, Reason: RefusalTrunkAlreadyRed + ": scratch on " + base,
-		})
-		return err
+		return recordFixtureLanding(tx, fixer, "fixture-run", repaired, 1)
 	})
 	assertState := func(want string, waiter bool) {
 		t.Helper()
@@ -1431,17 +1432,17 @@ func TestTrunkBrokenHoldAutoClearsWhenLandedFixerCheckIsGreenAtTip(t *testing.T)
 				if _, err := tx.Exec(`INSERT OR REPLACE INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'trunk-green', 'the full gate is green at abcdef123456 (red: go-tool-unit)', 'not-done')`, fixerID); err != nil {
 					return err
 				}
+				// The wait exists before the fixer lands, as it does in production.
+				if _, err := item.SetState(ctx, tx, "item-held", StateBlocked, l.cfg.Now(), item.WaitingOn{
+					Waiter: "item:" + fixerID,
+					Reason: RefusalTrunkAlreadyRed + ": go-tool-unit on " + base[:12],
+				}); err != nil {
+					return err
+				}
 				if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, fixerID); err != nil {
 					return err
 				}
-				if err := recordFixtureLanding(tx, fixerID, "fixture-run", repaired, 1); err != nil {
-					return err
-				}
-				_, err := item.SetState(ctx, tx, "item-held", StateBlocked, l.cfg.Now(), item.WaitingOn{
-					Waiter: "item:" + fixerID,
-					Reason: RefusalTrunkAlreadyRed + ": go-tool-unit on " + base[:12],
-				})
-				return err
+				return recordFixtureLanding(tx, fixerID, "fixture-run", repaired, 1)
 			})
 
 			assertHeld := func(wantState string, wantWaiting bool) {
