@@ -196,6 +196,9 @@ func TestRunCLIUsesTier1ScratchWhenUnset(t *testing.T) {
 	if err := os.MkdirAll(mod, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/t1unset\n\ngo 1.23\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +383,9 @@ func TestRunCLIDefaultsToTier1WithoutTmpdirOrDurableDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(tier1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/tier1cli\n\ngo 1.23\n"), 0o644); err != nil {

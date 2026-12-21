@@ -179,7 +179,7 @@ func TestAcquittedPredecessorDoesNotBecomeASecondFailure(t *testing.T) {
 	steps := &trunkSteps{ProcessSteps: f.steps(t, stub(t, "gate", failingTreeGateBody), always(t, "land", 0), always(t, "verdict", 0)),
 		replays: map[string]drain.ReplayOutcome{base: {Red: []string{"scratch"}, Known: true}}}
 	first, err := runTrunkLoop(t, f, steps, io.Discard)
-	if err != nil || first.TrunkAcquitted != 1 {
+	if err != nil || first.TrunkAcquitted != 1 || first.Rejected != 0 || first.RefusedSteps[drain.RefusalGate] != 0 {
 		t.Fatalf("first=%+v err=%v", first, err)
 	}
 	legacyItemState(t, f.store, drain.TrunkFixerID(base), "landed")
@@ -193,10 +193,22 @@ func TestAcquittedPredecessorDoesNotBecomeASecondFailure(t *testing.T) {
 	// red goes back to its worker, and the identical second red waits on its mover. The
 	// acquittal before it is not part of that repeat: the repeat's conflict names two of
 	// this pass's runs, never the acquitted one.
-	if err != nil || second.Dispatched != 2 || second.Rejected != 3 {
+	if err != nil || second.Dispatched != 2 || second.Rejected != 3 || second.RefusedSteps[drain.RefusalGate] != 3 || second.TrunkAcquitted != 0 {
 		t.Fatalf("second=%+v err=%v", second, err)
 	}
-	acquitted := runsForItem(t, f.store, "item_041")[0].RunID
+	runs := runsForItem(t, f.store, "item_041")
+	if len(runs) != 3 {
+		t.Fatalf("runs = %v, want the retained run and two new workers", runs)
+	}
+	acquitted := runs[0].RunID
+	if got := firstRefusalStep(t, f.store, acquitted); got != drain.RefusalTrunkAlreadyRed {
+		t.Fatalf("initial refusal for retained run %s = %q, want an acquittal", acquitted, got)
+	}
+	for _, run := range runs[1:] {
+		if got := firstRefusalStep(t, f.store, run.RunID); got != drain.RefusalGate {
+			t.Fatalf("first refusal for new worker %s = %q, want %q", run.RunID, got, drain.RefusalGate)
+		}
+	}
 	for _, e := range eventsOf(t, f.store) {
 		if strings.Contains(e.Kind, "conflict") && strings.Contains(string(e.Payload), acquitted) {
 			t.Fatalf("acquittal counted as earlier failure: %s %s", e.Kind, e.Payload)

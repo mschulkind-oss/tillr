@@ -280,7 +280,7 @@ func TestNonDisablingJudgeHeavySplitsGoSuiteAndSkipsTimeoutSoloReplay(t *testing
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "go.mod"), "module github.com/mschulkind-oss/tillr-drain\n\ngo 1.22\n")
-	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "sub", "sub_test.go"), "package sub\n")
+	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "sub", "sub_test.go"), "package sub\n\nimport \"testing\"\n\nfunc TestHung(t *testing.T) {}\n")
 	if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -15,31 +15,56 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// refuse records one candidate's refusal: the step that made it, and the loop's own
-// aggregate of how many candidates it has refused without landing one.
+type refusalExamination struct {
+	runID, step, base, head, landTip string
+	epoch                            int64
+}
+
+// refuse records a refusal and counts its examination once in this result. The store
+// deduplicates durable refusals independently, including across results.
 func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResult, step string) error {
-	// A refusal holds an item in the queue; a terminal item is not refused or counted.
-	if err := l.checkItemTerminal(ctx, candidate.ItemID, "refusal"); err != nil {
+	exam := refusalExamination{runID: candidate.RunID, step: step, base: candidate.BaseSHA, head: candidate.HeadSHA}
+	if step == RefusalLand {
+		exam.landTip = candidate.ObservedTrunk
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		// A refusal holds an item in the queue; a terminal item is not refused or counted.
+		if err := refuseTerminalItem(r, candidate.ItemID, "refusal"); err != nil || exam.runID == "" {
+			return err
+		}
+		// A re-gate can judge the same head and base again, including after an acquittal.
+		var err error
+		exam.epoch, err = gateJudgmentEpoch(r, exam.runID)
+		return err
+	}); err != nil {
 		return err
 	}
-	seenRun := false
-	if candidate.RunID != "" && l.cfg.Store != "" {
-		if err := l.readStore(ctx, func(r *store.Reader) error {
-			return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='run' AND object_id=?)`, RefusalKind, candidate.RunID).Scan(&seenRun)
-		}); err != nil {
+	switch step {
+	case RefusalLand, RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch:
+		if err := l.recordRefusal(ctx, candidate, step); err != nil {
 			return err
+		}
+		if step == RefusalGate {
+			// Policy row 9: the graph returns the refusal to the producer (shadow projection).
+			_ = graphwire.Writer{Path: l.cfg.Store}.RecordGateRefusal(ctx, candidate.ItemID, candidate.RunID, candidate.RefusalDetail, candidate.TrunkMoved)
 		}
 	}
 	l.mu.Lock()
-	if !seenRun {
-		result.Rejected++
+	if exam.runID != "" {
+		if _, counted := result.countedRefusals[exam]; counted {
+			l.mu.Unlock()
+			return nil
+		}
+		if result.countedRefusals == nil {
+			result.countedRefusals = make(map[refusalExamination]struct{})
+		}
+		result.countedRefusals[exam] = struct{}{}
 	}
+	result.Rejected++
 	if result.RefusedSteps == nil {
 		result.RefusedSteps = map[string]int{}
 	}
-	if !seenRun {
-		result.RefusedSteps[step]++
-	}
+	result.RefusedSteps[step]++
 	if !slices.Contains(result.RefusedItems, candidate.ItemID) {
 		result.RefusedItems = append(result.RefusedItems, candidate.ItemID)
 	}
@@ -51,16 +76,6 @@ func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResu
 	l.mu.Unlock()
 	if line != "" {
 		l.reportf("loop: repeated-refusal: %s\n", line)
-	}
-	switch step {
-	case RefusalLand, RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid, RefusalReportMissing, RefusalPlanOutput, RefusalClassifyNoDecision, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch:
-		if err := l.recordRefusal(ctx, candidate, step); err != nil {
-			return err
-		}
-		if step == RefusalGate {
-			// Policy row 9: the graph returns the refusal to the producer (shadow projection).
-			_ = graphwire.Writer{Path: l.cfg.Store}.RecordGateRefusal(ctx, candidate.ItemID, candidate.RunID, candidate.RefusalDetail, candidate.TrunkMoved)
-		}
 	}
 	return nil
 }

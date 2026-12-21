@@ -175,7 +175,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		return nil, err
 	}
 	for _, p := range pins {
-		if p.key == "TILLR_LANE_EXEC_ID" || p.key == "TILLR_SHIM_BIN" || p.key == "TILLR_SHIM_LOG" || p.key == "TILLR_SHIM_DIR" || p.key == "TILLR_SHIM_CONFIG" {
+		if p.key == "TILLR_LANE_EXEC_ID" || p.key == "TILLR_SHIM_BIN" || p.key == "TILLR_SHIM_LOG" || p.key == "TILLR_SHIM_DIR" || p.key == "TILLR_SHIM_CONFIG" || p.key == "TILLR_REPO_COMMON_DIR" || p.key == "TILLR_LANE_ROOT" {
 			env = withoutEnv(env, p.key)
 			env = append(env, p.key+"="+p.val)
 		}

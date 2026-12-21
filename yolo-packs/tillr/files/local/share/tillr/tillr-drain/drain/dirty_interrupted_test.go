@@ -565,7 +565,7 @@ func assertFenceEscapeRefusals(t *testing.T, f refusalLoopFixture, runIDs ...str
 		if err != nil {
 			return err
 		}
-		seen := map[string]bool{}
+		seen := map[string]int64{}
 		for _, ev := range events {
 			var payload struct {
 				Step   string `json:"step"`
@@ -578,17 +578,21 @@ func assertFenceEscapeRefusals(t *testing.T, f refusalLoopFixture, runIDs ...str
 				if !strings.Contains(payload.Detail, "boundary-scope-escape: the candidate worktree is not clean, so the commit is not the change that was judged") {
 					continue
 				}
-				seen[*ev.ObjectID] = true
+				if prev, ok := seen[*ev.ObjectID]; ok {
+					t.Fatalf("duplicate fence refusals for run %s at seq %d and %d", *ev.ObjectID, prev, ev.Seq)
+				}
+				seen[*ev.ObjectID] = ev.Seq
 			}
 		}
 		if len(seen) != len(runIDs) {
 			t.Fatalf("boundary-scope-escape refusals joined to %v, want %d distinct runs", seen, len(runIDs))
 		}
 		for _, runID := range runIDs {
-			if !seen[runID] {
+			if _, ok := seen[runID]; !ok {
 				t.Fatalf("missing boundary-scope-escape RefusalFence joined to run %s", runID)
 			}
 		}
+		t.Logf("boundary-scope-escape fence refusal sequences by run: %v", seen)
 		return nil
 	})
 }

@@ -101,6 +101,45 @@ func TestInstallLaneShimsStagesReadOnlyTree(t *testing.T) {
 	}
 }
 
+func TestInstallLaneShimsExportsCanonicalRepositoryAndLanePins(t *testing.T) {
+	root := t.TempDir()
+	gitDir := filepath.Join(root, ".git")
+	if err := os.MkdirAll(gitDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	laneRoot := filepath.Join(root, "lane")
+	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	durable := filepath.Join(root, "scratch")
+	base := []string{
+		"PATH=/usr/bin:/bin",
+		"TILLR_REPO_COMMON_DIR=/stale/common",
+		"TILLR_LANE_ROOT=/stale/lane",
+	}
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: durable,
+		RepoRoot:   root,
+		LaneRoot:   laneRoot,
+		WorkDir:    root,
+		ExecID:     "e",
+	}, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := runIn(t, env, nil, "bash", "-c", `printf '%s|%s' "$TILLR_REPO_COMMON_DIR" "$TILLR_LANE_ROOT"`)
+	if code != 0 {
+		t.Fatalf("bash exit %d: %s", code, stderr)
+	}
+	want := canonicalPath(gitDir) + "|" + canonicalPath(laneRoot)
+	if out != want {
+		t.Fatalf("native child pins = %q, want %q", out, want)
+	}
+}
+
 func TestInstallLaneShimsBinMode(t *testing.T) {
 	root := t.TempDir()
 	if _, err := InstallLaneShims(LaneShimSpec{DurableDir: root, ExecID: "e"}, []string{"PATH=/usr/bin"}); err != nil {

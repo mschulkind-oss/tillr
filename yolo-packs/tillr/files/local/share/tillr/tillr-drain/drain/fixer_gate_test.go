@@ -959,6 +959,12 @@ func TestFixerGateRefusalSplitting(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "fixer", "b.go"), []byte("package fixer\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "drain", "a_test.go"), []byte("package drain\n\nimport \"testing\"\n\nfunc TestOwnA(t *testing.T) {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "fixer", "b_test.go"), []byte("package fixer\n\nimport \"testing\"\n\nfunc TestOtherB(t *testing.T) {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		runGit(t, f.root, "add", "tools/tillr-drain")
 		runGit(t, f.root, "commit", "-m", "add go.mod and packages")
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
