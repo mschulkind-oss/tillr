@@ -50,12 +50,17 @@ type RefusalPayload struct {
 	Attempt                    int                      `json:"attempt,omitempty"`
 	PostLandingAttempt         int                      `json:"post_landing_attempt,omitempty"`
 	ConsecutiveRefusalAttempts int                      `json:"consecutive_refusal_attempts,omitempty"`
-	ItemID                     string                   `json:"item_id,omitempty"`
-	LaneID                     string                   `json:"lane_id,omitempty"`
-	TickID                     string                   `json:"tick_id,omitempty"`
-	RedSHA                     string                   `json:"red_sha,omitempty"`
-	FailingChecks              []string                 `json:"failing_checks,omitempty"`
-	FixerItem                  string                   `json:"fixer_item,omitempty"`
+	// Seat is the seat the refused run was dispatched to, and DispatchReason says why that
+	// dispatch happened (a split-call assessment, a conflict answer, or an ordinary build), so
+	// an operator can tell a repeated build from a repeated assessment.
+	Seat           string   `json:"seat,omitempty"`
+	DispatchReason string   `json:"dispatch_reason,omitempty"`
+	ItemID         string   `json:"item_id,omitempty"`
+	LaneID         string   `json:"lane_id,omitempty"`
+	TickID         string   `json:"tick_id,omitempty"`
+	RedSHA         string   `json:"red_sha,omitempty"`
+	FailingChecks  []string `json:"failing_checks,omitempty"`
+	FixerItem      string   `json:"fixer_item,omitempty"`
 	// RepairedChecks names the check IDs a refused fixer item was repairing.
 	RepairedChecks     []storelog.RepairedCheck    `json:"repaired_checks,omitempty"`
 	DefectItem         string                      `json:"defect_item,omitempty"`

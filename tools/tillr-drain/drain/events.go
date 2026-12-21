@@ -503,8 +503,30 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	return nil
 }
 
+// refusalDispatchReason names why the refused run was dispatched, from the candidate's
+// own fields: a split-call assessment, a conflict answer, a rewrite call, a filing read, a
+// trunk fix, or otherwise an ordinary build.
+func refusalDispatchReason(candidate Candidate) string {
+	switch {
+	case candidate.SplitCall != nil:
+		return "split-call assessment"
+	case candidate.BlockConflict != nil:
+		return "conflict answer"
+	case candidate.RewriteCall != nil:
+		return "rewrite call"
+	case candidate.FilingRead:
+		return "filing read"
+	case candidate.TrunkFixer != nil:
+		return "trunk fix"
+	default:
+		return "build"
+	}
+}
+
 func (l *Loop) annotateRefusalAttempts(ctx context.Context, candidate Candidate, payload *refusalPayload) error {
 	payload.ConsecutiveRefusalAttempts = 1
+	payload.Seat = candidate.Seat
+	payload.DispatchReason = refusalDispatchReason(candidate)
 	payload.Attempt = drainmodel.AttemptFromRunID(candidate.ItemID, candidate.RunID)
 	if candidate.Request != nil {
 		if candidate.Request.Attempt > 0 {

@@ -211,7 +211,22 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	now = now.Add(18 * time.Hour)
 	fifthRun := fmt.Sprintf("run-%s-a5-n1", incidentItem)
 	appendAllocate(fifthRun, incidentItem, "plan", "lane-5", 5, now)
-	appendRefusal(fifthRun, incidentItem, "gate", 5, 5, now)
+	// The refusal carries the seat and dispatch reason, so the alert tells a repeated
+	// split-call assessment from a repeated build.
+	fifthBody, err := json.Marshal(map[string]any{
+		"run_id": fifthRun, "item_id": incidentItem, "step": "gate", "detail": "same gate",
+		"attempt": 5, "post_landing_attempt": 5, "consecutive_refusal_attempts": 5,
+		"seat": "designer", "dispatch_reason": "split-call assessment",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "drain.refusal", ObjectType: "run", ObjectID: &fifthRun, At: now, Payload: fifthBody})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != incidentItem || first[0].Bundle.Severity != "warning" {
 		t.Fatalf("want one warning notice for %s on 5th attempt, got %+v", incidentItem, first)
@@ -220,7 +235,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	checkText := strings.Join(guidance.Check, " ")
 	doText := strings.Join(guidance.Do, " ")
 	allGuidanceLower := strings.ToLower(guidance.Summary + "\n" + checkText + "\n" + doText)
-	for _, want := range []string{incidentItem, "attempt 5", fifthRun} {
+	for _, want := range []string{incidentItem, "attempt 5", fifthRun, "seat designer", "dispatch split-call assessment"} {
 		if !strings.Contains(guidance.Summary, want) {
 			t.Fatalf("summary %q does not name %q", guidance.Summary, want)
 		}

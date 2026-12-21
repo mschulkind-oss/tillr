@@ -43,7 +43,7 @@ clear_when = '(event.kind == "land.landing" and event.result == "landed") or eve
 fingerprint = ["consecutive_refusal_attempts"]
 
 [rule.guidance]
-summary = "{{subject}} reached attempt {{event.post_landing_attempt}} with repeated refusal {{event.consecutive_refusal_attempts}} ({{event.object_id}}) without landing"
+summary = "{{subject}} reached attempt {{event.post_landing_attempt}} with repeated refusal {{event.consecutive_refusal_attempts}} ({{event.object_id}}) without landing; seat {{event.seat}}, dispatch {{event.dispatch_reason}}"
 check = [
   "Run tillr drain why {{subject}} --store <path> and inspect the run records, refusals, obstacles, and gate verdicts for {{subject}} (and .tillr/loop/run-* logs for the previous attempts) to read why each previous attempt ended on the same failed result."
 ]
