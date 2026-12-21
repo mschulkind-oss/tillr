@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -45,6 +46,16 @@ func TestAConflictsDesignDispatchNamesTheAttemptOfItsRun(t *testing.T) {
 // A landing repair carries its parent's run ID plus a suffix, but settles under its
 // own attempt. A design redispatch must not use that attempt for a second settlement.
 func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) {
+	t.Run("review-progress-leaves-room-for-design", func(t *testing.T) {
+		conflictDesignAfterLandingRepair(t, 8)
+	})
+	t.Run("five-non-converging-attempts-hold-before-design", func(t *testing.T) {
+		conflictDesignAfterLandingRepair(t, 6)
+	})
+}
+
+func conflictDesignAfterLandingRepair(t *testing.T, passedReviewAttempt int) {
+	t.Helper()
 	ctx := context.Background()
 	f, l := designSeatFixture(t)
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -61,11 +72,9 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 				return err
 			}
 		}
-		// These terminal rows exist to exercise high ordinal allocation, not to model
-		// an item that actually exhausted ten retries without progress. A passed review
-		// check resets the retry generation; otherwise the production circuit breaker
-		// correctly holds the fixture before its collision assertions run.
-		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome, seat) VALUES(?, 6, 'check', ?, 'passed', 'review')`, id, attemptRunID(id, 6)); err != nil {
+		// The high ordinals exercise allocation. Only the runs after the passing review
+		// check count toward the current non-convergence streak.
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome, seat) VALUES(?, ?, 'check', ?, 'passed', 'review')`, id, passedReviewAttempt, attemptRunID(id, passedReviewAttempt)); err != nil {
 			return err
 		}
 		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-first", ItemID: id, RunID: attemptRunID(id, 10),
@@ -90,17 +99,28 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 		return p.decision
 	}
 
+	charged := 10 - passedReviewAttempt
+	requireConflictBreaker(t, f, id, charged, 0, "", "")
 	p := decisionFor(t, l, id)
-	if d := p.decision; d.Action != ActionDispatch || d.Reason != ReasonConflictAnswered || d.Attempt != 11 {
+	answered, _ := conflictOf(t, f, id)
+	if d := p.decision; d.Action != ActionDispatch || d.Reason != ReasonConflictAnswered || d.Attempt != 11 || d.ConflictID != answered.ConflictID || answered.WaitingOn != "build" {
 		t.Fatalf("not the answered worker's dispatch: %+v", d)
 	}
 	worker := claim(p).Decision
 	settle(worker.RunRequest)
+	trip := ""
+	if passedReviewAttempt == 6 {
+		trip = "non-converging"
+	}
+	requireConflictBreaker(t, f, id, charged+1, 0, trip, "")
 	// Start where the squash-conflict handler hands the lane to its inline repair.
 	// The worker has been judged; its row counts for repair allocation, not for priors.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, judgeRequestKind, worker.RunRequest.RunID, struct{}{}, at)
 	})
+	// The judge-owned terminal row no longer consumes a breaker slot, but the
+	// ordinal allocator must not reuse its attempt number.
+	requireConflictBreaker(t, f, id, charged, 0, "", "")
 	ordinal, err := l.nextItemAttempt(ctx, id)
 	if err != nil || ordinal != 12 {
 		t.Fatalf("repair attempt = %d, err=%v", ordinal, err)
@@ -123,11 +143,24 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 	})
 
 	p = decisionFor(t, l, id)
-	if d := p.decision; d.Action != ActionDispatch || d.Reason != ReasonConflictDesign {
+	c, _ := conflictOf(t, f, id)
+	if c.Status != "raised" || c.WaitingOn != "design" || c.RunID != req.RunID || p.decision.ConflictID != c.ConflictID {
+		t.Fatalf("repair conflict lost its design mover: conflict=%+v decision=%+v", c, p.decision)
+	}
+	if passedReviewAttempt == 6 {
+		cb := requireConflictBreaker(t, f, id, 5, 0, "non-converging", "")
+		if d := p.decision; d.Action != ActionHold || d.Reason != cb.Reason() || d.SupersedesRunID != req.RunID || d.RunRequest != nil {
+			t.Fatalf("non-convergence must preempt the persisted design route: %+v", d)
+		}
+		return
+	}
+	requireConflictBreaker(t, f, id, 3, 0, "", "")
+	if d := p.decision; d.Action != ActionDispatch || d.Reason != ReasonConflictDesign || d.Seat != "design" {
 		t.Fatalf("not the design redispatch: %+v", d)
 	}
 	design := claim(p).Decision
 	settled := settle(design.RunRequest)
+	requireConflictBreaker(t, f, id, 4, 0, "", "")
 	if design.Attempt != 13 || settled.DecisionID == repaired.DecisionID {
 		t.Fatalf("design reused the repair attempt: repair=%s design=%s", repaired.DecisionID, settled.DecisionID)
 	}
@@ -147,6 +180,20 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 		}
 		return err
 	})
+}
+
+func requireConflictBreaker(t *testing.T, f refusalLoopFixture, id string, total, failed int, trippedBy, resetRun string) runhistory.CircuitBreakerState {
+	t.Helper()
+	var cb runhistory.CircuitBreakerState
+	fixtureRead(t, f, func(r *store.Reader) error {
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{id})
+		cb = states[id]
+		return err
+	})
+	if cb.ItemID != id || cb.TotalAttempts != total || cb.FailedAttempts != failed || cb.Tripped != (trippedBy != "") || cb.TrippedBy != trippedBy || cb.Reset.SupersededRunID != resetRun || (cb.Reset.AtMS != 0) != (resetRun != "") {
+		t.Fatalf("breaker for %s = %+v, want %d total, %d failed, trip %q, reset %q", id, cb, total, failed, trippedBy, resetRun)
+	}
+	return cb
 }
 
 // A planned decision whose id the store already holds with other columns holds that one

@@ -138,17 +138,44 @@ func TestAMissingActorOnAChangedBlockGoesBackToTheDesignSeat(t *testing.T) {
 	raisedForDesign(t, f, l, second, DesignNextActorField)
 }
 
-// Gate refusals go back even when the same evidence repeats.
+// Identical design gate evidence still routes back to design; that routing does not
+// grant another dispatch once the item's independent retry breaker is full.
 func TestADesignGateRefusalReturnsEvenWhenEvidenceRepeats(t *testing.T) {
 	f, l := designConflictFixture(t)
-	for _, evidence := range []string{"gate:go-test=a", "gate:go-test=b", "gate:lint=c"} {
+	const id = "item-a"
+	requireConflictBreaker(t, f, id, 1, 0, "", "")
+	for i, evidence := range []string{"gate:go-test=a", "gate:go-test=b", "gate:go-test=b"} {
 		design := endDesignRunWith(t, f, l, RefusalGate, "", evidence)
 		settleDesign(t, l)
+		requireConflictBreaker(t, f, id, i+2, i+1, "", "")
 		raisedForDesign(t, f, l, design, "was refused at the gate")
 	}
-	again := endDesignRunWith(t, f, l, RefusalGate, "", "gate:go-test=b")
+
+	// A reclaimed lease is acquitted rather than pushing the item over either limit.
+	reclaimed := endDesignRun(t, f, l, "reclaimed")
 	settleDesign(t, l)
-	raisedForDesign(t, f, l, again, "was refused at the gate")
+	requireConflictBreaker(t, f, id, 4, 3, "", "")
+	if c, _ := conflictOf(t, f, id); c.Status != "raised" || c.WaitingOn != "design" || !strings.Contains(c.Text, reclaimed) {
+		t.Fatalf("reclaimed design run did not return to design: %+v", c)
+	}
+
+	last := endDesignRunWith(t, f, l, RefusalGate, "", "gate:lint=c")
+	settleDesign(t, l)
+	cb := requireConflictBreaker(t, f, id, 5, 4, "attempts", "")
+	c, _ := conflictOf(t, f, id)
+	if c.Status != "raised" || c.WaitingOn != "design" || !strings.Contains(c.Text, last) {
+		t.Fatalf("the gate refusal did not persist its design route: %+v", c)
+	}
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != cb.Reason() || d.ConflictID != c.ConflictID || d.SupersedesRunID != last || d.RunRequest != nil {
+		t.Fatalf("the breaker did not preempt the persisted design route: %+v", d)
+	}
+
+	// Only an explicit authorization resets the charged generation.
+	if _, err := retryDesignRun(t, f, l, last); err != nil {
+		t.Fatalf("explicit retry after the breaker: %v", err)
+	}
+	requireConflictBreaker(t, f, id, 0, 0, "", last)
+	raisedForDesign(t, f, l, last, "raised the conflict again")
 }
 
 // A blocked report that names no actor, settled by reportedBlock, is the same missing
