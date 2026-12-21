@@ -364,7 +364,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			if paused {
 				continue
 			}
-			finished, err := WorkCurrentNodeTerminal(r, work)
+			finished, err := WorkCurrentNodeHandedOff(r, work)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -433,7 +433,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		// item-directory run (including implicit single-worker@v1) whose
 		// settlement has not yet recorded its outcome or backend window. An
 		// expired lease without a terminal record does not hold a slot.
-		finished, err := WorkCurrentNodeTerminal(r, work)
+		finished, err := WorkCurrentNodeHandedOff(r, work)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1059,6 +1059,41 @@ func WorkCurrentNodeTerminal(r *store.Reader, work *PendingWork) (bool, error) {
 		}
 	}
 	return sawRequest, nil
+}
+
+// WorkCurrentNodeHandedOff reports whether every current workflow node has a terminal
+// record that ended without a timeout, interruption, failed start, or reclaimed lease,
+// so an unleased item may still hand off to its next node. Such a node has no live
+// handoff: holding a pool berth for it would starve dispatch.
+func WorkCurrentNodeHandedOff(r *store.Reader, work *PendingWork) (bool, error) {
+	if work == nil {
+		return false, nil
+	}
+	sawRequest := false
+	for _, node := range ParallelNodes(work.Decision) {
+		if node.RunRequest == nil {
+			continue
+		}
+		sawRequest = true
+		rec, err := runhistory.TerminalRecord(r, node.RunRequest.RunID)
+		if err != nil {
+			return false, err
+		}
+		if rec == nil || endedWithoutHandoff(rec) {
+			return false, nil
+		}
+	}
+	return sawRequest, nil
+}
+
+// endedWithoutHandoff reports whether a terminal run record ended in a state that
+// cannot be followed by the next workflow node.
+func endedWithoutHandoff(rec *run.Record) bool {
+	switch rec.State {
+	case run.StateTimedOut, run.StateInterrupted, run.StateFailedToStart:
+		return true
+	}
+	return rec.EndCause == run.EndLeaseReclaimed
 }
 
 func WorkflowHasOutgoingEdge(d Decision) bool {
@@ -1929,7 +1964,7 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 		if paused {
 			continue
 		}
-		finished, err := WorkCurrentNodeTerminal(r, work)
+		finished, err := WorkCurrentNodeHandedOff(r, work)
 		if err != nil {
 			return nil, err
 		}
