@@ -48,12 +48,16 @@ type liveWorkerProcess struct {
 // a live run face (IsRunFaceArgv), that face's PID wins over adapters and children;
 // ties break to the lowest PID.
 func LiveRunWorkerPIDs(storePath string) (map[string]int, error) {
+	return liveRunWorkerPIDsAt(storePath, "/proc")
+}
+
+func liveRunWorkerPIDsAt(storePath, procRoot string) (map[string]int, error) {
 	resolved, err := ProcessStoreIdentity(storePath)
 	if err != nil {
 		return nil, err
 	}
 	ProcScans.Add(1)
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		// A system without procfs (macOS) has no process table, so no worker process can be live.
 		return map[string]int{}, nil
@@ -80,7 +84,7 @@ func LiveRunWorkerPIDs(storePath string) (map[string]int, error) {
 		if start == "" {
 			continue
 		}
-		dir := filepath.Join("/proc", entry.Name())
+		dir := filepath.Join(procRoot, entry.Name())
 		env, err := RunProcessEnvironment(dir, uid)
 		if ProcessGone(err) {
 			continue

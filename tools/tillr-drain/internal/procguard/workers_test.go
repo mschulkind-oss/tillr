@@ -101,6 +101,22 @@ func startMarkedProcess(t *testing.T, storePath, runID string) *exec.Cmd {
 	return cmd
 }
 
+func TestLiveRunWorkerPIDsMissingProcRootIsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	if err := os.WriteFile(storePath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := liveRunWorkerPIDsAt(storePath, filepath.Join(dir, "missing-proc"))
+	if err != nil {
+		t.Fatalf("missing proc root: %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Fatalf("missing proc root returned %#v, want empty map", got)
+	}
+}
+
 func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

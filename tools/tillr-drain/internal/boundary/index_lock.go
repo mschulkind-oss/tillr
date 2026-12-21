@@ -3,6 +3,7 @@ package boundary
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,6 +108,9 @@ func ClearStaleIndexLock(
 // tell, and says so. A process this user cannot inspect is not this user's git.
 func lockHolders(path string, roots []string) ([]int, error) {
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return []int{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reading /proc: %w", err)
 	}

@@ -95,6 +95,9 @@ func LiveRunProcessIDs(storePath string) (live, faces map[string]bool, err error
 		return nil, nil, err
 	}
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]bool{}, map[string]bool{}, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}

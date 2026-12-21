@@ -179,6 +179,9 @@ func markedRunProcesses(path, id string, here *LoopOwner, facesOnly bool) ([]*Ru
 		return nil, err
 	}
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

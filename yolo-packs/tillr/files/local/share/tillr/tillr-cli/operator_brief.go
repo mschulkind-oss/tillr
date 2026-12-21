@@ -479,6 +479,9 @@ func populateWorkersFromOS(storePath string, brief *operatorBrief) {
 		return
 	}
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
 	if err != nil {
 		return
 	}

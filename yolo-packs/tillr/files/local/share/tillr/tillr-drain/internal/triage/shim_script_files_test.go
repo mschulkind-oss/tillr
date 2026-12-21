@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -138,7 +139,15 @@ func TestShimRefusesScriptFileWholeSuiteRuns(t *testing.T) {
 		}
 		t.Run(c.command, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command("sh", "-c", c.command)
+			command := c.command
+			// dash does not forward operands after the filename of the . builtin like bash does.
+			// Set the shell's positional parameters first; an argument-less source keeps them
+			// unchanged, so the test exercises the same script without depending on that shell
+			// extension.
+			if strings.HasPrefix(command, ". ./pkgs.sh ") {
+				command = "set -- " + strings.TrimPrefix(command, ". ./pkgs.sh ") + "; . ./pkgs.sh"
+			}
+			cmd := exec.Command("sh", "-c", command)
 			cmd.Dir = root
 			cmd.Env = []string{
 				"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),

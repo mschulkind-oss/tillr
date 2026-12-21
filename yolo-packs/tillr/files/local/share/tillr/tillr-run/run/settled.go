@@ -433,6 +433,9 @@ func groupCPU(pgid int) (string, error) {
 
 func groupCPUWithStat(pgid int, readStat func(string) ([]byte, error)) (string, error) {
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

@@ -472,6 +472,9 @@ func (l *Loop) gateRestartWith(ctx context.Context, result *LoopResult, stopChec
 // their parent PID, but the old image's exec.Cmd waiters no longer exist.
 func inheritedChildren() []int {
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return nil
 	}

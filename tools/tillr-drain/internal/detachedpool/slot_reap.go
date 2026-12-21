@@ -1,6 +1,7 @@
 package detachedpool
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +21,9 @@ func reapSlotProcessGroups(slotDir string) {
 		slotDir = resolved
 	}
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
 	if err != nil {
 		return
 	}

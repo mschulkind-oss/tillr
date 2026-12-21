@@ -1376,6 +1376,9 @@ func liveRunProcesses(storePath string) (map[string]int, error) {
 		resolved = abs
 	}
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]int{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

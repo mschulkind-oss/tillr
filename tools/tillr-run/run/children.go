@@ -65,6 +65,9 @@ type execMark struct {
 
 func snapshotSelfChildren() map[int]bool {
 	entries, err := os.ReadDir("/proc")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return nil
 	}
