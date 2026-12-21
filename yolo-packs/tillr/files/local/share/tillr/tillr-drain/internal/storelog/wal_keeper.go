@@ -145,12 +145,24 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 	if p.BeforeCheckpoint != nil {
 		p.BeforeCheckpoint()
 	}
-	c, err := p.Owner.Checkpoint(ctx)
-	if p.AfterCheckpoint != nil {
-		p.AfterCheckpoint(c)
-	}
-	if err != nil {
-		return err
+	var c store.Checkpointed
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		c, err = p.Owner.Checkpoint(ctx)
+		if p.AfterCheckpoint != nil {
+			p.AfterCheckpoint(c)
+		}
+		if err != nil {
+			return err
+		}
+		// A missed restart with no in-process read in the way usually means a writer
+		// committed between the bulk checkpoint and the restart probe. The owner has
+		// already fenced its reads, so one immediate second cycle is the same bounded
+		// operation rather than another heartbeat a minute later. Fence timeouts and
+		// explicit SQLite busy answers remain visible to the caller and normal backoff.
+		if c.Restarted || c.WriterBusy || c.PinBusy || c.FenceTimedOut || len(c.OpenReads) != 0 {
+			break
+		}
 	}
 	var consecutive int
 	if p.RecordState != nil {

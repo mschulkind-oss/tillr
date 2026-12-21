@@ -2409,6 +2409,189 @@ func localHoldVersion(r *store.Reader, itemID string) (string, error) {
 	return readItemContentVersion(r, schema, itemID)
 }
 
+type localHoldSnapshot struct {
+	holds      map[string]heldItem
+	updatedAt  map[string]int64
+	versions   map[string]string
+	retryAt    map[string]int64
+	restoredAt map[string]int64
+	dropped    map[string]heldItem
+}
+
+// readLocalHoldSnapshot loads every input used by heldFor in a bounded set of queries.
+// Planning reuses this one snapshot in both read transactions instead of issuing several
+// queries per held item while the checkpoint fence is held.
+func (l *Loop) readLocalHoldSnapshot(r *store.Reader) (*localHoldSnapshot, error) {
+	l.mu.Lock()
+	holds := make(map[string]heldItem, len(l.held))
+	for id, hold := range l.held {
+		holds[id] = hold
+	}
+	l.mu.Unlock()
+	s := &localHoldSnapshot{
+		holds:      holds,
+		updatedAt:  make(map[string]int64, len(holds)),
+		versions:   make(map[string]string, len(holds)),
+		retryAt:    make(map[string]int64, len(holds)),
+		restoredAt: make(map[string]int64, len(holds)),
+		dropped:    make(map[string]heldItem),
+	}
+	if len(holds) == 0 {
+		return s, nil
+	}
+
+	rows, err := r.Query(`SELECT item_id, updated_at FROM items`)
+	if err != nil {
+		return nil, readFailure(err)
+	}
+	for rows.Next() {
+		var id string
+		var at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			rows.Close()
+			return nil, readFailure(err)
+		}
+		if _, ok := holds[id]; ok {
+			s.updatedAt[id] = at
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, readFailure(err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, readFailure(err)
+	}
+
+	needVersions := false
+	needRetries := false
+	lanes := make(map[string]bool)
+	for _, hold := range holds {
+		needVersions = needVersions || hold.contentVersion != ""
+		needRetries = needRetries || strings.HasPrefix(hold.reason, ReasonStagingFailed)
+		if lane, ok := strings.CutPrefix(hold.reason, ReasonStagingFailed+": "); ok && lane != "" {
+			lanes[lane] = true
+		}
+	}
+	if needVersions {
+		schema, err := readVersionSchema(r)
+		if err != nil {
+			return nil, readFailure(err)
+		}
+		versions, err := readAllItemContentVersions(r, schema)
+		if err != nil {
+			return nil, readFailure(err)
+		}
+		for id := range holds {
+			if hold := holds[id]; hold.contentVersion != "" {
+				s.versions[id] = versions[id]
+			}
+		}
+	}
+	if needRetries {
+		var hasRetries bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retries')`).Scan(&hasRetries); err != nil {
+			return nil, readFailure(err)
+		}
+		if hasRetries {
+			rows, err := r.Query(`SELECT item_id, MAX(requested_at) FROM retries GROUP BY item_id`)
+			if err != nil {
+				return nil, readFailure(err)
+			}
+			for rows.Next() {
+				var id string
+				var at int64
+				if err := rows.Scan(&id, &at); err != nil {
+					rows.Close()
+					return nil, readFailure(err)
+				}
+				if _, ok := holds[id]; ok {
+					s.retryAt[id] = at
+				}
+			}
+			if err := rows.Close(); err != nil {
+				return nil, readFailure(err)
+			}
+			if err := rows.Err(); err != nil {
+				return nil, readFailure(err)
+			}
+		}
+	}
+	if len(lanes) > 0 {
+		rows, err := r.Query(`SELECT object_id, MAX(ts) FROM events WHERE kind = ? AND object_type = 'lane' GROUP BY object_id`, laneRestoredKind)
+		if err != nil {
+			return nil, readFailure(err)
+		}
+		for rows.Next() {
+			var lane string
+			var at int64
+			if err := rows.Scan(&lane, &at); err != nil {
+				rows.Close()
+				return nil, readFailure(err)
+			}
+			if lanes[lane] {
+				s.restoredAt[lane] = at
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, readFailure(err)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, readFailure(err)
+		}
+	}
+	return s, nil
+}
+
+func (s *localHoldSnapshot) heldFor(itemID string) (string, bool, error) {
+	hold, held := s.holds[itemID]
+	if !held {
+		return "", false, nil
+	}
+	drop := func() (string, bool, error) {
+		s.dropped[itemID] = hold
+		delete(s.holds, itemID)
+		return "", false, nil
+	}
+	if hold.contentVersion != "" {
+		if version, ok := s.versions[itemID]; !ok || version != hold.contentVersion {
+			if !ok {
+				return "", false, readFailure(sql.ErrNoRows)
+			}
+			return drop()
+		}
+	} else if updatedAt, ok := s.updatedAt[itemID]; ok && updatedAt > hold.at.UnixMilli() {
+		return drop()
+	}
+	if strings.HasPrefix(hold.reason, ReasonStagingFailed) {
+		if s.retryAt[itemID] > hold.at.UnixMilli() {
+			return drop()
+		}
+		if lane, ok := strings.CutPrefix(hold.reason, ReasonStagingFailed+": "); ok && s.restoredAt[lane] > hold.at.UnixMilli() {
+			return drop()
+		}
+	}
+	return hold.reason, true, nil
+}
+
+func (l *Loop) applyLocalHoldSnapshot(s *localHoldSnapshot) {
+	if len(s.dropped) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, observed := range s.dropped {
+		if current, ok := l.held[id]; !ok || current != observed {
+			continue
+		}
+		if lane, ok := strings.CutPrefix(observed.reason, ReasonStagingFailed+": "); ok {
+			delete(l.infraLines, id+"\x00"+lane)
+		} else if observed.reason == ReasonStagingFailed {
+			delete(l.infraLines, id+"\x00")
+		}
+		delete(l.held, id)
+	}
+}
+
 // heldFor drops the hold on a content edit, not a rerank.
 func (l *Loop) heldFor(r *store.Reader, itemID string) (string, bool, error) {
 	l.mu.Lock()
