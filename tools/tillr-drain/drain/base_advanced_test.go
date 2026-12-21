@@ -247,6 +247,24 @@ func TestValidateLandingOfferAndSettleBaseWithRefusedLaneStagedBase(t *testing.T
 	if rebasedFrom != origHead {
 		t.Fatalf("rebasedFrom = %s, want %s", rebasedFrom, origHead)
 	}
+
+	// A receipt cannot claim a different, off-HEAD rebase result even when the
+	// effective base and refused-staged lineage otherwise look valid.
+	rb, ok, err := trunkgreen.ReadRebasedBase(durableDir)
+	if err != nil || !ok {
+		t.Fatalf("ReadRebasedBase: ok=%v err=%v", ok, err)
+	}
+	rb.RebasedToHead = refusedStagedBase
+	forged, err := json.Marshal(rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(durableDir, trunkgreen.RebasedBaseFile), forged, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.settleRebasedBase(ctx, cand.LaneID, cand.ItemID, runID, targetSHA, time.Now().UTC()); err == nil {
+		t.Fatal("forged rebased_to_head outside HEAD was accepted")
+	}
 }
 
 func TestSettleRebasedBaseIgnoresOrphanedTrunkOverlapTarget(t *testing.T) {

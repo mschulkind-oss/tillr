@@ -622,7 +622,11 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 			staged := strings.TrimSpace(rb.StagedBaseSHA)
 			eff := strings.TrimSpace(rb.EffectiveBaseSHA)
 			nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
-			staleStaged := staged != "" && eff != "" && !l.isCommitAncestor(ctx, worktree, staged, eff)
+			itemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
+			validRefusedRestage := staged != "" && eff != "" && itemBase != "" &&
+				(itemBase == eff || l.isCommitAncestor(ctx, worktree, itemBase, staged)) &&
+				l.isCommitAncestor(ctx, worktree, itemBase, eff)
+			staleStaged := staged != "" && eff != "" && !l.isCommitAncestor(ctx, worktree, staged, eff) && !validRefusedRestage
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
 			// A receipt whose effective base is not on the trunk tip was written before the trunk

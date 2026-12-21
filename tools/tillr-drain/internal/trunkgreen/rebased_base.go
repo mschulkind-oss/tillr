@@ -115,16 +115,47 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	}
 	curBase := readTrimmed(filepath.Join(laneDir, baseSHAFile))
 	curItemBase := readTrimmed(filepath.Join(laneDir, itemBaseSHAFile))
-	prevBase := strings.TrimSpace(rb.PreviousBaseSHA)
+	if curItemBase != "" {
+		if !isAncestor(ctx, worktree, curItemBase, "HEAD") {
+			return RebasedBaseSettlement{}, fmt.Errorf("item_base_sha %s is not an ancestor of HEAD", curItemBase)
+		}
+		if curItemBase != eff && (!isAncestor(ctx, worktree, curItemBase, staged) || !isAncestor(ctx, worktree, curItemBase, eff)) {
+			return RebasedBaseSettlement{}, fmt.Errorf("item_base_sha %s is not on the staged/effective base lineage", curItemBase)
+		}
+	}
+	previous := strings.TrimSpace(rb.PreviousBaseSHA)
+	if previous != "" {
+		if !gitObjectExists(ctx, worktree, previous+"^{commit}") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s previous_base_sha %s is not a valid commit", RebasedBaseFile, previous)
+		}
+		if !isAncestor(ctx, worktree, previous, eff) {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s previous_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, previous, eff)
+		}
+	}
+	if from := strings.TrimSpace(rb.RebasedFromHead); from != "" {
+		if !gitObjectExists(ctx, worktree, from+"^{commit}") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_from_head %s is not a valid commit", RebasedBaseFile, from)
+		}
+		if !isAncestor(ctx, worktree, staged, from) {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of rebased_from_head %s", RebasedBaseFile, staged, from)
+		}
+	}
+	if to := strings.TrimSpace(rb.RebasedToHead); to != "" {
+		if !gitObjectExists(ctx, worktree, to+"^{commit}") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_to_head %s is not a valid commit", RebasedBaseFile, to)
+		}
+		if !isAncestor(ctx, worktree, to, "HEAD") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_to_head %s is not an ancestor of HEAD", RebasedBaseFile, to)
+		}
+	}
 	if !isAncestor(ctx, worktree, staged, eff) {
-		// A restage after a refused landing pins staged_base_sha at the refused lane
-		// commit (not on trunk), while tillr-run lane-rebase uses item_base_sha as
-		// the lineage boundary below both the pinned commit and effective_base_sha.
-		// Once settled to eff (including after multiple in-run rebases), curItemBase == eff
-		// keeps subsequent calls idempotent.
-		validRefusedRestage := curItemBase == eff ||
-			(curItemBase != "" && isAncestor(ctx, worktree, curItemBase, staged) && isAncestor(ctx, worktree, curItemBase, eff)) ||
-			(prevBase != "" && isAncestor(ctx, worktree, prevBase, staged) && isAncestor(ctx, worktree, prevBase, eff))
+		// A refused lane can be restaged from its off-trunk commit. The item's base
+		// must prove the shared lineage, and the receipt must bind that staged tip to
+		// the HEAD which was actually rebased. PreviousBaseSHA alone is not authority.
+		validRefusedRestage := curItemBase != "" &&
+			(curItemBase == eff || isAncestor(ctx, worktree, curItemBase, staged)) &&
+			isAncestor(ctx, worktree, curItemBase, eff) &&
+			(strings.TrimSpace(rb.RebasedFromHead) == "" || isAncestor(ctx, worktree, staged, strings.TrimSpace(rb.RebasedFromHead)))
 		if !validRefusedRestage {
 			return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
 		}
