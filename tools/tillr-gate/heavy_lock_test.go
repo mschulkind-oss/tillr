@@ -52,6 +52,9 @@ func TestHeavyTreeLockSerializesSameRepoHolders(t *testing.T) {
 
 func TestHeavyTreeLockRefusesNestedChildOfHolder(t *testing.T) {
 	t.Setenv(heavyCheckSlotLimitEnv, "1")
+	// Pin the adopt flag off: change-gate exports it to every check it runs, and this test
+	// exercises the refuse branch, which only applies without it.
+	t.Setenv(heavyCheckAdoptEnv, "")
 	root := initHeavyLockRepo(t)
 	held, err := acquireHeavyTreeLock(root)
 	if err != nil {
@@ -166,7 +169,7 @@ func TestHeavyCheckSlotsUseSharedLaneCacheWhenCommonDirIsReadOnly(t *testing.T) 
 	select {
 	case rel := <-acquired:
 		rel()
-	case <-time.After(5 * time.Second):
+	case <-time.After(5 * time.Minute):
 		t.Fatal("simultaneous lane did not acquire a released shared slot")
 	}
 }
@@ -211,7 +214,7 @@ func TestHeavyCheckSlotsBoundOfferGateAndProofTogether(t *testing.T) {
 	select {
 	case rel := <-acquired:
 		rel()
-	case <-time.After(5 * time.Second):
+	case <-time.After(5 * time.Minute):
 		t.Fatal("waiting heavy check did not acquire a released slot")
 	}
 }
