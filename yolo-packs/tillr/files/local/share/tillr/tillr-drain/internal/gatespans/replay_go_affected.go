@@ -426,8 +426,9 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 	}
 	var stderr drainmodel.StderrTail
 	var combined bytes.Buffer
-	cmd.Stdout = &combined
-	cmd.Stderr = io.MultiWriter(&combined, &stderr)
+	lockedCombined := &drainmodel.LockedWriter{W: &combined}
+	cmd.Stdout = lockedCombined
+	cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 	onStart, onEnd := cfg.checkHooks(ctx)
 	runErr := RunCheckGroupStarted(cmd, onStart)
 	if onEnd != nil {
@@ -526,8 +527,9 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 		}
 		var combined bytes.Buffer
 		var stderr drainmodel.StderrTail
-		cmd.Stdout = &combined
-		cmd.Stderr = io.MultiWriter(&combined, &stderr)
+		lockedCombined := &drainmodel.LockedWriter{W: &combined}
+		cmd.Stdout = lockedCombined
+		cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 		onStart, onEnd := cfg.checkHooks(ctx)
 		runErr := RunCheckGroupStarted(cmd, onStart)
 		if onEnd != nil {
@@ -612,8 +614,9 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 				return false, combined.String(), err
 			}
 			var stderr drainmodel.StderrTail
-			cmd.Stdout = &combined
-			cmd.Stderr = io.MultiWriter(&combined, &stderr)
+			lockedCombined := &drainmodel.LockedWriter{W: &combined}
+			cmd.Stdout = lockedCombined
+			cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 			onStart, onEnd := cfg.checkHooks(ctx)
 			runErr := RunCheckGroupStarted(cmd, onStart)
 			if onEnd != nil {

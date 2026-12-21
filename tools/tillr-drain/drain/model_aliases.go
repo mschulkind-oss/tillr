@@ -28,6 +28,7 @@ type (
 	LaneCPUSummary       = drainmodel.LaneCPUSummary
 	LaneCPUAccumulator   = drainmodel.LaneCPUAccumulator
 	stderrTail           = drainmodel.StderrTail
+	lockedWriter         = drainmodel.LockedWriter
 	runPinError          = drainmodel.RunPinError
 	landingCallChoice    = drainmodel.LandingCallChoice
 )

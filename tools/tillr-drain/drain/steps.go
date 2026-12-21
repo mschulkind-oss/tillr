@@ -2396,8 +2396,9 @@ func (s *ProcessSteps) replayOnce(ctx context.Context, candidate Candidate, rev 
 		var stdout bytes.Buffer
 		var stderr stderrTail
 		var combined bytes.Buffer
-		cmd.Stdout = io.MultiWriter(&combined, &stdout)
-		cmd.Stderr = io.MultiWriter(&combined, &stderr)
+		lockedCombined := &lockedWriter{W: &combined}
+		cmd.Stdout = io.MultiWriter(lockedCombined, &stdout)
+		cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 		replayStarted := time.Now().UnixMilli()
 		runErr := runCheckGroupStarted(cmd, func(pid int) {
 			storelog.UpdateReplayMetaPGID(metaPath, pid)
