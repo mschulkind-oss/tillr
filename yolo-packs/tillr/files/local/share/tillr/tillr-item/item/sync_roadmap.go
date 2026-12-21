@@ -106,12 +106,23 @@ func skippedOpenRoadmapEntries(docs []SyncDocument, selected []string) []SyncSki
 			matches := roadmapLinkEntry.FindAllStringSubmatch(text, -1)
 			for _, match := range matches {
 				target := roadmapLink(doc.Path, match[2])
+				if target == "" {
+					continue
+				}
+				title := strings.TrimSpace(match[1])
+				if !strings.HasSuffix(target, ".md") {
+					out = append(out, SyncSkippedRoadmapEntry{
+						Roadmap: doc.Path, Heading: heading, Line: line, Title: title,
+						Path: target, Reason: "unsupported-target",
+					})
+					continue
+				}
 				targetDoc, ok := byPath[target]
 				if !ok || !isPlanningActionsNone(targetDoc.Content) {
 					continue
 				}
 				out = append(out, SyncSkippedRoadmapEntry{
-					Roadmap: doc.Path, Heading: heading, Line: line, Title: strings.TrimSpace(match[1]),
+					Roadmap: doc.Path, Heading: heading, Line: line, Title: title,
 					Path: target, Reason: "planning-actions-none",
 				})
 			}

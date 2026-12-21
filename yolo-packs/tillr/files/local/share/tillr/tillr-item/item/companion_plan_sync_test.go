@@ -395,17 +395,28 @@ func TestSyncReportsSkippedOpenRoadmapEntries(t *testing.T) {
 		"docs/design/foo-plan.md": "DECIDED",
 	})
 	docs := []item.SyncDocument{
-		doc("docs/roadmap.md", "# Roadmap\n\n## Next\n\n- Unlinked build: Fix the consumer drain.\n- [Foo plan](design/foo-plan.md)\n"),
+		doc("docs/roadmap.md", "# Roadmap\n\n## Next\n\n- Unlinked build: Fix the consumer drain.\n- [Foo plan](design/foo-plan.md)\n1. [Generate packet](../tools/generate-packet.mjs)\n"),
 		doc("docs/design/foo.md", "---\nstage: DECIDED\n---\n# Foo\n"),
 		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", "")),
 	}
 
 	report := syncWithIndex(t, s, idx, syncAt, docs...)
-	if report.SkippedRoadmapEntriesCount != 2 || len(report.SkippedRoadmapEntries) != 2 {
-		t.Fatalf("skipped roadmap entries = %d %+v, want 2", report.SkippedRoadmapEntriesCount, report.SkippedRoadmapEntries)
+	if report.SkippedRoadmapEntriesCount != 3 || len(report.SkippedRoadmapEntries) != 3 {
+		t.Fatalf("skipped roadmap entries = %d %+v, want 3", report.SkippedRoadmapEntriesCount, report.SkippedRoadmapEntries)
 	}
 	if report.SkippedRoadmapEntries[1].Title != "Foo plan" {
 		t.Fatalf("linked entry title = %q, want Foo plan", report.SkippedRoadmapEntries[1].Title)
+	}
+	unsupported := report.SkippedRoadmapEntries[2]
+	if unsupported.Title != "Generate packet" || unsupported.Path != "tools/generate-packet.mjs" || unsupported.Reason != "unsupported-target" {
+		t.Fatalf("unsupported target entry = %+v", unsupported)
+	}
+	dry, err := item.Sync(context.Background(), nil, nil, item.SyncInput{Documents: docs, Index: idx, At: syncAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dry.DryRun || dry.SkippedRoadmapEntriesCount != 3 || len(dry.SkippedRoadmapEntries) != 3 || dry.SkippedRoadmapEntries[2] != unsupported {
+		t.Fatalf("dry run skipped roadmap entries = %+v", dry.SkippedRoadmapEntries)
 	}
 	assertPersisted := func() {
 		t.Helper()
@@ -414,7 +425,7 @@ func TestSyncReportsSkippedOpenRoadmapEntries(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if len(entries) != 2 {
+			if len(entries) != 3 {
 				t.Fatalf("persisted skipped roadmap entries = %+v", entries)
 			}
 			return nil
@@ -428,9 +439,10 @@ func TestSyncReportsSkippedOpenRoadmapEntries(t *testing.T) {
 	assertPersisted()
 	got := item.SyncText(report, syncAt)
 	for _, want := range []string{
-		"skipped_roadmap_entries: 2",
+		"skipped_roadmap_entries: 3",
 		"skipped-roadmap-entry: docs/roadmap.md:5 (Next): Unlinked build: Fix the consumer drain.",
 		"planning-actions-none: docs/roadmap.md:6 (Next): docs/design/foo-plan.md",
+		"unsupported-target: docs/roadmap.md:7 (Next): tools/generate-packet.mjs",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("SyncText missing %q:\n%s", want, got)
