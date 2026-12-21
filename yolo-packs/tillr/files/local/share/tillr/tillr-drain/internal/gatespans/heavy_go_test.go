@@ -75,6 +75,11 @@ func TestDeclarationGoSuiteFailuresAndJudgeHeavySplitting(t *testing.T) {
 	dir, rev := initGatespansGitRepo(t)
 	laneRoot := t.TempDir()
 	scriptDir := t.TempDir()
+	// The reported tests must be declared by the package they fail in.
+	subTests := "package sub\n\nimport \"testing\"\n\nfunc TestAlpha(t *testing.T) {}\n\nfunc TestBeta(t *testing.T) {}\n\nfunc TestHung(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tools", "tillr-drain", "sub", "sub_test.go"), []byte(subTests), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Pinnable multi-case failure -> emits per-case go-test: checks with Reads: nil and per-test logs.
 	gatePin := writeFakeGateScript(t, scriptDir, `
@@ -243,5 +248,42 @@ func TestDeclarationGoSuiteFailuresKeepsMixedShardPackagesSeparate(t *testing.T)
 	}
 	if !slices.Contains(drainCases, sameName) {
 		t.Fatalf("same-name drain selector missing: %v", drainCases)
+	}
+}
+
+func TestDeclarationGoSuiteFailuresDoesNotClaimUndefinedTestByFooter(t *testing.T) {
+	dir, _ := initGatespansGitRepo(t)
+	const module = "github.com/mschulkind-oss/tillr-drain"
+	for _, d := range []string{"drain", "holdrules"} {
+		if err := os.MkdirAll(filepath.Join(dir, "tools", "tillr-drain", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tools", "tillr-drain", "drain", "dst_test.go"), []byte("package drain\n\nimport \"testing\"\n\nfunc TestDSTOnlyInDrain(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tools", "tillr-drain", "holdrules", "holdrules_test.go"), []byte("package holdrules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(name, body string) []HeavyCheck {
+		logPath := filepath.Join(t.TempDir(), name+".log")
+		if err := os.WriteFile(logPath, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return DeclarationGoSuiteFailures(context.Background(), "", dir, "go-test-tillr-drain", HeavyDeclaration{}, HeavyCheck{
+			CheckID: "go-test-tillr-drain", Result: "fail", LogRef: logPath,
+		})
+	}
+	// The drain footer is absent: the name must not be pinned to holdrules.
+	got := run("no-drain-footer", "=== RUN   TestDSTOnlyInDrain\n--- FAIL: TestDSTOnlyInDrain (0.01s)\nFAIL\nFAIL\t"+module+"/holdrules\t0.01s\n")
+	for _, c := range got {
+		if strings.HasSuffix(c.CheckID, "/holdrules:TestDSTOnlyInDrain") {
+			t.Fatalf("drain-only failure pinned to holdrules: %+v", got)
+		}
+	}
+	// With the drain footer after the bare FAIL, the name belongs to drain only.
+	got = run("drain-footer", "=== RUN   TestDSTOnlyInDrain\n--- FAIL: TestDSTOnlyInDrain (0.01s)\nFAIL\nFAIL\t"+module+"/drain\t0.01s\nok  \t"+module+"/holdrules\t0.01s\n")
+	if len(got) != 1 || got[0].CheckID != "go-test:tools/tillr-drain:"+module+"/drain:TestDSTOnlyInDrain" {
+		t.Fatalf("drain-footer selectors = %+v, want single drain:TestDSTOnlyInDrain", got)
 	}
 }

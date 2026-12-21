@@ -108,6 +108,7 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		pkgHasNamedFailure = map[string]bool{}
 		testHasPkg         = map[string]bool{}
 		pendingTests       []string
+		definedTests       = map[string]bool{}
 		pendingSeen        = map[string]bool{}
 		pendingOutput      = map[string][]string{}
 		pendingTimedOut    = map[string]string{}
@@ -244,6 +245,13 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 				for _, t := range pendingTests {
 					packages := shardPackages[t]
 					if len(packages) > 0 && !packages[pkg] {
+						remaining = append(remaining, t)
+						remainingSeen[t] = true
+						continue
+					}
+					if len(packages) == 0 && !definesGoTest(dir, candidates, pkg, t, definedTests) {
+						// An unattributed name belongs to a package that defines it.
+						// A footer for another package must not claim it.
 						remaining = append(remaining, t)
 						remainingSeen[t] = true
 						continue
@@ -685,4 +693,41 @@ func resolveGoModuleForPackage(dir string, candidates []goModuleCandidate, pkg s
 		}
 	}
 	return ""
+}
+
+// definesGoTest reports whether the package's directory declares a top-level
+// test function named test. Unknown packages answer true, keeping the
+// footer-order attribution for them.
+func definesGoTest(dir string, candidates []goModuleCandidate, pkg, test string, cache map[string]bool) bool {
+	mod := resolveGoModuleForPackage(dir, candidates, pkg)
+	if mod == "" {
+		return true
+	}
+	key := pkg + "\x00" + test
+	if v, ok := cache[key]; ok {
+		return v
+	}
+	var modPath string
+	for _, c := range candidates {
+		if c.dir == mod {
+			modPath = c.modulePath
+			break
+		}
+	}
+	suffix := strings.TrimPrefix(strings.TrimPrefix(pkg, modPath), "/")
+	pkgDir := filepath.Join(dir, mod, suffix)
+	decl := regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(test) + `\(`)
+	found := false
+	entries, _ := os.ReadDir(pkgDir)
+	for _, e := range entries {
+		if found || e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(pkgDir, e.Name()))
+		if err == nil && decl.Match(raw) {
+			found = true
+		}
+	}
+	cache[key] = found
+	return found
 }
