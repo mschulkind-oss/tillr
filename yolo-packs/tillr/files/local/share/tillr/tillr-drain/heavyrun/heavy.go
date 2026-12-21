@@ -219,7 +219,11 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 	if r.Progress != nil {
 		ctx = context.WithValue(ctx, HeavyProgressReportKey{}, r.Progress)
 	}
-	ctx = context.WithValue(ctx, HeavyOwnershipKey{}, HeavyOwnership{Lock: lock, Owner: owner, Guard: filepath.Join(dir, HeavyCleanupGuard)})
+	guard, err := newHeavyCleanupGuard(dir)
+	if err != nil {
+		return out, err
+	}
+	ctx = context.WithValue(ctx, HeavyOwnershipKey{}, HeavyOwnership{Lock: lock, Owner: owner, Guard: guard})
 	var activeStop func()
 	defer func() {
 		if activeStop != nil {

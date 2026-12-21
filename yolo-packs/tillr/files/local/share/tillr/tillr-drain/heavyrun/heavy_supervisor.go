@@ -2,6 +2,8 @@ package heavyrun
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -125,7 +127,45 @@ type HeavyOwnership struct {
 	Guard       string
 }
 
+// HeavyCleanupGuard is the prefix of each run's cleanup guard. A run's guard is
+// HeavyCleanupGuard + "." + a random token, so an unacknowledged earlier guard is
+// never overwritten; the bare name is still recognised so a guard it left is recovered.
 const HeavyCleanupGuard = "heavy.cleanup-pending"
+
+const heavyStartErrorSuffix = ".start-error"
+
+// newHeavyCleanupGuard names a fresh, per-run cleanup guard inside dir.
+func newHeavyCleanupGuard(dir string) (string, error) {
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, HeavyCleanupGuard+"."+hex.EncodeToString(token[:])), nil
+}
+
+// listHeavyCleanupGuards returns the cleanup guard names in dir, sorted: the bare
+// guard and any per-run guards, but not their start-error companions.
+func listHeavyCleanupGuards(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, heavyStartErrorSuffix) {
+			continue
+		}
+		if name == HeavyCleanupGuard || strings.HasPrefix(name, HeavyCleanupGuard+".") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
 
 type HeavyCommandNotStarted struct{ detail string }
 
@@ -417,7 +457,14 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
 	if err != nil {
 		return err
 	}
-	startError := ownership.Guard + ".start-error"
+	// Each run writes its own guard (see newHeavyCleanupGuard), so a guard that is
+	// already present belongs to a run that has not reconciled it; never reuse it.
+	if _, err := os.Lstat(ownership.Guard); err == nil {
+		return &heavyCleanupUnconfirmed{detail: fmt.Sprintf("cleanup guard %s already exists for this run; independently recover descendants named by it before clearing that guard", ownership.Guard)}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	startError := ownership.Guard + heavyStartErrorSuffix
 	if err := os.Remove(startError); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -572,7 +619,12 @@ type HeavyCleanupRecovery struct {
 // without treating an untouched marker as a recovery.
 func RecoverHeavyCleanupGuardsDetailed(ctx context.Context, root, dir string, withLock func(context.Context, string, func() error) error) (string, []HeavyCleanupRecovery, error) {
 	var recovered []HeavyCleanupRecovery
-	for _, name := range []string{HeavyCleanupGuard, HeavyReplayGuard} {
+	names, err := listHeavyCleanupGuards(dir)
+	if err != nil {
+		return fmt.Sprintf("cannot list cleanup guards in %s: %v", dir, err), recovered, nil
+	}
+	names = append(names, HeavyReplayGuard)
+	for _, name := range names {
 		guard := filepath.Join(dir, name)
 		raw, err := os.ReadFile(guard)
 		if os.IsNotExist(err) {
@@ -629,7 +681,7 @@ func finishHeavyCleanupGuard(ctx context.Context, root, dir, guard string, marke
 	}); err != nil {
 		return err
 	}
-	if err := os.Remove(guard + ".start-error"); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(guard + heavyStartErrorSuffix); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if err := os.Remove(guard); err != nil && !os.IsNotExist(err) {
