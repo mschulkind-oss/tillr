@@ -294,7 +294,9 @@ printf 'RESULT: done\n'
 `
 	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works", "Slice table is updated"}, worker, designer)
 	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
-	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	ctx, cancel := filedRequestRunContext(t, filedRequestRunBudget)
+	defer cancel()
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,6 +352,52 @@ printf 'RESULT: done\n'
 	}
 	if !strings.Contains(string(resumeBrief), "Current amendment") || !strings.Contains(string(resumeBrief), "Design seat marks slice table") {
 		t.Fatalf("returned worker brief missing amendment:\n%s", resumeBrief)
+	}
+}
+
+// goTestShardTimeout is go-test-shards' DefaultShardTimeout (tools/tillr-gate/shards/runner.go):
+// a shard that makes no test progress for this long is killed with its parked tests.
+const goTestShardTimeout = 480 * time.Second
+
+// filedRequestRunBudget bounds a filed-request loop run. It must stay strictly under
+// goTestShardTimeout so a stalled loop is cancelled and joined before the shard gives up.
+const filedRequestRunBudget = 120 * time.Second
+
+// filedRequestRunContext derives the loop's context from t.Context(), so the deadline cancels
+// the run and the test's own cancellation still reaches it.
+func filedRequestRunContext(t *testing.T, budget time.Duration) (context.Context, context.CancelFunc) {
+	t.Helper()
+	return context.WithTimeout(t.Context(), budget)
+}
+
+func TestFiledRequestRunBudgetFitsShardTimeout(t *testing.T) {
+	if filedRequestRunBudget <= 0 || filedRequestRunBudget >= goTestShardTimeout {
+		t.Fatalf("filedRequestRunBudget = %v, want 0 < budget < %v", filedRequestRunBudget, goTestShardTimeout)
+	}
+	start := time.Now()
+	ctx, cancel := filedRequestRunContext(t, filedRequestRunBudget)
+	defer cancel()
+	dl, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("filed-request run context has no deadline")
+	}
+	if dl.Sub(start) >= goTestShardTimeout {
+		t.Fatalf("deadline %v from now is not under the shard timeout %v", dl.Sub(start), goTestShardTimeout)
+	}
+}
+
+// A worker that blocks in flight is the stall the shard saw. The run deadline must cancel it
+// and Loop.Run must return only after the blocking step has exited.
+func TestFiledRequestLoopRunDeadlineExitsCleanly(t *testing.T) {
+	words := "Implement feature X and update the slice table."
+	worker := counting + "exec sleep 300\n"
+	f, _, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works"}, worker, always(t, "designer", 0))
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	ctx, cancel := filedRequestRunContext(t, 2*time.Second)
+	defer cancel()
+	_, _ = routeLoop(t, f, steps, stage, os.Stderr).Run(ctx)
+	if err := ctx.Err(); err != context.DeadlineExceeded {
+		t.Fatalf("run context err = %v, want DeadlineExceeded", err)
 	}
 }
 
