@@ -235,22 +235,31 @@ func (m *settledMonitor) initSilenceLiveness() {
 	if m.silenceLivenessInitialized {
 		return
 	}
-	m.lastSilenceCPU = m.sampleLivenessCPU()
+	cpu, err := m.readLivenessCPU()
+	if err != nil || cpu == "" {
+		return
+	}
+	m.lastSilenceCPU = cpu
 	m.silenceLivenessInitialized = true
 }
 
-func (m *settledMonitor) observeSilenceLiveness() {
-	cpu := m.sampleLivenessCPU()
+// observeSilenceLiveness reports whether the process group was sampled. A failed
+// observation is inconclusive, not evidence that a quiet process is idle.
+func (m *settledMonitor) observeSilenceLiveness() bool {
+	cpu, err := m.readLivenessCPU()
+	if err != nil || cpu == "" {
+		return false
+	}
 	if !m.silenceLivenessInitialized {
 		m.lastSilenceCPU = cpu
-		m.silenceLivenessRevision++
 		m.silenceLivenessInitialized = true
-		return
+		return true
 	}
-	if cpu != "" && cpu != m.lastSilenceCPU {
+	if cpu != m.lastSilenceCPU {
 		m.lastSilenceCPU = cpu
 		m.silenceLivenessRevision++
 	}
+	return true
 }
 
 // initBufferedLiveness captures the baseline liveness signals (HEAD commit,
@@ -269,18 +278,19 @@ func (m *settledMonitor) initBufferedLiveness() {
 	m.livenessInitialized = true
 }
 
-func (m *settledMonitor) sampleLivenessCPU() string {
+func (m *settledMonitor) readLivenessCPU() (string, error) {
 	if m.pid <= 0 {
-		return ""
+		return "", fmt.Errorf("process group is unknown")
 	}
 	readCPU := m.cpu
 	if readCPU == nil {
 		readCPU = groupCPU
 	}
-	cpu, err := readCPU(m.pid)
-	if err != nil {
-		return ""
-	}
+	return readCPU(m.pid)
+}
+
+func (m *settledMonitor) sampleLivenessCPU() string {
+	cpu, _ := m.readLivenessCPU()
 	return cpu
 }
 

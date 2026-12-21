@@ -163,6 +163,43 @@ func TestGroupCPUSkipsExitedProcessesButRejectsUnreadableCounters(t *testing.T) 
 	}
 }
 
+func TestSilenceLivenessTreatsSamplingFailureAsInconclusive(t *testing.T) {
+	m := settledMonitor{
+		pid: 42,
+		cpu: func(int) (string, error) {
+			return "", syscall.EACCES
+		},
+	}
+	m.initSilenceLiveness()
+	if m.silenceLivenessInitialized {
+		t.Fatal("failed sample initialized silence baseline")
+	}
+	if m.observeSilenceLiveness() {
+		t.Fatal("failed sample reported conclusive liveness")
+	}
+	if m.silenceLivenessRevision != 0 {
+		t.Fatalf("failed sample advanced revision to %d", m.silenceLivenessRevision)
+	}
+}
+
+func TestSilenceLivenessSamplesBeforeWatchdogDeadline(t *testing.T) {
+	cpu := "42:1:10:0:0:0;"
+	m := settledMonitor{
+		pid: 42,
+		cpu: func(int) (string, error) {
+			return cpu, nil
+		},
+	}
+	m.initSilenceLiveness()
+	cpu = "42:1:11:0:0:0;"
+	if !m.observeSilenceLiveness() {
+		t.Fatal("readable sample was inconclusive")
+	}
+	if m.silenceLivenessRevision != 1 {
+		t.Fatalf("CPU growth revision = %d, want 1", m.silenceLivenessRevision)
+	}
+}
+
 func TestGroupCPUReadsHelperTicks(t *testing.T) {
 	dir := settledScratch(t)
 	cmd := exec.Command("/bin/sh", "-c", "sleep 60 & echo $! > child; wait")

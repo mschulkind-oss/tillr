@@ -191,6 +191,14 @@ func TestSilenceWatchdogDoesNotTriggerWhileProcessTreeIsBusy(t *testing.T) {
 	t.Setenv("TILLR_SILENCE_MODE", "busy")
 	t.Setenv("TILLR_SILENCE_READY", readyFile)
 	t.Setenv("TILLR_SILENCE_FINISH", finishFile)
+	// A race-instrumented binary sleeps for one second after os.Exit by default.
+	// That is instrumentation quiescence, not process-tree work, and would be a
+	// legitimate stream-silence timeout after the helper has finished its work.
+	gorace := strings.TrimSpace(os.Getenv("GORACE"))
+	if gorace != "" {
+		gorace += " "
+	}
+	t.Setenv("GORACE", gorace+"atexit_sleep_ms=0")
 
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()

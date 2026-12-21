@@ -164,7 +164,14 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			default:
 			}
 			obsErr := monitor.observe()
-			monitor.observeSilenceLiveness()
+			livenessSampled := monitor.observeSilenceLiveness()
+			if !livenessSampled {
+				// /proc can be temporarily unreadable while a process exits, starts,
+				// or crosses an access boundary. Failure to prove liveness is not
+				// proof of idleness; re-arm and take another sample.
+				monitor.silence.reset()
+				continue
+			}
 			if obsErr == nil && monitor.silence.noteProgress(monitor.silenceRevision()) {
 				continue
 			}
@@ -248,6 +255,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return waitErr, false, false, nil
 			}
 			obsErr := monitor.observe()
+			monitor.observeSilenceLiveness()
 			if obsErr == nil {
 				monitor.silence.noteProgress(monitor.silenceRevision())
 			}
