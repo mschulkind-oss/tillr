@@ -554,6 +554,78 @@ func TestWhyReportsSplitParentAndParts(t *testing.T) {
 	}
 }
 
+func TestSplitNoSplitDecisionReusedForUnchangedRevisionOnly(t *testing.T) {
+	_, l, parent := splitFixture(t)
+	ctx := context.Background()
+	at := l.cfg.Now()
+	size := candidateSize{Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+	original := Candidate{ItemID: parent, RunID: "run-a1", BaseSHA: "base-1", HeadSHA: "head-1"}
+	sig, ok := splitSignalFor(size, 1)
+	if !ok {
+		t.Fatal("test candidate did not raise S1")
+	}
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.RecordSplitCall(ctx, tx, item.SplitCall{
+			Caller: item.SplitCallerVerifier, Timestamp: at, ItemID: parent,
+			RunID: original.RunID, DonorRef: pinRef(original.RunID),
+			DonorSHA: original.HeadSHA, BaseSHA: original.BaseSHA,
+			Signals: []item.SplitSignal{sig}, Status: item.SplitCallStatusPending,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = item.AnswerSplitNoSplit(ctx, tx, parent, "run-design", "the files share one invariant", at.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for attempt := 2; attempt <= 5; attempt++ {
+		candidate := original
+		candidate.RunID = "run-a" + string(rune('0'+attempt))
+		call, err := l.verifierSplitCall(ctx, candidate, &size, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if call != nil {
+			t.Fatalf("attempt %d filed duplicate split call for unchanged revision: %+v", attempt, call)
+		}
+	}
+
+	for _, tc := range []struct {
+		name             string
+		baseSHA, headSHA string
+	}{
+		{name: "changed candidate", baseSHA: original.BaseSHA, headSHA: "head-2"},
+		{name: "changed base revision", baseSHA: "base-2", headSHA: original.HeadSHA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := original
+			candidate.RunID = "run-new-scope-" + tc.name
+			candidate.BaseSHA, candidate.HeadSHA = tc.baseSHA, tc.headSHA
+			call, err := l.verifierSplitCall(ctx, candidate, &size, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if call == nil {
+				t.Fatal("changed revision reused stale no-split decision")
+			}
+			if call.BaseSHA != candidate.BaseSHA || call.DonorSHA != candidate.HeadSHA {
+				t.Fatalf("fresh split call pinned wrong revision: %+v", call)
+			}
+		})
+	}
+
+}
+
 func TestSplitCallBriefIncludesAmendmentContractForFiledRequest(t *testing.T) {
 	f, l, parent := splitFixture(t)
 	tmpl := filepath.Join(t.TempDir(), "brief-template.md")

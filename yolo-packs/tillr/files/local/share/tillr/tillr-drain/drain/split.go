@@ -283,8 +283,8 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 // verifierSplitCall evaluates whether a refusal (or the step before verify) should
 // record a verifier split call on S1. It routes ONLY on measured signal S1, on every
 // item kind, regardless of repeated findings, never re-raises an S1 reading already
-// answered by a no-split without new evidence, and never splits a candidate its
-// verifier already accepted (D-SP4).
+// answered by a no-split on the same candidate revision without new evidence, and
+// never splits a candidate its verifier already accepted (D-SP4).
 func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, at time.Time) (*item.SplitCall, error) {
 	if size == nil {
 		return nil, nil
@@ -296,7 +296,7 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 	var answered, accepted bool
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error
-		answered, err = item.S1AnsweredNoSplit(r, candidate.ItemID, sig)
+		answered, err = verifierNoSplitCovers(r, candidate, sig)
 		if err != nil || answered {
 			return err
 		}
@@ -319,6 +319,35 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 		Signals:   []item.SplitSignal{sig},
 		Status:    item.SplitCallStatusPending,
 	}, nil
+}
+
+// verifierNoSplitCovers reuses a no-split answer only for the candidate revision
+// and measured trigger it answered. A new base or donor is a new split question.
+func verifierNoSplitCovers(r *store.Reader, candidate Candidate, sig item.SplitSignal) (bool, error) {
+	calls, err := item.ReadSplitCalls(r, candidate.ItemID)
+	if err != nil {
+		return false, err
+	}
+	for _, call := range calls {
+		if call.Status != item.SplitCallStatusNoSplit || call.Caller != item.SplitCallerVerifier ||
+			call.BaseSHA != candidate.BaseSHA || call.DonorSHA != candidate.HeadSHA {
+			continue
+		}
+		for _, previous := range call.Signals {
+			if previous.Signal != sig.Signal {
+				continue
+			}
+			switch sig.Signal {
+			case item.SplitSignalS1:
+				if previous.Files == sig.Files && previous.AddedLines == sig.AddedLines {
+					return true, nil
+				}
+			case item.SplitSignalS12:
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // verifierAcceptedHead reports whether a verifier recorded a done verdict for the
