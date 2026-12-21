@@ -2457,7 +2457,7 @@ func (l *Loop) conflictAnswerDiffBase(ctx context.Context, target, base, objecto
 func (l *Loop) conflictAnswerSettlementBase(ctx context.Context, d Decision, target, base, head string) string {
 	if d.DesignContinuationHead != "" && target != "" && head != "" {
 		if onHead, err := containsCommit(ctx, target, d.DesignContinuationHead, head); err == nil && onHead {
-			return d.DesignContinuationHead
+			return l.conflictAnswerDiffBase(ctx, target, base, d.DesignContinuationHead, head)
 		}
 	}
 	if d.BlockConflict != nil && d.BlockConflict.TriageVersion == "" && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {

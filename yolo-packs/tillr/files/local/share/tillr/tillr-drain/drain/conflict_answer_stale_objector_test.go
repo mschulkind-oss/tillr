@@ -225,36 +225,138 @@ func TestStageDispatchesSkipsObjectorHeadAlreadyOnTrunk(t *testing.T) {
 // objector_head_sha..head_sha. Diffing objector_head_sha..head_sha sweeps in every
 // unrelated trunk commit between objector_head_sha and base_sha and falsely refuses
 // the clean doc-only answer as boundary-scope-escape.
-func TestConflictAnswerWriteScopeUsesStagedBaseAfterResumeMerge(t *testing.T) {
-	root := scratchUnderDurable(t)
-	runGit(t, root, "init", "-b", "main")
-	runGit(t, root, "config", "user.email", "test@example.com")
-	runGit(t, root, "config", "user.name", "test")
-	writeNestedFile(t, filepath.Join(root, "common.txt"), "common\n")
-	runGit(t, root, "add", "common.txt")
-	runGit(t, root, "commit", "-qm", "common")
+type stagedBaseGateSteps struct {
+	recordingSteps
+	gated []Candidate
+}
 
-	runGit(t, root, "checkout", "-qb", "stale-node")
-	writeNestedFile(t, filepath.Join(root, "old-answer.txt"), "old answer\n")
-	runGit(t, root, "add", "old-answer.txt")
-	runGit(t, root, "commit", "-qm", "stale resumed node base")
-	staleNodeBase := runGit(t, root, "rev-parse", "HEAD")
+func (s *stagedBaseGateSteps) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
+	s.gated = append(s.gated, c)
+	return GateOutcome{Outcome: GatePassed}, nil
+}
 
-	runGit(t, root, "checkout", "-q", "main")
-	for i := 0; i < 3; i++ {
-		writeNestedFile(t, filepath.Join(root, fmt.Sprintf("trunk-%d.txt", i)), "unrelated trunk file\n")
-	}
-	runGit(t, root, "add", ".")
-	runGit(t, root, "commit", "-qm", "advance trunk")
-	stagedBase := runGit(t, root, "rev-parse", "HEAD")
+func TestStagedBaseFencesConflictAnswerSettlementAfterResumeMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		writePath  string
+		writeBody  string
+		wantEscape bool
+	}{
+		{name: "single authorized design edit", writePath: "briefs/item-a.md", writeBody: "# Clarify item-a\n\n- **c1:** clarified after trunk advanced\n"},
+		{name: "real scope escape", writePath: "tools/escaped/bad.go", writeBody: "package escaped\n", wantEscape: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := conflictAnswerFixture(t, true)
+			l.cfg.Lanes = []string{"lane-1"}
+			oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+			lane := l.lanePath("lane-1")
 
-	// A resumed run keeps staleNodeBase in NodeBaseSHA but merges the staged trunk base.
-	runGit(t, root, "merge", "--no-ff", "-m", "resume staged base", "stale-node")
-	mergedHead := runGit(t, root, "rev-parse", "HEAD")
+			// The resumed node retains a stale continuation commit from base A. Trunk
+			// independently advances to base B with enough unrelated paths to reproduce
+			// the consumer's false scope-escape report.
+			runGit(t, lane, "checkout", "-qb", "stale-node", oldBase)
+			runGit(t, lane, "commit", "--allow-empty", "-qm", "stale resumed node base")
+			staleNodeBase := runGit(t, lane, "rev-parse", "HEAD")
+			for i := 0; i < 110; i++ {
+				writeNestedFile(t, filepath.Join(f.root, "trunk-advance", fmt.Sprintf("unrelated-%03d.txt", i)), "unrelated trunk file\n")
+			}
+			runGit(t, f.root, "add", "trunk-advance")
+			runGit(t, f.root, "commit", "-qm", "advance trunk by 110 unrelated files")
+			stagedBase := runGit(t, f.root, "rev-parse", TrunkRef)
 
-	l := &Loop{cfg: LoopConfig{Root: root}}
-	if got := l.conflictAnswerDiffBase(context.Background(), root, stagedBase, staleNodeBase, mergedHead); got != stagedBase {
-		t.Fatalf("conflict-answer resumed merge diff base = %s, want staged base %s (stale node %s)", got, stagedBase, staleNodeBase)
+			// Resume on the staged trunk base while preserving the stale node commit in
+			// the merged history, then let this answer make its one real edit.
+			runGit(t, lane, "checkout", "-q", "--detach", stagedBase)
+			runGit(t, lane, "merge", "--no-ff", "-m", "resume staged base", "stale-node")
+			writeNestedFile(t, filepath.Join(lane, tc.writePath), tc.writeBody)
+			runGit(t, lane, "add", tc.writePath)
+			runGit(t, lane, "commit", "-qm", "conflict answer edit")
+			head := runGit(t, lane, "rev-parse", "HEAD")
+
+			wf := &Workflow{
+				Name: "conflict-answer", Version: 1,
+				Stages: []WorkflowStage{
+					{ID: "answer", Kind: "agent", Seat: "design", Access: "write"},
+					{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
+				},
+			}
+			runID := "run-item-a-a2-n1-resumed"
+			d := Decision{
+				Action: ActionDispatch, ItemID: "item-a", LaneID: "lane-1", Workflow: wf,
+				NodeIndex: 0, NodeBaseSHA: staleNodeBase, DesignContinuationHead: staleNodeBase,
+				Attempt: 2, Reason: ReasonConflictDesign, ConflictID: "conflict-item-a",
+				BlockConflict: &item.Conflict{
+					ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a1",
+					Text: "needs design clarification", Status: "raised", WaitingOn: "design",
+					ObjectorHeadSHA: staleNodeBase, LastTakeInSHA: oldBase,
+				},
+				RunRequest: &run.Request{
+					RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+					WorkingDir: WorktreeDir, Command: []string{"true"}, SessionTurn: true,
+				},
+			}
+			if got := l.conflictAnswerDiffBase(ctx, lane, stagedBase, staleNodeBase, head); got != stagedBase {
+				t.Fatalf("write-scope diff base = %s, want staged base %s", got, stagedBase)
+			}
+			if got := l.conflictAnswerSettlementBase(ctx, d, lane, stagedBase, head); got != stagedBase {
+				t.Fatalf("conflict-answer settlement base = %s, want staged base %s", got, stagedBase)
+			}
+
+			laneDir := l.laneDirPath("lane-1")
+			writeNestedFile(t, filepath.Join(laneDir, BaseSHAFile), stagedBase+"\n")
+			writeNestedFile(t, filepath.Join(laneDir, ItemBaseSHAFile), stagedBase+"\n")
+			writeNestedFile(t, filepath.Join(l.nodeMetaDir(d), FenceFile), "briefs/\n")
+			seedRunRecordFiles(t, f.root, laneDir, runID, "", stagedBase)
+			at := l.cfg.Now().UTC()
+			reportPath := filepath.Join(t.TempDir(), "answer-report.md")
+			writeForkFile(t, reportPath, "Answered after resumed merge.\nRESULT: done\n")
+			rec := run.Record{
+				RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+				State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
+				StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+					return err
+				}
+				if err := item.RecordConflict(tx, *d.BlockConflict, at); err != nil {
+					return err
+				}
+				return applyTerminal(tx, rec)
+			})
+
+			steps := &stagedBaseGateSteps{}
+			l.cfg.Steps = steps
+			var result LoopResult
+			handled, err := l.settleNode(ctx, d, rec, "Answered after resumed merge.\nRESULT: done\n", stagedBase, &result, false)
+			if err != nil {
+				t.Fatalf("settleNode: %v", err)
+			}
+			if !handled {
+				t.Fatal("settleNode did not consume the answer")
+			}
+			detail := latestRefusalDetail(t, f.storePath)
+			if !tc.wantEscape {
+				if detail != "" {
+					t.Fatalf("authorized answer refused after resume merge: %s", detail)
+				}
+				if len(steps.gated) != 1 || steps.gated[0].BaseSHA != stagedBase {
+					t.Fatalf("gate candidates = %+v, want one candidate based at staged base %s", steps.gated, stagedBase)
+				}
+				return
+			}
+			if !strings.Contains(detail, ScopeEscape) || !strings.Contains(detail, tc.writePath) {
+				t.Fatalf("refusal detail = %q, want %s naming %s", detail, ScopeEscape, tc.writePath)
+			}
+			if strings.Contains(detail, "trunk-advance/") {
+				t.Fatalf("refusal detail falsely charged unrelated trunk advance: %q", detail)
+			}
+			if len(steps.gated) != 0 {
+				t.Fatalf("out-of-scope answer reached gate with candidates %+v", steps.gated)
+			}
+		})
 	}
 }
 
