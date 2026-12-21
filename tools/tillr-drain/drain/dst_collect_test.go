@@ -88,6 +88,7 @@ type collectionFacts struct {
 	LeaseEpoch, GateCount, StageCount, LandCount    int64
 	Gated, LaneReleased, NeedsStage, Errors         bool
 	Periodic, Settled, ConsumedGate, ConsumedLand   bool
+	TargetExistsAfterDirGC                          bool
 	Offered, Served                                 []string
 	CanAct                                          map[string][]string
 }
@@ -282,7 +283,8 @@ func (a *collectionAdapter) stepPending(ctx context.Context, act dst.Action) (er
 			return fmt.Errorf("gate completion: %s: %w", stop, err), ""
 		}
 		a.fact.ConsumedGate = true
-		stageFixtureItemDir(a.t, a.f, "item-b", "run-b")
+		stageFixtureIdleItemDir(a.t, a.f, "item-b", "run-b")
+		a.l.cfg.WorktreeDiskBudgetOverride = 1 // Put both collectors under disk pressure.
 		return nil, "gate-consumed"
 	case "collect":
 		return a.collectPending(ctx, false)
@@ -304,22 +306,45 @@ func (a *collectionAdapter) stepPending(ctx context.Context, act dst.Action) (er
 }
 
 func (a *collectionAdapter) collectPending(ctx context.Context, final bool) (error, string) {
-	if final && !a.fact.Periodic {
+	if final || a.fact.Periodic {
 		next := a.l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
 		a.l.cfg.Now = func() time.Time { return next }
 	}
 	if a.fact.Periodic {
-		next := a.l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
-		a.l.cfg.Now = func() time.Time { return next }
 		a.l.runPeriodicDirGC(ctx)
 	} else {
-		rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{Root: a.f.root, Store: a.f.storePath, LaneRoot: a.f.laneRoot, Now: a.l.cfg.Now(), HasLiveProcess: a.l.liveChildProcessChecker()})
+		rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
+			Root: a.f.root, Store: a.f.storePath, LaneRoot: a.f.laneRoot, Now: a.l.cfg.Now(),
+			HasLiveProcess: a.l.liveChildProcessChecker(), WorktreeDiskBudgetBytes: a.l.cfg.WorktreeDiskBudgetOverride,
+		})
 		if err != nil || len(rep.Errors) != 0 {
 			return fmt.Errorf("manual GC: %v errors=%v", err, rep.Errors), ""
 		}
 	}
+	id := "item-b"
 	if final {
+		id = "item-a"
+	}
+	_, err := os.Stat(a.l.lanePath(id))
+	if err != nil && !os.IsNotExist(err) {
+		return err, ""
+	}
+	a.fact.TargetExistsAfterDirGC = err == nil
+
+	// Periodic dirgc sets SkipKnownItemWorktrees. The drain's collectors
+	// own idle B before landing and landed A after proof.
+	if final {
+		if a.fact.Periodic {
+			if err := a.l.reclaimEndedItemLanes(ctx); err != nil {
+				return fmt.Errorf("ended-item collection: %w", err), ""
+			}
+		}
 		return nil, "settled-collected"
+	}
+	if a.fact.Periodic {
+		if _, err := a.l.collectIdleWorktrees(ctx); err != nil {
+			return fmt.Errorf("idle worktree collection: %w", err), ""
+		}
 	}
 	return nil, "pending-collected"
 }
@@ -457,8 +482,10 @@ func checkCollection(c dst.Case, turns []dst.Turn) []dst.Finding {
 			fail("collection.order", "claim escaped removal or checkout survived")
 		}
 		if f.Name == "pending-manual" || f.Name == "pending-periodic" {
-			if !f.AExists || f.BExists || !f.Gated || f.LaneReleased || f.NeedsStage || f.GateCount != 1 || f.LaneState != run.LaneStateIdle || f.Owner != "" {
-				fail("collection.pending", "GC did not preserve exactly one gated candidate checkout")
+			if !f.AExists || !f.Gated || f.LaneReleased || f.NeedsStage || f.GateCount != 1 || f.LaneState != run.LaneStateIdle || f.Owner != "" {
+				fail("collection.pending", "collection lost the gated candidate checkout")
+			} else if f.TargetExistsAfterDirGC != f.Periodic || f.BExists {
+				fail("collection.pending", "idle checkout B was not removed by the responsible collector")
 			}
 		}
 	case "stage":
@@ -472,14 +499,16 @@ func checkCollection(c dst.Case, turns []dst.Turn) []dst.Finding {
 	case "consume-gate":
 		if !f.ConsumedGate || !f.Gated || f.GateCount != 1 || f.NeedsStage {
 			fail("collection.pending", "gate did not leave a checkout-dependent candidate")
+		} else if !f.BExists {
+			fail("collection.pending", "idle checkout B was not staged before collection")
 		}
 	case "consume-land":
 		if !f.ConsumedLand || f.LandCount != 1 || f.GateCount != 1 || f.StageCount != 0 {
 			fail("collection.pending", "landing consumed without one gate and no restage")
 		}
 	case "collect-final":
-		if f.AExists {
-			fail("collection.protection", "settled checkout was not collected")
+		if f.TargetExistsAfterDirGC != f.Periodic || f.AExists {
+			fail("collection.protection", "settled checkout A was not removed by the responsible collector")
 		}
 	}
 	progress := dst.CheckProgress(dst.Progress{Round: 1, Bound: c.RecoveryRounds, Goals: c.Goals,
@@ -565,6 +594,18 @@ func replayCollection(t *testing.T, name string) dst.Result {
 func testCollectionControls(t *testing.T, r dst.Result) {
 	t.Helper()
 	controls := 0
+	assertSafety := func(i int, f collectionFacts, code string) {
+		prefix := slices.Clone(r.Turns[:i+1])
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix[i].Facts = raw
+		if !slices.ContainsFunc(checkCollection(r.Case, prefix), func(g dst.Finding) bool { return g.Code == code && g.Outcome == "safety" }) {
+			t.Fatalf("negative control at turn %d wanted %s safety", i+1, code)
+		}
+		controls++
+	}
 	for i, turn := range r.Turns {
 		var f collectionFacts
 		if err := json.Unmarshal(turn.Facts, &f); err != nil {
@@ -579,6 +620,12 @@ func testCollectionControls(t *testing.T, r dst.Result) {
 			} else if f.Name == "remove-first" {
 				f.ClaimRefused, code, mutated = false, "collection.order", true
 			} else {
+				wrongCollector := f
+				wrongCollector.TargetExistsAfterDirGC = !f.TargetExistsAfterDirGC
+				assertSafety(i, wrongCollector, "collection.pending")
+				uncollected := f
+				uncollected.BExists = true
+				assertSafety(i, uncollected, "collection.pending")
 				f.Gated, code, mutated = false, "collection.pending", true
 			}
 		case "stage":
@@ -590,19 +637,9 @@ func testCollectionControls(t *testing.T, r dst.Result) {
 		case "collect-final":
 			f.AExists, code, mutated = true, "collection.protection", true
 		}
-		if !mutated {
-			continue
+		if mutated {
+			assertSafety(i, f, code)
 		}
-		prefix := slices.Clone(r.Turns[:i+1])
-		raw, err := json.Marshal(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prefix[i].Facts = raw
-		if !slices.ContainsFunc(checkCollection(r.Case, prefix), func(g dst.Finding) bool { return g.Code == code && g.Outcome == "safety" }) {
-			t.Fatalf("negative control at turn %d wanted %s safety", i+1, code)
-		}
-		controls++
 	}
 	if controls == 0 {
 		t.Fatal("collection control corpus did not select any turn")
