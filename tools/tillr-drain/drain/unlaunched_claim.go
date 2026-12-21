@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -86,7 +87,14 @@ func undoClaimedConflict(tx *store.Tx, d Decision, at time.Time) (bool, error) {
 // group, is a run and keeps its rows.
 func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) error {
 	runID := d.RunRequest.RunID
-	restored, err := restorePendingBeforeClaim(tx, d, at)
+	claimSeq, retired, err := unlaunchedClaimDisposition(tx.Reader(), runID)
+	if err != nil {
+		return err
+	}
+	if retired {
+		return nil
+	}
+	restored, err := restorePendingBeforeClaim(tx, d, claimSeq, at)
 	if err != nil {
 		return err
 	}
@@ -95,6 +103,11 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 			return err
 		}
 	}
+	return retractClaimEffects(tx, d, at)
+}
+
+func retractClaimEffects(tx *store.Tx, d Decision, at time.Time) error {
+	runID := d.RunRequest.RunID
 	for _, node := range parallelNodes(d) {
 		id := node.RunRequest.RunID
 		// Finished readers may be retained in a resumed parallel group. Only
@@ -136,8 +149,70 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 	if _, err := run.ReleaseLaneAnyRun(tx, d.LaneID, []string{runID, d.RunRequest.ReadOnlyGroup}, false, false, at); err != nil {
 		return err
 	}
-	_, err = undoClaimedConflict(tx, d, at)
+	_, err := undoClaimedConflict(tx, d, at)
 	return err
+}
+
+// retireConflictedSuccessor ends the unlaunched continuation in the same transaction
+// that returns its predecessor. Ordinary cancellation restores pending node work;
+// here that would schedule the very continuation whose input just conflicted.
+func retireConflictedSuccessor(tx *store.Tx, d *Decision, at time.Time) error {
+	if d == nil || d.RunRequest == nil {
+		return nil
+	}
+	runID := d.RunRequest.RunID
+	claimSeq, retired, err := unlaunchedClaimDisposition(tx.Reader(), runID)
+	if err != nil || claimSeq == 0 || retired {
+		return err
+	}
+	if err := appendEffect(tx, examinationDoneKind, runID, struct {
+		Reason string `json:"reason"`
+	}{RefusalConflict}, at); err != nil {
+		return err
+	}
+	return retractClaimEffects(tx, *d, at)
+}
+
+func unlaunchedClaimDisposition(r *store.Reader, runID string) (int64, bool, error) {
+	// Old cancellations could leave an ordinary examination after the claim.
+	// Recovery must still restore those pending nodes, but never a retired one.
+	var claimSeq, retiredSeq int64
+	err := r.QueryRow(`SELECT COALESCE(MAX(CASE WHEN kind=? THEN seq END),0),
+ COALESCE(MAX(CASE WHEN kind=? AND json_extract(payload,'$.reason')=? THEN seq END),0)
+FROM events WHERE object_type='run' AND object_id=? AND kind IN (?,?)`,
+		dispatchStartedKind, examinationDoneKind, RefusalConflict, runID, dispatchStartedKind, examinationDoneKind).Scan(&claimSeq, &retiredSeq)
+	return claimSeq, retiredSeq > claimSeq, err
+}
+
+// retirePreviouslyRefusedSuccessor handles claims replayed by earlier drains. The
+// predecessor's refusal, not the lane files or surviving pin, decides whether to
+// stage this continuation. A regate supersedes an earlier refusal.
+func (l *Loop) retirePreviouslyRefusedSuccessor(ctx context.Context, d Decision) (bool, error) {
+	if l.nonLanding || l.cfg.Store == "" || d.RunRequest == nil || d.Reason != "workflow-next-node" || d.NodeIndex <= 0 {
+		return false, nil
+	}
+	var refused bool
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`WITH predecessor AS (
+  SELECT json_extract(payload,'$.parent_run_id') AS run_id FROM events
+  WHERE object_type='run' AND object_id=? AND kind IN (?,?) ORDER BY seq DESC LIMIT 1
+)
+SELECT EXISTS(SELECT 1 FROM events e JOIN predecessor p ON e.object_id=p.run_id
+ WHERE e.object_type='run' AND e.kind=? AND json_extract(e.payload,'$.step')=?
+ AND e.seq > COALESCE((SELECT MAX(seq) FROM events WHERE object_type='run' AND object_id=p.run_id AND kind=?),0))`,
+			d.RunRequest.RunID, nodeAdvancedKind, graphChangedKind, RefusalKind, RefusalConflict, storelog.CandidateRegateKind).Scan(&refused)
+	})
+	if err != nil || !refused {
+		return false, err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	return true, s.WriteTx(ctx, func(tx *store.Tx) error {
+		return retireConflictedSuccessor(tx, &d, l.cfg.Now().UTC())
+	})
 }
 
 // clearSupersededNodeClaims removes abandoned claim projections before claiming
@@ -155,15 +230,11 @@ func clearSupersededNodeClaims(tx *store.Tx, itemID string) error {
 // written before the claim's own drain.dispatch-started. The replay then reads that work
 // again — not examined, Ready — as it stood before the claim. An item that has since gone
 // terminal keeps no pending work, and the caller examines the run instead.
-func restorePendingBeforeClaim(tx *store.Tx, d Decision, at time.Time) (bool, error) {
-	runID := d.RunRequest.RunID
-	var claimSeq int64
-	if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, dispatchStartedKind, runID).Scan(&claimSeq); err != nil {
-		return false, err
-	}
+func restorePendingBeforeClaim(tx *store.Tx, d Decision, claimSeq int64, at time.Time) (bool, error) {
 	if claimSeq == 0 {
 		return false, nil
 	}
+	runID := d.RunRequest.RunID
 	var kind string
 	var payload []byte
 	err := tx.Reader().QueryRow(`SELECT kind,payload FROM events WHERE kind IN (?,?) AND object_type='run' AND object_id=? AND seq<? ORDER BY seq DESC LIMIT 1`, nodeAdvancedKind, graphChangedKind, runID, claimSeq).Scan(&kind, &payload)

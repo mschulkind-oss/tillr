@@ -447,6 +447,57 @@ func TestRunOverBudgetEvictsLargestHeldIdleWorktreeUntilBelowBudget(t *testing.T
 	}
 }
 
+func TestRunPrioritizesTerminalWorktreesOverLargerHeldWorktrees(t *testing.T) {
+	ctx := context.Background()
+	root, storePath, env := initTestRepo(t)
+	laneRoot := filepath.Join(root, ".tillr", "items")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES
+ ('item-held','held','in-queue',1),('item-ready','ready','in-queue',1),('defect-closed','closed','in-queue',1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='defect-closed'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES
+ ('run-defect-closed','defect-closed','defect-closed','test','paused',1,0)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO holds(hold_id,item_id,state,cause,authorized_mover,created_at,updated_at)
+ VALUES('hold-item-held','item-held','active','owner-question','owner',1,1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if err := os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("payload.bin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closed := addWorktree(t, root, filepath.Join(laneRoot, "defect-closed"), env)
+	held := addWorktree(t, root, filepath.Join(laneRoot, "item-held"), env)
+	ready := addWorktree(t, root, filepath.Join(laneRoot, "item-ready"), env)
+	if err := os.WriteFile(filepath.Join(held, "payload.bin"), make([]byte, 64*1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Root: root, Store: storePath, LaneRoot: laneRoot, GitEnv: env, WorktreeDiskBudgetBytes: 1, MaxItemsPerPass: 1}
+	rep, err := Run(ctx, noPendingCheckouts, opts)
+	if err != nil || len(rep.Errors) != 0 || len(rep.PrunedWorktrees) != 1 || rep.PrunedWorktrees[0].Path != closed {
+		t.Fatalf("first over-budget removal must be the closed defect, not the larger held item: err=%v report=%+v", err, rep)
+	}
+	if !dirExists(held) || !dirExists(ready) {
+		t.Fatal("an active item was removed ahead of the closed defect")
+	}
+	opts.MaxItemsPerPass = 0
+	rep, err = Run(ctx, noPendingCheckouts, opts)
+	if err != nil || len(rep.Errors) != 0 || dirExists(held) || !dirExists(ready) {
+		t.Fatalf("pressure GC must remove the held checkout but retain the ready one: err=%v report=%+v", err, rep)
+	}
+}
+
 func TestRunPrunesExpiredLoopRunsAndPreservesActiveAndNonRunFiles(t *testing.T) {
 	root, storePath, env := initTestRepo(t)
 	ctx := context.Background()

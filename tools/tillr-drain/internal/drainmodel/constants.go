@@ -23,6 +23,15 @@ type Env struct {
 // TrunkRef is the repository's default trunk branch.
 const TrunkRef = settings.DefaultTrunkBranch
 
+// IsStaticTerminalState reports recognized terminal states independent of the installed definition.
+func IsStaticTerminalState(state string) bool {
+	switch state {
+	case StateLanded, "closed", "resolved", "resolved-elsewhere", "abandoned", "superseded", "removed":
+		return true
+	}
+	return false
+}
+
 // ActiveItemStates returns declared states that are not finished, including the
 // legacy in-progress state when the definition has not declared it finished.
 func ActiveItemStates(states, finishedStates []string) []string {

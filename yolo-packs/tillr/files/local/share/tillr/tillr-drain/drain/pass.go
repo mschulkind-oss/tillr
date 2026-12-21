@@ -4229,13 +4229,20 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	passClaims := map[string]bool{}
 	var coordEpoch uint64
 	var passSignals int64
+	protectedWorktrees := map[string]bool{}
+	defer l.releasePlannedWorktrees(protectedWorktrees)
 	plan := func(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
 		l.mu.Lock()
 		coordEpoch = l.coordinatorCompletionEpochLocked()
 		l.mu.Unlock()
 		passSignals = l.actors.PassSignals.Load()
 		endPlan := l.startPassPhase("plan")
+		l.endedLanes.planCollectionMu.Lock()
+		defer l.endedLanes.planCollectionMu.Unlock()
 		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass)
+		if err == nil {
+			l.protectPlannedWorktrees(protectedWorktrees, plans)
+		}
 		endPlan()
 		return plans, leases, err
 	}
@@ -4243,9 +4250,6 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
-	protectedWorktrees := map[string]bool{}
-	l.protectPlannedWorktrees(protectedWorktrees, plans)
-	defer l.releasePlannedWorktrees(protectedWorktrees)
 	if !l.nonLanding {
 		needSupersede := false
 		for _, p := range plans {
@@ -4262,7 +4266,6 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			if err != nil {
 				return "", err
 			}
-			l.protectPlannedWorktrees(protectedWorktrees, plans)
 		}
 	}
 	// A close or explicit finish can arrive while a run face still owns its lease.
@@ -4592,7 +4595,6 @@ plans:
 				if err != nil {
 					return "", err
 				}
-				l.protectPlannedWorktrees(protectedWorktrees, fresh)
 				leases = freshLeases
 				queued := map[string]bool{}
 				for _, rest := range plans[i+1:] {

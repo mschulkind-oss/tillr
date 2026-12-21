@@ -39,6 +39,10 @@ import (
 // an unmoved trunk, a fork-series candidate, or a candidate whose request the loop does not
 // hold is recorded, and the next pass returns it to the worker on the latest trunk.
 func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed LandOutcome, result *LoopResult, timing *PassTiming, repairReset ...string) (string, bool, error) {
+	return l.routeConflict(ctx, candidate, landed, result, timing, nil, repairReset...)
+}
+
+func (l *Loop) routeConflict(ctx context.Context, candidate Candidate, landed LandOutcome, result *LoopResult, timing *PassTiming, successor *Decision, repairReset ...string) (string, bool, error) {
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "repair"); err != nil {
 		return "", false, err
 	}
@@ -154,7 +158,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if cycle.restarted {
 		// The fresh attempt that followed a conflict restart conflicted too, whether or not
 		// its paths or hunks changed: the item parks for the operator at its examination.
-		if err := l.recordConflict(ctx, candidate, landed, "", key, true); err != nil {
+		if err := l.recordConflict(ctx, candidate, landed, "", key, true, successor); err != nil {
 			return "", false, err
 		}
 		l.reportf("loop: %s conflicted again after a restart from the current trunk; it waits on the operator\n", candidate.ItemID)
@@ -168,7 +172,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			}
 			l.signalTrunkProofWake()
 		}
-		if err := l.restartConflicted(ctx, candidate, landed, key, mainSHA); err != nil {
+		if err := l.restartConflicted(ctx, candidate, landed, key, mainSHA, successor); err != nil {
 			return "", false, err
 		}
 		return "", false, nil
@@ -186,7 +190,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		}
 		l.signalTrunkProofWake()
 	}
-	if err := l.recordConflict(ctx, candidate, landed, "", key, false); err != nil {
+	if err := l.recordConflict(ctx, candidate, landed, "", key, false, successor); err != nil {
 		return "", false, err
 	}
 	l.reportf("loop: %s conflicted on %s; pinned refs/tillr/runs/%s and returned it to its producer on the latest trunk\n",
@@ -241,7 +245,7 @@ func (l *Loop) nextItemAttempt(ctx context.Context, itemID string) (int, error) 
 // the fix run that answers it when one was staged. It is the record the identical-repeat
 // rule compares, the evidence a returned run's brief carries, and the record a person
 // reads to see which run was the fix.
-func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed LandOutcome, fixRunID, key string, repeated bool) error {
+func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed LandOutcome, fixRunID, key string, repeated bool, successor ...*Decision) error {
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "conflict"); err != nil {
 		return err
 	}
@@ -268,6 +272,11 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	var landingAnswer *landingAnswerPublication
 	err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+		if len(successor) > 0 {
+			if err := retireConflictedSuccessor(tx, successor[0], at); err != nil {
+				return err
+			}
+		}
 		if repeated {
 			if candidate.HeadSHA != "" {
 				if _, err := item.RecordHold(tx, item.HoldRecord{

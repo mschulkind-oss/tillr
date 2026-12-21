@@ -61,6 +61,17 @@ func newWorktreeCollectTestLoop(t *testing.T, f refusalLoopFixture) (*Loop, *byt
 	return l, &reports
 }
 
+// An unqueued item can retain a directory from an earlier run.
+func stageFixtureIdleItemDir(t *testing.T, f refusalLoopFixture, itemID, runID string) (itemDir, worktree, scratch, durable, head string) {
+	t.Helper()
+	itemDir, worktree, scratch, durable, head = stageFixtureItemDir(t, f, itemID, runID)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='not-started' WHERE item_id=?`, itemID)
+		return err
+	})
+	return
+}
+
 func TestWorktreeCollectImmediateOnOwnerAndItemWait(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
@@ -120,9 +131,9 @@ func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	l.cfg.WorktreeCountOverride = 2                      // deprecated: must not collect anything
 	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024 // 100 MiB (won't bind yet)
 
-	_, wtOldest, scOldest, _, headOldest := stageFixtureItemDir(t, f, "item-1-oldest", "run-1")
-	_, wtMiddle, _, _, _ := stageFixtureItemDir(t, f, "item-2-middle", "run-2")
-	_, wtNewest, _, _, _ := stageFixtureItemDir(t, f, "item-3-newest", "run-3")
+	_, wtOldest, scOldest, _, headOldest := stageFixtureIdleItemDir(t, f, "item-1-oldest", "run-1")
+	_, wtMiddle, _, _, _ := stageFixtureIdleItemDir(t, f, "item-2-middle", "run-2")
+	_, wtNewest, _, _, _ := stageFixtureIdleItemDir(t, f, "item-3-newest", "run-3")
 
 	now := time.Now().UnixMilli()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -194,7 +205,7 @@ func TestWorktreeCollectEvictsLargestSettledScratchFirst(t *testing.T) {
 	l, _ := newWorktreeCollectTestLoop(t, f)
 	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
 
-	_, bigWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-large-idle", "run-large")
+	_, bigWorktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-large-idle", "run-large")
 	writeCollectFile(t, filepath.Join(bigWorktree, "large.bin"), strings.Repeat("l", 1*1024*1024))
 
 	parentDir, _, _, _, _ := stageFixtureItemDir(t, f, "item-split-parent", "run-split-settled")
@@ -249,7 +260,7 @@ func TestWorktreeCollectDoesNotDoubleCountLaneScratch(t *testing.T) {
 	l, _ := newWorktreeCollectTestLoop(t, f)
 	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
 
-	_, worktree, _, _, _ := stageFixtureItemDir(t, f, "item-overlap", "run-new")
+	_, worktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-overlap", "run-new")
 	oldScratch := filepath.Join(f.laneRoot, "item-overlap", "scratch", "run-old")
 	writeCollectFile(t, filepath.Join(oldScratch, "old.bin"), strings.Repeat("o", 512*1024))
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -299,7 +310,7 @@ func TestWorktreeCollectProtectsPreservedLockedAndActiveSplitClosing(t *testing.
 	l.splitClosing.active = map[string]bool{"run-split-active": true}
 	l.mu.Unlock()
 
-	_, eligibleWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-eligible", "run-eligible")
+	_, eligibleWorktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-eligible", "run-eligible")
 	writeCollectFile(t, filepath.Join(eligibleWorktree, "eligible.bin"), strings.Repeat("e", 8192))
 
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
@@ -324,7 +335,7 @@ func TestWorktreeCollectProtectsInUseInterruptedAndReportsOvershoot(t *testing.T
 
 	_, wtInUse, scInUse, _, _ := stageFixtureItemDir(t, f, "item-in-use", "run-inuse")
 	_, wtPaused, scPaused, _, _ := stageFixtureItemDir(t, f, "item-paused", "run-paused")
-	_, wtIdle, _, _, _ := stageFixtureItemDir(t, f, "item-idle", "run-idle")
+	_, wtIdle, _, _, _ := stageFixtureIdleItemDir(t, f, "item-idle", "run-idle")
 
 	writeCollectFile(t, filepath.Join(scInUse, "huge.bin"), strings.Repeat("a", 4096))
 
@@ -879,7 +890,7 @@ func TestWorktreeCollectSkipsLanePlannedInCurrentPass(t *testing.T) {
 	l.cfg.WorktreeDiskBudgetOverride = 1
 
 	_, plannedWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-planned", "run-planned")
-	_, evictableWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-evictable", "run-evictable")
+	_, evictableWorktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-evictable", "run-evictable")
 	protected := map[string]bool{}
 	l.protectPlannedWorktrees(protected, []plannedApplication{{decision: Decision{
 		Action: ActionDispatch, ItemID: "item-planned", LaneID: "item-planned",
@@ -900,6 +911,107 @@ func TestWorktreeCollectSkipsLanePlannedInCurrentPass(t *testing.T) {
 	}
 }
 
+func TestPassInterlocksPlanningAndLaneCollection(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	worktree := l.laneTarget("item-a")
+	runGit(t, f.root, "worktree", "add", "--detach", worktree, "HEAD")
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	var report bytes.Buffer
+	l.cfg.Report = &report
+
+	// Have GC act on a stale idle candidate while the pass reads its ready item.
+	// GC must wait for the reservations, without taking the dispatch claim stripe.
+	collected := make(chan bool, 1)
+	started := false
+	hook := func() {
+		if l.endedLanes.planCollectionMu.TryLock() {
+			l.endedLanes.planCollectionMu.Unlock()
+			t.Error("planning read ran outside the collection interlock")
+		}
+		if !started {
+			started = true
+			go func() {
+				collected <- l.collectOneIdleWorktree(ctx, idleWorktreeCandidate{
+					itemID: "item-a", laneID: "item-a", itemState: "not-started", waitReason: "lru-bound",
+				})
+			}()
+		}
+	}
+	readPassPlansReadStarted.Store(&hook)
+	defer readPassPlansReadStarted.Store(nil)
+	var result LoopResult
+	if _, err := l.pass(ctx, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !started || <-collected || result.Dispatched != 1 || l.dispatchDeclines.Load() != 0 {
+		t.Fatalf("collection interfered with the ready dispatch: dispatches=%d declines=%d\n%s", result.Dispatched, l.dispatchDeclines.Load(), report.String())
+	}
+}
+
+func TestWorktreeCollectPrioritizesTerminalLanesOverLargerIdleLanes(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	_, ready, readyScratch, _, _ := stageFixtureItemDir(t, f, "item-ready", "run-ready-a1-n1")
+	_, idle, idleScratch, _, _ := stageFixtureIdleItemDir(t, f, "item-idle", "run-idle-a1-n1")
+	_, landed, _, _, _ := stageFixtureItemDir(t, f, "defect-landed", "run-defect-landed-a1-n1")
+	writeCollectFile(t, filepath.Join(readyScratch, "large.bin"), strings.Repeat("r", 128*1024))
+	writeCollectFile(t, filepath.Join(idleScratch, "large.bin"), strings.Repeat("i", 64*1024))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='defect-landed'`)
+		return err
+	})
+	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(landed); err != nil {
+		t.Fatalf("unproven landed checkout was not retained below budget: %v", err)
+	}
+
+	var ended []string
+	for _, state := range []string{"closed", "resolved-elsewhere"} {
+		id := "defect-" + state
+		runID := "run-" + id + "-a1-n1"
+		_, wt, _, _, _ := stageFixtureItemDir(t, f, id, runID)
+		ended = append(ended, wt)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := l.appendItemFaultTx(tx, ItemFault{ItemID: id, LaneID: id, RunID: runID, Reason: ReasonPreserveFailed, Detail: "stale preserve hold"}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE runs SET state='interrupted' WHERE run_id=?`, runID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, id)
+			return err
+		})
+	}
+	before, err := worktreebudget.MeasureLaneRoot(f.laneRoot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.WorktreeDiskBudgetOverride = before.Items["item-idle"].TotalBytes + before.Items["item-ready"].TotalBytes + before.Items["defect-landed"].TotalBytes/2
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wt := range append(ended, landed) {
+		if _, err := os.Stat(wt); !os.IsNotExist(err) {
+			t.Errorf("terminal worktree %s remained: %v", wt, err)
+		}
+	}
+	for _, wt := range []string{ready, idle} {
+		if _, err := os.Stat(wt); err != nil {
+			t.Errorf("nonterminal worktree %s collected ahead of a terminal one: %v", wt, err)
+		}
+	}
+	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
+		t.Errorf("disk remains over budget: %d > %d", snap.TotalBytes, l.cfg.WorktreeDiskBudgetOverride)
+	}
+}
+
 func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
@@ -910,9 +1022,9 @@ func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.
 	// (even with pendingWork marked Done, as after an unlaunched claim retraction).
 	dirStageFailed, wtStageFailed, _, _, _ := stageFixtureItemDir(t, f, "item-stage-failed-cont", "run-sf-a4-n3")
 	// 2. Idle lane with an actionable trunk-green.json between-node rebase target.
-	dirTrunkGreen, wtTrunkGreen, _, _, _ := stageFixtureItemDir(t, f, "item-trunk-green-rebase", "run-tg-a1-n1")
+	dirTrunkGreen, wtTrunkGreen, _, _, _ := stageFixtureIdleItemDir(t, f, "item-trunk-green-rebase", "run-tg-a1-n1")
 	// 3. Ordinary idle lane that should be evicted first under LRU pressure.
-	_, wtEvictable, _, _, _ := stageFixtureItemDir(t, f, "item-lru-evictable", "run-evict-1")
+	_, wtEvictable, _, _, _ := stageFixtureIdleItemDir(t, f, "item-lru-evictable", "run-evict-1")
 
 	baseSHA := runGit(t, f.root, "rev-parse", "HEAD")
 	writeCollectFile(t, filepath.Join(dirTrunkGreen, ItemBaseSHAFile), baseSHA+"\n")

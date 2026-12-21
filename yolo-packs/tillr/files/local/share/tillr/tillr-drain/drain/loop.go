@@ -2892,6 +2892,11 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		request := decision.RunRequest
+		if retired, err := l.retirePreviouslyRefusedSuccessor(ctx, decision); err != nil {
+			return nil, err
+		} else if retired {
+			continue
+		}
 		if evaluatorNode(decision) && !verifyNoVerdictReturn(decision.Returned) && decision.SplitDonor == nil {
 			// The judge owns this node's staging, including the verdict location.
 			// A returned evaluator first needs its pinned candidate staged, possibly

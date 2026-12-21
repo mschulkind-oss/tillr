@@ -406,7 +406,7 @@ func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	finished := itemState == "closed" || itemState == drainmodel.StateLanded || itemState == "resolved-elsewhere" || itemState == "superseded"
+	finished := drainmodel.IsStaticTerminalState(itemState)
 
 	rows, err := QueryEndedLaneRows(r, `SELECT run_id, outcome FROM node_runs WHERE item_id = ?`, itemID)
 	if err != nil {

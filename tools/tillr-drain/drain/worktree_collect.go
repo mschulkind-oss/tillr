@@ -152,6 +152,7 @@ type idleWorktreeCandidate struct {
 	laneID        string
 	itemID        string
 	itemState     string
+	terminal      bool
 	latestRunID   string
 	poolSub       string // "scratch" or "durable" for per-run scratch under a pool lane
 	waitReason    string // "wait-owner", "wait-item", "orphaned-pool-scratch", "ended-item", or ""
@@ -163,11 +164,9 @@ type idleWorktreeCandidate struct {
 }
 
 // collectIdleWorktrees enforces the worktree count and disk bounds from D-VO10
-// without a timer: it collects idle item directories waiting on the owner or another
-// item immediately, then collects remaining idle item directories LRU-first while
-// OnDisk > countLimit or TotalBytes > diskBudgetBytes. Running or interrupted nodes
-// are never stopped or collected; any remaining overshoot is reported with the largest
-// scratch directories named.
+// It collects ended items and named waits, then reclaims idle worktrees and
+// scratch under disk pressure. Queued work without a named wait keeps its checkout,
+// as do live or interrupted nodes; any remaining overshoot is reported.
 func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapshot, error) {
 	countLimit, diskBudgetBytes := l.effectiveWorktreeBounds()
 	if l.nonLanding || l.cfg.LaneRoot == "" {
@@ -371,12 +370,30 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					activeRunIDs[w.Decision.RunRequest.RunID] = true
 				}
 			}
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			declaredDef = declared.Parsed
+
+			terminalItem := func(itemID string) (bool, error) {
+				state, kind, err := readItemStateAndKind(r, itemID)
+				if errors.Is(err, sql.ErrNoRows) {
+					return true, nil
+				}
+				return isTerminalItemState(declaredDef, kind, state), err
+			}
 			if fMap, fErr := ReadItemFaults(r); fErr != nil {
 				return fErr
 			} else {
 				faults = fMap
 				for itemID, f := range faults {
 					if !lanepool.IsPreserveHoldReason(f.Reason) {
+						continue
+					}
+					if terminal, err := terminalItem(itemID); err != nil {
+						return err
+					} else if terminal {
 						continue
 					}
 					busyItems[itemID] = true
@@ -402,6 +419,12 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 				var dec Decision
 				if err := json.Unmarshal(payload, &dec); err != nil || dec.Action != ActionHold || !lanepool.IsPreserveHoldReason(dec.Reason) {
+					continue
+				}
+				if terminal, err := terminalItem(itemID); err != nil {
+					decisionRows.Close()
+					return err
+				} else if terminal {
 					continue
 				}
 				preservedLanes[itemID] = true
@@ -448,12 +471,6 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			roRows.Close()
 
-			declared, err := definition.ForReader(r)
-			if err != nil {
-				return err
-			}
-			declaredDef = declared.Parsed
-
 			qpRows, err := l.queryEndedLaneRows(r, `SELECT qp.item_id, COALESCE(i.state, '') FROM quota_pauses qp LEFT JOIN items i ON i.item_id = qp.item_id`)
 			if err != nil {
 				return err
@@ -464,7 +481,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					qpRows.Close()
 					return err
 				}
-				if state == "" || declaredDef.IsFinished(state) || isStaticTerminalState(state) {
+				if state == "" || declaredDef.IsFinished(state) || drainmodel.IsStaticTerminalState(state) {
 					continue
 				}
 				busyItems[id] = true
@@ -533,14 +550,20 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					if itemErr != nil {
 						return itemErr
 					}
-					waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
-					if waitReason == "" && isTerminalItemState(declaredDef, kind, state) && state != StateLanded {
-						waitReason = "ended-item"
+					terminal := isTerminalItemState(declaredDef, kind, state)
+					waitReason := ""
+					if terminal {
+						if state != StateLanded {
+							waitReason = "ended-item"
+						}
+					} else {
+						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 					}
 					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 						laneID:       ps.lane,
 						itemID:       itemID,
 						itemState:    state,
+						terminal:     terminal,
 						latestRunID:  ps.runID,
 						poolSub:      ps.sub,
 						waitReason:   waitReason,
@@ -670,18 +693,27 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 						return nil
 					}
 					waitReason := ""
-					if terminal && state != StateLanded {
-						waitReason = "ended-item"
+					if terminal {
+						if state != StateLanded {
+							waitReason = "ended-item"
+						}
 					} else {
 						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 					}
-					idleMeta[laneID] = idleWorktreeCandidate{
-						laneID:       laneID,
-						itemID:       itemID,
-						itemState:    state,
-						latestRunID:  latestRunID,
-						waitReason:   waitReason,
-						lastActiveAt: lastActive,
+					if !terminal && state == StateInQueue && waitReason == "" {
+						// A ready lane can be offered or returned to its producer even
+						// when no run or already-computed plan owns it yet.
+						inUse[laneID] = true
+					} else {
+						idleMeta[laneID] = idleWorktreeCandidate{
+							laneID:       laneID,
+							itemID:       itemID,
+							itemState:    state,
+							terminal:     terminal,
+							latestRunID:  latestRunID,
+							waitReason:   waitReason,
+							lastActiveAt: lastActive,
+						}
 					}
 					if waitReason == "" {
 						for _, ps := range itemScratchByLane[laneID] {
@@ -699,6 +731,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 								laneID:       ps.lane,
 								itemID:       itemID,
 								itemState:    state,
+								terminal:     terminal,
 								latestRunID:  ps.runID,
 								poolSub:      ps.sub,
 								lastActiveAt: psLastActive,
@@ -737,7 +770,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		var lruCands []idleWorktreeCandidate
 		for laneID, meta := range idleMeta {
 			usage, ok := snap.Items[laneID]
-			if !ok || (!usage.HasWorktree && usage.ScratchBytes == 0 && !(isStaticTerminalState(meta.itemState) && usage.TotalBytes > 0)) {
+			if !ok || (!usage.HasWorktree && usage.ScratchBytes == 0 && !(meta.terminal && usage.TotalBytes > 0)) {
 				continue
 			}
 			meta.hasWorktree = usage.HasWorktree
@@ -772,6 +805,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		}
 
 		sort.Slice(waitCands, func(i, j int) bool {
+			if waitCands[i].terminal != waitCands[j].terminal {
+				return waitCands[i].terminal
+			}
 			if waitCands[i].laneID != waitCands[j].laneID {
 				return waitCands[i].laneID < waitCands[j].laneID
 			}
@@ -781,6 +817,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return waitCands[i].latestRunID < waitCands[j].latestRunID
 		})
 		sort.Slice(lruCands, func(i, j int) bool {
+			if lruCands[i].terminal != lruCands[j].terminal {
+				return lruCands[i].terminal
+			}
 			if lruCands[i].bytes != lruCands[j].bytes {
 				return lruCands[i].bytes > lruCands[j].bytes
 			}
@@ -799,19 +838,6 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return lruCands[i].latestRunID < lruCands[j].latestRunID
 		})
 
-		collectedAny := false
-		// Phase 2: idle items whose wait names the owner or another item — always, at once.
-		for _, c := range waitCands {
-			if l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
-				collectedAny = true
-				if c.hasWorktree {
-					snap.OnDisk--
-					snap.Idle--
-				}
-				snap.TotalBytes -= c.bytes
-			}
-		}
-
 		remeasure := func() error {
 			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
 			measured, measureErr := worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
@@ -825,63 +851,78 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return nil
 		}
 
-		// Phase 3: other idle items (including landed-unproven) and ended pool-lane
-		// scratch, largest first, with LRU ordering for equal sizes while over bound.
 		collectedLanes := map[string]bool{}
 		freedByLane := map[string]int64{}
-		nextCandidate := 0
-		sweep := func() bool {
-			passCollected := false
-			for nextCandidate < len(lruCands) {
-				if diskBudgetBytes <= 0 || snap.TotalBytes <= diskBudgetBytes {
-					break
-				}
-				c := lruCands[nextCandidate]
-				nextCandidate++
-				if c.poolSub != "" && collectedLanes[c.laneID] {
-					continue
-				}
-				c.waitReason = "lru-bound"
-				if !l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
-					continue
-				}
-				passCollected = true
-				collectedAny = true
-				if c.hasWorktree {
-					snap.OnDisk--
-					snap.Idle--
-				}
-				freed := c.bytes
-				if c.poolSub == "" {
-					collectedLanes[c.laneID] = true
-					freed -= freedByLane[c.laneID]
-					if freed < 0 {
-						freed = 0
-					}
-				} else {
-					freedByLane[c.laneID] += freed
-				}
-				snap.TotalBytes -= freed
+		collect := func(c idleWorktreeCandidate) bool {
+			if c.poolSub != "" && collectedLanes[c.laneID] {
+				return false
 			}
-			return passCollected
+			if !l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+				return false
+			}
+			if c.hasWorktree {
+				snap.OnDisk--
+				snap.Idle--
+			}
+			freed := c.bytes
+			if c.poolSub == "" {
+				collectedLanes[c.laneID] = true
+				freed = max(0, freed-freedByLane[c.laneID])
+			} else {
+				freedByLane[c.laneID] += freed
+			}
+			snap.TotalBytes -= freed
+			return true
+		}
+		collectImmediate := func(cands []idleWorktreeCandidate) error {
+			collected := false
+			for _, c := range cands {
+				collected = collect(c) || collected
+			}
+			if collected {
+				return remeasure()
+			}
+			return nil
+		}
+		collectOverBudget := func(cands []idleWorktreeCandidate) error {
+			for len(cands) > 0 && diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes {
+				collected := false
+				for len(cands) > 0 && snap.TotalBytes > diskBudgetBytes {
+					c := cands[0]
+					cands = cands[1:]
+					c.waitReason = "lru-bound"
+					collected = collect(c) || collected
+				}
+				if collected {
+					if err := remeasure(); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		}
 
-		phase3Started := diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes
-		sweep()
-		if phase3Started {
-			if err := remeasure(); err != nil {
-				return worktreebudget.Snapshot{}, err
-			}
-			if snap.TotalBytes > diskBudgetBytes && nextCandidate < len(lruCands) {
-				sweep()
-				if err := remeasure(); err != nil {
-					return worktreebudget.Snapshot{}, err
-				}
-			}
-		} else if collectedAny {
-			if err := remeasure(); err != nil {
-				return worktreebudget.Snapshot{}, err
-			}
+		// Ended items go first. A landed, unproven lane stays warm below the
+		// bound, but while over budget it goes before any nonterminal checkout.
+		ended := 0
+		for ended < len(waitCands) && waitCands[ended].terminal {
+			ended++
+		}
+		landed := 0
+		for landed < len(lruCands) && lruCands[landed].terminal {
+			landed++
+		}
+		if err := collectImmediate(waitCands[:ended]); err != nil {
+			return worktreebudget.Snapshot{}, err
+		}
+		if err := collectOverBudget(lruCands[:landed]); err != nil {
+			return worktreebudget.Snapshot{}, err
+		}
+		if err := collectImmediate(waitCands[ended:]); err != nil {
+			return worktreebudget.Snapshot{}, err
+		}
+		if err := collectOverBudget(lruCands[landed:]); err != nil {
+			return worktreebudget.Snapshot{}, err
 		}
 	}
 
@@ -962,17 +1003,17 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 }
 
 func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (bool, error) {
-	return l.isItemLaneInUseNowWithChecker(ctx, laneID, itemID, l.dirHasLiveChildProcess)
+	return l.isItemLaneInUseNowWithChecker(ctx, laneID, itemID, l.dirHasLiveChildProcess, nil)
 }
 
-func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID string, hasLiveProcess func(string) bool) (bool, error) {
+func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID string, hasLiveProcess func(string) bool, collecting *idleWorktreeCandidate) (bool, error) {
 	if l.hasLaneCondition(laneID, ReasonLaneChildren) || hasLiveProcess(l.laneDirPath(laneID)) {
 		return true, nil
 	}
 	activeRunIDs := map[string]bool{}
 	l.mu.Lock()
 	inUse := l.stagingLanes[laneID] > 0 ||
-		(itemID != "" && (l.activeItems[itemID] != "" || l.stageLaunch.HasItem(itemID) || l.examiningItems[itemID] > 0 || l.gateLand.HasItem(itemID)))
+		(itemID != "" && (l.stagingLanes[itemID] > 0 || l.activeItems[itemID] != "" || l.stageLaunch.HasItem(itemID) || l.examiningItems[itemID] > 0 || l.gateLand.HasItem(itemID)))
 	if !inUse {
 		for id := range l.active {
 			activeRunIDs[id] = true
@@ -1042,19 +1083,6 @@ func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID
 				return nil
 			}
 		}
-		faults, fErr := ReadItemFaults(r)
-		if fErr != nil {
-			return fErr
-		}
-		for fItemID, f := range faults {
-			if !lanepool.IsPreserveHoldReason(f.Reason) {
-				continue
-			}
-			if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {
-				inUse = true
-				return nil
-			}
-		}
 		if itemID == "" {
 			return nil
 		}
@@ -1066,20 +1094,34 @@ func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID
 		} else {
 			itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 		}
-		itemTerminal := false
-		if itemErr == nil {
-			declared, decErr := definition.ForReader(r)
-			if decErr != nil {
-				return decErr
-			}
-			itemTerminal = isTerminalItemState(declared.Parsed, kind, state)
-			if !itemTerminal &&
-				l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
+		if itemErr != nil && !errors.Is(itemErr, sql.ErrNoRows) {
+			return itemErr
+		}
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		itemTerminal := errors.Is(itemErr, sql.ErrNoRows) || isTerminalItemState(declared.Parsed, kind, state)
+		if !itemTerminal {
+			if collecting != nil && (collecting.terminal || (state == StateInQueue &&
+				(collecting.waitReason == "lru-bound" || l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed) == ""))) {
 				inUse = true
 				return nil
 			}
-		} else if !errors.Is(itemErr, sql.ErrNoRows) {
-			return itemErr
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			for fItemID, f := range faults {
+				if lanepool.IsPreserveHoldReason(f.Reason) && (fItemID == itemID || f.LaneID == laneID || fItemID == laneID) {
+					inUse = true
+					return nil
+				}
+			}
+			if l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
+				inUse = true
+				return nil
+			}
 		}
 		var count int
 		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM read_only_runs WHERE settled = 0 AND item_id = ?`, itemID).Scan(&count); err != nil {
@@ -1179,6 +1221,19 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 	if _, err := os.Stat(itemDir); os.IsNotExist(err) {
 		return false
 	}
+	c.terminal = c.terminal || drainmodel.IsStaticTerminalState(c.itemState)
+	if !c.terminal {
+		l.endedLanes.planCollectionMu.Lock()
+		defer l.endedLanes.planCollectionMu.Unlock()
+		// Do not take the exclusive claim stripe for a reserved lane, even to
+		// recheck it: the dispatch would decline while that read was in flight.
+		l.mu.Lock()
+		reserved := l.stagingLanes[c.laneID] > 0 || l.stagingLanes[c.itemID] > 0
+		l.mu.Unlock()
+		if reserved {
+			return false
+		}
+	}
 	unlock, acquired, lockErr := l.tryLockItemCollection(c.laneID)
 	if lockErr != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, l.lanePath(c.laneID), lockErr)
@@ -1191,7 +1246,7 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 
 	// Re-check liveness after acquiring the stage lock so a run staged or
 	// started after the initial scan is never collected out from under it.
-	if inUse, err := l.isItemLaneInUseNowWithChecker(ctx, c.laneID, c.itemID, hasLiveProcess); err != nil || inUse {
+	if inUse, err := l.isItemLaneInUseNowWithChecker(ctx, c.laneID, c.itemID, hasLiveProcess, &c); err != nil || inUse {
 		return false
 	}
 	if c.latestRunID != "" {
@@ -1199,7 +1254,7 @@ func (l *Loop) collectOneIdleWorktreeWithChecker(ctx context.Context, c idleWork
 			return false
 		}
 	}
-	terminal := isStaticTerminalState(c.itemState)
+	terminal := c.terminal
 	var deleted []string
 	target := l.laneTarget(c.laneID)
 	if _, statErr := os.Stat(target); statErr == nil {
@@ -1411,7 +1466,7 @@ func (l *Loop) isEndedRunScratchCollectable(r *store.Reader, runID string, lease
 		if itemID != "" {
 			var state string
 			if err := l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state); err == nil {
-				if !isStaticTerminalState(state) {
+				if !drainmodel.IsStaticTerminalState(state) {
 					return false, false, "", "", 0, nil
 				}
 			} else if !errors.Is(err, sql.ErrNoRows) {
@@ -1909,6 +1964,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		LaneRoot:                           l.cfg.LaneRoot,
 		MaxItemsPerPass:                    dirgc.DefaultPeriodicMaxItems,
 		WorktreeDiskBudgetBytes:            diskBudgetBytes,
+		SkipKnownItemWorktrees:             l.cfg.ItemWorktrees,
 		TrunkRef:                           l.trunkRef(),
 		Now:                                now,
 		ActiveLanes:                        activeLanes,
@@ -2666,7 +2722,7 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			if itemErr != nil {
 				return itemErr
 			}
-			if isTerminalItemState(declared.Parsed, kind, state) || isStaticTerminalState(state) {
+			if isTerminalItemState(declared.Parsed, kind, state) {
 				terminalItems[c.itemID] = true
 			}
 		}

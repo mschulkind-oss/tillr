@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
@@ -303,6 +304,9 @@ type reclaimedCleanLane struct {
 }
 
 type endedLaneHistory struct {
+	// Interlock nonterminal checkout deletion with planning and lane reservation.
+	planCollectionMu sync.Mutex
+
 	storePath     string
 	lastSeq       int64
 	eventOwners   map[string]endedLaneOwner
@@ -366,11 +370,7 @@ func isPrunableEndedArtifact(name string) bool {
 }
 
 func isTerminalItemState(def definition.Definition, kind, state string) bool {
-	return lifecycleFor(def, kind).IsFinished(state) || state == "superseded"
-}
-
-func isStaticTerminalState(state string) bool {
-	return state == StateLanded || state == "closed" || state == "resolved-elsewhere" || state == "superseded" || state == "removed"
+	return lifecycleFor(def, kind).IsFinished(state) || drainmodel.IsStaticTerminalState(state)
 }
 
 func (l *Loop) hasCollectableDir(lane string) bool {
@@ -1040,7 +1040,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 				qpRows.Close()
 				return err
 			}
-			if !exists || (declaredLoaded && isTerminalItemState(declared.Parsed, kind, state)) || isStaticTerminalState(state) {
+			if !exists || (declaredLoaded && isTerminalItemState(declared.Parsed, kind, state)) || drainmodel.IsStaticTerminalState(state) {
 				continue
 			}
 			busyItems[id] = true
@@ -1181,7 +1181,7 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		return
 	}
 	defer unlock()
-	if inUse, err := l.isItemLaneInUseNow(ctx, c.lane, c.itemID); err != nil || inUse {
+	if inUse, err := l.isItemLaneInUseNowWithChecker(ctx, c.lane, c.itemID, l.dirHasLiveChildProcess, &idleWorktreeCandidate{terminal: true}); err != nil || inUse {
 		return
 	}
 	if l.dirHasLiveChildProcess(itemDir) {

@@ -91,6 +91,8 @@ type Options struct {
 	ActiveRuns                         map[string]bool
 	HasLiveProcess                     func(path string) bool
 	GitEnv                             []string
+	// The drain owns worktree collection for known items in its configured LaneRoot.
+	SkipKnownItemWorktrees bool
 }
 
 // Entry records one inspected directory that was pruned (or would be pruned in
@@ -163,6 +165,7 @@ type budgetWorktreeCandidate struct {
 
 type storeSnapshot struct {
 	activeItems        map[string]bool
+	queuedItems        map[string]bool
 	terminalItems      map[string]string
 	heldItems          map[string]bool
 	budgetReclaimItems map[string]bool
@@ -266,11 +269,17 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	}
 	overWorktreeBudget := opts.WorktreeDiskBudgetBytes > 0 && laneBytes > opts.WorktreeDiskBudgetBytes
 	var budgetCandidates []budgetWorktreeCandidate
+	configuredLaneRoot, _ := filepath.Abs(opts.LaneRoot)
+	optionsForRoot := func(laneRoot string) Options {
+		laneOpts := opts
+		laneOpts.SkipKnownItemWorktrees = opts.SkipKnownItemWorktrees && laneRoot == configuredLaneRoot
+		return laneOpts
+	}
 	for _, laneRoot := range laneRoots {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
-		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, opts, overWorktreeBudget, usageByRoot[laneRoot], &budgetCandidates, &rep, &prunedTotal, withinBudget)
+		_, err := gcLaneRoot(ctx, pending, root, laneRoot, cutoff, snap, optionsForRoot(laneRoot), overWorktreeBudget, usageByRoot[laneRoot], &budgetCandidates, &rep, &prunedTotal, withinBudget)
 		if err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 		}
@@ -281,6 +290,10 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 			return rep, err
 		}
 		sort.Slice(budgetCandidates, func(i, j int) bool {
+			iTerminal, jTerminal := budgetCandidates[i].reason == "terminal-worktree", budgetCandidates[j].reason == "terminal-worktree"
+			if iTerminal != jTerminal {
+				return iTerminal
+			}
 			if budgetCandidates[i].bytes != budgetCandidates[j].bytes {
 				return budgetCandidates[i].bytes > budgetCandidates[j].bytes
 			}
@@ -301,7 +314,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 					rep.DeferredCount++
 					continue
 				}
-				removed, err := pruneGCEntry(ctx, pending, root, candidate.laneRoot, opts, Entry{
+				removed, err := pruneGCEntry(ctx, pending, root, candidate.laneRoot, optionsForRoot(candidate.laneRoot), Entry{
 					Kind: "worktree", Name: candidate.name, Path: candidate.path,
 					Reason: candidate.reason, Bytes: candidate.bytes, ModTime: candidate.modTime,
 				}, true, &rep, &prunedTotal)
@@ -559,6 +572,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, storePath string, extraActiveLanes, extraActiveRuns map[string]bool, lane string) (*storeSnapshot, error) {
 	snap := &storeSnapshot{
 		activeItems:        map[string]bool{},
+		queuedItems:        map[string]bool{},
 		terminalItems:      map[string]string{},
 		heldItems:          map[string]bool{},
 		budgetReclaimItems: map[string]bool{},
@@ -600,18 +614,21 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 
 		// Items
 		if hasTable(r, "items") {
-			hasKind := hasColumn(r, "items", "kind")
-			query := `SELECT item_id, state, '' FROM items`
-			if hasKind {
-				query = `SELECT item_id, state, COALESCE(kind, '') FROM items`
+			kindCol, waitCol := "''", "''"
+			if hasColumn(r, "items", "kind") {
+				kindCol = "COALESCE(kind, '')"
 			}
+			if hasColumn(r, "items", "waiting_on") {
+				waitCol = "COALESCE(waiting_on, '')"
+			}
+			query := `SELECT item_id, state, ` + kindCol + `, ` + waitCol + ` FROM items`
 			rows, err := rowsForLane(query, ` WHERE item_id = ?`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying items: %w", err)
 			}
 			for rows.Next() {
-				var itemID, state, kind string
-				if err := rows.Scan(&itemID, &state, &kind); err != nil {
+				var itemID, state, kind, waitingOn string
+				if err := rows.Scan(&itemID, &state, &kind, &waitingOn); err != nil {
 					rows.Close()
 					return err
 				}
@@ -619,7 +636,12 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					snap.terminalItems[itemID] = state
 				} else {
 					snap.activeItems[itemID] = true
-					if state == "blocked" {
+					snap.queuedItems[itemID] = state == drainmodel.StateInQueue
+					var wait struct {
+						Waiter string `json:"waiter"`
+					}
+					_ = json.Unmarshal([]byte(waitingOn), &wait)
+					if state == "blocked" || wait.Waiter == "owner" || strings.HasPrefix(wait.Waiter, "item:") {
 						snap.budgetReclaimItems[itemID] = true
 					}
 				}
@@ -726,7 +748,8 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 				if itemID != "" {
 					snap.runItem[runID] = itemID
 				}
-				if !isRunTerminal(state, finishedAt) {
+				// A terminal item will not resume a historical paused or interrupted run.
+				if !isRunTerminal(state, finishedAt) && !(snap.terminalItems[itemID] != "" && (state == "paused" || state == "interrupted")) {
 					snap.activeRuns[runID] = true
 					if laneID != "" {
 						snap.activeLanes[laneID] = true
@@ -914,8 +937,11 @@ func isItemTerminal(def definition.Definition, hasDef bool, kind, state string) 
 			return true
 		}
 	}
+	if drainmodel.IsStaticTerminalState(state) {
+		return true
+	}
 	switch state {
-	case "landed", "closed", "superseded", "resolved-elsewhere", "done", "canceled", "cancelled":
+	case "done", "canceled", "cancelled":
 		return true
 	default:
 		return false
@@ -1002,7 +1028,7 @@ func gcLaneRoot(
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "pool-lane"})
 			continue
 		}
-		if snap.activeLanes[name] {
+		if snap.activeLanes[name] || (opts.SkipKnownItemWorktrees && (snap.activeItems[name] || snap.terminalItems[name] != "")) {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-lane"})
 			continue
 		}
@@ -1018,6 +1044,9 @@ func gcLaneRoot(
 		budgetReclaim := overWorktreeBudget && (snap.budgetReclaimItems[name] || budgetDesk)
 		if snap.activeItems[name] || budgetReclaim {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-item"})
+			if overWorktreeBudget && snap.queuedItems[name] && !budgetReclaim {
+				continue
+			}
 			// Paused, blocked, and desk worktrees bypass non-liveness holds only while
 			// the configured disk budget is exceeded.
 			if wtInfo, err := os.Lstat(wtPath); err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir() {
@@ -1051,7 +1080,7 @@ func gcLaneRoot(
 					}
 				}
 				reason := "clean-idle-worktree"
-				if budgetReclaim {
+				if overWorktreeBudget {
 					reason = "disk-budget-idle-worktree"
 				}
 				candidate := worktreeCandidate{
@@ -1164,6 +1193,10 @@ func gcLaneRoot(
 	// Reclaim clean idle and terminal worktrees oldest-first while preserving
 	// the parent lane directory.
 	sort.Slice(wtCandidates, func(i, j int) bool {
+		iTerminal, jTerminal := wtCandidates[i].reason == "terminal-worktree", wtCandidates[j].reason == "terminal-worktree"
+		if iTerminal != jTerminal {
+			return iTerminal
+		}
 		if !wtCandidates[i].modTime.Equal(wtCandidates[j].modTime) {
 			return wtCandidates[i].modTime.Before(wtCandidates[j].modTime)
 		}
@@ -1239,14 +1272,14 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 	if err != nil {
 		return "", err
 	}
-	if fresh.activeLanes[entry.Name] {
+	if fresh.activeLanes[entry.Name] || (opts.SkipKnownItemWorktrees && (fresh.activeItems[entry.Name] || fresh.terminalItems[entry.Name] != "")) {
 		return "active-lane", nil
 	}
 	budgetReclaim := entry.Reason == "disk-budget-idle-worktree" && (fresh.budgetReclaimItems[entry.Name] || strings.HasPrefix(entry.Name, "desk-"))
 	if fresh.heldItems[entry.Name] && !budgetReclaim {
 		return "active-hold", nil
 	}
-	if fresh.activeItems[entry.Name] && entry.Reason != "clean-idle-worktree" && !budgetReclaim {
+	if fresh.activeItems[entry.Name] && entry.Reason != "clean-idle-worktree" && !(entry.Reason == "disk-budget-idle-worktree" && !fresh.queuedItems[entry.Name]) && !budgetReclaim {
 		return "active-item", nil
 	}
 	if opts.HasLiveProcess != nil && opts.HasLiveProcess(dir) {

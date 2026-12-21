@@ -81,10 +81,9 @@ func TestResumedBuildNextNodeReadsOfferedCommitAfterCollection(t *testing.T) {
 				return err
 			})
 
-			// The item's worktree is collected for the size bound before the next node stages.
-			if !l.collectOneIdleWorktree(ctx, idleWorktreeCandidate{laneID: itemID, itemID: itemID, itemState: StateInQueue, latestRunID: buildRun, waitReason: "lru-bound"}) {
-				t.Fatal("the item's worktree was not collected")
-			}
+			// Simulate a missing checkout (including those collected by older drains).
+			// The recorded item and run pins still name the offer.
+			runGit(t, f.root, "worktree", "remove", "--force", wt)
 
 			next, err := l.nextWorkflowNode(ctx, Decision{ItemID: itemID, Attempt: attempt, Workflow: w})
 			if err != nil {

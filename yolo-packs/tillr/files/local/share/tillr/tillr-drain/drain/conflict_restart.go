@@ -105,7 +105,7 @@ func (l *Loop) conflictCycleOf(ctx context.Context, itemID string) (conflictCycl
 // the current trunk, records the conflict as a restart (which answers the candidate's open
 // landing call), and releases the dirty and repair holds recorded for the run. The planner
 // then dispatches the item's workflow from its first stage (returnedEnding).
-func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, landed LandOutcome, key, mainSHA string) error {
+func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, landed LandOutcome, key, mainSHA string, successor *Decision) error {
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {
 		return err
 	}
@@ -119,14 +119,14 @@ func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, lande
 	if err := l.resetLaneTo(ctx, candidate.LaneID, revision); err != nil {
 		return err
 	}
-	if err := l.recordConflictRestart(ctx, candidate, landed, key); err != nil {
+	if err := l.recordConflictRestart(ctx, candidate, landed, key, successor); err != nil {
 		return err
 	}
 	l.reportf("loop: %s conflicted twice with the same paths and hunks; the candidate is discarded and the item restarts from the current trunk\n", candidate.ItemID)
 	return nil
 }
 
-func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, landed LandOutcome, key string) error {
+func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, landed LandOutcome, key string, successor *Decision) error {
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "conflict"); err != nil {
 		return err
 	}
@@ -145,6 +145,9 @@ func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, l
 	l.attachMechanicReadings(ctx, &payload)
 	at := l.cfg.Now().UTC()
 	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+		if err := retireConflictedSuccessor(tx, successor, at); err != nil {
+			return err
+		}
 		if err := closeLandingCall(tx, candidate.RunID, "conflict-restart", at); err != nil {
 			return err
 		}

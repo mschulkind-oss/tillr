@@ -474,7 +474,7 @@ func TestGCIdleFallbackChecksGreenRef(t *testing.T) {
 	}
 }
 
-func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T) {
+func TestRunWorktreeCollectionKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
 	l.cfg.ItemWorktrees = true
@@ -527,9 +527,9 @@ func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T)
 			t.Fatal("land coordinator already finished")
 		}
 		swept = true
-		l.runPeriodicDirGC(ctx)
+		l.runWorktreeCollection(ctx)
 		if _, err := os.Stat(wt); err != nil {
-			t.Errorf("periodic GC lost %s during settlement: %v", id, err)
+			t.Errorf("worktree collection lost %s during settlement: %v", id, err)
 		}
 		if _, err := os.Stat(sibling); !os.IsNotExist(err) {
 			t.Errorf("idle sibling worktree not collected: %v", err)
@@ -549,7 +549,7 @@ func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T)
 	}
 	next := l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
 	l.cfg.Now = func() time.Time { return next }
-	l.runPeriodicDirGC(ctx)
+	l.runWorktreeCollection(ctx)
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {
 		t.Errorf("settled worktree not collected: %v", err)
 	}
@@ -602,6 +602,10 @@ func TestDirGCGatedCandidateHandoff(t *testing.T) {
 				t.Fatalf("dirty: %s", status)
 			}
 			_, sibling, _, _, _ := stageFixtureItemDir(t, f, "item-b", "run-b")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := item.Close(ctx, tx, "item-b", "done elsewhere", "owner", l.cfg.Now())
+				return err
+			})
 			w := pendingForTest(t, f, req.ItemID)
 			if c := w.Candidate; c == nil || c.Worktree != wt || c.HeadSHA != head || !w.Gated || w.LaneReleased || w.NeedsStage {
 				t.Fatalf("expected checkout-dependent gated candidate: %+v", w)
@@ -609,7 +613,7 @@ func TestDirGCGatedCandidateHandoff(t *testing.T) {
 			periodicGC := func() {
 				next := l.cfg.Now().Add(dirgc.DefaultPeriodicInterval)
 				l.cfg.Now = func() time.Time { return next }
-				l.runPeriodicDirGC(ctx)
+				l.runWorktreeCollection(ctx)
 			}
 			if schedule == "periodic" {
 				periodicGC()
