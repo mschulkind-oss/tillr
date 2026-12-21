@@ -133,6 +133,24 @@ func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
 	return DefectCriterionText(command, evidence, sourceItem)
 }
 
+// NoShimReproduction answers whether a tooling obstacle's COMMAND at root is unclassified (not
+// proven shim-safe) and has no reproduction the lane shim accepts: the evidence names no package
+// the shim reproduces and no tillr-gate check covers it. A whole-suite go test is not counted: its
+// defect criterion names a targeted reproduction, so it still files. Such an external command's
+// defect criterion names no reproduction and so cannot be satisfied in a build lane, so the loop
+// escalates the obstacle instead of filing that defect.
+func NoShimReproduction(root, command, evidence string) bool {
+	whole, unclassified := ClassifyShimCommand(root, command)
+	if whole || !unclassified {
+		return false
+	}
+	if cmds, _ := shimReproductions(root, evidence); len(cmds) > 0 {
+		return false
+	}
+	gates, _ := GateCheckReproductions(root, command, evidence)
+	return len(gates) == 0
+}
+
 // shimReproductionSentence answers the sentences that name the reproduction of a refused
 // whole-suite command: the shim-accepted commands for the failing packages, and for each
 // package that gets none either the gate check (when one is derivable) or a sentence naming it.

@@ -349,3 +349,35 @@ func TestToolingDefectHoldReleasesOnlyWhenDefectCloses(t *testing.T) {
 		})
 	}
 }
+
+// An external command with no shim-compatible reproduction is escalated to the operator as an
+// obstacle hold, and files no defect item a build lane could never satisfy.
+func TestHoldToolingDefectEscalatesUnreproducibleExternalCommand(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-ec2-probe", ItemID: "item-a"}}
+	obs := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{
+		"COMMAND": "./scripts/ec2-probe.sh", "EVIDENCE": "ssh: connect to live EC2 host timed out",
+	}}
+	if err := l.holdToolingDefect(ctx, d, obs); err != nil {
+		t.Fatalf("holdToolingDefect: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var defects int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if defects != 0 {
+			t.Fatalf("defect item count = %d, want 0", defects)
+		}
+		active, _, err := obstacles.Read(r)
+		if err != nil {
+			return err
+		}
+		hold, ok := active[d.ItemID]
+		if !ok || hold.ReasonCode() != ReasonObstacleTooling || hold.Mover != "operator" {
+			t.Fatalf("active hold = %+v (ok=%v), want %s with mover=operator", hold, ok, ReasonObstacleTooling)
+		}
+		return nil
+	})
+}

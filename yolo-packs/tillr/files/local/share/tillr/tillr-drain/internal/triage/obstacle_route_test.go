@@ -243,3 +243,41 @@ func TestRouteObstacleToolingOnRepoToolFilesDefect(t *testing.T) {
 		t.Fatal("repo tool obstacle did not file a defect item")
 	}
 }
+
+// A tooling obstacle whose command has no shim-compatible reproduction is held for the operator
+// instead of filing a defect item that no build lane could satisfy.
+func TestRouteObstacleToolingUnreproducibleHoldsForOperator(t *testing.T) {
+	t.Parallel()
+	var held, filed bool
+	out := RouteObstacle(context.Background(), RouteInput{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    "run-1",
+		Seat:     "build",
+		Backend:  "pi-build",
+		BaseSHA:  "base",
+		HeadSHA:  "base",
+		Obstacle: Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "./scripts/ec2-probe.sh", "EVIDENCE": "ssh timed out", "PATHS": "scripts/"}},
+	}, RouteDeps{
+		HasRequestWords:       func(context.Context, string) bool { return false },
+		ToolingPathsExist:     func(context.Context, Obstacle) bool { return true },
+		ToolingUnreproducible: func(context.Context, Obstacle) bool { return true },
+		RecordObstacleHold: func(context.Context, Obstacle) error {
+			held = true
+			return nil
+		},
+		AbandonFromBase: func(context.Context, string, string, string, string, string) string { return "" },
+		FileDefectItem: func(context.Context, string, Obstacle) (string, error) {
+			filed = true
+			return "defect-should-not-file", nil
+		},
+		HoldBehindDefect: func(context.Context, string, string) error { return nil },
+		Reportf:          func(string, ...any) {},
+	})
+	if !out.Handled || out.Err != nil {
+		t.Fatalf("RouteObstacle(unreproducible tooling) = %+v, want Handled=true, Err=nil", out)
+	}
+	if !held || filed {
+		t.Fatalf("held=%v filed=%v, want held=true filed=false", held, filed)
+	}
+}

@@ -61,6 +61,13 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 		l.reportf("loop: %s named a tooling obstacle with paths outside this repository: held for operator\n", d.ItemID)
 		return nil
 	}
+	if l.toolingUnreproducible(o) {
+		if err := l.recordObstacleHold(ctx, d, o); err != nil {
+			return err
+		}
+		l.reportf("loop: %s named a tooling obstacle whose command `%s` has no shim-compatible reproduction: held for operator, no defect item filed\n", d.ItemID, o.Field("COMMAND"))
+		return nil
+	}
 	defect, err := l.fileDefectItem(ctx, d.ItemID, o)
 	if err != nil {
 		return err
@@ -167,6 +174,14 @@ func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
 		}
 	}
 	return true
+}
+
+// toolingUnreproducible reports whether a tooling obstacle's command has no shim-compatible
+// reproduction in the repository, so a defect item for it could never be satisfied by a build
+// lane. Such an obstacle is escalated to the operator instead of filed. Without a configured
+// checkout there is no tree to derive a reproduction from, so nothing is escalated.
+func (l *Loop) toolingUnreproducible(o Obstacle) bool {
+	return l.cfg.Root != "" && triage.NoShimReproduction(l.cfg.Root, o.Field("COMMAND"), o.Field("EVIDENCE"))
 }
 
 // fileDefectItem files the defect item a tooling obstacle names, or attaches the report to
