@@ -2500,6 +2500,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							}
 						}
 						stage := w.Stages[resumeNode]
+						if selected == flowgraph.SingleWorkerWorkflow && len(w.Stages) == 1 && stage.TimeoutMS <= 0 {
+							stage.TimeoutMS = tick.DefaultNodeTimeoutMS
+							if stage.TimeoutMS <= 0 {
+								stage.TimeoutMS = DefaultNodeTimeoutMS
+							}
+						}
 						if ms := ResolveStageTimeoutMS(stage, policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
 							decision.RunRequest.ApplyTimeoutMS(ms)
 							if w.Stages[resumeNode].TimeoutMS != ms {
