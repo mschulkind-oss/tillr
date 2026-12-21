@@ -126,6 +126,79 @@ func TestAToolingWaitHoldsUntilTheDefectItemLands(t *testing.T) {
 	}
 }
 
+func TestTrunkReleaseKeepsToolingBlockerAcrossUnrelatedAdvance(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.Steps = &obstacleRequestSteps{t: t, f: f}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	red := ownerCommit(t, f.root, "red.txt")
+	if _, err := l.observeTrunk(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	fixer, err := l.fileTrunkFixer(ctx, red, []string{"go-test-fixture"}, GateOutcome{SuspectPaths: []string{"tools/fixture/test.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolingWait := fileFixtureRequestWith(t, f, "Request held behind a missing tool\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	codeWait := fileFixtureRequestWith(t, f, "Request held behind broken trunk\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	defect, err := l.fileDefectItem(ctx, toolingWait, Obstacle{
+		Kind: ObstacleTooling,
+		Fields: map[string]string{
+			"COMMAND":  "missing-tool --check",
+			"EVIDENCE": "tool is unavailable in the environment",
+			"PATHS":    "tools/tillr-drain/drain/trunk_release.go",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdBehindDefect(ctx, Candidate{ItemID: toolingWait, LaneID: "lane-1", RunID: "run-tooling", BaseSHA: red}, defect, "missing-tool --check"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, codeWait, StateBlocked, l.cfg.Now(), item.WaitingOn{
+			Waiter: "item:" + fixer,
+			Reason: RefusalTrunkAlreadyRed + ": go-test-fixture on " + red[:12],
+		})
+		return err
+	})
+
+	unrelated := ownerCommit(t, f.root, "unrelated.txt")
+	runGit(t, f.root, "update-ref", GreenRef, unrelated)
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, toolingWait).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err := item.ReadWaitingOn(r, toolingWait)
+		if err != nil {
+			return err
+		}
+		if state != StateBlocked || waiting == nil || waiting.Waiter != "item:"+defect {
+			t.Fatalf("tooling waiter after unrelated trunk advance: state=%s waiting=%+v", state, waiting)
+		}
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, codeWait).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err = item.ReadWaitingOn(r, codeWait)
+		if err != nil {
+			return err
+		}
+		if state != StateInQueue || waiting != nil {
+			t.Fatalf("code-conflict waiter after trunk became green: state=%s waiting=%+v", state, waiting)
+		}
+		return nil
+	})
+}
+
 func TestToolingDefectTerminalStateReleasesStickyWaitOnNextPass(t *testing.T) {
 	ctx := context.Background()
 	for _, state := range []string{"closed", StateResolvedElsewhere, StateLanded} {
