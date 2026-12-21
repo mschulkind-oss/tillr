@@ -883,7 +883,7 @@
     "reason": "preserved-work-missing",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; restart from the item's base or file a deduplicated defect item",
+    "mover": "drain; `tillr-drain clear-fault` restarts from the item's base, or file a deduplicated defect item",
     "handler_kind": "drain",
     "handler_id": "drain:recoverOrFileDefect"
   },

@@ -300,6 +300,9 @@ func syncClearVersion(r *store.Reader) (int64, error) { return runhistory.SyncCl
 func (l *Loop) clearUnrunNode(ctx context.Context, runID string) error {
 	return runhistory.ClearUnrunNode(ctx, l.cfg.Store, runID)
 }
+func appendWorkPrunedEffect(tx *store.Tx, p PreservedWork, at time.Time) error {
+	return runhistory.AppendEffect(tx, workPrunedKind, p.RunID, p, at)
+}
 func clearItemFaultBy(tx *store.Tx, f ItemFault, at time.Time, by string) error {
 	return runhistory.ClearItemFaultByTx(tx, f, at, by)
 }
