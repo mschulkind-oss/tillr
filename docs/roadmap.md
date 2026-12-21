@@ -38,49 +38,37 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 
 Above the `tillr-drain` cutoff now. Verify the unattended drain's core reliability before admitting the next wave.
 
-1. **Close all 6 circuit-breaker bypasses and add conservative caps to every loop.** Escalate bypasses loudly to the whale, preserve bounded retries, and do not use token weighting as a substitute for observed progress.
-2. **Make worker sessions continuous across the graph.** Preserve one session per seat across workflow nodes, and send only the delta on follow-up prompts so retries and handoffs do not repeat context or spend.
-3. **Settle clean `no_change` landings.** Route verified `no_change` results through landing completion instead of parking the item and dispatching it again.
-4. **Repair lane isolation and planning refusals.** Permit the lane shim's read-only `git -c core.hooksPath=/dev/null` fixture path, run `go test ./...` without `tillr-gate`, remove false `boundary-scope-escape` decisions from `conflict-answer`, keep ghost ordinary berths from consuming capacity, and remove the planning `ReadTx` WAL stall.
-5. **Escalate the builder model after repeated verification refusals.** After two consecutive `verify-not-done` judge refusals, route the next build to the stronger configured model instead of repeating the same attempt tier.
-6. **Delete the `release-mode` control and its `--enable` / `--disable` flags.** Rename the milestone stop throughout the active operator surface to `tillr-drain cutoff`.
-7. **Keep the trunk green without bisection.** Advance `refs/tillr/green` cleanly through verified landings, and keep CI on `main` green.
+1. **Make worker sessions continuous across the graph.** Preserve one session per seat across workflow nodes, and send only the delta on follow-up prompts so retries and handoffs do not repeat context or spend.
+2. **Repair remaining lane isolation and planning refusals.** Permit the lane shim's read-only `git -c core.hooksPath=/dev/null` fixture path, run `go test ./...` without `tillr-gate`, remove false `boundary-scope-escape` decisions from `conflict-answer`, and remove the planning `ReadTx` WAL stall.
+3. **Escalate the builder model after repeated verification refusals.** After two consecutive `verify-not-done` judge refusals, route the next build to the stronger configured model instead of repeating the same attempt tier.
+4. **Keep the trunk green without bisection.** Advance `refs/tillr/green` cleanly through verified landings, and keep CI on `main` green.
 
 ## Milestone 2: Active Consumer Bugs and Unattended Drain Polish
 
 Admit this wave only after Milestone 1 is verified. Consolidate the remaining real consumer defects from the former Milestones 1, 2, and 4; bisection-specific work stays retired with bisection.
 
 1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
-2. **Replay `OBSTACLE: trunk` from a fresh base.** Refresh the staged base SHA on trunk-obstacle returns, and bypass gate fingerprint memory on those base replays so `scope: "tree"` checks with undeclared reads execute against the actual `base_sha`.
-3. **Prevent `Verdict: FAIL` plus `RESULT: done` from routing to landing.** A judge's failing verdict must never route to gate or landing merely because its turn also emitted a successful-looking result marker.
-4. **Clear unresolved tooling-defect waits when trunk recovers.** Auto-release sticky tooling-defect blocks once the named defect is fixed, without requiring a manual wait clear or a duplicate repair item.
-5. **Handle provider quota failover and probe authentication.** Cover managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
-6. **Fix `run.ending-call-failed` schema and timeout accounting.** Reduce ending-call schema and offer rejections, and record partial token and cost usage on runs reclaimed at their lease limit instead of reporting zero.
-7. **Eliminate `worktree-registry.lock` contention.** Bound lock waits that produce `stage-failed` timeouts, and ensure tooling-worktree defects target the right diff and judge brief.
-8. **Stop the 99% CPU spin on `SIGTERM` and canceled contexts.** Exit lane scratch sweeps promptly when the loop stops or restarts.
-9. **Reconcile `SQLITE_BUSY` lander errors with landed receipts.** Treat an item with a committed final receipt on trunk as landed instead of leaving it in-queue under `land-harness-error`.
-10. **Turn on the local [`tillr-bridge` Flapboard adapter](design/external-ticket-bridge.md) ([build plan](design/external-ticket-bridge-plan.md)).** Finish local adapter activation, bridge health, and safe linkage to existing external requests after the core delivery path is stable.
-11. **Pause offer checks and serialize heavy checks.** Pause the outer worker timeout during live `offer-check`, share a bounded cooperative semaphore across `offer-check`, `change-gate`, and `heavy-proof`, and stop alerting or holding `run-ending-call-failed` while a live worker is still retrying `offer-check`.
-12. **Close failed `stage-failed` run records.** Stop kept lanes from leaking ordinary pool-cap slots after staging fails.
-13. **Fix `conflict-answer` design guards and ping-pong.** Exempt `git add/commit/status/diff` from the 10-call non-check shell cap, preserve valid amendment and split statements when no doc commit is required, and break consecutive unapplied `build` and `design` ping-pong loops.
-14. **Exclude `no-split` churn from the breaker and widen the `conflict-answer` fence.** Preserve review ping-pong accounting, allow one post-`no-split` build pass past the pre-split breaker, and include governing design docs in the write fence.
-15. **Preserve check-node candidates and align closing-check briefs.** Keep committed `conflict-answer` candidates when `check` exits on a tooling obstacle or missing report, emit all ten required closing-check brief sections, and permit empty `findings` arrays on passing split verdicts.
-16. **Restore workflow, worktree, and recovery parity.** Resolve old default-workflow items to the lean charter, unify `worktree-budget-overshoot` reporting, reconcile landed receipts, recover `run-link-missing` holds, close stale heavy-repair checks after the green ref advances, discard stale donor branches, convert stale rebases into retryable `stale-base` refusals, show accurate `boundary-no-split` reasons, and roll external trunk commits that touch `roll.paths`.
-17. **Count only substantive split-call refusals.** Exclude non-substantive outcomes from the S12 trigger while a settled split-call policy governs the queue.
-18. **Deduplicate heavy-red attribution and per-SHA fixers** ([design](design/heavy-red-attribution-and-fixer-dedup.md), [`D-HRA1`](design/heavy-red-attribution-and-fixer-dedup.md#D-HRA1)–[`D-HRA3`](design/heavy-red-attribution-and-fixer-dedup.md#D-HRA3); [`OQ-GP8`](design/tillr-graph-is-the-path.md#OQ-GP8) pruned under the open-question gate): Stop repeating attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and release acquitted items when attribution clears their red check.
-19. **Stop ad-hoc shell failures from filing blocking defects.** Prevent transient or ad-hoc shell failures inside lanes from filing `defect-*` items that trap unrelated work in `conflict-whale`.
-20. **Detect dead keepers and classify push rejection accurately.** Detect dead keeper PIDs after relaunch and classify non-fast-forward pushes instead of retrying blindly.
-21. **Cap orphaned `conflict-answer` node restarts.** Bound orphaned workflow restarts instead of allowing more than 100 consecutive attempts.
-22. **Classify post-gate Claude quota refusals as `backend-window`.** Recognize review-seat five-hour quota refusals instead of reporting `judge-unreadable` or missing output.
-23. **Use configured roadmap paths and remove worktrees quickly.** Replace the hard-coded Principle-Zero roadmap assumption with configured paths, and avoid slow recursive deletion stalls.
-24. **Repair pool branches and graduation fences.** Fix `pool-lane` `lane-branch-held` contention and graduation write-fence catch-22s.
-25. **Contain judge amendment hooks.** Keep `git commit --amend --no-edit` on judge runs from tripping unexpected repository pre-commit hooks.
-26. **Stop `candidate-record-mismatch` faults from re-deriving.** Prevent `clear-fault` from recreating the same fault without a superseding run.
-27. **Stop accumulating stale refusal detail.** Prevent `drain.refusal` from concatenating findings already fixed by earlier attempts into later refusals and alerts.
-28. **Recover watch and scout wake states.** Prevent `triage-failed` alerts from surviving stale sequence numbers, guard against empty final scout turns, and suppress false overdue alerts while a candidate waits for a dirty trunk.
-29. **Complete Context DAG and `/trace` polish.** Run the unified Context DAG and Designer Context pass, exercise `plan`, `judge`, and `design` seat backtests on the blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [Observatory redesign](reference/observatory-redesign.md).
-30. **Finish lean-charter consumer follow-ups.** File split-closing defects automatically, collapse duplicate repeated-refusal alerts while a split advances, and add a periodic post-landing smoke signal for repositories without a green ref.
-31. **Retire stale-base document-block failures.** When a candidate predates the block's addition on trunk, classify retirement as `stale-base` or defer it to rebase instead of holding `settle-failed` plus a design conflict.
+2. **Clear unresolved tooling-defect waits when trunk recovers.** Auto-release sticky tooling-defect blocks once the named defect is fixed, without requiring a manual wait clear or a duplicate repair item.
+3. **Handle provider quota failover and probe authentication.** Cover managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
+4. **Fix `run.ending-call-failed` schema rejections.** Reduce ending-call schema and offer rejections on live runs.
+5. **Target tooling-worktree defects accurately.** Ensure tooling-worktree defects target the right diff and judge brief.
+6. **Turn on the local [`tillr-bridge` Flapboard adapter](design/external-ticket-bridge.md) ([build plan](design/external-ticket-bridge-plan.md)).** Finish local adapter activation, bridge health, and safe linkage to existing external requests after the core delivery path is stable.
+7. **Fix `conflict-answer` design guards and ping-pong.** Exempt `git add/commit/status/diff` from the 10-call non-check shell cap, preserve valid amendment and split statements when no doc commit is required, and break consecutive unapplied `build` and `design` ping-pong loops.
+8. **Exclude `no-split` churn from the breaker and widen the `conflict-answer` fence.** Preserve review ping-pong accounting, allow one post-`no-split` build pass past the pre-split breaker, and include governing design docs in the write fence.
+9. **Preserve check-node candidates and align closing-check briefs.** Keep committed `conflict-answer` candidates when `check` exits on a tooling obstacle or missing report, emit all ten required closing-check brief sections, and permit empty `findings` arrays on passing split verdicts.
+10. **Restore workflow, worktree, and recovery parity.** Resolve old default-workflow items to the lean charter, unify `worktree-budget-overshoot` reporting, reconcile landed receipts, recover `run-link-missing` holds, close stale heavy-repair checks after the green ref advances, discard stale donor branches, convert stale rebases into retryable `stale-base` refusals, show accurate `boundary-no-split` reasons, and roll external trunk commits that touch `roll.paths`.
+11. **Count only substantive split-call refusals.** Exclude non-substantive outcomes from the S12 trigger while a settled split-call policy governs the queue.
+12. **Deduplicate heavy-red attribution and per-SHA fixers** ([design](design/heavy-red-attribution-and-fixer-dedup.md), [`D-HRA1`](design/heavy-red-attribution-and-fixer-dedup.md#D-HRA1)–[`D-HRA3`](design/heavy-red-attribution-and-fixer-dedup.md#D-HRA3); [`OQ-GP8`](design/tillr-graph-is-the-path.md#OQ-GP8) pruned under the open-question gate): Stop repeating attribution per trunk commit, prevent duplicate fixers for the same trunk SHA, and release acquitted items when attribution clears their red check.
+13. **Stop ad-hoc shell failures from filing blocking defects.** Prevent transient or ad-hoc shell failures inside lanes from filing `defect-*` items that trap unrelated work in `conflict-whale`.
+14. **Cap orphaned `conflict-answer` node restarts.** Bound orphaned workflow restarts instead of allowing more than 100 consecutive attempts.
+15. **Use configured roadmap paths and remove worktrees quickly.** Replace the hard-coded Principle-Zero roadmap assumption with configured paths, and avoid slow recursive deletion stalls.
+16. **Repair pool branch contention.** Fix `pool-lane` `lane-branch-held` contention.
+17. **Contain judge amendment hooks.** Keep `git commit --amend --no-edit` on judge runs from tripping unexpected repository pre-commit hooks.
+18. **Stop `candidate-record-mismatch` faults from re-deriving.** Prevent `clear-fault` from recreating the same fault without a superseding run.
+19. **Recover watch and scout wake states.** Prevent `triage-failed` alerts from surviving stale sequence numbers, guard against empty final scout turns, and suppress false overdue alerts while a candidate waits for a dirty trunk.
+20. **Complete Context DAG and `/trace` polish.** Run the unified Context DAG and Designer Context pass, exercise `plan`, `judge`, and `design` seat backtests on the blind-pooling harness, and finish `/trace` Pass 4 follow-ups from the [Observatory redesign](reference/observatory-redesign.md).
+21. **Finish lean-charter consumer follow-ups.** File split-closing defects automatically, collapse duplicate repeated-refusal alerts while a split advances, and add a periodic post-landing smoke signal for repositories without a green ref.
+22. **Retire stale-base document-block failures.** When a candidate predates the block's addition on trunk, classify retirement as `stale-base` or defer it to rebase instead of holding `settle-failed` plus a design conflict.
 
 ## Milestone 3: Dead-Code and Carrying-Cost Strip-Down
 
@@ -124,6 +112,7 @@ Build the benchmark, judging, and platform capabilities after the lower mileston
 
 ## Recently shipped
 
+- **Core drain reliability and consumer-bug fixes.** Closed retry circuit-breaker bypasses, settled `no_change` landing calls, reclaimed ghost worker berths safely, replaced `release-mode` with `tillr-drain cutoff`, refreshed trunk obstacle retries and replay-memo bypasses, rejected failed judge endings before landing, preserved partial token/cost usage on reclaimed runs and bounded worktree registry waits, stopped canceled sweep CPU spins and dead keeper PID waits, reconciled failed final lands against committed receipts and closed `stage-failed` claims, coordinated offer checks with heavy gates, carried current judge findings without stale refusal accumulation, classified post-gate Claude quota refusals, and restaged graduation landing conflicts.
 - **Four-document project spine and canonical roadmap move.** Adopted `docs/charter.md`, `docs/operating-principles.md`, `docs/glossary.md`, and the `AGENTS.md` `Docs:` pointer, and moved the primary roadmap to `docs/roadmap.md`.
 
 These landed on `main` on 2026-12-16. The references under [`docs/reference/`](reference/) describe how they work.
