@@ -253,7 +253,7 @@ func exitFor(err error) int {
 	if errors.As(err, &usage) {
 		return usagef("%v", err)
 	}
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, store.ErrPathIsDir) {
 		return usagef("%v", err)
 	}
 	return storeFailure(err)

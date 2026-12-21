@@ -126,6 +126,9 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 	if path == "" {
 		return nil, errors.New("store: a store path is required")
 	}
+	if err := checkStoreFile(path); err != nil {
+		return nil, err
+	}
 	if create {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, fmt.Errorf("store: creating the store directory: %w", err)
@@ -386,6 +389,22 @@ func (s *Store) attachSidecar(ctx context.Context, trace *sqliteTraceSpan) bool 
 	return err == nil && mode == "wal"
 }
 
+// ErrPathIsDir marks a store path that names a directory. A tillr store is one SQLite
+// file, and a directory is never normalized to the file inside it: the error names that
+// file instead, so the caller can point at it.
+var ErrPathIsDir = errors.New("store path is a directory")
+
+// checkStoreFile refuses a path that names a directory before SQLite sees it, since
+// SQLite answers a directory with a bare "disk I/O error (10)".
+func checkStoreFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return fmt.Errorf("store: %s is a directory, not a SQLite store file; the store file is %s: %w",
+		path, filepath.Join(path, "state.db"), ErrPathIsDir)
+}
+
 // OpenRead opens an existing store read-only. It never migrates: the read-only face
 // is safe to point at a store a writer is using.
 func OpenRead(ctx context.Context, path string, options ...OpenOption) (*Store, error) {
@@ -405,6 +424,9 @@ func openRead(ctx context.Context, path, params string, options ...OpenOption) (
 	// permission problem or a corrupt file.
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
+	}
+	if err := checkStoreFile(path); err != nil {
+		return nil, err
 	}
 	if params == "" && !cfg.owner && !cfg.private {
 		return openSharedRead(ctx, path, cfg)
@@ -456,6 +478,9 @@ func openReadFresh(ctx context.Context, path, params string, cfg openConfig) (*S
 // sidecars beside it. It reads a private copy if the WAL index needs to be rebuilt.
 // Use it for read-only reports, and publish their output only on success.
 func ReadWithoutCreating(ctx context.Context, path string, read func(*Store) error) error {
+	if err := checkStoreFile(path); err != nil {
+		return err
+	}
 	before, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("store: %w", err)

@@ -35,6 +35,9 @@ func readOpenError(path string, err error) error {
 // The returned journal names the file found, not a claim that any live transaction
 // was rolled back: BEGIN IMMEDIATE waits for a live writer before proceeding.
 func Recover(ctx context.Context, path string) (*Store, string, error) {
+	if err := checkStoreFile(path); err != nil {
+		return nil, "", err
+	}
 	journal := path + "-journal"
 	if _, err := os.Stat(journal); errors.Is(err, os.ErrNotExist) {
 		s, err := OpenRead(ctx, path)
