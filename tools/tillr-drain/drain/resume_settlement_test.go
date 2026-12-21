@@ -3,9 +3,12 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,7 +130,10 @@ func continuationPlan(plans []plannedApplication) (plannedApplication, bool) {
 
 func dispatchContinuation(ctx context.Context, t *testing.T, f refusalLoopFixture, l *Loop, steps *continuationSteps, plan plannedApplication, command string, orphaned, keepWorkflow bool) Decision {
 	t.Helper()
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	base, err := runGitContext(ctx, f.root, "rev-parse", TrunkRef)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !keepWorkflow {
 		plan.decision.Workflow = nil
 	}
@@ -161,6 +167,87 @@ func settleContinuation(t *testing.T, l *Loop, result *LoopResult) {
 		t.Fatalf("settlement pass: %s / %v", stop, err)
 	}
 	drainOwned(t, l, result)
+}
+
+// settleContinuationWithin is settleContinuation bound by ctx. It returns its failure instead of
+// failing the test, and on any stop, error or cancellation it cancels and joins all owned work
+// before returning, so no goroutine outlives the call.
+func settleContinuationWithin(ctx context.Context, l *Loop, result *LoopResult) error {
+	stop, err := l.pass(ctx, result)
+	if err != nil || (stop != "" && stop != StopQueueDrained) {
+		return errors.Join(fmt.Errorf("settlement pass: %s / %v", stop, err), cancelAndJoinOwned(l, result))
+	}
+	return joinOwned(ctx, l, result)
+}
+
+// joinOwned waits for every owned transition in l.active, applying each completion, then joins
+// the workers and examinations. A cancelled ctx or a failed completion cancels the rest.
+func joinOwned(ctx context.Context, l *Loop, result *LoopResult) error {
+	for ownedActive(l) > 0 {
+		if c, ok := l.completions.TryPop(); ok {
+			if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
+				return errors.Join(fmt.Errorf("completion %s / %v", stop, err), cancelAndJoinOwned(l, result))
+			}
+			continue
+		}
+		select {
+		case <-l.completions.Wake():
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), cancelAndJoinOwned(l, result))
+		}
+	}
+	l.workers.Wait()
+	l.examinations.Wait()
+	return nil
+}
+
+// cancelAndJoinOwned cancels every remaining owned transition under l.mu, drains the entries left
+// in l.active under one shared ownedJoinGrace deadline, then joins the workers and examinations.
+func cancelAndJoinOwned(l *Loop, result *LoopResult) error {
+	l.mu.Lock()
+	for _, cancel := range l.activeCancels {
+		cancel()
+	}
+	l.mu.Unlock()
+	deadline := time.Now().Add(ownedJoinGrace)
+	var first error
+	for ownedActive(l) > 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			first = errors.Join(first, fmt.Errorf("%d owned transition(s) did not join within %s", ownedActive(l), ownedJoinGrace))
+			break
+		}
+		c, ok := l.waitCompletion(remaining)
+		if !ok {
+			continue
+		}
+		if stop, err := l.takeCompletion(c, result); (stop != "" || err != nil) && first == nil {
+			first = fmt.Errorf("cancelled completion %s / %v", stop, err)
+		}
+	}
+	l.workers.Wait()
+	l.examinations.Wait()
+	return first
+}
+
+func ownedActive(l *Loop) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.active)
+}
+
+// runGitContext is runGit bound by ctx: the git child is killed when ctx ends, and the failure is
+// returned instead of failing the test.
+func runGitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(clearGitRepoEnv(os.Environ()),
+		"GIT_AUTHOR_NAME=tillr", "GIT_AUTHOR_EMAIL=tillr@example.invalid",
+		"GIT_COMMITTER_NAME=tillr", "GIT_COMMITTER_EMAIL=tillr@example.invalid")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %v in %s failed: %w\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func TestResumeReopensExaminedAttemptAndSettlesOnce(t *testing.T) {

@@ -139,6 +139,13 @@ func receiptManifest(t *testing.T) dst.Manifest {
 
 func executeReceipt(t *testing.T, tools, runner string, c dst.Case, m dst.Manifest, expected *dst.Result) (dst.Result, string) {
 	t.Helper()
+	return executeReceiptWithin(t, receiptExecutionBudget, &receiptAdapter{t: t, tools: tools, runner: runner, fixture: c}, c, m, expected)
+}
+
+// executeReceiptWithin runs one execution bounded by budget. Before it returns, every owned
+// transition of the adapter's loop has been cancelled and joined, so none outlives the execution.
+func executeReceiptWithin(t *testing.T, budget time.Duration, a *receiptAdapter, c dst.Case, m dst.Manifest, expected *dst.Result) (dst.Result, string) {
+	t.Helper()
 	if err := validateReceiptCase(c); err != nil {
 		t.Fatal(err)
 	}
@@ -153,12 +160,13 @@ func executeReceipt(t *testing.T, tools, runner string, c dst.Case, m dst.Manife
 		dir = archive.Dir
 		t.Logf("archive=%s", dir)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
-	a := &receiptAdapter{t: t, tools: tools, runner: runner, fixture: c}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer func() {
 		cancel()
 		if a.l != nil {
-			a.l.examinations.Wait()
+			if err := cancelAndJoinOwned(a.l, &a.result); err != nil {
+				t.Errorf("driver: teardown: %v", err)
+			}
 		}
 	}()
 	raw, err := json.Marshal(c)
@@ -207,7 +215,7 @@ func replayReceipt(t *testing.T, tools, runner, name string) dst.Result {
 	var results []dst.Result
 	var dir string
 	for _, execution := range []string{"original", "replay"} {
-		t.Run(execution, func(t *testing.T) {
+		if !t.Run(execution, func(t *testing.T) {
 			var expected *dst.Result
 			if len(results) == 1 {
 				expected = &results[0]
@@ -215,7 +223,9 @@ func replayReceipt(t *testing.T, tools, runner, name string) dst.Result {
 			r, path := executeReceipt(t, tools, runner, c, m, expected)
 			results = append(results, r)
 			dir = path
-		})
+		}) {
+			t.Fatalf("%s: %s execution failed; replay skipped", c.ID, execution)
+		}
 	}
 	if len(results) != 2 {
 		raw, _ := json.Marshal(results)
@@ -342,7 +352,9 @@ func (a *receiptAdapter) Step(ctx context.Context, act dst.Action) (dst.Observat
 		a.p.runID = a.decision.RunRequest.RunID
 		facts.AppliedWorkflow = a.decision.Workflow != nil
 	case "examine-first":
-		settleContinuation(t, a.l, &LoopResult{})
+		if err := settleContinuationWithin(ctx, a.l, &LoopResult{}); err != nil {
+			return o, err
+		}
 		o.Barrier = "examination-returned"
 	case "advance":
 		a.steps.at = a.steps.at.Add(time.Second)
@@ -358,7 +370,9 @@ func (a *receiptAdapter) Step(ctx context.Context, act dst.Action) (dst.Observat
 		a.l = a.p.recoveryLandingLoop(t, a.tools)
 		a.l.gateLand.Gate.Active = true
 		a.l.gateLand.Land.Active = true
-		settleContinuation(t, a.l, &a.result)
+		if err := settleContinuationWithin(ctx, a.l, &a.result); err != nil {
+			return o, err
+		}
 		o.Barrier = "settled"
 	case "gate":
 		// A fixture tool failure is not evidence against the candidate. Keep
@@ -614,10 +628,16 @@ func (a *receiptAdapter) observe(ctx context.Context, o dst.Observation, b recei
 		o.Barrier = "scan-returned"
 	}
 	if b.Candidate.Head != "" {
-		b.Tree = runGit(a.t, a.p.f.root, "rev-parse", b.Candidate.Head+"^{tree}")
+		if b.Tree, err = runGitContext(ctx, a.p.f.root, "rev-parse", b.Candidate.Head+"^{tree}"); err != nil {
+			return o, err
+		}
 	}
-	b.Tip = runGit(a.t, a.p.f.root, "rev-parse", TrunkRef)
-	b.TipTree = runGit(a.t, a.p.f.root, "rev-parse", b.Tip+"^{tree}")
+	if b.Tip, err = runGitContext(ctx, a.p.f.root, "rev-parse", TrunkRef); err != nil {
+		return o, err
+	}
+	if b.TipTree, err = runGitContext(ctx, a.p.f.root, "rev-parse", b.Tip+"^{tree}"); err != nil {
+		return o, err
+	}
 	a.previousBarrier = o.Barrier
 	o.Facts, err = json.Marshal(b)
 	return o, err
