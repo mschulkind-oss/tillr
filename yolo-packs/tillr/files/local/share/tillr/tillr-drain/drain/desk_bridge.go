@@ -2,6 +2,9 @@ package drain
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
@@ -119,7 +122,30 @@ func acceptedAck(judged, gateFailed bool, class AttemptClass) string {
 	return desk.AcceptedAck(judged, gateFailed, class)
 }
 func latestRunCommand(r *store.Reader, itemID string) string {
-	return desk.LatestRunCommand(r, itemID)
+	var latest string
+	if err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return desk.LatestRunCommand(r, itemID)
+		}
+		return noRetryCommand("the latest run cannot be read, so the loop moves from its recorded state (tillr drain why)")
+	}
+	answered, retryable, err := answeredDesignRunCircuitRetry(r, itemID, latest)
+	if err != nil {
+		return noRetryCommand("the latest run's retry state cannot be read, so the loop moves from its recorded state (tillr drain why)")
+	}
+	if answered && !retryable {
+		return fmt.Sprintf("Item %q's latest finished run is %s. %s", itemID, latest,
+			noRetryCommand("the loop moves, from the answered conflict's state (tillr drain why)"))
+	}
+	cmd, err := acceptedBuildRetryCommand(r, itemID, latest)
+	if err != nil {
+		return noRetryCommand("the latest run's acknowledgment cannot be read, so inspect it before retrying (tillr drain why)")
+	}
+	return fmt.Sprintf("Item %q's latest finished run is %s. A retry names it: %s", itemID, latest, cmd)
 }
 func authorizeDesignRetry(ctx context.Context, tx *store.Tx, req RetryRequest, at time.Time) (*Retry, error) {
 	return desk.AuthorizeDesignRetry(ctx, tx, req, at, refuseTerminalItem, commandNodeHold, workflowReleasedKind)

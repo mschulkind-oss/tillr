@@ -15,6 +15,7 @@ import (
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -27,6 +28,47 @@ import (
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// answeredDesignRunCircuitRetry distinguishes an answered conflict-design run from a
+// retryable design run. The circuit breaker is a planner hold, so an explicit retry of
+// that latest run must use the ordinary retries row: its timestamp starts a fresh
+// generation, and the answered conflict then resumes the build on the next pass.
+func answeredDesignRunCircuitRetry(r *store.Reader, itemID, runID string) (answered, retryable bool, err error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{itemID})
+	if err != nil {
+		return false, false, readFailure(err)
+	}
+	c, ok := conflicts[itemID]
+	if !ok || c.Status != "answered" || c.DesignRunID != runID || c.TriageVersion != "" {
+		return false, false, nil
+	}
+	designRuns, err := designRunsOf(r, itemID)
+	if err != nil {
+		return false, false, err
+	}
+	if !designRuns[runID] {
+		return false, false, nil
+	}
+	var latest string
+	if err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, false, nil
+		}
+		return false, false, readFailure(err)
+	}
+	if latest != runID {
+		return true, false, nil
+	}
+	states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{itemID})
+	if err != nil {
+		return false, false, err
+	}
+	return true, states[itemID].Tripped, nil
+}
 
 // AuthorizeRetry records one operator's authorization to re-dispatch an item's run, and
 // puts the item back in the queue when the failed attempt left it out of it.
@@ -271,8 +313,15 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, readFailure(err)
 	}
 	// A recovered verifier hold can name a later design run. The command
-	// answers the triage hold, not that run's design disposition or answer.
-	if triage.Reason != reasonVerifyTriage && staleConflict == nil {
+	// answers the triage hold, not that run's design disposition or answer. An
+	// answered design run that is the latest run of a tripped circuit breaker is
+	// different: recording an ordinary retry starts the next breaker generation;
+	// re-raising the already answered conflict would send it back to design.
+	_, circuitRetry, err := answeredDesignRunCircuitRetry(tx.Reader(), req.ItemID, req.RunID)
+	if err != nil {
+		return Retry{}, err
+	}
+	if triage.Reason != reasonVerifyTriage && staleConflict == nil && !circuitRetry {
 		if design, err := authorizeDesignRetry(ctx, tx, req, at); err != nil || design != nil {
 			if design == nil {
 				return Retry{}, err

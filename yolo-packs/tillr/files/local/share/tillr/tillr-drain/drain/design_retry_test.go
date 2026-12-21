@@ -3,11 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -99,6 +101,83 @@ func TestARetryNamingTheUnansweredDesignRunRaisesItsConflictOnceMore(t *testing.
 	// The conflict is now raised: naming the same run again is refused, and says the loop moves.
 	if _, err := retryDesignRun(t, f, l, design); err == nil || !strings.Contains(err.Error(), "No retry command is accepted") || !strings.Contains(err.Error(), "the loop moves") {
 		t.Fatalf("a second retry of a raised conflict was not refused naming the loop: %v", err)
+	}
+}
+
+// A stale build-run refusal must not print an answered design run as a retry command
+// unless that exact run can release a tripped circuit breaker.
+func TestStaleRunHintDoesNotOfferAnsweredDesignRunWithoutCircuitBreaker(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, "killed")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		cs, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := cs["item-a"]
+		c.Status, c.WaitingOn = "answered", "build"
+		return item.RecordConflict(tx, c, l.cfg.Now().Add(time.Second))
+	})
+
+	_, err := retryDesignRun(t, f, l, "run-item-a-a1")
+	if err == nil || !strings.Contains(err.Error(), noRetryCommand("the loop moves, from the answered conflict's state (tillr drain why)")) {
+		t.Fatalf("retry of prior run = %v, want no-retry state guidance", err)
+	}
+	if strings.Contains(err.Error(), retryCommand("item-a", design, "")) {
+		t.Fatalf("refusal prints a command it would reject: %v", err)
+	}
+}
+
+// TILLR-402: once an answered conflict-design run is the latest finished run, the
+// ordinary retry must reset the breaker generation instead of re-raising the conflict.
+func TestRetryCircuitBreakerAcceptsLatestAnsweredConflictDesignRun(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, "killed")
+
+	// Put enough earlier failures in the same generation to trip the breaker, while
+	// keeping the answered design run as the item's latest finished run.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for i := 1; i <= runhistory.DefaultCircuitBreakerMaxFailedAttempts; i++ {
+			at := l.cfg.Now().Add(time.Duration(i-6) * time.Second)
+			if _, err := tx.Exec(
+				`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,state,exit_code,end_cause,artifact_refs,started_at,finished_at,event_seq)
+				 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+				fmt.Sprintf("run-item-a-older-failure-%d", i), "item-a", "lane-1", "fixture", "build", run.StateExited,
+				1, run.EndNormalExit, `[]`, at.UnixMilli(), at.Add(time.Second).UnixMilli(), i,
+			); err != nil {
+				return err
+			}
+		}
+		cs, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := cs["item-a"]
+		c.Status, c.WaitingOn = "answered", "build"
+		return item.RecordConflict(tx, c, l.cfg.Now().Add(time.Second))
+	})
+
+	held := decisionFor(t, l, "item-a").decision
+	if held.Action != ActionHold || !strings.HasPrefix(held.Reason, ReasonRetryCircuitBreaker+":") || held.SupersedesRunID != design {
+		t.Fatalf("fixture decision = %+v, want retry-circuit-breaker on %q", held, design)
+	}
+
+	prior := "run-item-a-a1"
+	_, err := retryDesignRun(t, f, l, prior)
+	latestHint := retryCommand("item-a", design, "")
+	if err == nil || !strings.Contains(err.Error(), "not item \"item-a\"'s latest finished run") || !strings.Contains(err.Error(), latestHint) {
+		t.Fatalf("retry of prior run = %v, want refusal naming accepted command %q", err, latestHint)
+	}
+
+	retry, err := retryDesignRun(t, f, l, design)
+	if err != nil {
+		t.Fatalf("retry of latest answered design run was refused: %v", err)
+	}
+	if retry.SupersedesRunID != design || retry.ReraisesConflict != "" {
+		t.Fatalf("breaker retry = %+v, want a build-generation retry of %q", retry, design)
+	}
+	if next := decisionFor(t, l, "item-a").decision; next.Action != ActionDispatch {
+		t.Fatalf("post-retry decision = %+v, want dispatch after breaker generation reset", next)
 	}
 }
 
