@@ -700,15 +700,27 @@ func ReadSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, err
 }
 
 // ReadHeldReadyItemIDs returns the subset of itemIDs whose unleased ready
-// workflow node cannot dispatch on the next pass because the item is blocked
-// on a non-design waiter (such as owner or another item), is blocked on the
-// design waiter with an open owner question (an unoverridden recorded question
-// wait), or has an unfinished blocked_by dependency edge. A design-waiter block
-// without a recorded question wait is not held: the design seat must dispatch.
+// workflow node cannot dispatch on the next pass because the item is held
+// behind the active milestone cutoff, is blocked on a non-design waiter (such
+// as owner or another item), is blocked on the design waiter with an open owner
+// question (an unoverridden recorded question wait), or has an unfinished
+// blocked_by dependency edge. A design-waiter block without a recorded question
+// wait (and ahead of cutoff) is not held: the design seat must dispatch.
 func ReadHeldReadyItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
 		return out, nil
+	}
+	below, cutoffActive, err := BelowMilestoneCutoffIDs(r)
+	if err != nil {
+		return nil, err
+	}
+	if cutoffActive {
+		for _, id := range itemIDs {
+			if below[id] {
+				out[id] = true
+			}
+		}
 	}
 	var designBlocked []string
 	const chunk = 400
