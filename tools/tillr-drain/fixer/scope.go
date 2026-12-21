@@ -230,6 +230,11 @@ func ExtractFailingLine(logText, detail, firstLine string) (string, bool) {
 	return "", false
 }
 
+// NormalizeFailureLine removes volatile process and timing details from a concrete failure line.
+func NormalizeFailureLine(line string) string {
+	return normalizeSignatureLine(line)
+}
+
 func normalizeSignatureLine(line string) string {
 	line = strings.TrimSpace(line)
 	line = tmpDirRe.ReplaceAllString(line, "<tmp>/")
