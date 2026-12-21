@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +13,42 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestWhyDoesNotHoldLiveWorkerRetryingOfferCheckAsEndingFailed(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	now := l.cfg.Now()
+	d := pausedThenResumedAndKilled(t, f, l)
+	runID := d.RunRequest.RunID
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		body, _ := json.Marshal(map[string]any{"run_id": runID, "tool": "land", "error": "offer-check retry", "count": 1})
+		_, err := tx.Append(event.Event{Kind: run.EndingCallFailedKind, ObjectType: "run", ObjectID: &runID, Payload: body, At: now.Add(-time.Minute)})
+		return err
+	})
+	durable := run.DurableDir(filepath.Dir(d.RunRequest.WorkingDir), runID)
+	if err := os.MkdirAll(durable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	endOfferCheck := run.BeginOfferCheck(durable)
+	defer endOfferCheck()
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	var ans WhyAnswer
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{Now: now.Format(time.RFC3339Nano), StorePath: f.storePath}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ans.Rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(ans.Rows))
+	}
+	if got := ans.Rows[0].Reason; got != ReasonRunLive {
+		t.Fatalf("row.Reason = %q, want %q while the live worker retries offer-check", got, ReasonRunLive)
+	}
+}
 
 func TestWhyShowsStuckRunReasonInPlaceOfRunLive(t *testing.T) {
 	ctx := context.Background()

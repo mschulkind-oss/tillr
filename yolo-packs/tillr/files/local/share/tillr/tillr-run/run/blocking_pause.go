@@ -51,8 +51,8 @@ func readBlockingCallRecord(path string) (map[string]any, error) {
 	return record, nil
 }
 
-func newExecWallContext(ctx context.Context, duration time.Duration, endingCapability string, withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)) (context.Context, context.CancelFunc, *pauseableWall) {
-	if endingCapability == EndingCallBlocks && withTimeout == nil {
+func newExecWallContext(ctx context.Context, duration time.Duration, _ string, withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)) (context.Context, context.CancelFunc, *pauseableWall) {
+	if withTimeout == nil {
 		wallCtx, wallCancel := context.WithCancel(ctx)
 		return wallCtx, wallCancel, newPauseableWall(duration, wallCancel)
 	}

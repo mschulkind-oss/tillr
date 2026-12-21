@@ -213,6 +213,14 @@ func checksFace(args []string) int {
 		fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
 		return record.ExitExternal
 	}
+	if *offer || *fastTree || *heavyTree {
+		release, err := acquireHeavyCheckSlot(*root)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks:", err)
+			return record.ExitExternal
+		}
+		defer release()
+	}
 	var skipped, undeclared []string
 	if *live {
 		if err := selectLiveDeclaration(registry, *only); err != nil {
@@ -228,12 +236,6 @@ func checksFace(args []string) int {
 			fmt.Fprintln(os.Stderr, "tillr-gate checks: --heavy-tree and --fast-tree are mutually exclusive")
 			return record.ExitUsage
 		}
-		release, err := acquireHeavyTreeLock(*root)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "tillr-gate checks:", err)
-			return record.ExitExternal
-		}
-		defer release()
 		if err := selectHeavyDeclarations(registry, *only); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return record.ExitExternal

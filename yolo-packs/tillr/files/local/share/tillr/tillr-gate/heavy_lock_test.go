@@ -20,7 +20,8 @@ func initHeavyLockRepo(t *testing.T) string {
 }
 
 func TestHeavyTreeLockSerializesSameRepoHolders(t *testing.T) {
-	t.Setenv(heavyTreeHeldEnv, "")
+	t.Setenv(heavyCheckHeldEnv, "")
+	t.Setenv(heavyCheckSlotLimitEnv, "1")
 	root := initHeavyLockRepo(t)
 
 	first, err := acquireHeavyTreeLock(root)
@@ -50,6 +51,7 @@ func TestHeavyTreeLockSerializesSameRepoHolders(t *testing.T) {
 }
 
 func TestHeavyTreeLockRefusesNestedChildOfHolder(t *testing.T) {
+	t.Setenv(heavyCheckSlotLimitEnv, "1")
 	root := initHeavyLockRepo(t)
 	held, err := acquireHeavyTreeLock(root)
 	if err != nil {
@@ -58,7 +60,7 @@ func TestHeavyTreeLockRefusesNestedChildOfHolder(t *testing.T) {
 	defer held()
 	// A child process of the holder carries the holder's PID, not its own: it must be refused
 	// (not waited on, which would deadlock, and not let through, which would breach cap 1).
-	t.Setenv(heavyTreeHeldEnv, testLockPath(t, root)+"|"+strconv.Itoa(os.Getpid()+1))
+	t.Setenv(heavyCheckHeldEnv, testLockDir(t, root)+"|"+strconv.Itoa(os.Getpid()+1))
 	done := make(chan error, 1)
 	go func() {
 		rel, err := acquireHeavyTreeLock(root)
@@ -77,6 +79,17 @@ func TestHeavyTreeLockRefusesNestedChildOfHolder(t *testing.T) {
 	}
 }
 
+func TestHeavyCheckChildAdoptsChangeGateSlot(t *testing.T) {
+	root := initHeavyLockRepo(t)
+	t.Setenv(heavyCheckHeldEnv, testLockDir(t, root)+"|"+strconv.Itoa(os.Getpid()+1))
+	t.Setenv(heavyCheckAdoptEnv, "1")
+	rel, err := acquireHeavyCheckSlot(root)
+	if err != nil {
+		t.Fatalf("change-gate child did not adopt its parent's slot: %v", err)
+	}
+	rel()
+}
+
 func TestHeavyTreeLockIgnoresMarkerOfAnotherRepository(t *testing.T) {
 	// A heavy-tree run in one repository (a test sandbox, say) must not be refused because an
 	// unrelated repository's holder marked its environment.
@@ -87,7 +100,7 @@ func TestHeavyTreeLockIgnoresMarkerOfAnotherRepository(t *testing.T) {
 	}
 	defer held()
 	root := initHeavyLockRepo(t)
-	t.Setenv(heavyTreeHeldEnv, testLockPath(t, other)+"|"+strconv.Itoa(os.Getpid()+1))
+	t.Setenv(heavyCheckHeldEnv, testLockDir(t, other)+"|"+strconv.Itoa(os.Getpid()+1))
 	rel, err := acquireHeavyTreeLock(root)
 	if err != nil {
 		t.Fatalf("heavy-tree run in another repository refused: %v", err)
@@ -95,17 +108,53 @@ func TestHeavyTreeLockIgnoresMarkerOfAnotherRepository(t *testing.T) {
 	rel()
 }
 
-func testLockPath(t *testing.T, root string) string {
+func testLockDir(t *testing.T, root string) string {
 	t.Helper()
 	common, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "heavy-tree.lock")
+	return filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "heavy-check-slots")
+}
+
+func TestHeavyCheckSlotsBoundOfferGateAndProofTogether(t *testing.T) {
+	t.Setenv(heavyCheckHeldEnv, "")
+	t.Setenv(heavyCheckSlotLimitEnv, "2")
+	root := initHeavyLockRepo(t)
+
+	first, err := acquireHeavyCheckSlot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := acquireHeavyCheckSlot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan func(), 1)
+	go func() {
+		rel, err := acquireHeavyCheckSlot(root)
+		if err != nil {
+			t.Error(err)
+		}
+		acquired <- rel
+	}()
+	select {
+	case <-acquired:
+		t.Fatal("third heavy check acquired beyond the shared two-slot bound")
+	case <-time.After(300 * time.Millisecond):
+	}
+	second()
+	select {
+	case rel := <-acquired:
+		rel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiting heavy check did not acquire a released slot")
+	}
 }
 
 func TestHeavyTreeLockNoopOutsideGitRepo(t *testing.T) {
-	t.Setenv(heavyTreeHeldEnv, "")
+	t.Setenv(heavyCheckHeldEnv, "")
 	dir := t.TempDir()
 	rel, err := acquireHeavyTreeLock(filepath.Clean(dir))
 	if err != nil {

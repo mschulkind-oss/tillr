@@ -80,12 +80,27 @@ func offerCheckRunning(durableDir string) bool {
 	return time.Since(info.ModTime()) < OfferCheckStaleAfter
 }
 
-// updateOfferCheckPause suspends the stream silence watchdog while a live offer check runs. It
-// does not touch the run's wall timer: the hard wall still bounds the whole run.
+// OfferCheckRunning reports whether durableDir contains a fresh live offer-check heartbeat.
+func OfferCheckRunning(durableDir string) bool { return offerCheckRunning(durableDir) }
+
+// updateOfferCheckPause suspends worker inactivity and outer wall timers while a live offer check
+// runs. The offer-check gate's own timeout and the marker heartbeat remain the safety bounds.
 func (m *settledMonitor) updateOfferCheckPause() bool {
 	m.offerCheckPaused = offerCheckRunning(m.durable)
+	m.syncWallPause()
 	m.syncSilencePause()
 	return m.offerCheckPaused
+}
+
+func (m *settledMonitor) syncWallPause() {
+	if m.wall == nil {
+		return
+	}
+	if m.blockingPaused || m.offerCheckPaused {
+		m.wall.pause()
+		return
+	}
+	m.wall.resume()
 }
 
 // syncSilencePause holds the silence watchdog paused while any pause reason holds, and re-arms it

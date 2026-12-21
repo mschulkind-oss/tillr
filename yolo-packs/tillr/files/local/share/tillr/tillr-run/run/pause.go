@@ -330,7 +330,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 						return err, true, kind != PauseAtGap, cleanupErr
 					default:
 					}
-					if monitor.updateBlockingPause() {
+					blocked := monitor.updateBlockingPause()
+					offer := monitor.updateOfferCheckPause()
+					if blocked || offer {
 						wallCh = monitor.wall.ch
 						continue
 					}
@@ -351,7 +353,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return err, false, false, nil
 			default:
 			}
-			if monitor.updateBlockingPause() {
+			blocked := monitor.updateBlockingPause()
+			offer := monitor.updateOfferCheckPause()
+			if blocked || offer {
 				continue
 			}
 			if ctx.Err() == nil {

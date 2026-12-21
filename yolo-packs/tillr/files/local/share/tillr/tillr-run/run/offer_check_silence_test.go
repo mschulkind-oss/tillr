@@ -21,15 +21,21 @@ func TestHelperOfferCheckProcess(t *testing.T) {
 	}
 	end := run.BeginOfferCheck(dir)
 	defer end()
-	// Stay silent until the parent ends this process; nothing here ever signals, so the
-	// watchdog or the hard wall is what stops it.
+	if raw := os.Getenv("TILLR_OFFER_CHECK_DURATION"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(d)
+		return
+	}
 	<-make(chan struct{})
 }
 
 // TestOfferCheckSubprocessOutlivesSilenceThreshold runs a real quiet subprocess that stays silent
 // past the stream inactivity threshold. Without a live offer-check marker the silence watchdog ends
-// it as stream-silence; with one the watchdog stays paused through the polling path, and only the
-// hard wall ends the run.
+// it as stream-silence; with one both the silence watchdog and outer wall stay paused until the
+// check exits.
 func TestOfferCheckSubprocessOutlivesSilenceThreshold(t *testing.T) {
 	const silence = time.Second
 
@@ -46,7 +52,7 @@ func TestOfferCheckSubprocessOutlivesSilenceThreshold(t *testing.T) {
 		// keeps the marker in the run's scratch directory, the one the offer-check gate uses.
 		script := "#!/bin/sh\nsleep 300\n"
 		if offerCheck {
-			script = "#!/bin/sh\nTILLR_OFFER_CHECK_DIR=\"$(dirname \"$TILLR_PROGRESS_FILE\")\" exec '" +
+			script = "#!/bin/sh\nTILLR_OFFER_CHECK_DURATION=1200ms TILLR_OFFER_CHECK_DIR=\"$(dirname \"$TILLR_PROGRESS_FILE\")\" exec '" +
 				os.Args[0] + "' -test.run='^TestHelperOfferCheckProcess$'\n"
 		}
 		adapter := filepath.Join(dir, "run-stub")
@@ -88,15 +94,12 @@ func TestOfferCheckSubprocessOutlivesSilenceThreshold(t *testing.T) {
 		}
 	})
 
-	t.Run("live offer check past the threshold is not stream-silence, hard wall still ends it", func(t *testing.T) {
-		// The wall is several silence thresholds long, so the quiet check outlives the threshold
-		// repeatedly before the wall ends it.
-		rec := runQuiet(t, true, 4*time.Second)
-		if rec.EndCause == run.EndStreamSilence {
-			t.Fatalf("live offer check was killed as stream-silence")
-		}
-		if rec.State != run.StateTimedOut || rec.EndCause != run.EndTimeLimit {
-			t.Fatalf("state=%q end_cause=%q, want %q/%q", rec.State, rec.EndCause, run.StateTimedOut, run.EndTimeLimit)
+	t.Run("live offer check past the thresholds exits naturally", func(t *testing.T) {
+		// The check lasts beyond both the silence threshold and outer wall. A fresh marker must
+		// preserve it, then the worker exits naturally after the check removes the marker.
+		rec := runQuiet(t, true, 400*time.Millisecond)
+		if rec.State == run.StateTimedOut {
+			t.Fatalf("live offer check was killed by %q", rec.EndCause)
 		}
 	})
 }

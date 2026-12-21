@@ -11,62 +11,82 @@ import (
 	"time"
 )
 
-// heavyTreeHeldEnv marks a process tree that already holds a heavy-tree gate lock. Its value is
-// "<lock path>|<holder pid>". A heavy-tree run spawns go-test checks whose own tests may invoke
-// `checks --heavy-tree` on a repository; a child inherits the marker and must not wait on its
-// parent's lock for that same repository, which would deadlock. A marker naming another
-// repository's lock is ignored, so unrelated repositories are never refused.
-const heavyTreeHeldEnv = "TILLR_HEAVY_TREE_LOCK_HELD"
+const (
+	heavyCheckHeldEnv      = "TILLR_HEAVY_CHECK_SLOT_HELD"
+	heavyCheckAdoptEnv     = "TILLR_HEAVY_CHECK_SLOT_ADOPT"
+	heavyCheckSlotLimitEnv = "TILLR_HEAVY_CHECK_SLOT_LIMIT"
+	defaultHeavyCheckSlots = 4
+	maxHeavyCheckSlots     = 64
+)
 
-// acquireHeavyTreeLock serializes `checks --heavy-tree` runs (concurrency cap 1)
-// across every caller that shares one git common directory: trunk proof, loop
-// revision checks, and step examination. The lock is an flock, released by the
-// kernel when the holder exits, so a killed run never strands it.
-// A child of the holder (marker names this lock and another PID) is refused rather than let through: it
-// would be a second heavy-tree run beside its parent, and waiting on the parent would deadlock.
-// It returns a no-op release when root is not inside a git repository (nothing to share a cap across).
-func acquireHeavyTreeLock(root string) (func(), error) {
+// acquireHeavyCheckSlot bounds the test-heavy entry points that otherwise compete without one
+// repository-scoped cooperative cap: offer-check, change-gate (checks --fast-tree), and heavy
+// proof (checks --heavy-tree). Each process holds one flock slot; the kernel releases it on exit.
+// A nested child of a holder is refused rather than waiting on its parent and deadlocking.
+func acquireHeavyCheckSlot(root string) (func(), error) {
 	noop := func() {}
 	common, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		return noop, nil
 	}
-	dir := filepath.Join(strings.TrimSpace(string(common)), "tillr-gate")
-	lockPath := filepath.Join(dir, "heavy-tree.lock")
-	if held := os.Getenv(heavyTreeHeldEnv); held != "" {
-		heldLock, heldPID, _ := strings.Cut(held, "|")
-		if heldLock == lockPath && heldPID != strconv.Itoa(os.Getpid()) {
-			return noop, fmt.Errorf("nested heavy-tree run inside heavy-tree holder pid %s refused: it would run a second heavy-tree run concurrently", heldPID)
+	dir := filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "heavy-check-slots")
+	if held := os.Getenv(heavyCheckHeldEnv); held != "" {
+		heldDir, heldPID, _ := strings.Cut(held, "|")
+		if heldDir == dir && heldPID != strconv.Itoa(os.Getpid()) {
+			if os.Getenv(heavyCheckAdoptEnv) == "1" {
+				return noop, nil
+			}
+			return noop, fmt.Errorf("nested heavy check inside heavy-check holder pid %s refused: waiting on its parent would deadlock", heldPID)
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return noop, fmt.Errorf("heavy-tree lock: %w", err)
+	limit := defaultHeavyCheckSlots
+	if raw := strings.TrimSpace(os.Getenv(heavyCheckSlotLimitEnv)); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 1 || parsed > maxHeavyCheckSlots {
+			return noop, fmt.Errorf("%s=%q: want an integer from 1 to %d", heavyCheckSlotLimitEnv, raw, maxHeavyCheckSlots)
+		}
+		limit = parsed
 	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return noop, fmt.Errorf("heavy-tree lock: %w", err)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return noop, fmt.Errorf("heavy-check slot: %w", err)
 	}
 	const maxDelay = 500 * time.Millisecond
 	delay := 20 * time.Millisecond
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN && err != syscall.EINTR {
+		for slot := 0; slot < limit; slot++ {
+			lockPath := filepath.Join(dir, fmt.Sprintf("slot-%d.lock", slot))
+			f, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+			if openErr != nil {
+				return noop, fmt.Errorf("heavy-check slot %s: %w", lockPath, openErr)
+			}
+			err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			if err == nil {
+				prior := os.Getenv(heavyCheckHeldEnv)
+				_ = os.Setenv(heavyCheckHeldEnv, dir+"|"+strconv.Itoa(os.Getpid()))
+				return func() {
+					if prior == "" {
+						_ = os.Unsetenv(heavyCheckHeldEnv)
+					} else {
+						_ = os.Setenv(heavyCheckHeldEnv, prior)
+					}
+					_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+					_ = f.Close()
+				}, nil
+			}
 			_ = f.Close()
-			return noop, fmt.Errorf("heavy-tree lock: %w", err)
+			if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN && err != syscall.EINTR {
+				return noop, fmt.Errorf("heavy-check slot %s: %w", lockPath, err)
+			}
 		}
 		time.Sleep(delay)
 		if delay < maxDelay {
 			delay *= 2
 		}
 	}
-	_ = os.Setenv(heavyTreeHeldEnv, lockPath+"|"+strconv.Itoa(os.Getpid()))
-	release := func() {
-		_ = os.Unsetenv(heavyTreeHeldEnv)
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-	}
-	return release, nil
+}
+
+// acquireHeavyTreeLock remains an alias for tests and older in-package callers; heavy-tree runs
+// must share the same bounded slots as offer-check and change-gate.
+func acquireHeavyTreeLock(root string) (func(), error) {
+	return acquireHeavyCheckSlot(root)
 }

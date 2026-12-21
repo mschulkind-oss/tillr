@@ -225,6 +225,12 @@ func changeGateFace(args []string) int {
 		return failJudge(errors.New("--head is not checked out"))
 	}
 
+	releaseSlot, err := acquireHeavyCheckSlot(".")
+	if err != nil {
+		return failJudge(err)
+	}
+	defer releaseSlot()
+
 	gotmp, cleanupGoTmp := makeRunGoTmpDir(*logs)
 	defer cleanupGoTmp()
 
@@ -252,7 +258,7 @@ func changeGateFace(args []string) int {
 	if measureLanding {
 		timingVal = "1"
 	}
-	env := append(checkEnvironment(), "TILLR_FAST_TREE_TIMING="+timingVal)
+	env := append(checkEnvironment(), "TILLR_FAST_TREE_TIMING="+timingVal, heavyCheckAdoptEnv+"=1")
 	env = withPriorVerdicts(env)
 	if gotmp != "" {
 		env = withEnvVar(env, "GOTMPDIR", gotmp)

@@ -955,7 +955,8 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			}
 		}
 		if d.Reason == ReasonRunLive && d.RunRequest != nil {
-			if stuck, err := stuckRunReason(r, d.RunRequest.RunID, at); err != nil {
+			offerRetrying := liveWorkerRetryingOfferCheck(work, d, liveWorkers)
+			if stuck, err := stuckRunReason(r, d.RunRequest.RunID, at, offerRetrying); err != nil {
 				return answer, err
 			} else if stuck != "" {
 				d.From, d.Reason = "held", stuck
@@ -2922,7 +2923,27 @@ func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSum
 	}
 }
 
-func stuckRunReason(r *store.Reader, runID string, at time.Time) (string, error) {
+func liveWorkerRetryingOfferCheck(work *pendingWork, d Decision, liveWorkers []reportedWorker) bool {
+	if work == nil || len(liveWorkers) == 0 {
+		return false
+	}
+	live := make(map[string]bool, len(liveWorkers))
+	for _, worker := range liveWorkers {
+		live[worker.id] = true
+	}
+	for _, node := range parallelNodes(d) {
+		if node.RunRequest == nil || !live[node.RunRequest.RunID] || strings.TrimSpace(node.RunRequest.WorkingDir) == "" {
+			continue
+		}
+		laneDir := filepath.Dir(node.RunRequest.WorkingDir)
+		if run.OfferCheckRunning(run.DurableDir(laneDir, node.RunRequest.RunID)) {
+			return true
+		}
+	}
+	return false
+}
+
+func stuckRunReason(r *store.Reader, runID string, at time.Time, offerRetrying bool) (string, error) {
 	if runID == "" {
 		return "", nil
 	}
@@ -2969,7 +2990,7 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	if endingFailed {
+	if endingFailed && !offerRetrying {
 		return ReasonRunEndingCallFailed, nil
 	}
 	if reprompts >= 3 {

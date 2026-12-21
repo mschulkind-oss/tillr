@@ -77,14 +77,8 @@ func (m *settledMonitor) updateBlockingPause() bool {
 	pending := shouldPauseForBlockingCall(m.endingCapability, m.durable)
 	if pending != m.blockingPaused {
 		m.blockingPaused = pending
-		if pending {
-			if m.wall != nil {
-				m.wall.pause()
-			}
-		} else if m.wall != nil {
-			m.wall.resume()
-		}
 	}
+	m.syncWallPause()
 	m.syncSilencePause()
 	return pending
 }

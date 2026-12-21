@@ -71,24 +71,32 @@ func TestOfferCheckMarkerPausesSilenceWatchdogPastThreshold(t *testing.T) {
 		}
 	})
 
-	t.Run("hard wall still fires during a live offer check", func(t *testing.T) {
+	t.Run("live offer check pauses and resumes the hard wall", func(t *testing.T) {
 		durable := t.TempDir()
-		wall := newPauseableWall(20*time.Millisecond, func() {})
+		wall := newPauseableWall(100*time.Millisecond, func() {})
 		defer wall.stop()
 		silence := newSilenceWatchdog(threshold, (&fakeSilenceClock{}).after, 0)
 		defer silence.stop()
 		monitor := &settledMonitor{durable: durable, silence: silence, wall: wall}
 
 		endCheck := BeginOfferCheck(durable)
-		defer endCheck()
-		monitor.updateOfferCheckPause()
-		if wall.startedAt.IsZero() {
-			t.Fatal("offer-check pause stopped the hard wall")
+		if !monitor.updateOfferCheckPause() {
+			t.Fatal("live offer-check marker did not pause the monitor")
+		}
+		if wall.ch != nil || !wall.startedAt.IsZero() {
+			t.Fatal("offer-check marker did not pause the hard wall")
+		}
+		endCheck()
+		if monitor.updateOfferCheckPause() {
+			t.Fatal("finished offer check remained paused")
+		}
+		if wall.ch == nil || wall.startedAt.IsZero() {
+			t.Fatal("finished offer check did not resume the hard wall")
 		}
 		select {
 		case <-wall.ch:
 		case <-time.After(hangGuard):
-			t.Fatal("hard wall did not fire during a live offer check")
+			t.Fatal("resumed hard wall did not fire")
 		}
 	})
 
@@ -103,11 +111,16 @@ func TestOfferCheckMarkerPausesSilenceWatchdogPastThreshold(t *testing.T) {
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
+		wall := newPauseableWall(20*time.Millisecond, func() {})
+		defer wall.stop()
 		silence := newSilenceWatchdog(threshold, (&fakeSilenceClock{}).after, 0)
 		defer silence.stop()
-		monitor := &settledMonitor{durable: durable, silence: silence}
+		monitor := &settledMonitor{durable: durable, silence: silence, wall: wall}
 		if monitor.updateOfferCheckPause() {
 			t.Fatal("stale marker paused the watchdog")
+		}
+		if wall.ch == nil || wall.startedAt.IsZero() {
+			t.Fatal("stale marker paused the hard wall")
 		}
 	})
 
@@ -116,15 +129,17 @@ func TestOfferCheckMarkerPausesSilenceWatchdogPastThreshold(t *testing.T) {
 		writeBlockingPauseRecord(t, durable, "landing-offer.json", `{"call_id":"call-1"}`)
 		silence := newSilenceWatchdog(threshold, (&fakeSilenceClock{}).after, 0)
 		defer silence.stop()
-		monitor := &settledMonitor{endingCapability: EndingCallBlocks, durable: durable, silence: silence}
+		wall := newPauseableWall(5*time.Minute, func() {})
+		defer wall.stop()
+		monitor := &settledMonitor{endingCapability: EndingCallBlocks, durable: durable, silence: silence, wall: wall}
 
 		endCheck := BeginOfferCheck(durable)
 		monitor.updateBlockingPause()
 		monitor.updateOfferCheckPause()
 		endCheck()
 		monitor.updateOfferCheckPause()
-		if silence.ch != nil {
-			t.Fatal("ending an offer check resumed the watchdog while a blocking call was pending")
+		if silence.ch != nil || wall.ch != nil {
+			t.Fatal("ending an offer check resumed a timer while a blocking call was pending")
 		}
 	})
 }

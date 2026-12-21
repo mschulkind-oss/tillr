@@ -168,18 +168,18 @@ func TestPauseableWallZeroRemainingFiresChannel(t *testing.T) {
 	}
 }
 
-func TestEndingNonCallBlocksKeepsSilenceActiveAndHasNoPauseableWall(t *testing.T) {
+func TestEndingNonCallBlocksKeepsSilenceActiveAndHasPauseableWall(t *testing.T) {
 	durable := t.TempDir()
 	writeBlockingPauseRecord(t, durable, "landing-offer.json", `{"call_id":"call-1"}`)
 	for _, capability := range []string{EndingFooter, EndingCallSuspends, EndingCallThenMessage, ""} {
 		t.Run(capability, func(t *testing.T) {
 			ctx, cancel, wall := newExecWallContext(context.Background(), 5*time.Minute, capability, nil)
 			defer cancel()
-			if wall != nil {
-				t.Fatal("non-call-blocks capability created a pauseable wall")
+			if wall == nil || wall.ch == nil || wall.startedAt.IsZero() {
+				t.Fatal("non-call-blocks capability did not create an active pauseable wall")
 			}
-			if _, ok := ctx.Deadline(); !ok {
-				t.Fatal("non-call-blocks capability did not use a context deadline")
+			if _, ok := ctx.Deadline(); ok {
+				t.Fatal("pauseable wall unexpectedly used a fixed context deadline")
 			}
 
 			silence := newSilenceWatchdog(5*time.Minute, nil, 0)
