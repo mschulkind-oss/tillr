@@ -56,6 +56,8 @@ const (
 	FastGateTimingKind = "drain.fast-gate-timing"
 	// ReadFaceTimingKind records one measured read-face subprocess invocation.
 	ReadFaceTimingKind = "drain.read-face-timing"
+	// CandidateGatedKind records the successful handoff from gate to landing.
+	CandidateGatedKind = "drain.gated"
 	// CandidateRegateKind records an operator's authorization to gate a refused
 	// candidate's same head again without a worker run.
 	CandidateRegateKind = "drain.candidate-regate"
@@ -486,6 +488,12 @@ func JudgmentSeen(tx *store.Tx, kind, objectType, id string) (int, error) {
 			return 0, err
 		}
 		kinds = []string{GateVerdictKind, LegacyGateVerdictKind}
+	case CandidateGatedKind:
+		var err error
+		after, err = GateJudgmentEpoch(tx.Reader(), id)
+		if err != nil {
+			return 0, err
+		}
 	default:
 		if kind == RefusalKind && objectType == "run" {
 			if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`,

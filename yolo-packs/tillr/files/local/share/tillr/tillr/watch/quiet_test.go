@@ -32,10 +32,10 @@ func TestEvaluateItemQuietStateUnit(t *testing.T) {
 		}
 	})
 
-	t.Run("in-queue without lease and idle >= fix_stall_after wakes linked-item-stalled", func(t *testing.T) {
+	t.Run("in-queue without lease stays quiet regardless of age", func(t *testing.T) {
 		item := QuietItem{ItemID: "item-1", Exists: true, State: "in-queue", UpdatedAt: now.Add(-2 * time.Hour)}
 		dec := evaluateItemQuietState(item, false, now.Add(-2*time.Hour), openEp, now, cfg)
-		if dec.QuietActive || dec.WakeCause != "linked-item-stalled" || !dec.ShouldEmitWake || dec.NextWakeCause != "linked-item-stalled" {
+		if dec.QuietActive || dec.QuietReason != "" || dec.WakeCause != "" || dec.ShouldEmitWake || dec.NextWakeCause != "" {
 			t.Fatalf("got %+v", dec)
 		}
 	})
@@ -191,9 +191,9 @@ func TestEvaluateItemQuietStateUnit(t *testing.T) {
 		}
 	})
 
-	t.Run("resuming active in-queue clears quiet_wake_cause", func(t *testing.T) {
+	t.Run("in-queue clears a stale linked-item-stalled quiet_wake_cause", func(t *testing.T) {
 		ep := openEp
-		ep.QuietWakeCause = "linked-item-blocked"
+		ep.QuietWakeCause = "linked-item-stalled"
 		item := QuietItem{ItemID: "item-1", Exists: true, State: "in-queue", UpdatedAt: now}
 		dec := evaluateItemQuietState(item, false, now, ep, now, cfg)
 		if !dec.QuietActive || dec.NextWakeCause != "" || dec.ShouldEmitWake {
@@ -418,31 +418,25 @@ func TestQuietRewakeTriggersAndResume(t *testing.T) {
 		t.Fatalf("expected quiet_wake_cause cleared on resume, got %q", wakeCause.String)
 	}
 
-	// 3. Stall past fix_stall_after (2h) -> wakes with linked-item-stalled.
+	// 3. In-queue remains the governing consumer path even after fix_stall_after.
 	now = now.Add(2*time.Hour + time.Minute)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
 	notices, err = e.Pending(ctx, "foreground")
-	if err != nil || len(notices) != 1 {
-		t.Fatalf("expected 1 wake notice on stall, got %+v (err=%v)", notices, err)
+	if err != nil || len(notices) != 0 {
+		t.Fatalf("expected no wake while linked fix remains in-queue, got %+v (err=%v)", notices, err)
 	}
 	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
 		return rd.QueryRow(`SELECT quiet_wake_cause FROM alert_episodes WHERE alert_id = ?`, alertID).Scan(&wakeCause)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if wakeCause.String != "linked-item-stalled" {
-		t.Fatalf("quiet_wake_cause = %q, want linked-item-stalled", wakeCause.String)
-	}
-	if err := e.Shown(ctx, "foreground", notices[0].Seq); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Seen(ctx, "foreground", notices[0].Seq); err != nil {
-		t.Fatal(err)
+	if wakeCause.String != "" {
+		t.Fatalf("quiet_wake_cause = %q, want empty while linked fix is in-queue", wakeCause.String)
 	}
 
-	// Resume active in-queue via event activity, then test not-started past unqueued_grace.
+	// Transition to not-started, then test the unqueued grace period.
 	now = now.Add(time.Minute)
 	watchSQL(t, s, `UPDATE items SET state='not-started', updated_at=? WHERE item_id='item-fix'`, now.UnixMilli())
 	watchSQL(t, s, `UPDATE alert_episodes SET quiet_wake_cause='' WHERE alert_id=?`, alertID)

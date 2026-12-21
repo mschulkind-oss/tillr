@@ -79,6 +79,58 @@ func TestGateCoordinatorWakesOnCandidateReadyAndFallback(t *testing.T) {
 	}
 }
 
+func TestReusedPassAfterCandidateRegateReleasesGateExamination(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	steps := &countingJudgeSteps{storePath: f.storePath}
+	l.cfg.Steps = steps
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+
+	ctx := context.Background()
+	l.mu.Lock()
+	l.gateLand.Gate.Active = true
+	l.mu.Unlock()
+	var settlementResult LoopResult
+	if stop, err := l.pass(ctx, &settlementResult); err != nil || stop != "" {
+		t.Fatalf("settlement pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &settlementResult)
+	l.examinations.Wait()
+	l.scanAndGate(ctx, &LoopResult{})
+	l.examinations.Wait()
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ?`, candidateGatedKind); got != 1 {
+		t.Fatalf("initial candidate-gated count = %d, want 1", got)
+	}
+
+	var candidateRunID string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT object_id FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, candidateGatedKind).Scan(&candidateRunID)
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, "drain.candidate-regate", candidateRunID, struct{}{}, l.cfg.Now())
+	})
+
+	// The second gate can reuse every check and return a pass immediately. That
+	// pass still has to publish a fresh candidate-gated event after candidate-regate;
+	// otherwise the coordinator claims and releases this same candidate forever.
+	l.scanAndGate(ctx, &LoopResult{})
+	l.examinations.Wait()
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ?`, candidateGatedKind); got != 2 {
+		t.Fatalf("candidate-gated count after reused pass = %d, want 2", got)
+	}
+	candidates, err := l.findGateableCandidates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 0 {
+		t.Fatalf("reused pass left candidate gateable for another claim/release: %+v", candidates)
+	}
+	if got := steps.gates.Load(); got != 2 {
+		t.Fatalf("gate calls = %d, want exactly 2", got)
+	}
+}
+
 // TestLandCoordinatorFIFOOrder verifies that findLandableCandidates returns gated
 // candidates in strict FIFO order by candidateGatedKind event sequence.
 func TestLandCoordinatorFIFOOrder(t *testing.T) {

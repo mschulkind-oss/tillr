@@ -199,6 +199,15 @@ func TestRouteAutoItemsDeterministicTemplateAndDedupReuse(t *testing.T) {
 	}
 }
 
+func TestConsumerSlowGateRulesRemainLocallyTriagable(t *testing.T) {
+	for _, ruleID := range []string{"fast-gate-run-slow", "fast-gate-median-slow"} {
+		rules := []watch.Rule{{ID: ruleID, Scope: "core", Enabled: true}}
+		if skipped := ConsumerCoreSkipRules(rules, nil)[ruleID]; skipped {
+			t.Fatalf("consumer skip rules treated %s as tillr-only; want a local consumer path", ruleID)
+		}
+	}
+}
+
 func TestRouteAutoItemsSlowCheckSlugReuse(t *testing.T) {
 	s := openAutoItemTestStore(t)
 	ctx := context.Background()

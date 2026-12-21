@@ -208,7 +208,7 @@ func ConsumerCoreSkipRules(rules []watch.Rule, base map[string]bool) map[string]
 }
 
 func isConsumerCoreRule(r watch.Rule) bool {
-	return r.Origin() == watch.RuleSourceShipped || r.Scope == "core"
+	return (r.Origin() == watch.RuleSourceShipped || r.Scope == "core") && !consumerCoreRulePathIDs[r.ID]
 }
 
 // Words is the filed item's body. It asks the worker to find why the alert fired

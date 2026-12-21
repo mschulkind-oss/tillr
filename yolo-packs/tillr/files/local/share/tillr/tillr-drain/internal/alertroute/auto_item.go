@@ -20,6 +20,13 @@ import (
 // point at tillr code.
 var consumerItemRuleIDs = map[string]bool{
 	"drain-item-fifth-attempt": true,
+	"fast-gate-run-slow":       true,
+	"fast-gate-median-slow":    true,
+}
+
+var consumerCoreRulePathIDs = map[string]bool{
+	"fast-gate-run-slow":    true,
+	"fast-gate-median-slow": true,
 }
 
 // AutoItemDedupKey returns the canonical dedup_key for an auto-item watch alert.

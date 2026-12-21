@@ -179,17 +179,13 @@ func evaluateItemQuietState(item QuietItem, activeLease bool, lastActivityAt tim
 		if activeLease || recentActivity {
 			dec.QuietActive = true
 			dec.QuietReason = QuietReasonActiveFixItem
-			dec.WakeCause = ""
-			dec.NextWakeCause = ""
-			dec.ShouldEmitWake = false
-			return dec
 		}
-		if !lastActivityAt.IsZero() {
-			dec.IdleDuration = now.Sub(lastActivityAt)
-		}
-		dec.WakeCause = "linked-item-stalled"
-		dec.NextWakeCause = dec.WakeCause
-		dec.ShouldEmitWake = ep.QuietWakeCause == ""
+		// Idleness alone never reopens a queued fix as linked-item-stalled.
+		// Keep a stale queue entry neutral so a real post-settlement condition
+		// recurrence can still take the normal reopen path.
+		dec.WakeCause = ""
+		dec.NextWakeCause = ""
+		dec.ShouldEmitWake = false
 		return dec
 
 	case "blocked":

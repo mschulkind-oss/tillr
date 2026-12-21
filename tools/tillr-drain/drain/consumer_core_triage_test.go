@@ -186,6 +186,47 @@ func TestDispatchAlertTriageDispatchesRepoOwnedRuleInConsumerRepo(t *testing.T) 
 	}
 }
 
+func TestDispatchAlertTriageGivesConsumerSlowGateRuleASeatPath(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	rules := triageTestRules()
+	rules[0].ID = "fast-gate-run-slow"
+
+	var runs atomic.Int32
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			runs.Add(1)
+			s := openWritableFixture(t, f.storePath)
+			defer s.Close()
+			eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+			if err := eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+				RunID:        req.RunID,
+				Outcome:      "escalated",
+				EscalateTo:   "operator-session",
+				Finding:      "consumer triage inspected the slow gate",
+				ActionNeeded: "finish the consumer-owned investigation",
+			}); err != nil {
+				t.Errorf("RecordTriage: %v", err)
+			}
+			code := 0
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "go-test", triageTestBaseNow.Add(time.Second))
+
+	l.dispatchAlertTriage(ctx)
+	l.triageWG.Wait()
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("expected slow-gate alert to take consumer SeatTriage path, got %d runs", got)
+	}
+}
+
 func TestRecoverStaleTriageClaimsClearsClaimWithoutFilingInConsumerRepo(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
