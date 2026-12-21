@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1083,6 +1084,12 @@ type heldExpressItem struct {
 	version  string
 }
 
+type plannedCutoffSnapshot struct {
+	target string
+	active bool
+	below  map[string]bool
+}
+
 type plannedApplication struct {
 	plannedWaits        map[string]item.WaitingOn
 	decision            Decision
@@ -1092,6 +1099,8 @@ type plannedApplication struct {
 	definitionSHA       string
 	definition          *definition.Definition
 	finished            bool
+	dispatchDeclined    bool
+	cutoffSnapshot      *plannedCutoffSnapshot
 	expressAheadChecked bool
 	expressAheadHeld    map[string]heldExpressItem
 	start               *plannedStart
@@ -1503,9 +1512,10 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 	}
 	var folds versionFolds
-	var expressByID, finishedByID map[string]bool
+	var expressByID, finishedByID, declinedByID map[string]bool
 	versions := make([]string, len(decisions))
 	heldVersions := make([]string, len(decisions))
+	cutoffSnapshot := &plannedCutoffSnapshot{}
 	postPlanRead := func(r *store.Reader) error {
 		var err error
 		decisionItemIDs := make([]string, 0, len(decisions))
@@ -1522,11 +1532,39 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err != nil {
 			return err
 		}
+		var cutoffState heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
+			return err
+		}
+		cutoffSnapshot.active = cutoffState.Cutoff != nil && cutoffState.Cutoff.Rank != ""
+		cutoffSnapshot.below = make(map[string]bool, len(planItems))
+		if cutoffSnapshot.active {
+			cutoffSnapshot.target = cutoffState.Cutoff.Target
+		}
 		expressByID = make(map[string]bool, len(planItems))
 		finishedByID = make(map[string]bool, len(planItems))
 		for _, row := range planItems {
 			expressByID[row.ItemID] = row.Express
 			finishedByID[row.ItemID] = finishedState(declaredDef, row.State)
+			if cutoffSnapshot.active && passItemBelowCutoff(cutoffState.Cutoff, row) {
+				cutoffSnapshot.below[row.ItemID] = true
+			}
+		}
+		declines, err := readDispatchDeclinesForItems(r, decisionItemIDs)
+		if err != nil {
+			return err
+		}
+		declinedByID = make(map[string]bool, len(decisions))
+		for _, d := range decisions {
+			runID := ""
+			if d.RunRequest != nil {
+				runID = d.RunRequest.RunID
+			}
+			declined, err := declines[d.ItemID].AppliesTo(r, d.Action, d.DecisionID, d.LaneID, runID)
+			if err != nil {
+				return err
+			}
+			declinedByID[d.ItemID] = declined
 		}
 		if needContentVersions {
 			schema, err := readVersionSchema(r)
@@ -1638,6 +1676,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			decision: d, work: work, version: version, parentRunID: parent, start: start,
 			plannedWaits:  plannedWaits,
 			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
+			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
 	}
@@ -5684,6 +5723,29 @@ var effectfulPassSteps = []effectfulPassStep{
 	},
 }
 
+// passItemBelowCutoff mirrors the planner's release-cutoff predicate while the planner's
+// already-loaded item rows are still in hand. The observer can then classify that snapshot
+// without opening another long state.db read transaction.
+func passItemBelowCutoff(cutoff *heavy.MilestoneCutoff, row itemRow) bool {
+	if cutoff == nil || cutoff.Rank == "" {
+		return false
+	}
+	if strings.HasPrefix(row.ItemID, "fixer-") || strings.HasPrefix(row.ItemID, DefectItemPrefix) ||
+		triage.IsGeneratedRepair(row.ItemID) || IsReleaseStabilizationItem(row.ItemID) {
+		return false
+	}
+	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && row.RoadmapMilestone == cutoff.Milestone {
+		return false
+	}
+	if cutoff.Kind == "item" && cutoff.ItemID != "" && row.ItemID == cutoff.ItemID {
+		return false
+	}
+	if row.Express && (row.Rank == "" || row.Rank <= cutoff.Rank) {
+		return false
+	}
+	return row.Rank == "" || row.Rank > cutoff.Rank
+}
+
 // observeCutoffStalled records whether the drain is stalled above an active milestone cutoff:
 // stuck holds remain above it while nothing runs or is ready anywhere in the loop. A running or
 // ready item below the cutoff keeps the condition clear. It classifies the same plans
@@ -5699,39 +5761,23 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 	// loopRunning and loopReady count the whole loop, items on both sides of the cutoff, the
 	// way tillr-drain why counts summary.running and summary.could_run. A stall needs both at 0.
 	var loopRunning, loopReady int
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return err
+	var snapshot *plannedCutoffSnapshot
+	if len(plans) > 0 {
+		snapshot = plans[0].cutoffSnapshot
+		for _, p := range plans[1:] {
+			if p.cutoffSnapshot != snapshot {
+				snapshot = nil
+				break
+			}
+		}
 	}
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		var rm heavy.CutoffState
-		if err := heavy.ReadCutoffFromReader(r, &rm); err != nil {
-			return err
-		}
-		membership, active, err := BelowMilestoneCutoffIDs(r)
-		if err != nil || !active {
-			return err
-		}
-		cutoff = rm.Cutoff.Target
-		ids := make([]string, 0, len(plans))
-		for _, p := range plans {
-			ids = append(ids, p.decision.ItemID)
-		}
-		declines, err := readDispatchDeclinesForItems(r, ids)
-		if err != nil {
-			return err
+	if snapshot != nil {
+		if snapshot.active {
+			cutoff = snapshot.target
 		}
 		for _, p := range plans {
 			d := p.decision
-			runID := ""
-			if d.RunRequest != nil {
-				runID = d.RunRequest.RunID
-			}
-			declined, err := declines[d.ItemID].AppliesTo(r, d.Action, d.DecisionID, d.LaneID, runID)
-			if err != nil {
-				return err
-			}
-			if !declined {
+			if !p.dispatchDeclined {
 				switch {
 				case d.From == "running":
 					loopRunning++
@@ -5740,13 +5786,60 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 				}
 			}
 			cutoffsplit.Add(&above, &below, d.ItemID,
-				cutoffsplit.Classify(membership[d.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", declined))
+				cutoffsplit.Classify(snapshot.below[d.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", p.dispatchDeclined))
 		}
-		return nil
-	})
-	s.Close()
-	if err != nil {
-		return err
+	} else {
+		// Direct fixtures without a planner-produced snapshot retain the old complete read.
+		// The live pass always supplies the already-loaded cutoff membership and declines.
+		s, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return err
+		}
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			var rm heavy.CutoffState
+			if err := heavy.ReadCutoffFromReader(r, &rm); err != nil {
+				return err
+			}
+			membership, active, err := BelowMilestoneCutoffIDs(r)
+			if err != nil || !active {
+				return err
+			}
+			cutoff = rm.Cutoff.Target
+			ids := make([]string, 0, len(plans))
+			for _, p := range plans {
+				ids = append(ids, p.decision.ItemID)
+			}
+			declines, err := readDispatchDeclinesForItems(r, ids)
+			if err != nil {
+				return err
+			}
+			for _, p := range plans {
+				d := p.decision
+				runID := ""
+				if d.RunRequest != nil {
+					runID = d.RunRequest.RunID
+				}
+				declined, err := declines[d.ItemID].AppliesTo(r, d.Action, d.DecisionID, d.LaneID, runID)
+				if err != nil {
+					return err
+				}
+				if !declined {
+					switch {
+					case d.From == "running":
+						loopRunning++
+					case d.Action != ActionHold:
+						loopReady++
+					}
+				}
+				cutoffsplit.Add(&above, &below, d.ItemID,
+					cutoffsplit.Classify(membership[d.ItemID], d.Action == ActionHold, d.Reason, d.From == "running", declined))
+			}
+			return nil
+		})
+		s.Close()
+		if err != nil {
+			return err
+		}
 	}
 	fact := storelog.CutoffStalledFact{
 		Cutoff:       cutoff,
@@ -5760,7 +5853,7 @@ func (l *Loop) observeCutoffStalled(ctx context.Context, plans []plannedApplicat
 		StuckHeldIDs: above.TopStuck(5),
 	}
 	stalled := cutoff != "" && above.StuckHeld > 0 && loopRunning == 0 && loopReady == 0
-	_, err = storelog.RecordCutoffStalled(ctx, l.cfg.Store, l.currentSessionID(), stalled, fact, at)
+	_, err := storelog.RecordCutoffStalled(ctx, l.cfg.Store, l.currentSessionID(), stalled, fact, at)
 	return err
 }
 

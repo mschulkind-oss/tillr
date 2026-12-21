@@ -3,10 +3,14 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -175,5 +179,70 @@ func TestWhySummaryJSONOmitsCutoffBannerWithoutCutoff(t *testing.T) {
 		if _, ok := got[key]; ok {
 			t.Fatalf("--json summary carries %q without a cutoff: %s", key, got[key])
 		}
+	}
+}
+
+func TestObserveCutoffStalledReusesPassSnapshotFor650Items(t *testing.T) {
+	const itemCount = 650
+	ids := make([]string, itemCount)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("item-cutoff-%03d", i)
+	}
+	f := newRefusalLoopFixtureWithLanes(t, 1, ids...)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.TmpUsagePath = t.TempDir()
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
+	holdWALKeeper(t, f.storePath)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for i, id := range ids {
+			milestone := "v0.9: Reliable local storage"
+			if i >= itemCount/2 {
+				milestone = "v1.0: Offline client"
+			}
+			if _, err := tx.Exec(`UPDATE items SET rank = ?, roadmap_milestone = ? WHERE item_id = ?`,
+				fmt.Sprintf("%04d", i), milestone, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
+	}
+	plans := mustPlan(t, l)
+	if len(plans) != itemCount {
+		t.Fatalf("planned items = %d, want %d", len(plans), itemCount)
+	}
+	if plans[0].cutoffSnapshot == nil {
+		t.Fatal("pass did not retain cutoff membership for the observer")
+	}
+	for i := range plans {
+		plans[i].decision.Action = ActionHold
+		plans[i].decision.Reason = ReasonConflictWhale
+		plans[i].decision.From = "held"
+	}
+	// Removing state.db after planning proves the observer uses the pass snapshot rather
+	// than reopening the store and rescanning membership or dispatch declines.
+	if err := os.Rename(f.storePath, f.storePath+".planned"); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if err := l.observeCutoffStalled(context.Background(), plans, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	if elapsed >= 200*time.Millisecond {
+		t.Fatalf("observeCutoffStalled took %s with 650 snapshot plans, want well under 250ms", elapsed)
+	}
+	sample, ok := latestCutoffStalledSample(t, context.Background(), f.storePath)
+	if !ok || sample.Kind != storelog.CutoffStalledKind {
+		t.Fatalf("latest cutoff sample = (%+v, %v), want stalled", sample, ok)
+	}
+	var fact storelog.CutoffStalledFact
+	if err := json.Unmarshal(sample.Payload, &fact); err != nil {
+		t.Fatal(err)
+	}
+	if fact.Cutoff != "v0.9" || fact.StuckHeld != itemCount/2 || fact.BelowHeld != itemCount/2 {
+		t.Fatalf("cutoff snapshot fact = %+v, want 325 items on each side of v0.9", fact)
 	}
 }
