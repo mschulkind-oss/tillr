@@ -894,6 +894,53 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	}
 }
 
+// subjectItemRuleIDs returns the IDs of refusal-history threshold rules keyed by
+// a queue item alone (group_by item_id, reading drain.refusal events), such as
+// drain-item-fifth-attempt: their threshold is met by that item's own refusal
+// and attempt history. Rules grouped by anything beyond the item are excluded.
+func subjectItemRuleIDs(rules []watch.Rule) map[string]bool {
+	var out map[string]bool
+	for _, r := range rules {
+		if r.When.GroupBy != "item_id" || len(r.When.GroupByList) > 0 || len(r.When.GroupByAny) > 0 {
+			continue
+		}
+		if !slices.Contains(r.Reads.Events, "drain.refusal") {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[r.ID] = true
+	}
+	return out
+}
+
+// subjectItemID returns the queue item an item-keyed episode measures: the
+// item_id variable when the alert carries one, otherwise the subject key.
+func subjectItemID(ep watch.EligibleTriageEpisode) string {
+	if strings.TrimSpace(ep.VariablesJSON) != "" && ep.VariablesJSON != "{}" {
+		var vars map[string]string
+		if json.Unmarshal([]byte(ep.VariablesJSON), &vars) == nil && strings.TrimSpace(vars["item_id"]) != "" {
+			return strings.TrimSpace(vars["item_id"])
+		}
+	}
+	return ep.SubjectKey
+}
+
+// consumerCoreEscalation words the operator-session escalation for a shipped
+// rule in a consumer repository. A subject-item threshold alert points the
+// operator at the consumer item's own refusal and attempt history, since the
+// rule shipping with tillr does not make the item's attempts a tillr fault.
+func consumerCoreEscalation(ep watch.EligibleTriageEpisode, subjectItem bool) (string, string) {
+	if subjectItem {
+		itemID := subjectItemID(ep)
+		return fmt.Sprintf("%s is a threshold alert on consumer item %s; the rule ships with tillr, but the refusals and attempts are this repository's own item history", ep.RuleID, itemID),
+			fmt.Sprintf("inspect item %s refusal and attempt history (tillr drain why %s) in the operator session and fix or split the recurring cause; alert %s (%s)", itemID, itemID, ep.AlertID, ep.RuleID)
+	}
+	return fmt.Sprintf("%s is a shipped tillr watch rule; a consumer repository files no local queue item for it", ep.RuleID),
+		fmt.Sprintf("inspect alert %s (%s) in the operator session; report a tillr-side fault upstream", ep.AlertID, ep.RuleID)
+}
+
 func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
@@ -1056,17 +1103,19 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	}
 
 	consumerCore := l.consumerCoreRuleIDs(ctx)
+	subjectItemRules := subjectItemRuleIDs(l.effectiveWatchRules(ctx))
 	for _, ep := range eligible {
 		if ctx.Err() != nil {
 			return
 		}
 		if consumerCore[ep.RuleID] {
+			finding, action := consumerCoreEscalation(ep, subjectItemRules[ep.RuleID])
 			if err := eval.RecordTriage(ctx, ep.AlertID, watch.RecordTriageOptions{
 				RunID:        "drain-consumer-core-" + ep.AlertID,
 				Outcome:      "escalated",
 				EscalateTo:   "operator-session",
-				Finding:      fmt.Sprintf("%s is a shipped tillr watch rule; a consumer repository files no local queue item for it", ep.RuleID),
-				ActionNeeded: fmt.Sprintf("inspect alert %s (%s) in the operator session; report a tillr-side fault upstream", ep.AlertID, ep.RuleID),
+				Finding:      finding,
+				ActionNeeded: action,
 			}); err != nil {
 				l.reportf("loop: consumer-core alert escalation failed for %s: %v\n", ep.AlertID, err)
 			}
