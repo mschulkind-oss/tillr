@@ -224,6 +224,17 @@ func (DefaultHandlers) SplitExtendRepeatRefusal(_ context.Context, in SettleSpli
 	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && (in.InvalidExtension || in.OwnerDecision) && in.RepeatSameRefusal, nil
 }
 
+// SplitExtendRefusalLimit is the number of consecutive schema or validation refusals
+// on split-closing-extend that holds the parent on the operator instead of
+// returning to the design seat again.
+const SplitExtendRefusalLimit = 3
+
+// SplitExtendCircuitBreaker holds a split-closing-extend once a refusal brings the
+// consecutive count to SplitExtendRefusalLimit.
+func (DefaultHandlers) SplitExtendCircuitBreaker(_ context.Context, in SettleSplitExtendInput) (bool, error) {
+	return in.NeedsRefusal(StateSplitExtending) && in.ConsecutiveRefusals >= SplitExtendRefusalLimit, nil
+}
+
 // NeedsRefusal distinguishes a refusal to append from a repeat or an owner hold.
 func (in SettleSplitExtendInput) NeedsRefusal(state State) bool {
 	if in.NoTerminalRecord || in.RunFailed || in.MissingOutput || in.RepeatSameRefusal {

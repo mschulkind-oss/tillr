@@ -91,7 +91,7 @@ event settle_split_check
   output { Action string, HeldMover string }
 
 event settle_split_extend
-  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool, PreviousRefusalSeq int64, RefusalSeq int64, PreviousPartCount int, PartCount int }
+  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool, PreviousRefusalSeq int64, RefusalSeq int64, PreviousPartCount int, PartCount int, ConsecutiveRefusals int }
   output { Action string, HeldMover string }
 
 subsystem candidate_landing_routing
@@ -285,6 +285,12 @@ subsystem split_parent_completion
 
   from split_extending on settle_split_extend -> split_held
     guard  SplitExtendRepeatRefusal
+    effect HoldSplitExtendOperator
+    actor  operator
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_held
+    guard  SplitExtendCircuitBreaker
     effect HoldSplitExtendOperator
     actor  operator
     code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"

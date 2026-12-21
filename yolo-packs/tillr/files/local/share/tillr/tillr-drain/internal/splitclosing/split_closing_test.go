@@ -151,3 +151,175 @@ func TestSettleExtendRefusalPerCurrentRun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFormatExtensionBriefCarriesRefusalHistory(t *testing.T) {
+	var reasons []string
+	for _, r := range []string{"r1", "r2", "r3", "r4", "r5", "r6", "r2", "r7"} {
+		reasons = append(reasons, r)
+	}
+	brief := FormatExtensionBrief("parent", "run", "/root", "/out.json", "seats", nil, nil, nil, nil, nil,
+		&FindingPayload{RunID: "check", TrunkSHA: "abc", Findings: []FindingEntry{{CriterionID: "c1", Reason: "gap"}}}, reasons)
+	for _, want := range []string{"- r4\n", "- r5\n", "- r6\n", "- r2\n", "- r7\n", "### Schema Contract"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief missing %q:\n%s", want, brief)
+		}
+	}
+	if strings.Contains(brief, "- r1\n") || strings.Contains(brief, "- r3\n") {
+		t.Errorf("brief kept a reason beyond the last %d distinct (r1 and r3 are outside it):\n%s", extensionRefusalHistoryLimit, brief)
+	}
+	if strings.Index(brief, "- r6\n") > strings.Index(brief, "- r2\n") {
+		t.Errorf("repeated reason r2 must keep its latest position, after r6:\n%s", brief)
+	}
+}
+
+func TestSplitExtendCircuitBreakerHoldsOnThirdRefusal(t *testing.T) {
+	ctx := t.Context()
+	for _, kind := range []string{StartedKind, RefusedKind, HeldKind} {
+		if err := event.Register(kind, "tillr-drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	env := Env{Store: filepath.Join(dir, "store.db"), Now: time.Now, CountSpend: func(run.Record) {}}
+	s, err := store.InitFixture(ctx, env.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.SeedItems(tx,
+			item.SeedItem{ItemID: "parent", Title: "Parent", State: "blocked", WaitingOn: &item.WaitingOn{Source: item.SplitWaitSource}},
+			item.SeedItem{ItemID: item.SplitPartID("parent", "old"), Title: "Old", State: "landed"},
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_splits VALUES('parent','{"parts":[{"label":"old","title":"Old","share":"old","required":true}]}')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() State {
+		t.Helper()
+		var st State
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			st, err = ReadState(r, "parent")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	// Alternating refusals defeat a last-refusal-only repeat check, so the breaker
+	// must count consecutive refusals and hold on the third.
+	for i, output := range []string{`{"bad_one":1}`, `{"bad_two":2}`, `{"bad_one":1}`} {
+		id := []string{"a1", "a2", "a3"}[i]
+		p := StartedPayload{ItemID: "parent", RunID: id, Kind: RunKindExtend, StatementHash: read().StatementHash, OutputPath: filepath.Join(dir, id)}
+		if err := os.WriteFile(p.OutputPath, []byte(output), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := appendStarted(ctx, env.Store, "parent", p, env.Now()); err != nil {
+			t.Fatal(err)
+		}
+		st := read()
+		worked, err := settleExtend(ctx, env, s, "parent", st, *st.Started, RunResult{})
+		if err != nil || !worked {
+			t.Fatalf("settle %s: worked=%t err=%v", id, worked, err)
+		}
+	}
+	st := read()
+	if st.Held == nil || st.Held.Mover != "operator" || !strings.Contains(st.Held.Reason, "3 consecutive") {
+		t.Fatalf("third refusal: held=%+v, want operator hold naming the limit", st.Held)
+	}
+	if got := strings.Join(st.Refusals, "|"); !strings.Contains(got, "bad_one") || !strings.Contains(got, "bad_two") || len(st.Refusals) != 3 {
+		t.Fatalf("cumulative refusals = %q, want all three", got)
+	}
+}
+
+func TestOperatorRetryStartsFreshCircuitBreakerBudget(t *testing.T) {
+	ctx := t.Context()
+	for _, kind := range []string{StartedKind, RefusedKind, HeldKind} {
+		if err := event.Register(kind, "tillr-drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	env := Env{Store: filepath.Join(dir, "store.db"), Now: time.Now, CountSpend: func(run.Record) {}}
+	s, err := store.InitFixture(ctx, env.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.SeedItems(tx,
+			item.SeedItem{ItemID: "parent", Title: "Parent", State: "blocked", WaitingOn: &item.WaitingOn{Source: item.SplitWaitSource}},
+			item.SeedItem{ItemID: item.SplitPartID("parent", "old"), Title: "Old", State: "landed"},
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_splits VALUES('parent','{"parts":[{"label":"old","title":"Old","share":"old","required":true}]}')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() State {
+		t.Helper()
+		var st State
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			st, err = ReadState(r, "parent")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	settle := func(id, output string) {
+		t.Helper()
+		p := StartedPayload{ItemID: "parent", RunID: id, Kind: RunKindExtend, StatementHash: read().StatementHash, OutputPath: filepath.Join(dir, id)}
+		if err := os.WriteFile(p.OutputPath, []byte(output), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := appendStarted(ctx, env.Store, "parent", p, env.Now()); err != nil {
+			t.Fatal(err)
+		}
+		st := read()
+		worked, err := settleExtend(ctx, env, s, "parent", st, *st.Started, RunResult{})
+		if err != nil || !worked {
+			t.Fatalf("settle %s: worked=%t err=%v", id, worked, err)
+		}
+	}
+	for i, output := range []string{`{"bad_one":1}`, `{"bad_two":2}`, `{"bad_one":1}`} {
+		settle([]string{"a1", "a2", "a3"}[i], output)
+	}
+	if st := read(); st.Held == nil || st.Held.RunID != "a3" {
+		t.Fatalf("third refusal: held=%+v, want hold on a3", st.Held)
+	}
+	// The operator supersedes the held run, which releases the hold and starts a new cycle.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO retries (retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at) VALUES ('r1', 'parent', 'a3', 'whale', 'retry', 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if st := read(); st.Held != nil || st.ConsecutiveRefusals != 0 {
+		t.Fatalf("after retry: held=%+v consecutive=%d, want no hold and a fresh count", st.Held, st.ConsecutiveRefusals)
+	}
+	// The retried run's first refusal is one refusal of a fresh budget; the earlier
+	// reasons still ride in the brief.
+	settle("a4", `{"bad_two":2}`)
+	st := read()
+	if st.Held != nil {
+		t.Fatalf("first refusal of the new cycle held the parent: %+v", st.Held)
+	}
+	if st.ConsecutiveRefusals != 1 {
+		t.Fatalf("consecutive refusals = %d after one refusal of the new cycle, want 1", st.ConsecutiveRefusals)
+	}
+	if len(st.Refusals) != 4 {
+		t.Fatalf("cumulative refusals = %q, want all four", st.Refusals)
+	}
+}

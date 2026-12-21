@@ -936,7 +936,7 @@ func TestSplitClosingBriefsPassPreflight(t *testing.T) {
 			TrunkSHA: "1234567890abcdef1234567890abcdef12345678",
 			Findings: []splitclosing.FindingEntry{{CriterionID: "c1", Reason: "missing seam"}},
 		},
-		&splitclosing.RefusedPayload{Reason: "prior refusal"},
+		[]string{"prior refusal"},
 	)
 	checkPreflight("closing-extend", "closing-extend-preflight-1", extBrief)
 

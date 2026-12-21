@@ -96,7 +96,13 @@ type State struct {
 	Held          *HeldPayload
 	Finding       *FindingPayload
 	Refused       *RefusedPayload
-	RefusalSeq    int64 // Latest refusal across all statements for this parent.
+	// Refusals lists the split-closing-extend refusal reasons for this statement since
+	// its latest closing-check finding, oldest first.
+	Refusals []string
+	// ConsecutiveRefusals counts the Refusals recorded since the latest operator retry
+	// of a held run. The circuit breaker holds at candland.SplitExtendRefusalLimit.
+	ConsecutiveRefusals int
+	RefusalSeq          int64 // Latest refusal across all statements for this parent.
 	// HeldSeq is the event sequence of the recorded hold, and HeldTrunkSHA the trunk
 	// the held closing check ran against (empty for a run that was not a closing check).
 	HeldSeq      int64
@@ -261,6 +267,15 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	startedByRun := map[string]StartedPayload{}
 	var heldSeq int64
 	var heldTrunk string
+	var heldSuperseded bool
+	// cut is the sequence of the latest superseded hold; refusals at or before it
+	// belong to an earlier cycle.
+	var cut int64
+	type closingRefusal struct {
+		seq    int64
+		reason string
+	}
+	var closing []closingRefusal
 	for _, ev := range events {
 		if ev.ObjectType != "item" {
 			continue
@@ -282,6 +297,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				cp := p
 				st.Finding = &cp
 				st.Held = nil
+				closing = nil
 				if p.RunID != "" {
 					settledRuns[p.RunID] = true
 				}
@@ -292,6 +308,10 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 			if err := json.Unmarshal(raw, &p); err == nil && p.StatementHash == stmtHash {
 				cp := p
 				st.Refused = &cp
+				// Defective-part repair refusals are not extension refusals.
+				if sp, ok := startedByRun[p.RunID]; !ok || sp.Kind != RunKindDefectiveExtend {
+					closing = append(closing, closingRefusal{seq: ev.Seq, reason: p.Reason})
+				}
 				if p.RunID != "" {
 					settledRuns[p.RunID] = true
 				}
@@ -304,6 +324,17 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				heldSeq, heldTrunk = ev.Seq, startedByRun[p.RunID].TrunkSHA
 				if p.RunID != "" {
 					settledRuns[p.RunID] = true
+				}
+				// An operator retry of a held run starts a new cycle for the circuit
+				// breaker. Decide it here, at the hold, because the retried run's
+				// StartedKind clears st.Held before replay ends.
+				superseded, err := retrySupersedesRun(r, parent, p.RunID)
+				if err != nil {
+					return State{}, err
+				}
+				heldSuperseded = superseded
+				if superseded {
+					cut = ev.Seq
 				}
 			}
 		}
@@ -318,12 +349,14 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 		st.HeldSeq, st.HeldTrunkSHA = heldSeq, heldTrunk
 		// An operator retry that names the held run releases the hold, so the
 		// closing check runs again.
-		superseded, err := retrySupersedesRun(r, parent, st.Held.RunID)
-		if err != nil {
-			return State{}, err
-		}
-		if superseded {
+		if heldSuperseded {
 			st.Held = nil
+		}
+	}
+	for _, c := range closing {
+		st.Refusals = append(st.Refusals, c.reason)
+		if c.seq > cut {
+			st.ConsecutiveRefusals++
 		}
 	}
 	return st, nil
@@ -501,7 +534,38 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	return b.String()
 }
 
-func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []byte, wordsSuffix func([]byte) string, criteria []Criterion, statement *item.SplitStatement, landings []item.SplitPartLanding, finding *FindingPayload, priorRefusal *RefusedPayload) string {
+// extensionRefusalHistoryLimit bounds how many distinct prior refusal reasons a retry brief shows.
+const extensionRefusalHistoryLimit = 5
+
+// recentDistinctRefusals returns up to limit distinct reasons, newest first when picked
+// and then reversed to chronological order. A repeated reason keeps its latest occurrence.
+func recentDistinctRefusals(reasons []string, limit int) []string {
+	seen := map[string]bool{}
+	var picked []string
+	for i := len(reasons) - 1; i >= 0 && len(picked) < limit; i-- {
+		r := strings.TrimSpace(reasons[i])
+		if r == "" || seen[r] {
+			continue
+		}
+		seen[r] = true
+		picked = append(picked, r)
+	}
+	for i, j := 0, len(picked)-1; i < j; i, j = i+1, j-1 {
+		picked[i], picked[j] = picked[j], picked[i]
+	}
+	return picked
+}
+
+// extensionSchemaContract restates the rules a SplitExtension must satisfy together,
+// so a retry does not reintroduce a rule an earlier refusal already named.
+const extensionSchemaContract = `
+### Schema Contract (all of these hold together)
+- A new part with takes "nothing" must omit paths and shared_files. Only takes "named" lists repo-relative paths, and it must list at least one.
+- coverage is optional and replaces only the criteria it names. Each named criterion either assigns one whole-criterion owner (an active required part or closing_check: true) or quotes and assigns every clause in order to active required parts.
+- Never remove or modify an existing part.
+`
+
+func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []byte, wordsSuffix func([]byte) string, criteria []Criterion, statement *item.SplitStatement, landings []item.SplitPartLanding, finding *FindingPayload, priorRefusals []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Split Closing Extension\n\n## Header\nItem: %s; run: %s; seat: design; node: split-closing-extend; target: %s (read-only)\n\n", parent, runID, target)
 	fmt.Fprintf(&b, "## Task\nThe closing check on split parent %s found missing work after all required parts landed.\n", parent)
@@ -515,9 +579,14 @@ func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []
 	for _, f := range finding.Findings {
 		fmt.Fprintf(&b, "- %s: %s\n", f.CriterionID, f.Reason)
 	}
-	if priorRefusal != nil && strings.TrimSpace(priorRefusal.Reason) != "" {
-		fmt.Fprintf(&b, "\n### Prior Extension Refusal\nYour previous extension was refused for: %s\nFix this reason in the new output.\n", priorRefusal.Reason)
+	if recent := recentDistinctRefusals(priorRefusals, extensionRefusalHistoryLimit); len(recent) > 0 {
+		fmt.Fprintf(&b, "\n### Prior Extension Refusals (oldest first, last %d distinct)\n", extensionRefusalHistoryLimit)
+		for _, r := range recent {
+			fmt.Fprintf(&b, "- %s\n", r)
+		}
+		fmt.Fprintf(&b, "Fix the newest reason and keep every earlier reason fixed too.\n")
 	}
+	b.WriteString(extensionSchemaContract)
 	fmt.Fprintf(&b, "\n### Parent Criteria\n")
 	for _, c := range criteria {
 		fmt.Fprintf(&b, "- %s (%s, hash=%s): %s\n", c.ID, c.ClaimClass, c.Hash, c.Text)
@@ -1376,7 +1445,7 @@ func startExtendWithDefective(ctx context.Context, env Env, s *store.Store, pare
 	if len(defectiveParts) > 0 {
 		brief = FormatDefectiveBrief(parent, runID, env.Root, extOut, sel.SeatLines, words, env.RequestWordsSuffix, criteria, statement, landings, defectiveParts, st.Refused)
 	} else {
-		brief = FormatExtensionBrief(parent, runID, env.Root, extOut, sel.SeatLines, words, env.RequestWordsSuffix, criteria, statement, landings, st.Finding, st.Refused)
+		brief = FormatExtensionBrief(parent, runID, env.Root, extOut, sel.SeatLines, words, env.RequestWordsSuffix, criteria, statement, landings, st.Finding, st.Refusals)
 	}
 	if err := StageBriefFiles(env.Root, runID, laneDir, durableDir, brief, env.BraceLiteralCount(brief)); err != nil {
 		return false, err
@@ -1410,6 +1479,62 @@ func startExtendWithDefective(ctx context.Context, env Env, s *store.Store, pare
 	return true, nil
 }
 
+// refuseExtend records a split-closing-extend refusal. When the refusal reaches the
+// circuit-breaker limit, the parent hold commits in the same transaction, so a
+// refusal never lands without its routing and the run cannot loop.
+func refuseExtend(ctx context.Context, env Env, s *store.Store, started StartedPayload, st State, extendState candland.State, in candland.SettleSplitExtendInput, reason string) (bool, error) {
+	at := env.Now().UTC()
+	var appended bool
+	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		appended = false
+		current, err := currentRun(tx, started)
+		if err != nil || !current {
+			return err
+		}
+		body, err := json.Marshal(RefusedPayload{ItemID: started.ItemID, RunID: started.RunID, StatementHash: st.StatementHash, Reason: reason})
+		if err != nil {
+			return err
+		}
+		seq, err := tx.Append(event.Event{Kind: RefusedKind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
+		if err != nil {
+			return err
+		}
+		in.PreviousRefusalSeq, in.RefusalSeq = st.RefusalSeq, seq
+		res, err := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
+		if err != nil {
+			return err
+		}
+		switch res.To {
+		case candland.StateSplitExtendRefused:
+		case candland.StateSplitHeld:
+			out, _ := res.Output.(candland.SettleSplitExtendOutput)
+			if res.Guard != "SplitExtendCircuitBreaker" || out.HeldMover != "operator" {
+				return fmt.Errorf("refusal for %s held by %s, want the operator circuit breaker", started.RunID, res.Guard)
+			}
+			holdBody, err := json.Marshal(HeldPayload{
+				ItemID:        started.ItemID,
+				RunID:         started.RunID,
+				StatementHash: st.StatementHash,
+				Reason: fmt.Sprintf("design extension refused %d consecutive times (limit %d); the operator must decide. Latest refusal: %s",
+					in.ConsecutiveRefusals, candland.SplitExtendRefusalLimit, reason),
+				Mover: out.HeldMover,
+			})
+			if err != nil {
+				return err
+			}
+			_, err = tx.Append(event.Event{Kind: HeldKind, ObjectType: "item", ObjectID: &started.ItemID, Payload: holdBody, At: at})
+			if err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("refusal for %s routed to %s", started.RunID, res.To)
+		}
+		appended = true
+		return nil
+	})
+	return appended && err == nil, err
+}
+
 func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, st State, started StartedPayload, res RunResult) (bool, error) {
 	if started.ItemID != parent || started.StatementHash != st.StatementHash || started.RunID == "" {
 		return false, fmt.Errorf("split extension start does not match parent %s", parent)
@@ -1427,16 +1552,8 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 
 	stepHold := func(in candland.SettleSplitExtendInput, reason, moverOverride string) (bool, error) {
 		if in.NeedsRefusal(extendState) {
-			return appendSettlement(ctx, s, started, RefusedKind, RefusedPayload{
-				ItemID: parent, RunID: runID, StatementHash: st.StatementHash, Reason: reason,
-			}, env.Now().UTC(), func(seq int64) error {
-				in.PreviousRefusalSeq, in.RefusalSeq = st.RefusalSeq, seq
-				res, err := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
-				if err == nil && res.To != candland.StateSplitExtendRefused {
-					return fmt.Errorf("refusal for %s routed to %s", runID, res.To)
-				}
-				return err
-			})
+			in.ConsecutiveRefusals = st.ConsecutiveRefusals + 1
+			return refuseExtend(ctx, env, s, started, st, extendState, in, reason)
 		}
 		stepRes, stepErr := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
 		if stepErr != nil {

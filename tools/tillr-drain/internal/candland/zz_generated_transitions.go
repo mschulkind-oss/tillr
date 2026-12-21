@@ -194,17 +194,18 @@ type SettleSplitCheckOutput struct {
 }
 
 type SettleSplitExtendInput struct {
-	NoTerminalRecord   bool
-	RunFailed          bool
-	MissingOutput      bool
-	InvalidExtension   bool
-	OwnerDecision      bool
-	MissingReplaces    bool
-	RepeatSameRefusal  bool
-	PreviousRefusalSeq int64
-	RefusalSeq         int64
-	PreviousPartCount  int
-	PartCount          int
+	NoTerminalRecord    bool
+	RunFailed           bool
+	MissingOutput       bool
+	InvalidExtension    bool
+	OwnerDecision       bool
+	MissingReplaces     bool
+	RepeatSameRefusal   bool
+	PreviousRefusalSeq  int64
+	RefusalSeq          int64
+	PreviousPartCount   int
+	PartCount           int
+	ConsecutiveRefusals int
 }
 
 type SettleSplitExtendOutput struct {
@@ -269,6 +270,7 @@ type Handlers interface {
 	SplitExtendNoTerminalRecord(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRunFailed(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRepeatRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
+	SplitExtendCircuitBreaker(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendFirstRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendApplied(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitDefectiveOwnerDecision(ctx context.Context, in SettleSplitExtendInput) (bool, error)
@@ -733,6 +735,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitHeld, Guard: "SplitExtendRepeatRefusal", Effect: "HoldSplitExtendOperator", Actor: "operator", Output: out}, nil
+			}
+			if ok, err := h.SplitExtendCircuitBreaker(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.HoldSplitExtendOperator(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateSplitHeld, Guard: "SplitExtendCircuitBreaker", Effect: "HoldSplitExtendOperator", Actor: "operator", Output: out}, nil
 			}
 			if ok, err := h.SplitExtendFirstRefusal(ctx, in); err != nil {
 				return TransitionResult{}, err

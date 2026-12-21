@@ -336,6 +336,23 @@ func TestSplitParentCompletionTransitions(t *testing.T) {
 			t.Fatalf("repeated missing replacement: %+v, %v", res, err)
 		}
 	})
+	t.Run("split extend circuit breaker holds on the third refusal", func(t *testing.T) {
+		in := SettleSplitExtendInput{InvalidExtension: true, PreviousRefusalSeq: 5, RefusalSeq: 8, ConsecutiveRefusals: 2}
+		res, err := Step(ctx, StateSplitExtending, EventSettleSplitExtend, in, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("second consecutive refusal: %+v, %v, want split_extend_refused", res, err)
+		}
+		in.ConsecutiveRefusals = 3
+		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, in, h)
+		if err != nil || res.To != StateSplitHeld || res.Guard != "SplitExtendCircuitBreaker" || res.Output.(SettleSplitExtendOutput).HeldMover != "operator" {
+			t.Fatalf("third consecutive refusal: %+v, %v, want split_held operator", res, err)
+		}
+		// The breaker is for split-closing-extend only; defective repair keeps its own rules.
+		res, err = Step(ctx, StateSplitDefectiveExtending, EventSettleSplitExtend, SettleSplitExtendInput{InvalidExtension: true, MissingReplaces: true, PreviousRefusalSeq: 5, RefusalSeq: 8, ConsecutiveRefusals: 3}, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("defective refusal with count 3: %+v, %v, want split_extend_refused", res, err)
+		}
+	})
 	t.Run("settle split extend", func(t *testing.T) {
 		res, err := Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{OwnerDecision: true, RefusalSeq: 1}, h)
 		if err != nil || res.To != StateSplitExtendRefused {
