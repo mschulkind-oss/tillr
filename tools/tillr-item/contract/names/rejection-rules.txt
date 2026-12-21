@@ -153,6 +153,7 @@ outside-work-words
 owner-criterion-untyped
 owner-words-required
 persisted graph is invalid JSON
+placement-gap-exhausted
 pointer-unknown
 quote-empty
 quote-mismatch
