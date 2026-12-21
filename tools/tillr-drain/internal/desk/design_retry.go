@@ -107,6 +107,14 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			return nil, err
 		}
 	}
+	circuitHeld := false
+	if c.Status == "raised" {
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{req.ItemID})
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		circuitHeld = states[req.ItemID].Tripped
+	}
 	switch {
 	case c.TriageVersion != "":
 		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, TriageConflictRemedy(r, req.ItemID))
@@ -121,6 +129,12 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		// node-failed hold (or, acknowledged as unjudged, a run-unjudged hold) on the named design
 		// run, prevents the loop from dispatching the design seat:
 		// clear the hold and raise the conflict again.
+	case c.Status == "raised" && circuitHeld:
+		// The retry circuit breaker holds this raised conflict (planner: the breaker hold
+		// precedes the conflict's dispatch), and the design seat is never dispatched while it
+		// holds. The retry is the operator's explicit authorization: its design retry event
+		// starts a fresh breaker generation, so the raised conflict dispatches the design seat
+		// on the next pass.
 	case c.Status == "awaiting" || c.Status == "raised":
 		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
 		if err != nil {

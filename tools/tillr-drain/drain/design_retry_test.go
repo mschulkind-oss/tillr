@@ -442,3 +442,71 @@ func TestAWhaleHeldDesignRunIsTheRetryTheStateRefusalPrints(t *testing.T) {
 		t.Fatalf("retry.SupersedesRunID = %q, want %q", retry.SupersedesRunID, design)
 	}
 }
+
+// A raised conflict held by the retry circuit breaker (design/review ping-pong) is the
+// catch-22 an explicit retry must clear: the planner holds it for the operator, and the
+// design retry answers the authorization, so the next pass dispatches the design seat.
+// Without a tripped breaker, the same raised conflict still refuses a retry.
+func TestDesignRetryClearsRetryCircuitBreakerOnRaisedConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pingPong bool
+	}{
+		{name: "breaker-held", pingPong: true},
+		{name: "no-breaker", pingPong: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := designConflictFixture(t)
+			design := endDesignRun(t, f, l, RefusalNoOp)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				cs, err := item.ReadConflicts(tx.Reader())
+				if err != nil {
+					return err
+				}
+				c := cs["item-a"]
+				c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+				return item.RecordConflict(tx, c, l.cfg.Now())
+			})
+			if tc.pingPong {
+				// Two design/review cycles after the design run, all without progress.
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					for i, seat := range []string{"review", "design", "review"} {
+						rid := "run-item-a-pp" + string(rune('1'+i)) + "-" + seat
+						ts := l.cfg.Now().Add(time.Duration(i+1) * time.Second).UnixMilli()
+						if _, err := tx.Exec(
+							`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+							 VALUES (?, 'item-a', 'lane-1', 'fixture', ?, 0, ?, ?, '[]', ?, 100)`,
+							rid, run.StateExited, ts, ts+1000, 100+i,
+						); err != nil {
+							return err
+						}
+						if _, err := tx.Exec(`INSERT INTO seat_dispatches (run_id, seat, backend) VALUES (?, ?, 'fixture')`, rid, seat); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				if held := decisionFor(t, l, "item-a"); held.decision.Action != ActionHold || !strings.HasPrefix(held.decision.Reason, "retry-circuit-breaker:") || !strings.Contains(held.decision.Reason, "ping-pong") {
+					t.Fatalf("fixture: pre-retry decision = %+v, want hold with retry-circuit-breaker ping-pong reason", held.decision)
+				}
+			}
+
+			_, err := retryDesignRun(t, f, l, design)
+			if !tc.pingPong {
+				if err == nil || !strings.Contains(err.Error(), "No retry command is accepted: the loop moves.") {
+					t.Fatalf("raised conflict without a breaker: retry was not refused with expected message: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("explicit retry of a breaker-held raised conflict was refused: %v", err)
+			}
+			if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+				t.Fatalf("conflict after retry = %+v, want raised/design", c)
+			}
+			if p := decisionFor(t, l, "item-a"); p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
+				t.Fatalf("the design seat is not dispatched after the retry cleared the breaker: %+v", p.decision)
+			}
+		})
+	}
+}
