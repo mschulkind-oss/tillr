@@ -410,6 +410,55 @@ func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
 	if conflicts == 0 {
 		t.Fatalf("no conflict refusal recorded for %s:\n%s", c.RunID, report.String())
 	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("conflict return left ItemBaseSHAFile at %s, want %s", got, targetSHA)
+	}
+	if got := l.laneFile(c.LaneID, BaseSHAFile); got != targetSHA {
+		t.Fatalf("conflict return left BaseSHAFile at %s, want %s", got, targetSHA)
+	}
+
+	// If GC later removes the worktree, the conflict answer must start the producer
+	// on the advanced trunk instead of restoring and rebasing the pinned conflict.
+	runGit(t, f.root, "worktree", "remove", "--force", target)
+	l.cfg.Stage = &LaneStager{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+		Template: filepath.Join(f.root, "brief-template.md"),
+	}
+	writeCollectFile(t, filepath.Join(f.root, "brief-template.md"), "# {{ITEM_ID}}\n{{TASK}}\n")
+	returned := Decision{
+		Action: ActionDispatch, ItemID: c.ItemID, LaneID: c.LaneID, Workflow: wf,
+		NodeIndex: 0, Attempt: 2, Reason: ReasonReturned,
+		Returned: &ReturnedEnding{RunID: c.RunID, Cause: RefusalConflict, Detail: "base.txt"},
+		RunRequest: &run.Request{
+			RunID: "run-" + c.ItemID + "-a2-n1", ItemID: c.ItemID, LaneID: c.LaneID,
+			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, returned.RunRequest.RunID, pendingWork{
+			Decision: returned, BaseSHA: targetSHA, Ready: true,
+		}, l.cfg.Now())
+	})
+	staged, err = l.stageDispatches(ctx, []Decision{returned}, targetSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stage returned producer: %v\n%s", err, report.String())
+	}
+	if len(staged) != 1 {
+		t.Fatalf("returned producer staged %d decisions, want 1\n%s", len(staged), report.String())
+	}
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != targetSHA {
+		t.Fatalf("returned producer HEAD = %s, want latest trunk %s", got, targetSHA)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var after int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND payload LIKE '%"evidence":"conflict:paths=base.txt,hunks=%'`, RefusalKind, c.RunID).Scan(&after); err != nil {
+			return err
+		}
+		if after != conflicts {
+			t.Fatalf("returned producer retried the same between-node conflict: refusals %d -> %d", conflicts, after)
+		}
+		return nil
+	})
 }
 
 func TestStageDispatchesSkipsMidFanOutUntilJoinFinishes(t *testing.T) {

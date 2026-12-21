@@ -1480,6 +1480,21 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 		if _, _, cfErr := l.conflictFix(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports}, result, &PassTiming{}); cfErr != nil {
 			return false, cfErr
 		}
+		// The candidate is pinned for evidence by conflictFix, but it is no longer the
+		// continuation to replay. Advance the lane's durable between-node boundary to
+		// the attempted target so a later missing worktree is staged fresh for the
+		// returned producer instead of restoring this exact conflicting commit.
+		if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, targetSHA, targetSHA); err != nil {
+			return false, err
+		}
+		decision.NodeBaseSHA = targetSHA
+		if spec != nil {
+			spec.ItemBaseSHA = targetSHA
+			spec.BaseSHA = targetSHA
+			spec.KeptHeadSHA = ""
+			spec.KeptItemBaseSHA = ""
+			spec.Continue = false
+		}
 		return true, nil
 	}
 	newHead, err := l.revParse(ctx, worktree, "HEAD")

@@ -2795,6 +2795,37 @@ func isPerItemStageFailure(spec StageSpec, err error) bool {
 	return false
 }
 
+// protectPlannedWorktrees marks lanes selected by this pass as staging. It closes the
+// gap between preparation and launch so background or end-of-pass LRU collection cannot
+// remove a checkout the pass still owns.
+func (l *Loop) protectPlannedWorktrees(protected map[string]bool, plans []plannedApplication) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stagingLanes == nil {
+		l.stagingLanes = map[string]int{}
+	}
+	for _, plan := range plans {
+		if plan.decision.Action != ActionDispatch && plan.decision.Action != ActionRetry {
+			continue
+		}
+		for _, lane := range []string{plan.decision.LaneID, plan.decision.ItemID} {
+			if lane == "" || protected[lane] {
+				continue
+			}
+			protected[lane] = true
+			l.stagingLanes[lane]++
+		}
+	}
+}
+
+func (l *Loop) releasePlannedWorktrees(protected map[string]bool) {
+	l.mu.Lock()
+	for lane := range protected {
+		l.stagingLanes[lane]--
+	}
+	l.mu.Unlock()
+}
+
 // beginLaneStaging excludes a writer from sibling snapshots and invalidates
 // observations taken before or during staging, even when it fails.
 func (l *Loop) beginLaneStaging(lane string) func() {
@@ -3105,8 +3136,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			if decision.Workflow != nil && decision.NodeBaseSHA != "" {
 				revision = decision.NodeBaseSHA
 			}
-			// A cold lane has no worktree to reset; Stage creates it.
-			if _, statErr := os.Stat(l.lanePath(decision.LaneID)); statErr != nil {
+			// A collected lane can retain its metadata directory after GC removes only
+			// the checkout. Reset only a real worktree; Stage creates a cold one.
+			if _, statErr := os.Stat(filepath.Join(l.laneTarget(decision.LaneID), ".git")); statErr != nil {
 				revision = ""
 			}
 			if revision != "" {

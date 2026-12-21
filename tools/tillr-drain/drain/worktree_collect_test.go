@@ -872,6 +872,34 @@ func TestSettleActorsBeforeDrainedDetectsWorktreeSnapshotUnblock(t *testing.T) {
 	}
 }
 
+func TestWorktreeCollectSkipsLanePlannedInCurrentPass(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	_, plannedWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-planned", "run-planned")
+	_, evictableWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-evictable", "run-evictable")
+	protected := map[string]bool{}
+	l.protectPlannedWorktrees(protected, []plannedApplication{{decision: Decision{
+		Action: ActionDispatch, ItemID: "item-planned", LaneID: "item-planned",
+	}}})
+	defer l.releasePlannedWorktrees(protected)
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(plannedWorktree); err != nil {
+		t.Fatalf("planned worktree was collected: %v", err)
+	}
+	if _, err := os.Stat(evictableWorktree); !os.IsNotExist(err) {
+		t.Fatalf("ordinary idle worktree was not collected, stat err=%v", err)
+	}
+	if got, err := l.isItemLaneInUseNow(ctx, "item-planned", "item-planned"); err != nil || !got {
+		t.Fatalf("planned lane in use = %v, %v; want true, nil", got, err)
+	}
+}
+
 func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
