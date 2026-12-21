@@ -44,10 +44,15 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 		if d.RunRequest == nil {
 			return Externalf("ephemeral tooling obstacle needs its reporting run")
 		}
+		headSHA := ""
+		if d.LaneID != "" {
+			headSHA = l.headOf(ctx, d.LaneID)
+		}
 		c := Candidate{
 			ItemID:        d.ItemID,
 			LaneID:        d.LaneID,
 			RunID:         d.RunRequest.RunID,
+			HeadSHA:       headSHA,
 			RefusalDetail: triage.EphemeralToolingRefusalDetail(o.Field("COMMAND")),
 			EvidenceKey:   triage.EphemeralToolingEvidenceKey(o.Field("COMMAND"), o.Field("EVIDENCE")),
 		}
