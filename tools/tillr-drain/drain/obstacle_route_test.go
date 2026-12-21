@@ -547,6 +547,11 @@ func TestToolingObstaclesWithSameToolAndErrorTextShareOneDefectItem(t *testing.T
 			t.Fatal(err)
 		}
 	}
+	// `just format` is a repository recipe the shim proves safe, so its report has a
+	// reproduction and files the same defect as `go version`.
+	if err := os.WriteFile(filepath.Join(f.root, "justfile"), []byte("format:\n\tgofmt -l .\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
