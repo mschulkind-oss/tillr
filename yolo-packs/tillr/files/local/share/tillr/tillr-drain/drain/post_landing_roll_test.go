@@ -218,6 +218,7 @@ func TestPostLandingRedScenarioSuiteStaysOnOldBinaryAndFilesTrunkFixer(t *testin
 	runID := "run-" + TrunkFixerID(tip) + "-a1-n1"
 	_, _, brief := stageTrunkFixerForTest(t, l.cfg.Root, l.cfg.LaneRoot, l.cfg.Store, TrunkFixerID(tip), tip, runID)
 	for _, want := range []string{
+		"go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestScenarioTrunkFixer/pi",
 		"case: TestScenarioTrunkFixer/pi", "scenario timeout: 4m30s", "running at the package timeout",
 		"reproduce only this case: go -C tools/tillr test -count=1 -timeout 4m30s -run '^TestScenarioTrunkFixer$/^pi$' ./scenario",
 	} {

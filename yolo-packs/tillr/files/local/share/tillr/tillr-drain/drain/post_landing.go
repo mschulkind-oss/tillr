@@ -834,7 +834,7 @@ func (l *Loop) fileScenarioRollTrunkFailure(ctx context.Context, tip, output str
 	var checks []string
 	checkLogs := make(map[string]string, len(cases))
 	for i, c := range cases {
-		id := goTestPrefix + "tools/tillr:./scenario:" + c.Name
+		id := goTestPrefix + "tools/tillr:github.com/mschulkind-oss/tillr/scenario:" + c.Name
 		log := filepath.Join(logDir, fmt.Sprintf("%02d-scenario-suite.log", i))
 		body := fmt.Sprintf("fork-check: triage -- 1 case from the scenario roll at %s:\n  triage %s: staged-binary scenario suite\n       case: %s\n       assertion: %s\n       one case: %s\n\n%s\n", tip, id, c.Name, c.Assertion, c.Reproduce, detail)
 		if err := writeFileAtomic(log, []byte(body), 0o644); err != nil {
