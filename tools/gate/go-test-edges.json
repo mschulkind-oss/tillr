@@ -311,18 +311,6 @@
   },
   "github.com/mschulkind-oss/tillr-drain/internal/stager": {
     "builds": [],
-    "read_tests": {
-      "config/tillr/charters/git-lean/brief-template.md": [
-        "TestReadOnlySplitBriefLeavesWritableBriefsAlone",
-        "TestReadOnlySplitBriefOmitsCommitBoilerplateInBothTemplates",
-        "TestReadOnlySplitBriefStatesScratchExceptionOutsideDeniedPaths"
-      ],
-      "tools/tillr-run/backends/brief-template.md": [
-        "TestReadOnlySplitBriefLeavesWritableBriefsAlone",
-        "TestReadOnlySplitBriefOmitsCommitBoilerplateInBothTemplates",
-        "TestReadOnlySplitBriefStatesScratchExceptionOutsideDeniedPaths"
-      ]
-    },
     "reads": [
       "config/tillr/charters/git-lean/brief-template.md",
       "tools/tillr-run/backends/brief-template.md"

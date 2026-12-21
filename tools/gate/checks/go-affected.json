@@ -11,6 +11,7 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".githooks/",
     ".gitignore",
     ".justfile",
     ".tillr.toml",

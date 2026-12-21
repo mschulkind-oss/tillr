@@ -68,6 +68,9 @@ func TestResolveLandlockEdgePathsGrantsRepoGateNoPythonHooks(t *testing.T) {
 	if !slices.Contains(pol.ReadOnly, want) {
 		t.Fatalf("no-python Landlock policy does not grant %s: %v", want, pol.ReadOnly)
 	}
+	if slices.Contains(pol.ReadOnly, repoRoot) {
+		t.Fatalf("no-python Landlock policy grants the whole repository %s", repoRoot)
+	}
 }
 
 func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
@@ -346,12 +349,15 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
-			name:        "tillr-drain/internal/stager read-only split brief tests read both shipped brief templates",
+			name:        "tillr-drain/internal/stager reads both shipped brief templates without a test scope",
 			importPath:  "github.com/mschulkind-oss/tillr-drain/internal/stager",
-			activeTests: []string{"TestReadOnlySplitBriefOmitsCommitBoilerplateInBothTemplates"},
+			activeTests: []string{"TestEdgeInputs"},
 			wantRO: []string{
 				filepath.Join(repoRoot, "config/tillr/charters/git-lean/brief-template.md"),
 				filepath.Join(repoRoot, "tools/tillr-run/backends/brief-template.md"),
+			},
+			denyRO: []string{
+				filepath.Join(repoRoot, "config/tillr/brief-template.md"),
 			},
 		},
 		{
