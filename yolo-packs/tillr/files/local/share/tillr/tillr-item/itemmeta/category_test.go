@@ -102,6 +102,11 @@ func TestClassifyCategory(t *testing.T) {
 			want: CategoryFix,
 		},
 		{
+			name: "scoped fix prefix classifies as fix",
+			in:   CategoryInput{ItemID: "item-req-4", Title: "fix(wharf,write-tiering): support WHARF_FORK_DEST_BLOB_DIR in write_tiering.py"},
+			want: CategoryFix,
+		},
+		{
 			name: "feat prefix classifies as feature",
 			in:   CategoryInput{ItemID: "item-req-3", Title: "feat: support custom export"},
 			want: CategoryFeature,

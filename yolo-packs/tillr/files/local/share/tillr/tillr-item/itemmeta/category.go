@@ -99,7 +99,7 @@ func ClassifyCategory(in CategoryInput) string {
 	if allDocPaths(in.AllowedPaths) {
 		return CategoryDoc
 	}
-	if hasTitleSignal(title, []string{"fix:", "fix ", "bugfix", "hotfix", "defect", "repair ", "flake", "flaky", "revert ", "investigate resolved watch alert", "investigate watch alert"}) {
+	if hasTitleSignal(title, []string{"fix:", "fix(", "fix ", "bugfix", "hotfix", "defect", "repair ", "flake", "flaky", "revert ", "investigate resolved watch alert", "investigate watch alert"}) {
 		return CategoryFix
 	}
 	if hasTitleSignal(title, []string{"docs:", "doc:", "design:", "document "}) {
