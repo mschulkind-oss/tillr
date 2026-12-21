@@ -1,0 +1,185 @@
+---
+title: "Recovery Plan: restore unattended consumer delivery"
+date: 2026-12-21
+tags: [tillr, recovery-plan]
+---
+
+# Recovery Plan: restore unattended consumer delivery
+
+The drain landed one trunk repair and **zero consumer items** in the baseline hour. Five live workers hid the delivery failure. Start with **Batch 1**. The cold investigator owns its Before check and must reconcile work in flight against the code inspected at `2946ab60` before dispatch.
+
+Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not invoke recovery mode, authorize a restart or change queue policy.
+
+## End-State Contract
+
+- [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs.
+- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem.
+- [ ] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs.
+- [ ] **Unattended recovery.** Replay the rejected judge, stale conflict retry, lost candidate, abandoned worker slot and resolved blocker. Each progresses automatically or stops once with the true reason and next actor. No repeated operator retry.
+- [ ] **Honest status.** One inspection of a fixed snapshot reconciles ordinary and express capacity, live workers, triage, examinations, ready work, cutoff exclusions, capacity waits and genuine blockers. A previous crash cannot flag the healthy session as stuck.
+
+## What Is Not Working & Dated Evidence
+
+**2026-12-21, 02:20:45 to 03:20:45 UTC**, start inclusive, end exclusive (December 20, 9:20:45 to 10:20:45 PM EST). Keep this hour fixed. The queue inspection at event watermark 281525 followed the hour. A watermark identifies the last event seen, not a stored planner verdict.
+
+| Probe | Baseline result |
+| --- | --- |
+| Hour query below, joined by landing event | One final landing, a generated trunk fixer. Zero other landings. A later final landing at 03:27:09 UTC, `item-request-51d9f145a9` (event 281867), falls outside this hour. |
+| `tillr-view running` at 03:20:45 UTC, compared with live processes and roles | Five live processes: four ordinary, one express. The display combined them as `5/4` and called the loop stuck after older exits. |
+| `tillr-drain why --json` and `tillr-drain cutoff`, Milestone 2 snapshot | 650 open: 581 in queue, 69 blocked. Of 114 admitted, four running, one ready, 85 held and 24 dependency-blocked. Another 536 behind. The 85 include waits for capacity. At the earlier watermark 281452, 31 holds were circuit breakers. |
+| `tillr-item sync --dry-run` and the milestone query below | 22 of 23 numbered Milestone 2 entries appeared in skipped diagnostics. All seven open milestone members belonged to the ticket bridge: one design and six implementation slices. |
+| Flapboard inventory (`flapboard list --project tillr --status triaged` and `--status in_progress`) compared with the cutoff inspection | 135 triaged, including 40 high, and three in progress. The eight express requests in tasks 2 through 9 were behind the cutoff. Triage did not schedule them. |
+| Hour query, checkpoint events and their open readers | 78 failed checkpoint restarts, longest streak seven cycles. `readPassPlansStore` appeared 54 times, oldest read 5,247 ms. `observeCutoffStalled` appeared three times, oldest 718 ms. Readers can overlap. |
+
+Run from the operating checkout with read-only SQLite. This probe reports rows, not credit for delivery. Set `START` to the agreed UTC start for each later hour. Save the exact start, version and output here.
+
+```sh
+START='2026-12-21 02:20:45' python3 - <<'PY'
+import os, sqlite3
+s = sqlite3.connect('file:.tillr/state.db?mode=ro', uri=True)
+start, = s.execute('select unixepoch(?) * 1000', (os.environ['START'],)).fetchone()
+window = (start, start + 3600000)
+for row in s.execute('''select e.seq, datetime(e.ts/1000,'unixepoch'), l.item_id,
+    l.kind, l.result, l.run_id from landings l join events e on e.seq=l.event_seq
+    where e.ts>=? and e.ts<? order by e.seq''', window):
+    print(row)
+miss = " from events e where e.kind='drain.checkpoint-not-restarted' and e.ts>=? and e.ts<?"
+print(s.execute("select count(*), max(json_extract(payload,'$.consecutive_cycles'))" + miss, window).fetchone())
+for row in s.execute('''select json_extract(r.value,'$.site'), count(*),
+    max(json_extract(r.value,'$.max_age_ms')) from events e, json_each(e.payload,'$.open_reads') r
+    where e.kind='drain.checkpoint-not-restarted' and e.ts>=? and e.ts<? group by 1''', window):
+    print(row)
+PY
+```
+
+## What We Have Tried
+
+Verified 2026-12-21. `git merge-base --is-ancestor <commit> HEAD` passed for the changes below. `git show <commit> | git patch-id --stable` matched the first four patches to their pre-rewrite versions. Use these reachable revisions. The focused command below passed in both packages. It measures the named paths, not subsequent consumer throughput.
+
+| Change | What moved and what remains unproved |
+| --- | --- |
+| Release unleased slots after unclean node endings (`2b0657e1`) | Timeout, interruption and reclaimed leases free capacity. Clean handoffs retain it. The test disables the paused-work hook. Replay the paused workflow with an older parked landing call in task 2. |
+| Release a design slot on an open owner question (`989a99b2`) | The unleased design case passes. This does not classify unread answers or prove the owner sees the question. |
+| Release ordinary slots for unleased work behind the cutoff (`77aa4a77`) | The planner case passes. Freeing a slot cannot admit an excluded consumer request. |
+| Build the receipt fixture's landing tools explicitly (`24d30fc3`) | The gate lookup error test reaches its intended failure path and passes. It does not exercise the sandbox lock in task 4. |
+| Expose cutoff counts, source breakdown, independent membership marker, filter and statusline (`2946ab60`) | The competing-hold marker test passes. Task 13 now verifies this work instead of launching a second implementation. Role counts and capacity classification remain separate checks. |
+| Use the staged base (`a5e1c120`), item seat (`fd6f9760`), refreshed retry base (`047837c4`) and repeat breaker (`d629554f`) | Existing focused tests pass. Reproduce the reported settlement, process request, checkout and restart in tasks 7 through 10 before proposing another patch. |
+
+```sh
+(cd tools/tillr-drain && go test -count=1 ./internal/planner ./drain -run '^Test(CollectActiveAgentPools|UnleasedDesignBlocked|DSTReceiptGateLookupError|WhyBehindCutoff|WorkThenJudgeHonorsItemSeat|ConflictAnswerWriteScope|ConflictAnswerAfterTrunkObstacleReturn|OrphanedConflictCheckRepeat|WorkThenJudgeNormalExitFailure)')
+```
+
+**Ruled out for this snapshot:** five ordinary workers overrunning a four-worker limit (one was express), and an empty queue (650 open). A later sync restored some rank tokens but did not prevent the next rewrite. Do not use sync as the repair. Publication, consumer resolution and the effect on a fresh hour remain unmeasured here.
+
+## Root Causes (Verified vs. Suspected)
+
+### Verified in the store and code, 2026-12-21
+
+**One alert rewrote 649 other ranks.** At 03:16:34 UTC the alert router added `item-request-fce7bd8f56` at event 280068. The next 650 distinct items all changed rank under `tillr-alert-route`, including that one target. Admission rose to 509. At 03:19:30 UTC another 439 updates restored roadmap ranks and admission fell to 114. The conflict write-scope item moved from `r-03040` to `lsd9scyy` and back. Compare membership at each step, not just the endpoints.
+
+Run these queries through the same read-only connection. The first compares each update with its last recorded rank. The second traces the example. The last checks the current milestone endpoint and its competing rank.
+
+```sql
+WITH prior AS (
+  SELECT object_id, max(seq) AS last_seq, json_extract(payload,'$.rank') AS old_rank
+  FROM events WHERE seq < 280069 AND kind IN ('item.add','item.update')
+    AND json_type(payload,'$.rank') IS NOT NULL GROUP BY object_id
+)
+SELECT json_extract(payload,'$.placed_by'), count(DISTINCT object_id),
+       sum(old_rank != json_extract(payload,'$.rank'))
+FROM events JOIN prior USING(object_id) WHERE seq BETWEEN 280069 AND 280718 GROUP BY 1;
+SELECT seq, object_id, json_extract(payload,'$.rank') FROM events
+WHERE object_id='item-conflict-answer-write-scope-base-caw1'
+  AND seq BETWEEN 279628 AND 281365 ORDER BY seq;
+SELECT item_id, state, rank, roadmap_milestone FROM items
+WHERE roadmap_milestone LIKE 'Milestone 2:%' OR rank='r-00090' ORDER BY rank DESC;
+```
+
+`git grep -nE 'insertionKeys|milestoneCutoffHold|resolveDynamicMilestoneCutoff|resolveMilestoneCutoff|isWorkThenJudgeRejected|isWorkThenJudgeNormalFailure|acquireHeavyCheckSlot|func Classify|observeCutoffStalled' 2946ab60 -- tools` locates the mechanisms:
+
+- In `place.go`, when a gap, tied run and unranked tail all fail, `insertionKeys` allocates eight-digit keys for the **entire** list. Placement writes every changed key. `milestoneCutoffHold` compares ranks even for ranked express requests outside the milestone. Moving unrelated ranks changes admission without changing policy.
+- Both milestone lookup at configuration and refresh on read select the highest ranked member regardless of state. The closed heavy-red design at `r-00090` ties a Milestone 4 item. The last open bridge slice is `r-00080`.
+- Both judge rejection helpers require the literal `work-then-judge`. The standard rejection test passes but does not exercise `work-then-judge-long`. `acquireHeavyCheckSlot` creates shared slots under the Git common directory, which requires write access there.
+- `running.go` counts leased lanes together. `cutoffsplit.Classify` puts ordinary capacity holds in its default stuck bucket. `observeCutoffStalled` rereads membership and checks declines per plan inside a read transaction.
+
+### Suspected, with a way to disprove each claim
+
+- The exhausted-gap fallback explains the alert's eight-digit ranks. Replay the recorded order in task 1 and trace the branch. The event history proves the rewrite, not which branch executed.
+- A parked call may still reserve a timed-out slot. The fifth admission in task 2 would disprove that on this revision. Likewise, do not assume the existing retired-check handling fails until task 5 reproduces the replay.
+- The cutoff observer may delay write-ahead log (WAL) checkpoints. Task 17 must measure it separately from the more frequent planner reads. A faster observer with continuing misses rules out that change as a sufficient repair.
+- These failures may explain lost output together. Only the final unattended pair can show whether the repairs restore delivery.
+
+## Next Batches
+
+Run four batches in order. Each has six independent assignments. Use the existing worker where one is active. Verify before patching, especially for already landed fixes. A matched reproduction that passes needs publication and evidence, not another implementation. Reuse the named requests. Where only a case is named, search for existing work before filing anything.
+
+**File key:** all paths start in `tools/`. `D/` means `tillr-drain/drain/`, `P/` means `tillr-drain/internal/planner/`, `I/` means `tillr-item/item/`. A bare filename inherits the preceding directory in its row. `+` marks a new test file. Each row owns only its listed files within that batch. Serialize integration and generated pack updates. If work crosses a boundary, stop and have the investigator revise the assignment first.
+
+### Batch 1: Let consumer work start and finish
+
+- [ ] **Before:** Capture the alert order, ranks and admitted IDs before filing. Replay the abandoned slot, rejected long judge and locked sandbox from forms-auto-qa, the retired check from yolo-jail and the fourth roadmap link from matt-pi. Record which still fail at the dispatch revision.
+
+| Task and case | Files | Finish condition |
+| --- | --- | --- |
+| 1. Limit alert placement to the crowded interval. Replay `item-request-fce7bd8f56`. | `I/place.go`, `+place_test.go` | After placement and again after sync, compare rank and admission maps. No unrelated roadmap rank or unrelated cutoff membership changes. |
+| 2. Free the abandoned slot, `item-request-a46e7e8bcc`. | `P/running_agents.go`, `running_agents_test.go` | With four live workers and an unleased, timed-out, intake-paused workflow with an older parked landing call, admit a fifth worker. Keep a genuine handoff's slot. |
+| 3. Settle long-workflow rejection, `item-request-49420be064`. | `D/workflow.go`, `work_then_judge_refusal_test.go` | On `work-then-judge-long`, exit 0 with `CHANGES REQUESTED` and `RESULT: failed` records one refusal and schedules a build, never `run-link-missing`. Leave unrelated workflows alone. |
+| 4. Run generated defect checks, `item-request-6c7fde1436`. | `tillr-gate/heavy_lock.go`, `heavy_lock_test.go` | With a read-only Git common directory, the sanctioned sandbox check starts and concurrent lanes still share one writable, repository-wide slot limit. |
+| 5. Retire obsolete replay checks, `item-request-58ccd65850`. | `D/fixer_resolve.go`, `+fixer_resolve_test.go` | Replay `verifyTrunkFixerBeforeDispatch`. Removed `doc-lint` alone cannot consume another slot. Keep declared failures and report unknown heavy verdicts separately. |
+| 6. Explain skipped links, `item-request-d16df06793`. | `I/sync_roadmap.go`, `companion_plan_sync_test.go` | `skippedOpenRoadmapEntries` includes the fourth numbered `.mjs` target with path and unsupported-target reason in `sync --dry-run`. |
+
+- [ ] **After:** Rerun all six cases. Compare both queue snapshots to the initial map. Show that a worker takes the freed slot, gets review feedback, retries and runs its check. Record publication and resolution for each passing consumer case. Keep the WAL issue open.
+
+### Batch 2: Stop repeating failed attempts
+
+- [ ] **Before:** Replay the consumer reports of roughly 110 unrelated files charged to one edit, a lost promotion, three stale restages, 36 conflict attempts, an early tooling release and four missing findings. Compare against the focused tests above. These counts are reports, not new local measurements.
+
+| Task and case | Files | Finish condition |
+| --- | --- | --- |
+| 7. Verify the staged-base write boundary, `item-request-13e2b05db5`. | `D/conflict_answer_stale_objector_test.go`, `workflow.go` | Through actual settlement after a merged base, accept the single authorized design edit and reject a genuine out-of-scope edit. |
+| 8. Carry promotion to the process, `item-request-717b490bed`. | `D/workflow_defaults.go`, `work_then_judge_seat_test.go` | With a stored graph, inspect the dispatched request. Work uses the policy's `tricky` backend, judge stays on review and the old build-seat obstacle does not recur. |
+| 9. Restage on current trunk, `item-request-01fa33fa7c`. | `D/conflict_answer_restage_test.go`, `blocked.go` | After `OBSTACLE: trunk`, both checkout and recorded base match current trunk. Preserve genuinely unlanded first-attempt work. |
+| 10. Bound lost-candidate recovery across restarts. | `D/conflict_check_orphan_test.go`, `P/plan.go` | Across different run IDs for one conflict, recover once. A second identical loss stops and names the conflict. No third cycle. |
+| 11. Preserve tooling waits, `item-request-815690b7a3`. | `D/trunk_release.go`, `trunk_release_test.go` | Unrelated trunk advancement starts zero dependent attempts. Resolving the actual tooling defect releases the dependent once. |
+| 12. Pass judge findings to the next builder, `item-request-163d8bcdf8`. | `D/retry_brief.go`, `work_then_judge_refusal_test.go` | The staged brief contains all four current findings without requiring store access. Superseded findings are absent. |
+
+- [ ] **After:** Replay all six through dispatch or settlement, including the restart. Record the actual checkout, seat, findings and attempt count. Check publication and consumer resolution against the nine-case denominator.
+
+### Batch 3: Make the drain report what can move
+
+- [ ] **Before:** On one 650-item fixture, capture the combined lease count, hold reasons, milestone endpoint, worker roles and question routing. Measure read durations and collect an hour of checkpoint events with the same load.
+
+| Task and case | Files | Finish condition |
+| --- | --- | --- |
+| 13. Verify the landed inspection work. | `tillr-drain/why.go`, `main.go`, `D/why.go`, `tillr-drain/internal/whyview/why.go`, `tillr-view/statusline.go`, `statusline_test.go` | `why --above-cutoff` excludes every behind-cutoff row even with a competing hold. Independent markers, source counts, cutoff totals and statusline reconcile. |
+| 14. Separate capacity by role, `item-request-4b46912f16`. | `tillr-view/running.go`, `+running_test.go` | Report ordinary `4/4`, express `1/1`, triage and examinations separately. Label prior crashes historical and do not recommend restarting a healthy session. |
+| 15. Count capacity waits separately. | `tillr-drain/internal/cutoffsplit/cutoffsplit.go`, `cutoffsplit_test.go` | With a full pool, seven capacity holds including `agent-limit` mean seven waiting, zero broken. Real circuit breakers stay visible. |
+| 16. Use live milestone members on set and refresh. | `tillr-drain/internal/heavycadence/cutoff.go`, `cutoff_test.go`, `tillr/heavy/cutoff.go` | Both paths end Milestone 2 at the last open bridge slice, not the closed design. Test the empty milestone explicitly. If policy for no live member is unsettled, stop for a ruling. |
+| 17. Shorten the cutoff read, `item-request-784e090fc3`. | `D/pass.go`, `why_cutoff_split_test.go` | Reuse membership or narrow the read transaction. With 650 items, `observeCutoffStalled` holds the checkpoint fence for at most 250 ms. Report duration and remaining readers. |
+| 18. Identify the real next actor, `item-request-467e8d23b7`. | `D/workflow_order.go`, `+workflow_order_test.go` | Replay Vantage's open owner question on the swap-in task. Name the question and owner for the owner-directed ending. Keep `node-answer-unread` for an unreadable answer. |
+
+- [ ] **After:** Compare `tillr-view running`, `tillr-drain cutoff`, `tillr-drain why --json` and `tillr-drain why --above-cutoff --json` on the same snapshot. Reconcile IDs, roles and reasons. Replay all six cases and compare the next full hour of checkpoint counts, streaks and reader ages. A freed slot is not proof of checkpoint recovery.
+
+### Batch 4: Move the next item without operator intervention
+
+- [ ] **Before:** Reproduce the manual dependency removal, rejected alert settlement, blocked retry, dirty preserved lane, silent command killed around 17 minutes despite a four-hour budget and repeated split consultation. Record the two ready consumer IDs for the output trial.
+
+| Task and case | Files | Finish condition |
+| --- | --- | --- |
+| 19. Release resolved dependencies, `item-request-629b317cc0`. | `I/wait_release.go`, `state.go`, `+wait_release_test.go` | Evidence-backed external resolution releases the dependent without `dep --remove`. Unsupported closure and unrelated waits still block. |
+| 20. Settle the linked alert, `item-request-cb0f2d9647`. | `tillr/watch/autosettle.go`, `autosettle_test.go` | For a resolved episode linked to an evidenced `resolved-elsewhere` item, use the external-fix disposition once. No duplicate request. A live fault stays open. |
+| 21. Dispatch authorized retries, `item-request-5e0ee3f836`. | `D/retries.go`, `retries_test.go` | Clear only the retry-owned block in the authorization transaction. The next pass dispatches eligible work without a state edit. Owner and dependency waits survive. |
+| 22. Recover Vantage's preserved lane after trunk repair. | `D/stage.go`, `lanepool_bridge.go`, `+stage_recovery_test.go` | Restage on fixed trunk without losing preserved work or falsely holding it dirty. Only reuse or clear changes covered by evidence. Unknown edits still block. |
+| 23. Distinguish quiet work from a dead child, `item-request-33e6a11742`. | `tillr-run/run/pause.go`, `settled.go`, `silence_test.go` | A simulated productive 17-minute command survives on observable tool progress. Still terminate dead children and enforce the wall timeout. |
+| 24. Reuse a no-split decision, `item-request-6994a2f85b`. | `D/split.go`, `split_test.go` | Attempts two through five with unchanged scope and trigger produce one consultation and allow the next build. A material scope change permits another. Do not invent a new threshold while the decision is open. |
+
+- [ ] **After:** Replay all six and run the unattended pair for 60 minutes. Record the landing rows, exclusions and any stalled transition. Check every contract result, not just the last batch.
+
+## Evaluation Protocol & Stop Rules
+
+1. **Before every batch**, record `git rev-parse HEAD`, deployed revision, time, workload and the actual failing or already passing cases. Preserve the original hour. Use isolated fixtures for mutating reproductions. Workers run `go test -count=1 -run '<case>' <package>` from the owning module, naming each test and checking that it ran. Follow [operating rulings](../reference/operating-rulings.md) and [landing principles](../design/landing-principles.md). Focused checks do not replace delivery gates.
+2. **After every landing group**, an independent verifier repeats the same cases on the landed revision and checks the published consumer path. Record date, command, result, before/after delta, unresolved cases and next actor. For delivery credit add the reachable fix, publication proof, reproduction and resolution against the task number. A cold investigator commits those results in What We Have Tried and both batch checkboxes **before** the coordinator releases the next group. Leave failed checks open.
+3. **For the output trial**, keep the cutoff. Check `tillr-drain dispatch-scope --status --json` and confirm both named requests are admitted and ready. If authorized to narrow the trial, use `dispatch-scope --only` with explicit `--deps --safety-repairs`. The pool does not override the cutoff. Start the clock before dispatch. Join the hour's landing rows to the named run histories and count only distinct trial IDs with `kind=final`, `result=landed` through normal automation. No manual retry, dependency deletion, state flip or hand-landing. An idle or assisted window is invalid.
+4. **Stop immediately** on a safety regression, missing evidence, conflicting assignment or repeated unchanged failure. Do not reset a breaker to get another attempt. Do not count occupied lanes, triage or commits as output. Do not bulk-close blocked items, duplicate requests or wait for a full clean run, keeper refresh or green-reference catch-up to start a focused reproduction. Defer bridge, installer, benchmark, documentation and broad rewrite work without deleting it. Keep actual trunk safety repairs in scope.
+5. **If a batch misses its check**, pause and send the first failed transition to a new cold investigator. **Zero landings in a valid hour means the recovery failed.** One falls short: identify the stalled item and transition and re-plan before another trial. Even two cannot compensate for another failed contract check. After interruption the coordinator must never diagnose or re-plan inline.
+6. **Retire only after all five pass.** Record the proof, graduate protections into code, tests and reference docs and remove temporary controls with approval. If recovery mode is active, its director still owes the owner a convergence report and the owner declares exit. Then delete this plan and its inbound links.
