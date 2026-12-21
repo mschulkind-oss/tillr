@@ -60,6 +60,9 @@ type ScratchSweepOptions struct {
 	PreservedFiles  []string
 	HasLiveProcess  func(path string) bool
 	RemoveDir       func(path string) error
+	// RemoveDirContext is preferred over RemoveDir when set. It lets the sweep
+	// interrupt a long directory removal after the loop context is canceled.
+	RemoveDirContext func(ctx context.Context, path string) error
 }
 
 // ScratchSweepEntry records one inspected per-run scratch directory that was
@@ -182,8 +185,8 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 
 	byLane := map[string][]scratchCandidate{}
 	for _, laneRoot := range laneRoots {
-		if ctx.Err() != nil {
-			return rep, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return rep, err
 		}
 		info, err := os.Lstat(laneRoot)
 		if os.IsNotExist(err) {
@@ -202,6 +205,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 			continue
 		}
 		for _, le := range laneEntries {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
 			laneName := le.Name()
 			if strings.HasPrefix(laneName, ".") || le.Type()&os.ModeSymlink != 0 || !le.IsDir() {
 				continue
@@ -225,6 +231,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 
 	// 1. Apply age expiry and per-lane completed run count cap.
 	for _, items := range byLane {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
 		sort.Slice(items, func(i, j int) bool {
 			if !items[i].modTime.Equal(items[j].modTime) {
 				return items[i].modTime.After(items[j].modTime)
@@ -234,6 +243,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 		keptInLane := 0
 		var laneBytes int64
 		for _, c := range items {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
 			if !cutoff.IsZero() && !c.modTime.After(cutoff) {
 				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "expired-age"})
 				continue
@@ -256,6 +268,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 	// evicting oldest entries first.
 	var totalKeptBytes int64
 	for _, c := range kept {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
 		totalKeptBytes += c.bytes
 	}
 	if maxTotalBytes > 0 && totalKeptBytes > maxTotalBytes {
@@ -267,6 +282,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 		})
 		evictIdx := 0
 		for evictIdx < len(kept) && totalKeptBytes > maxTotalBytes {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
 			c := kept[evictIdx]
 			totalKeptBytes -= c.bytes
 			toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "exceeds-byte-cap"})
@@ -297,13 +315,25 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 		}
 		if !opts.DryRun {
 			if opts.Root != "" && len(preservedFiles) > 0 {
-				if err := preserveRunScratchFiles(opts.Root, c.path, c.runID, preservedFiles); err != nil {
+				if err := preserveRunScratchFiles(ctx, opts.Root, c.path, c.runID, preservedFiles); err != nil {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return rep, ctxErr
+					}
 					rep.Errors = append(rep.Errors, fmt.Sprintf("preserving scratch files %s: %v", c.path, err))
 					continue
 				}
 			}
-			if err := removeDir(c.path); err != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("removing scratch %s: %v", c.path, err))
+			var removeErr error
+			if opts.RemoveDirContext != nil {
+				removeErr = opts.RemoveDirContext(ctx, c.path)
+			} else {
+				removeErr = removeDir(c.path)
+			}
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
+			if removeErr != nil {
+				rep.Errors = append(rep.Errors, fmt.Sprintf("removing scratch %s: %v", c.path, removeErr))
 				continue
 			}
 		}
@@ -406,12 +436,15 @@ func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts 
 	return nil
 }
 
-func preserveRunScratchFiles(root, scratchRunDir, runID string, scratchFiles []string) error {
+func preserveRunScratchFiles(ctx context.Context, root, scratchRunDir, runID string, scratchFiles []string) error {
 	if root == "" || runID == "" {
 		return nil
 	}
 	dstDir := drainmodel.RunDir(root, runID)
 	for _, name := range scratchFiles {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		src := filepath.Join(scratchRunDir, name)
 		info, err := os.Stat(src)
 		if os.IsNotExist(err) {

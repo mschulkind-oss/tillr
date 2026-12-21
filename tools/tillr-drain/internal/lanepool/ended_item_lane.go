@@ -188,6 +188,59 @@ func RemoveEndedDir(path string) error {
 	return os.RemoveAll(path)
 }
 
+// RemoveEndedDirContext removes an ended directory in a cancellation-aware
+// postorder walk. os.RemoveAll does not observe the loop context and can keep
+// consuming CPU on a large scratch tree after SIGTERM.
+func RemoveEndedDirContext(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if RemoveEndedDirHook != nil {
+		err := RemoveEndedDirHook(path)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+
+	var entries []string
+	err := filepath.WalkDir(path, func(name string, entry os.DirEntry, walkErr error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if walkErr != nil {
+			if errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if entry.IsDir() {
+			// tillr-run stages shims/bin at 0555. Directories need owner write
+			// permission so their entries can be unlinked.
+			if err := os.Chmod(name, 0o700); err != nil {
+				return err
+			}
+		}
+		entries = append(entries, name)
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.Remove(entries[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h RepoHost) WriteEndedWorkRef(ctx context.Context, target string, p EndedWorkSaved, args ...string) error {
 	body, err := json.Marshal(p)
 	if err != nil {

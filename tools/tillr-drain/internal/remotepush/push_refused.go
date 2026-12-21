@@ -58,10 +58,10 @@ func PushCommand(ctx context.Context, root string, args ...string) error {
 	}
 	detail := fmt.Sprintf("git: %v: %s", err, strings.Join(lines, "\n"))
 	switch {
-	case RefusedLine.MatchString(stdout.String()):
-		return &RefusedPushError{Detail: detail}
 	case IsNFFPushOutput(stdout.String() + "\n" + stderr.String()):
 		return NFFDetail(detail)
+	case RefusedLine.MatchString(stdout.String()):
+		return &RefusedPushError{Detail: detail}
 	case RemoteRejectedLine.MatchString(stdout.String()):
 		return &PushStateError{Kind: PushKindRemoteDeclined, Detail: detail, Escalated: "operator"}
 	default:

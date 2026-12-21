@@ -348,6 +348,17 @@ func (l *Loop) removeEndedDir(path string) error {
 	return lanepool.RemoveEndedDir(path)
 }
 
+func (l *Loop) removeEndedDirContext(ctx context.Context, path string) error {
+	if l != nil && l.cfg.RemoveEndedDir != nil {
+		err := l.cfg.RemoveEndedDir(path)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+	return lanepool.RemoveEndedDirContext(ctx, path)
+}
+
 func isPrunableEndedArtifact(name string) bool {
 	return (strings.HasPrefix(name, "run-") && strings.HasSuffix(name, ".log")) ||
 		strings.HasSuffix(name, ".report.md") ||
