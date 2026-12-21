@@ -1606,7 +1606,7 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if fromFallback && l.idleFallbackUnchanged(actorCtx, false) {
+			if fromFallback && l.gcIdleFallbackUnchanged(actorCtx) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
@@ -1635,6 +1635,12 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 		cancel()
 		<-done
 	}
+}
+
+// gcIdleFallbackUnchanged checks refs because landed worktrees become collectible
+// when refs/tillr/green advances, even if no store row or planning input changes.
+func (l *Loop) gcIdleFallbackUnchanged(ctx context.Context) bool {
+	return l.idleFallbackUnchanged(ctx, true)
 }
 
 // worktreeSnapshotUnblockedPlanner reports whether a refreshed worktree budget

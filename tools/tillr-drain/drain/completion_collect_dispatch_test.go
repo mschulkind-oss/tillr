@@ -437,6 +437,43 @@ func TestGCFallbackCollectsAfterMissedLandCompletionWake(t *testing.T) {
 	}
 }
 
+func TestGCIdleFallbackChecksGreenRef(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ExitWhenDrained = false
+	tip := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", "-d", GreenRef)
+
+	head, _, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, -1)
+	if err != nil {
+		t.Fatalf("read idle fingerprint: %v", err)
+	}
+	l.setIdleState(&idlePlanState{
+		eventSeq:      head,
+		itemStates:    states,
+		leasedLanes:   leasedLanes,
+		runCount:      runCount,
+		maxFinishedAt: maxFinishedAt,
+		trunkSHA:      tip,
+		lanes:         append([]string(nil), l.lanes()...),
+		policy:        l.currentPolicy(),
+		held:          l.heldReasonsSnapshot(),
+	})
+	if !l.gcIdleFallbackUnchanged(ctx) {
+		t.Fatal("settled idle state did not match live refs")
+	}
+
+	// Green is an input to ended-lane collection, even though advancing it does
+	// not change item or run rows. GC fallback must not skip that ref-only change.
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+	if !l.idleFallbackUnchanged(ctx, false) {
+		t.Fatal("store-only check unexpectedly observed the green ref change")
+	}
+	if l.gcIdleFallbackUnchanged(ctx) {
+		t.Fatal("GC fallback considered a green-ref change unchanged")
+	}
+}
+
 func TestPeriodicDirGCKeepsLandingWorktreeUntilCoordinatorFinishes(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
