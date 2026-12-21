@@ -203,10 +203,11 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 	return w, selected, source, err
 }
 
-// applyWorkThenJudgeItemSeat gives the work stage of work-then-judge@v1 the item's seat and
-// leaves the judge stage on its own review seat. An unmapped seat fails as single-worker@v1 does.
+// applyWorkThenJudgeItemSeat gives the work stage of work-then-judge workflows the item's
+// seat and leaves the judge stage on its own review seat. An unmapped seat fails as
+// single-worker@v1 does.
 func applyWorkThenJudgeItemSeat(w *Workflow, seat string, policy *Policy) error {
-	if w == nil || w.Name != "work-then-judge" || seat == "" {
+	if !isWorkThenJudgeWorkflow(w) || seat == "" {
 		return nil
 	}
 	if policy != nil && policy.Seats[seat] == "" {
