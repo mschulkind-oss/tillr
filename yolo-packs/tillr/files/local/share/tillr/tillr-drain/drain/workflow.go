@@ -1424,7 +1424,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return false, nil
 	}
 	var judgeReport string
-	if d.Workflow != nil && d.Workflow.Name == "work-then-judge" && stage.Kind == "agent" && stage.ID == "judge" {
+	if isWorkThenJudgeWorkflow(d.Workflow) && stage.Kind == "agent" && stage.ID == "judge" {
 		judgeReport = l.readRunReport(rec)
 	}
 	judgeRejected := isWorkThenJudgeRejected(d, stage, rec, judgeReport, log, footer, failedCommand)
@@ -2801,8 +2801,12 @@ func lastWriterBeforeEvaluator(d Decision) bool {
 	return seenEvaluator
 }
 
+func isWorkThenJudgeWorkflow(w *Workflow) bool {
+	return w != nil && (w.Name == "work-then-judge" || w.Name == "work-then-judge-long")
+}
+
 func isWorkThenJudgeNormalFailure(d Decision, stage WorkflowStage, rec run.Record, failedCommand bool) bool {
-	if failedCommand || d.Workflow == nil || d.Workflow.Name != "work-then-judge" || stage.Kind != "agent" || stage.ID != "judge" {
+	if failedCommand || !isWorkThenJudgeWorkflow(d.Workflow) || stage.Kind != "agent" || stage.ID != "judge" {
 		return false
 	}
 	return rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
@@ -2810,7 +2814,7 @@ func isWorkThenJudgeNormalFailure(d Decision, stage WorkflowStage, rec run.Recor
 }
 
 func isWorkThenJudgeRejected(d Decision, stage WorkflowStage, rec run.Record, report, log, footer string, failedCommand bool) bool {
-	if failedCommand || d.Workflow == nil || d.Workflow.Name != "work-then-judge" || stage.Kind != "agent" || stage.ID != "judge" {
+	if failedCommand || !isWorkThenJudgeWorkflow(d.Workflow) || stage.Kind != "agent" || stage.ID != "judge" {
 		return false
 	}
 	if footer == "failed" {

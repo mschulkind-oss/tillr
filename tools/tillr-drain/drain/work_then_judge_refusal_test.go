@@ -62,7 +62,7 @@ func (s *workThenJudgeNormalFailSteps) Run(ctx context.Context, req run.Request)
 		reject := call <= s.rejectAttempts
 		s.mu.Unlock()
 		if reject {
-			report = fmt.Sprintf("# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nFinding %d: tools/item-a/result.txt is missing required validation.\nRESULT: failed\n", call)
+			report = fmt.Sprintf("# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nVerdict: CHANGES REQUESTED\n\nFinding %d: tools/item-a/result.txt is missing required validation.\nRESULT: failed\n", call)
 		}
 	default:
 		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
@@ -208,6 +208,86 @@ func TestWorkThenJudgeNormalExitFailureRecordsRefusalAndRetries(t *testing.T) {
 	}
 	if len(steps.workBriefs) < 2 || !strings.Contains(steps.workBriefs[1], "Finding 1: tools/item-a/result.txt is missing required validation.") {
 		t.Fatalf("attempt 2 work brief missing judge findings: %q", steps.workBriefs)
+	}
+}
+
+func TestWorkThenJudgeLongNormalExitFailureRecordsRefusalAndRetries(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	workflowPath := filepath.Join(f.root, "config", "tillr", "workflows", "work-then-judge-long@v1.json")
+	longBytes, err := os.ReadFile(filepath.Join(f.root, "config", "tillr", "workflows", "work-then-judge@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	longBytes = []byte(strings.Replace(string(longBytes), `"name": "work-then-judge"`, `"name": "work-then-judge-long"`, 1))
+	writeForkFile(t, workflowPath, string(longBytes))
+	runGit(t, f.root, "add", workflowPath)
+	runGit(t, f.root, "commit", "-qm", "load work-then-judge-long workflow")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge-long@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	for i := 0; i < 6 && len(steps.runs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("after attempt 1 runs = %+v, want [work judge]", steps.runs)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var refusals int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, RefusalKind, steps.runs[1].RunID).Scan(&refusals); err != nil {
+			return err
+		}
+		if refusals != 1 {
+			t.Fatalf("judge refusals = %d, want 1", refusals)
+		}
+		return nil
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		lanes := l.cfg.Lanes
+		envelopes, err := Plan(r, Pass{Root: f.root, Build: l.plannerBuild(), AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envelopes {
+			raw, err := json.Marshal(env.Payload)
+			if err != nil {
+				return err
+			}
+			var d Decision
+			if err := json.Unmarshal(raw, &d); err != nil {
+				return err
+			}
+			if d.ItemID != "item-a" {
+				continue
+			}
+			if d.Action == ActionHold && strings.HasPrefix(d.Reason, ReasonRunLinkMissing) {
+				t.Fatalf("planner held long workflow on run-link-missing: %+v", d)
+			}
+			if d.Action != ActionDispatch || d.Attempt != 2 || d.NodeIndex != 0 {
+				t.Fatalf("next decision = %+v, want dispatch of attempt 2 work", d)
+			}
+			return nil
+		}
+		return fmt.Errorf("planner produced no decision for item-a")
+	})
+
+	exit0 := 0
+	rec := run.Record{State: run.StateExited, ExitCode: &exit0, EndCause: run.EndNormalExit}
+	stage := WorkflowStage{Kind: "agent", ID: "judge"}
+	for _, name := range []string{"single-worker", "work-then-judge-copy", "work-then-judge-longer"} {
+		d := Decision{Workflow: &Workflow{Name: name}}
+		if isWorkThenJudgeRejected(d, stage, rec, "Verdict: CHANGES REQUESTED\nRESULT: failed\n", "", "failed", false) {
+			t.Errorf("unrelated workflow %q matched work-then-judge rejection", name)
+		}
 	}
 }
 
