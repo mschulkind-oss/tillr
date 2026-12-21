@@ -42,6 +42,49 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 	return f, l, d, rec
 }
 
+func TestHealMissingRefHoldsRepinsDirtyCandidateAndPrunesStalePreserveFault(t *testing.T) {
+	ctx := context.Background()
+	f, l, d, rec := savedFixture(t)
+	if stop := l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), "saved before stale refs"); stop != "" {
+		t.Fatalf("initial abandon: %s", stop)
+	}
+	if err := appendJudgment(ctx, f.storePath, examinationDoneKind, "run", rec.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	head := l.headOf(ctx, d.LaneID)
+	candidate := Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID, Worktree: l.laneTarget(d.LaneID), BaseSHA: base, HeadSHA: head}
+	if err := appendJudgment(ctx, f.storePath, candidateReadyKind, "run", rec.RunID, candidate, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dirtyHeldKind, rec.RunID, dirtyHold{Root: f.root, Candidate: candidate}, l.cfg.Now())
+	})
+	preservedRef := preservedPrefix + rec.RunID
+	runGit(t, f.root, "update-ref", "-d", pinRef(rec.RunID))
+	runGit(t, f.root, "update-ref", "-d", preservedRef)
+	if err := l.holdItemFault(ctx, candidate, ReasonPreserveFailed, "missing preserved ref "+preservedRef); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.healMissingRefHolds(ctx); err != nil {
+		t.Fatalf("healMissingRefHolds: %v", err)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef(rec.RunID)); got != head {
+		t.Fatalf("dirty candidate pin = %q, want %q", got, head)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, held := faults[d.ItemID]; held {
+			t.Fatalf("stale preserve-failed hold remained after healing: %+v", fault)
+		}
+		return nil
+	})
+}
+
 func TestClearFaultReconcilesMissingPreservedRefWithoutLiveWork(t *testing.T) {
 	ctx := context.Background()
 	f, l, d, rec := savedFixture(t)

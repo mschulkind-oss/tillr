@@ -349,6 +349,32 @@ func TestUnreadReaderHoldYieldsToAnAnsweredConflict(t *testing.T) {
 	}
 }
 
+// An owner-addressed question is already a live board wait. Reclassifying its blocked
+// writer as an unread answer both names the wrong mover and strands the question.
+func TestUnreadReaderHoldYieldsToOwnerQuestion(t *testing.T) {
+	f, l, _ := legacyUnreadReader(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-owner-question",
+			ItemID:     "item-a",
+			RunID:      "run-item-a-a1",
+			Text:       "Authorize a retry?\nNEXT-ACTOR: owner\nRESULT: blocked",
+			Status:     "owner",
+			WaitingOn:  "owner",
+		}, l.cfg.Now())
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		hold, err := unreadAnswerHold(r, "item-a")
+		if err != nil {
+			return err
+		}
+		if hold != "" {
+			t.Fatalf("owner question was held as %q, want no node-answer-unread hold", hold)
+		}
+		return nil
+	})
+}
+
 func TestRaisedDesignConflictDispatchableAcrossNodeOutputMissingAndNodeFailed(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -655,7 +681,8 @@ func TestAbsentBaseBlockDesignAnswerSettlesWithoutBlockRemovedRefusal(t *testing
 // A raised design conflict is the loop's to move: the design seat is dispatched on the next
 // pass, and the retry face refuses a retry while it waits. An unread reader hold beside it
 // would deadlock both, so the hold yields. A conflict raised for the owner or the whale is a
-// genuine owner hold and stays.
+// genuine whale hold stays, while an owner-routed question is already named by its
+// waiting_on and must not be relabeled as an unread writer answer.
 func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -663,7 +690,7 @@ func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 		wantHold  bool
 	}{
 		{name: "design seat", waitingOn: "design", wantHold: false},
-		{name: "owner", waitingOn: "owner", wantHold: true},
+		{name: "owner", waitingOn: "owner", wantHold: false},
 		{name: "whale", waitingOn: "whale", wantHold: true},
 	}
 	for _, tc := range cases {
@@ -690,7 +717,13 @@ func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 				return
 			}
 			if hold != "" {
-				t.Fatalf("a raised design conflict is still held as %q: the design seat never dispatches and the retry face refuses", hold)
+				t.Fatalf("a %s conflict is still held as %q", tc.waitingOn, hold)
+			}
+			if tc.waitingOn == "owner" {
+				if strings.HasPrefix(decision.Reason, ReasonNodeAnswerUnread) {
+					t.Fatalf("owner question was misclassified as node-answer-unread: %+v", decision)
+				}
+				return
 			}
 			if decision.Action != ActionDispatch || decision.Seat != "design" {
 				t.Fatalf("raised design conflict did not dispatch to the design seat: %+v", decision)

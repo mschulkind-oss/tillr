@@ -192,6 +192,114 @@ func missingWorktreeBoundaryDetail(detail string) bool {
 		strings.Contains(detail, "a boundary snapshot cannot be taken")
 }
 
+// healMissingRefHolds repairs the two missing-ref holds whose evidence is still
+// recoverable: a dirty held candidate can recreate its run pin from the recorded head,
+// and a preserve-failed hold can be reconciled when its missing preserved ref no longer
+// represents live lane work. It never discards a ref failure while the work is still live.
+func (l *Loop) healMissingRefHolds(ctx context.Context) error {
+	if l.nonLanding || l.cfg.Store == "" {
+		return nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var works map[string]*pendingWork
+	var faults map[string]ItemFault
+	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
+		var err error
+		works, err = readPending(reader)
+		if err != nil {
+			return err
+		}
+		faults, err = ReadItemFaults(reader)
+		return err
+	}); err != nil {
+		r.Close()
+		return err
+	}
+	r.Close()
+
+	for _, work := range works {
+		if work == nil || work.Candidate == nil || work.DirtyHold == nil {
+			continue
+		}
+		c := *work.Candidate
+		if err := l.pinnedCandidate(ctx, c); err == nil {
+			continue
+		}
+		// Rebuilding a pin is safe only when the recorded object is still present.
+		if c.HeadSHA == "" || c.Worktree == "" {
+			continue
+		}
+		if _, err := l.revParse(ctx, c.Worktree, c.HeadSHA+"^{commit}"); err != nil {
+			continue
+		}
+		if err := l.pinLane(ctx, c.LaneID, c.ItemID, c.RunID, c.HeadSHA); err != nil {
+			return err
+		}
+		l.reportf("loop: healed missing dirty-hold pin %s from recorded candidate %s\n", pinRef(c.RunID), c.HeadSHA)
+	}
+
+	var reconciled []ItemFault
+	for _, f := range faults {
+		if !lanepool.IsPreserveHoldReason(f.Reason) || !strings.Contains(f.Detail, "missing preserved ref ") {
+			continue
+		}
+		w := works[f.ItemID]
+		if w == nil {
+			continue
+		}
+		lane := f.LaneID
+		if lane == "" {
+			lane = w.Decision.LaneID
+		}
+		if w.Candidate != nil && l.pinnedCandidate(ctx, *w.Candidate) == nil {
+			// A recorded, pinned candidate is already the authoritative retention for
+			// its committed head; a missing auxiliary preserved ref is stale.
+			reconciled = append(reconciled, f)
+			continue
+		}
+		base := w.BaseSHA
+		if base == "" {
+			base = w.Decision.NodeBaseSHA
+		}
+		if lane == "" || w.Decision.RunRequest == nil || base == "" {
+			continue
+		}
+		if err := l.preserveWorkFromBase(ctx, lane, w.Decision.RunRequest.RunID, base, "reconcile stale missing-ref hold"); err != nil {
+			return err
+		}
+		reconciled = append(reconciled, f)
+	}
+	if len(reconciled) == 0 {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	return st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range reconciled {
+			cur, ok := current[f.ItemID]
+			if !ok || cur.Seq != f.Seq {
+				continue
+			}
+			if err := clearItemFault(tx, cur, at); err != nil {
+				return err
+			}
+			l.reportf("loop: healed %s hold on %s after reconciling its stale missing preserved ref\n", cur.Reason, cur.ItemID)
+		}
+		return nil
+	})
+}
+
 func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 	if l.nonLanding || l.cfg.Store == "" {
 		return nil

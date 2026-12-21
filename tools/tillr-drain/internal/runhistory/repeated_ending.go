@@ -194,10 +194,15 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 		if a.Failed {
 			st.FailedAttempts++
 		}
-		if a.Attempt > 0 {
-			seenAttempts[a.Attempt] = true
-		} else {
-			unnumberedAttempts++
+		// A split-call no-split answer is auxiliary decision work, not a build attempt.
+		// Keep every other breaker dimension (including review ping-pong) while leaving
+		// the pre-split attempt slot available to the build pass that follows it.
+		if !a.NoSplitAnswer {
+			if a.Attempt > 0 {
+				seenAttempts[a.Attempt] = true
+			} else {
+				unnumberedAttempts++
+			}
 		}
 		seat := strings.ToLower(strings.TrimSpace(a.Seat))
 		// A no-split design run is excluded from build<->design churn entirely: it neither
@@ -207,11 +212,6 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 				st.DesignChurnBounces++
 			}
 			lastChurnSeat = seat
-		}
-		if a.NoSplitAnswer {
-			// A no-split answer to a split-call is not a failed design/review cycle: it neither
-			// extends nor breaks the ping-pong streak.
-			continue
 		}
 		switch seat {
 		case "design", "review":

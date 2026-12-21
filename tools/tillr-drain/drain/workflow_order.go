@@ -365,8 +365,15 @@ func unreadAnswerHold(r *store.Reader, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if c, ok := conflicts[id]; ok && c.Status == "answered" {
-		return "", nil
+	if c, ok := conflicts[id]; ok {
+		if c.Status == "answered" {
+			return "", nil
+		}
+		// A question already routed to the owner or whale is a live board wait, not an
+		// unread writer answer. In that state the next move cannot be a node retry.
+		if c.Status != "closed" && (c.WaitingOn == "owner" || c.Status == "owner" || c.Status == "question") {
+			return "", nil
+		}
 	}
 	// A raised design conflict is dispatched to the design seat on the next pass, and the
 	// retry face refuses a retry while it waits ("the loop moves"): holding the item here
