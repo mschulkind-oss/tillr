@@ -76,7 +76,11 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 			// A filed request's tooling obstacle files the deduplicated defect item for its
 			// (PATHS, COMMAND) pair and holds the request behind it; the defect item is ordinary
 			// queued work, so the next pass dispatches it on the lane the held request left clean.
-			defect := DefectItemIDFor("validate", []string{"validator"})
+			const defectCommand = "go version"
+			const defectEvidence = "validator failed to start"
+			defectPaths := []string{"validator"}
+			defect := DefectItemIDFor(defectCommand, defectPaths)
+			defectReport := "OBSTACLE: tooling\nCOMMAND: " + defectCommand + "\nEVIDENCE: " + defectEvidence + "\nPATHS: " + strings.Join(defectPaths, ", ") + "\nRESULT: blocked\n"
 			steps := &obstacleRequestSteps{t: t, f: f, report: func(req run.Request) (string, *landingOffer) {
 				if ending == "hold" && req.ItemID == defect {
 					if req.LaneID != lane || runGit(t, target, "rev-parse", "HEAD") != base {
@@ -93,7 +97,7 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 					t.Errorf("restart range %s..%s, want %s..%s", gotBase, gotHead, base, head)
 				}
 				if ending == "hold" || gotBase == gotHead {
-					return "OBSTACLE: tooling\nCOMMAND: validate\nEVIDENCE: validator failed to start\nPATHS: validator\nRESULT: blocked\n", nil
+					return defectReport, nil
 				}
 				return "RESULT: done\n", &landingOffer{CallID: "restart-offer", Commit: gotHead, Base: gotBase}
 			}}
@@ -118,7 +122,7 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 					if req.ItemID != other || req.LaneID != lane {
 						t.Errorf("expected %s to reuse %s, got %+v", other, lane, req)
 					}
-					return "OBSTACLE: tooling\nCOMMAND: validate\nEVIDENCE: validator failed to start\nPATHS: validator\nRESULT: blocked\n", nil
+					return defectReport, nil
 				}
 				graphPass(t, next, result)
 				if len(steps.runs) != 3 || runGit(t, target, "rev-parse", "HEAD") != base {
