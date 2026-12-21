@@ -2147,7 +2147,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			retainedGraph := false
 			e := p.returnedEnding(item.ItemID)
 			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
-				c := p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID)
+				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
 					e = nil
 				}
@@ -3768,7 +3768,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.RetryID = retry.retryID
 			decision.SupersedesRunID = retry.SupersedesRunID
 			decision.RunRequest = p.requestForItem(item, lane, attempt.backend)
-			decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID)
+			decision.RetryCandidate = withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {
 				decision.Action = drainmodel.ActionHold
 				decision.Reason = drainmodel.ReasonCandidateLost + ": " + candidateLostDetail(decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
@@ -3811,13 +3811,13 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		if returned != nil {
 			if ownJudgeLane != "" || (p.Tick.ItemWorktrees && returned.Cause == runhistory.ReasonEvalFailed && !returned.Restart) {
-				decision.RetryCandidate = p.retryCandidate(item.ItemID, returned.RunID)
+				decision.RetryCandidate = withRetryOrigin(p.retryCandidate(item.ItemID, returned.RunID), RetryOriginAutomatic)
 			}
 			if returned.Cause == runhistory.RefusalReportMissing && decision.RetryCandidate == nil {
 				// A retry dispatched onto a bare checkout that wrote no report goes back to
 				// the kept work the retry superseded, with no further operator command (D-JL38).
 				if prior := p.inputDecision(returned.RunID); prior.SupersedesRunID != "" {
-					decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, prior.SupersedesRunID)
+					decision.RetryCandidate = withRetryOrigin(p.operatorRetryCandidate(item.ItemID, prior.SupersedesRunID), RetryOriginOperator)
 				}
 			}
 			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {

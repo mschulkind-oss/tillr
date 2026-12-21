@@ -929,3 +929,261 @@ func advanceBlockedByLandingBase(ctx context.Context, r *store.Reader, root, bas
 	}
 	return base, nil
 }
+
+// treeEntryAt answers the blob oid of cleanPath at sha and whether the path is present
+// there. Every git failure is an error: only exit 0 with empty output means absent.
+// A path holding a pathspec wildcard is refused, so a pattern never stands in for a path.
+func treeEntryAt(ctx context.Context, root, sha, cleanPath string) (string, bool, error) {
+	if strings.ContainsAny(cleanPath, "*?[\\") {
+		return "", false, fmt.Errorf("tree entry at %s: %q holds a pathspec wildcard", boundary.ShortSHA(sha), cleanPath)
+	}
+	cmd := heavy.GitCommandContext(ctx, root, "ls-tree", "-z", "--full-tree", sha, "--", cleanPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false, drainmodel.Externalf("reading %s at %s: %v: %s", cleanPath, boundary.ShortSHA(sha), err, stderr.Bytes())
+	}
+	if len(out) == 0 {
+		return "", false, nil
+	}
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, path, ok := strings.Cut(rec, "\t")
+		if !ok {
+			return "", false, drainmodel.Externalf("reading %s at %s: unparsable ls-tree record", cleanPath, boundary.ShortSHA(sha))
+		}
+		if path != cleanPath {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) != 3 {
+			return "", false, drainmodel.Externalf("reading %s at %s: unparsable ls-tree record", cleanPath, boundary.ShortSHA(sha))
+		}
+		if fields[1] != "blob" {
+			return "", false, drainmodel.Externalf("reading %s at %s: entry is a %s, not a blob", cleanPath, boundary.ShortSHA(sha), fields[1])
+		}
+		return fields[2], true, nil
+	}
+	return "", false, drainmodel.Externalf("reading %s at %s: ls-tree named no exact match", cleanPath, boundary.ShortSHA(sha))
+}
+
+// resolveDonorCommit resolves sha to a commit SHA. Any failure is an error.
+func resolveDonorCommit(ctx context.Context, root, sha string) (string, error) {
+	out, err := gatespans.HeavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
+	if err != nil {
+		if runhistory.IsGatherMiss(err) {
+			return "", err
+		}
+		return "", drainmodel.Externalf("%s is not a commit: %v", sha, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// donorBlob reads a blob's raw, untrimmed bytes. Any failure is an error.
+func donorBlob(ctx context.Context, root, oid string) ([]byte, error) {
+	cmd := heavy.GitCommandContext(ctx, root, "cat-file", "blob", oid)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, drainmodel.Externalf("reading blob %s: %v: %s", oid, err, stderr.Bytes())
+	}
+	return out, nil
+}
+
+// DonorPredatesTrunkUpdate reports whether a donor committed on donorBase (with head
+// donorHead) predates an update that has landed on trunk tip for itemID: a trunk-mode
+// conflict-answer, a landed rewrite-call design commit, a new or changed body_ref block,
+// or a changed design_doc / companion *-plan.md. Any lookup or ancestry error is returned
+// as an error with false, and a caller must not read the boolean then: a failed lookup is
+// never evidence that the donor is stale.
+func DonorPredatesTrunkUpdate(ctx context.Context, r *store.Reader, root, donorBase, donorHead, tip, itemID string) (bool, error) {
+	if donorBase == "" || tip == "" {
+		return false, nil
+	}
+	base, err := resolveDonorCommit(ctx, root, donorBase)
+	if err != nil {
+		return false, fmt.Errorf("donor base of %s: %w", itemID, err)
+	}
+	trunk, err := resolveDonorCommit(ctx, root, tip)
+	if err != nil {
+		return false, fmt.Errorf("trunk tip for %s: %w", itemID, err)
+	}
+	if base == trunk {
+		return false, nil
+	}
+	conflicts, err := item.ReadConflicts(r)
+	if err != nil {
+		return false, fmt.Errorf("reading conflicts of %s: %w", itemID, err)
+	}
+	c, hasConflict := conflicts[itemID]
+	// D-EL1 carve-out: a live branch-mode answer whose branch head is the donor already
+	// carries the answer, so it is not a stale pre-amendment donor.
+	branch := hasConflict && (c.Status == "answered" || c.Status == "closed") && c.DesignBranchHeadSHA != "" && c.AnswerHead == c.DesignBranchHeadSHA
+	if branch && donorHead != "" && donorHead == c.DesignBranchHeadSHA {
+		return false, nil
+	}
+	if !branch {
+		landed, err := DesignAnswerLanded(ctx, r, root, trunk, itemID)
+		if err != nil {
+			return false, fmt.Errorf("reading landed answer of %s: %w", itemID, err)
+		}
+		if landed != "" {
+			contained, err := ContainsCommit(ctx, root, landed, base)
+			if err != nil {
+				return false, fmt.Errorf("answer %s of %s against donor base: %w", boundary.ShortSHA(landed), itemID, err)
+			}
+			if !contained {
+				return true, nil
+			}
+		}
+	}
+	stale, err := donorRewriteLanded(ctx, r, root, base, trunk, itemID)
+	if err != nil {
+		return false, fmt.Errorf("rewrite calls of %s between donor base %s and trunk %s: %w", itemID, boundary.ShortSHA(base), boundary.ShortSHA(trunk), err)
+	}
+	if stale {
+		return true, nil
+	}
+	var ref, designDoc string
+	if err := r.QueryRow(`SELECT COALESCE(body_ref, ''), COALESCE(design_doc, '') FROM items WHERE item_id=?`, itemID).Scan(&ref, &designDoc); err != nil {
+		return false, fmt.Errorf("reading definition of %s: %w", itemID, err)
+	}
+	bodyFile := ""
+	if ref != "" {
+		file, _, _ := strings.Cut(ref, "#")
+		if clean, ok := cleanRepoRelativePath(file); ok {
+			bodyFile = clean
+			stale, err := donorBodyChanged(ctx, root, base, trunk, clean, ref, itemID)
+			if err != nil {
+				return false, fmt.Errorf("body source %s of %s between donor base %s and trunk %s: %w", clean, itemID, boundary.ShortSHA(base), boundary.ShortSHA(trunk), err)
+			}
+			if stale {
+				return true, nil
+			}
+		}
+	}
+	if clean, ok := cleanRepoRelativePath(designDoc); ok {
+		paths := []string{clean}
+		if strings.HasSuffix(clean, ".md") && !strings.HasSuffix(clean, "-plan.md") {
+			paths = append(paths, strings.TrimSuffix(clean, ".md")+"-plan.md")
+		}
+		for _, p := range paths {
+			if p == bodyFile {
+				continue
+			}
+			tipOID, inTip, err := treeEntryAt(ctx, root, trunk, p)
+			if err != nil {
+				return false, fmt.Errorf("design document %s of %s at trunk %s: %w", p, itemID, boundary.ShortSHA(trunk), err)
+			}
+			baseOID, inBase, err := treeEntryAt(ctx, root, base, p)
+			if err != nil {
+				return false, fmt.Errorf("design document %s of %s at donor base %s: %w", p, itemID, boundary.ShortSHA(base), err)
+			}
+			if inTip && (!inBase || tipOID != baseOID) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// donorRewriteLanded reports a landed rewrite-call design commit that the donor's base
+// does not contain but trunk does. Missing tables mean no rewrite calls exist.
+func donorRewriteLanded(ctx context.Context, r *store.Reader, root, base, trunk, itemID string) (bool, error) {
+	var hasCalls, hasLandings bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_rewrite_calls')`).Scan(&hasCalls); err != nil {
+		return false, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&hasLandings); err != nil {
+		return false, err
+	}
+	if !hasCalls || !hasLandings {
+		return false, nil
+	}
+	rows, err := r.Query(`SELECT DISTINCT design_run_id FROM request_rewrite_calls WHERE item_id=? AND status = 'amended' AND design_run_id != ''`, itemID)
+	if err != nil {
+		return false, err
+	}
+	var runs []string
+	for rows.Next() {
+		var run string
+		if err := rows.Scan(&run); err != nil {
+			rows.Close()
+			return false, err
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+	for _, run := range runs {
+		var after string
+		err := r.QueryRow(`SELECT trunk_after FROM landings WHERE item_id=? AND run_id=? AND result='landed' AND trunk_after != '' ORDER BY event_seq DESC LIMIT 1`, itemID, run).Scan(&after)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		onTrunk, err := ContainsCommit(ctx, root, after, trunk)
+		if err != nil {
+			return false, err
+		}
+		if !onTrunk {
+			continue
+		}
+		inBase, err := ContainsCommit(ctx, root, after, base)
+		if err != nil {
+			return false, err
+		}
+		if !inBase {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// donorBodyChanged applies the body_ref trigger: a body source new on trunk counts only
+// when it declares itemID, and a file present at both commits counts when the item's
+// block is added, or its definition scope changes between them.
+func donorBodyChanged(ctx context.Context, root, base, trunk, file, ref, itemID string) (bool, error) {
+	tipOID, inTip, err := treeEntryAt(ctx, root, trunk, file)
+	if err != nil {
+		return false, err
+	}
+	if !inTip {
+		return false, &PreserveHoldError{
+			Reason: drainmodel.ReasonItemDefinitionFault,
+			Err:    fmt.Errorf("item %s body source %s is missing at %s", itemID, ref, boundary.ShortSHA(trunk)),
+		}
+	}
+	rawTip, err := donorBlob(ctx, root, tipOID)
+	if err != nil {
+		return false, err
+	}
+	tipHas := item.DefinitionBlockExists(file, itemID, rawTip)
+	baseOID, inBase, err := treeEntryAt(ctx, root, base, file)
+	if err != nil {
+		return false, err
+	}
+	if !inBase {
+		return tipHas, nil
+	}
+	if baseOID == tipOID {
+		return false, nil
+	}
+	rawBase, err := donorBlob(ctx, root, baseOID)
+	if err != nil {
+		return false, err
+	}
+	if tipHas && !item.DefinitionBlockExists(file, itemID, rawBase) {
+		return true, nil
+	}
+	return item.DefinitionBodyContent(ref, itemID, rawTip) != item.DefinitionBodyContent(ref, itemID, rawBase), nil
+}

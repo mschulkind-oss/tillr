@@ -547,6 +547,24 @@ type RetryCandidate struct {
 	// trunk. The candidate is then unavailable, and the retry starts the item's workflow
 	// again from its first step rather than finishing a piece on the bare trunk.
 	ReplayConflict []string `json:"replay_conflict,omitempty"`
+	// Origin says who asked for the candidate: RetryOriginOperator for an explicit
+	// operator retry (D-JL38), RetryOriginAutomatic for a candidate the planner carries
+	// forward on its own. Empty means the candidate was built without a call site.
+	Origin string `json:"origin,omitempty"`
+}
+
+// Retry candidate origins; see RetryCandidate.Origin.
+const (
+	RetryOriginOperator  = "operator"
+	RetryOriginAutomatic = "automatic"
+)
+
+// withRetryOrigin stamps origin on a candidate the planner built, and passes nil through.
+func withRetryOrigin(c *RetryCandidate, origin string) *RetryCandidate {
+	if c != nil {
+		c.Origin = origin
+	}
+	return c
 }
 
 type VerifyRepeatedUnfixed struct {
