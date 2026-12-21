@@ -220,13 +220,21 @@ func runnerLineage() map[int]bool {
 	return lineage
 }
 
+// procRoot is the process table scanned for run-owned processes.
+var procRoot = "/proc"
+
 func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProcess, error) {
 	if !includeDescendants && mark.empty() {
 		return nil, nil
 	}
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		// A system without procfs (macOS) has no process table to scan, so no other
+		// run-owned process can be found; the worker's own process group is still signalled.
+		return nil, nil
+	}
 	if err != nil {
-		return nil, Externalf("reading /proc: %v", err)
+		return nil, Externalf("reading %s: %v", procRoot, err)
 	}
 	lineage := runnerLineage()
 	uid := uint32(os.Geteuid())
@@ -239,7 +247,7 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 		if err != nil || pid <= 1 || lineage[pid] {
 			continue
 		}
-		dir := filepath.Join("/proc", entry.Name())
+		dir := filepath.Join(procRoot, entry.Name())
 		info, err := os.Stat(dir)
 		if processGone(err) {
 			continue
