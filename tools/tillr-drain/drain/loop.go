@@ -444,9 +444,10 @@ type LoopResult struct {
 	// advanced the watermark, a red one filed the fixer for the tip and advanced nothing.
 	RollingGreen int `json:"rolling_green,omitempty"`
 	RollingRed   int `json:"rolling_red,omitempty"`
-	// Rejected is the number of candidates the loop refused. Refusals record a
-	// `drain.refusal` event, never an item verdict.
-	Rejected int `json:"rejected"`
+	// Rejected counts refused candidate examinations in this result, not lifetime run IDs.
+	// Refusals record a `drain.refusal` event, never an item verdict.
+	Rejected        int `json:"rejected"`
+	countedRefusals map[refusalExamination]struct{}
 	// Candidates is the number of runs that committed a candidate. Every one of them is
 	// a run the fence, the gate or the land judged; a run that produced no commit is not
 	// a candidate. It is the denominator that makes a repeated refusal measurable: a run

@@ -189,8 +189,11 @@ func TestRetryRegateSecondFailureRecordsOrdinaryRefusal(t *testing.T) {
 	if len(steps.gateCalls) != 2 {
 		t.Fatalf("gate calls = %d, want 2", len(steps.gateCalls))
 	}
-	if result.RefusedSteps[RefusalGate] != 1 {
-		t.Fatalf("second pass RefusedSteps[%s] = %d, want 1", RefusalGate, result.RefusedSteps[RefusalGate])
+	if result.Rejected != 1 || result.RefusedSteps[RefusalGate] != 1 {
+		t.Fatalf("second pass rejected=%d steps=%v, want one gate refusal", result.Rejected, result.RefusedSteps)
+	}
+	if steps.gateCalls[1].RunID != firstCand.RunID || steps.gateCalls[1].HeadSHA != firstCand.HeadSHA {
+		t.Fatalf("re-gate judged %s at %s, want %s at %s", steps.gateCalls[1].RunID, steps.gateCalls[1].HeadSHA, firstCand.RunID, firstCand.HeadSHA)
 	}
 	if got := countStoreEvents(t, f.storePath, GateVerdictKind, firstCand.RunID); got != 2 {
 		t.Fatalf("gate.verdict count = %d, want 2", got)
@@ -198,6 +201,36 @@ func TestRetryRegateSecondFailureRecordsOrdinaryRefusal(t *testing.T) {
 	if got := countStoreEvents(t, f.storePath, RefusalKind, firstCand.RunID); got != 2 {
 		t.Fatalf("drain.refusal count = %d, want 2", got)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		events, err := r.EventsOfKind(0, GateVerdictKind, RefusalKind, CandidateRegateKind)
+		if err != nil {
+			return err
+		}
+		want := []string{GateVerdictKind, RefusalKind, CandidateRegateKind, GateVerdictKind, RefusalKind}
+		var i int
+		for _, e := range events {
+			if e.ObjectID == nil || *e.ObjectID != firstCand.RunID {
+				continue
+			}
+			if i >= len(want) || e.Kind != want[i] {
+				t.Fatalf("unexpected %s at seq %d for %s, want sequence %v", e.Kind, e.Seq, firstCand.RunID, want)
+			}
+			if e.Kind == RefusalKind {
+				var p refusalPayload
+				if err := json.Unmarshal(e.Payload, &p); err != nil {
+					return err
+				}
+				if p.Step != RefusalGate {
+					t.Fatalf("refusal at seq %d has step %q, want %q", e.Seq, p.Step, RefusalGate)
+				}
+			}
+			i++
+		}
+		if i != len(want) {
+			t.Fatalf("only %d events for %s, want sequence %v", i, firstCand.RunID, want)
+		}
+		return nil
+	})
 }
 
 func TestRetryRegateRefusesWhenLaneNoLongerHoldsHead(t *testing.T) {

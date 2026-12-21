@@ -69,6 +69,12 @@ func TestARefusedRunExaminedAgainAfterItsLaneWasRecutIsNotConvicted(t *testing.T
 	if steps.gates != 0 {
 		t.Fatalf("the refused run was gated again (%d gate run(s))", steps.gates)
 	}
+	if again.Rejected != 0 || len(again.RefusedSteps) != 0 || len(again.RefusedItems) != 0 {
+		t.Fatalf("a concluded examination was counted again: %+v", again)
+	}
+	if got := countStoreEvents(t, f.storePath, RefusalKind, c.RunID); got != 1 {
+		t.Fatalf("durable refusals after concluded examination = %d, want 1", got)
+	}
 	fixtureRead(t, f, func(r *store.Reader) error {
 		faults, err := ReadItemFaults(r)
 		if err != nil {
@@ -79,4 +85,33 @@ func TestARefusedRunExaminedAgainAfterItsLaneWasRecutIsNotConvicted(t *testing.T
 		}
 		return nil
 	})
+}
+
+func TestRefuseCountsSameExaminationOncePerLoopResult(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	d := mustPlan(t, l)[0].decision
+	c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID, RefusalDetail: "fixture gate failure"}
+	var result LoopResult
+	assertRefusals := func(want int) {
+		t.Helper()
+		// Deliver the same refusal twice to the same result.
+		for range 2 {
+			if err := l.refuse(ctx, c, &result, RefusalGate); err != nil {
+				t.Fatal(err)
+			}
+			if result.Rejected != want || len(result.RefusedSteps) != 1 || result.RefusedSteps[RefusalGate] != want || len(result.RefusedItems) != 1 || result.RefusedItems[0] != c.ItemID {
+				t.Fatalf("after %d distinct examination(s): rejected=%d steps=%v items=%v", want, result.Rejected, result.RefusedSteps, result.RefusedItems)
+			}
+			if got := countStoreEvents(t, f.storePath, RefusalKind, c.RunID); got != want {
+				t.Fatalf("durable refusals = %d, want %d", got, want)
+			}
+		}
+	}
+	assertRefusals(1)
+	// Model a recorded re-gate authorization: the same candidate now has a fresh examination.
+	if err := appendJudgment(ctx, f.storePath, CandidateRegateKind, "run", c.RunID, Regate{}, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertRefusals(2)
 }

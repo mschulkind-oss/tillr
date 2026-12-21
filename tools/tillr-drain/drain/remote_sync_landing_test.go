@@ -297,6 +297,9 @@ func TestRemoteSyncLaterConflictRefusesRetainedCandidateAfterInterruption(t *tes
 	if refused, err := p.l.concludedByRefusal(ctx, c.RunID); err != nil || refused {
 		t.Fatalf("interrupted refusal recorded = %v, %v", refused, err)
 	}
+	if got := countStoreEvents(t, p.f.storePath, RefusalKind, c.RunID); got != 0 {
+		t.Fatalf("durable refusals after rollback = %d, want 0", got)
+	}
 	fixtureWrite(t, p.f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`DROP TRIGGER interrupt_remote_sync_refusal`)
 		return err
@@ -307,8 +310,11 @@ func TestRemoteSyncLaterConflictRefusesRetainedCandidateAfterInterruption(t *tes
 		retry := c
 		retry.BaseSHA = base
 		var result LoopResult
-		if tip, ok, err := p.l.landRemoteSync(ctx, retry, &result); err != nil || ok || tip != "" || result.Landed != 0 || result.RefusedSteps[RefusalLand] != 1 {
+		if tip, ok, err := p.l.landRemoteSync(ctx, retry, &result); err != nil || ok || tip != "" || result.Landed != 0 || result.Rejected != 1 || result.RefusedSteps[RefusalLand] != 1 {
 			t.Fatalf("retained landing at base %s = %q, %v, %v; result %+v", base, tip, ok, err, result)
+		}
+		if got := countStoreEvents(t, p.f.storePath, RefusalKind, c.RunID); got != 1 {
+			t.Fatalf("durable refusals for run %s after retry at base %s = %d, want 1", c.RunID, base, got)
 		}
 		assertRemoteSyncSecondStage(t, p, c)
 	}
