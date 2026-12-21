@@ -149,6 +149,24 @@ func TestClaudeDialectRejectedFiveHourWindowWithoutUtilizationIsSpent(t *testing
 	}
 }
 
+func TestClaudeDialectRejectsFiveHourResultWindowAsSpent(t *testing.T) {
+	t.Parallel()
+	stream := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`,
+		`{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"five_hour"},"result":"You've hit your 5-hour limit","session_id":"sess-1"}`,
+	}, "\n")
+	res := ClaudeDialect(stream)
+	if res.Window == nil || res.Window.RateLimitType != "five_hour" || res.Window.Status != "rejected" || res.Window.Utilization == nil || *res.Window.Utilization != 1 {
+		t.Fatalf("window = %+v, want rejected five_hour with utilization 1", res.Window)
+	}
+	report, _ := Render(RenderInput{Backend: "claude", ExitCode: "1", Window: res.Window, Text: res.Text})
+	for _, want := range []string{"rate limit kind: five_hour\n", "fraction: 1\n", "status: rejected\n", "reset: 1796449800\n"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report missing %q:\n%s", want, report)
+		}
+	}
+}
+
 // A Claude 7-day refusal arrives the same way: a rejected rate_limit_event with no utilization
 // figure reads as spent, so an HTTP 429 usage_limit_reached judge run routes to the backend
 // window instead of judge-unreadable.

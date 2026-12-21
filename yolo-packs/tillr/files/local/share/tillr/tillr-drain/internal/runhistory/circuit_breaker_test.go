@@ -796,13 +796,12 @@ func TestReadCircuitBreakerStatesPingPongAndNonConvergingFromStore(t *testing.T)
 	}
 }
 
-// TestCircuitBreakerNoSplitAnswerIsNotPingPong pins that a design run answering a
-// verifier split-call with no-split does not count as a design/review ping-pong step.
+// No-split answers leave the design/review alternation intact even though they do not
+// consume the pre-split build-attempt slot.
 func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
 	t.Parallel()
 
-	// Two design/review cycles where both design runs are no-split answers would trip
-	// without the exemption; the no-split design runs must not add ping-pong cycles.
+	// The auxiliary design calls still account for the real review ping-pong sequence.
 	attempts := []CircuitBreakerAttempt{
 		{RunID: "run-n-a1-n1", Attempt: 1, Seat: "design", StartedAt: 100, NoSplitAnswer: true},
 		{RunID: "run-n-a1-n2", Attempt: 1, Seat: "review", StartedAt: 200},
@@ -810,8 +809,8 @@ func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
 		{RunID: "run-n-a2-n2", Attempt: 2, Seat: "review", StartedAt: 400},
 	}
 	st := EvaluateCircuitBreaker("item-n", attempts, CircuitBreakerReset{}, 0, 0)
-	if st.Tripped || st.PingPongCycles != 0 {
-		t.Fatalf("no-split design runs: got %+v, want PingPongCycles=0 and not tripped", st)
+	if !st.Tripped || st.PingPongCycles != 2 {
+		t.Fatalf("no-split design runs: got %+v, want PingPongCycles=2 and tripped", st)
 	}
 
 	// The same shape with genuine design runs still trips at two cycles.
@@ -827,9 +826,37 @@ func TestCircuitBreakerNoSplitAnswerIsNotPingPong(t *testing.T) {
 	}
 }
 
-// TestReadCircuitBreakerStatesNoSplitAnswerFromStore pins the store path: a design run
-// whose split_calls row is no-split is not a ping-pong step, while the same shape with
-// no split-call row still trips.
+// The store path preserves review ping-pong accounting while excluding no-split runs
+// from the total-attempt side of the breaker.
+func TestCircuitBreakerNoSplitDoesNotConsumePostSplitTotalAttemptSlot(t *testing.T) {
+	t.Parallel()
+	attempts := []CircuitBreakerAttempt{
+		{RunID: "run-a1", Attempt: 1, Seat: "build", StartedAt: 100},
+		{RunID: "run-a2", Attempt: 2, Seat: "build", StartedAt: 200},
+		{RunID: "run-a3", Attempt: 3, Seat: "build", StartedAt: 300},
+		{RunID: "run-a4", Attempt: 4, Seat: "build", StartedAt: 400},
+		{RunID: "run-a5", Attempt: 5, Seat: "design", StartedAt: 500, NoSplitAnswer: true},
+	}
+	st := EvaluateCircuitBreaker("item-a", attempts, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped || st.TotalAttempts != 4 {
+		t.Fatalf("pre-split breaker after no-split = %+v, want one post-no-split build slot", st)
+	}
+}
+
+func TestCircuitBreakerNoSplitStillParticipatesInReviewPingPong(t *testing.T) {
+	t.Parallel()
+	attempts := []CircuitBreakerAttempt{
+		{RunID: "run-a1-design", Attempt: 1, Seat: "design", StartedAt: 100, NoSplitAnswer: true},
+		{RunID: "run-a1-review", Attempt: 1, Seat: "review", StartedAt: 200},
+		{RunID: "run-a2-design", Attempt: 2, Seat: "design", StartedAt: 300, NoSplitAnswer: true},
+		{RunID: "run-a2-review", Attempt: 2, Seat: "review", StartedAt: 400},
+	}
+	st := EvaluateCircuitBreaker("item-a", attempts, CircuitBreakerReset{}, 0, 0)
+	if st.PingPongCycles != 2 || st.TrippedBy != "ping-pong" {
+		t.Fatalf("no-split review ping-pong = %+v, want two cycles preserved", st)
+	}
+}
+
 func TestCircuitBreakerPassedReviewCheckResetsNonConvergingAttempts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -975,8 +1002,8 @@ func TestReadCircuitBreakerStatesNoSplitAnswerFromStore(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got["item-ns"].Tripped || got["item-ns"].PingPongCycles != 0 {
-		t.Fatalf("item-ns with no-split design runs = %+v, want PingPongCycles=0 and not tripped", got["item-ns"])
+	if !got["item-ns"].Tripped || got["item-ns"].PingPongCycles != 2 || got["item-ns"].TotalAttempts != 2 {
+		t.Fatalf("item-ns with no-split design runs = %+v, want ping-pong preserved and 2 real attempts", got["item-ns"])
 	}
 	if !got["item-real"].Tripped || got["item-real"].TrippedBy != "ping-pong" || got["item-real"].PingPongCycles != 2 {
 		t.Fatalf("item-real = %+v, want tripped by ping-pong (2 cycles)", got["item-real"])
