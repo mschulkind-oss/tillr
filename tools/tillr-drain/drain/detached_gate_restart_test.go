@@ -754,6 +754,7 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 			Tree:             headTree,
 			Actor:            "review/fixture",
 			JudgedActor:      "worker/fixture",
+			At:               time.Now(),
 		},
 		Raw:     rawVerdict,
 		Writers: []JudgeWriter{{RunID: c.RunID}},

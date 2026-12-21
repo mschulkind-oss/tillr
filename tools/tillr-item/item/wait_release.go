@@ -40,15 +40,33 @@ func LandedBlocker(r *store.Reader, wait *WaitingOn) (string, error) {
 
 // fulfilsWait reports whether itemID fulfils a wait by reaching a deliverable terminal state.
 func fulfilsWait(r *store.Reader, itemID string) (bool, error) {
-	var state string
-	err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state)
+	return fulfilsWaitChain(r, itemID, make(map[string]bool))
+}
+
+func fulfilsWaitChain(r *store.Reader, itemID string, seen map[string]bool) (bool, error) {
+	if seen[itemID] {
+		return false, nil
+	}
+	seen[itemID] = true
+	var state, resolvesVia string
+	err := r.QueryRow(`SELECT state, COALESCE(resolves_via, '') FROM items WHERE item_id=?`, itemID).Scan(&state, &resolvesVia)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return state == "landed" || state == "resolved-elsewhere", nil
+	if state == "landed" {
+		return true, nil
+	}
+	if state != "resolved-elsewhere" {
+		return false, nil
+	}
+	via, ok := strings.CutPrefix(strings.TrimSpace(resolvesVia), "item:")
+	if !ok {
+		return true, nil
+	}
+	return fulfilsWaitChain(r, strings.TrimSpace(via), seen)
 }
 
 func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) error {

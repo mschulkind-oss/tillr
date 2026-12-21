@@ -65,6 +65,9 @@ func (l *Loop) recoverJudgeHandoff(ctx context.Context, c Candidate, result *Loo
 // rerunning the evaluator or the gate.
 func (l *Loop) checkJudgeForLanding(ctx context.Context, c Candidate) (*JudgeReceipt, error) {
 	receipt := *c.Judge
+	if receipt.Legacy && receipt.Options.At.IsZero() {
+		receipt.Options.At = l.cfg.Now()
+	}
 	head := c.HeadSHA
 	if c.WorkerHeadSHA != "" {
 		head = c.WorkerHeadSHA

@@ -91,7 +91,8 @@ func (l *Loop) pushGreenOnce(ctx context.Context, p settings.Push) (string, erro
 	}
 	green, err := pushGreenChecked(ctx, l.cfg.Root, p, l.greenProofHold)
 	var refused *refusedPushError
-	if errors.As(err, &refused) {
+	var state *pushStateError
+	if errors.As(err, &refused) || errors.As(err, &state) && state.Kind == pushKindNFF {
 		res, err := l.healRefusedPushResult(ctx, p, err)
 		if err == nil {
 			l.maybeRollAfterRemoteSync(ctx, res)

@@ -147,7 +147,7 @@ BEGIN SELECT RAISE(ABORT,'test failure before settlement'); END;`)
 	}
 	landedHead := runGit(t, f.root, "rev-parse", "HEAD")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`DROP TRIGGER test_refuse_verdict`)
+		_, err := tx.Exec(`DROP TRIGGER IF EXISTS test_refuse_verdict`)
 		return err
 	})
 	replacement := f.loop(t, s, l.cfg.Stage)

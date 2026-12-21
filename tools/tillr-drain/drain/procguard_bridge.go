@@ -194,7 +194,12 @@ func parallelRunIDs(d Decision) []string {
 }
 
 func (l *Loop) checkSurvivingRunProcesses(ctx context.Context, itemID, lane string, runIDs ...string) (laneOutcome, bool) {
-	runID, procs, err := procguard.FindSurvivingRunProcessesWithLaneRoot(ctx, l.cfg.Store, l.cfg.LaneRoot, l.processCheckRunIDs(lane, runIDs)...)
+	ids := l.processCheckRunIDs(lane, runIDs)
+	ids = slices.DeleteFunc(ids, l.detachedGateRunActive)
+	if len(ids) == 0 {
+		return laneOutcome{}, false
+	}
+	runID, procs, err := procguard.FindSurvivingRunProcessesWithLaneRoot(ctx, l.cfg.Store, l.cfg.LaneRoot, ids...)
 	if err != nil {
 		return laneOutcome{err: err}, true
 	}
@@ -202,6 +207,18 @@ func (l *Loop) checkSurvivingRunProcesses(ctx context.Context, itemID, lane stri
 		return l.retainSurvivingProcesses(ctx, itemID, lane, runID, procs), true
 	}
 	return laneOutcome{}, false
+}
+
+func (l *Loop) detachedGateRunActive(runID string) bool {
+	if runID == "" || l.cfg.Root == "" {
+		return false
+	}
+	face, ok := readDetachedGateFace(RunDir(l.cfg.Root, runID))
+	if !ok || face.RunID != runID {
+		return false
+	}
+	running, err := heavySupervisorRunning(face.PID, face.StartTicks)
+	return err == nil && running
 }
 
 func (l *Loop) retainSurvivingProcesses(ctx context.Context, itemID, lane, runID string, procs []survivingProcess) laneOutcome {

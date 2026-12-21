@@ -1,4 +1,4 @@
-# {{ITEM_ID}} - {{TITLE}}
+# {{ITEM_ID}} — {{TITLE}}
 
 You are running unattended: nobody reads or answers your messages while you work. Your
 first message without a tool call ends the run, so keep working with tools until the goal

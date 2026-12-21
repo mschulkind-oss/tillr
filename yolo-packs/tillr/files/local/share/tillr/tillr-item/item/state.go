@@ -209,7 +209,17 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	releasesWaiters := false
 	if from != state {
 		commitSHA = resolvedElsewhereCommit(state, receipt.ResolvesVia)
-		releasesWaiters = state == "resolved-elsewhere"
+		if state == "resolved-elsewhere" {
+			via, isItem := strings.CutPrefix(strings.TrimSpace(receipt.ResolvesVia), "item:")
+			if !isItem {
+				releasesWaiters = true
+			} else {
+				releasesWaiters, err = fulfilsWait(tx.Reader(), strings.TrimSpace(via))
+				if err != nil {
+					return record.Envelope{}, err
+				}
+			}
+		}
 	}
 	if commitSHA != "" {
 		if err := enqueueResolvedOnCommit(tx, itemID, commitSHA, at); err != nil {

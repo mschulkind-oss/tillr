@@ -8,8 +8,8 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestResolvedElsewhereItemReleasesItemWaiter verifies that the resolved-elsewhere disposition
-// itself satisfies the wait regardless of the resolution target's state.
+// TestResolvedElsewhereItemReleasesItemWaiter verifies that an item-pointer resolution
+// satisfies the wait only once its target's resolution chain is fulfilled.
 func TestResolvedElsewhereItemReleasesItemWaiter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -24,13 +24,13 @@ func TestResolvedElsewhereItemReleasesItemWaiter(t *testing.T) {
 			"item-mid":    {"resolved-elsewhere", "item:item-target"},
 			"item-target": {"landed", ""},
 		}, "item:item-mid", true},
-		{"self cycle", map[string][2]string{"item-target": {"resolved-elsewhere", "item:item-target"}}, "item:item-target", true},
+		{"self cycle", map[string][2]string{"item-target": {"resolved-elsewhere", "item:item-target"}}, "item:item-target", false},
 		{"two-item cycle", map[string][2]string{
 			"item-mid":    {"resolved-elsewhere", "item:item-target"},
 			"item-target": {"resolved-elsewhere", "item:item-mid"},
-		}, "item:item-mid", true},
-		{"in-queue target", map[string][2]string{"item-target": {"in-queue", ""}}, "item:item-target", true},
-		{"closed target", map[string][2]string{"item-target": {"closed", ""}}, "item:item-target", true},
+		}, "item:item-mid", false},
+		{"in-queue target", map[string][2]string{"item-target": {"in-queue", ""}}, "item:item-target", false},
+		{"closed target", map[string][2]string{"item-target": {"closed", ""}}, "item:item-target", false},
 		{"doc-resolved target", map[string][2]string{"item-target": {"resolved-elsewhere", "doc:docs/api.md"}}, "item:item-target", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
