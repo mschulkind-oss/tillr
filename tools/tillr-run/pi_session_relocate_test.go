@@ -214,8 +214,9 @@ func TestPiResumeRelocationUpdatesLandingTranscript(t *testing.T) {
 	}
 }
 
-// A resumed session that exists in no slot is not moved: pi gets --session for that id and
-// refuses it itself, and it is never started as a cold session with --session-id.
+// A transcript absent from Pi's session root remains the harness's refusal path. That
+// preserves same-attempt continuation semantics; the adapter only replaces a transcript it
+// can prove ends on an unanswered parked tool call.
 func TestPiResumeWithoutSessionFileLeavesRefusalToPi(t *testing.T) {
 	f := newRelocationFixture(t, "pi-relocate-missing")
 	if out, err := f.run(t); err != nil {
@@ -230,6 +231,45 @@ func TestPiResumeWithoutSessionFileLeavesRefusalToPi(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(f.agentDir, "sessions")); len(entries) != 0 {
 		t.Fatalf("a session directory was created for a missing session: %v", entries)
+	}
+}
+
+func TestPiResumeWithParkedEndingStartsFresh(t *testing.T) {
+	f := newRelocationFixture(t, "pi-relocate-parked")
+	oldFile := filepath.Join(f.agentDir, "sessions", piSessionDirName(f.worktree), "2026-12-01T09-00-00-000Z_"+f.session+".jsonl")
+	writeSessionTranscript(t, oldFile, f.worktree, f.session)
+	parked := `{"type":"message","id":"m2","parentId":"m1","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-land","name":"land","arguments":{"left_undone":[]}}]}}` + "\n"
+	file, err := os.OpenFile(oldFile, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(parked); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("adapter: %v %s", err, out)
+	}
+	args, err := os.ReadFile(f.argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(args), "--session\n"+f.session+"\n") || !strings.Contains(string(args), "--session-id\n") {
+		t.Fatalf("parked session was resumed instead of replaced: %s", args)
+	}
+	session, err := runner.ReadSessionID(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == f.session || !runner.IsSessionID(session) {
+		t.Fatalf("replacement session = %q, want a new UUID instead of %q", session, f.session)
+	}
+	if raw, err := os.ReadFile(oldFile); err != nil || !bytes.Contains(raw, []byte(`"name":"land"`)) {
+		t.Fatalf("parked transcript was not preserved for evidence: %v %s", err, raw)
 	}
 }
 

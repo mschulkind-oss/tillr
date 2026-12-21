@@ -252,17 +252,20 @@ landing_promptless=
 # `--<cwd without its leading slash, with / \ and : as ->--`. A resumed lane slot can have
 # been replaced since, which leaves the transcript in a prior slot's directory. Move it into
 # this worktree's directory and point its line-1 header "cwd" here, so `--session` finds it.
+resume_session_file=
 relocate_pi_session() {
     here_dir=$PI_CODING_AGENT_DIR/sessions/--$(printf '%s' "${PWD_PHYSICAL#/}" | tr '/\\:' '---')--
     for found in "$here_dir"/*_"$session".jsonl; do
-        [ -e "$found" ] && return 0
+        if [ -e "$found" ]; then
+            resume_session_file=$found
+            return 0
+        fi
     done
     moved=
     for candidate in "$PI_CODING_AGENT_DIR"/sessions/*/*_"$session".jsonl; do
         [ -e "$candidate" ] && moved=$candidate
     done
-    # Nothing to move: pi itself refuses a --session id it cannot find, and it is never
-    # started as a cold session.
+    # Nothing to move: leave the missing-session refusal to Pi's --session validation.
     [ -n "$moved" ] || return 0
     relocated=$here_dir/${moved##*/}
     # Relocate and rewrite the header in node before pi starts so we do not invoke the
@@ -290,6 +293,7 @@ const tmp = dst + ".cwd-tmp";
 fs.writeFileSync(tmp, JSON.stringify(header) + (nl < 0 ? "" : text.slice(nl)), "utf8");
 fs.renameSync(tmp, dst);
 ' "$moved" "$relocated" "$PWD_PHYSICAL" || refuse "cannot relocate Pi session '$moved' to '$relocated'"
+    resume_session_file=$relocated
     if [ -n "${YOLO_DURABLE_DIR:-}" ] && [ -r "$YOLO_DURABLE_DIR/landing-transcript" ]; then
         moved_rel=${moved#"$PI_CODING_AGENT_DIR/sessions/"}
         case "$(cat "$YOLO_DURABLE_DIR/landing-transcript")" in
@@ -301,13 +305,64 @@ fs.renameSync(tmp, dst);
 }
 
 set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort"
+session_mode=${TILLR_SESSION_MODE:-new}
+if [ -n "$session" ] && [ "$session_mode" = resume ]; then
+    PWD_PHYSICAL=$(pwd -P)
+    relocate_pi_session
+    resume_unusable=
+    if [ -n "$resume_session_file" ] && { [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; }; then
+        if node -e '
+const fs = require("node:fs");
+let entries;
+try {
+  entries = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  if (!entries.length || entries[0].type !== "session" || entries[0].id !== process.argv[2]) process.exit(2);
+} catch (_) { process.exit(2); }
+const byId = new Map(); let leaf = null;
+for (const entry of entries.slice(1)) { if (entry.id) { byId.set(entry.id, entry); leaf = entry.id; } }
+const ending = new Set(["land", "obstacle", "surface_work", "no_change", "rebase_trunk"]);
+const answered = new Set();
+while (leaf && byId.has(leaf)) {
+  const entry = byId.get(leaf); leaf = entry.parentId;
+  if (entry.type !== "message") continue;
+  const message = entry.message || {};
+  if (message.role === "toolResult" && message.toolCallId) answered.add(message.toolCallId);
+  if (message.role !== "assistant") continue;
+  for (const part of Array.isArray(message.content) ? message.content : []) {
+    if (part && part.type === "toolCall" && ending.has(part.name) && !answered.has(part.id)) process.exit(0);
+  }
+  process.exit(1);
+}
+process.exit(1);
+' "$resume_session_file" "$session"; then
+            resume_unusable=parked
+        else
+            park_check=$?
+            case $park_check in 2) resume_unusable=invalid ;; esac
+        fi
+    fi
+    if [ -n "$resume_unusable" ]; then
+        # A retry must not keep feeding a terminal parked transcript to Pi.
+        # Replace both the handle and prompt: the staged brief is the complete fresh-attempt
+        # instruction, while the resume delta can only make sense in the old session.
+        session=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
+        session_file=$(lane_path "$brief" session-id)
+        node -e '
+const fs = require("node:fs");
+const target = process.argv[1], tmp = target + ".tmp." + process.pid;
+fs.writeFileSync(tmp, process.argv[2] + "\n", { mode: 0o644 });
+fs.renameSync(tmp, target);
+' "$session_file" "$session" || refuse "cannot replace unusable Pi session '$session'"
+        prompt=$brief
+        session_mode=new
+        if [ -n "${YOLO_DURABLE_DIR:-}" ]; then
+            rm -f -- "$YOLO_DURABLE_DIR/landing-answer.json" "$YOLO_DURABLE_DIR/landing-prompt" \
+                "$YOLO_DURABLE_DIR/landing-call-id" "$YOLO_DURABLE_DIR/landing-delivery"
+        fi
+    fi
+fi
 if [ -n "$session" ]; then
-    if [ "${TILLR_SESSION_MODE:-new}" = resume ]; then
-        # --session-id creates a cold session when the id is gone. --session
-        # requires an existing session, so the drain can record and replace a
-        # failed continuation instead of mislabeling that cold start.
-        PWD_PHYSICAL=$(pwd -P)
-        relocate_pi_session
+    if [ "$session_mode" = resume ]; then
         set -- "$@" --session "$session"
     else
         set -- "$@" --session-id "$session"
