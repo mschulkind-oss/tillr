@@ -619,8 +619,10 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 	}
 	if rb, ok, err := trunkgreen.ReadRebasedBase(durableDir); err == nil && ok {
 		if _, statErr := os.Stat(worktree); statErr == nil {
+			staged := strings.TrimSpace(rb.StagedBaseSHA)
 			eff := strings.TrimSpace(rb.EffectiveBaseSHA)
 			nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
+			staleStaged := staged != "" && eff != "" && !l.isCommitAncestor(ctx, worktree, staged, eff)
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
 			// A receipt whose effective base is not on the trunk tip was written before the trunk
@@ -631,10 +633,10 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if staleEff || staleNodeEff || offTrunk {
+			if staleStaged || staleEff || staleNodeEff || offTrunk {
 				_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
-				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): effective_base_sha %s is not an ancestor of HEAD or the trunk tip\n",
-					trunkgreen.RebasedBaseFile, itemID, runID, lane, eff)
+				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): staged_base_sha %s is not a valid ancestor of effective_base_sha %s, or the effective base is no longer on HEAD/trunk\n",
+					trunkgreen.RebasedBaseFile, itemID, runID, lane, staged, eff)
 				return "", nil
 			}
 		}

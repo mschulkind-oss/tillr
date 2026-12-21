@@ -419,6 +419,91 @@ func TestFixHeavyChecks_EmptyLogGuardRecordsAlarmInsteadOfFixer(t *testing.T) {
 	}
 }
 
+func TestAcquitRedDoesNotReattachTerminalFixer(t *testing.T) {
+	ctx := context.Background()
+	for _, terminalState := range []string{StateResolvedElsewhere, StateLanded, "closed"} {
+		t.Run(terminalState, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			red := ownerCommit(t, f.root, "terminal-red.txt")
+			gate := GateOutcome{FailingChecks: []string{"go-tool/unit"}, SuspectPaths: []string{"src/a.go"}}
+			first := Candidate{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1", BaseSHA: red}
+			var result LoopResult
+			firstHeld, err := l.acquitRedWithPaths(ctx, &first, gate, red, gate.FailingChecks, []string{"src/a.go"}, &result)
+			if err != nil || !firstHeld || first.TrunkFixer == nil {
+				t.Fatalf("initial acquittal = (held=%v fixer=%+v err=%v), want open fixer hold", firstHeld, first.TrunkFixer, err)
+			}
+			resetItem := func() {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := item.SetState(ctx, tx, "item-a", StateInQueue, l.cfg.Now(), item.WaitingOn{})
+					return err
+				})
+			}
+			resetItem()
+			second := Candidate{ItemID: "item-a", RunID: "run-item-a-a2", LaneID: "lane-1", BaseSHA: red}
+			secondHeld, err := l.acquitRedWithPaths(ctx, &second, gate, red, gate.FailingChecks, []string{"src/a.go"}, &result)
+			if err != nil || !secondHeld || second.TrunkFixer == nil {
+				t.Fatalf("repeat acquittal = (held=%v fixer=%+v err=%v), want scoped open fixer hold", secondHeld, second.TrunkFixer, err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id LIKE 'fixer-main-%'`, terminalState)
+				return err
+			})
+			resetItem()
+			scoped := Candidate{ItemID: "item-a", RunID: "run-item-a-a3", LaneID: "lane-1", BaseSHA: red}
+			scopedHeld, err := l.acquitRedWithPaths(ctx, &scoped, gate, red, gate.FailingChecks, []string{"src/a.go"}, &result)
+			if err != nil || !scopedHeld || scoped.TrunkFixer == nil {
+				t.Fatalf("scoped reroute = (held=%v fixer=%+v err=%v), want the open scoped fixer", scopedHeld, scoped.TrunkFixer, err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, terminalState, scoped.TrunkFixer.FixerID)
+				return err
+			})
+			resetItem()
+			var attachmentsBefore int
+			fixtureRead(t, f, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, FixerAttachedKind).Scan(&attachmentsBefore)
+			})
+
+			candidate := Candidate{ItemID: "item-a", RunID: "run-item-a-a4", LaneID: "lane-1", BaseSHA: red}
+			held, err := l.acquitRedWithPaths(ctx, &candidate, gate, red, gate.FailingChecks, []string{"src/a.go"}, &result)
+			if err != nil {
+				t.Fatalf("acquitRedWithPaths: %v", err)
+			}
+			if held {
+				state, terminal, stateErr := l.terminalTrunkFixerState(ctx, scoped.TrunkFixer.FixerID)
+				t.Fatalf("candidate was blocked behind fixer %s (state=%q terminal=%v err=%v): %+v", scoped.TrunkFixer.FixerID, state, terminal, stateErr, candidate.TrunkFixer)
+			}
+			if candidate.TrunkAcquitted || candidate.TrunkFixer != nil {
+				t.Fatalf("terminal fixer leaked into candidate hold: acquitted=%v fixer=%+v", candidate.TrunkAcquitted, candidate.TrunkFixer)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state string
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+					return err
+				}
+				if state != StateInQueue {
+					t.Fatalf("item-a state = %q, want %q", state, StateInQueue)
+				}
+				waiting, _, err := item.ReadWaitingOn(r, "item-a")
+				if err != nil {
+					return err
+				}
+				if waiting != nil {
+					t.Fatalf("item-a still waits on terminal fixer: %+v", waiting)
+				}
+				var attachments int
+				if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, FixerAttachedKind).Scan(&attachments); err != nil {
+					return err
+				}
+				if attachments != attachmentsBefore {
+					t.Fatalf("terminal fixer attachment events changed from %d to %d", attachmentsBefore, attachments)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 func TestRouteTrunkFixer_DeduplicatesAgainstRepairDisabledAndEmptyLogGuard(t *testing.T) {
 	f, l := oqgp7Fixture(t)
 	ctx := context.Background()

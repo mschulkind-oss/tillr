@@ -1249,6 +1249,24 @@ func (l *Loop) acquitRed(ctx context.Context, candidate Candidate, gate GateOutc
 	return err
 }
 
+func (l *Loop) terminalTrunkFixerState(ctx context.Context, fixerID string) (state string, terminal bool, err error) {
+	if fixerID == "" || l.cfg.Store == "" {
+		return "", false, nil
+	}
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		declared, dErr := definition.ForReader(r)
+		if dErr != nil {
+			return dErr
+		}
+		if scanErr := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, fixerID).Scan(&state); scanErr != nil {
+			return scanErr
+		}
+		terminal = finishedState(declared.Parsed, state)
+		return nil
+	})
+	return state, terminal, err
+}
+
 func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gate GateOutcome, redSHA string, redChecks []string, intersectingPaths []string, result *LoopResult) (bool, error) {
 	// The candidate's diff starts at its red base; it cannot name the earlier
 	// commits that broke that base. Include the whole range since proved green.
@@ -1291,6 +1309,17 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 	fixerID, err := l.routeTrunkFixer(ctx, redSHA, redChecks, gate, note, candidate.ItemID)
 	if err != nil {
 		return false, err
+	}
+	if fixerState, terminal, stateErr := l.terminalTrunkFixerState(ctx, fixerID); stateErr != nil {
+		return false, stateErr
+	} else if terminal {
+		if err := l.promoteVerdictPassInherited(ctx, *candidate, redSHA, redChecks); err != nil {
+			return false, err
+		}
+		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " trunk fixer " + fixerID + " is already " + fixerState + "; inherited failure accepted once")
+		l.reportf("loop: %s acquitted as pass-inherited: existing trunk fixer %s is terminal (%s), so the candidate is not reattached to a completed hold\n",
+			candidate.ItemID, fixerID, fixerState)
+		return false, nil
 	}
 	if fixerID == candidate.ItemID {
 		detail := fmt.Sprintf("%s already failed on trunk at %s and was added to this fixer because its change touches paths the check reads", strings.Join(redChecks, ", "), shortSHA(redSHA))

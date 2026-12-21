@@ -279,6 +279,59 @@ func TestRebasedBaseOffTrunkDetailMatchesTrunkTipOnly(t *testing.T) {
 	}
 }
 
+func TestSettleRebasedBaseRemovesReceiptWithNonAncestorStagedBase(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+
+	runGit(t, f.root, "checkout", "-q", "-b", "side-staged", base)
+	writeForkFile(t, filepath.Join(f.root, "staged-only.txt"), "staged only\n")
+	runGit(t, f.root, "add", "staged-only.txt")
+	runGit(t, f.root, "commit", "-qm", "unrelated staged base")
+	stagedSHA := runGit(t, f.root, "rev-parse", "HEAD")
+
+	runGit(t, f.root, "checkout", "-q", "main")
+	effectiveSHA := ownerCommit(t, f.root, "effective.txt")
+	worktree := l.laneTarget("lane-1")
+	runGit(t, worktree, "reset", "--hard", effectiveSHA)
+
+	runID := "run-item-a-a1"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	raw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    stagedSHA,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: effectiveSHA,
+		RebasedFromHead:  stagedSHA,
+		RebasedToHead:    effectiveSHA,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rbPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, effectiveSHA, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBase retained non-ancestor staged_base_sha: %v", err)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("invalid receipt was not removed, stat err = %v", statErr)
+	}
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, effectiveSHA, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("second settlement after clearing invalid receipt failed: %v", err)
+	}
+}
+
 // TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting verifies that a receipt whose
 // effective_base_sha is an ancestor of the lane HEAD but not of the trunk tip (written before
 // the trunk advanced past it) is cleared and re-evaluated, not settled as settle-failed.
