@@ -224,9 +224,13 @@ type purePassSlotSteps struct {
 	now     func() time.Time
 	mu      sync.Mutex
 	started []string
+	landed  []Candidate
 }
 
 func (s *purePassSlotSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	s.mu.Lock()
+	s.landed = append(s.landed, c)
+	s.mu.Unlock()
 	st, err := store.Open(ctx, s.fixture.storePath, true)
 	if err != nil {
 		return LandOutcome{}, err
@@ -326,6 +330,22 @@ func TestPurePassSlotRefillAndNoNotifyParity(t *testing.T) {
 		if res.Landed != 2 {
 			t.Fatalf("landed = %d, want 2 (res=%+v)", res.Landed, res)
 		}
+		if res.Dispatched != 2 {
+			t.Fatalf("dispatched = %d, want 2 (res=%+v)", res.Dispatched, res)
+		}
+		if res.Rejected != 0 || len(res.RefusedSteps) != 0 {
+			t.Fatalf("rejected = %d, refused steps = %v, want none (res=%+v)", res.Rejected, res.RefusedSteps, res)
+		}
+		steps.mu.Lock()
+		started := slices.Clone(steps.started)
+		landed := slices.Clone(steps.landed)
+		steps.mu.Unlock()
+		if want := []string{"item-a", "item-b"}; !slices.Equal(started, want) {
+			t.Fatalf("worker started items = %v, want %v (A then B, each once)", started, want)
+		}
+		if len(landed) != 2 {
+			t.Fatalf("Land calls = %d, want 2: %+v", len(landed), landed)
+		}
 
 		// Verify drain_passes recorded stage_ms == 0 and collect final item states.
 		st, err := store.OpenRead(ctx, f.storePath)
@@ -358,6 +378,23 @@ func TestPurePassSlotRefillAndNoNotifyParity(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("ReadTx: %v", err)
+		}
+		for i, want := range []string{"item-a", "item-b"} {
+			got := landed[i]
+			if got.ItemID != want {
+				t.Fatalf("landing %d item = %q, want %q", i, got.ItemID, want)
+			}
+			// Each landing must come from that item's own worker commit on the base it
+			// was examined against: B must not carry A's work or sit on A's uncleaned head.
+			if subject := runGit(t, f.root, "log", "-1", "--format=%s", got.HeadSHA); subject != want+" work" {
+				t.Fatalf("landing %d head %s subject = %q, want %q", i, got.HeadSHA, subject, want+" work")
+			}
+			if parent := runGit(t, f.root, "rev-parse", got.HeadSHA+"^"); parent != got.BaseSHA {
+				t.Fatalf("landing %d head %s parent = %s, want base %s", i, got.HeadSHA, parent, got.BaseSHA)
+			}
+			if body := runGit(t, f.root, "show", got.HeadSHA+":tools/"+want+"/work.txt"); body != want {
+				t.Fatalf("landing %d head %s work.txt = %q, want %q", i, got.HeadSHA, body, want)
+			}
 		}
 		return states
 	}

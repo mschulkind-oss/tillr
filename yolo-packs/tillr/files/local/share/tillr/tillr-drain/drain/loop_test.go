@@ -723,6 +723,95 @@ func TestTheLoopPrintsOneSpendLinePerRunAndComparesNoCeiling(t *testing.T) {
 	if result.Tokens != 2_000_000 || result.SpendUSD != 6 {
 		t.Fatalf("the loop measured %d tokens and $%f, want 2000000 and $6", result.Tokens, result.SpendUSD)
 	}
+	log := eventsOf(t, f.store)
+	dispatched := map[string]string{}
+	candidates := map[string]drain.Candidate{}
+	for _, e := range log {
+		switch e.Kind {
+		case "drain.started":
+			if e.ObjectID == nil {
+				t.Fatalf("dispatch event does not name a run: %+v", e)
+			}
+			var started struct {
+				Decision struct {
+					ItemID string `json:"item_id"`
+				} `json:"decision"`
+			}
+			if err := json.Unmarshal(e.Payload, &started); err != nil {
+				t.Fatalf("decoding dispatch %s failed: %v", *e.ObjectID, err)
+			}
+			dispatched[*e.ObjectID] = started.Decision.ItemID
+		case "drain.candidate":
+			if e.ObjectID == nil {
+				t.Fatalf("candidate event does not name a run: %+v", e)
+			}
+			var candidate drain.Candidate
+			if err := json.Unmarshal(e.Payload, &candidate); err != nil {
+				t.Fatalf("decoding candidate for %s failed: %v", *e.ObjectID, err)
+			}
+			candidates[*e.ObjectID] = candidate
+		}
+		if e.Kind == drain.RefusalKind || strings.Contains(e.Kind, "hold") {
+			t.Fatalf("successful spend run recorded refusal or hold event %s", e.Kind)
+		}
+	}
+	if len(dispatched) != 2 || len(candidates) != 2 {
+		t.Fatalf("dispatches=%d candidates=%d, want two of each; dispatches=%v candidates=%v", len(dispatched), len(candidates), dispatched, candidates)
+	}
+	finished := map[string]bool{}
+	for _, e := range log {
+		if e.Kind == run.FinishKind && e.ObjectID != nil {
+			finished[*e.ObjectID] = true
+		}
+	}
+	if len(finished) != 2 {
+		t.Fatalf("finished %d distinct runs, want two: %v", len(finished), finished)
+	}
+	for runID := range dispatched {
+		candidate, ok := candidates[runID]
+		if !ok || !finished[runID] || candidate.RunID != runID || candidate.ItemID == "" || candidate.ItemID != dispatched[runID] {
+			t.Fatalf("run %s is not joined to its dispatch item and finished candidate: dispatch_item=%q candidate=%+v finished=%v", runID, dispatched[runID], candidate, finished[runID])
+		}
+		body, err := exec.Command("git", "-C", f.root, "show", candidate.HeadSHA+":candidate.txt").Output()
+		if err != nil {
+			t.Fatalf("reading candidate.txt at recorded head %s for %s failed: %v", candidate.HeadSHA, runID, err)
+		}
+		if !strings.Contains(string(body), runID) {
+			t.Fatalf("candidate.txt at %s for %s contains %q, want its run ID", candidate.HeadSHA, runID, body)
+		}
+	}
+	landings := map[string]string{}
+	s, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatalf("opening fixture store for landings failed: %v", err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT run_id, item_id FROM landings WHERE result='landed'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var runID, itemID string
+			if err := rows.Scan(&runID, &itemID); err != nil {
+				return err
+			}
+			landings[runID] = itemID
+		}
+		return rows.Err()
+	}); err != nil {
+		s.Close()
+		t.Fatalf("reading landing records failed: %v", err)
+	}
+	s.Close()
+	if len(landings) != 2 {
+		t.Fatalf("recorded %d landings, want two: %v", len(landings), landings)
+	}
+	for runID, candidate := range candidates {
+		if itemID, ok := landings[runID]; !ok || itemID != candidate.ItemID {
+			t.Fatalf("run %s candidate item %s does not match landing item %s (present=%v)", runID, candidate.ItemID, itemID, ok)
+		}
+	}
 	if countMatching(strings.Split(report.String(), "\n"), "spent 1000000 tokens, $3.000000") != 2 {
 		t.Fatalf("the loop did not print one spend line per run: %s", report.String())
 	}
@@ -1540,8 +1629,9 @@ printf 'RESULT: done\n'`)
 // refusalEvent is one `drain.refusal` the loop appended: the run it names and the step that
 // refused it.
 type refusalEvent struct {
-	runID string
-	step  string
+	runID  string
+	itemID string
+	step   string
 	// fixRunID and conflictPaths are the squash-conflict refusal's own fields. They are
 	// empty on every other step, so a case can join a conflict to the one fix run it
 	// staged without decoding the payload a second time.
@@ -1562,7 +1652,8 @@ func refusalsOf(t *testing.T, log []event.Event) []refusalEvent {
 		}
 		payload := eventPayload(t, e)
 		step, _ := payload["step"].(string)
-		refusal := refusalEvent{runID: *e.ObjectID, step: step}
+		itemID, _ := payload["item_id"].(string)
+		refusal := refusalEvent{runID: *e.ObjectID, itemID: itemID, step: step}
 		refusal.fixRunID, _ = payload["fix_run_id"].(string)
 		if raw, ok := payload["conflict_paths"].([]any); ok {
 			for _, entry := range raw {
@@ -1918,6 +2009,66 @@ printf 'RESULT: done\n'
 	if strings.Join(got.Items, ",") != "item_041,item_042" {
 		t.Fatalf("the repeated refusal names items %v, want both in the order they were refused", got.Items)
 	}
+	log := eventsOf(t, f.store)
+	runItems := map[string]string{}
+	for _, e := range log {
+		if e.Kind == "drain.started" && e.ObjectID != nil {
+			var started struct {
+				Decision struct {
+					ItemID string `json:"item_id"`
+				} `json:"decision"`
+			}
+			if err := json.Unmarshal(e.Payload, &started); err != nil {
+				t.Fatalf("decoding dispatch %s failed: %v", *e.ObjectID, err)
+			}
+			runItems[*e.ObjectID] = started.Decision.ItemID
+		}
+	}
+	refusals := refusalsOf(t, log)
+	fenceRuns := map[string]map[string]bool{}
+	noOps := 0
+	for _, refusal := range refusals {
+		if refusal.step == drain.RefusalNoOp {
+			noOps++
+		}
+		if refusal.step != drain.RefusalFence {
+			t.Fatalf("run %s was refused at %s, want only fence refusals", refusal.runID, refusal.step)
+		}
+		itemID := runItems[refusal.runID]
+		if itemID == "" || refusal.itemID != itemID {
+			t.Fatalf("fence refusal run %s has dispatch item %q and refusal item %q", refusal.runID, itemID, refusal.itemID)
+		}
+		if fenceRuns[itemID] == nil {
+			fenceRuns[itemID] = map[string]bool{}
+		}
+		fenceRuns[itemID][refusal.runID] = true
+	}
+	if noOps != 0 || len(refusals) != 4 || len(fenceRuns) != 2 {
+		t.Fatalf("refusals=%d no-ops=%d item fence runs=%v, want four fence refusals, zero no-ops and two items", len(refusals), noOps, fenceRuns)
+	}
+	for _, itemID := range []string{"item_041", "item_042"} {
+		if len(fenceRuns[itemID]) != 2 {
+			t.Fatalf("%s has %d distinct fence runs, want two: %v", itemID, len(fenceRuns[itemID]), fenceRuns[itemID])
+		}
+	}
+	if len(fenceRuns) != 2 {
+		t.Fatalf("fence refusals name unexpected items: %v", fenceRuns)
+	}
+	storeRead, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatalf("opening fixture store for landings failed: %v", err)
+	}
+	landings := 0
+	if err := storeRead.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM landings WHERE result='landed'`).Scan(&landings)
+	}); err != nil {
+		storeRead.Close()
+		t.Fatalf("reading landing count failed: %v", err)
+	}
+	storeRead.Close()
+	if landings != 0 {
+		t.Fatalf("recorded %d landings, want zero", landings)
+	}
 	line := drain.RepeatedRefusalLine(result)
 	for _, want := range []string{
 		"every one of its 4 candidate(s) was refused",
@@ -1929,8 +2080,8 @@ printf 'RESULT: done\n'
 			t.Fatalf("the repeated-refusal line does not say %q: %s", want, line)
 		}
 	}
-	if !strings.Contains(report.String(), "repeated-refusal") {
-		t.Fatalf("the loop's report does not name the repeated refusal: %s", report.String())
+	if !strings.Contains(report.String(), "repeated-refusal") || !strings.Contains(report.String(), line) {
+		t.Fatalf("the loop's report does not print the complete repeated-refusal line %q: %s", line, report.String())
 	}
 	// The record carries the same report, so a reader who arrives after the terminal is
 	// gone can still tell a drain that never landed from one that was unlucky.
@@ -1943,8 +2094,19 @@ printf 'RESULT: done\n'
 	if !ok {
 		t.Fatalf("the loop's record carries no repeated_refusal: %v", payload)
 	}
-	if kept["candidates"] != float64(4) {
-		t.Fatalf("the recorded repeated refusal names %v candidates, want 4", kept["candidates"])
+	if kept["candidates"] != float64(4) || kept["rejected"] != float64(4) || kept["ticks"] != float64(result.Ticks) {
+		t.Fatalf("the recorded repeated refusal is candidates=%v rejected=%v ticks=%v, want 4, 4 and %d", kept["candidates"], kept["rejected"], kept["ticks"], result.Ticks)
+	}
+	keptSteps, ok := kept["steps"].(map[string]any)
+	if !ok || keptSteps[drain.RefusalFence] != float64(4) || len(keptSteps) != 1 {
+		t.Fatalf("the recorded refusal steps are %v, want only fence=4", kept["steps"])
+	}
+	keptItems, ok := kept["items"].([]any)
+	if !ok || len(keptItems) != 2 || keptItems[0] != "item_041" || keptItems[1] != "item_042" {
+		t.Fatalf("the recorded repeated-refusal items are %v, want item_041 then item_042", kept["items"])
+	}
+	if kept["ticks"] != float64(result.Ticks) || kept["tokens"] != float64(got.Tokens) || kept["spend_usd"] != got.SpendUSD {
+		t.Fatalf("the persisted report window/spend is ticks=%v tokens=%v spend=%v, want %d/%d/%f", kept["ticks"], kept["tokens"], kept["spend_usd"], result.Ticks, got.Tokens, got.SpendUSD)
 	}
 }
 
