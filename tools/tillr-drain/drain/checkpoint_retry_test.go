@@ -1226,6 +1226,103 @@ func TestPassPlansModeAllowsCheckpointRestartWhilePlanning(t *testing.T) {
 	}
 }
 
+func TestReadPassPlansStore650ItemsReleasesFenceForCheckpoint(t *testing.T) {
+	ids := make([]string, 650)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("item-plan-%04d", i)
+	}
+	f := newRefusalLoopFixtureWithLanes(t, 2, ids...)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return now }
+	ctx := context.Background()
+	s, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var versions map[string]string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		schema, err := readVersionSchema(r)
+		if err != nil {
+			return err
+		}
+		versions, err = readAllItemContentVersions(r, schema)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	for _, id := range ids {
+		l.held[id] = heldItem{reason: ReasonStagingFailed, at: now, contentVersion: versions[id]}
+	}
+	l.mu.Unlock()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	startedHook := func() {
+		select {
+		case <-entered:
+			return
+		default:
+			close(entered)
+			<-release
+		}
+	}
+	readPassPlansReadStarted.Store(&startedHook)
+	defer readPassPlansReadStarted.Store(nil)
+	var durationMu sync.Mutex
+	var durations []time.Duration
+	finishedHook := func(d time.Duration) {
+		durationMu.Lock()
+		durations = append(durations, d)
+		durationMu.Unlock()
+	}
+	readPassPlansReadFinished.Store(&finishedHook)
+	defer readPassPlansReadFinished.Store(nil)
+
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+	checkpointDone := make(chan error, 1)
+	planDone := make(chan error, 1)
+	go func() {
+		var plans []plannedApplication
+		var leases []LaneLease
+		planDone <- l.readPassPlansStore(ctx, s, now, "", nil, &plans, &leases, nil)
+	}()
+	<-entered
+	writeMetaFrameForTest(t, f.storePath, "pass-plans-650-restart")
+	now = now.Add(CheckpointInterval)
+	go func() { checkpointDone <- l.checkpointIfDue(ctx) }()
+	// Let the keeper close its fence while the planner's first read still owns a lease.
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	if err := <-checkpointDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-planDone; err != nil {
+		t.Fatal(err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("checkpoint cycles = %+v, want one restarted cycle with no fence timeout", cycles)
+	}
+	durationMu.Lock()
+	defer durationMu.Unlock()
+	if len(durations) == 0 {
+		t.Fatal("readPassPlansStore recorded no read transactions")
+	}
+	for i, d := range durations {
+		if d >= 200*time.Millisecond {
+			t.Errorf("read transaction %d held the read fence for %v, want < 200ms; all %v", i+1, d, durations)
+		}
+	}
+}
+
 func TestCollectIdleWorktreesAllowsCheckpointRestartWhileScanning(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-1")
 	if err := os.MkdirAll(filepath.Join(f.laneRoot, "item-1"), 0o755); err != nil {

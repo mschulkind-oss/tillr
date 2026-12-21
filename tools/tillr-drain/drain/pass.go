@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -1470,8 +1471,25 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return fn(r) }, r, at, onlyItem, refs, plans, leases, wtSnap)
 }
 
+var (
+	readPassPlansReadStarted  atomic.Pointer[func()]
+	readPassPlansReadFinished atomic.Pointer[func(time.Duration)]
+)
+
 func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
-	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return s.ReadTx(ctx, fn) }, nil, at, onlyItem, refs, plans, leases, wtSnap)
+	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error {
+		return s.ReadTx(ctx, func(r *store.Reader) error {
+			if hook := readPassPlansReadStarted.Load(); hook != nil {
+				(*hook)()
+			}
+			started := time.Now()
+			err := fn(r)
+			if hook := readPassPlansReadFinished.Load(); hook != nil {
+				(*hook)(time.Since(started))
+			}
+			return err
+		})
+	}, nil, at, onlyItem, refs, plans, leases, wtSnap)
 }
 
 func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
@@ -1488,6 +1506,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	var declaredDef definition.Definition
 	var needLiveProcs bool
 	var hasQueueNodes bool
+	var holds *localHoldSnapshot
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		observed := append([]string(nil), l.lanes()...)
@@ -1531,14 +1550,12 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		// The loop's own holds go to the planner, so it holds those items before it offers
 		// lanes rather than having a lane it gave one overridden below and left unused.
 		loopHolds := map[string]string{}
-		l.mu.Lock()
-		heldIDs := make([]string, 0, len(l.held))
-		for id := range l.held {
-			heldIDs = append(heldIDs, id)
+		holds, err = l.readLocalHoldSnapshot(r)
+		if err != nil {
+			return err
 		}
-		l.mu.Unlock()
-		for _, id := range heldIDs {
-			reason, held, err := l.heldFor(r, id)
+		for id := range holds.holds {
+			reason, held, err := holds.heldFor(id)
 			if err != nil {
 				return err
 			}
@@ -1602,6 +1619,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	}); err != nil {
 		return err
 	}
+	l.applyLocalHoldSnapshot(holds)
 	if earlyReturn {
 		return nil
 	}
@@ -1737,7 +1755,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			}
 		}
 		for i := range decisions {
-			reason, held, err := l.heldFor(r, decisions[i].ItemID)
+			reason, held, err := holds.heldFor(decisions[i].ItemID)
 			if err != nil {
 				return err
 			}
