@@ -94,22 +94,26 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 			f := newLoopFixture(t, stub(t, "adapter", adapter))
 			syncLandingItem(t, f, landingItemDefinition)
 			before := landingCriteria(t, f.store)
+			if len(before) != 2 || before[0].ID != "c1" || before[1].ID != "c2" {
+				t.Fatalf("missing fixture criteria: %+v", before)
+			}
 			verdict := fmt.Sprintf("tillr-loop verdict --root %q --tillr-item %q", f.root, sibling(t, "item"))
 			land := always(t, "land", 1)
 			// A refused landing goes back to its worker with the evidence; the second,
 			// identical refusal is a repeat, and with no design seat in the fixture's
 			// policy it waits on the whale.
-			step, reason := drain.RefusalLand, drain.ReasonConflictWhale
+			step, trip := drain.RefusalLand, ""
 			if conflict {
 				envelope := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 				land = conflictLandScript(t, f.root, envelope, envelope, 1)
-				step, reason = drain.RefusalConflict, drain.ReasonConflictWhale
+				step, trip = drain.RefusalConflict, "attempts"
 			}
 			stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "base.txt"}}}
+			budget := &conflictBudgetStager{Stager: stage, storePath: f.store}
 			steps := f.steps(t, always(t, "gate", 0), land, verdict)
 			loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 				Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-				Policy: f.policy, Steps: steps, Stage: stage, Now: steps.Now, Report: os.Stderr,
+				Policy: f.policy, Steps: steps, Stage: budget, Now: steps.Now, Report: os.Stderr,
 				QuestionsCmd: strings.Fields(indexStub(t, map[string]any{"path": "docs/work.md", "questions": []any{}})),
 			})
 			if err != nil {
@@ -131,39 +135,38 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 			refusals := refusalsOf(t, events)
 			want := 2
 			if conflict {
-				// Original run, conflict-fix run on the moved trunk, returned run, then
-				// the fresh restart from the current trunk (D-JL12) which conflicts again
-				// and parks for the owner.
+				// Original run, two returned runs, then the fresh attempt from the
+				// current trunk (D-JL12). Its conflict parks for the whale and trips the breaker.
 				want = 4
 			}
 			if len(refusals) != want {
 				t.Fatalf("refusals=%+v", refusals)
 			}
-			for _, r := range refusals {
-				if r.step != step {
-					t.Fatalf("refusal=%+v want step %s", r, step)
+			if result.Landed != 0 || result.Dispatched != want || len(stage.specs) != want {
+				t.Fatalf("landed %d, dispatched %d, staged %d; want no landing and %d runs", result.Landed, result.Dispatched, len(stage.specs), want)
+			}
+			for i, r := range refusals {
+				if r.step != step || r.runID != stage.specs[i].RunID {
+					t.Fatalf("refusal=%+v want step %s for %s", r, step, stage.specs[i].RunID)
 				}
 			}
-			if result.Dispatched != want || !strings.Contains(result.Detail, "item-landing ("+reason+")") {
-				t.Fatalf("missing landing hold: %+v", result)
+			charges := []conflictCharge{{0, 0, drain.ReasonReady}}
+			for i := 1; i < want; i++ {
+				charges = append(charges, conflictCharge{i, i, drain.ReasonReturned})
 			}
+			budget.requireCharges(t, charges)
+			requireLandingConflictHold(t, f, steps.Now(), result, "item-landing", refusals[want-1].runID, want, trip)
 			if conflict {
-				var specs []drain.StageSpec
-				byRun := map[string]int{}
-				for _, sp := range stage.specs {
-					if idx, ok := byRun[sp.RunID]; ok {
-						specs[idx] = sp
-						continue
-					}
-					byRun[sp.RunID] = len(specs)
-					specs = append(specs, sp)
-				}
-				if len(specs) != 4 || specs[1].Returned == nil || specs[1].Returned.Cause != drain.RefusalConflict || specs[3].Conflict != nil || refusals[0].fixRunID != "" {
-					t.Fatalf("conflict repair changed: %+v %+v", result, specs)
+				returned, restarted := stage.specs[1], stage.specs[3]
+				if returned.Returned == nil || returned.Returned.Cause != drain.RefusalConflict || restarted.Conflict != nil || restarted.Returned == nil || !restarted.Returned.Restart || refusals[0].fixRunID != "" {
+					t.Fatalf("conflict repair changed: %+v %+v", result, stage.specs)
 				}
 			}
 			syncLandingItem(t, f, strings.ReplaceAll(landingItemDefinition, "requirement", "revised requirement"))
 			after := landingCriteria(t, f.store)
+			if len(after) != len(before) {
+				t.Fatalf("sync changed criterion count: before=%+v after=%+v", before, after)
+			}
 			for i, c := range after {
 				if c.State != before[i].State || !strings.Contains(c.Text, "revised requirement") {
 					t.Fatalf("sync did not revise unjudged criterion: %+v", after)

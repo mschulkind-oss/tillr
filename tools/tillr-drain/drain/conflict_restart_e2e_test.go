@@ -45,15 +45,14 @@ func (s *briefCapturingStager) Stage(ctx context.Context, spec drain.StageSpec) 
 // TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOwner tests
 // D-JL12 end-to-end through Loop.Run with a two-stage workflow (plan -> build) and real
 // LaneStager brief rendering:
-//   - stage 2 (build) hits squash-conflict on moved trunk -> -cfix -> squash-conflict ->
-//     returned -> squash-conflict (second identical conflict);
+//   - stage 2 (build) hits squash-conflict on moved trunk, then two returned build
+//     runs conflict with identical evidence;
 //   - the loop discards the candidate, resets the lane to trunk, and the planner dispatches
 //     a fresh attempt starting at stage 1 (plan), whose rendered brief carries body_ref,
 //     states the earlier attempt conflicted twice, names base.txt, and omits conflict-fix
 //     instructions and markers;
-//   - when the fresh attempt conflicts again at landing, the loop parks the item for the
-//     the whale (conflict-whale) with no further dispatch, even though body_ref and a design
-//     seat are present.
+//   - the fresh attempt's conflict parks for the whale even with a body_ref and design
+//     seat present, while the fourth charge makes the breaker the binding hold.
 func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOwner(t *testing.T) {
 	adapter := stub(t, "adapter", counting+`case "$TILLR_RUN_ID" in
  *-n1)
@@ -116,6 +115,7 @@ esac
 		limit: 9,
 		stop:  cancel,
 	}
+	budget := &conflictBudgetStager{Stager: stage, storePath: f.store}
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		ExitWhenDrained: true,
@@ -126,7 +126,7 @@ esac
 		Lanes:           []string{"lane-1"},
 		Policy:          f.policy,
 		Steps:           steps,
-		Stage:           stage,
+		Stage:           budget,
 		Now:             steps.Now,
 		Report:          os.Stderr,
 	})
@@ -140,11 +140,11 @@ esac
 
 	// Expected dispatches:
 	// 0: attempt 1 stage 1 (plan)
-	// 1: attempt 1 stage 2 (build) -> squash-conflict on moved trunk (returned as RefusalConflict)
+	// 1: attempt 1 stage 2 (build) -> squash-conflict on moved trunk
 	// 2: attempt 2 stage 2 (build, in-place repair per D-TCC2) -> squash-conflict (base == trunk, no markers)
 	// 3: attempt 3 stage 2 (build, in-place repair) -> squash-conflict (identical to 2 -> restart!)
 	// 4: fresh restart stage 1 (plan)
-	// 5: fresh restart stage 2 (build) -> squash-conflict -> conflict-owner park!
+	// 5: fresh restart stage 2 (build) -> fourth squash-conflict (whale park and breaker hold)
 	if len(stage.specs) != 6 {
 		var ids []string
 		for _, sp := range stage.specs {
@@ -166,8 +166,8 @@ esac
 	if restartPlan.Node == nil || restartPlan.Node.ID != "plan" || restartPlan.Node.Seat != "plan" {
 		t.Fatalf("restarted run did not start at first stage (plan): %+v", restartPlan.Node)
 	}
-	if restartPlan.Conflict != nil || strings.HasSuffix(restartPlan.RunID, "-cfix") {
-		t.Fatalf("restarted run was staged as conflict-fix: %+v", restartPlan)
+	if restartPlan.Conflict != nil || strings.HasSuffix(restartPlan.RunID, "-cfix") || restartPlan.Returned == nil || !restartPlan.Returned.Restart || restartPlan.Returned.RunID != stage.specs[3].RunID {
+		t.Fatalf("restarted run was not staged from the repeated conflict: %+v", restartPlan)
 	}
 	restartBrief := stage.briefs[4]
 	if !strings.Contains(restartBrief, "docs/work.md#work") {
@@ -190,7 +190,23 @@ esac
 			t.Fatalf("restarted brief contains forbidden conflict-fix text %q:\n%s", forbidden, restartBrief)
 		}
 	}
-	if !strings.Contains(result.Detail, fmt.Sprintf("item-041 (%s)", drain.ReasonConflictWhale)) {
-		t.Fatalf("fresh attempt conflict did not park for whale: %s", result.Detail)
+	refusals := refusalsOf(t, eventsOf(t, f.store))
+	conflictingStages := []int{1, 2, 3, 5}
+	if result.Landed != 0 || len(refusals) != len(conflictingStages) {
+		t.Fatalf("landed %d, refusals %+v; want no landing and four build conflicts", result.Landed, refusals)
 	}
+	for i, idx := range conflictingStages {
+		if r := refusals[i]; r.step != drain.RefusalConflict || r.runID != stage.specs[idx].RunID {
+			t.Fatalf("refusal %+v does not match build run %s", r, stage.specs[idx].RunID)
+		}
+	}
+	budget.requireCharges(t, []conflictCharge{
+		{0, 0, drain.ReasonReady},
+		{1, 0, "workflow-next-node"},
+		{1, 1, drain.ReasonReturned},
+		{2, 2, drain.ReasonReturned},
+		{3, 3, drain.ReasonReturned},
+		{4, 3, "workflow-next-node"},
+	})
+	requireLandingConflictHold(t, f, steps.Now(), result, "item-041", stage.specs[5].RunID, 4, "attempts")
 }
