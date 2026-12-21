@@ -346,6 +346,15 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
+			name:        "tillr-drain/internal/stager read-only split brief tests read both shipped brief templates",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/internal/stager",
+			activeTests: []string{"TestReadOnlySplitBriefOmitsCommitBoilerplateInBothTemplates"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters/git-lean/brief-template.md"),
+				filepath.Join(repoRoot, "tools/tillr-run/backends/brief-template.md"),
+			},
+		},
+		{
 			name:        "tillr-drain/internal/reviewcheck design-style test reads config/tillr/compliance",
 			importPath:  "github.com/mschulkind-oss/tillr-drain/internal/reviewcheck",
 			activeTests: []string{"TestComplianceShippedDesignStyleEnforcesWalkthroughAndProse"},
