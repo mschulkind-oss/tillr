@@ -42,10 +42,7 @@ func ReadCutoff(ctx context.Context, storePath string) (CutoffState, error) {
 
 // ReadCutoffFromReader reads the milestone cutoff inside an existing read transaction.
 func ReadCutoffFromReader(r *store.Reader, out *CutoffState) error {
-	if err := heavy.ReadCutoffFromReader(r, out); err != nil {
-		return err
-	}
-	return refreshOpenMilestoneCutoff(r, out.Cutoff)
+	return heavy.ReadCutoffFromReader(r, out)
 }
 
 // SetCutoff resolves target (item ID, synced ## milestone heading/prefix, or rank
@@ -258,22 +255,6 @@ ORDER BY CASE WHEN rank GLOB 'r-*' THEN 0 ELSE 1 END, rank DESC, item_id DESC LI
 		milestone,
 	).Scan(&itemID, &rank)
 	return itemID, rank, err
-}
-
-func refreshOpenMilestoneCutoff(r *store.Reader, cutoff *MilestoneCutoff) error {
-	if cutoff == nil || cutoff.Kind != "milestone" || cutoff.Milestone == "" {
-		return nil
-	}
-	itemID, rank, err := openMilestoneBoundary(r, cutoff.Milestone)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	cutoff.ItemID = itemID
-	cutoff.Rank = rank
-	return nil
 }
 
 func matchMilestoneHeading(milestones []string, norm string) (string, error) {

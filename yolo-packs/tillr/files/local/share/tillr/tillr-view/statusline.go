@@ -277,7 +277,9 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			return err
 		}
 
-		out.RunningLanes = len(running.Active)
+		// The statusline target is the ordinary worker limit. Examinations and
+		// separately configured roles must not inflate or exhaust that count.
+		out.RunningLanes = running.Lanes.Ordinary.Leased
 		if maxLanes > 0 && len(running.Active) > 0 {
 			n := len(running.Active)
 			if n > maxLanes {

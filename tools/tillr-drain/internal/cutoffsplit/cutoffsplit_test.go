@@ -32,6 +32,8 @@ func TestClassifyAboveCutoffOutcomes(t *testing.T) {
 		{"running", false, "", true, false, Running},
 		{"ready", false, "", false, false, Ready},
 		{"blocked", true, drainmodel.ReasonBlocked, false, false, Blocked},
+		{"agent limit", true, drainmodel.ReasonAgentLimit, false, false, CapacityWait},
+		{"no lane", true, drainmodel.ReasonNoLane, false, false, CapacityWait},
 		{"stuck hold", true, "conflict", false, false, Stuck},
 		{"declined dispatch", true, "dispatch scope", false, true, Stuck},
 		{"not due", true, drainmodel.ReasonNotDue, false, false, Skip},

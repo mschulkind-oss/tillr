@@ -545,6 +545,27 @@ func repeatingOutcome(call *repeatingCallView) string {
 	return fmt.Sprintf("%s: %s ×%d", repeatingCallCause, name, call.Streak)
 }
 
+func runningPoolForLane(lanes *runningLanes, laneID string) *runningLanePool {
+	switch {
+	case strings.HasPrefix(laneID, "triage-"):
+		return &lanes.Triage
+	case strings.HasPrefix(laneID, "express-"):
+		return &lanes.Express
+	default:
+		return &lanes.Ordinary
+	}
+}
+
+func runningPoolForRun(lanes *runningLanes, run runningRun) *runningLanePool {
+	if strings.HasPrefix(run.LaneID, "triage-") {
+		return &lanes.Triage
+	}
+	if strings.HasPrefix(run.LaneID, "express-") || run.Express {
+		return &lanes.Express
+	}
+	return &lanes.Ordinary
+}
+
 // buildRunningPayload projects the store's rows and the loop's record into the view's
 // three blocks. It is a pure function of its arguments so the projection can be tested
 // without a database.
@@ -571,20 +592,20 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		runsByID[run.RunID] = run
 	}
 	leasedLaneIDs := map[string]bool{}
+	countedLaneIDs := map[string]bool{}
 	for _, lane := range domain.lanes {
 		out.Lanes.Total++
-		pool := &out.Lanes.Ordinary
-		switch {
-		case strings.HasPrefix(lane.LaneID, "triage-"):
-			pool = &out.Lanes.Triage
-		case strings.HasPrefix(lane.LaneID, "express-"):
-			pool = &out.Lanes.Express
-		}
+		pool := runningPoolForLane(&out.Lanes, lane.LaneID)
 		pool.Total++
 		if lane.State == laneStateLeased {
 			out.Lanes.Leased++
-			pool.Leased++
 			leasedLaneIDs[lane.LaneID] = true
+			// An ordinary lease without expiry is an examination until an active
+			// worker is independently observed on that lane.
+			if pool != &out.Lanes.Ordinary || lane.LeasedUntilMS != nil {
+				pool.Leased++
+				countedLaneIDs[lane.LaneID] = true
+			}
 			continue
 		}
 		out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
@@ -641,17 +662,14 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		out.Active = append(out.Active, row)
 	}
 	for _, run := range out.Active {
-		if run.LaneID == "" || leasedLaneIDs[run.LaneID] {
+		if run.LaneID == "" || countedLaneIDs[run.LaneID] {
 			continue
 		}
-		leasedLaneIDs[run.LaneID] = true
-		switch {
-		case strings.HasPrefix(run.LaneID, "triage-"):
-			out.Lanes.Triage.Leased++
-		case strings.HasPrefix(run.LaneID, "express-") || run.Express:
-			out.Lanes.Express.Leased++
-		default:
-			out.Lanes.Ordinary.Leased++
+		countedLaneIDs[run.LaneID] = true
+		runningPoolForRun(&out.Lanes, run).Leased++
+		if !leasedLaneIDs[run.LaneID] {
+			leasedLaneIDs[run.LaneID] = true
+			out.Lanes.Leased++
 		}
 	}
 	for _, lane := range domain.lanes {
@@ -1626,22 +1644,29 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 	}
 	out.Active = kept
 
-	activeLanes := make(map[string]bool, len(out.Active))
+	activeLanes := make(map[string]runningRun, len(out.Active))
 	for _, r := range out.Active {
 		if r.LaneID != "" {
-			activeLanes[r.LaneID] = true
+			activeLanes[r.LaneID] = r
 		}
 	}
 
 	out.Lanes.Leased = 0
+	out.Lanes.Ordinary.Leased = 0
+	out.Lanes.Express.Leased = 0
+	out.Lanes.Triage.Leased = 0
+	out.Lanes.Examinations = 0
 	out.Lanes.Idle = []string{}
+	countedLanes := map[string]bool{}
 	for _, lane := range domain.lanes {
 		if lane.State != laneStateLeased {
 			out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
 			continue
 		}
-		if activeLanes[lane.LaneID] {
+		if active, ok := activeLanes[lane.LaneID]; ok {
 			out.Lanes.Leased++
+			runningPoolForRun(&out.Lanes, active).Leased++
+			countedLanes[lane.LaneID] = true
 			continue
 		}
 		laneOrphaned := seenOrphaned[lane.RunID] || dead[lane.RunID]
@@ -1663,6 +1688,20 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 			continue
 		}
 		out.Lanes.Leased++
+		pool := runningPoolForLane(&out.Lanes, lane.LaneID)
+		if pool == &out.Lanes.Ordinary && lane.LeasedUntilMS == nil {
+			out.Lanes.Examinations++
+		} else {
+			pool.Leased++
+		}
+		countedLanes[lane.LaneID] = true
+	}
+	for _, run := range out.Active {
+		if run.LaneID == "" || countedLanes[run.LaneID] {
+			continue
+		}
+		out.Lanes.Leased++
+		runningPoolForRun(&out.Lanes, run).Leased++
 	}
 
 	assignShortIDs(out.Active, out.Orphaned)

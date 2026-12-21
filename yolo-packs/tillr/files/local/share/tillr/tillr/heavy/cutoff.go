@@ -105,7 +105,10 @@ func resolveDynamicMilestoneCutoff(r *store.Reader, cutoff *MilestoneCutoff) err
 		}
 		var itemID, rank string
 		err := r.QueryRow(
-			`SELECT item_id, rank FROM items WHERE roadmap_milestone = ? AND rank != '' ORDER BY rank DESC, item_id DESC LIMIT 1`,
+			`SELECT item_id, rank FROM items
+WHERE roadmap_milestone = ? AND rank != ''
+  AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')
+ORDER BY CASE WHEN rank GLOB 'r-*' THEN 0 ELSE 1 END, rank DESC, item_id DESC LIMIT 1`,
 			cutoff.Milestone,
 		).Scan(&itemID, &rank)
 		if errors.Is(err, sql.ErrNoRows) {

@@ -79,6 +79,43 @@ func TestRunningCapacityIsReportedByRole(t *testing.T) {
 	}
 }
 
+func TestRunningSeparatesExaminationsFromWorkerCapacityAndStatusline(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES
+		('lane-3','leased',NULL,NULL),
+		('lane-4','leased',NULL,NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT OR REPLACE INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES('ordinary_lanes','4','operator',?,'owner')`, h.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Lanes.Ordinary.Leased != 1 || payload.Lanes.Examinations != 2 {
+		t.Fatalf("running capacity = %+v, want 1 ordinary worker and 2 examinations", payload.Lanes)
+	}
+
+	status, err := readStatusline(context.Background(), h.store, h.loopDir, h.laneRoot, "", h.now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.RunningLanes != 1 || status.TargetLanes != 4 {
+		t.Fatalf("statusline capacity = %d/%d, want 1/4", status.RunningLanes, status.TargetLanes)
+	}
+}
+
 func TestRunningHealthySessionLabelsPriorRepeatedStopsHistorical(t *testing.T) {
 	h := newRunningHarness(t)
 	currentNow := h.now.Add(time.Hour)

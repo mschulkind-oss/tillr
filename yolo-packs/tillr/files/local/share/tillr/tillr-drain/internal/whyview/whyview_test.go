@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
@@ -44,6 +45,13 @@ func TestWhyRowMethodsAndSummaryString(t *testing.T) {
 	s := sum.String()
 	if !strings.Contains(s, "lanes 1/2 busy") || !strings.Contains(s, "held [blocked=2, no-lane=1]") {
 		t.Fatalf("Summary.String() = %q", s)
+	}
+
+	sum.AboveCutoff = &cutoffsplit.AboveCounts{CapacityWait: 2, StuckHeld: 1}
+	sum.BelowCutoff = &cutoffsplit.BelowCounts{Held: 3}
+	split := sum.String()
+	if !strings.Contains(split, "capacity wait 2") || !strings.Contains(split, "stuck 1") {
+		t.Fatalf("Summary.String() omitted capacity/stuck split: %q", split)
 	}
 }
 

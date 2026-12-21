@@ -34,7 +34,7 @@ func Classify(below, isHold bool, reason string, running, declined bool) Outcome
 	switch {
 	case below:
 		return Below
-	case isHold && reason == drainmodel.ReasonAgentLimit:
+	case isHold && (reason == drainmodel.ReasonAgentLimit || reason == drainmodel.ReasonNoLane):
 		return CapacityWait
 	case declined:
 		return Stuck

@@ -2084,9 +2084,9 @@ func markWhyRowBehindCutoff(row *WhyRow) {
 	}
 }
 
-// releaseGoal states the active milestone cutoff for the summary banner. The drain is stalled
-// above the cutoff when nothing runs or is ready there and holds or blocks remain; the primary
-// blocker is then the first stuck item by ID with the reason it is held, or the blocked count.
+// releaseGoal states the active milestone cutoff for the summary banner. Capacity waits keep
+// the cutoff unreached without turning into broken holds; genuine holds or blocks stall it and
+// name the first stuck item or the blocked count.
 func releaseGoal(rm heavy.CutoffState, above *cutoffsplit.AboveCounts, rows []WhyRow) *WhyGoal {
 	if rm.Cutoff == nil || above == nil {
 		return nil
@@ -2095,6 +2095,8 @@ func releaseGoal(rm heavy.CutoffState, above *cutoffsplit.AboveCounts, rows []Wh
 	switch {
 	case above.Running > 0 || above.Ready > 0:
 		g.State = "progressing"
+	case above.CapacityWait > 0:
+		g.State = "waiting for capacity"
 	case above.StuckHeld > 0 || above.Blocked > 0:
 		g.State = "stalled"
 		if top := above.TopStuck(1); len(top) > 0 {

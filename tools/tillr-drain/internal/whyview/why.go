@@ -253,7 +253,7 @@ func (s WhySummary) String() string {
 		line = s.Goal.Line() + "\n" + line
 	}
 	if s.AboveCutoff != nil && s.BelowCutoff != nil {
-		line += fmt.Sprintf("\ncutoff split: above cutoff [running %d, ready %d, stuck %d, blocked %d]; below cutoff [held %d]", s.AboveCutoff.Running, s.AboveCutoff.Ready, s.AboveCutoff.StuckHeld, s.AboveCutoff.Blocked, s.BelowCutoff.Held)
+		line += fmt.Sprintf("\ncutoff split: above cutoff [running %d, ready %d, capacity wait %d, stuck %d, blocked %d]; below cutoff [held %d]", s.AboveCutoff.Running, s.AboveCutoff.Ready, s.AboveCutoff.CapacityWait, s.AboveCutoff.StuckHeld, s.AboveCutoff.Blocked, s.BelowCutoff.Held)
 		if banner := s.AboveCutoff.Banner(); banner != "" {
 			line += "\n" + banner
 		}
