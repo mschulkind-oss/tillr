@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,20 @@ const receiptExecutionBudget = 180 * time.Second
 // ownedJoinGrace bounds how long a cancelled execution may take to join its owned work
 // (active transitions) before teardown reports it and proceeds to join workers and examinations.
 const ownedJoinGrace = 30 * time.Second
+
+type receiptBudgetBlock struct {
+	started      chan struct{}
+	finished     chan struct{}
+	startedOnce  sync.Once
+	finishedOnce sync.Once
+}
+
+func (b *receiptBudgetBlock) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	b.startedOnce.Do(func() { close(b.started) })
+	<-ctx.Done()
+	b.finishedOnce.Do(func() { close(b.finished) })
+	return run.Record{}, "", ctx.Err()
+}
 
 func TestReceiptBudgetsFitShardTimeout(t *testing.T) {
 	if receiptExecutionBudget >= goShardTimeout/2 {
@@ -117,11 +132,22 @@ func TestExecuteReceiptReturnsAtItsBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &receiptAdapter{t: t, tools: buildRecoveryLandingTools(t), runner: continuationRunBin(t), fixture: c}
-	const budget = 2 * time.Second
+	block := &receiptBudgetBlock{started: make(chan struct{}), finished: make(chan struct{})}
+	a := &receiptAdapter{t: t, tools: buildRecoveryLandingTools(t), runner: continuationRunBin(t), fixture: c, budgetBlock: block}
+	const budget = 10 * time.Second
 	r, _ := executeReceiptWithin(t, budget, a, c, receiptManifest(t), nil)
 	if a.l == nil {
 		t.Fatal("budget fired before Start built the loop")
+	}
+	select {
+	case <-block.started:
+	default:
+		t.Fatal("execution returned before owned work reached the blocking step")
+	}
+	select {
+	case <-block.finished:
+	default:
+		t.Fatal("execution returned before the blocked owned work observed cancellation")
 	}
 	if r.Outcome == "pass" {
 		t.Fatalf("execution passed within %s; the budget did not bound it", budget)

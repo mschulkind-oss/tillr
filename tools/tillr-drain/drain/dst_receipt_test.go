@@ -168,6 +168,13 @@ func executeReceiptWithin(t *testing.T, budget time.Duration, a *receiptAdapter,
 				t.Errorf("driver: teardown: %v", err)
 			}
 		}
+		if a.budgetBlock != nil {
+			select {
+			case <-a.budgetBlock.finished:
+			case <-time.After(ownedJoinGrace):
+				t.Errorf("driver: blocked owned work did not finish cancellation")
+			}
+		}
 	}()
 	raw, err := json.Marshal(c)
 	if err != nil {
@@ -292,6 +299,7 @@ type receiptAdapter struct {
 	result          LoopResult
 	turn            int
 	plans           func(*testing.T, *Loop) []plannedApplication
+	budgetBlock     *receiptBudgetBlock
 }
 
 func (a *receiptAdapter) Start(ctx context.Context) (dst.Observation, error) {
@@ -351,6 +359,22 @@ func (a *receiptAdapter) Step(ctx context.Context, act dst.Action) (dst.Observat
 		a.decision = dispatchContinuation(ctx, t, f, a.l, a.steps, p, command, false, keepWorkflow)
 		a.p.runID = a.decision.RunRequest.RunID
 		facts.AppliedWorkflow = a.decision.Workflow != nil
+		if a.budgetBlock != nil {
+			runCtx, cancel := context.WithCancel(ctx)
+			id := a.decision.RunRequest.RunID
+			a.l.mu.Lock()
+			a.l.active[id] = true
+			a.l.activeCancels[id] = cancel
+			a.l.mu.Unlock()
+			go func() {
+				_, _, _ = a.budgetBlock.Run(runCtx, *a.decision.RunRequest)
+				a.l.pushCompletion(runCompletion{id: id, itemID: d.ItemID, laneID: d.LaneID, step: "run"})
+			}()
+			_, _, err = a.budgetBlock.Run(ctx, *a.decision.RunRequest)
+			if err != nil {
+				return o, err
+			}
+		}
 	case "examine-first":
 		if err := settleContinuationWithin(ctx, a.l, &LoopResult{}); err != nil {
 			return o, err

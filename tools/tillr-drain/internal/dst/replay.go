@@ -128,6 +128,8 @@ func ReplayAgainst(ctx context.Context, c Case, a Adapter, enabled Enabled, chec
 		r.Setup, err = a.Start(ctx)
 		if err != nil {
 			r = r.fail("setup", "start", err.Error())
+		} else if ctxErr := ctx.Err(); ctxErr != nil {
+			r = r.fail("driver", "context", ctxErr.Error())
 		} else if r.Setup.Barrier == "" {
 			r = r.fail("unverified", "barrier", "missing setup")
 		}
