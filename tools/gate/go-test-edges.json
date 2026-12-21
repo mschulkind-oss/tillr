@@ -1137,11 +1137,15 @@
       "github.com/mschulkind-oss/tillr-gate"
     ],
     "read_tests": {
+      ".githooks/": [
+        "TestNoPythonCleanRepoPasses"
+      ],
       "goldfish.json": [
         "TestGoldfishManifestValid"
       ]
     },
     "reads": [
+      ".githooks/",
       ".gitignore",
       ".justfile",
       ".tillr.toml",
