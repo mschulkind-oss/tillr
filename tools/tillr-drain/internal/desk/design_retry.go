@@ -108,7 +108,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		}
 	}
 	circuitHeld := false
-	if c.Status == "raised" {
+	if c.Status == "raised" || c.Status == "answered" {
 		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{req.ItemID})
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
@@ -135,6 +135,11 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		// holds. The retry is the operator's explicit authorization: its design retry event
 		// starts a fresh breaker generation, so the raised conflict dispatches the design seat
 		// on the next pass.
+	case c.Status == "answered" && circuitHeld:
+		// The retry circuit breaker holds the item on an answered conflict (its answer
+		// stands, so the design seat is not dispatched again). The retry is the operator's
+		// explicit authorization: its design retry event starts a fresh breaker generation,
+		// and the answer is kept, so the build dispatches from it on the next pass.
 	case c.Status == "awaiting" || c.Status == "raised":
 		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
 		if err != nil {
@@ -189,10 +194,12 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		RequestedAt:      at,
 		ReraisesConflict: c.ConflictID,
 	}
-	c.Text += "\n\n" + req.By + " raised the conflict again after design run " + req.RunID + " (tillr drain retry): " + req.Why + ". The design seat gets one more design run; the owner decides again only if it objects naming the owner."
-	c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
-	if err := item.RecordConflict(tx, c, at); err != nil {
-		return nil, drainmodel.Internalf("raising conflict %s for %q: %v", c.ConflictID, req.ItemID, err)
+	if c.Status != "answered" {
+		c.Text += "\n\n" + req.By + " raised the conflict again after design run " + req.RunID + " (tillr drain retry): " + req.Why + ". The design seat gets one more design run; the owner decides again only if it objects naming the owner."
+		c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+		if err := item.RecordConflict(tx, c, at); err != nil {
+			return nil, drainmodel.Internalf("raising conflict %s for %q: %v", c.ConflictID, req.ItemID, err)
+		}
 	}
 	body, err := json.Marshal(retry)
 	if err != nil {
