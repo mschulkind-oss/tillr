@@ -6,7 +6,7 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-22, 05:34 UTC (12:34 AM EST). `2da2805a` inspected, `c7144fbd` running. Batch 6 After and Batch 7 HELD.** Four of five contract checks pass. No worker activity for 40 minutes. The coordinator can assign [Batch 6d](#batch-6d-prove-the-same-tip) in parallel with the whale's admission review. Keep all remaining holds.
+**2026-12-22, 06:10 UTC (1:10 AM EST). `1b57e063` running. CLEARED WITH FOLLOW-UPS.** Keep the drain working and prepare Batch 7. Hold only the timed trial. Four of five contract checks pass. The whale should investigate the closed backend now while the existing lane handles the [heavy failure](#batch-6d-prove-the-same-tip).
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not authorize a restart, a retry or a change to queue policy.
 
@@ -24,10 +24,9 @@ Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved
 
 **Fixed baseline, 2026-12-21, 02:20:45 to 03:20:45 UTC.** The [hour probe](recovery-plan-log.md#what-is-not-working--dated-evidence) found one generated repair and zero qualifying finals. There were 78 missed checkpoint restarts. The end snapshot had 650 open and one ready. Identify the changing builds by `drain.build-started` events 277013, 277385, 278489 and 280059. The [third trial](recovery-plan-log.md#trial-3-audit) still delivered only one of two.
 
-**Live pulse, 2026-12-22, 05:34:26 UTC.** Read [store events](recovery-plan-log.md#batch-6-baseline-and-deployment) through 347509. The last landing was 345043 at 04:49:16 and the last run finished at 345300 at 04:53:51. Counting `run.worker-started`, `run.finish` and `land.landing` over 345301 through 347509 returned zero.
+**[Live pulse](recovery-plan-log.md#throughput-after-the-roll), 2026-12-22, 06:08:46 UTC.** Four workers overlapped earlier. At 349665 two workers ran and one lane was reserved. Zero ready, 73 stuck and 24 blocked above cutoff. The last landing was 79 minutes earlier at 345043. Activity resumed, but none of the 32 starts since the build had delivered a landing. At 06:10 UTC eight alerts remained open, including the closed backend, proof lag and repeated refusals.
 
-- Duty decisions 347505 through 347509: zero ticket triage, seven watch alerts, five priority holds, zero ready or live. The first hold was `fixer-main-7dba79b4d04b` at rank `000`. Trunk duty requested a repair for the failures on `c7144fbd`. A zero triage count measures scheduler demand, not external ticket closure.
-- `SELECT rule_id FROM alert_episodes WHERE state='open' AND settlement_state!='settled'` found stalled cutoff, proof lag, refused repair, heavy fault, saved work, slow fast gate and failed run-ending call. Check the underlying subject before acting. The earlier cleanup fault and the latest completed red proof are different events.
+**Consumer pressure.** Four high-priority reports cover SQLite writer starvation, stale rebase receipts, repeated rebase conflicts and a stale lane reservation. The [planner decisions](recovery-plan-log.md#throughput-after-the-roll) identify three held requests, not a ready pair. Prioritize them over internal work under the [consumer ruling](../reference/operating-rulings.md#26-consumer-ticket-priority-and-tracked-open-questions).
 
 ## What We Have Tried
 
@@ -36,47 +35,38 @@ Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved
 | [Batches 1 through 4](recovery-plan-log.md#batch-4-verification) | Placement, recovery and honest status passed. [Checkpoint load](recovery-plan-log.md#full-checkpoint-hours) remains unmatched. | Helped |
 | [Batch 5](recovery-plan-log.md#batch-5f-verification) | Isolated fixtures and protected settlement. Integrated gate, drain and raw suites passed. | Helped |
 | [Batch 6](recovery-plan-log.md#batch-6-verification) and [6b](recovery-plan-log.md#batch-6b-verification) | Corrected priority and delivered a handoff. One assisted parent settled. No trial credit. | Helped |
-| [6c, task 87](recovery-plan-log.md#batch-6c-verification) | The exact read fixed foreground delivery under Landlock. The full check declaration still omits it. | Helped locally, failed integration |
-| Restart alone | Clean executable, different scenario revision, two red checks, still zero ready. | Ruled out as a release proof |
+| [6c](recovery-plan-log.md#batch-6c-verification) and [6d](recovery-plan-log.md#batch-6d-verification) | Aligned the foreground read and declaration. Guarded both writer lifetimes. All focused checks passed locally and under Landlock. Scenario, build and proof now name one tip. | Helped |
+| [Same-tip heavy proof](recovery-plan-log.md#removed-check-on-the-conflict-path) | One unrelated refusal assertion failed. The drain filed and started a repair. Green still lags. | Missed trial prerequisite |
 
-- [ ] **Batch 6c After, HELD 2026-12-22 UTC.** [Task 88](recovery-plan-log.md#batch-6c-verification) verified the foreground repair, attached comparison and unchanged 49 selectors. The gate declaration and writer stress checks failed. Scenario 346914 admitted `dda78c17`, build 346952 ran `c7144fbd`, and heavy 347386 ended red on that build with trunk at `2da2805a`. `refs/tillr/green` remained `f5b2a49a`.
-- [ ] **Batch 6 After, reassessed 2026-12-22 UTC.** The [one disposition](recovery-plan-log.md#batch-6b-verification) and priority replay stand. The whale supplied the $2 invocation separately. Event 344637 proves $0.119848 spent, not a numeric limit in the retry row. Preserve both records. Do not repeat the retry. Require the same-tip proof below.
+- [ ] **Batch 6 After, reassessed 2026-12-22 UTC.** Priority, attached delivery and [one assisted disposition](recovery-plan-log.md#batch-6d-verification) stand. The whale reported a $2 cap separately. The retry row still lacks the amount. Do not retry. **CLEARED WITH FOLLOW-UPS** for operations. Advance to Batch 7 preparation now. The trial remains **HELD**: a red proof and stale green ref cannot certify the version, and timing held work would measure admission delay instead of unattended delivery.
 
 ## Root Causes (Verified vs. Suspected)
 
 ### Verified
 
-- [Gate shard 2](recovery-plan-log.md#batch-6c-verification): the per-test input and whole-check `reads` disagree. Adding only the exact path to the latter cleared `TestCheckDeclarationsCoverSelectionInputs` on both paths.
-- [Drain shard 95 comparison](recovery-plan-log.md#batch-6c-verification): parallel forks can inherit either writer until exec. Closing the parent's descriptor does not close the child's copy. Protecting both windows removed both false failures under the same load.
-- [Admission](recovery-plan-log.md#why-there-is-no-ready-pair): a completed proof cannot release held work. Five rank `000` fixers are still blocked. A roll alone will not create an eligible pair.
+- [Task 91](recovery-plan-log.md#batch-6d-verification): withholding the whole-check read reproduces the declaration failure. Guarding both writer lifetimes reduced false writer detections from 12 locally and eight under Landlock to zero in 500 cases each.
+- [Admission](recovery-plan-log.md#throughput-after-the-roll): the operator closed the five old fixers. The new leading consumer requests need design work, backend recovery or a disposition on an unjudged run. A ready status bucket alone does not make a request dispatchable.
 
 ### Suspected
 
-The shard trace does not identify the child. If the same assertion fails with forks excluded throughout both writes, capture descriptor ownership and lease errors before proposing a production change. On another [cleanup fault](recovery-plan-log.md#suspected-with-a-way-to-disprove-each-claim), save supervisor exit, stderr and guard identity. Compare with and without restart. Never remove a live guard.
+[Shard 43](recovery-plan-log.md#removed-check-on-the-conflict-path) likely exposed a fixture problem. Suppressing the unchecked tip move reproduced the exact refusal. A verified move passed. The original trace cannot tell which tip the loop read. Capture run, base, actual tip, declaration reads and first refusal. If the loop blames the worker despite a verified removed check on a readable tip, treat that as a production defect.
 
 ## Next Batches
 
 ### Batch 6d: Prove the same tip
 
-**Wide-angle review, 2026-12-22 UTC.** This is the third correction after 6. Do not freeze the running drain or wait for another full proof to review admission. The whale should inspect the leading hold and outstanding alerts now under [existing release rules](#evaluation-protocol--stop-rules). Do not release, retry or change rank.
+- [x] **Before, 2026-12-22 UTC:** [Task 88](recovery-plan-log.md#batch-6c-verification) reproduced both assertions. Scenario, build and trunk differed.
+- [ ] **After, 2026-12-22 UTC:** [Tasks 89 through 91](recovery-plan-log.md#batch-6d-verification) passed both controls and pack parity with the same 49 selectors. Scenario 348133, clean build 348168, keeper and loop digest, proof start 348179 and trunk matched `1b57e063919c`. Event 349422 ended red. `refs/tillr/green` remained `f5b2a49a`. Leave this comparison open.
 
-The two test defects alone would justify follow-ups in parallel. **Hold the trial**, not normal operation: crediting this build would certify a revision other than the admitted one, and with zero ready it would measure idle time instead of delivery. Rolling again before integration would still leave both causes and no eligible pair.
+**Wide-angle decision after three corrections.** A fourth serial correction would delay consumers without freeing any of the three held requests. Keep the current roll and normal dispatch. The drain already owns the [heavy failure](recovery-plan-log.md#removed-check-on-the-conflict-path) through 349423 and 349456. Track that repair alongside consumer work under the [heavy-suite ruling](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable). Do not add a duplicate, quarantine, pause or reset.
 
-- [x] **Before, 2026-12-22 UTC:** [Task 88](recovery-plan-log.md#batch-6c-verification) reproduced both assertions on `2da2805a`. Of 500 stressed writer cases, 12 failed locally and eight under Landlock. The declaration failed both ways. The installed build was clean but did not match scenario admission or trunk.
-
-Tasks 89 and 90 own one file each. No production, sandbox, exclusion or policy changes. The coordinator integrates serially and syncs generated mirrors. Task 91 follows integration.
-
-| Task | Exclusive files | Finish condition |
-| --- | --- | --- |
-| 89. Complete the check declaration. | `tools/gate/checks/go-test-tillr-drain.json` | Add only `config/tillr/loops/watch-alert-response.json` to `reads`. Pass `TestCheckDeclarationsCoverSelectionInputs`, `TestEdgesFileHonestAndEnvRead` and `TestWhaleDutyActorAddressesForegroundHandoff` locally and in uncached Landlock. Withhold the declaration in an archive to reproduce 347290. Keep task 87's narrow edge. |
-| 90. Isolate the writer fixture. | `tools/tillr-drain/drain/relaunch_test.go` | In `TestOpenForWritingSeesAWriterAndNoReader` use the existing `syscall.ForkLock` read-lock pattern across initial creation and the explicit writer through close. Check the close error. Keep parallelism and immediate absent, reader-only, writer and post-close assertions. Pass alone and with the [500-case fork comparison](recovery-plan-log.md#batch-6c-verification) on both paths. No sleep, retry or weaker lease test. |
-| 91. Verify the integrated revision independently. | Read only: both files above, `tools/gate/go-test-edges.json`, `tools/gate/disabled-tests.json`, store, logs, executable and refs | Repeat [task 88](recovery-plan-log.md#batch-6c-verification), including attached comparison and task 86 from records only. Confirm `just pack-sync-test` and the same 49 selectors as `afa64dd1`. Verify the coordinator's scenario admission, clean restart, running digest and completed heavy proof as below. |
-
-- [ ] **After:** Record UTC, revision and results for both controls. Require scenario admission, running unmodified build, `phase=ended` green heavy proof, `git rev-parse refs/tillr/green` and trunk all at the **same integrated tip**. Match `/proc` digest to the build event. A changed tip, fault or missing terminal result fails the comparison. Reassess Batch 6 After before opening Batch 7. A green proof grants no hold release.
+1. **Whale, next safe boundary:** inspect the recurring missing session on `pi-high` and the reserved lane. The same inputs already failed after an automatic probe. Require a corrected cause and supported smoke check before treating that route as healthy. Check the outstanding alerts by subject.
+2. **Design seat and whale:** use the [existing requests and evidence](recovery-plan-log.md#throughput-after-the-roll). Resolve the SQLite split and route the repeated-conflict decision to design. Independently check the timed-out receipt run against its preserved work and spend boundary. Keep every hold until its own release conditions pass. Do not reorder the cutoff.
+3. **Independent verifier:** on the next integrated tip compare scenario admission, clean build and live executable digest, `phase=ended` green proof, `git rev-parse refs/tillr/green` and trunk. All must match. A fault, missing terminal result or changed tip fails the comparison. Record the result before opening the clock.
 
 ### Batch 7: Measure unattended delivery and checkpoint load
 
-**HELD until Batch 6 After passes.** Do not start the clock or select a pair from held work.
+**Prepare now. Hold the clock until Batch 6 After passes.** Review the scorecard and load baseline in parallel. Do not credit already dispatched work or select a pair from holds.
 
 - [ ] **Before:** On the proved version record two independent, actually ready consumer requests, active policy, cutoff, store watermark and UTC start before either dispatch. Save the task 2 through 10 scorecard and the baseline concurrency and writes. No eligible pair means no trial.
 
