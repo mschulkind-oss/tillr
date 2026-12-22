@@ -1,12 +1,12 @@
 ---
 title: "Exclude post-gate review objections from drain-repeated-item-conflicts - implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-09
+stage: BUILT
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - watch-exclude-post-gate-conflicts.md
-summary: "Surveyed at commit 8d715a30c7de: one trunk-green build slice (wpg1) updating tools/tillr-watch/rules/drain-repeated-item-conflicts.toml to exclude routine post-gate review objections routed to design, adding regression coverage in tools/tillr-watch/repeated_item_conflicts_rule_test.go, and syncing yolo-packs/tillr/, with zero open-question waits."
+summary: "Completed in f2fff9d5: wpg1 excludes routine post-gate review objections routed to design from drain-repeated-item-conflicts, adds regression coverage, and synchronizes the yolo-packs/tillr/ mirror; no implementation work remains."
 ---
 
 # Exclude post-gate review objections from `drain-repeated-item-conflicts` - implementation plan
@@ -14,7 +14,7 @@ summary: "Surveyed at commit 8d715a30c7de: one trunk-green build slice (wpg1) up
 **Design:** [`watch-exclude-post-gate-conflicts.md`](./watch-exclude-post-gate-conflicts.md)
 **Tree surveyed at:** `8d715a30c7de` (2026-12-09)
 
-All decisions ([`D-WPG1`](./watch-exclude-post-gate-conflicts.md#D-WPG1)–[`D-WPG3`](./watch-exclude-post-gate-conflicts.md#D-WPG3)) are designer's decisions (synthesized from the filed operator request and existing `tools/tillr-watch` / `tools/tillr-drain` contracts), which the owner may overturn. Task `wpg1` waits on zero open questions.
+All decisions ([`D-WPG1`](./watch-exclude-post-gate-conflicts.md#D-WPG1)–[`D-WPG3`](./watch-exclude-post-gate-conflicts.md#D-WPG3)) are designer's decisions (synthesized from the filed operator request and existing `tools/tillr-watch` / `tools/tillr-drain` contracts), which the owner may overturn. Task `wpg1` landed in `f2fff9d5` and waits on zero open questions; the plan has no remaining work.
 
 ## Ground truth on HEAD (`8d715a30c7de`)
 
@@ -32,6 +32,8 @@ All decisions ([`D-WPG1`](./watch-exclude-post-gate-conflicts.md#D-WPG1)–[`D-W
 ## Tasks
 
 ### Task wpg1: Exclude `post-gate-*` design conflicts in `drain-repeated-item-conflicts.toml` and add unit tests
+
+**Built:** `f2fff9d5` (2026-12-15). The canonical rule and its mirrored copy carry the post-gate/design exclusion, and the dedicated regression test covers both excluded and still-counted cases.
 
 Update `[rule.when].match` (and the header comment) in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml) to `event.status == "raised" and not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design") and item.state != charter.closed and item.state not in charter.finished` ([Section 2](./watch-exclude-post-gate-conflicts.md#2-rule-predicate-exclusion-and-scope-d-wpg1-d-wpg2), [`D-WPG1`](./watch-exclude-post-gate-conflicts.md#D-WPG1), [`D-WPG2`](./watch-exclude-post-gate-conflicts.md#D-WPG2)). Add unit tests in [`tools/tillr-watch/repeated_item_conflicts_rule_test.go`](../../tools/tillr-watch/repeated_item_conflicts_rule_test.go) verifying that one worker obstacle plus one `post-gate-*` `waiting_on == "design"` conflict stays quiet, two `post-gate-*` `waiting_on == "design"` conflicts stay quiet, a `post-gate-*` conflict with `waiting_on != "design"` combined with a worker obstacle fires an alert, and two non-post-gate worker obstacles continue to fire ([Section 3](./watch-exclude-post-gate-conflicts.md#3-verification-invariants-and-rollout-d-wpg3), [`D-WPG3`](./watch-exclude-post-gate-conflicts.md#D-WPG3)). Run `just format` and `just pack-sync` before committing.
 

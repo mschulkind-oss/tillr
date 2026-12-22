@@ -1,16 +1,16 @@
 ---
 title: "Exclude post-gate review objections from drain-repeated-item-conflicts"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-09
-updated: 2026-12-09
+stage: BUILT
+stage-since: 2026-12-22
+updated: 2026-12-22
 tags:
   - tillr
   - watch
   - alerting
   - post-gate
   - design
-summary: "Amends D-TW51 (and D-TW-RIC1) backward-only so drain-repeated-item-conflicts excludes routine post-gate review objections (event.conflict_id matches \"^post-gate-\" and event.waiting_on == \"design\") staged by stagePostGateDesignerRepair, preventing a single worker obstacle plus a post-gate review handoff from firing a false repeated-conflicts alert."
+summary: "Built in f2fff9d5: drain-repeated-item-conflicts excludes routine post-gate review objections routed to design while preserving item.conflict event recording and counting other conflicts, with rule-level regression coverage and the pack mirror updated."
 depends-on:
   - tillr-watch.md
   - ../reference/tillr-watch/repeated-item-conflicts-distinct-id.md
@@ -20,7 +20,7 @@ vantage:
 
 # Exclude post-gate review objections from `drain-repeated-item-conflicts`
 
-**Status:** 2026-12-09. Decided; implementation has not started. Verified against `8d715a30c7de`. [`D-WPG1`](#D-WPG1) through [`D-WPG3`](#D-WPG3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed operator request and existing [`tools/tillr-watch`](../../tools/tillr-watch/) and [`tools/tillr-drain`](../../tools/tillr-drain/) contracts), not owner rulings; the owner may overturn any of them. The single implementation slice (`wpg1`) lives in [`watch-exclude-post-gate-conflicts-plan.md`](./watch-exclude-post-gate-conflicts-plan.md).
+**Status:** Built on `main` in `f2fff9d5` on 2026-12-15 and re-audited on 2026-12-22 at `3537bed9b836829a43a22f16795490721fc858ee`. The shipped rule, its regression test, and the [`yolo-packs/tillr/`](../../yolo-packs/tillr/) mirror implement [`D-WPG1`](#D-WPG1) through [`D-WPG3`](#D-WPG3); the companion [`watch-exclude-post-gate-conflicts-plan.md`](./watch-exclude-post-gate-conflicts-plan.md) has no remaining work. Those decisions are designer's decisions (synthesized from the filed operator request and existing [`tools/tillr-watch`](../../tools/tillr-watch/) and [`tools/tillr-drain`](../../tools/tillr-drain/) contracts), not owner rulings; the owner may overturn any of them. **UNMEASURED:** the audit verifies rule-level behavior, not a live production alert episode.
 
 > **In short.** `stagePostGateDesignerRepair` in `tools/tillr-drain` routes routine post-gate review objections to the design seat by raising an `item.conflict` event with `conflict_id` prefixed by `post-gate-` and `waiting_on = "design"`. Excluding `event.conflict_id matches "^post-gate-" and event.waiting_on == "design"` in `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` stops a routine post-gate review handoff from combining with a single worker obstacle to fire a false `drain-repeated-item-conflicts` alert, while keeping the append-only conflict log truthful and continuing to alert on genuinely repeated worker obstacles or non-`design` post-gate escalations.
 
@@ -94,8 +94,8 @@ Leave `stagePostGateDesignerRepair` in [`tools/tillr-drain/drain/judge_landing.g
 
 All entries below are **designer's decisions** (synthesized from the filed operator request and existing `tools/tillr-watch` and `tools/tillr-drain` contracts on 2026-12-09), not owner rulings. The owner may overturn any entry.
 
-| ID | Decision | Rejected alternative | Provenance | Basis |
-| :--- | :--- | :--- | :--- | :--- |
-| <a id="D-WPG1"></a>`D-WPG1` | **Amend [`D-TW51`](./tillr-watch.md#D-TW51) ([`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only by adding `not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design")` to `[rule.when].match` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml).** | Excluding all `event.conflict_id matches "^post-gate-"` regardless of `waiting_on`. | Designer (from filed operator request), 2026-12-09 | Matches `stagePostGateDesignerRepair` (`ConflictID: "post-gate-..."`, `WaitingOn: "design"`) and prevents false alerts from routine post-gate review handoffs while preserving alerts on non-`design` post-gate escalations. |
-| <a id="D-WPG2"></a>`D-WPG2` | **Keep `stagePostGateDesignerRepair` and `item.conflict` event recording unchanged in `tools/tillr-drain`; perform the exclusion solely in the watch rule.** | Suppressing `item.conflict` emission or inventing a parallel event kind for post-gate designer handoffs. | Designer (from filed operator request), 2026-12-09 | Preserves store truthfulness and `conflict-answer@v1` dispatch mechanics, following [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1). |
-| <a id="D-WPG3"></a>`D-WPG3` | **Deliver as one trunk-green slice (`wpg1`) updating `drain-repeated-item-conflicts.toml`, adding regression cases to `tools/tillr-watch/repeated_item_conflicts_rule_test.go`, and syncing `yolo-packs/tillr/` with `just pack-sync`.** | Modifying `tools/tillr/watch` engine code or splitting rule edit and tests across commits. | Designer (from filed operator request), 2026-12-09 | The expression engine already supports `not (...)` and `matches`, so the rule change, unit tests, and pack mirror belong in one atomic commit. |
+| ID | Decision | Rejected alternative | Provenance | Basis | Built |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| <a id="D-WPG1"></a>`D-WPG1` | **Amend [`D-TW51`](./tillr-watch.md#D-TW51) ([`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) backward-only by adding `not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design")` to `[rule.when].match` in [`tools/tillr-watch/rules/drain-repeated-item-conflicts.toml`](../../tools/tillr-watch/rules/drain-repeated-item-conflicts.toml).** | Excluding all `event.conflict_id matches "^post-gate-"` regardless of `waiting_on`. | Designer (from filed operator request), 2026-12-09 | Matches `stagePostGateDesignerRepair` (`ConflictID: "post-gate-..."`, `WaitingOn: "design"`) and prevents false alerts from routine post-gate review handoffs while preserving alerts on non-`design` post-gate escalations. | Yes (`f2fff9d5`) |
+| <a id="D-WPG2"></a>`D-WPG2` | **Keep `stagePostGateDesignerRepair` and `item.conflict` event recording unchanged in `tools/tillr-drain`; perform the exclusion solely in the watch rule.** | Suppressing `item.conflict` emission or inventing a parallel event kind for post-gate designer handoffs. | Designer (from filed operator request), 2026-12-09 | Preserves store truthfulness and `conflict-answer@v1` dispatch mechanics, following [`D-TW-RIC1`](../reference/tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1). | Yes (`f2fff9d5`; no drain edit) |
+| <a id="D-WPG3"></a>`D-WPG3` | **Deliver as one trunk-green slice (`wpg1`) updating `drain-repeated-item-conflicts.toml`, adding regression cases to `tools/tillr-watch/repeated_item_conflicts_rule_test.go`, and syncing `yolo-packs/tillr/` with `just pack-sync`.** | Modifying `tools/tillr/watch` engine code or splitting rule edit and tests across commits. | Designer (from filed operator request), 2026-12-09 | The expression engine already supports `not (...)` and `matches`, so the rule change, unit tests, and pack mirror belong in one atomic commit. | Yes (`f2fff9d5`) |
