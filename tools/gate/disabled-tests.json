@@ -228,6 +228,12 @@
       "failed_on": "39f64996843c5d39fc961aab85773dc2e5fe436e"
     },
     {
+      "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run:TestPiLandingCallAdapterTests/obstacle-kinds.test.mjs",
+      "source": "trunk-proof",
+      "failed_on": "91e69daa9f8993ab85c4a6c8056c3f832db6d0e8",
+      "first_line": "pi_landing_call_test.go:21: [node --test land.test.mjs land-extra.test.mjs land-extra2.test.mjs land-extra3.test.mjs working-method-run-id.test.mjs keep-going.test.mjs obstacle-kinds.test.mjs]: exit status 1"
+    },
+    {
       "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestQueryPlanRunningAndSnapshotStayFastWith50kEvents",
       "source": "trunk-proof",
       "failed_on": "fe24afa4569a9f1b937af3d398a51c1cef67e235"
