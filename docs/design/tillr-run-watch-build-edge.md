@@ -1,16 +1,16 @@
 ---
 title: "Declare tillr-watch build edge for tillr-run/run in go-test-edges.json"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-10
-updated: 2026-12-10
+stage: BUILT
+stage-since: 2026-12-22
+updated: 2026-12-22
 tags:
   - tillr
   - gate
   - landlock
   - caching
   - design
-summary: "Adds github.com/mschulkind-oss/tillr-watch to builds and build_tests (scoped to TestTriageExecRecordTriageWritesToRelativeStore) under github.com/mschulkind-oss/tillr-run/run in tools/gate/go-test-edges.json so go-edges parity passes and narrowed Landlock runs grant read access to tools/tillr-watch."
+summary: "Declares the github.com/mschulkind-oss/tillr-watch build edge (scoped to TestTriageExecRecordTriageWritesToRelativeStore) under github.com/mschulkind-oss/tillr-run/run, with narrowed Landlock policy coverage; the complete design is built on main."
 depends-on:
   - ../reference/gate-test-caching.md
   - ../reference/operating-rulings.md
@@ -21,17 +21,17 @@ vantage:
 
 # Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json`
 
-**Status:** 2026-12-10. Decided; implementation has not started. [`D-RWBE1`](#D-RWBE1) through [`D-RWBE3`](#D-RWBE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The single implementation task `rwbe1` lives in [`tillr-run-watch-build-edge-plan.md`](./tillr-run-watch-build-edge-plan.md).
+**Status:** Built on `main` (verified at `91e69daa9f899`, 2026-12-22). The edge declaration landed in `0bf6a479`, and its narrowed Landlock policy regression landed in `642a591a`; no build work remains. [`D-RWBE1`](#D-RWBE1) through [`D-RWBE3`](#D-RWBE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The completed implementation task `rwbe1` remains in [`tillr-run-watch-build-edge-plan.md`](./tillr-run-watch-build-edge-plan.md).
 
-> **In short.** `TestTriageExecRecordTriageWritesToRelativeStore` in [`tools/tillr-run/run/triage_guard_test.go`](../../tools/tillr-run/run/triage_guard_test.go) runs `go build -C ../../tillr-watch`, but `github.com/mschulkind-oss/tillr-run/run` in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) declares only `github.com/mschulkind-oss/tillr-run` under `builds` and `build_tests`. Adding `github.com/mschulkind-oss/tillr-watch` to `builds` and scoping `build_tests["github.com/mschulkind-oss/tillr-watch"]` to `TestTriageExecRecordTriageWritesToRelativeStore` restores `go-edges` parity on trunk and grants narrowed Landlock runs least-privilege read access to `tools/tillr-watch`.
+> **In short.** `TestTriageExecRecordTriageWritesToRelativeStore` in [`tools/tillr-run/run/triage_guard_test.go`](../../tools/tillr-run/run/triage_guard_test.go) runs `go build -C ../../tillr-watch`. `github.com/mschulkind-oss/tillr-run/run` in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) now declares `github.com/mschulkind-oss/tillr-watch` under `builds` and scopes it under `build_tests` to that test, preserving `go-edges` parity and granting narrowed Landlock runs least-privilege read access to `tools/tillr-watch`.
 
-**Why it matters.** `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go) (and `tools/gate/repo-gate go-edges`) fails on trunk because `tools/tillr-run/run/triage_guard_test.go` builds `github.com/mschulkind-oss/tillr-watch` without a matching entry in `tools/gate/go-test-edges.json`. Without the `builds` and `build_tests` edge, `go-affected` also misses `TestTriageExecRecordTriageWritesToRelativeStore` when `tools/tillr-watch` changes, and Landlocked narrowed runs cannot read `tools/tillr-watch`.
+**Why it matters.** Before the declaration, `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go) failed because `tools/tillr-run/run/triage_guard_test.go` built `github.com/mschulkind-oss/tillr-watch` without a matching entry in `tools/gate/go-test-edges.json`. The declaration now keeps `go-affected` selection honest when `tools/tillr-watch` changes and lets the narrowed Landlock policy read `tools/tillr-watch`.
 
-**The shape.** Update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) under `github.com/mschulkind-oss/tillr-run/run` to add `"github.com/mschulkind-oss/tillr-watch"` to `builds` and `"github.com/mschulkind-oss/tillr-watch": ["TestTriageExecRecordTriageWritesToRelativeStore"]` to `build_tests`, paired with a regression subtest in [`tools/tillr-gate/shards/landlock_edges_test.go`](../../tools/tillr-gate/shards/landlock_edges_test.go) verifying that resolving the Landlock policy for `github.com/mschulkind-oss/tillr-run/run` narrowed to `TestTriageExecRecordTriageWritesToRelativeStore` grants read-only access to `tools/tillr-watch`.
+**The built shape.** [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) records `"github.com/mschulkind-oss/tillr-watch"` in `builds` and `"github.com/mschulkind-oss/tillr-watch": ["TestTriageExecRecordTriageWritesToRelativeStore"]` in `build_tests`. [`tools/tillr-gate/shards/landlock_edges_test.go`](../../tools/tillr-gate/shards/landlock_edges_test.go) verifies that the resolved narrowed Landlock policy grants read-only access to `tools/tillr-watch`.
 
 **Cost.** Zero new binaries, zero store schema changes, zero widening of Landlock access for unrelated tests in `tillr-run/run`, and zero weakening of `go-edges` parity checks.
 
-**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** - the exact `builds`/`build_tests` additions and policy regression test.
+**Start at [Section 2](#2-edge-declaration-and-regression-coverage)** for the shipped `builds`/`build_tests` declaration and policy regression test.
 
 **Needs your ruling:** None. Explicit `builds` and `build_tests` declarations in `tools/gate/go-test-edges.json` are settled under [`gate-test-caching.md`](../reference/gate-test-caching.md) ([`OQ-GC1`](../reference/gate-test-caching.md#OQ-GC1) Option A, `gc4`), [`D-GR44`](../reference/gate.md#D-GR44), [`D-GR51`](../reference/gate.md#D-GR51), and the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-RWBE1`](#D-RWBE1)–[`D-RWBE3`](#D-RWBE3) remain open to owner review and overturn.
 
@@ -44,8 +44,8 @@ vantage:
 Verified on `55537542cb5f` on 2026-12-10:
 
 1. **`TestTriageExecRecordTriageWritesToRelativeStore` builds `tillr-watch`.** In [`tools/tillr-run/run/triage_guard_test.go`](../../tools/tillr-run/run/triage_guard_test.go), `TestTriageExecRecordTriageWritesToRelativeStore` runs `exec.Command("go", "build", "-C", filepath.Join("..", "..", "tillr-watch"), "-o", watchBin, ".")`. No other test in `tools/tillr-run/run/` invokes `go build` on `tools/tillr-watch` (`rg -n 'go.*build|tillr-watch' tools/tillr-run/run/` returned only that `exec.Command` site).
-2. **`tools/gate/go-test-edges.json` omits `tillr-watch` under `tillr-run/run`.** Under `github.com/mschulkind-oss/tillr-run/run` in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json), `builds` lists only `["github.com/mschulkind-oss/tillr-run"]` and `build_tests` maps only `"github.com/mschulkind-oss/tillr-run"`.
-3. **Trunk parity check fails.** `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go) flags the undeclared build edge, leaving `go-test-gate` red on trunk.
+2. **The original `tools/gate/go-test-edges.json` omitted `tillr-watch` under `tillr-run/run`.** The pre-fix `builds` listed only `["github.com/mschulkind-oss/tillr-run"]`, and `build_tests` mapped only `"github.com/mschulkind-oss/tillr-run"`.
+3. **The parity check exposed the defect.** Before `0bf6a479`, `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go) flagged the undeclared build edge, leaving `go-test-gate` red on trunk. The edge is declared on current `HEAD`.
 
 ---
 

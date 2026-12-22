@@ -1,12 +1,12 @@
 ---
 title: "Declare tillr-watch build edge for tillr-run/run in go-test-edges.json - implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-10
+stage: BUILT
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - tillr-run-watch-build-edge.md
-summary: "Surveyed at commit 55537542cb5f: single-commit build slice (rwbe1) adding github.com/mschulkind-oss/tillr-watch to builds and build_tests for TestTriageExecRecordTriageWritesToRelativeStore under github.com/mschulkind-oss/tillr-run/run in tools/gate/go-test-edges.json plus a Landlock policy regression subtest, with zero open-question waits."
+summary: "Built on main: rwbe1 added github.com/mschulkind-oss/tillr-watch to builds and scoped build_tests for TestTriageExecRecordTriageWritesToRelativeStore, plus narrowed Landlock policy coverage; zero build work remains."
 ---
 
 # Declare `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json` - implementation plan
@@ -14,14 +14,14 @@ summary: "Surveyed at commit 55537542cb5f: single-commit build slice (rwbe1) add
 **Design:** [`tillr-run-watch-build-edge.md`](./tillr-run-watch-build-edge.md)
 **Tree surveyed at:** `55537542cb5f` (2026-12-10)
 
-All decisions ([`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1)–[`D-RWBE3`](./tillr-run-watch-build-edge.md#D-RWBE3)) are designer's decisions (synthesized from the filed request and settled edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), which the owner may overturn. Task `rwbe1` waits on zero open questions.
+All decisions ([`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1)–[`D-RWBE3`](./tillr-run-watch-build-edge.md#D-RWBE3)) are designer's decisions (synthesized from the filed request and settled edge-declaration rules in [`gate-test-caching.md`](../reference/gate-test-caching.md)), which the owner may overturn. Task `rwbe1` is complete, with zero remaining questions or implementation work. The edge landed in `0bf6a479`; the focused policy regression landed in `642a591a`.
 
-## Ground truth on HEAD (`55537542cb5f`)
+## Ground truth on HEAD (`91e69daa9f899`)
 
 - **`tools/tillr-run/run/triage_guard_test.go`** (`TestTriageExecRecordTriageWritesToRelativeStore`) runs `exec.Command("go", "build", "-C", filepath.Join("..", "..", "tillr-watch"), "-o", watchBin, ".")`.
-- **`tools/gate/go-test-edges.json`** under `github.com/mschulkind-oss/tillr-run/run` currently declares only `"github.com/mschulkind-oss/tillr-run"` in `builds` and `build_tests`, omitting `"github.com/mschulkind-oss/tillr-watch"`.
-- **Trunk parity failure:** `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go) fails on `55537542cb5f` due to this missing build edge.
-- **Policy regression suite:** `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` in [`tools/tillr-gate/shards/landlock_edges_test.go`](../../tools/tillr-gate/shards/landlock_edges_test.go) tests `ResolveLandlockEdgePaths` + `landlock.BuildPolicy` against the live `tools/gate/go-test-edges.json`.
+- **`tools/gate/go-test-edges.json`** under `github.com/mschulkind-oss/tillr-run/run` declares `"github.com/mschulkind-oss/tillr-watch"` in `builds` and scopes it to the building test in `build_tests` (`0bf6a479`).
+- **Trunk parity:** the declaration satisfies `TestGoEdgesParityHoldsForTheRepository` in [`tools/gate/go_edges_test.go`](../../tools/gate/go_edges_test.go).
+- **Policy regression suite:** `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` verifies `ResolveLandlockEdgePaths` + `landlock.BuildPolicy` grants read-only access to `tools/tillr-watch` for the active test (`642a591a`).
 
 ## Map and traps
 
@@ -30,7 +30,7 @@ All decisions ([`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1)–[`D-RWBE3`
 
 ## Tasks
 
-### Task rwbe1: Add `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json` and add Landlock policy regression test
+### Task rwbe1: Add `tillr-watch` build edge for `tillr-run/run` in `go-test-edges.json` and add Landlock policy regression test — complete
 
 Update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) under `github.com/mschulkind-oss/tillr-run/run` to add `"github.com/mschulkind-oss/tillr-watch"` to `builds` and `"github.com/mschulkind-oss/tillr-watch": ["TestTriageExecRecordTriageWritesToRelativeStore"]` to `build_tests` ([Section 2.1](./tillr-run-watch-build-edge.md#21-update-toolsgatego-test-edgesjson-d-rwbe1-d-rwbe2), [`D-RWBE1`](./tillr-run-watch-build-edge.md#D-RWBE1), [`D-RWBE2`](./tillr-run-watch-build-edge.md#D-RWBE2)). Add a regression subtest in `TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards` ([`tools/tillr-gate/shards/landlock_edges_test.go`](../../tools/tillr-gate/shards/landlock_edges_test.go)) asserting that resolving Landlock edge paths for `github.com/mschulkind-oss/tillr-run/run` narrowed to `["TestTriageExecRecordTriageWritesToRelativeStore"]` includes `tools/tillr-watch` in `pol.ReadOnly` ([Section 2.2](./tillr-run-watch-build-edge.md#22-add-landlock-policy-regression-coverage-d-rwbe3), [`D-RWBE3`](./tillr-run-watch-build-edge.md#D-RWBE3)). Run `just format` and `just pack-sync` before committing.
 
