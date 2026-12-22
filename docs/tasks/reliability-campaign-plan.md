@@ -12,10 +12,14 @@ tags: [tillr, reliability, testing]
 # Reliability campaign: implementation and proof plan
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
-**Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`.
+**Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at
+`0e45c0ea0f9cab736d27c922b133bb7b8d4dc29a` (2026-12-22).
 
 This plan covers work left open by the campaign. It does not repeat the repairs and fixed
-replay infrastructure that the campaign already records as landed. A task may produce a
+replay infrastructure that the campaign already records as landed. It also treats mechanisms
+now marked built in the current design and roadmap as verification targets, not unfinished
+implementation: in particular, quota/scope controls and their finite 45-minute default worker
+timeout require focused regressions rather than a second repair. A task may produce a
 repair, a permanent regression, a proof artifact, or an explicit unresolved finding; it must
 not turn missing evidence into a pass. Ship a confirmed consumer blocker independently when
 its focused repair and verification are complete, rather than waiting for the whole campaign.
@@ -118,7 +122,10 @@ separate.
 - **Seat:** `tricky`
 - **Waits on questions:** none
 - **Criteria:**
-  - R6 admits only permitted work and spend through restart and explicit unpause; R7 binds the
+  - R6 verifies the shipped quota/scope controls admit only permitted work and spend through
+    restart and explicit unpause, including the finite worker timeout's later 45-minute
+    default; missing or surviving defenses are new regressions, not a plan to rebuild the
+    controls. R7 binds the
     actual named failure to the current base, tree, checkout and inputs rather than a log
     string; R8 checks both writer-completion orders, missing sibling refs and no early or
     partial release.
@@ -246,6 +253,11 @@ CPU time, memory plus swap, task-limit events, queue wait and cleanup.
     distinguishes a Git-read failure from a valid empty result, and compares the predeclared
     two-, four- and eight-worker probes without treating their synthetic benchmark as a speed
     proof.
+  - Any affected-test slowness profile retained for diagnosis preserves truthful per-test,
+    build/compile and candidate-range evidence through the gate and repair-lane handoff; it
+    does not change test selection, correctness checks, CPU budgets or shared caches. This
+    measurement is bounded by the [affected-test evidence plan](../design/affected-test-cpu-profile-evidence-plan.md)
+    and is not a substitute for the resource-envelope checks above.
   - Applicable local gates pass on the exact candidate. Native macOS tracing and exact-revision
     hosted Linux history-rewrite, roll and restart checks remain explicit prerequisites rather
     than inferred from local Linux.
