@@ -1605,6 +1605,11 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if len(content) == 0 && in.Root != "" {
 		raw, err := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(target)))
 		if err != nil {
+			if os.IsNotExist(err) && isGraduateItemID(in.OriginItemID) {
+				// A landed graduation deletes its source design document on purpose:
+				// there is nothing left to mirror, so the post-landing sync skips cleanly.
+				return SyncReport{}, nil
+			}
 			return SyncReport{}, Usagef("reading design document %q: %v", target, err)
 		}
 		content = raw

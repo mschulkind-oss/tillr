@@ -36,6 +36,12 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	return readStored(r, id, root, false)
 }
 
+// landedGraduation reports whether id is a landed graduation item. Graduating a design
+// deletes its source document by design, so a missing source is expected for it.
+func landedGraduation(id string, payload itemPayload) bool {
+	return isGraduateItemID(id) && payload.State == "landed"
+}
+
 func readStored(r *store.Reader, id, root string, allowMissingDesignDoc bool) (record.Envelope, error) {
 	payload, updatedAt, err := readStoredItem(r, id)
 	if err != nil {
@@ -68,11 +74,12 @@ func readStored(r *store.Reader, id, root string, allowMissingDesignDoc bool) (r
 			path = filepath.Join(root, path)
 		}
 		info, err := os.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+		if errors.Is(err, fs.ErrNotExist) && landedGraduation(id, payload) {
+			// A landed graduation deletes its source document on purpose: a missing source is expected.
+		} else if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
 			return record.Envelope{}, Rejectionf("design-doc-missing", id,
 				"item %q points at %s, which is not there", id, payload.DesignDoc)
-		}
-		if err != nil {
+		} else if err != nil {
 			return record.Envelope{}, Internalf("reading the design document %s: %v", payload.DesignDoc, err)
 		}
 	}
@@ -188,7 +195,7 @@ func showWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			payload.QuestionsStatus = "unknown"
 			payload.QuestionsReason = err.Error()
 		case !answer.Present:
-			if allowMissingDesignDoc {
+			if allowMissingDesignDoc || landedGraduation(id, payload) {
 				payload.QuestionsStatus = "unknown"
 				payload.QuestionsReason = "design-doc-missing"
 			} else {

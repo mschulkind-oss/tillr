@@ -479,3 +479,61 @@ printf '%s' '{"index":{"documents":[{"path":"docs/design/open.md","questions":[{
 		}
 	}
 }
+
+// A landed graduation item deletes its source design document on purpose, so show
+// renders it with the questions unknown instead of exiting 1 on design-doc-missing.
+func TestShowRendersALandedGraduationWhoseSourceIsGone(t *testing.T) {
+	root := scratch(t, "root")
+	db := filepath.Join(scratch(t, "questions-graduated"), "board.sqlite3")
+	in := base("item-graduate-design-gone", "graduate the gone design")
+	in.DesignDoc = "docs/design/gone.md"
+	in.State = "landed"
+	if code, out := apply(t, db, envelope(t, "item.record", "rec-1", in)); code != 0 {
+		t.Fatalf("applying the item exited %d: %s", code, out)
+	}
+	code, out := show(t, db, root, "item-graduate-design-gone")
+	if code != 0 {
+		t.Fatalf("show exited %d, want 0: %s", code, out)
+	}
+	var got questionOut
+	decodeAs(t, out, &got)
+	if got.Payload.QuestionsStatus != "unknown" || got.Payload.QuestionsReason != "design-doc-missing" {
+		t.Fatalf("show reported status %q reason %q", got.Payload.QuestionsStatus, got.Payload.QuestionsReason)
+	}
+}
+
+// Only a graduation is exempt: a landed item with an absent design document still refuses.
+func TestShowStillRefusesALandedItemWhoseDesignDocIsGone(t *testing.T) {
+	root := scratch(t, "root")
+	db := filepath.Join(scratch(t, "questions-landed-plain"), "board.sqlite3")
+	in := base("item_042", "a landed item with a design document")
+	in.DesignDoc = "docs/design/gone.md"
+	in.State = "landed"
+	if code, out := apply(t, db, envelope(t, "item.record", "rec-1", in)); code != 0 {
+		t.Fatalf("applying the item exited %d: %s", code, out)
+	}
+	code, out := show(t, db, root, "item_042")
+	if code != 1 {
+		t.Fatalf("show exited %d, want 1: %s", code, out)
+	}
+}
+
+// The exemption covers only a missing source: a landed graduation whose source path is a
+// directory still refuses with design-doc-missing.
+func TestShowStillRefusesALandedGraduationWhoseSourceIsADirectory(t *testing.T) {
+	root := scratch(t, "root")
+	if err := os.MkdirAll(filepath.Join(root, "docs", "design", "dir.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(scratch(t, "questions-graduated-dir"), "board.sqlite3")
+	in := base("item-graduate-design-dir", "graduate a directory design")
+	in.DesignDoc = "docs/design/dir.md"
+	in.State = "landed"
+	if code, out := apply(t, db, envelope(t, "item.record", "rec-1", in)); code != 0 {
+		t.Fatalf("applying the item exited %d: %s", code, out)
+	}
+	code, out := show(t, db, root, "item-graduate-design-dir")
+	if code != 1 {
+		t.Fatalf("show exited %d, want 1: %s", code, out)
+	}
+}

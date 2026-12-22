@@ -1800,3 +1800,39 @@ func TestSyncLandingOneRoadmapDesignDoesNotCloseSiblings(t *testing.T) {
 		t.Fatalf("unrouted sibling close_reason = %q", got)
 	}
 }
+
+// The post-landing sync of a landed graduation names its deleted source document: there
+// is nothing to mirror, so it returns no error. A non-graduation origin still fails.
+func TestPostLandingSyncSkipsAMissingSourceOfALandedGraduation(t *testing.T) {
+	s := syncStore(t)
+	root := t.TempDir()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		report, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			Root:         root,
+			DocPath:      "docs/design/gone.md",
+			OriginItemID: "item-graduate-design-gone",
+			At:           syncAt,
+		})
+		if err != nil {
+			return err
+		}
+		if len(report.Created) != 0 || len(report.Updated) != 0 {
+			t.Fatalf("graduation sync changed items: %+v", report)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("graduation sync of a deleted source failed: %v", err)
+	}
+	err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			Root:         root,
+			DocPath:      "docs/design/gone.md",
+			OriginItemID: "item-origin-req",
+			At:           syncAt,
+		})
+		return err
+	})
+	if err == nil {
+		t.Fatal("a missing design document from a non-graduation origin must still fail")
+	}
+}
