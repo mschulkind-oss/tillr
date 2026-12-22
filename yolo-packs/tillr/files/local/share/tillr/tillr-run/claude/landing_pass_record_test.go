@@ -6,11 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/tmpspill"
 )
 
 // A passing offer check is recorded in offer-checks.jsonl with its tree and per-check results (D-RVE1),
 // and its logs are removed. The call still returns nil, so the commit is not refused.
 func TestOfferCheckPassIsRecordedInOfferChecksJSONL(t *testing.T) {
+	// Pin free space to the production floor so the host's /tmp pressure cannot refuse the pass.
+	prevFree := tmpspill.FreeSpaceFn
+	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return tmpspill.MinFreeBytes(), nil }
+	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
 	f := newLandingFixture(t)
 	checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
 	if err := os.MkdirAll(checksDir, 0o755); err != nil {
