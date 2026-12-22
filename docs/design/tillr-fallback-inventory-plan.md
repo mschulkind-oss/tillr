@@ -3,7 +3,7 @@ title: "Companion implementation plan for the fallback inventory"
 status: accepted
 stage: DECIDED
 planning-actions: none
-updated: 2026-12-02
+updated: 2026-12-22
 tags:
   - tillr
   - drain
@@ -11,7 +11,7 @@ tags:
   - gate
   - fallbacks
   - plan
-summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md. Eleven of the twelve original remove slices have landed on HEAD (ending-protocol-pinning was reverted in 6a805440 and remains owed), OQ-FB1 to OQ-FB8 and OQ-JL5 are settled and their nine tasks released, and only heavy-second-stall-policy still waits on OQ-PR19."
+summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md. Eleven of the twelve original remove slices have landed on HEAD (ending-protocol-pinning was reverted in 6a805440 and remains owed; gate-watchdog-unavailable-error is retired from active dispatch under D-FB7), OQ-FB1 to OQ-FB8 and OQ-JL5 are settled and their nine tasks released, and only heavy-second-stall-policy still waits on OQ-PR19."
 next: "Build ending-protocol-pinning (reverted in 6a805440) and the nine newly unblocked tasks (declared-fresh-sessions, side-duty-failure-policy, broader-verification-policy, cli-documented-defaults, gate-stall-detector-config, pi-settled-idle-policy, pi-harness-series-build, orphan-same-session-continuation, escalation-target-missing-hold); release heavy-second-stall-policy once OQ-PR19 is answered."
 depends-on:
   - ./tillr-fallback-inventory.md
@@ -24,14 +24,14 @@ depends-on:
 
 **Design stamped at:** a1452c42a44793b2a85a88c28a10705c1c0cc415
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` - eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria - while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB7`](./tillr-fallback-inventory.md#D-FB7)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` - eleven of the original twelve remove slices have already landed on `HEAD` (`gate-watchdog-unavailable-error` is retired from active dispatch via `Cancelled by ruling` under [`D-FB7`](./tillr-fallback-inventory.md#D-FB7)), `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria - while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
 ## Already built or owned elsewhere on `HEAD`
 
 - **Model failover rows (`S2`, `B2`, `B3`, `B4`):** Removed under [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and `D-JL26`.
 - **Backends directory resolution (`R1`):** Built in `ee5d0f5ab3` (`run.ResolveBackendsDir` in `tools/tillr-run/run/adapter.go` refuses via `run.Externalf` when the backends directory cannot be resolved).
 - **Worker process priority and cross-run test-slot locks (`R8`, `G23`, `G24`):** Settled and removed in `7e896facad` and `606b43306d` under [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1), [`OQ-GTC3`](../reference/gate-test-capacity.md#OQ-GTC3), and [`D-GTC8`](../reference/gate-test-capacity.md#D-GTC8).
-- **Landed remove slices from this plan (11 of 12):** `orphan-run-lost` (`eed5150f`), `pi-agent-dir-and-roots` (`9a49b279`), `gate-watchdog-unavailable-error` (`55855951`), `session-continuity-holds` (`757d5f54`), `trunk-proof-alarms` (`19df85dc`), `gate-and-heavy-unavailable-red` (`42244e96`), `run-and-adapter-refusals` (`89d20941`), `landing-and-candidate-guards` (`4ca0c824`), `store-and-git-read-errors` (`f7f84f30`), `preserved-work-and-lane-base-guards` (`9f9e8751`), and `remove-legacy-record-readers` (`c247c7bd`). Each landed slice is compatible with the settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) and [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) rulings; `ending-protocol-pinning` (`0a84d6bb`) was reverted in `6a805440` and still needs to land.
+- **Landed remove slices from this plan (11 of 12):** `orphan-run-lost` (`eed5150f`), `pi-agent-dir-and-roots` (`9a49b279`), `gate-watchdog-unavailable-error` (`55855951`, retired from active dispatch under [`D-FB7`](./tillr-fallback-inventory.md#D-FB7)), `session-continuity-holds` (`757d5f54`), `trunk-proof-alarms` (`19df85dc`), `gate-and-heavy-unavailable-red` (`42244e96`), `run-and-adapter-refusals` (`89d20941`), `landing-and-candidate-guards` (`4ca0c824`), `store-and-git-read-errors` (`f7f84f30`), `preserved-work-and-lane-base-guards` (`9f9e8751`), and `remove-legacy-record-readers` (`c247c7bd`). Each landed slice is compatible with the settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) and [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) rulings; `ending-protocol-pinning` (`0a84d6bb`) was reverted in `6a805440` and still needs to land.
 - **Worker `seat` obstacle escalation (`B5`):** Built in `3ec96100` and graduated to [`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) under Option A (remove automatic `escalate` and route `seat` obstacles to the `design` seat); row `B6` is released below to delete the remaining escalation target lookup in `planner.firstBackend`.
 - **Over-long run ID digest pin (`D25`):** Stays in `tools/tillr-drain/internal/drainmodel/run_pin.go` (`PinRef`) until `D-JL17` bounds every run ID across emitters, as stated in row `D25` of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#3-the-inventory).
 
@@ -74,16 +74,17 @@ Implements the immediate portion of class 2 (`P2`, `P3`, `P4`, `P7`, `P8`, `P9`,
 
 ### Task gate-watchdog-unavailable-error: Fail gate checks whose stall watchdog is unavailable
 
-Implements the immediate portion of class 3 (`G8`) of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#4-what-the-remove-rulings-ask-for-in-order), keeping `/proc` process accounting in `cpu_linux.go` (`G7`) intact until [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) is ruled.
+Implemented class 3 (`G8`) of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#4-what-the-remove-rulings-ask-for-in-order) in `55855951`; `08aa557f` later moved the stall rule and platform samplers into `tools/tillr/stallwatch` (aliased from `tools/tillr-gate/watchdog.go`), and row `G7` (`/proc` process accounting as explicit default) is also built under settled [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) Option A.
 
 - **Seat:** build
 - **After:** none
-- **Scope:** `tools/tillr-gate/watchdog.go`, `tools/tillr-gate/cpu_other.go`, `tools/tillr-gate/run.go`
+- **Cancelled by ruling:** `docs/design/tillr-fallback-inventory.md#D-FB7` — designer's reconciliation on 2026-12-22 (not an owner ruling; the owner may overturn it): both criteria (`c1`–`c2`) for row `G8` already landed on trunk in `55855951` (with the stall rule and platform samplers extracted to `tools/tillr/stallwatch` in `08aa557f`), leaving no remaining repository diff for this task.
+- **Scope:** `tools/tillr-gate/watchdog.go`, `tools/tillr-gate/run.go`, `tools/tillr-gate/watchdog_test.go`, `tools/tillr/stallwatch/watchdog.go`, `tools/tillr/stallwatch/cpu_other.go`
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** When neither CPU source can watch a running check (`watchdogState.Unavailable != ""`, or `startAccountedCommand` cannot supply a sampler on unsupported platforms), the check finishes as `error` with the unavailable reason in words instead of passing unwatched (`G8`).
-  - **c2:** Existing checks watched via the kernel task-clock counter or Linux `/proc` process accounting (`G7`) continue to pass normally, and unit tests in `tools/tillr-gate` verify that an unavailable watchdog turns an exit-0 check command into `error`, followed by `just format` and `just pack-sync`.
-- **Verify:** `go -C tools/tillr-gate test ./... -run 'TestWatchdog|TestRun'`
+  - **c1:** Satisfied on trunk (`55855951`; samplers extracted to `tools/tillr/stallwatch` in `08aa557f`): in [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go), `runCheckWithOptions` checks `state.Unavailable != "" && classified.Outcome == checkresult.Pass`, logs `check %q finished as error: it exited 0 but could not be watched: %s`, and sets `outcome.Result = ResultError` (while `startAccountedCommand` start failures return the initial `notRunCheck` `ProcessError` -> `ResultError` outcome). On unsupported platforms (`!linux && !darwin`), `startAccountedCommand` in [`tools/tillr/stallwatch/cpu_other.go`](../../tools/tillr/stallwatch/cpu_other.go) (aliased from [`tools/tillr-gate/watchdog.go`](../../tools/tillr-gate/watchdog.go)) returns `clockSampler(nil, fmt.Errorf("stall detector %q requires Linux", resolved))`, which populates `watchdogState.Unavailable` in `(*watchdogState).observe` ([`tools/tillr/stallwatch/watchdog.go`](../../tools/tillr/stallwatch/watchdog.go)) so the same exit-0 -> `ResultError` branch applies (`G8`).
+  - **c2:** Satisfied on trunk (`55855951`; refactored in `08aa557f`): checks watched via Linux `/proc` process accounting (`StallDetectorProcessAccounting`, the explicit default under settled [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) Option A in `startWithStallDetector` in [`tools/tillr/stallwatch/cpu_linux.go`](../../tools/tillr/stallwatch/cpu_linux.go)), kernel task-clock (`StallDetectorTaskClock`), or cgroup v2 (`StallDetectorCgroupV2`) continue to pass normally, and `TestProgressingCheckOutlivesEveryTarget` in [`tools/tillr-gate/watchdog_test.go`](../../tools/tillr-gate/watchdog_test.go) verifies that the `unavailable` tier turns an exit-0 check command into `ResultError` with `"could not be watched: watchdog unavailable: CPU accounting absent"` in its log, with pack mirrors synced under `yolo-packs/tillr/files/local/share/tillr/tillr-gate/`.
+- **Verify:** `go -C tools/tillr-gate test ./... -run 'TestWatchdog|TestRun|TestProgressingCheckOutlivesEveryTarget'`
 
 ### Task session-continuity-holds: Hold on failed resume, missing transcript, or incomplete worker session
 
