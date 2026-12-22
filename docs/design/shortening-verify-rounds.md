@@ -11,7 +11,7 @@ tags:
   - split
   - design
 summary: >
-  Shortens verifier rounds on three fronts: run declared fast-tier gate checks
+  Shortens verifier rounds on three fronts: run the declared offer-check set
   before the verifier (in-session at land and as a pre-verify drain backstop),
   carry passing verifier judgments across clean loop rebases with worktree-free
   three-way merge-tree verification rather than re-running commands or verifying
@@ -20,14 +20,12 @@ summary: >
   lines), or crossed distinct-failing-causes thresholds without paging the owner
   or holding on the operator.
 next: >
-  Build the remaining follow-on items in Section 7: the drain pre-verify
+  Build the two remaining follow-on items in Section 7: the drain pre-verify
   backstop half of B2, and B7 (tracked as Task s6 in
-  tillr-mechanic-escalation-plan.md). B1 (5151a154) and the in-session
-  offer-check half of B2 (b9207e3f) are built on main and graduated to
-  ../reference/tillr-offer-checks.md (with OQ-OCH1 settled on Option C);
-  B3 (d90a0b77) and B4 (d24bb8f0) are built on main and graduated to
-  ../reference/tillr-verifier-judgment-across-rebase.md; and B5 (cb7ddf2e)
-  and B6 (360f76a7) are built on main.
+  tillr-mechanic-escalation-plan.md). The in-session offer-check path, clean-rebase
+  carry-over, repeated-unfixed escalation, and candidate-size split path are
+  already built and remain settled; this design stays DECIDED until B2 and B7
+  land.
 depends-on:
   - landing-principles.md
   - ../reference/tillr-offer-checks.md
@@ -41,20 +39,25 @@ vantage:
 
 # Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation
 
-**Status:** Updated 2026-12-13 (originally authored 2026-12-01). Settled under
-designer's decisions [`D-VRS1`](#D-VRS1), [`D-VRS2`](#D-VRS2), and
-[`D-VRS3`](#D-VRS3) from the 2026-12-01 request (which the owner may overturn).
-Partly built on `HEAD` (`6af375198b0b`): B1 (`5151a154`) and the in-session
-offer-check half of B2 (`b9207e3f`) are built and graduated to
+**Status:** Updated 2026-12-13 and audited 2026-12-22 against the base commit
+`3537bed9b836829a43a22f16795490721fc858ee` (originally authored 2026-12-01).
+Settled under designer's decisions [`D-VRS1`](#D-VRS1), [`D-VRS2`](#D-VRS2),
+and [`D-VRS3`](#D-VRS3) from the 2026-12-01 request (which the owner may
+overturn). B1 (`5151a154`) and the in-session offer-check half of B2
+(`b9207e3f`) are built and graduated to
 [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); B3 (`d90a0b77`)
 and B4 (`d24bb8f0`) are built and graduated to
 [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md);
-and B5 (`cb7ddf2e`) and B6 (`360f76a7`) are built in `tools/tillr-drain`. Only
-the drain pre-verify backstop half of B2 (in
-`tools/tillr-drain/drain/workflow.go`) and B7 (post-settlement escalation on
-`DistinctFailingCauses` / `NonConvergingRefusals` in
-`tools/tillr-drain/internal/mechanic/readings.go`, still telemetry-only) remain
-unbuilt.
+and B5 (`cb7ddf2e`) and B6 (`360f76a7`) are built in `tools/tillr-drain`.
+The 2026-12-22 audit found no superseding decision: the drain pre-verify
+backstop half of B2 and post-settlement mechanic routing in B7 remain unbuilt,
+so the design correctly remains `stage: DECIDED` rather than being promoted as
+complete. On 2026-12-22, `rg -n 'checks --offer'
+tools/tillr-drain/drain/workflow.go` returned no match, and
+`rg -n 'ReasonEscalatedMechanic|drain\.escalated' tools/tillr-drain` returned no
+router implementation. The check inventory did change (57 declarations, 19
+selected offer checks with `10,200 ms` of declared item budgets), and the
+statements below are audited to that live inventory.
 
 > **In short.** Stop paying 30-minute verifier rounds for defects a 200 ms static
 > check catches, for clean rebases whose authored change never moved, and for
@@ -75,10 +78,14 @@ verifier judgment survives clean loop rebases with gate-only re-checking
 ([`D-VRS2`](#D-VRS2)), and three concrete signals escalate automatically to
 `design` or `mechanic` with zero owner pages ([`D-VRS3`](#D-VRS3)).
 
-**Cost.** Builders pay up to `9,000 ms` of scoped fast checks before entering
-`verify` (offset by `0 ms` cached `scope: "tree"` hits at the later landing
-gate), and oversized first candidates pause for a `design` split-or-keep decision
-before their first verify run.
+**Cost.** The selected offer declarations carry a combined `10,200 ms`
+`budget_ms` (`7,200 ms` from 18 fast checks plus the `3,000 ms`
+`drain-architecture` opt-in) before entering `verify`. These budgets are
+admission targets, not kill timers, so actual runtime can exceed `10,200 ms`.
+Cached loop-owned `scope: "tree"` evidence can make a later landing-gate hit
+cost `0 ms`, but a worker-lane offer pass is deliberately not published as
+evidence. Oversized first candidates pause for a `design` split-or-keep
+decision before their first verify run.
 
 **Start at [Section 2](#2-point-1-cheap-gate-checks-run-before-the-verifier-d-vrs1)**
 - the three decisions and their exact boundaries sit in Sections 2 through 4,
@@ -140,36 +147,38 @@ verifier**, never after a 20–30 minute LLM verify round has already been spent
 
 ### 2.1 Which checks count as cheap
 
-Verified against the 47 check manifests under
-[`tools/gate/checks/`](../../tools/gate/checks/) at `f30d066303a4`:
+Audited with `python3` over the 57 JSON manifests under
+[`tools/gate/checks/`](../../tools/gate/checks/) on 2026-12-22: 18 declarations
+are `tier: "fast"`, 39 are `tier: "heavy"`, and the effective offer policy selects
+19 declarations.
 
-- **Cheap checks (16 declarations - every `tier: "fast"` check):** All 16
-  manifests declaring `"tier": "fast"` carry an explicit `budget_ms` summing to
-  `9,000 ms` (capped by `FastTierCapMS = 9000` in
-  [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go)) and zero
-  `timeout_ms`. Running with `--scope-to-change` selects only those whose
-  declared `reads` overlap `base..head`:
+- **Default cheap set (18 fast declarations):** Every fast manifest carries an
+  explicit `budget_ms`; the budgets sum to `7,200 ms`, below
+  `FastTierCapMS = 9000` in
+  [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go). Running with
+  `--scope-to-change` selects only those whose declared `reads` overlap
+  `base..head`:
 
   | Scope | Count | Check IDs (`budget_ms`) |
   | :--- | :--- | :--- |
-  | `change` | 7 | `citations` (600), `commit-identity` (200), `documents` (2,000), `elapsed-time` (200), `file-size` (200), `gate-budget` (300), `provenance` (400) |
-  | `tree` | 9 | `design-citations` (400), `disabled-tests` (200), `format` (400), `go-build` (2,500), `go-edges` (200), `no-python` (200), `pack-sync` (500), `scratch` (500), `tracked-tillr` (200) |
+  | `change` | 8 | `citations` (400), `commit-identity` (200), `documents` (2,000), `elapsed-time` (200), `file-size` (200), `gate-budget` (300), `provenance` (300), `test-env-lint` (200) |
+  | `tree` | 10 | `design-citations` (400), `disabled-tests` (200), `format` (400), `go-edges` (200), `no-python` (200), `pack-sync` (500), `scratch` (500), `sh-syntax` (300), `statemap` (500), `tracked-tillr` (200) |
 
-- **Heavy checks excluded before verify (31 declarations - every `tier: "heavy"`
-  check):** All 6 heavy `scope: "change"` checks (`go-affected` at 3,600 s,
-  `gate-adapters-test` at 900 s, `change-checks-test` at 300 s, `go-vet` at
-  300 s, `go-module-inventory` at 120 s, `workflows` at 20 s) and all 25 heavy
-  `scope: "tree"` test suites (the 14 sharded `go-test-*` suites and 11
-  integration suites). None of these runs before `verify`; they run once at the
-  landing gate after `verify` passes.
+- **Heavy checks excluded before verify (38 declarations):** The remaining heavy
+  declarations, including `go-build`, `go-affected`, `go-vet`, `workflows`, and
+  the test and integration suites, do not enter the offer set by default. They
+  still run at the landing gate after verify passes.
 
 - **Optional per-check override settled under [`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1):**
-  Repositories may also opt a path-scoped seconds-long check (such as
-  `TestArchitecture` in `tools/gate/checks/drain-architecture.json` at ~2.5 s)
-  into the cheap set via `"offer": true` (`budget_ms <= 10000`) or opt a slower
-  fast check out via `"offer": false`, as settled in Option C of
-  [`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1) and built in
-  `5151a154` ([`tillr-offer-checks.md`](../reference/tillr-offer-checks.md)).
+  A repository may opt a path-scoped seconds-long check into the set with
+  `"offer": true` or opt a fast check out with `"offer": false`; an opted-in
+  item requires `budget_ms <= 10000`. In this repository,
+  [`drain-architecture.json`](../../tools/gate/checks/drain-architecture.json)
+  opts in the heavy `TestArchitecture` check at `3,000 ms`, producing 19
+  selected declarations and a `10,200 ms` aggregate declared budget. The
+  selection rule is implemented and documented in
+  [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md). `go-build` is
+  now a heavy declaration, so it is not an example of a default cheap check.
 
 ### 2.2 Where cheap checks execute and why two seams work as one
 
@@ -191,15 +200,18 @@ cheap checks run at two coordinated seams before any verifier session starts:
    advancing from a `write` node (`build`) to an evaluator node (`verify`),
    `tillr-drain` runs the same `tillr-gate checks --offer --scope-to-change`
    outside `land.lock`.
-   - For a candidate that already passed in-session offer checks on the same
-     `HEAD`, every passing `scope: "tree"` check hits its cached
-     `treeFingerprint` in `<git-common-dir>/tillr-gate/results/` (`0 ms`), and
-     the few `scope: "change"` static checks take under a second.
+   - A candidate that already passed in-session offer checks on the same
+     `HEAD` still has the per-run `run.offer-check` record. A `scope: "tree"`
+     check can hit existing loop-owned evidence in
+     `<git-common-dir>/tillr-gate/results/` (`0 ms`), but the worker lane itself
+     deliberately suppresses publishing a new evidence entry. The backstop may
+     therefore execute uncached checks; the later landing gate is the
+     authoritative evidence-writing run.
    - For a `footer` or one-shot backend (where no in-session `land` hook ran),
-     or a candidate whose commit changed outside `land`, any cheap-check failure
-     (`elapsed-time`, `format`, `pack-sync`, `documents`, `citations`,
-     `provenance`, `go-build`) returns immediately to `build` with the concrete
-     check output before `verify` is dispatched.
+     or a candidate whose commit changed outside `land`, any selected-check
+     failure (for example `elapsed-time`, `format`, `pack-sync`, `documents`,
+     `citations`, `provenance`, or the opted-in `drain-architecture` check)
+     returns to `build` with concrete check output before `verify` is dispatched.
 
 ### 2.3 Failure paths and degenerate cases
 
@@ -344,11 +356,10 @@ of them ever pages the owner, holds on `"the operator"`, or stops progress.**
   `f30d066303a4`, `tools/tillr-drain/internal/mechanic/readings.go` computes
   `DistinctFailingCauses.Held = true` (`>= 4`) and
   `NonConvergingRefusals.Held = true` (`>= 5`) as display-only telemetry.
-  Because Slice 3 of
-  [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md) (the unified
-  post-settlement router) is unbuilt, crossing the threshold has no automatic
-  mover, inviting manual holds followed by unchanged `tillr drain retry`
-  resumes.
+  Because the unified post-settlement router (Task `s6` of
+  [`tillr-mechanic-escalation-plan.md`](./tillr-mechanic-escalation-plan.md)) is
+  unbuilt, crossing the threshold has no automatic mover, inviting manual holds
+  followed by unchanged `tillr drain retry` resumes.
 - **Trigger and action:** Wire the post-settlement router in
   [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) and
   [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go):
@@ -356,8 +367,14 @@ of them ever pages the owner, holds on `"the operator"`, or stops progress.**
   (`>= 5`) holds at refusal settlement, route automatically to `SeatMechanic`
   (`ReasonEscalatedMechanic`) - or directly to `design` when no `mechanic` seat
   is configured in the backend policy - and from `mechanic` to `design` after
-  `mechanic_refusal_limit` (`3`). Never park the item on `"the operator"` or
-  the owner, and never resume the item unchanged.
+  `mechanic_refusal_limit` (`3`). The planner's part of Task `s6` must use its own
+  store snapshot and allocate no further non-mechanic attempt once the reading
+  is held ([`D-RVE4`](./review-recorded-verification-evidence.md#D-RVE4)).
+  Never park the item on `"the operator"` or the owner, and never resume the item
+  unchanged. The 2026-12-22 removal of automatic post-gate trunk revert in
+  [Landing Principle §17](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking)
+  does not change this routing decision: mechanic/design escalation is about
+  diagnosis and fix-forward progress, not reverting a landing.
 
 ### 4.4 Precedence when multiple signals fire on the same refusal
 
@@ -392,11 +409,12 @@ Every decision in Sections 2 through 4 is checked against
 
 ## 6. What done looks like
 
-1. A candidate that violates `elapsed-time`, `format`, `pack-sync`, `documents`,
-   `citations`, `provenance`, or `go-build` receives that failure in under 10
-   seconds (inside `land` on `call-suspends` harnesses, or at the pre-verify
+1. A candidate that violates a selected offer check receives that failure before
+   verify (inside `land` on `call-suspends` harnesses, or at the pre-verify
    transition on `footer` harnesses) with zero verifier runs started and zero
-   `gate_refusals` incremented for in-session offer rejections.
+   `gate_refusals` incremented for in-session offer rejections. The selected set
+   is dynamic; the current 19 checks declare `10,200 ms` aggregate `budget_ms`,
+   and `go-build` is heavy rather than selected by default.
 2. A verified candidate rebased cleanly by `preRebaseRepairedTrunk`,
    `repairMirrorOnlyConflict`, or `rebaseCandidateOntoTip` logs
    `carrying verifier judgment` and enters the landing gate directly with zero
@@ -424,12 +442,17 @@ Each build item lands independently and respects `TestArchitecture` in
 | Build item | Scope and touchpoints | Depends on | Existing plan link |
 | :--- | :--- | :--- | :--- |
 | **B1. `tillr-gate checks --offer` cheap-check selector** | Add `--offer` flag to `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) selecting `tier: "fast"` checks by default with optional `"offer": true \| false` overrides ([`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1)) matching `--scope-to-change`; preserve evidence caching and `checkresult` classification. | None | Built (`85cff693`, `7cf18b14`, `5151a154`); graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md) |
-| **B2. Pre-verify cheap checks (`tillr-run offer-check` + drain backstop)** | Wire `tillr-run offer-check` into `land` (`claude/landing.go`, `native/ending.go`, `backends/pi/land.ts`) recording `run.offer-check` with zero gate refusal counting (built in `b9207e3f`), and add the pre-verify `--offer` backstop in `Loop.settleNode` / `Loop.settleNodeFormat` / `Loop.advanceNode` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) routing failures back to `build` before `verify` (unbuilt). | B1 | In-session built (`b9207e3f`), graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); drain backstop unbuilt |
+| **B2. Pre-verify cheap checks (`tillr-run offer-check` + drain backstop)** | Wire `tillr-run offer-check` into `land` (`claude/landing.go`, `native/ending.go`, `backends/pi/land.ts`) recording `run.offer-check` with zero gate refusal counting (built in `b9207e3f`), and add the pre-verify `--offer` backstop in the workflow transition ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) routing failures back to `build` before `verify` (unbuilt). | B1 | In-session built (`b9207e3f`), graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); review evidence built; drain backstop unbuilt |
 | **B3. Worktree-free rebase tree-equivalence helper** | Add `RebasePreservesTree` and `InferPreUpgradeJudgedBase` in [`tools/tillr-drain/internal/joinmerge/`](../../tools/tillr-drain/internal/joinmerge/) with unit tests for single-commit, multi-commit, same-file disjoint-hunk, chained-rebase, pack-mirror-only, and tampered-tree cases. | None | Built (`d90a0b77`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
 | **B4. Verifier judgment carry-over across clean loop rebases** | Add `JudgedBase` and run pins; carry passing `JudgeReceipt` across `preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, and `rebaseCandidateOntoTip` in `Loop.judgeCandidate`, `Loop.checkJudgeForLanding`, `bindSavedJudge`, `Loop.recordLandedJudge`, and `Loop.settleJudgeFailure`. | B3 | Built (`d24bb8f0`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
 | **B5. Escalate twice-refused unfixed criterion to `design` and retire operator `verify-triage` hold** | Update `collectVerifyFeedback` ([`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go)), `appendRefusal` ([`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go)), and [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) to route consecutive `not-done` + `"not-fixed"` criteria (with or without snapshot change) automatically to `design`. | None | Built (`cb7ddf2e`) |
 | **B6. Pre-verify and refusal-time `S1` split call across all item kinds** | Measure `MeasureCandidateSize` before `verify` on unjudged first candidates (and on `RefusalVerifyNotDone`/`RefusalGate`); remove the `requestWordsFor == nil` and `repeatedFinding != ""` gates in `verifierSplitCall` ([`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go)) while respecting `S1AnsweredNoSplit`. | None | Built (`360f76a7`); [`tillr-item-split.md`, Slice 8](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone) |
 | **B7. Post-settlement mechanic/design router for `distinct_failing_causes` and `non_converging_refusals`** | Wire `DistinctFailingCauses.Held` (`>= 4`) and `NonConvergingRefusals.Held` (`>= 5`) into post-settlement planning in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) and [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) to dispatch `SeatMechanic` (or `design` fallback) automatically. | None | [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md) |
+
+Passing in-session results are now recorded and shown to candidate review nodes
+(`b879fd64`) by
+[`review-recorded-verification-evidence.md`](./review-recorded-verification-evidence.md);
+that evidence does not itself run the missing B2 drain backstop.
 
 ---
 
@@ -437,6 +460,6 @@ Each build item lands independently and respects `TestArchitecture` in
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-VRS1"></a>`D-VRS1` | Designer's decision (from the 2026-12-01 request; the owner may overturn): run the 16 declared `tier: "fast"` gate checks before `verify` via `tillr-gate checks --offer --scope-to-change` (in-session inside `land` for `call-suspends` harnesses, and at the `build -> verify` drain transition as backstop), caching passing `scope: "tree"` fingerprints and never convicting on `unknown`. | 2026-12-01 | [Section 2](#2-point-1-cheap-gate-checks-run-before-the-verifier-d-vrs1) | Partly (`B1` in `5151a154` and in-session `B2` in `b9207e3f` built and graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); drain pre-verify backstop unbuilt) |
-| <a id="D-VRS2"></a>`D-VRS2` | Designer's decision (from the 2026-12-01 request; the owner may overturn): after a clean loop-made rebase (`preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, or `rebaseCandidateOntoTip`), carry the completed passing `JudgeReceipt` over using worktree-free `joinmerge.RebasePreservesTree` and run only the landing gate on `(new_base, prepared_tree)`; neither command replay nor verify-from-scratch runs unless the rebase conflicted on non-mirror paths or invalidated the receipt. | 2026-12-01 | [Section 3](#3-point-2-after-a-rebase-carry-passing-judgment-over--neither-command-replay-nor-verify-from-scratch-d-vrs2) | Yes (`B3` in `d90a0b77`, `B4` in `d24bb8f0`; graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md)) |
+| <a id="D-VRS1"></a>`D-VRS1` | Designer's decision (from the 2026-12-01 request; the owner may overturn): run the offer-check policy before `verify` via `tillr-gate checks --offer --scope-to-change` (default fast declarations plus explicit `offer` overrides, in-session inside `land` for `call-suspends` harnesses and at the `build -> verify` drain transition as backstop), reuse loop-owned passing `scope: "tree"` evidence when available, and never convict on `unknown`. | 2026-12-01 (inventory audited 2026-12-22) | [Section 2](#2-point-1-cheap-gate-checks-run-before-the-verifier-d-vrs1) | Partly (`B1` in `5151a154` and in-session `B2` in `b9207e3f` built and graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); drain pre-verify backstop unbuilt) |
+| <a id="D-VRS2"></a>`D-VRS2` | Designer's decision (from the 2026-12-01 request; the owner may overturn): after a clean loop-made rebase (`preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, or `rebaseCandidateOntoTip`), carry the completed passing `JudgeReceipt` over using worktree-free `joinmerge.RebasePreservesTree` and run only the landing gate on `(new_base, prepared_tree)`; neither command replay nor verify-from-scratch runs unless the rebase conflicted on non-mirror paths or invalidated the receipt. | 2026-12-01 | [Section 3](#3-point-2-after-a-rebase-carry-passing-judgment-over---neither-command-replay-nor-verify-from-scratch-d-vrs2) | Yes (`B3` in `d90a0b77`, `B4` in `d24bb8f0`; graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md)) |
 | <a id="D-VRS3"></a>`D-VRS3` | Designer's decision (from the 2026-12-01 request; the owner may overturn): escalate automatically inside tillr without paging the owner or holding on the operator when (A) the same criterion is refused in two consecutive verify rounds with an earlier finding marked `"not-fixed"` (regardless of snapshot movement), (B) a first candidate exceeds `S1` (`> 27` files or `> 1,200` added lines excluding derived pack-mirror paths) across any item kind before verify or at refusal, or (C) `distinct_failing_causes >= 4` / `non_converging_refusals >= 5` holds at refusal settlement. | 2026-12-01 | [Section 4](#4-point-3-signals-that-escalate-to-design-or-split-with-no-page-to-the-owner-d-vrs3) | Partly (`B5` in `cb7ddf2e`, `B6` in `360f76a7`; `B7` unbuilt) |
