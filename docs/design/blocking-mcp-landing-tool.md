@@ -2,10 +2,10 @@
 title: "A blocking MCP call can replace harness-specific landing suspension"
 status: in-review
 stage: DESIGN
-updated: 2026-12-20
+updated: 2026-12-22
 tags: [design, landing, mcp, harness, stock-backends]
 summary: "Replace parked-tool-calls and promptless session replay with a stock MCP ending tool that validates, publishes an offer, blocks in the live harness process, and returns refusal text or a settled acknowledgement from the drain."
-next: "Rule OQ-BMLT1 through OQ-BMLT5, then turn this design into an implementation plan."
+next: "Rule OQ-EMS1, OQ-BMLT4, and OQ-BMLT5, then finish startup capability probing (D-BMLT8), derived MCP timeouts (D-BMLT7), default activation, and Pi fork retirement."
 depends-on:
   - ../reference/tillr-landing-call.md
   - ./landing-principles.md
@@ -24,7 +24,7 @@ design-audit:
 
 # A blocking MCP call can replace harness-specific landing suspension
 
-**Status:** 2026-12-16. Proposed, nothing built. Current landing claims were verified by reading the named surfaces and by `rg 'parked-tool-calls|call-suspends|landing-offer|landing-answer' tools config docs/reference/tillr-landing-call.md`; the search found the current Pi extension, Claude MCP, drain handoff, and capability records described below.
+**Status:** 2026-12-22. Opt-in `call-blocks` implementation (all 6 slices) has landed on `main` (verified against `91e69daa`). Default activation, startup capability probing ([`D-BMLT8`](#D-BMLT8)), derived MCP timeouts ([`D-BMLT7`](#D-BMLT7)), Pi fork retirement, and worker ending-call metadata ingestion remain unsettled pending [`OQ-EMS1`](#OQ-EMS1), [`OQ-BMLT4`](#OQ-BMLT4), and [`OQ-BMLT5`](#OQ-BMLT5). [`D-BMLT1`](#D-BMLT1)–[`D-BMLT8`](#D-BMLT8) in [the Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn; zero owner rulings are settled in this document.
 
 > **In short.** Let a normal MCP ending tool stay blocked while `tillr-drain` gates, judges, and lands the committed offer. A refusal becomes the call's error result in the same live session; a success becomes a short acknowledgement followed by a stock harness hook, so no harness fork or promptless resume is needed.
 
@@ -36,26 +36,34 @@ design-audit:
 
 **Start at:** [Section 3](#3-call-blocks-moves-suspension-into-the-mcp-tool) for the protocol and ownership rules. [Section 5](#5-trade-offs-and-mitigations) carries the failure cases.
 
-**Needs your ruling:** [`OQ-EMS1`](#OQ-EMS1) (worker ending-call metadata bounds, raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)), plus [`OQ-BMLT1`](#OQ-BMLT1), [`OQ-BMLT2`](#OQ-BMLT2), [`OQ-BMLT3`](#OQ-BMLT3), [`OQ-BMLT4`](#OQ-BMLT4), [`OQ-BMLT5`](#OQ-BMLT5).
+**Needs your ruling:** [`OQ-EMS1`](#OQ-EMS1) (worker ending-call metadata bounds, raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)), [`OQ-BMLT4`](#OQ-BMLT4) (which Pi fork or migration flags to drop), and [`OQ-BMLT5`](#OQ-BMLT5) (Pi cutover staging and `parked-tool-calls` retirement).
 
-**Reads with:** [the current landing-call reference](../reference/tillr-landing-call.md) (the behavior this design replaces), [landing principles](./landing-principles.md) (the serial landing and gate invariants that stay unchanged), and the [`git-lean` charter](../../config/tillr/charters/git-lean/README.md) (the smallest rollout lane).
+**Reads with:** [the current landing-call reference](../reference/tillr-landing-call.md) (the behavior this design replaces), [landing principles](./landing-principles.md) (the serial landing, gate, and fix-forward invariants that stay unchanged), [offer-check outer-wall pause](./offer-check-outer-wall-pause.md) (how pre-offer `offer-check` pauses share `pauseableWall` with [Section 5.2](#52-worker-timers)), and the [`git-lean` charter](../../config/tillr/charters/git-lean/README.md) (the smallest rollout lane).
 
 ---
 
 ## Implementation status
 
-Recorded 2026-12-16 from `git log --oneline -n 40` on the branch this section was committed to; each SHA below is an ancestor of `HEAD` (`git merge-base --is-ancestor <sha> HEAD`). The status line above predates these commits and is superseded by this section for implementation state. All 6 of 6 implementation slices have landed on `main`.
+Verified 2026-12-22 against `91e69daa`; each SHA below is an ancestor of `HEAD` (`git merge-base --is-ancestor <sha> HEAD`). All 6 of 6 opt-in implementation slices have landed on `main`, alongside follow-on MCP tests and timer/trunk updates:
 
 | Slice | Commit | Landed change |
 | :--- | :--- | :--- |
 | 1 | `251365af` | `call-blocks` ending capability and the `AwaitLandingResponse` / `IsBlockingCallPending` protocol helpers. |
 | 2 | `ab605b0b` | Opt-in `--blocking` MCP landing-tool handler. |
-| 3 | `e3fdebb9` | Worker timer pause (`pauseableWall` and `silenceWatchdog`) while a blocking landing call is pending. |
+| 3 | `e3fdebb9` | Worker timer pause (`pauseableWall` and `silenceWatchdog`) while a blocking landing call is pending (later generalized across ending capabilities for live `offer-check` runs in [`tools/tillr-run/run/offer_check_pause.go`](../../tools/tillr-run/run/offer_check_pause.go)). |
 | 4 | `ba95a38e` | `tillr-drain` `EndingCallBlocks` settlement and post-commit `landing-answer.json`. |
 | 5 | `56256cf5`, `5abd4804` | Pi adapter blocking mode, `preflight.sh`, and `keep-going.ts` endings. |
 | 6 | `3fe7bef3`, `28189d21` | Claude launcher opts into `call-blocks`, and `call-blocks` lanes refuse promptless resume. |
+| Follow-on | `055e61e9`, `1b393999`, `cad62056` | Blocking MCP JSON-RPC round-trip tests (`obstacle`, `no_change`, mismatched `call_id`), environment-owned Pi resolution removing `RollPi*` and `pi-build-agent-dir`, and removal of heavy-proof auto-revert (2026-12-22 ruling `99bc99fb`). |
 
-The implementation remains opt-in through `TILLR_CALL_BLOCKS=1` or a staged `ending-capability=call-blocks`. The open questions [`OQ-BMLT1`](#OQ-BMLT1) through [`OQ-BMLT5`](#OQ-BMLT5) remain open for owner decision; the proposed decisions in [Section 10](#10-decision-ledger) remain unsettled.
+**Still opt-in or unbuilt on `91e69daa`:**
+
+- No checked-in `ending-capability` file declares `call-blocks` by default (`claude` and `native` declare `call-suspends`; `pi`, `agy`, and `muse` declare `footer`); selection remains opt-in through `TILLR_CALL_BLOCKS=1` or a staged `ending-capability=call-blocks`.
+- `recordEndingCapabilities` ([`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)) has no local `call-blocks` startup probe ([`D-BMLT8`](#D-BMLT8)) yet, and `probePiEndingCapability` still returns only `call-suspends` or `footer`.
+- `AwaitLandingResponse` ([`tools/tillr-run/claude/blocking_landing.go`](../../tools/tillr-run/claude/blocking_landing.go)) inherits its caller context without enforcing a derived finite MCP timeout envelope ([`D-BMLT7`](#D-BMLT7)).
+- [`pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) still requires `PI_REQUIRED_FEATURES="parked-tool-calls"` unless `call-blocks` is selected.
+
+[`OQ-BMLT1`](#OQ-BMLT1)–[`OQ-BMLT3`](#OQ-BMLT3) were withdrawn under [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and recorded as designer's decisions [`D-BMLT6`](#D-BMLT6)–[`D-BMLT8`](#D-BMLT8) (open to owner overturn). [`OQ-EMS1`](#OQ-EMS1), [`OQ-BMLT4`](#OQ-BMLT4), and [`OQ-BMLT5`](#OQ-BMLT5) remain open for owner ruling.
 
 ## 1. Problem and goal
 
@@ -76,7 +84,7 @@ This design keeps the semantic experience but deletes the fragile part: making t
 
 `parked-tool-calls` is described as the sole Pi delta in the current backend documentation. That small fork footprint is still expensive because its consequences are not small:
 
-1. **Distribution and verification.** Every drain must build, pin, probe, and roll a compatible Pi instead of running the upstream binary already present in the environment.
+1. **Distribution and verification.** Even after `1b393999` removed drain-side Pi building and rolling (`RollPi*` / `pi-build-agent-dir`), operators must still supply, pin, and probe a compatible patched Pi binary (`PI_HARNESS_BIN` or `PATH`) instead of running stock upstream Pi.
 2. **Feature negotiation.** The backend refuses stock Pi unless `pi --features` reports the private capability. Test substitutes must emulate that capability too.
 3. **Transcript lifecycle coupling.** A promptless `--session` replay depends on an unchanged active branch, an unanswered call, transcript retention, and no compaction or edit that moves the call out of the replay position.
 4. **Cross-slot relocation.** Moving a retained session or transcript between agent slots exposes another layer of coupling: relocation requires harness-specific storage knowledge and can separate the replay path from the transcript path that produced the call.
@@ -140,13 +148,13 @@ The MCP server reuses the existing shared validation and `offer-check` machinery
 - invalid `obstacle`, `no_change`, or `surface_work` fields (including the per-run `surface_work` call bound; mid-run `surface_work` still does not require a clean worktree or a commit above base);
 - any declared fast offer check that reports `fail`.
 
-A local rejection is a normal MCP error result with `isError: true`. It never writes `landing-offer.json`, never pauses worker timers, and lets the model fix the problem in the current turn. `unknown` offer-check outcomes retain the existing policy: record them and pass the offer to the authoritative gate rather than treating infrastructure uncertainty as a worker refusal.
+A local rejection is a normal MCP error result with `isError: true`. It never writes `landing-offer.json`, never starts the post-offer `call-blocks` blocking pause (a live `tillr-run offer-check` subprocess independently pauses outer wall and silence timers while `offer-check-active.json` is fresh per [offer-check outer-wall pause](./offer-check-outer-wall-pause.md)), and lets the model fix the problem in the current turn. `unknown` offer-check outcomes retain the existing policy: record them and pass the offer to the authoritative gate rather than treating infrastructure uncertainty as a worker refusal.
 
 ### 3.3 Offer publication and blocking wait
 
 After validation, the MCP server atomically writes `landing-offer.json` with the same existing identity, base, commit, tool, transcript metadata where available, and optional structured fields. Standard MCP `tools/call` carries no harness `tool_use_id` (Claude Code's `_meta["claudecode/toolUseId"]` is harness-specific), so the MCP server uses a harness-supplied call identifier when present and mints a fresh `call_id` when the harness does not supply one. It then blocks the MCP request on a local filesystem wait, not a model request and not a new `tillr-run` process. The write has one owner: the MCP ending server. The drain never rewrites the offer.
 
-A single live `run_id` may publish sequential offers `C1 -> C2` without exiting (for example, after a `surface_work` answer or a gate refusal on `C1`, the worker continues in-turn and later calls `C2`). The wait therefore recognizes only terminal records bound to the active `call_id`:
+A single live `run_id` may publish sequential offers `C1 -> C2` without exiting (for example, after a `surface_work` answer or a gate refusal on `C1`, the worker continues in-turn and later calls `C2`). Under [`D-BMLT6`](#D-BMLT6) (designer's decision, already built in slices 1–6; the owner may overturn this), success settlement uses a dedicated `landing-settled.json` handoff file carrying `{"call_id": "<id>", "text": "Landing settled."}` (written by `writeLandingSettlement` via `landingSettlement` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)) rather than overloading `landing-answer.json`, so offer, refusal/`surface_work` answer, and success settlement remain mechanically distinct while `call-suspends` coexists; authoritative outcome and settled commit identity live in the drain store (`call.*` and `landings` events) and Git rather than in the handoff file. The wait therefore recognizes only terminal records bound to the active `call_id`:
 
 | Durable record | Writer | Meaning to the blocked call |
 | :--- | :--- | :--- |
@@ -178,11 +186,11 @@ On synchronous gate, judge, fence, conflict, or design refusal (or `surface_work
 
 Because the call never completed before this result, the harness attaches the response to the original live tool call. The model receives the result on its next turn without process restart, session lookup, transcript replay, or branch relocation. Prompt-cache state remains attached to the live process and provider session for its normal lifetime.
 
-A single live `run_id` may therefore publish sequential offers `C1 -> C2` without exiting: the worker fixes and commits a new candidate and calls the tool again, with the MCP server minting a fresh `call_id` (unless the harness supplies a new tool-call ID) for `C2`. The same `call_id` can be redelivered after an MCP transport glitch, but the drain records one immutable answer and the server must return identical text for that call. Any later asynchronous `after-merge` `revert` occurs after `landing-settled.json` has already exited the live harness at `landed`, so it always uses [Section 4.2](#42-harness-or-container-relaunch-during-gate)'s normal-prompt recovery path.
+A single live `run_id` may therefore publish sequential offers `C1 -> C2` without exiting: the worker fixes and commits a new candidate and calls the tool again, with the MCP server minting a fresh `call_id` (unless the harness supplies a new tool-call ID) for `C2`. The same `call_id` can be redelivered after an MCP transport glitch, but the drain records one immutable answer and the server must return identical text for that call. Under the 2026-12-22 owner ruling removing automatic post-gate trunk revert ([Landing principles](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking) and [Section 3.1 of the operating rulings](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable), `99bc99fb`, implemented in `cad62056`), post-merge regressions route to deduplicated fix-forward repair items rather than reopening a `landed` worker's call; if a manual or historical post-settlement answer is ever staged after `landing-settled.json` has exited the live harness, it uses [Section 4.2](#42-harness-or-container-relaunch-during-gate)'s normal-prompt recovery path.
 
 ### 3.6 Success settlement and clean exit
 
-After the drain has accepted the landing path at `landed` (when the fast-gate merge lands on trunk) or closed `no_change` (or `surface_work(mode="block")`), it atomically writes `landing-settled.json` with `call_id`, outcome, and the settled commit identity. Writing `landing-settled.json` at `landed` lets the live harness exit immediately without waiting for asynchronous heavy trunk proof (`proven`); any later asynchronous `after-merge` `revert` always uses [Section 4.2](#42-harness-or-container-relaunch-during-gate)'s normal-prompt recovery path. The waiting MCP server returns a small acknowledgement such as `Landing settled.` with `isError: false`.
+After the drain has accepted the landing path at `landed` (when the fast-gate merge lands on trunk) or closed `no_change` (or `surface_work(mode="block")`), it atomically writes `landing-settled.json` with `call_id` and `text: "Landing settled."` (`landingSettlement` / `writeLandingSettlement` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)); authoritative outcome and settled commit identity remain in the drain store (`call.landed`, `call.closed`, and `landings` events) and Git, not in the handoff file. Writing `landing-settled.json` at `landed` lets the live harness exit immediately without waiting for asynchronous heavy trunk proof (`proven`); under the 2026-12-22 ruling removing automatic post-gate trunk revert (`99bc99fb`), post-merge regressions route to deduplicated fix-forward repair items rather than waking the settled worker session. The waiting MCP server returns the fixed `"Landing settled."` acknowledgement with `isError: false`.
 
 A stock harness post-tool hook watches for the matching settlement. Once the acknowledgement is present, it exits or stops the session before the harness requests another model turn. A `Stop` hook is the portable fallback for harnesses that invoke model-turn hooks only after the stop decision. The hook itself does no gate work and does not decide that a landing passed; it observes the drain-owned record.
 
@@ -244,7 +252,7 @@ Commit state survives separately from process state. Recovery is therefore keyed
 
 1. If the container or harness dies after `landing-offer.json` but before settlement, the drain continues using the committed tree and pinned branch.
 2. If the gate lands the commit (`landed`) or closes `no_change`, the drain writes or preserves `landing-settled.json`; no worker session is kept open waiting for asynchronous heavy trunk proof (`proven`).
-3. If the gate, judge, review, or conflict refuses synchronously, the drain records `landing-answer.json`. A still-live MCP request receives it as the call result. A dead session is relaunched with a normal prompt containing that answer and the branch state. Any later asynchronous `after-merge` `revert` (after `landing-settled.json` has already exited the live harness at `landed`) always uses this normal-prompt recovery path with the revert answer and branch state.
+3. If the gate, judge, review, or conflict refuses synchronously, the drain records `landing-answer.json`. A still-live MCP request receives it as the call result. A dead session is relaunched with a normal prompt containing that answer and the branch state. Automatic post-gate trunk revert was removed on 2026-12-22 (`99bc99fb`, `cad62056`: post-merge regressions now route to deduplicated fix-forward repair items instead of waking the settled worker), and any manual or historical post-settlement answer still uses this normal-prompt recovery path with the answer and branch state.
 4. Reconciliation refuses to launch a promptless replay. It either joins the still-live call or starts the documented normal-prompt fallback; it never searches another slot's transcript for an unanswered call.
 5. A later process must not recreate `landing-offer.json` for an already-answered call. It reconciles the existing call first.
 
@@ -274,11 +282,17 @@ Wall-clock or idle-stall timers normally detect a worker that has stopped doing 
 - idle stall and no-output checks;
 - repeated-ending or keep-going nudges.
 
-It does not pause safety ceilings around the drain, gate, judge, or tool call. The pause starts only after the atomic offer write succeeds and stops as soon as the active `call_id` receives its answer or settlement, so sequential offers `C1 -> C2` inside one live `run_id` pause and resume cleanly per call. A malformed or local offer failure remains an ordinary active worker failure.
+It does not pause safety ceilings around the drain, gate, judge, `offerCheckGateTimeout` (30 minutes), `OfferCheckStaleAfter` (60 seconds), or MCP tool call. On `HEAD`, `pauseableWall` is generalized across ending capabilities so `tillr-run exec` holds both `monitor.wall` and `monitor.silence` paused whenever `blockingPaused || offerCheckPaused` holds ([offer-check outer-wall pause](./offer-check-outer-wall-pause.md), [`tools/tillr-run/run/offer_check_pause.go`](../../tools/tillr-run/run/offer_check_pause.go)). The `call-blocks` post-offer pause (`blockingPaused`) still starts only after the atomic `landing-offer.json` write succeeds and stops as soon as the active `call_id` receives its answer or settlement, so sequential offers `C1 -> C2` inside one live `run_id` pause and resume cleanly per call. A malformed or local offer failure never starts `blockingPaused` and remains an ordinary active worker turn.
 
-### 5.3 Tool-call timeout policy
+### 5.3 Tool-call timeout policy (`D-BMLT7`)
 
-The stock harness controls transport timeouts. The adapter records the chosen value and fails preflight if it is shorter than the configured gate plus review envelope. The default should exceed normal gate time but remain finite so a dead drain cannot hold a harness forever. Exact timeout and failure routing are [`OQ-BMLT2`](#OQ-BMLT2).
+*Designer's decision (withdrawn from [`OQ-BMLT2`](#OQ-BMLT2) under [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).*
+
+The stock harness controls transport timeouts, while [Section 0.4 of the operating rulings](../reference/operating-rulings.md#04-no-arbitrary-short-timeouts) forbids arbitrary short timeouts (requiring worker walls of at least 45 minutes) and bounded fault recovery forbids disabling timeouts altogether (which would leave an immortal idle process if the drain dies). Therefore, each `call-blocks` adapter derives a finite MCP call timeout as:
+
+- `max(45 minutes, configured fast-gate budget + independent review budget + 5-minute settlement margin)`.
+
+The adapter records the derived value and fails preflight if the harness's configured transport ceiling is shorter than this envelope. If the derived timeout expires after `landing-offer.json` is published, the adapter or MCP server records `ending-call-transport-timeout` and routes recovery to [Section 4](#4-recovery-and-timeout-state-machine)'s durable offer recovery path — never to a second offer or an implicit refusal. On `91e69daa`, `AwaitLandingResponse` ([`tools/tillr-run/claude/blocking_landing.go`](../../tools/tillr-run/claude/blocking_landing.go)) still inherits its caller context without enforcing this derived envelope and needs this check before default activation.
 
 ### 5.4 Prompt-cache and provider lifetime
 
@@ -301,7 +315,9 @@ No upstream backend source is patched. The actual backend set in `tools/tillr-ru
 | Agy (`agy`) | stdio MCP | stock post-tool or stop lifecycle hook | ending call result stays attached to the active invocation |
 | Codex (no adapter in `tools/tillr-run/backends/` yet) | stdio MCP | stock post-tool or stop lifecycle hook | MCP invocation survives the configured call timeout |
 
-For a backend whose stock release cannot terminate from the post-tool event, the Stop hook plus the drain `SIGTERM` safety net is the compatibility contract. The model turn must still not run before termination; if a stock harness always starts a model turn before a usable stop event, it cannot claim `call-blocks` and must remain on another capability. [`OQ-BMLT3`](#OQ-BMLT3) records the acceptance probe for that boundary.
+For a backend whose stock release cannot terminate from the post-tool event, the Stop hook plus the drain `SIGTERM` safety net is the compatibility contract. The model turn must still not run before termination; if a stock harness always starts a model turn before a usable stop event, it cannot claim `call-blocks` and must remain on another capability.
+
+**Startup capability probe (`D-BMLT8`, designer's decision withdrawn from [`OQ-BMLT3`](#OQ-BMLT3) under [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn this).** Guided by [Section 3.5 of the operating rulings](../reference/operating-rulings.md#35-fake-driven-testing-and-native-backend-boundaries) (fake-driven verification) and no-silent-fallbacks (rejecting static version allowlists that drift on upstream releases and rejecting unverified implicit selection), advertising `call-blocks` for a stock harness requires a deterministic local no-model startup probe against the installed binary. The probe runs a local fixture that blocks one MCP ending call, emits a simulated `landing-settled.json`, exercises the configured post-tool or `Stop` hook, verifies that the process exits with zero extra model turn, and checks the configured call-timeout envelope (`D-BMLT7`). When the installed binary fails the probe, the drain keeps that backend on its fallback capability (`call-suspends` or `footer`). On `91e69daa`, `recordEndingCapabilities` ([`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)) does not yet run this probe.
 
 Agy and Codex adapters may generate their own standard configuration syntax, but that is tillr adapter code, not a modification to either harness. The same MCP JSON-RPC messages and terminal records cross every adapter.
 
@@ -333,16 +349,16 @@ The acceptance result is binary: every tested stock backend lands and refuses wi
 
 After stock Pi and stock Claude Code pass the `git-lean` matrix, make `call-blocks` the default capability for those adapters. Keep `call-suspends` available for one migration window so existing retained calls can settle or be explicitly recovered.
 
-Then remove the Pi `parked-tool-calls` requirement from `pi --features` gating, remove the private Pi roll dependency, and retire replay-only resume paths when no retained `call-suspends` calls can need them. Because the blocking MCP server includes `surface_work` and preserves `isError: kind !== "surfaced"`, `parked-tool-calls` can retire without breaking `surface_work`. The fork can be deleted from build policy only after replay retention and in-flight runs are reconciled; deleting a binary first is not migration evidence.
+Then remove the Pi `parked-tool-calls` requirement from `pi --features` gating and retire replay-only resume paths when no retained `call-suspends` calls can need them (commit `1b393999` already removed the private Pi roll dependency `RollPi*` / `pi-build-agent-dir`, and `bd2ffa38` removed the separate `bin/pi-forks` fork-delivery subsystem). Because the blocking MCP server includes `surface_work` and preserves `isError: kind !== "surfaced"`, `parked-tool-calls` can retire without breaking `surface_work`. The patched-Pi requirement can be removed from adapter gating only after replay retention and in-flight runs are reconciled.
 
-As verified on 2026-12-20, moving Pi from opt-in `call-blocks` to default-on and deleting `parked-tool-calls` spans more than `tools/tillr-run/backends/pi/`:
+As verified on 2026-12-22 (`91e69daa`), moving Pi from opt-in `call-blocks` to default-on and deleting `parked-tool-calls` spans more than `tools/tillr-run/backends/pi/`:
 
 - [`tools/tillr-run/backends/pi/ending-capability`](../../tools/tillr-run/backends/pi/ending-capability) currently declares `footer`, and `recordEndingCapabilities` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) overrides it for Pi by calling `probePiEndingCapability` (`probePiEndingCapabilityWithTiming`), which probes `pi --features` for `parked-tool-calls` and returns only `call-suspends` or `footer`.
-- [`tools/tillr-run/backends/pi/pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) sets `PI_REQUIRED_FEATURES="parked-tool-calls"` and runs `pi --features` unless `TILLR_ENDING_CAPABILITY=call-blocks`, `TILLR_CALL_BLOCKS=1`, or `TILLR_PI_FEATURES` is set.
+- [`tools/tillr-run/backends/pi/pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) sets `PI_REQUIRED_FEATURES="parked-tool-calls"` and runs `pi --features` (and `--version`) unless `TILLR_ENDING_CAPABILITY=call-blocks`, `TILLR_CALL_BLOCKS=1`, or `TILLR_PI_FEATURES` is set.
 - [`tools/tillr-run/backends/pi/run-pi`](../../tools/tillr-run/backends/pi/run-pi) selects `call-blocks` only when `TILLR_CALL_BLOCKS=1` or staged `ending-capability` holds `call-blocks`, otherwise exports `TILLR_CALL_SUSPENDS=1` for `call-suspends` and invokes `tillr-run pi-landing-call-held` ([`tools/tillr-run/pihelper/landing_call_held.go`](../../tools/tillr-run/pihelper/landing_call_held.go)) for promptless `--session` replay. Under `call-blocks`, `awaitEndingCall` in [`tools/tillr-run/backends/pi/ending-call.ts`](../../tools/tillr-run/backends/pi/ending-call.ts) polls `landing-answer.json` and `landing-settled.json` directly.
-- `run-pi` passes 18 Pi CLI flags (`--print`, `--mode`, `--model`, `--thinking`, `--no-session`, `--no-tools`, `--no-skills`, `--no-context-files`, `--no-prompt-templates`, `--no-mcp`, `--no-extensions`, `-e`, `--session`, `--session-id`, `--subagents-model-settings`, `--exclude-tools`, `--skill`, `--append-system-prompt`). Neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a retired trio of fork-only flags (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches).
+- `run-pi` passes 18 distinct Pi CLI flags (`--print`, `--mode`, `--model`, `--thinking`, `--no-session`, `--no-tools`, `--no-skills`, `--no-context-files`, `--no-prompt-templates`, `--no-mcp`, `--no-extensions`, `-e`, `--session`, `--session-id`, `--subagents-model-settings`, `--exclude-tools`, `--skill`, `--append-system-prompt`). Neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a retired trio of fork-only flags (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches).
 - `PiDialect` in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and `usageFields` / `Details` in [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go) parse `turn_end` `message.usage` (`totalTokens`, `input`, `output`, `cacheRead`, `cacheWrite`, `reasoning`, and `cost.total`), outside `tools/tillr-run/backends/pi/`.
-- [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27) states verbatim: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."* Its ledger keeps `mschulkind-oss/tillr-pi` alongside `backends/pi/` until superseded.
+- [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27) states verbatim: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."* Although `1b393999` already removed `RollPi*` and `pi-build-agent-dir`, that ledger row still names `mschulkind-oss/tillr-pi` alongside `backends/pi/` until superseded.
 
 Settling which flags to remove and whether to keep or waive the staged coexistence sequence is tracked in [`OQ-BMLT4`](#OQ-BMLT4) and [`OQ-BMLT5`](#OQ-BMLT5).
 
@@ -373,9 +389,9 @@ Done means an operator can inspect a run and answer all of these without opening
 
    <!-- vantage: question id=OQ-EMS1 leaning="Option A - revise worker ending-call ingestion across Pi, Claude MCP, and Native to normalize and UTF-8-truncate non-critical working_methods fields and cap working_methods and flake_claims lists at 3 entries while running forbidden-token hygiene checks before truncation and keeping tracked ValidateEntry strict." -->
 
-   Raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md#1-clause-1a--land-and-no_change-metadata-limits-working_methods-flake_claims) (Flapboard ). Today [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) (enforced in [`tools/tillr-run/run/working_methods.go`](../../tools/tillr-run/run/working_methods.go), [`tools/tillr-run/backends/pi/working_methods.ts`](../../tools/tillr-run/backends/pi/working_methods.ts), [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), and [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go)) and [Section 2.1 of the landing call reference](../reference/tillr-landing-call.md#21-the-land-call) (`validateFlakeClaims` in [`land.ts`](../../tools/tillr-run/backends/pi/land.ts) and `validateFlakeClaimsList` in [`claude/landing.go`](../../tools/tillr-run/claude/landing.go)) synchronously reject `land` / `no_change` offers when `working_methods` fields exceed byte/count limits or `flake_claims` exceeds 3 entries. Because the saved request did not name `D-WM3` and the live validators match `D-WM3`, owner authorization is needed before revising worker ingestion:
+   Raised 2026-12-20 by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md#1-clause-1a---land-and-no_change-metadata-limits-working_methods-flake_claims). Today [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) (a designer's decision from an operator request, 2026-11-30; enforced in [`tools/tillr-run/run/working_methods.go`](../../tools/tillr-run/run/working_methods.go), [`tools/tillr-run/backends/pi/working_methods.ts`](../../tools/tillr-run/backends/pi/working_methods.ts), [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), and [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go)) synchronously rejects `land` and `no_change` offers when `working_methods` fields exceed byte/count limits, and [Section 2.1 of the landing call reference](../reference/tillr-landing-call.md#21-the-land-call) (`validateFlakeClaims` in [`land.ts`](../../tools/tillr-run/backends/pi/land.ts) and `validateFlakeClaimsList` in [`claude/landing.go`](../../tools/tillr-run/claude/landing.go)) synchronously rejects `land` offers when `flake_claims` exceeds 3 entries (`flake_claims` is `land`-only, not a `no_change` field). This leaves a product/policy trade-off between silent truncation of non-critical worker metadata (saving worker turns when valid code is ready) and strict synchronous rejection (keeping metadata bounds explicit without silent truncation):
 
-   - **Option A (recommended). Revise worker ending-call ingestion from rejection to normalization/truncation.** Normalize and UTF-8-truncate over-limit `working_methods` text fields (`summary`, `commands`, `symptom`, `recipe`, `retire_when`), cap list lengths (`working_methods` at 3, `commands` at 8, `paths` at 16, `flake_claims` at 3) per [Section 1.2 of the draft design](./ending-metadata-and-partial-spend.md#12-candidate-normalization-contract-if-oq-ems1-selects-option-a), run forbidden-token hygiene checks **before** truncation, keep structural/identity errors (`method_key`, unknown keys, duplicate keys, missing required `flake_claims` `selector`/`evidence`) synchronously rejected, and keep tracked `ValidateEntry` ([`tools/tillr-item/item/working_methods.go`](../../tools/tillr-item/item/working_methods.go)) strict. Update `D-WM3` and `docs/reference/tillr-landing-call.md` when built.
+   - **Option A (recommended). Revise worker ending-call ingestion from rejection to normalization/truncation.** Normalize and UTF-8-truncate over-limit `working_methods` text fields (`summary`, `commands`, `symptom`, `recipe`, `retire_when`), cap list lengths (`working_methods` at 3 on `land`/`no_change`, `commands` at 8, `paths` at 16, `flake_claims` at 3 on `land`) per [Section 1.2 of the draft design](./ending-metadata-and-partial-spend.md#12-candidate-normalization-contract-if-oq-ems1-selects-option-a), run forbidden-token hygiene checks **before** truncation, keep structural/identity errors (`method_key`, unknown keys, duplicate keys, missing required `flake_claims` `selector`/`evidence`) synchronously rejected, and keep tracked `ValidateEntry` ([`tools/tillr-item/item/working_methods.go`](../../tools/tillr-item/item/working_methods.go)) strict. Update `D-WM3` and `docs/reference/tillr-landing-call.md` when built.
    - **Option B. Keep `D-WM3` and the 3-entry `flake_claims` cap as strict synchronous rejections.** Leave runtime rejection unchanged on `land` and `no_change`, and only advertise the byte/count bounds more prominently in the ending-tool JSON schema descriptions.
 
    _Leaning:_ Option A. Normalizing non-critical metadata bounds prevents valid work from failing its ending call while preserving pre-truncation hygiene checks, strict tracked-file validation, and consistent rules across Pi, Claude MCP, and Native.
@@ -383,56 +399,11 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-2. <a id="OQ-BMLT1"></a>💬 **OQ-BMLT1: Which durable success record should close the blocked call?**
-
-   <!-- vantage: question id=OQ-BMLT1 leaning="Option A - landing-settled.json as the call-blocks-only terminal record, because offer, refusal, and success remain visibly distinct." -->
-
-   A successful `land` must wake an MCP request that is still running, while an absent or stale record must not look like success. Today the system already has `landing-offer.json` and `landing-answer.json`, but no shared success record. We need to choose a shape that remains easy to reconcile after process death.
-
-   - **Option A. A dedicated `landing-settled.json`.** The drain writes one file with `call_id`, outcome, and settled commit. This is explicit and leaves `landing-answer.json` refusal-only, but adds a third terminal handoff record.
-   - **Option B. Use `landing-answer.json` for both outcomes.** Add `kind: "settled"` and let `isError` depend on kind. This minimizes files, but muddies the existing meaning of answer and makes refusal-only guards easier to get wrong.
-   - **Option C. Write a generic `landing-terminal.json`.** This creates one extensible terminal envelope, but requires compatibility handling for the old answer path immediately.
-
-   _Leaning:_ Option A. Add a dedicated `landing-settled.json` while `call-suspends` still exists; the extra file makes success, refusal, and an interrupted offer mechanically different.
-
-   **Answer:**
-   > _(empty; fill in when decided)_
-
-3. <a id="OQ-BMLT2"></a>💬 **OQ-BMLT2: What should the ending MCP timeout envelope be?**
-
-   <!-- vantage: question id=OQ-BMLT2 leaning="Option B - derive a finite timeout from the configured gate and review envelope, with a 30-minute minimum and an explicit retry/hold path after transport loss." -->
-
-   The ending tool must outlive a normal gate, but a dead drain must not pin a harness indefinitely. Worker and gate durations vary by repository, and a fixed adapter constant can become too short for a valid review. The operator needs one finite policy with a clear transport-loss recovery path.
-
-   - **Option A. Use one fixed 30-minute call timeout.** Simple to explain and test, but may be wrong for repositories with a configured longer gate or review budget.
-   - **Option B. Derive from the configured envelope with a floor.** Set the call timeout to at least the gate plus independent review budget plus a bounded settlement margin, with a 30-minute minimum. This tracks policy but makes timeout provenance part of preflight.
-   - **Option C. Disable the harness tool timeout.** Preserves the live call through every wait, but turns a dead drain into an immortal idle process.
-
-   _Leaning:_ Option B. Derive a finite timeout and route timeout after publication to the durable offer recovery path, never to a second offer or implicit refusal.
-
-   **Answer:**
-   > _(empty; fill in when decided)_
-
-4. <a id="OQ-BMLT3"></a>💬 **OQ-BMLT3: What proves that a stock harness can safely support `call-blocks`?**
-
-   <!-- vantage: question id=OQ-BMLT3 leaning="Option B - require a startup capability probe covering a blocking MCP round trip, post-tool or Stop exit, configured timeout, and no model turn after settlement." -->
-
-   The design cannot rely only on an MCP server listing. A harness may support MCP but ask for another model turn before a hook can stop it, or it may impose a short hidden call timeout. Capability selection must distinguish a truly safe stock harness from one that merely starts the server.
-
-   - **Option A. Accept a declared backend configuration.** Maintain a versioned allowlist of known releases. This is cheap, but release drift can silently burn another model turn or lose refusal delivery.
-   - **Option B. Probe the installed binary at startup.** Run a local, no-model fixture that blocks an MCP call, emits a simulated terminal record, invokes the configured post-tool or Stop path, and checks that the process exits without a second turn. This costs startup time and a small fake protocol, but verifies the installed release.
-   - **Option C. Trust an end-to-end smoke run before enabling policy.** This is accurate for a deployment, but leaves `call-blocks` selection implicit and can fail late after real work is staged.
-
-   _Leaning:_ Option B. Require a deterministic local startup probe; retain a fallback capability when the installed stock binary fails it.
-
-   **Answer:**
-   > _(empty; fill in when decided)_
-
-5. <a id="OQ-BMLT4"></a>💬 **OQ-BMLT4: Which Pi fork or migration flags should be dropped on the Pi fork-removal path?**
+2. <a id="OQ-BMLT4"></a>💬 **OQ-BMLT4: Which Pi fork or migration flags should be dropped on the Pi fork-removal path?**
 
    <!-- vantage: question id=OQ-BMLT4 leaning="Option A - verify against stock upstream Pi first and drop only flags that stock upstream Pi rejects, plus pi --features and Pi-only migration env vars when parked-tool-calls retires." -->
 
-   A filed Pi fork-removal request asks to remove *"the three legacy fork-only flags"* (and its criterion names *"the three legacy Pi fork CLI flags"*), but neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a three-flag set (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches). [`pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) checks only one fork feature (`PI_REQUIRED_FEATURES="parked-tool-calls"` via `pi --features`). [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) passes 18 Pi CLI flags-including `--no-context-files`, `--no-mcp`, `--exclude-tools`, `--session-id`, and the extension-registered `--subagents-model-settings`, each of which enforces active trim, probe isolation, design-seat tool stripping, cold-session creation, or subagent policy scoping-and reads three migration environment variables (`TILLR_CALL_BLOCKS`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES`, with `TILLR_CALL_BLOCKS` also read by [`tools/tillr-run/backends/claude/run-claude`](../../tools/tillr-run/backends/claude/run-claude)). A worker cannot guess which flags to delete without risking silent breakage of isolation or Claude compatibility.
+   A filed Pi fork-removal request asks to remove *"the three legacy fork-only flags"* (and its criterion names *"the three legacy Pi fork CLI flags"*), but neither `tools/tillr-run/backends/pi/` nor the reference or roadmap docs define a three-flag set (`rg -n 'three legacy|fork-only flag' tools/tillr-run/backends/pi docs/reference docs/tillr` on 2026-12-20 returned no matches). Verified on 2026-12-22 (`91e69daa`): [`pi-harness.sh`](../../tools/tillr-run/backends/pi/pi-harness.sh) checks only one fork feature (`PI_REQUIRED_FEATURES="parked-tool-calls"` via `pi --features`), while [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) passes 18 distinct Pi CLI flags — including `--no-context-files`, `--no-mcp`, `--exclude-tools`, `--session-id`, and the extension-registered `--subagents-model-settings`, each enforcing active trim, probe isolation, design-seat tool stripping, cold-session creation, or subagent policy scoping — and reads three migration environment variables (`TILLR_CALL_BLOCKS`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES`, with `TILLR_CALL_BLOCKS` also read by [`tools/tillr-run/backends/claude/run-claude`](../../tools/tillr-run/backends/claude/run-claude)). A worker cannot guess which flags to delete without risking silent breakage of isolation or Claude compatibility.
 
    - **Option A. Verify against stock upstream Pi first, then drop only unsupported CLI flags and retire `pi --features` with `parked-tool-calls`.** Run a verification pass against an unmodified stock upstream Pi binary to identify which CLI flags (if any) upstream Pi rejects and to confirm its `turn_end` usage schema; drop only those verified flags (replacing any lost isolation in adapter code) and retire `pi --features`, `TILLR_CALL_SUSPENDS`, and `TILLR_PI_FEATURES` when [`OQ-BMLT5`](#OQ-BMLT5) retires `parked-tool-calls`.
    - **Option B. Name the exact three Pi CLI flags in this ruling and drop them from `run-pi` / `pi-harness.sh` directly.** Specify the exact three CLI flags to remove (and accept the resulting change in startup trim, tool exclusion, probe flags, or session flags) without waiting for an upstream binary audit.
@@ -443,42 +414,24 @@ Done means an operator can inspect a run and answer all of these without opening
    **Answer:**
    > _(empty; fill in when decided)_
 
-6. <a id="OQ-BMLT5"></a>💬 **OQ-BMLT5: Should Pi default `call-blocks` on and delete `parked-tool-calls` immediately, or follow the staged `git-lean` proof and coexistence window?**
+3. <a id="OQ-BMLT5"></a>💬 **OQ-BMLT5: Should Pi default `call-blocks` on and delete `parked-tool-calls` immediately, or follow the staged `git-lean` proof and coexistence window?**
 
    <!-- vantage: question id=OQ-BMLT5 leaning="Option A - follow Section 7.2 and Section 7.3 in three slices: verify stock upstream Pi turn_end usage and git-lean matrix first, default Pi to call-blocks across tillr-run and tillr-drain with one coexistence window, then delete parked-tool-calls and pi-landing-call-held." -->
 
-   [Section 7.3](#73-retirement) gates defaulting `call-blocks` on behind stock Pi and stock Claude Code passing the `git-lean` matrix ([Section 7.2](#72-proving-sequence)) and keeps `call-suspends` for one migration window before deleting `parked-tool-calls` gating and promptless replay. In addition, [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."*) currently records `mschulkind-oss/tillr-pi` staying alongside `backends/pi/`. Defaulting Pi to `call-blocks` also requires changing `recordEndingCapabilities` / `probePiEndingCapability` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) (outside `tools/tillr-run/backends/pi/`), and verifying `turn_end` usage lives in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go).
+   [Section 7.3](#73-retirement) gates defaulting `call-blocks` on behind stock Pi and stock Claude Code passing the `git-lean` matrix ([Section 7.2](#72-proving-sequence)) and keeps `call-suspends` for one migration window before deleting `parked-tool-calls` gating and promptless replay. In addition, [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) (owner ruling, 2026-11-27: *"I want to keep the pi backend, at least for now. Long time till we get rid of that."*) currently records `mschulkind-oss/tillr-pi` staying alongside `backends/pi/` (even though `1b393999` already removed `RollPi*` and `pi-build-agent-dir`). Defaulting Pi to `call-blocks` also requires changing `recordEndingCapabilities` / `probePiEndingCapability` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) (outside `tools/tillr-run/backends/pi/`), and verifying `turn_end` usage lives in [`tools/tillr-run/extract/dialects.go`](../../tools/tillr-run/extract/dialects.go) and [`tools/tillr-run/extract/usage.go`](../../tools/tillr-run/extract/usage.go).
 
    - **Option A. Keep the staged retirement sequence ([Section 7.2](#72-proving-sequence) and [Section 7.3](#73-retirement)) in three sequential slices.** First verify stock upstream Pi `turn_end` usage parsing in `tools/tillr-run/extract/` and pass the `git-lean` matrix with opt-in `call-blocks`; next default Pi to `call-blocks` across `tools/tillr-run/backends/pi/` and `tools/tillr-drain/drain/landing_call.go` while keeping `call-suspends` for one coexistence window; finally delete `parked-tool-calls`, `pi --features` gating, and `pi-landing-call-held`, clarifying that `backends/pi/` stays supported under [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) on stock upstream Pi while retiring the `mschulkind-oss/tillr-pi` fork dependency.
    - **Option B. Waive the `git-lean` matrix and coexistence window for Pi and cut over in one change.** Waive [Section 7.3](#73-retirement)'s proving and coexistence gates for Pi (accepting that any remaining retained `call-suspends` Pi sessions fall back to normal-prompt recovery), clarify that [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3) retains `backends/pi/` on stock upstream Pi without the fork, expand build scope to include `tools/tillr-drain/drain/landing_call.go` and `tools/tillr-run/extract/`, default Pi to `call-blocks`, and delete `parked-tool-calls` and `pi-landing-call-held` immediately.
-   - **Option C. Keep `call-blocks` opt-in on Pi until [`OQ-BMLT1`](#OQ-BMLT1)–[`OQ-BMLT3`](#OQ-BMLT3) are settled for both Pi and Claude Code.** Defer both the default flip and `parked-tool-calls` removal, and allow only the independent `turn_end` usage verification in `tools/tillr-run/extract/` to proceed now.
+   - **Option C. Keep `call-blocks` opt-in on Pi until the startup probe ([`D-BMLT8`](#D-BMLT8)) and derived timeout envelope ([`D-BMLT7`](#D-BMLT7)) are built and verified for both Pi and Claude Code.** Defer both the default flip and `parked-tool-calls` removal, and allow only the independent `turn_end` usage verification in `tools/tillr-run/extract/` to proceed now.
 
    _Leaning:_ Option A. Prove stock upstream Pi on `git-lean` and verify `turn_end` usage first, then flip the default across `tillr-run` and `tillr-drain` with one migration window before deleting `parked-tool-calls` and `pi-landing-call-held`.
 
    **Answer:**
    > _(empty; fill in when decided)_
 
-## 10. Decision Ledger
+## 10. Acceptance criteria
 
-No owner ruling is settled yet. The engineering defaults are the leanings above and remain overturnable.
-
-| ID | Status | Ruling | Consequence |
-| :--- | :--- | :--- | :--- |
-| <a id="D-BMLT1"></a>`D-BMLT1` | Proposed | Add `call-blocks`; retain `call-suspends` and `footer` during migration. | New runs select a capability, but no existing retained call is reinterpreted. |
-| <a id="D-BMLT2"></a>`D-BMLT2` | Proposed | Keep gate, judge, review, and squash landing drain-owned. | MCP validation and waiting do not become a landing authority. |
-| <a id="D-BMLT3"></a>`D-BMLT3` | Proposed | Deliver refusals as the original live MCP call's `isError: true` result. | Normal refusal repair keeps one session and one cache without resume. |
-| <a id="D-BMLT4"></a>`D-BMLT4` | Proposed | Use a stock hook for normal success exit and `SIGTERM` as a bounded safety net. | A passing landing cannot burn another model turn. |
-| <a id="D-BMLT5"></a>`D-BMLT5` | Proposed | Recover a dead blocked session with a normal prompt, never promptless replay. | Cross-slot transcript relocation is removed from the refusal path. |
-| `OQ-EMS1` | Open | Decide whether worker ending-call ingestion revises [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) and the 3-entry `flake_claims` cap from synchronous rejection to normalization/truncation (raised by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)). | Determines whether Pi, Claude MCP, and Native normalize over-limit `working_methods` and `flake_claims` or keep strict rejection with tighter schema hints. |
-| `OQ-BMLT1` | Open | Choose the durable success record. | Determines terminal-file reconciliation. |
-| `OQ-BMLT2` | Open | Choose the timeout derivation and margin. | Determines how long a live call may wait. |
-| `OQ-BMLT3` | Open | Choose the stock harness proof required for capability selection. | Determines which releases may advertise `call-blocks`. |
-| `OQ-BMLT4` | Open | Identify which Pi CLI or migration flags to drop on the Pi fork-removal path. | Prevents deleting active isolation or cross-backend flags without an upstream audit or explicit owner list. |
-| `OQ-BMLT5` | Open | Decide whether Pi keeps [Section 7.3](#73-retirement)'s staged proof and coexistence window or cuts over to default-on `call-blocks` and deletes `parked-tool-calls` immediately (reconciling [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3)). | Determines whether Pi fork removal lands in one cutover commit or three sequential slices across `tillr-run` and `tillr-drain`. |
-
-## 11. Acceptance criteria
-
-The design is ready to implement when all five open questions ([`OQ-BMLT1`](#OQ-BMLT1)–[`OQ-BMLT5`](#OQ-BMLT5)) are ruled and an implementation plan can prove these observable outcomes:
+Opt-in slices 1–6 have landed on `main` ([Implementation status](#implementation-status)). Default activation, Pi fork retirement, and worker ending-call metadata ingestion are ready to finalize once [`OQ-EMS1`](#OQ-EMS1), [`OQ-BMLT4`](#OQ-BMLT4), and [`OQ-BMLT5`](#OQ-BMLT5) are ruled and an implementation plan proves these observable outcomes:
 
 1. Stock Pi can run a `git-lean` item through `call-blocks` without `parked-tool-calls`, a Pi fork, or a promptless `--session` call.
 2. Stock Claude Code can run the same item through the standard MCP server and stock hooks without `PreToolUse` deferral or promptless `--resume`.
@@ -490,3 +443,21 @@ The design is ready to implement when all five open questions ([`OQ-BMLT1`](#OQ-
 8. Killing the harness after offer publication does not lose a committed pass or refusal: the drain finishes the landing or relaunches with a normal prompt.
 9. Gate concurrency caps, serial squash landing, and independent post-gate review are unchanged.
 10. A migration drain can run `call-blocks`, `call-suspends`, and `footer` nodes concurrently without mixing their terminal-file behavior.
+
+## Decision Ledger
+
+No owner ruling is settled in this document. `D-BMLT1` through `D-BMLT8` are designer's decisions that the owner may overturn; [`OQ-BMLT1`](#OQ-BMLT1) through [`OQ-BMLT3`](#OQ-BMLT3) were withdrawn under [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and recorded as [`D-BMLT6`](#D-BMLT6) through [`D-BMLT8`](#D-BMLT8) (retaining their anchors for existing links).
+
+| ID | Status | Decision | Consequence |
+| :--- | :--- | :--- | :--- |
+| <a id="D-BMLT1"></a>`D-BMLT1` | Designer's decision (built opt-in; the owner may overturn this) | Add `call-blocks`; retain `call-suspends` and `footer` during migration. | New runs select a capability, but no existing retained call is reinterpreted. |
+| <a id="D-BMLT2"></a>`D-BMLT2` | Designer's decision (built opt-in; the owner may overturn this) | Keep gate, judge, review, and squash landing drain-owned. | MCP validation and waiting do not become a landing authority. |
+| <a id="D-BMLT3"></a>`D-BMLT3` | Designer's decision (built opt-in; the owner may overturn this) | Deliver refusals as the original live MCP call's `isError: true` result (and `isError: false` for `surface_work` `kind: "surfaced"`). | Normal refusal repair keeps one session and one cache without resume. |
+| <a id="D-BMLT4"></a>`D-BMLT4` | Designer's decision (built opt-in; the owner may overturn this) | Use a stock hook for normal success exit and `SIGTERM` as a bounded safety net. | A passing landing cannot burn another model turn. |
+| <a id="D-BMLT5"></a>`D-BMLT5` | Designer's decision (built opt-in; the owner may overturn this) | Recover a dead blocked session with a normal prompt, never promptless replay. | Cross-slot transcript relocation is removed from the refusal path. |
+| <a id="D-BMLT6"></a><a id="OQ-BMLT1"></a>`D-BMLT6` ([`OQ-BMLT1`](#OQ-BMLT1)) | Withdrawn under Section 2.2a; designer's decision (built opt-in; the owner may overturn this) | Use a dedicated `landing-settled.json` handoff file (`call_id` and `text: "Landing settled."`, written by `writeLandingSettlement`) as the `call-blocks`-only success terminal record. | Offer (`landing-offer.json`), refusal/`surface_work` answer (`landing-answer.json`), and success settlement (`landing-settled.json`) stay mechanically distinct while `call-suspends` coexists; authoritative outcome and settled commit identity stay in the drain store and Git. |
+| <a id="D-BMLT7"></a><a id="OQ-BMLT2"></a>`D-BMLT7` ([`OQ-BMLT2`](#OQ-BMLT2)) | Withdrawn under Section 2.2a; designer's decision (unbuilt; the owner may overturn this) | Derive a finite MCP call timeout as `max(45 minutes, fast-gate + independent review budget + 5-minute settlement margin)` per [Section 0.4 of the operating rulings](../reference/operating-rulings.md#04-no-arbitrary-short-timeouts), failing preflight when the harness ceiling is shorter and routing post-offer transport timeouts to durable offer recovery. | Avoids arbitrary short timeouts and immortal dead-drain processes while preserving durable offer settlement on transport loss. |
+| <a id="D-BMLT8"></a><a id="OQ-BMLT3"></a>`D-BMLT8` ([`OQ-BMLT3`](#OQ-BMLT3)) | Withdrawn under Section 2.2a; designer's decision (unbuilt; the owner may overturn this) | Require a deterministic local no-model startup capability probe verifying a blocking MCP round trip, post-tool or `Stop` exit with zero extra model turn after `landing-settled.json`, and configured timeout support before advertising `call-blocks` ([Section 3.5 of the operating rulings](../reference/operating-rulings.md#35-fake-driven-testing-and-native-backend-boundaries)). | Prevents silent release-drift regressions; binaries failing the probe stay on `call-suspends` or `footer`. |
+| `OQ-EMS1` | Open (awaits owner) | Decide whether worker ending-call ingestion revises [`D-WM3`](../reference/tillr-working-methods.md#D-WM3) and the `land`-only 3-entry `flake_claims` cap from synchronous rejection to normalization/truncation (raised by [Land metadata limits, obstacle tool schemas, partial spend on reclaimed runs, and request split scope](./ending-metadata-and-partial-spend.md)). | Determines whether Pi, Claude MCP, and Native normalize over-limit `working_methods` and `flake_claims` or keep strict rejection with tighter schema hints. |
+| `OQ-BMLT4` | Open (awaits owner) | Identify which Pi CLI or migration flags to drop on the Pi fork-removal path. | Prevents deleting active isolation or cross-backend flags without an upstream audit or explicit flag list. |
+| `OQ-BMLT5` | Open (awaits owner) | Decide whether Pi keeps [Section 7.3](#73-retirement)'s staged proof and coexistence window or cuts over to default-on `call-blocks` and deletes `parked-tool-calls` immediately (reconciling [`OQ-NAB3`](./tillr-native-agent-backend.md#OQ-NAB3)). | Determines whether Pi fork removal lands in one cutover commit or three sequential slices across `tillr-run` and `tillr-drain`. |
