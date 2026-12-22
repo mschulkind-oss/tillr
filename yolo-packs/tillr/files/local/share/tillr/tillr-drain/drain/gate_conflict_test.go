@@ -165,6 +165,79 @@ func conflictReturnRecorded(t *testing.T, l *Loop, itemID string) bool {
 	return got
 }
 
+func TestActiveGateDoesNotCancelRecordedFailureRemovedAtTip(t *testing.T) {
+	f, l := designSeatFixture(t)
+	root := f.root
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(checksDir, "unit.json"), `{"id":"unit","kind":"unit"}`)
+	writeForkFile(t, filepath.Join(checksDir, "lint.json"), `{"id":"lint","kind":"unit"}`)
+	writeForkFile(t, filepath.Join(root, "shared.txt"), "base\n")
+	runGit(t, root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json", "shared.txt")
+	runGit(t, root, "commit", "-qm", "declare unit on base")
+	base := runGit(t, root, "rev-parse", "HEAD")
+
+	lane := "lane-1"
+	worktree := l.laneTarget(lane)
+	runGit(t, worktree, "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(worktree, "shared.txt"), "worker\n")
+	runGit(t, worktree, "add", "shared.txt")
+	runGit(t, worktree, "commit", "-qm", "worker changes shared")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(l.laneDirPath(lane), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(lane), ItemBaseSHAFile), base+"\n")
+
+	runGit(t, root, "rm", "-q", "tools/gate/checks/unit.json")
+	writeForkFile(t, filepath.Join(root, "shared.txt"), "trunk\n")
+	runGit(t, root, "add", "shared.txt")
+	runGit(t, root, "commit", "-qm", "remove unit and conflict")
+	tip := runGit(t, root, "rev-parse", "HEAD")
+
+	candidate := Candidate{
+		ItemID: "item-a", RunID: "run-item-a-gate", LaneID: lane,
+		Worktree: worktree, BaseSHA: base, HeadSHA: head,
+	}
+	conflicts, err := l.checkTrunkSquashConflict(t.Context(), tip, candidate)
+	if err != nil || len(conflicts) == 0 {
+		t.Fatalf("fixture does not conflict at %s: conflicts=%v err=%v", shortSHA(tip), conflicts, err)
+	}
+
+	runDir := RunDir(root, candidate.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, GateVerdictRecord), `{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""}]}}`)
+	if checks := gateFailingChecks(runDir, candidate.RunID); len(checks) != 1 || checks[0].CheckID != "unit" {
+		t.Fatalf("recorded verdict is not readable: %+v", checks)
+	}
+
+	if !l.canHandleUndeclaredAtTip(&candidate) {
+		t.Fatal("candidate is not eligible for removed-check handling")
+	}
+	if removed, _, ok := l.failingChecksRemovedAtTip(t.Context(), base, tip, []string{"unit"}); !ok || len(removed) != 1 {
+		t.Fatalf("fixture does not classify unit as removed: removed=%v ok=%v", removed, ok)
+	}
+	if !l.gateCouldFailCheckRemovedAtTip(t.Context(), &candidate, tip) {
+		t.Fatal("gate is not bound to a check removed at tip")
+	}
+	canceled := false
+	active := &activeGate{candidate: candidate, cancel: func() { canceled = true }}
+	l.activeGatesMu.Lock()
+	l.activeGates = map[*activeGate]struct{}{active: {}}
+	l.activeGatesMu.Unlock()
+	l.checkActiveGatesOnTrunkMove(t.Context(), tip)
+
+	if active.hasConflict() || canceled {
+		conflicts, conflictTip := active.conflict()
+		t.Fatalf("removed-check failure was canceled as a trunk conflict: canceled=%v tip=%s conflicts=%v", canceled, conflictTip, conflicts)
+	}
+	if removed, _, ok := l.failingChecksRemovedAtTip(t.Context(), base, tip, []string{"unit"}); !ok || len(removed) != 1 {
+		t.Fatalf("fixture does not classify unit as removed: removed=%v ok=%v", removed, ok)
+	}
+}
+
 // TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts verifies that when a
 // landing moves the trunk while sibling gates are running, a candidate whose
 // squash no longer applies has its gate stopped immediately and goes to conflict

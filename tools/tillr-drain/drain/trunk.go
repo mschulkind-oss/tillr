@@ -943,6 +943,54 @@ func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string
 	return ids, true
 }
 
+func (l *Loop) canHandleUndeclaredAtTip(candidate *Candidate) bool {
+	return l != nil && candidate != nil && l.cfg.Root != "" && candidate.BaseRef == "" &&
+		!IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID)
+}
+
+func (l *Loop) declaredChecksAtBaseAndTip(ctx context.Context, base, tip string) (baseChecks, tipChecks map[string]bool, ok bool) {
+	if base == "" || tip == "" || base == tip {
+		return nil, nil, false
+	}
+	checksDir := l.postLandingSettings().ChecksDir()
+	if configured, err := settings.ReadChecksDir(l.cfg.Root); err == nil && configured != "" {
+		checksDir = configured
+	}
+	if checksDir == "" {
+		checksDir = "tools/gate/checks"
+	}
+	tipChecks, tipOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, tip, checksDir)
+	if !tipOK {
+		return nil, nil, false
+	}
+	baseChecks, baseOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, base, checksDir)
+	if !baseOK {
+		return nil, nil, false
+	}
+	return baseChecks, tipChecks, true
+}
+
+// failingChecksRemovedAtTip classifies a recorded gate failure against the declaration
+// trees at the candidate base and the moved trunk tip. It deliberately requires both
+// declaration trees to be readable: uncertainty must leave conflict/replay routing intact.
+func (l *Loop) failingChecksRemovedAtTip(ctx context.Context, base, tip string, failing []string) (undeclared, stillDeclared []string, ok bool) {
+	baseChecks, tipChecks, ok := l.declaredChecksAtBaseAndTip(ctx, base, tip)
+	if !ok || len(failing) == 0 {
+		return nil, nil, false
+	}
+	for _, id := range failing {
+		if id == "" {
+			return nil, nil, false
+		}
+		if baseChecks[id] && !tipChecks[id] {
+			undeclared = append(undeclared, id)
+		} else {
+			stillDeclared = append(stillDeclared, id)
+		}
+	}
+	return undeclared, stillDeclared, true
+}
+
 // handleUndeclaredAtTipGateRefusal implements D-GP18: when one or more failing checks
 // of a gate refusal were declared on the candidate's base and are absent from
 // tools/gate/checks/ on the trunk tip (with tip != base and a readable tip declaration
@@ -951,7 +999,7 @@ func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string
 // continuation detail, and files no fixer for the removed checks. Doubt keeps the
 // ordinary refusal.
 func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *Candidate, gate GateOutcome) (bool, error) {
-	if l.cfg.Root == "" || candidate.BaseRef != "" || IsRemoteSyncItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) || gate.Outcome != GateFailed || len(gate.FailingChecks) == 0 {
+	if !l.canHandleUndeclaredAtTip(candidate) || gate.Outcome != GateFailed || len(gate.FailingChecks) == 0 {
 		return false, nil
 	}
 	base := candidate.BaseSHA
@@ -965,33 +1013,8 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	if err != nil || tip == "" || tip == base {
 		return false, nil
 	}
-	checksDir := l.postLandingSettings().ChecksDir()
-	if configured, err := settings.ReadChecksDir(l.cfg.Root); err == nil && configured != "" {
-		checksDir = configured
-	}
-	if checksDir == "" {
-		checksDir = "tools/gate/checks"
-	}
-	tipChecks, tipOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, tip, checksDir)
-	if !tipOK {
-		return false, nil
-	}
-	baseChecks, baseOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, base, checksDir)
-	if !baseOK {
-		return false, nil
-	}
-	var undeclared, stillDeclared []string
-	for _, id := range gate.FailingChecks {
-		if id == "" {
-			return false, nil
-		}
-		if baseChecks[id] && !tipChecks[id] {
-			undeclared = append(undeclared, id)
-		} else {
-			stillDeclared = append(stillDeclared, id)
-		}
-	}
-	if len(undeclared) == 0 {
+	undeclared, stillDeclared, ok := l.failingChecksRemovedAtTip(ctx, base, tip, gate.FailingChecks)
+	if !ok || len(undeclared) == 0 {
 		return false, nil
 	}
 	from := candidate.WorkerHeadSHA

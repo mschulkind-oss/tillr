@@ -324,6 +324,31 @@ func (l *Loop) handleStaleBaseGate(ctx context.Context, candidate *Candidate, st
 	return "", false, nil
 }
 
+// gateCouldFailCheckRemovedAtTip keeps a gate alive long enough to preserve a D-GP18
+// judgment when trunk removes one of the checks declared on its base. The trunk-move
+// watcher may run before the gate has written its plan or verdict, so the declaration
+// difference itself is the binding evidence. If the gate instead passes or fails only
+// still-declared checks, the ordinary post-gate conflict or refusal path still handles it.
+func (l *Loop) gateCouldFailCheckRemovedAtTip(ctx context.Context, candidate *Candidate, tip string) bool {
+	if !l.canHandleUndeclaredAtTip(candidate) {
+		return false
+	}
+	base := candidate.BaseSHA
+	if base == "" {
+		base = l.laneBase(candidate.LaneID)
+	}
+	baseChecks, tipChecks, ok := l.declaredChecksAtBaseAndTip(ctx, base, tip)
+	if !ok {
+		return false
+	}
+	for id := range baseChecks {
+		if !tipChecks[id] {
+			return true
+		}
+	}
+	return false
+}
+
 // checkActiveGatesOnTrunkMove runs one `git merge-tree --write-tree` process
 // per running candidate gate against the new trunk tip, and cancels any
 // in-flight gate running against a known-broken base SHA that trunk has moved
@@ -353,6 +378,9 @@ func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 		wg.Add(1)
 		go func(g *activeGate) {
 			defer wg.Done()
+			if l.gateCouldFailCheckRemovedAtTip(ctx, &g.candidate, tip) {
+				return
+			}
 			if !tipBroken && !IsTrunkFixer(g.candidate.ItemID) && g.candidate.BaseSHA != "" && g.candidate.BaseSHA != tip && l.isKnownBrokenBase(ctx, g.candidate.BaseSHA) {
 				if ok, err := trunkAncestor(ctx, l.cfg.Root, g.candidate.BaseSHA, tip); err == nil && ok {
 					g.setStaleBase(tip)
