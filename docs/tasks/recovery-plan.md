@@ -1,12 +1,12 @@
 ---
 title: "Recovery Plan: restore unattended consumer delivery"
-date: 2026-12-21
+date: 2026-12-22
 tags: [tillr, recovery-plan]
 ---
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-21, `245c6cca`, [Batch 5f](#batch-5f-isolate-the-release-check-fixtures).** [Task 74 failed](#batch-5e-verification) despite a green live proof on `f5b2a49a`. The coordinator can assign tasks 75 through 80. Live roll and restart HELD. Batch 6 HELD. Preserve all holds. The delivery trial remains closed. Three of five contract checks pass.
+**2026-12-22 UTC, `03abec63`, [Batch 5f](#batch-5f-isolate-the-release-check-fixtures).** [Task 81 passed](#batch-5f-verification). Live roll and restart CLEARED for the coordinator. Batch 6 HELD pending the recorded roll, new session, matching build and Before evidence. Preserve all holds. The delivery trial remains closed. Three of five contract checks pass.
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not authorize a restart, a retry or a change to queue policy.
 
@@ -629,6 +629,48 @@ The first setup used a short symlink to the checkout. `TestValidateLandingOfferA
 - `gatePolicyStartup` inherits user policy discovery. `resolveFallbackRungs` found two profiles in the user's `drain.json` before the missing repository policy. All four children created the store. Changing only `TILLR_CONFIG_DIR` to an empty absolute directory passed all four.
 - **Verified reproduction, historical PID unknown.** Run `^TestLandingRollRecoversLostWorker$/^redispatch$` in a private PID namespace. It passed in 3.17 seconds. Give the same test process an earlier child namespace with sleeping controls covering inner PIDs 2 through 19. `proctest.Resolve` accepts the first owned matching inner PID across the test binary. The control at inner PID 10 vanished while the actual adapter at outer PID 484, also inner 10, survived its face. `why` returned `run-live` for `run-item_041-a1-n1`; `SELECT run_id,end_cause FROM runs` showed the original still open and only its sibling finished. The 25-second guard caught the replacement wait. `observeWorkers` and `ReapDeadLoopRuns` both respect surviving run markers. Task 74 recorded the same row and wait, not the process identities. Require a face-to-worker join before attributing any recurrence to recovery logic.
 
+### Batch 5f verification
+
+**2026-12-22 UTC, `03abec63`. Task 81 passed. Live roll and restart CLEARED for the coordinator. Batch 6 HELD.** On [task 74](#batch-5e-verification), drain failed 15 tests under Landlock, lost two groups to timeouts and failed four tests in raw Go. After the six fixture changes and pack sync, both suites and the separate unfiltered run finished with zero failures and zero unmatched starts. This clears the independent check, not the live proof or any item hold.
+
+**Setup.** `git rev-parse HEAD` returned `03abec63` at each observation. `df -h` and `df -B1` measured available space. Scratch and spill shared a volume.
+
+| UTC | System temporary volume | Checkout scratch and spill |
+| --- | --- | --- |
+| 02:10:10 setup | 7.9G, 8,384,638,976 bytes | 478G, 512,333,467,648 bytes |
+| 02:23:05 gate | 7.9G, 8,383,598,592 bytes | 474G, 508,444,073,984 bytes |
+| 02:24:44 drain | 7.9G, 8,383,520,768 bytes | 474G, 508,459,659,264 bytes |
+| 03:00:39 raw | 7.9G, 8,382,701,568 bytes | 507G, 544,165,801,984 bytes |
+
+Both [spill tests and the private Landlock write probe](#batch-5e-verification) passed. `ResolveSpillDir` selected each private root's `tillr-tmp` with the 2 GiB floor intact. Each run used fresh canonical checkout paths outside the protected directories for `TMPDIR`, `GOTMPDIR` and, for shards, `--scratch`. With the [staged build and replay commands](#batch-5d-verification), `GOMAXPROCS=2` and `CGO_ENABLED=0`, `which -a` found the private gate first and the user's `.local/bin/tillr-drain` without the pack launcher. The host drain stayed visible for release.
+
+**Named comparisons.** All replay packages reported zero cache hits. Count distinct selectors, not repeated edge checks.
+
+- The original module logs on `0ee22029` and `c4cc13d4` gave 36 and 38 names with 32 in common. All **42 of 42** passed locally, including all four scenario backends. The original Landlock replay passed **45 of 45** across three packages. All seven settlement controls passed together. The `DeclarationGoSuiteFailures` overlay on the second drain log returned 34 drain names and only `TestDrainMoversNameAnExecutableTransition` in holdrules.
+- [Tasks 64 through 68](#batch-5d-clear-the-integrated-failures) passed 55 locally and in eight replay packages. Both skipped `TestShimBypassFailsClosedWhenAuditCannotBeWritten` because root could write. Raw Go passed all four `TestRestartOffersAlreadyCommittedWork` children. Landlock excluded `hold`. The three scratch controls also passed under a malformed outer config. `TestEdgeCacheInvalidation`, [eight packages](#batch-5b-verification) (355 passes, `TestHelperGatherSecondWriter` skipped), `TestArchitecture` and 398 item tests passed. `just pack-sync-test` matched 13 modules and 5,220 files.
+- [Tasks 70 through 73](#batch-5e-protect-the-lane-until-settlement) passed **30 of 30** on both paths: 25 drain, two lanestate, one planner and two procguard. The full local lanestate and planner packages passed five and 76. All 25 drain parents and 19 children also passed in both whole runs, including the two refill modes, both stop flags and both command children.
+- [Tasks 75 through 80](#batch-5f-isolate-the-release-check-fixtures) passed **32 of 32** on both paths: 29 drain and three `TestPathCandidateWith` cases. All 29 drain parents and 36 children passed again in both whole runs. The [17 restart and unfinished selectors](#batch-5f-diagnosis) passed with the host drain present and with just the stage and system bins, in raw Go and Landlock each time. Both settlement waits passed. The drain shard events contained 143 terminal `TestEdgeInputs` passes in the drain package.
+
+**What changed at the failing transitions.** `fixtureRestartConfig` checked and executed the same resolved fixture executable. The refusal and newer-install controls still passed. With `pathWithDrainBinary` the real loops selected their own replacement `tillr-drain`, answered `restarted` and reported distinct builds in place. Readers survived, conflict repair landed once and cleanup ended the marked processes. The Git argument control distinguished a directory containing `worktree` from the verb. The squash check counted two parent queries and two merge computations, with no extra calls on duplicate notification.
+
+The shipped launcher selected the rendered home's `.local/share/tillr` tree. Unchanged source gave `already-current` and one build. Changing `tillr-drain/drain/build.go` gave `restarted` and a distinct second build. The startup lock case passed. All four policy startup children refused the missing backend file before creating the store. Invalid values, malformed documents and profile precedence passed separately.
+
+**Duplicate PID control.** Run the unmodified `go test -c ./drain` binary with `-test.run='^TestLandingRollRecoversLostWorker$/^redispatch$'` and an earlier owned child namespace with sleepers at inner PIDs 2 through 19. For `run-item_041-a1-n1`, the adapter was outer PID 94725, inner 10, start tick 26906790, parent 94715. The unrelated sleeper was outer PID 94322, inner 10, start tick 26906573. Comparing process status and start ticks before and after, the adapter exited and the same sleeper survived. `matchRollRun` bound the face and worker before signaling. `why` showed recovery pending, the first run ended `lease-reclaimed` and exactly one replacement started. The separate `stop` and live-worker controls passed.
+
+**Serial run results.** The [task 74 commands](#batch-5e-protect-the-lane-until-settlement) used the assigned `timeout -k 15s` guards of 60, 120 and 120 minutes. Match package starts and test runs to terminal actions by package and test, including repeats. Each command exited 0. All group and package verdicts were `pass`.
+
+| UTC | Groups passed | Cached | Top-level passes / skips | Child passes / skips |
+| --- | ---: | ---: | ---: | ---: |
+| Gate 02:23:05 to 02:24:37 | 18/18 | 0 | 530 / 4 | 345 / 0 |
+| Drain 02:24:44 to 03:00:35 | 277/277 | 0 | 5,703 / 13 | 4,059 / 1 |
+| Unfiltered Go 03:00:39 to 03:28:52 | 3/3 | 0 | 3,808 / 9 | 2,736 / 1 |
+
+Skips matched [task 74](#batch-5e-verification) by name in all three streams. `git diff --exit-code fa43e210..03abec63 -- .tillr.toml tools/gate/disabled-tests.json` returned zero. Of 49 listed exclusions, gate applied three and drain applied 16 of 17. `git grep TestVerifyReturnForkSeriesColdSecondLane -- tools/tillr-drain` found no matching declaration. Raw Go passed the other 11 listed selectors in `./drain`, including all seven disabled children.
+
+**Binary lifetime comparison.** Raw Go passed 16 holdrules, 41 gatespans and 3,751 drain cases. To cover the [203 missing-executable failures](#batch-5d-verification) without guessing the lost list, parse the package-level tests and fuzz targets from `git archive 31c9e8a9 tools/tillr-drain/drain` with `go/parser`, excluding `TestMain`. Join each name to the raw drain actions. Of 3,758 original names, **3,749 passed individually** and nine were the opt-in or helper skips. This covers the full non-skipped population (3,544 passes and 205 failures then), including the first affected dispatch test, spend and refill. The only new passes were `TestCliHelperCachedBundleLifetime` and `TestGitVerbSkipsDirectoryOperand`. This verifies the entire cohort without reconstructing which 202 other names had the missing binary.
+
+**Live proof, 03:30 UTC.** `git rev-parse refs/tillr/green` and the common Git directory's `heavy.json` still identified `f5b2a49a` (31 passes, 27 reused). `heavy-running.json` named `03abec63` starting December 21 at 23:21:34 UTC. Select `seq`, `ts` and `payload` from `events` by descending sequence in the read-only operating store. Latest `drain.heavy-progress` was 341715 at 23:34:13 UTC on December 21, still `running` for `go-test-tillr-drain`. The latest `drain.build-started` for role `drain` was 321418 on `c4cc13d4`. The marker does not establish liveness or a green proof. The verifier took no live action.
+
 ### Batch 5 hold and delivery audit
 
 **2026-12-21 UTC.** Task 31's unrestricted `tillr-drain why --json` at 322417 used `c4cc13d4`. Joined its 645 rows by `item_id` to read-only `items` at 322771. Applying the [same admission rule](#why-there-is-no-ready-pair) gives 62 queued and 35 blocked by rank, minus the goal monitor, plus eight heavy and seven slow exemptions. `slow-check-go-edges` has an empty rank and is already counted. The 111 primary reasons match the [item inventory](#hold-inventory-at-event-322019): 42 breakers, 23 whale conflicts, 26 blocked and 20 other. Use the decision and reason, not the raw `ready` bucket on a breaker. `SELECT kind,count(*) FROM events WHERE seq>322019 AND seq<=322771 AND (kind LIKE 'item.%' OR kind LIKE 'run.%' OR kind LIKE '%landed%') GROUP BY kind` returned no rows. This checks the frozen cohort, not a fresh dispatch authorization.
@@ -903,11 +945,11 @@ Tasks 75 through 80 own tests only. Use the [file key](#earlier-batch-assignment
 
 **Task 81 release check.** Repeat the [task 74 release check](#batch-5e-protect-the-lane-until-settlement) in full, including capacity, unchanged exclusions, historical comparisons, pack parity, both serial whole modules and the separate unfiltered raw run. Reserve the full verification window and individual 120-minute guards. Add tasks 75 through 80 and the [17-selector comparison](#batch-5f-diagnosis) in both environments. Record selected executables and source trees, restart answers, PID identities, terminal actions, skips and cache counts. Keep the original host lookup exposure for the release run. A sanitized-only pass, timeout, missing terminal action, new exclusion or failure leaves release closed.
 
-- [ ] **After:** Require passing comparisons and complete green runs in a committed cold evaluation. **Live roll and restart HELD. Batch 6 HELD.** On a miss, preserve the first divergence and re-plan without retrying unchanged. Only after verification may the coordinator follow the [roll sequence](#batch-5c-separate-refused-rebases-from-stale-receipts) and record the verified revision, new session and matching build here. Keep every item hold and the trial closed.
+- [x] **After, 2026-12-22 UTC:** [Task 81 on `03abec63`](#batch-5f-verification) passed both named comparisons, all 18 gate and 277 drain groups and all three unfiltered packages. **Live roll and restart CLEARED for the coordinator. Batch 6 HELD.** Preserve the live proof or interruption by tip. Follow the [roll sequence](#batch-5c-separate-refused-rebases-from-stale-receipts) in the operating checkout: `just tillr-roll --no-request`, then `just tillr-restart`. Record the verified revision, new session and matching build here and capture the Batch 6 Before evidence before dispatch. Keep every item hold and the trial closed.
 
 ### Batch 6: Recover held work and enforce priority at check-in
 
-**Closed, 2026-12-21 UTC.** No dispatch of tasks 33 through 39 until [Batch 5f](#batch-5f-isolate-the-release-check-fixtures) passes its integrated check, the verified roll and restart are recorded here and the coordinator captures the Before evidence below. A read-only investigation or passing test never grants a live retry.
+**Closed, 2026-12-22 UTC.** [Batch 5f passed](#batch-5f-verification). No dispatch of tasks 33 through 39 until the coordinator records the verified roll and restart here and captures the Before evidence below. A read-only investigation or passing test never grants a live retry.
 
 - [ ] **Before:** Capture the first failed transition for each row below on the combined revision, plus the active proof, highest ranks and real responder state. Replay the [ignored alarms](#heavy-proof-and-ignored-alarms) with a new ticket arriving, then detach and restart the responder. Record what the operator actually receives, not just `delivered` events.
 
