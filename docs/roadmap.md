@@ -494,10 +494,11 @@ rather than by operator memory.
    as designer's decisions).
 
 2. [Scheduled tasks](design/scheduled-tasks.md)
-   ([build plan](design/scheduled-tasks-plan.md), `st1` through `st4`, zero open-question
-   waits): adds `due_at` and `recur_interval_ms` (`--due`, `--every`) with `st4` in-place
-   `landed -> in-queue` and verified `no_change` re-arm so periodic audits and goal monitors run
-   autonomously inside unattended drains when no whale is attached.
+   ([build plan](design/scheduled-tasks-plan.md), remaining task `st4`, zero open-question
+   waits): V1 has shipped the `due_at` / `recur_interval_ms` schedule fields and write faces,
+   `not-due` admission, queue projection, and idle-wake behavior. The remaining `st4` slice adds
+   in-place `landed -> in-queue` and verified `no_change` re-arm so periodic audits and goal
+   monitors can run autonomously inside unattended drains when no whale is attached.
 
 3. **Doc-drift and link/citation audit:** schedule recurring Markdown link, anchor, commit-SHA
    citation, and scratch-path checks on `tillr-audit` with mechanical evidence verification and
@@ -1552,8 +1553,8 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
 - **The goal monitor** ([design](design/tillr-goal-monitor.md)): a goal as a recurring item
   whose criteria are a property of the system. Nothing is built. Picking it up means a use for a
   scheduled check-in, ruling [`OQ-GM1`](design/tillr-goal-monitor.md#OQ-GM1) and
-  [`OQ-GM2`](design/tillr-goal-monitor.md#OQ-GM2), and building
-  [scheduled tasks](design/scheduled-tasks.md) first.
+  [`OQ-GM2`](design/tillr-goal-monitor.md#OQ-GM2), and building the remaining `st4` recurrence
+  slice of [scheduled tasks](design/scheduled-tasks.md) first.
 
 - **Several backends for one seat, and spillover from a capped backend**
   ([`OQ-LD2`](design/tillr-live-drain-config.md#OQ-LD2)). A seat runs on one backend and

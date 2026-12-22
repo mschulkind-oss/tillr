@@ -2,19 +2,20 @@
 title: "Scheduled items: an item not due yet is simply not ready"
 status: accepted
 stage: DECIDED
-next: "Plan and build V1 (one-shot due_at) and V2 (recur_interval_ms and in-place re-arm) from [§9](#9-staging-v1-v2-and-the-criterion) and [§14](#14-where-the-code-lives-by-symbol). The owner may overturn any of the 13 designer's decisions in [§11](#11-decision-ledger) and [§12](#12-open-questions)."
+next: "Build the remaining V2 recurrence slice (`st4`) from [§9](#9-staging-v1-v2-and-the-criterion) and [§14](#14-where-the-code-lives-by-symbol): V1 and the schedule-storage/wake substrate are landed, while in-place completion re-arm remains unbuilt. The owner may overturn any of the 13 designer's decisions in [§11](#11-decision-ledger) and [§12](#12-open-questions)."
 tags: [tillr, drain, scheduling, cron, design]
-summary: "Accepted, unbuilt substrate for scheduled and recurring queue items: due_at and recur_interval_ms are nullable integer columns on items, due-ness is a derived planner check (not-due) that keeps rank and needs no daemon, and recurrence re-arms the same item in place at completion so missed periods collapse to one run."
+summary: "Accepted scheduled-item design: V1 due-ness, storage, and idle wake are built; the V2 completion re-arm that turns the same item into a recurring queue obligation remains unbuilt."
 ---
 
 # Scheduled items: an item not due yet is simply not ready
 
-**Status:** 2026-11-27. Accepted, nothing built. tillr has no `due_at` or `recur_interval_ms`
-column on `items`, no `not-due` planner reason, and no `schedule.rearm` event
-(`rg -n 'due_at|recur_interval_ms|not-due|schedule\.rearm' tools -g '*.go'` returns only the
-unrelated `log-checkpoint.not-due` store reason).
-[The roadmap](../tillr/roadmap.md) routes this design as the settled, unbuilt substrate of
-[the goal monitor](tillr-goal-monitor.md) (parked in the Icebox until [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) names a first check-in).
+**Status:** 2026-12-22. Accepted and partially built. V1 is on `HEAD`: the nullable schedule
+columns, item write faces, `not-due` admission gate, report projection, idle expiry wake, and
+`--exit-when-drained` wait landed in `7470ea5d`, `73ddee79`, and `dbe2f801`. V2 remains unbuilt:
+`rg -n 'schedule\.rearm' tools/tillr-item tools/tillr-drain -g '*.go'` returns nothing, and neither
+completion writes nor verified `no_change` endings re-arm recurring items yet.
+[The roadmap](../roadmap.md) routes this design as the scheduling substrate of
+[the goal monitor](tillr-goal-monitor.md) (parked in the Icebox until [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) names a first check-in). The remaining dispatchable work is the companion plan's `st4`.
 
 > **In short.** A due time and a recurrence are two nullable millisecond columns on `items` (`due_at` and `recur_interval_ms`). An `in-queue` item whose `due_at` is still ahead of the planner's clock is held as `not-due` - waiting on the clock rather than blocked on a person - keeps its rank, wakes the idle loop when `due_at` arrives with no daemon, and re-arms in place (`landed → in-queue`) at completion so three missed weeks produce one run rather than three.
 
@@ -24,7 +25,7 @@ unrelated `log-checkpoint.not-due` store reason).
 
 **Start at:** [§2](#2-the-item-fields) for the schema and CLI faces, [§5.3](#53-re-arming-in-place-and-the-transition-the-machine-is-missing) for in-place re-arm, and [§14](#14-where-the-code-lives-by-symbol) for the grounded symbol map.
 
-**Needs your ruling:** None: no question is open in this document. It holds 13 designer's decisions - [`D-1`](#D-1) to [`D-12`](#D-12) in [§11](#11-decision-ledger) and [`OQ-ST2`](#12-open-questions) - none of which is an owner ruling, and the owner may overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Needs your ruling:** None: no question is open in this document. It holds 13 designer's decisions - [`D-1`](#D-1) to [`D-12`](#D-12) in [§11](#11-decision-ledger) and [`OQ-ST2`](#12-open-questions) - none of which is an owner ruling, and the owner may overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). The decisions are settled enough to build the remaining `st4` slice.
 
 **Reads with:** [the goal monitor](tillr-goal-monitor.md) (the downstream consumer in the Icebox, including [`D-GM11`](tillr-goal-monitor.md#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) on `--exit-when-drained`), [scheduling and notifications](tillr-scheduling-and-notifications.md) (`DefaultFallbackPollInterval` and pure scheduling passes), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (`D-JL10` on uncounted worker endings), and [the queue mirrors the designs](tillr-queue-mirrors-designs.md) (its [Section 8](tillr-queue-mirrors-designs.md#8-retiring-the-hidden-comments-and-what-is-deleted) retires in-document item blocks, which is why a schedule is written on the store faces only).
 
@@ -32,7 +33,7 @@ unrelated `log-checkpoint.not-due` store reason).
 fixed period after which a completed item becomes due again. *Drain* is the foreground loop process
 (`tillr-drain`) that dispatches lanes; it is the only execution loop that ever reads a due time.
 *Admission* is the per-item decision the drain's planner makes each pass (`decide` in
-[`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go)): dispatch, or a named
+[`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go)): dispatch, or a named
 reason not to. *Rank* is the item's lexicographic priority key (`items.rank`), the queue's ordering
 term.
 
@@ -105,8 +106,9 @@ schedule lives on the store faces in [`tools/tillr-item/`](../../tools/tillr-ite
 | `tillr item show`, `tillr item list` | `due_at`, `recur_interval_ms` in the JSON payload | Omitted or null when unset; rendered as a short schedule hint in `tillr item list --table` |
 
 The CLI faces parse human durations into milliseconds at write time; the store and `item.record`
-only ever carry integer milliseconds, keeping the store free of a duration parser. None of these
-flags, fields, or the `schedule` face exists yet.
+only ever carry integer milliseconds, keeping the store free of a duration parser. These schedule
+faces and projections are built on `HEAD` by `7470ea5d`; the completion/re-arm behavior in V2 is
+not.
 
 **Who may write them (`D-10`).** Only `owner` and `whale` (the coordinating agent) - the two
 deciders `decisions.decided_by` admits
@@ -128,7 +130,7 @@ and resource check.
 
 ### 3.2 Where it sits in the planner
 
-`itemSelect` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) loads
+`itemSelect` in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) loads
 items in every state (`landed`, `closed`, `resolved-elsewhere`, `not-started`, `blocked`, and
 `in-queue`). Scoping the `not-due` check to `item.State == p.rules().Ready` (`in-queue`) with no
 in-flight `pendingWork` (`work == nil`), and running it **before** workflow selection, Vantage
@@ -157,7 +159,7 @@ are untouched.
 A `scheduled` state would be a stored fact that time invalidates with no writer - the row would say
 `scheduled` forever until some process rewrote it, which is the daemon this design exists to avoid.
 The item's declared transitions
-([`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json)) would need a
+([`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json)) would need a
 `scheduled` state with edges to and from every other state, and the definition would then claim a
 lifecycle that no writer drives.
 
@@ -257,7 +259,7 @@ The item never rests in `landed`; its runs, verdicts, and events accumulate unde
 **The transition (`landed → in-queue`).** The stored item states in
 [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go) are `not-started`,
 `blocked`, `in-queue`, `landed`, `resolved-elsewhere`, and `closed`.
-[`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json) already declares
+[`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json) already declares
 `{"from": "landed", "to": "in-queue"}` (and any non-landing charter definition that uses recurrence
 declares `<finished> → <ready>`). Re-arm uses `landed → in-queue` - never `landed → not-started`,
 because `not-started` is held permanently by `ReasonNotReady` with no automatic writer back to
@@ -289,7 +291,7 @@ schedule rather than terminating recurrence.
 already scopes terminal evidence to events after the latest `landed → in-queue` transition, so
 cycle 1's landing cannot satisfy cycle 2. On the planner side, `mayBeARetry`, `returnedEnding`, and
 prior-run failure/interruption classification in
-[`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) scope to runs started
+[`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) scope to runs started
 **after** the item's latest `schedule.rearm` event so cycle 2 dispatches fresh once `due_at`
 arrives instead of holding as an unauthorized retry of cycle 1, while `nextAttempt`
 (`readAttemptInputs`) keeps incrementing monotonically across cycles so `run-<item>-a2` never
@@ -399,7 +401,7 @@ editing it updates every future cycle.
 | :--- | :--- |
 | What happens to existing items? | Nothing. `due_at IS NULL` and `recur_interval_ms IS NULL` are the defaults, and both mean an unscheduled item |
 | Does the on-disk format need a version bump? | **Yes**: `store.SchemaVersion` in [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) rises by one, so a binary that reads `due_at` never opens a store without it |
-| What is the migration? | Two additive columns on `items`, registered with `store.RegisterColumn("item", "items", ...)` beside the existing ones in [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go): no row rewritten, no constraint changed, no table rebuild |
+| What is the migration? | Two additive columns on `items`, registered with `store.RegisterColumn("item", "items", ...)` beside the existing ones in [`tools/tillr-item/schema/schema.go`](../../tools/tillr-item/schema/schema.go): no row rewritten, no constraint changed, no table rebuild |
 | Does an older build refuse the newer store? | Yes: a build refuses to open a store whose schema version is newer than its own. That is the honest answer: the older build would not know what a due time means |
 | Does the events table need a change? | No. An event kind is free text, so `schedule.rearm` needs no schema change |
 
@@ -407,8 +409,8 @@ editing it updates every future cycle.
 
 | Stage | Contents | What it proves |
 | :--- | :--- | :--- |
-| **V1 - one-shot due** | `due_at` and `recur_interval_ms` columns + migration ([§8](#8-migration-and-compatibility)), `ReasonNotDue` in planner/holdrules/`Why`/`tillr-view`, `idlePlanState.nextExpiry` + `--exit-when-drained` wait, and `request`/`schedule`/`apply`/`show`/`list` support for `due_at` | Proves the check, the idle wake, `--exit-when-drained`, the view, and the migration with zero completion-path risk. Useful alone: "don't start this until the 3rd" |
-| **V2 - recurrence** | `--every` / `recur_interval_ms` write validation, in-place `landed → in-queue` re-arm in `item.SetStateWithReceipt` and verified `completeNoChangeExit`, `schedule.rearm` event, and cycle-scoped planner retry history | The only stage touching completion and retry-history semantics; filing a live recurring check-in stays gated on [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) in the parked goal monitor |
+| **V1 - one-shot due** | **Built on `HEAD` by `7470ea5d`, `73ddee79`, and `dbe2f801`:** `due_at` and `recur_interval_ms` columns + migration ([§8](#8-migration-and-compatibility)), `ReasonNotDue` in planner/holdrules/`Why`/queue presentation, `idlePlanState.nextExpiry` + `--exit-when-drained` wait, and `request`/`schedule`/`apply`/`show`/`list` support for the stored schedule fields | Proves the check, the idle wake, `--exit-when-drained`, the view, and the migration with zero completion-path risk. Useful alone: "don't start this until the 3rd" |
+| **V2 - recurrence** | **Unbuilt (`st4`):** in-place `landed → in-queue` re-arm in `item.SetStateWithReceipt` and verified `completeNoChangeExit`, `schedule.rearm` event, cycle-scoped planner retry history, and recurring document-block retention | The only stage touching completion and retry-history semantics; filing a live recurring check-in stays gated on [`OQ-GM1`](tillr-goal-monitor.md#OQ-GM1) in the parked goal monitor |
 | Deferred, with a named trigger | Catch-up mode, slot-anchored cadence, a skipped-period count in the view | Each is a recorded decision, not a gap |
 | Refused | Cron parser, timezone support, a daemon, a stored `scheduled` state, an overdue boost, preemption, expiry of overdue items, notifications on due transitions | Each smuggles in a promise the queue cannot keep |
 
@@ -456,7 +458,9 @@ the events table holds no blocked or hold row for a not-due item, because that r
 
 Every row below is a designer's decision; none is a quoted ruling from the owner, and the owner may
 overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
-None is built.
+`D-1` through `D-4`, `D-9`, `D-10`, and the V1 half of `D-11` and `D-12` are built on `HEAD`.
+The recurrence behavior in `D-5` through `D-8`, the V2 half of `D-11`, and the recurring
+document-block half of `D-12` remain `st4` work.
 
 | ID | Decision | Date | Reversal condition |
 | :--- | :--- | :--- | :--- |
@@ -502,19 +506,19 @@ here rather than compacting into [§11](#11-decision-ledger) and remains open to
 
 ## 14. Where the code lives, by symbol
 
-Nothing below is built. Each row names the exact file and symbol in the current tree where V1 and
-V2 attach.
+V1's rows below are built on `HEAD`; the completion/re-arm rows are the remaining `st4` attachment
+points. Each row names the exact file and symbol in the current tree where V1 and V2 attach.
 
 | What this design touches | Where it lives |
 | :--- | :--- |
-| `due_at` and `recur_interval_ms` columns + registration | `ItemDDL` and `store.RegisterColumn("item", "items", ...)` in [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go) |
-| Schema version bump (`6 → 7` or `+1` at build) and additive migration | `store.SchemaVersion`, `store.Open`, and `store.OpenRead` in [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) |
+| `due_at` and `recur_interval_ms` columns + registration | `ItemDDL` and `store.RegisterColumn("item", "items", ...)` in [`tools/tillr-item/schema/schema.go`](../../tools/tillr-item/schema/schema.go), linked by [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go) |
+| Schema version bump (`6 → 7` for the schedule landing; later schema versions are additive successors) and additive migration | `store.SchemaVersion`, `store.Open`, and `store.OpenRead` in [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) |
 | Item JSON payload, write validation (`recur-without-due`, `invalid-recur-interval`, `schedule-authority`), and read projection | `itemPayload` and `ApplyWithReceipt` in [`tools/tillr-item/item/apply.go`](../../tools/tillr-item/item/apply.go); `Show` / `List` / `FormatListTable` in [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go) and [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go) |
-| `--due` and `--every` CLI flags and `schedule` mutator | `requestFace` in [`tools/tillr-item/request.go`](../../tools/tillr-item/request.go), `FileRequest` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go), and `scheduleFace` / `item.SetSchedule` in [`tools/tillr-item/`](../../tools/tillr-item/) |
-| Planner item loading, `ReasonNotDue`, `Decision.DueAt`, and `in-queue` admission check | `itemRow`, `itemSelect`, `scanItemRow`, `planWithDetails`, and `(*planner).decide` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go); `ReasonNotDue` in [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go) and [`tools/tillr-drain/drain/model_aliases.go`](../../tools/tillr-drain/drain/model_aliases.go) |
+| `--due` and `--every` CLI flags and `schedule` mutator | `requestFace` in [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go), `FileRequest` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go), and `scheduleFace` / `item.SetSchedule` in [`tools/tillr-item/`](../../tools/tillr-item/) |
+| Planner item loading, `ReasonNotDue`, `Decision.DueAt`, and `in-queue` admission check | `itemRow`, `itemSelect`, `scanItemRow`, `planWithDetails`, and `(*planner).decide` in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go); `ReasonNotDue` in [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go) and [`tools/tillr-drain/drain/model_aliases.go`](../../tools/tillr-drain/drain/model_aliases.go) |
 | Shared hold rule, `WhySummary.NotDue`, and Observatory waiting projection | `Rules["not-due"]` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go); `Why` and `WhySummary` in [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go); [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go) |
 | Idle fingerprint expiry, timer clamping, `heldDetail`, and `--exit-when-drained` wait | `captureIdleState` in [`tools/tillr-drain/drain/idle.go`](../../tools/tillr-drain/drain/idle.go); `waitForTrigger` in [`tools/tillr-drain/drain/trigger.go`](../../tools/tillr-drain/drain/trigger.go); `heldDetail` and the `StopQueueDrained` guard in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) |
-| In-place re-arm (`landed → in-queue`, `WithdrawVerdicts`, `schedule.rearm`), verified `no_change` re-arm, and cycle-scoped planner retry history | [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json) (`landed → in-queue`, already declared); `SetStateWithReceipt` in [`tools/tillr-item/item/state.go`](../../tools/tillr-item/item/state.go); `WithdrawVerdicts` in [`tools/tillr-item/item/withdraw.go`](../../tools/tillr-item/item/withdraw.go); `currentTerminalEvidence` in [`tools/tillr-item/item/terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go); `completeNoChangeExit` in [`tools/tillr-drain/drain/workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go); `mayBeARetry`, `returnedEnding`, and `readAttemptInputs` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go); `event.Register("schedule.rearm", ...)` |
+| In-place re-arm (`landed → in-queue`, `WithdrawVerdicts`, `schedule.rearm`), verified `no_change` re-arm, and cycle-scoped planner retry history | [`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json) (`landed → in-queue`, already declared); `SetStateWithReceipt` in [`tools/tillr-item/item/state.go`](../../tools/tillr-item/item/state.go); `WithdrawVerdicts` in [`tools/tillr-item/item/withdraw.go`](../../tools/tillr-item/item/withdraw.go); `currentTerminalEvidence` in [`tools/tillr-item/item/terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go); `completeNoChangeExit` in [`tools/tillr-drain/drain/workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go); `mayBeARetry`, `returnedEnding`, and `readAttemptInputs` in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go); `event.Register("schedule.rearm", ...)` |
 | The one clock a due time is compared against | The loop's injected clock (`LoopConfig.Now`) in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/) |
 
 ## 15. Alternatives considered
