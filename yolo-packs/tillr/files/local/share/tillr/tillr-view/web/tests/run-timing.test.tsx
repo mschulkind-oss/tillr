@@ -15,8 +15,6 @@ const timing: RunTiming = {
   wall_ms: { ms: 2100000, epistemic_state: "observed" },
   model_ms: { ms: 93000, epistemic_state: "observed" },
   tool_ms: { ms: 2000000, epistemic_state: "observed" },
-  slot_wait_ms: { ms: 1980000, epistemic_state: "lower_bound", note: "at least this long" },
-  tool_active_ms: { ms: null, epistemic_state: "absent", note: "slot wait is not recorded" },
   uncovered_ms: { ms: 7000, epistemic_state: "derived", note: "wall time outside recorded model and tool intervals" },
 };
 
@@ -54,12 +52,8 @@ const agent = (
 
 describe("wall-time card", () => {
   test("labels lower bounds, derived figures, and not-recorded metrics without showing zero", () => {
-    expect(metricText(timing.slot_wait_ms)).toBe("≥ 33m 0s");
-    expect(metricText(timing.tool_active_ms)).toBe("not recorded");
     expect(metricText(timing.uncovered_ms!)).toBe("~7s");
     render(<WallTimeCard timing={timing} />);
-    expect(screen.getByText(/slot wait is not recorded/)).toBeTruthy();
-    expect(screen.getByText("LOWER BOUND")).toBeTruthy();
     expect(screen.getByText("DERIVED")).toBeTruthy();
     expect(screen.queryByText(/^0s/)).toBeNull();
   });
@@ -166,19 +160,7 @@ describe("drain schedule ledger and time-order stream", () => {
           JSON.stringify(
             envelope({
               run: timedRun.run.run_id,
-              spans: [
-                {
-                  span_id: `${timedRun.run.run_id}/slot.wait/0`,
-                  parent_span_id: `${timedRun.run.run_id}/run`,
-                  kind: "slot_wait",
-                  label: "test slot wait: slot-0",
-                  started_ms: 1762979401000,
-                  finished_ms: 1762979403000,
-                  duration_ms: 2000,
-                  source: "slot-waits.jsonl",
-                  epistemic_state: "observed",
-                },
-              ],
+              spans: [],
               sources: snapshotData.sources,
             }),
           ),

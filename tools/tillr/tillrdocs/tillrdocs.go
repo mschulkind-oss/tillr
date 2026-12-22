@@ -484,19 +484,19 @@ func CheckRunTimingAndScheduleDocumented(root string) (string, error) {
 		return "", err
 	}
 	for _, required := range []string{
-		"tillr-view run", "tillr view run", "slot-waits.jsonl",
-		"slot_wait_ms", "tool_active_ms", "schedule", "time-order",
+		"tillr-view run", "tillr view run", "uncovered_ms",
+		"model_ms", "tool_ms", "schedule", "time-order",
 	} {
 		if !strings.Contains(readme, required) {
 			return "", fmt.Errorf("tools/tillr-view/README.md omits run timing/schedule contract: %s", required)
 		}
 	}
-	for _, required := range []string{"tillr view run", "slot_wait_ms", "slot-waits.jsonl", "schedule"} {
+	for _, required := range []string{"tillr view run", "model_ms", "tool_ms", "schedule"} {
 		if !strings.Contains(skill, required) {
 			return "", fmt.Errorf("%s omits run timing/schedule audit guidance: %s", SkillRelPath, required)
 		}
 	}
-	return "view README and operating skill document tillr view run, slot-waits.jsonl, and schedule", nil
+	return "view README and operating skill document tillr view run, the wall-time split, and schedule", nil
 }
 
 // CheckSeedRetirementDocumented verifies retired seed intake files are gone and places are documented.

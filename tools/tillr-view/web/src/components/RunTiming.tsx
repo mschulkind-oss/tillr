@@ -1,7 +1,7 @@
 // Where one run's wall time went, and what the drain decided about it, on one page.
 //
-// The split is the server's (`timing` on the run): model time, tool time, the part of tool
-// time spent waiting for a test slot, active tool time, and remaining uncovered harness time.
+// The split is the server's (`timing` on the run): model time, tool time, and remaining
+// uncovered harness time.
 // A figure the run's records do not carry renders as "not recorded" with the reason — never
 // as 0s — and a figure derived or only a lower bound says so.
 //
@@ -44,8 +44,6 @@ const ROWS: { key: keyof RunTiming; label: string }[] = [
   { key: "wall_ms", label: "Wall time" },
   { key: "model_ms", label: "Model time" },
   { key: "tool_ms", label: "Tool time" },
-  { key: "slot_wait_ms", label: "of which waiting for a test slot" },
-  { key: "tool_active_ms", label: "Tool time not waiting" },
   { key: "uncovered_ms", label: "Uncovered / harness time" },
 ];
 

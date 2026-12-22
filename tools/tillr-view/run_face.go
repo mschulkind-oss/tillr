@@ -195,8 +195,6 @@ func printRunFace(w io.Writer, out runFaceOutput) error {
 		{"wall_ms", out.Timing.WallMS},
 		{"model_ms", out.Timing.ModelMS},
 		{"tool_ms", out.Timing.ToolMS},
-		{"slot_wait_ms", out.Timing.SlotWaitMS},
-		{"tool_active_ms", out.Timing.ToolActiveMS},
 		{"uncovered_ms", out.Timing.UncoveredMS},
 	}
 	fmt.Fprintln(tw, "METRIC\tVALUE\tSTATE\tNOTE")

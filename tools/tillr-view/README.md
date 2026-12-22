@@ -142,18 +142,8 @@ decisions with the agent's transcript entries on one clock.
 - `model_ms` - the union of recorded model-turn intervals;
 - `tool_ms` - the union of tool execution spans, or `proc-exec.jsonl` subprocess
   intervals;
-- `slot_wait_ms` - the union of test-slot wait intervals clipped to the run's window;
-- `tool_active_ms` - `tool_ms` minus overlapping `slot_wait_ms` when slot wait is
-  `observed`, or `null` when slot wait is `absent` or only a `lower_bound`;
 - `uncovered_ms` - the remaining harness and supervisor wall time outside recorded model
   and tool intervals.
-
-`tillr-gate shards` appends `slot.wait` records to `slot-waits.jsonl` inside
-`TILLR_TRACE_DIR` whenever that directory exists, and never fails a test run over it.
-`GET /api/v1/runs/{id}/timeline` and `tillr view trace` emit the same intervals as
-`slot_wait` spans. A run with no `slot-waits.jsonl` reports `slot_wait_ms` as
-`lower_bound` when its logs carry timed busy notices, or `absent` (`null`, never `0 ms`)
-otherwise.
 
 `schedule` orders the drain's recorded decisions for that run (`allocation`, `gate`,
 `refusal`, `retry`, `landing`, and `other` holds or conflict pauses) from the store's

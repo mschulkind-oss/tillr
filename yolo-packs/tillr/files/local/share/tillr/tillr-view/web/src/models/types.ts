@@ -1662,8 +1662,6 @@ export interface RunTiming {
   wall_ms: TimingMetric;
   model_ms: TimingMetric;
   tool_ms: TimingMetric;
-  tool_active_ms: TimingMetric;
-  slot_wait_ms: TimingMetric;
   uncovered_ms?: TimingMetric;
 }
 

@@ -46,9 +46,8 @@ func TestRunPageTimingSplitAndSchedule(t *testing.T) {
 	`)
 	log := strings.Join([]string{
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"read-1","name":"read","arguments":{"path":"tests/fixture.go"}}],"timestamp":1000,"durationMs":2000}}`,
-		// File-read output quoting shard notices must NOT be mistaken for a real slot wait.
-		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"go-test-shards: waiting for a test slot after 99s: fixture"}],"timestamp":5000,"durationMs":1000}}`,
-		`{"type":"message_end","message":{"role":"toolResult","toolName":"bash","content":[{"type":"text","text":"go-test-shards: github.com/mschulkind-oss/tillr-view shard 2 waiting for a test slot: busy\ngo-test-shards: github.com/mschulkind-oss/tillr-view shard 2 waiting for a test slot after 35s: busy"}],"timestamp":50000,"durationMs":44000}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"fixture"}],"timestamp":5000,"durationMs":1000}}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolName":"bash","content":[{"type":"text","text":"shard 2 ok"}],"timestamp":50000,"durationMs":44000}}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[],"timestamp":51000,"durationMs":3000}}`,
 		``,
 	}, "\n")
@@ -63,20 +62,12 @@ func TestRunPageTimingSplitAndSchedule(t *testing.T) {
 		"wall_ms":      60000,
 		"model_ms":     5000,
 		"tool_ms":      45000,
-		"slot_wait_ms": 35000,
 		"uncovered_ms": 10000,
 	}
 	for name, ms := range want {
 		if got := timingMetricOf(t, data, name)["ms"]; got != ms {
 			t.Fatalf("%s = %v, want %v (%s)", name, got, ms, raw)
 		}
-	}
-	// A lower_bound slot wait from log notices has no interval bounds, so tool_active_ms stays absent.
-	if act := timingMetricOf(t, data, "tool_active_ms"); act["ms"] != nil || act["epistemic_state"] != "absent" {
-		t.Fatalf("tool_active_ms with lower_bound slot_wait = %+v, want absent/nil", act)
-	}
-	if st := timingMetricOf(t, data, "slot_wait_ms")["epistemic_state"]; st != "lower_bound" {
-		t.Fatalf("slot wait read from notices must be a lower bound, got %v", st)
 	}
 	if st := timingMetricOf(t, data, "wall_ms")["epistemic_state"]; st != "observed" {
 		t.Fatalf("wall_ms state = %v", st)
@@ -102,7 +93,7 @@ func TestRunPageTimingSplitAndSchedule(t *testing.T) {
 		t.Fatalf("run-nolog: %d %s", status, raw)
 	}
 	data = body["data"].(map[string]any)
-	for _, name := range []string{"model_ms", "tool_ms", "tool_active_ms", "slot_wait_ms", "uncovered_ms"} {
+	for _, name := range []string{"model_ms", "tool_ms", "uncovered_ms"} {
 		m := timingMetricOf(t, data, name)
 		if m["ms"] != nil || m["epistemic_state"] != "absent" || m["note"] == "" {
 			t.Fatalf("%s must say it is not recorded, got %+v", name, m)
@@ -110,110 +101,44 @@ func TestRunPageTimingSplitAndSchedule(t *testing.T) {
 	}
 }
 
-func TestRunTimingSlotWaitsUnionImmediateUntimedAndNoShardRunner(t *testing.T) {
+// The retired test-slot wait record is not read: a run reports no slot-wait or active-tool
+// field and its timeline has no slot_wait span, while the wall-time split stays intact.
+func TestRunTimingIgnoresRetiredSlotWaitRecord(t *testing.T) {
 	h := newServeHarness(t)
 	perfExec(t, h, `
 		INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq)
-		VALUES ('run-union','item-seed-02','lane-a','pi','finished',0,10000,50000,'[]',30),
-		       ('run-imm','item-seed-02','lane-a','pi','finished',0,10000,20000,'[]',31),
-		       ('run-untimed','item-seed-02','lane-a','pi','finished',0,10000,35000,'[]',32),
-		       ('run-noshards','item-seed-02','lane-a','pi','finished',0,10000,20000,'[]',33),
-		       ('run-shards-unrecorded','item-seed-02','lane-a','pi','finished',0,10000,25000,'[]',34);
+		VALUES ('run-retired','item-seed-02','lane-a','pi','finished',0,10000,50000,'[]',30);
 	`)
-
-	// 1. Overlapping concurrent shard waits union to [15000, 35000] = 20000ms (never 30000ms sum),
-	// and overhang [8000, 12000] clips to [10000, 12000] = 2000ms -> total 22000ms.
-	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-union.log"), strings.Join([]string{
+	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-retired.log"), strings.Join([]string{
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"python3 tools/go-test-shards.py tools/tillr-view"}}],"timestamp":10000,"durationMs":2000}}`,
 		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"c1","content":[{"type":"text","text":"ok"}],"timestamp":42000,"durationMs":30000}}`,
 	}, "\n")+"\n")
-	writeTestFile(t, filepath.Join(h.loopDir, "run-union", "slot-waits.jsonl"), strings.Join([]string{
-		`{"kind":"slot.wait","ts_start_ms":8000,"ts_end_ms":12000,"waited_ms":4000,"slot":"slot-0","class":"ordinary","run":"run-union","label":"pkg shard 0","acquired":true}`,
-		`{"kind":"slot.wait","ts_start_ms":15000,"ts_end_ms":30000,"waited_ms":15000,"slot":"slot-0","class":"ordinary","run":"run-union","label":"pkg shard 1","acquired":true}`,
-		`{"kind":"slot.wait","ts_start_ms":20000,"ts_end_ms":35000,"waited_ms":15000,"slot":"slot-1","class":"ordinary","run":"run-union","label":"pkg shard 2","acquired":true}`,
-	}, "\n")+"\n")
 
-	status, body, raw := h.get("/api/v1/runs/run-union")
+	status, body, raw := h.get("/api/v1/runs/run-retired")
 	if status != 200 {
-		t.Fatalf("run-union: %d %s", status, raw)
+		t.Fatalf("run-retired: %d %s", status, raw)
 	}
 	data := body["data"].(map[string]any)
-	if got := timingMetricOf(t, data, "slot_wait_ms")["ms"]; got != float64(22000) {
-		t.Fatalf("slot_wait_ms = %v, want 22000 unioned+clipped (%s)", got, raw)
-	}
-	if st := timingMetricOf(t, data, "slot_wait_ms")["epistemic_state"]; st != "observed" {
-		t.Fatalf("slot_wait_ms state = %v, want observed", st)
-	}
-	// Tool [12000, 42000] minus slot_wait [10000,12000] U [15000,35000] leaves [12000,15000] + [35000,42000] = 10000ms.
-	if got := timingMetricOf(t, data, "tool_active_ms")["ms"]; got != float64(10000) {
-		t.Fatalf("tool_active_ms = %v, want 10000 (%s)", got, raw)
-	}
-
-	// Timeline route exposes slot_wait spans for the waterfall.
-	tStatus, tBody, tRaw := h.get("/api/v1/runs/run-union/timeline")
-	if tStatus != 200 {
-		t.Fatalf("run-union timeline: %d %s", tStatus, tRaw)
-	}
-	slotSpans := 0
-	for _, s := range tBody["data"].(map[string]any)["spans"].([]any) {
-		sp := s.(map[string]any)
-		if sp["category"] == "slot_wait" {
-			slotSpans++
+	for _, name := range []string{"slot_wait_ms", "tool_active_ms"} {
+		if _, present := data["timing"].(map[string]any)[name]; present {
+			t.Fatalf("timing.%s is retired but still emitted (%s)", name, raw)
 		}
 	}
-	if slotSpans != 3 {
-		t.Fatalf("slot_wait spans on timeline = %d, want 3 (%s)", slotSpans, tRaw)
+	want := map[string]float64{"wall_ms": 40000, "model_ms": 2000, "tool_ms": 30000, "uncovered_ms": 8000}
+	for name, ms := range want {
+		if got := timingMetricOf(t, data, name)["ms"]; got != ms {
+			t.Fatalf("%s = %v, want %v (%s)", name, got, ms, raw)
+		}
 	}
 
-	// 2. Immediate acquisition (waited_ms == 0) in slot-waits.jsonl reports observed 0ms.
-	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-imm.log"), strings.Join([]string{
-		`{"type":"message_end","message":{"role":"assistant","content":[],"timestamp":10000,"durationMs":1000}}`,
-		`{"type":"message_end","message":{"role":"toolResult","content":[{"type":"text","text":"ok"}],"timestamp":15000,"durationMs":4000}}`,
-	}, "\n")+"\n")
-	writeTestFile(t, filepath.Join(h.loopDir, "run-imm", "slot-waits.jsonl"),
-		`{"kind":"slot.wait","ts_start_ms":11000,"ts_end_ms":11000,"waited_ms":0,"slot":"slot-0","class":"ordinary","run":"run-imm","acquired":true}`+"\n")
-	_, body, _ = h.get("/api/v1/runs/run-imm")
-	immWait := timingMetricOf(t, body["data"].(map[string]any), "slot_wait_ms")
-	if immWait["ms"] != float64(0) || immWait["epistemic_state"] != "observed" {
-		t.Fatalf("immediate slot wait = %+v, want observed 0", immWait)
+	tStatus, tBody, tRaw := h.get("/api/v1/runs/run-retired/timeline")
+	if tStatus != 200 {
+		t.Fatalf("run-retired timeline: %d %s", tStatus, tRaw)
 	}
-
-	// 3. Untimed <30s notice ("waiting for a test slot: ... busy" with NO "after Ns") must report absent (nil), never 0ms.
-	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-untimed.log"), strings.Join([]string{
-		`{"type":"message_end","message":{"role":"assistant","content":[],"timestamp":10000,"durationMs":1000}}`,
-		`{"type":"message_end","message":{"role":"toolResult","content":[{"type":"text","text":"go-test-shards: pkg shard 1 waiting for a test slot: ordinary share (8 slots) busy"}],"timestamp":30000,"durationMs":18000}}`,
-	}, "\n")+"\n")
-	_, body, _ = h.get("/api/v1/runs/run-untimed")
-	untimed := timingMetricOf(t, body["data"].(map[string]any), "slot_wait_ms")
-	if untimed["ms"] != nil || untimed["epistemic_state"] != "absent" {
-		t.Fatalf("untimed <30s notice must be absent (not 0ms), got %+v", untimed)
-	}
-	if active := timingMetricOf(t, body["data"].(map[string]any), "tool_active_ms"); active["ms"] != nil {
-		t.Fatalf("tool_active_ms with unrecorded slot wait must be nil, got %+v", active)
-	}
-
-	// 4. Observed tool inputs that never invoked go-test-shards report observed 0ms slot wait.
-	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-noshards.log"), strings.Join([]string{
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"c-git","name":"bash","arguments":{"command":"git status --short"}}],"timestamp":10000,"durationMs":1000}}`,
-		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"c-git","content":[{"type":"text","text":"clean"}],"timestamp":14000,"durationMs":3000}}`,
-	}, "\n")+"\n")
-	_, body, _ = h.get("/api/v1/runs/run-noshards")
-	noShards := body["data"].(map[string]any)
-	if m := timingMetricOf(t, noShards, "slot_wait_ms"); m["ms"] != float64(0) || m["epistemic_state"] != "observed" {
-		t.Fatalf("no-shards slot_wait_ms = %+v, want observed 0", m)
-	}
-	if m := timingMetricOf(t, noShards, "tool_active_ms"); m["ms"] != float64(3000) {
-		t.Fatalf("no-shards tool_active_ms = %+v, want 3000", m)
-	}
-
-	// 5. Observed go-test-shards call with no slot-waits.jsonl and no timed notice reports absent.
-	writeTestFile(t, filepath.Join(h.laneRoot, "lane-a", "run-shards-unrecorded.log"), strings.Join([]string{
-		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"c-sh","name":"bash","arguments":{"command":"python3 tools/go-test-shards.py tools/tillr-view"}}],"timestamp":10000,"durationMs":1000}}`,
-		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"c-sh","content":[{"type":"text","text":"ok"}],"timestamp":22000,"durationMs":10000}}`,
-	}, "\n")+"\n")
-	_, body, _ = h.get("/api/v1/runs/run-shards-unrecorded")
-	if m := timingMetricOf(t, body["data"].(map[string]any), "slot_wait_ms"); m["ms"] != nil || m["epistemic_state"] != "absent" {
-		t.Fatalf("unrecorded go-test-shards slot_wait_ms = %+v, want absent", m)
+	for _, s := range tBody["data"].(map[string]any)["spans"].([]any) {
+		if cat := s.(map[string]any)["category"]; cat == "slot_wait" {
+			t.Fatalf("retired slot_wait span still on the timeline (%s)", tRaw)
+		}
 	}
 }
 
@@ -268,9 +193,6 @@ func TestRunTimingHarnessesTurnEndProcFallbackAndLiveClaude(t *testing.T) {
 	pr := body["data"].(map[string]any)
 	if m := timingMetricOf(t, pr, "tool_ms"); m["ms"] != float64(4000) || m["epistemic_state"] != "derived" || m["source"] != "proc-exec.jsonl" {
 		t.Fatalf("proc-exec fallback tool_ms = %+v, want derived 4000 (%s)", m, raw)
-	}
-	if m := timingMetricOf(t, pr, "slot_wait_ms"); m["ms"] != float64(0) || m["epistemic_state"] != "observed" {
-		t.Fatalf("proc-exec no-shards slot_wait_ms = %+v, want observed 0", m)
 	}
 
 	// 3. Closed vs live/unclosed Claude stream-json logs.
