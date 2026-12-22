@@ -13,7 +13,7 @@ tags: [tillr, reliability, testing]
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
 **Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at
-`0e45c0ea0f9cab736d27c922b133bb7b8d4dc29a` (2026-12-22).
+`bd06d2c906647c8839b5d33021a054467e5c227f` (2026-12-22).
 
 This plan covers work left open by the campaign. It does not repeat the repairs and fixed
 replay infrastructure that the campaign already records as landed. It also treats mechanisms
@@ -106,7 +106,9 @@ share evidence rather than inventing another defect count.
     the candidate and capacity; R4 proves only matching final publication proof closes work
     through busy-store and restart boundaries, including no-duplicate-publication controls.
   - R5 distinguishes dead, live, reused-PID and reassigned-lane ownership and proves an
-    unrelated ready peer can progress without collecting uncertain or live work.
+    unrelated ready peer can progress without collecting uncertain or live work. The current
+    clean-stale-base recovery is also challenged with a lane whose recorded item base is off
+    trunk, preserving earlier candidate pins and avoiding a false settlement failure.
   - Each case records setup, ordered actions, expected and actual result, revision, control,
     owning layer and disposition. Every reproduced failure has a red permanent regression
     before its repair and a passing replay afterward.
@@ -170,7 +172,9 @@ diagnostic change never settles or silences a still-current failure.
 - **Criteria:**
   - CPU and elapsed time, absent and unknown usage, normal and repeated review/completion,
     heavy-proof phases, replacement rolling, stale wakes and interactive stalls each have a
-    comparison that distinguishes success from a misleading signal.
+    comparison that distinguishes success from a misleading signal. Buffered-envelope runs
+    are checked as silent-but-live work: ordinary byte-stream silence must not kill them,
+    while their finite wall timeout and any explicit adapter idle heartbeat still do.
   - A genuine new actionable alert still reaches its intended owner, and no diagnostic repair
     removes its underlying failure or recovery path.
   - Confirmed defects have focused regressions; non-defect observations retain their scope and
