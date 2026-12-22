@@ -3,13 +3,13 @@ title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to t
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-22
 tags:
   - tillr
   - tillr-item
   - cli
   - design
-summary: "Adds --body and --body-file flags, an interactive TTY stdin guard using isatty (never os.ModeCharDevice, which misclassifies /dev/null), and explicit stdin/flag usage documentation with examples to tillr-item request."
+summary: "Adds --body and --body-file flags, an interactive TTY stdin guard using isatty (never os.ModeCharDevice, which misclassifies /dev/null), and explicit stdin/flag usage documentation with examples to tillr-item request. Partially landed; the remaining contract and documentation gaps are reconciled here."
 depends-on:
   - ../reference/operating-rulings.md
 vantage:
@@ -18,9 +18,9 @@ vantage:
 
 # Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (``)
 
-**Status:** 2026-12-11. Decided; implementation has not started. [`D-RBG1`](#D-RBG1) through [`D-RBG5`](#D-RBG5) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the `` operator request and existing `tillr-item` CLI conventions), not owner rulings; the owner may overturn any of them. The single implementation task `rbg1` lives in [`tillr-item-request-body-and-tty-guard-plan.md`](./tillr-item-request-body-and-tty-guard-plan.md).
+**Status:** 2026-12-22. Decided; partially built. [`d08bb6eb`](#implementation-audit) landed the basic body sources and direct-TTY refusal, but the implementation does not yet satisfy the complete [`D-RBG1`](#D-RBG1) through [`D-RBG5`](#D-RBG5) contract. Those decisions are designer's decisions (synthesized from the `` operator request and existing `tillr-item` CLI conventions), not owner rulings; the owner may overturn any of them. The remaining implementation work stays in task `rbg1` in [`tillr-item-request-body-and-tty-guard-plan.md`](./tillr-item-request-body-and-tty-guard-plan.md).
 
-> **In short.** `tillr-item request` reads its request body unconditionally from `os.Stdin` and omits stdin body reading from `--help`, so running it from an interactive terminal without piped stdin or `</dev/null` hangs silently waiting for EOF. Adding `--body` and `--body-file`, guarding interactive TTY stdin with `isatty` (which distinguishes real terminals from `/dev/null`), and documenting stdin and flag usage in `--help` and [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request) makes the command fail fast and self-teach.
+> **In short.** On the original 2026-12-11 tree, `tillr-item request` read its body unconditionally from `os.Stdin` and omitted stdin body reading from `--help`, so an interactive invocation without piped stdin or `</dev/null` waited silently for EOF. The partial implementation now has both flags and a direct-stdin guard; completing every stdin route, the error/test contract, and `--help`/README documentation will make the command fail fast and self-teach on every body source.
 
 **Why it matters.** A human or agent invoking `tillr-item request --store … --title …` in a PTY/TTY with no piped stdin gets zero output and an indefinite hang, and running `tillr-item request --help` gives no clue that the body comes from standard input.
 
@@ -38,7 +38,15 @@ vantage:
 
 ## 1. Diagnosis
 
-Verified on `55ec93f607b6` on 2026-12-11 in [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go):
+### Implementation audit
+
+Reconciled on 2026-12-22 against `3537bed9b836829a43a22f16795490721fc858ee`. `git merge-base --is-ancestor d08bb6eb HEAD` exited `0`, so the initial implementation is on this tree. Reading the named implementation, tests, module file, and README found this status:
+
+- **Landed:** `--body`, file-backed `--body-file`, `--body-file -`, `fs.Visit` presence tracking, bounded reads, direct-`os.Stdin` `go-isatty` detection, and basic filing/help/TTY tests exist in [`request.go`](../../tools/tillr-item/internal/cli/request.go) and [`request_test.go`](../../tools/tillr-item/internal/cli/request_test.go); `go-isatty` is direct in [`go.mod`](../../tools/tillr-item/go.mod).
+- **Still incomplete:** the help output has no piped-stdin or `--body-file` example, the [`README filing section`](../../tools/tillr-item/README.md#filing-a-request) still says words come only from standard input, `--body-file -` bypasses the TTY guard although it reads stdin, explicit empty `--body-file` lacks its specified refusal, file read errors are not consistently wrapped as the specified usage errors, and the tests omit real `/dev/null`, oversized-file, and several empty-flag/error cases.
+- **No policy disagreement:** the 2026-12-22 [`operating rulings`](../reference/operating-rulings.md) update does not conflict with this command-local CLI design. Their open-question gate confirms that these are settled engineering mechanics, and companion plans remain advice updated in place. No open question is needed.
+
+The original diagnosis below was verified on `55ec93f607b6` on 2026-12-11 in [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go). It remains useful as the pre-implementation evidence, not as a claim about the current tree:
 
 1. **`--help` omits stdin body reading and examples.** `fs.Usage` in `requestFace` prints the `Usage:` line, the Principle Zero two-doors intake standard, and `fs.PrintDefaults()`, with no mention that the request body comes from standard input and no invocation example.
 2. **No `--body` or `--body-file` flags.** `requestFace` accepts no flag for supplying request words inline or from a file; every caller must pipe or redirect `os.Stdin`.

@@ -2,28 +2,26 @@
 title: "Add --body/--body-file, interactive TTY stdin guard, and stdin docs to tillr-item request () - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-11
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - tillr-item-request-body-and-tty-guard.md
-summary: "Surveyed at commit 55ec93f607b6: single-commit build slice (rbg1) adding --body, --body-file, go-isatty interactive TTY stdin guard, --help/README stdin documentation, and unit tests to tillr-item request, with zero open-question waits."
+summary: "Reconciled at 3537bed9b836829a43a22f16795490721fc858ee: rbg1 completes the residual --body/--body-file contract, stdin TTY guard, documentation, and tests after the partial implementation in d08bb6eb."
 ---
 
 # Add `--body`/`--body-file`, interactive TTY stdin guard, and stdin docs to `tillr-item request` (``) - implementation plan
 
 **Design:** [`tillr-item-request-body-and-tty-guard.md`](./tillr-item-request-body-and-tty-guard.md)
-**Tree surveyed at:** `55ec93f607b6` (2026-12-11)
+**Tree reconciled at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
 
 All decisions ([`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)–[`D-RBG5`](./tillr-item-request-body-and-tty-guard.md#D-RBG5)) are designer's decisions (synthesized from the `` operator request and `tools/tillr-item` CLI conventions), which the owner may overturn. Precedence: the design doc wins on behavior, the tree wins on fact, and this plan is advice. Task `rbg1` waits on zero open questions.
 
-## Ground truth on HEAD (`55ec93f607b6`)
+## Ground truth on HEAD (`3537bed9b836829a43a22f16795490721fc858ee`)
 
-- **[`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go):** `requestFace` defines `fs.Usage` without mentioning stdin body reading or examples, defines neither `--body` nor `--body-file`, and unconditionally runs `io.ReadAll(io.LimitReader(os.Stdin, item.MaxIdeaWords+1))`.
-- **[`tools/tillr-item/internal/cli/cli.go`](../../tools/tillr-item/internal/cli/cli.go):** `editFace` uses `fs.Visit` into `setFlags` to distinguish explicit empty string flags from omitted flags and wraps file read errors with `item.Usagef("reading --words-file %s: %v", ...)`.
-- **[`tools/tillr-item/internal/cli/inprocess.go`](../../tools/tillr-item/internal/cli/inprocess.go):** `RunInProcessWithIO` captures stdout/stderr (with optional `combineStderr`) under `runInProcessMu` and replaces `os.Stdin` with a pipe when `stdin != ""`.
-- **[`tools/tillr-item/internal/cli/request_test.go`](../../tools/tillr-item/internal/cli/request_test.go):** Already has `TestRequestDefaultBlockedByFromEnv` using `RunInProcessWithIO` against a temporary SQLite store.
-- **[`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod):** Already pins `github.com/mattn/go-isatty v0.0.24 // indirect`.
-- **[`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request):** Documents `request` as reading words only from standard input and lists its flags without `--body` or `--body-file`.
+- **Partially landed:** `d08bb6eb` is an ancestor of `HEAD`. It added `--body`, `--body-file`, `fs.Visit` presence tracking, bounded body reads, `go-isatty`, a basic interactive-stdin refusal, and initial tests in [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go) and [`request_test.go`](../../tools/tillr-item/internal/cli/request_test.go), plus the mirrored pack copy.
+- **Remaining behavior in [`request.go`](../../tools/tillr-item/internal/cli/request.go):** `--body-file -` currently bypasses the TTY check; explicit empty `--body-file` does not get the specified usage refusal; and file open/read failures need the specified `item.Usagef` wrapping. The direct `go-isatty` dependency is already promoted in [`go.mod`](../../tools/tillr-item/go.mod).
+- **Remaining documentation:** `request --help` does mention stdin and gives a heredoc plus `--body`, but lacks the required `--body-file` and piped-stdin examples. [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md#filing-a-request) still describes standard input as the only source and omits both flags and the TTY refusal.
+- **Remaining tests:** existing tests cover basic inline/file/dash input and mocked direct-TTY refusal, but do not cover real `/dev/null`, oversized files, explicit empty flags, missing/read-error details, identical stored bytes/idempotence across all sources, or the complete help examples.
 
 ## Map and traps
 
@@ -41,9 +39,9 @@ All decisions ([`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)–[
 
 ## Tasks
 
-### Task rbg1: Add `--body`/`--body-file`, TTY stdin guard, stdin `--help`/README docs, and unit tests to `tillr-item request`
+### Task rbg1: Complete `--body`/`--body-file`, TTY stdin guard, stdin `--help`/README docs, and unit tests for `tillr-item request`
 
-Update `requestFace` in [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go) to:
+Complete the partial `d08bb6eb` implementation in `requestFace` and [`tools/tillr-item/internal/cli/request.go`](../../tools/tillr-item/internal/cli/request.go):
 
 1. Document stdin body reading and examples (piped stdin, `--body`, `--body-file`) in `fs.Usage` and update the missing-required-flags usage error ([Section 2.1](./tillr-item-request-body-and-tty-guard.md#21-help-text-and-module-readme-d-rbg1), [`D-RBG1`](./tillr-item-request-body-and-tty-guard.md#D-RBG1)).
 2. Add `--body` and `--body-file` flags tracked via `fs.Visit`, refusing both together (exit `2`), refusing empty `--body-file ""` (exit `2`), routing explicit empty `--body ""` to `words-empty` without reading stdin, supporting `--body-file -` as stdin, and capping file reads at `item.MaxIdeaWords+1` bytes before opening the store ([Section 2.2](./tillr-item-request-body-and-tty-guard.md#22-body-source-flags---body-and---body-file-d-rbg2-d-rbg3), [`D-RBG2`](./tillr-item-request-body-and-tty-guard.md#D-RBG2), [`D-RBG3`](./tillr-item-request-body-and-tty-guard.md#D-RBG3)).
