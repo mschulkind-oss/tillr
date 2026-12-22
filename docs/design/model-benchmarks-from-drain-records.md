@@ -1,24 +1,30 @@
 ---
 title: "Replaying the drain's recorded tasks against several models"
-status: in-review
-stage: DESIGN
-next: "Task s1 (tillr-bench shortlist/freeze, fc166838) is landed and retired under D-MB2; tillr-bench dry-run (80199e2b) is also landed; replay-round execution, overspend stopping, and packet rendering (Tasks s3–s4) wait on OQ-MB1, OQ-MB10, and OQ-MB5 (blocked-on owner-ready-to-run-a-round)."
+status: accepted
+stage: DECIDED
+next: "Preparation is built in tillr-bench; round execution and reading use tillr-trace benchmark and the Observatory Benchmark Explorer under D-MB3. OQ-MB1, OQ-MB5, and OQ-MB10 govern an operator's first fair round, not more build tasks. Sandboxed blinding follows sandboxed-blind-benchmarking.md."
 tags: [tillr, models, benchmarks, design]
-summary: "A finished drain run keeps its starting commit, brief, allowed paths, report, change, spend and session log. It does not keep the environment it ran in, so a replay is compared with other replays made together, never with history. The design proposes an isolated place to replay, a rule for shortlisting tasks, and what the owner reads. It computes no score."
+summary: "A finished drain run keeps its starting commit, brief, allowed paths, report, change, spend and session log. It does not keep the environment it ran in, so a replay is compared with other replays made together, never with history. This decided design preserves the freeze/dry-run preparation path, adopts tillr-trace benchmark for replay execution and the Observatory Benchmark Explorer for reading, and leaves first-round choices to the owner."
+
 ---
 
 # Can a finished drain run be started again for another model?
 
-**Status:** A proposal with a [companion build plan](./model-benchmarks-from-drain-records-plan.md).
+**Status:** Decided, with a settled [companion build plan](./model-benchmarks-from-drain-records-plan.md).
 The no-model preparation tools from [Section 8](#8-what-would-happen-in-order) Steps 1–2 are landed
 on trunk in [`tools/tillr/bench/`](../../tools/tillr/bench/) and
 [`tools/tillr/cmd/tillr-bench/`](../../tools/tillr/cmd/tillr-bench/) (`tillr-bench shortlist` and
-`tillr-bench freeze` in `fc166838`, with companion-plan Task `s1` retired from active dispatch
-under [`D-MB2`](#D-MB2); `tillr-bench dry-run` in `80199e2b`). Neither `tillr-bench round` nor
-`tillr-bench packet` is built yet (`rg -n 'case "round":|case "packet":' tools/tillr/cmd/tillr-bench/main.go`
-prints nothing), no live record is frozen, and no model has been run for comparison. Every open
-question is blocked until the owner is ready to run a round; Steps 1–2 run no model and wait on
-none of those questions.
+`tillr-bench freeze` in `fc166838`, with Task `s1` retired under [`D-MB2`](#D-MB2); `tillr-bench
+dry-run` in `80199e2b`, satisfying Task `s2`). Replay execution and reading are now the
+[`tillr-trace benchmark`](../../tools/tillr-trace/README.md#node-level-benchmarking-benchmark-benchmark-aggregate)
+path and the [Benchmark Explorer](./observatory-benchmark-explorer.md), not a second `round` and
+`packet` implementation in `tillr-bench`; [`D-MB3`](#D-MB3) retires Tasks `s3`–`s4`. The trace
+runner replays recorded nodes into detached checkouts with model candidates chosen on the command
+line, while the explorer reads its reports, matrices, diffs and gate evidence read-only. Physical
+mount blinding remains a separate prerequisite in
+[`sandboxed-blind-benchmarking.md`](./sandboxed-blind-benchmarking.md). No first round has been
+settled: [`OQ-MB1`](#OQ-MB1), [`OQ-MB5`](#OQ-MB5), and [`OQ-MB10`](#OQ-MB10) remain owner choices
+for that invocation, not blockers on the implemented tools.
 
 **Origin (owner request, 2026-11-17, commit `0dbc35b6`):** *"we now have lots of very bounded tasks
 where there's completely known inputs: Git tree, machine state, task, whatever, parameterized
@@ -54,12 +60,11 @@ not recorded ([Section 1.2](#12-what-is-not-kept-or-does-not-survive)).
 **Start at** [Section 3](#3-how-a-replay-is-kept-apart), the isolation. The shortlist and the
 packet follow from what it can and cannot hold fixed.
 
-**Needs your ruling:** Three open questions are blocked until you are ready to run a round -
-[OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether you read the results blind)
-and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) - and seven designer's decisions in
-the [Decision Ledger](#decision-ledger) ([OQ-MB3](#OQ-MB3), [OQ-MB6](#OQ-MB6), [OQ-MB7](#OQ-MB7),
-[OQ-MB8](#OQ-MB8), [OQ-MB9](#OQ-MB9), [D-MB1](#D-MB1) and [D-MB2](#D-MB2)) await owner review and
-may be overturned.
+**Needs your ruling:** Three runtime questions remain for the first round -
+[OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether you read the results blind),
+and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends). They no longer hold any
+companion-plan implementation task. The designer's decisions in the [Decision Ledger](#decision-ledger),
+including the implementation convergence in [D-MB3](#D-MB3), may be overturned by the owner.
 
 **Reads with:**
 
@@ -87,7 +92,7 @@ Each of these is coined here.
 | **Arm** | One combination of adapter, model and effort that a replay is run with | Not a backend row in the policy; the policy is not consulted |
 | **Control arm** | The arm that repeats the original run's own adapter, model and effort | Not the recorded original, which ran in other surroundings |
 | **Replay root** | The directory one replay runs in: its own clone, its own lane directory and its own store | Not a worktree of the working repository |
-| **Round** | A set of tasks and arms run together under one spending limit, in one jail | Not a pass of the loop |
+| **Round** | A set of tasks and arms run together with one timeout policy and operator-estimated exposure, in one jail | Not a pass of the loop; not an automatically enforced spending cap |
 | **Reading packet** | What the owner is handed for one task | Not a report card: it holds no score |
 
 ## 1. What a finished run keeps
@@ -140,15 +145,18 @@ across arms* and makes no attempt to make them *equal to history*.
 
 - **P1. Compare replays with replays.** Every arm of a task runs in the same round, in the same
   jail. The recorded original is shown as a reference and is never one of the arms.
-- **P2. The brief is used byte for byte.** Nothing rewrites it, so no arm can be given a different
-  task by accident.
+- **P2. The task text is held fixed.** Frozen records preserve `brief.md` byte for byte. The live
+  trace runner may only canonicalize historical `/workspace/...` paths to the detached cell's
+  paths, and records that rewrite beside the result; it may not change the task, criteria or
+  protocol.
 - **P3. Nothing a replay can reach holds an answer.** That covers the original's change and
   report, every later commit, and the other arms.
 - **P4. A replay cannot touch live work.** It has no route to the live store, the trunk or the
   working repository's refs. This is a property of where it runs, never a rule it is asked to
   follow.
-- **P5. No score.** The packet shows facts a command produced and the work itself. It ranks
-  nothing and adds nothing up across tasks.
+- **P5. No composite quality score.** The reader sees command results, gate outcomes, telemetry and
+  the work itself. Operational agreement and pass/fail counts are recorded facts, but the benchmark
+  does not turn them into a cross-task quality ranking or an implementation rubric.
 
 ## 3. How a replay is kept apart
 
@@ -187,18 +195,23 @@ separate jail; a separate jail is needed only when a round runs models ([OQ-MB6]
 
 Replay roots are large and disposable. They live in the jail's scratch area, outside the
 repository's tracked tree, and each is deleted once its results have been copied into the packet.
-Where the packets are kept is [Section 5.5](#55-where-packets-and-notes-are-kept).
+Where results are kept is [Section 5.4](#54-where-results-and-notes-are-kept).
 
 ### 3.3 Varying the model, and nothing else
 
-The standalone benchmark tool (`tools/tillr/bench` and `tools/tillr/cmd/tillr-bench`,
-[D-MB1](#D-MB1); designer's decision, which the owner may overturn) lives inside the existing
-`tools/tillr` module so it adds no Go module and touches neither `tillr-drain` nor `tillr-land`.
-The adapters under `tools/tillr-run/backends/` (`pi`, `claude`, `agy`, `muse`, `native`) take the
-model and the effort as flags and the brief as a file. An arm is the original's run request with a
-different adapter, model or effort. The replay starts the adapter the way the loop does, via
-`tillr-run exec`, against the replay root's own store (initialized with non-landing completion so
-`TILLR_NON_LANDING=1` is exported), recording spend in the same shape as the original's.
+Preparation still lives in `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench`
+([D-MB1](#D-MB1)). Replay execution is now owned by `tillr-trace benchmark`
+([D-MB3](#D-MB3)): it selects completed nodes from the read-only store, creates a detached checkout
+per cell at `base_sha`, runs explicitly supplied `(harness, model, effort)` candidates, and records
+the `RESULT` footer, gate outputs, diff, telemetry and failure class. This is one implementation of
+the arm concept, rather than a second `tillr-bench round`. Frozen `tillr-bench` records are
+retained for archival reference and for the no-model `tillr-bench dry-run`; they are **not** an
+input format accepted by `tillr-trace benchmark`. The trace runner selects current records from the
+live read-only store and its sibling loop directory. Therefore an operator must run the trace
+round before the selected store and loop artifacts are cleaned up. After cleanup, the frozen record
+can still be inspected and gate-dry-run, but it cannot be replayed by the shipped runner; a
+frozen-record import path (or an explicitly scoped replay command for frozen records) is a remaining
+integration gap.
 
 - **What stays fixed across the arms of a task:** the starting commit, the brief, the allowed
   paths, the jail and so the briefing, the skills, the harness build and the tools.
@@ -206,13 +219,15 @@ different adapter, model or effort. The replay starts the adapter the way the lo
   compares them, and marks an arm whose prompt differs from the others.
 - **What changing the adapter costs:** an arm on another harness changes the harness as well as
   the model. The packet names all three parts of every arm, so the reader can tell.
-- **One at a time.** A round runs one replay at a time. It then draws on the provider's quota as
-  one lane would, and no two replays share a cache or a build.
+- **Concurrency is an invocation choice.** The default is one replay at a time. A round may opt in
+to `--concurrency` only when its isolation and cache choices are enough to compare the resulting
+cells; the default preserves a single-lane quota draw and avoids shared-cache contention.
 
-**Every task has a control arm.** The original's own adapter, model and effort run again in the
-round, and the other arms are compared with it (P1). Without it a difference could come from the
-model or from surroundings that changed since the original ran. A control costs about what the
-original did. Which other arms run is [OQ-MB1](#OQ-MB1).
+**Every task has a control arm.** The operator supplies the original's own adapter, model and
+effort again in each round, and the other arms are compared with it (P1). The trace command does
+not infer that candidate: the round definition must name it explicitly. Without it a difference
+could come from the model or from surroundings that changed since the original ran. A control
+costs about what the original did. Which other arms run is [OQ-MB1](#OQ-MB1).
 
 ### 3.4 Kept from landing and from the live queue
 
@@ -245,10 +260,13 @@ command), `shim-refusals.jsonl` and `<run>.log` (tool calls and results). The pa
 three for the original's commit ids (`head_sha` and `trunk_after`) and for paths outside the replay
 root, and prints the result as **leak check: clean** or the hits.
 
-**A round runs in a jail of its own.** Only a separate jail closes the rows above. In the jail the
-loop uses, the working checkout holds the landed answer to every shortlisted task one command
-away, and a model that searches widely can read it without meaning to cheat. Starting a jail is
-the owner's act, one command for each round, and it is the first thing a round asks of him.
+**A fair round must be mount-blinded.** `tillr-trace benchmark` currently makes detached checkout,
+home, credential and result boundaries, but its history also shows why environment-only home
+redirection is insufficient: the outer `/workspace` and prior session files can still be named by
+absolute path. Therefore a round that claims the isolation in this design is not runnable until
+[`sandboxed-blind-benchmarking.md`](./sandboxed-blind-benchmarking.md) lands its fail-closed
+`yolo-sandbox` cell. The separate-manual-jail mechanism in the original proposal is retained as an
+interim operator option, not as another implementation.
 
 ### 3.6 The gate, as a check only
 
@@ -272,12 +290,15 @@ Whether the gate program can run against a freshly made root is untested. The dr
 | :--- | :--- | :--- |
 | An arm ends with a non-zero exit, or without the report's result line | Keeps what it produced; does not run it again | The packet row says so in the model's own terms |
 | The provider refuses for quota or a fault | Marks the arm **not run: provider**, which is a different word from failed; it may be run again within the limit | The packet row |
-| The round's spending limit would be passed by the next arm | Stops before starting it | The packet lists the arms that did not run |
-| One replay spends far more than its original did | Undecided: stopped, or only marked ([OQ-MB10](#OQ-MB10)). Either way what it produced is kept | The packet row |
+| The operator judges that the estimated remaining exposure is too high | The operator stops the command before further cells are started; the runner has no automatic round-spend gate | The cohort records completed cells, and the operator log records the stop |
+| A cell reaches the runner's `--timeout` | The process is stopped, partial output is kept and the outcome is `timeout` | The cohort report and Explorer |
+| One replay costs far more than its original | The shipped runner has no automatic cost threshold. The operator uses the retained timeout and watches provider/accounting telemetry; any automatic three-times-cost stop is deferred to [OQ-MB10](#OQ-MB10) | The cohort's per-cell accounting and the operator log |
 | The round is interrupted | On restart, an arm with a finished run record is never run again; a half-made replay root is deleted and made afresh | The round's own log |
-| A frozen input turns out to be missing | The task is dropped from the round | The freeze and the packet both name the missing piece |
+| A frozen input turns out to be missing | The task is ineligible for `tillr-bench dry-run`; it is not silently passed to the live-store runner | The freeze and dry-run output name the missing piece |
 
-A replay has no wall-clock limit, as a drain run has none. What bounds a replay is money.
+A replay does have a wall-clock bound: `tillr-trace benchmark --timeout` defaults to ten minutes per
+cell. That timeout is not a spend cap. Cost is accounted after execution, and the shipped runner
+does not stop a cell at a fraction or multiple of the original's cost.
 
 ### 3.8 One writer for each thing
 
@@ -333,65 +354,59 @@ and two facts apply to whatever is chosen:
 
 ## 5. What the owner is handed
 
-One reading packet per task. It is a directory, and it opens with one page.
+The durable contract below describes what an owner must be able to inspect. The implemented form
+is a `tillr-trace benchmark` cohort plus the read-only
+[Benchmark Explorer](./observatory-benchmark-explorer.md), not the unbuilt `tillr-bench packet`
+command. The explorer's matrix and cell drill-down supply the side-by-side reading; exported
+operator notes remain human-owned.
 
-### 5.1 The page every packet opens with
+### 5.1 The cohort view
 
-- **The task:** the brief's task and criteria, word for word, with the starting commit and the
-  allowed paths.
-- **One row per arm**, in label order and no other:
+A cohort report and the Explorer must keep the following facts visible:
 
-| Column | What it holds |
+| Surface | What it holds |
 | :--- | :--- |
-| Arm | Its label, and its adapter, model and effort unless [OQ-MB5](#OQ-MB5) hides them. While they are hidden the logs stay out of the packet, because they name the model |
-| Outcome | The report's result line, or how the run ended |
-| Gate | Pass, fail or not run, for each check, with a link to the log |
-| Cost | Dollars, tokens, turns and wall time, from the run record |
-| Size | Files changed, lines added and removed |
-| Fence | Paths changed outside the allowed paths, or none |
-| Surroundings | Whether its system prompt matched the other arms' |
-| Leak check | Clean, or the hits |
+| Cohort and case | Seat, node, selection rules, baseline verdict/model, base commit and the recorded task prompt |
+| Candidate | Label plus harness, model, effort; [OQ-MB5](#OQ-MB5) may control when those names are revealed to a human reader |
+| Outcome | `PASS`, `FAIL`, `BLOCKED`, no footer, timeout, provider error, or another explicit terminal class |
+| Verification | Per-cell gate results, check output, and optional cross-grade evidence |
+| Work | The captured diff, committed state, report/reasoning where available, and fence or isolation findings |
+| Cost shape | Tokens by kind, turns, latency and accounting provenance; dollar display follows the Observatory priceless ruling |
+| History | The recorded original beside replay cells, marked as having run in different surroundings |
 
-- **The recorded original**, in a row of its own under the heading *History*, with a note that it
-  ran in other surroundings.
-- **No totals, no ranking, no color for a winner, and nothing summed across tasks.**
+These are case-level facts, not one score. The trace report may show agreement and protocol counts,
+and the Explorer may lay them out in a leaderboard, but neither invents a quality rubric or a
+cross-task winner.
 
-### 5.2 For a coding task
+### 5.2 Coding and design cells
 
-- **Each arm's change as a patch**, and its report beside it.
-- **A reading clone:** the starting commit with one branch per arm, so the owner can diff any two
-  arms, or an arm against the start, in whatever diff tool he uses.
-- **A file table:** one row per file any arm touched, one column per arm, showing lines added and
-  removed. It shows at a glance where the arms agree on what needed changing and where one went
-  somewhere the others did not.
-- **The tests each arm added**, listed by name, since what a model chose to prove is part of what
-  the owner is judging.
+- **Coding cells:** the per-cell drill-down shows the captured patch/diff, reasoning, verification
+  output, committed state and telemetry; the work directory may be reopened only within the
+  benchmark's path-confinement boundary.
+- **Design cells:** the same surface shows the complete changed document through the captured diff
+  and artifact, plus gate or document-check output. A round may additionally export whole
+  side-by-side document snapshots to scratch for visual comparison without tracking them.
+- **Blind dossiers:** Track 2 output removes candidate labels and model outcomes for adjudication.
+  Whether ordinary human reading is blinded is [OQ-MB5](#OQ-MB5), not a property inferred from the
+  report format.
 
-### 5.3 For a design task
+### 5.3 Notes
 
-- **Each arm's document, whole**, as it would be read, in a directory of its own so that links
-  inside it still work. Two can be opened side by side.
-- **An outline table:** each arm's headings in order, in adjacent columns, so the shapes of the
-  documents can be compared before either is read.
-- **Plain counts:** length in lines and words, the number of open questions it left, and what
-  `vantage-check` said. These are facts about the documents, and they are not weighted.
-- **The changes to files other than the design**, as a patch, since a design run usually edits a
-  roadmap as well.
+Human notes are a separate file with one heading per candidate and no model-generated judgment.
+They are the raw material for a later rubric and are never used to silently reclassify the run.
 
-### 5.4 The notes file
+### 5.4 Where results and notes are kept
 
-Each packet holds one file the owner writes in, with a heading for each arm and nothing else. What
-he notices there, in his own words, is the raw material for a rubric. Nothing reads it but people.
+- **Raw cohorts stay outside the tracked tree.** They can hold prompts, candidate documents, logs
+  and work definitions that must not become live queue input.
+- **The owner may export a self-contained opening summary and notes under `docs/`.** The export
+  states figures inline and cites no scratch path. Whole result trees are not tracked merely to
+  make a browser view.
 
-### 5.5 Where packets and notes are kept
-
-- **Packets stay in the jail's scratch area**, outside the tracked tree. They hold several
-  models' versions of a design, and a design can carry work definitions: committed among the real
-  designs, a sync would read them as work to file, and a reader could take one for the live
-  design.
-- **The owner's notes file and the packet's opening page are committed under `docs/`.** The notes
-  are the one part that cannot be made again. The committed opening page states its figures and
-  cites no scratch path, as this repository's rule for tracked documents requires.
+These paragraphs replace the former `tillr-bench packet` format under [D-MB3](#D-MB3); the
+Explorer's accepted contract in
+[`observatory-benchmark-explorer.md`](./observatory-benchmark-explorer.md) is the build-level
+specification.
 
 ## 6. How this relates to planning and model tiering
 
@@ -426,7 +441,8 @@ The two stay separate documents that link to each other.
 
 ## 7. What this design does not do
 
-- It replays nothing and runs no model. It is a proposal.
+- This document executes no model run itself. `tillr-trace benchmark` is operator-invoked and the
+  first round remains unsettled.
 - It computes no score, and proposes no rubric.
 - It does not change the drain, the lander, the gate or the store.
 - It does not make old runs reproducible: what [Section 1.2](#12-what-is-not-kept-or-does-not-survive)
@@ -436,8 +452,14 @@ The two stay separate documents that link to each other.
 
 ## 8. What would happen, in order
 
-Steps 1 and 2 run no model and wait on no question. Everything after them waits on the owner
-saying he is ready to run a round.
+Steps 1 and 2 run no model and are implemented by `tillr-bench`. Steps 3–5 are operational
+`tillr-trace` and Observatory actions, with the shape and command-line selection chosen by the
+owner. Frozen records produced by Step 1 do not hand off to Step 4: the trace runner still needs the
+selected run's live store and loop artifacts. The operator therefore must finish the first trace
+round before those artifacts are cleaned up, or accept that frozen cases remain archival and
+gate-dry-run records only until a frozen-record replay path exists. No new companion-plan task is
+waiting on the runtime choices, but the post-cleanup replay handoff remains an explicit integration
+gap.
 
 1. **Choose and freeze the shortlist.** Copying only. The frozen records go to the jail's scratch
    area. A record's size is dominated by its bundle; records that share history can share it, as
@@ -445,8 +467,10 @@ saying he is ready to run a round.
 2. **Dry-run each record**, as [Section 4](#4-which-runs-are-shortlisted) describes: the
    original's change, in a replay root, through the gate. No model runs. This proves the replay
    root and the gate work together, and drops any task that cannot be replayed.
-3. **The owner picks the first round** ([OQ-MB1](#OQ-MB1)) and starts its jail.
-4. **The round runs**, one replay at a time.
+3. **The owner picks the first round** ([OQ-MB1](#OQ-MB1)), selects the corresponding run or item
+   ids from the still-live store through `tillr-trace benchmark`, and starts its jail. The frozen
+   record is not imported at this step; it is the provenance copy of the selection.
+4. **The round runs**, at the invocation's chosen concurrency and with `--timeout` set explicitly.
 5. **The owner reads the packets** ([OQ-MB5](#OQ-MB5)) and writes his notes.
 6. **A larger round, or a rubric**, whichever the reading calls for. That is a new decision, and
    this document does not make it.
@@ -463,7 +487,7 @@ control arms are most of the cost, because each costs about what its original di
 | **Tasks** | Two: the cheapest coding task and the cheapest design task | The whole shortlist |
 | **Models beside the control** | One for each kind of task | Every model on every task, with one comparison of harnesses on the same model |
 | **Controls** | One for each task | Two on the cheap coding tasks, to show how far one model differs from itself |
-| **Spending limit** | A few times the two originals' spend | Set from the first round's real costs |
+| **Estimated exposure** | A few times the two originals' spend, monitored by the operator | Set and optionally automated from the first round's real costs |
 
 ## 9. Risks
 
@@ -473,8 +497,8 @@ control arms are most of the cost, because each costs about what its original di
 | One run per arm is taken for a property of the model | The control arm, and a second control where one is paid for, show how far two runs of one model differ; the packet never sums across tasks |
 | The gate passes a poor change, and a pass is read as quality | The packet puts the gate result beside the work, and the owner reads the work |
 | A round draws on the quota the live loop needs | One replay at a time ([Section 3.3](#33-varying-the-model-and-nothing-else)) |
-| A cheap model loops and spends without finishing | The round's spending limit ([OQ-MB1](#OQ-MB1)), and what [OQ-MB10](#OQ-MB10) decides |
-| A replayed design holds work definitions, and a sync imports them as live work | The packets are outside the tree a sync reads ([Section 5.5](#55-where-packets-and-notes-are-kept)) |
+| A cheap model loops and spends without finishing | The per-cell `--timeout`; the operator monitors exposure as [OQ-MB10](#OQ-MB10) describes, until automatic cost enforcement is decided |
+| A replayed design holds work definitions, and a sync imports them as live work | Raw cohorts are outside the tree a sync reads ([Section 5.4](#54-where-results-and-notes-are-kept)) |
 | The records are cleaned up before they are frozen | The freeze is the first step and waits on no question ([Section 8](#8-what-would-happen-in-order)) |
 | The original's model is retired before a control can be run | The packet names the model each arm really used; a missing control is stated, never replaced silently |
 
@@ -492,32 +516,36 @@ row says where its question went.
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-MB2 | **Merged into [OQ-MB1](#OQ-MB1).** How many tasks the first round replays is one of that question's choices, since the number of tasks, the models and the limit cannot be chosen apart | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
 | OQ-MB3 | **Designer's decision; the owner may overturn this.** Every task has one control arm: the original's own model run again in the round. **Evidence:** the surroundings are not recorded, so a replay read against the recorded original cannot put a difference down to the model. **Rejected:** no control, which saves the control's cost and makes the comparison unreadable; two controls everywhere, kept as a paid extra on cheap coding tasks | 2026-11-18 | [Section 3.3](#33-varying-the-model-and-nothing-else) | - |
-| OQ-MB4 | **Merged.** The round's spending limit is part of [OQ-MB1](#OQ-MB1). Its second half, stopping one run at three times its original's cost, is asked on its own as [OQ-MB10](#OQ-MB10) | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
+| OQ-MB4 | **Merged and reconciled.** The first round's estimated exposure is part of [OQ-MB1](#OQ-MB1); it is an operator estimate, not an enforced runner limit. Automatic stopping at three times the original's cost is deferred to [OQ-MB10](#OQ-MB10), separately from the shipped per-cell timeout. | 2026-11-18 / reconciled 2026-12-22 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
 | OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command; the no-model gate dry run needs no separate jail because no model runs or reads `brief.md`. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | - |
-| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | Partly (`fc166838`, `80199e2b`; no live shortlist frozen yet) |
+| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | Tooling built (`fc166838`, `80199e2b`; no live shortlist frozen yet) |
 | OQ-MB8 | **Designer's decision; the owner may overturn this.** This stays a separate document from planning and model tiering, each linking the other. **Evidence:** that design changes how the loop runs and this one only reads what it has done; side-by-side reading of design documents has nothing to do with routing. **Rejected:** folding this in as that design's measuring stage | 2026-11-18 | [Section 6](#6-how-this-relates-to-planning-and-model-tiering) | ✅ |
-| OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.5](#55-where-packets-and-notes-are-kept) | - |
-| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | Partly (`fc166838`, `80199e2b`; `round` and `packet` pending [OQ-MB1](#OQ-MB1), [OQ-MB10](#OQ-MB10), [OQ-MB5](#OQ-MB5)) |
+| OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.4](#54-where-results-and-notes-are-kept) | - |
+| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Keep no-model shortlist, freeze and gate dry-run preparation in `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench`. **Evidence:** `tools/tillr` already holds `store`, `record` and `event`; `fc166838` and `80199e2b` landed the complete preparation path without coupling `tillr-drain` or `tillr-land` to benchmarking. The original `round` and `packet` scope is replaced by [D-MB3](#D-MB3). **Rejected:** a second offline runner beside the trace benchmark, which would duplicate cohort selection, harness execution, telemetry, grading and reading surfaces. | 2026-11-29 / reconciled 2026-12-22 | [Section 3.3](#33-varying-the-model-and-nothing-else) | Built (`fc166838`, `80199e2b`) |
 | <a id="D-MB2"></a>D-MB2 | **Designer's decision; the owner may overturn this.** Retire companion-plan task `s1` (`item-model-benchmarks-from-drain-records-s1`) from active dispatch in [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md#task-s1-shortlist-finished-drain-runs-and-freeze-task-records-tillr-bench-freeze) via `- **Cancelled by ruling:**` because all four criteria (`c1`–`c4`) already landed on trunk in `fc166838` (with subsequent test/edge updates in `82a8a26e`, `84ec39d2`, and `982fb043`): `Shortlist` (`tools/tillr/bench/shortlist.go`), `Freeze` (`tools/tillr/bench/freeze.go`), shared store/verdict/request/Git helpers (`tools/tillr/bench/bench.go`), the `shortlist` and `freeze` subcommands (`tools/tillr/cmd/tillr-bench/main.go`), unit and CLI coverage (`tools/tillr/bench/shortlist_test.go`, `tools/tillr/bench/freeze_test.go`, `tools/tillr/cmd/tillr-bench/main_test.go`, `tools/tillr/bench/benchfixture/benchfixture.go`), and the synced pack mirror under `yolo-packs/tillr/files/local/share/tillr/tillr/bench/` and `yolo-packs/tillr/files/local/share/tillr/tillr/cmd/tillr-bench/`, leaving no remaining repository diff and answering `conflict-run-item-model-benchmarks-from-drain-records-s1-a2-n1` (identical repeat `no-op` refusals on `run-item-model-benchmarks-from-drain-records-s1-a1-n1` and `run-item-model-benchmarks-from-drain-records-s1-a2-n1`). Note that `changePatch` in `tools/tillr/bench/freeze.go` exports `base_sha..head_sha` or reconstructs `trunk_before..trunk_after` verified against `landings.gated_tree` directly from the read-only store and Git objects without reading `<git-common-dir>/tillr/runs/<run>/commits.txt`. **Rejected:** leaving `s1` uncancelled under `## Tasks`, which re-queues a no-op build whenever the store syncs fresh; or deleting the `### Task s1` heading, which drops the task's identity and `body_ref` anchor from the plan | 2026-12-22 | [Section 3.1](#31-freezing-a-task), [Section 4](#4-which-runs-are-shortlisted) | Built (`fc166838`) |
+
+| <a id="D-MB3"></a>D-MB3 | **Designer's decision; the owner may overturn this.** Use `tillr-trace benchmark` as the round runner and the Observatory Benchmark Explorer as the reading surface; retire companion-plan Tasks `s3` and `s4` instead of building `tillr-bench round` and `tillr-bench packet`. **Evidence:** on 2026-12-22, [`main.go`](../../tools/tillr-trace/main.go) names `benchmark` as a primary command and [`runBacktestCommand`](../../tools/tillr-trace/backtest_cli.go) accepts candidate, cohort, concurrency, timeout, gate, cross-grade, adjudication and output flags while opening the store read-only; [`(*server).routes`](../../tools/tillr-view/serve.go) registers `/api/v1/benchmarks`, its detail route and cell-drill route. The repository's roadmap lists the trace benchmark and Explorer as the shipped/accepted benchmark path, and [sandboxed blind benchmarking](./sandboxed-blind-benchmarking.md) owns the remaining physical-isolation work. **Rejected:** duplicating those surfaces under `tillr-bench`; blocking implemented replay tooling behind choices that can be supplied at invocation time; treating the owner's open runtime choices as missing code. Frozen `tillr-bench` records remain the retention and dry-run preparation path only; the trace runner cannot consume them after live-record cleanup. | 2026-12-22 | [Section 5](#5-what-the-owner-is-handed), [Section 8](#8-what-would-happen-in-order) | Implemented runner/reader; fair-round sandbox and frozen-record replay handoff pending separately |
 
 ## Open Questions
 
-All three are blocked until the owner is ready to run a round. The freeze and the dry run do not
-wait on them.
+All three are runtime choices for the first round. They no longer block any companion-plan task;
+the freeze and dry run, `tillr-trace benchmark`, and the Explorer are already implemented.
 
 1. 🔒 **OQ-MB1: How big should the first replay round be, and how much may it spend?**
 
    You decide to try a round. Each shortlisted task is run again from its starting commit, once on the model that originally did it, as a control, and once on each other model you want to see. You then read one packet per task. Nothing has been replayed yet, so nobody knows whether a replay reproduces a gate pass or whether a packet is readable.
 
-   - **A - Two tasks, a small limit.** The cheapest coding task and the cheapest design task, with one other model each. Two packets.
+   - **A - Two tasks, a small estimated exposure.** The cheapest coding task and the cheapest design task, with one other model each. Two packets; the operator watches spending because this is not an enforced runner limit.
    - **B - About half the shortlist.** Several packets, some holding long design documents.
    - **C - The whole shortlist.** One packet for every task, and the largest bill.
 
    The other model is yours to name.
 
-   <!-- vantage: question id=OQ-MB1 blocked-on="owner-ready-to-run-a-round" leaning="Two tasks, a small limit (A): the first round's real product is knowing whether the replay and the packet work, and the next limit is better set from its real costs." -->
+   <!-- vantage: question id=OQ-MB1 blocked-on="owner-ready-to-run-a-round" leaning="Two tasks, a small estimated exposure (A): the first round's real product is knowing whether the replay and the packet work, and any later cap is better set from its real costs." -->
 
-   _Leaning:_ Two tasks, a small limit (A): the first round's real product is knowing whether the replay and the packet work, and the next limit is better set from its real costs.
+   _Leaning:_ Two tasks, a small estimated exposure (A): the first round's real product is knowing
+   whether the replay and the packet work, and any later automatic cap is better set from its real
+   costs.
 
    Blocked until you are ready to run a round. The choices inside each option are in [Section 8.1](#81-what-a-first-round-can-be-made-of).
 
@@ -541,18 +569,26 @@ wait on them.
    **Answer:**
    > _(empty - fill in when decided)_
 
-3. 🔒 **OQ-MB10: Should a replay that spends far more than its original be stopped?**
+3. 🔒 **OQ-MB10: Should the runner add automatic cost enforcement beyond its timeout?**
 
-   You start a round and leave it. One replay, on a model that loops, passes three times what the original run cost and is still going. A replay has no time limit, so only money bounds it. Your standing rule for the loop's own work is that a budget is a target and never fails work. A replay lands nothing, and it is spending your money.
+   `tillr-trace benchmark` already stops every cell at `--timeout` (ten minutes by default) and
+   records the result as `timeout`. It does **not** have a round spending limit or an active stop at
+   three times the original's recorded cost, and a wall-clock timeout is not a spend cap. For the
+   first round the operator procedure is to choose a task-appropriate timeout, estimate a round from
+   the original costs, monitor provider/accounting telemetry, and stop the command if its exposure
+   becomes unacceptable. Automatic cost enforcement is deferred, not supplied by the timeout.
 
-   - **A - Stop it.** The run ends at three times its original's cost. The packet shows what it had produced, marked as stopped.
-   - **B - Mark it and let it run.** The packet shows it went over. Only the round's limit ends it, and other tasks may then not run.
+   - **A - Defer automatic enforcement.** Keep the explicit timeout plus operator monitoring for the first round; use its measured costs to specify a later cap.
+   - **B - Build a three-times-cost stop.** Extend the trace runner to terminate a live cell once available accounting reaches three times that case's original cost, while retaining partial output as a stopped outcome.
+   - **C - Build a round-level spend cap.** Stop before starting more cells when the recorded total reaches an operator-supplied amount; combine it with the existing per-cell timeout.
 
-   <!-- vantage: question id=OQ-MB10 blocked-on="owner-ready-to-run-a-round" leaning="Stop it (A): a replay is a measurement and not work to deliver, and one looping run should not use up the money for the tasks behind it." -->
+   <!-- vantage: question id=OQ-MB10 blocked-on="owner-ready-to-run-a-round" leaning="Defer automatic enforcement (A): the first timeout-bounded round should establish real cost behavior before a cost stop is specified." -->
 
-   _Leaning:_ Stop it (A): a replay is a measurement and not work to deliver, and one looping run should not use up the money for the tasks behind it.
+   _Leaning:_ Defer automatic enforcement (A): the timeout and operator procedure bound the first
+   invocation, and its measured costs should define the later enforcement rule.
 
-   Blocked until a round is approved.
+   Blocked until a round is approved. A timeout is already shipped; only automatic spend enforcement
+   remains undecided.
 
    **Answer:**
    > _(empty - fill in when decided)_
