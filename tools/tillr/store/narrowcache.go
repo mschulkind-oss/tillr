@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -26,7 +27,66 @@ var (
 	narrowCacheEnabled  atomic.Bool
 	narrowCacheMaxBytes atomic.Int64
 	narrowKeyMaxBytes   atomic.Int64
+
+	narrowFlightMu sync.Mutex
+	narrowFlights  = map[narrowFlightKey]*narrowFlight{}
 )
+
+type narrowFlightKey struct {
+	cache *eventCache
+	key   string
+}
+
+type narrowFlight struct {
+	done       chan struct{}
+	result     []event.Event
+	resultAt   int64
+	resultHead int64
+	hasResult  bool
+}
+
+// lockNarrowKey coalesces cold queries for one selection key. Waiting readers keep their
+// own SQLite snapshot and can reuse a query result only when its snapshot and boundary match.
+func lockNarrowKey(ctx context.Context, cache *eventCache, key string) (*narrowFlight, bool, func(), error) {
+	flightKey := narrowFlightKey{cache: cache, key: key}
+	narrowFlightMu.Lock()
+	if flight := narrowFlights[flightKey]; flight != nil {
+		narrowFlightMu.Unlock()
+		select {
+		case <-flight.done:
+			return flight, false, func() {}, nil
+		case <-ctx.Done():
+			return nil, false, nil, ctx.Err()
+		}
+	}
+	flight := &narrowFlight{done: make(chan struct{})}
+	narrowFlights[flightKey] = flight
+	narrowFlightMu.Unlock()
+	return flight, true, func() {
+		narrowFlightMu.Lock()
+		delete(narrowFlights, flightKey)
+		close(flight.done)
+		narrowFlightMu.Unlock()
+	}, nil
+}
+
+func publishNarrowFlight(flight *narrowFlight, head, from int64, tail []event.Event) {
+	narrowFlightMu.Lock()
+	flight.result = tail
+	flight.resultAt = from
+	flight.resultHead = head
+	flight.hasResult = true
+	narrowFlightMu.Unlock()
+}
+
+func narrowFlightTail(flight *narrowFlight, head, from int64) ([]event.Event, bool) {
+	narrowFlightMu.Lock()
+	defer narrowFlightMu.Unlock()
+	if flight.hasResult && flight.resultHead == head && flight.resultAt == from {
+		return flight.result, true
+	}
+	return nil, false
+}
 
 func init() {
 	narrowCacheMaxBytes.Store(defaultNarrowCacheMaxBytes)
@@ -125,6 +185,12 @@ func (c *eventCache) readNarrow(ctx context.Context, q queryer, since int64, com
 	var picked []event.Event
 
 	one := func(key string, single EventSelection) error {
+		flight, leader, release, err := lockNarrowKey(ctx, c, key)
+		if err != nil {
+			return err
+		}
+		defer release()
+
 		c.mu.Lock()
 		ent := c.narrow[key]
 		var cached []event.Event
@@ -139,9 +205,15 @@ func (c *eventCache) readNarrow(ctx context.Context, q queryer, since int64, com
 		// Cold key with since > 0: caller only wants the delta after since.
 		// Query SQLite directly without backfilling 0..since into RAM.
 		if through == 0 && since > 0 {
-			tail, err := selectedEvents(ctx, q, since, single)
-			if err != nil {
-				return err
+			tail, ok := narrowFlightTail(flight, head, since)
+			if !ok {
+				tail, err = selectedEvents(ctx, q, since, single)
+				if err != nil {
+					return err
+				}
+				if leader {
+					publishNarrowFlight(flight, head, since, tail)
+				}
 			}
 			if len(tail) > 0 {
 				if totalKeys == 1 {
@@ -170,9 +242,15 @@ func (c *eventCache) readNarrow(ctx context.Context, q queryer, since int64, com
 				c.mu.Unlock()
 				ent, prefix, cached, through = nil, nil, nil, 0
 				if since > 0 {
-					tail, err := selectedEvents(ctx, q, since, single)
-					if err != nil {
-						return err
+					tail, ok := narrowFlightTail(flight, head, since)
+					if !ok {
+						tail, err = selectedEvents(ctx, q, since, single)
+						if err != nil {
+							return err
+						}
+						if leader {
+							publishNarrowFlight(flight, head, since, tail)
+						}
 					}
 					if len(tail) > 0 {
 						if totalKeys == 1 {
@@ -188,9 +266,14 @@ func (c *eventCache) readNarrow(ctx context.Context, q queryer, since int64, com
 
 		var tail []event.Event
 		if through < head {
-			var err error
-			if tail, err = selectedEvents(ctx, q, through, single); err != nil {
-				return err
+			var ok bool
+			if tail, ok = narrowFlightTail(flight, head, through); !ok {
+				if tail, err = selectedEvents(ctx, q, through, single); err != nil {
+					return err
+				}
+				if leader {
+					publishNarrowFlight(flight, head, through, tail)
+				}
 			}
 			if committed && maxTotal > 0 && maxKey > 0 {
 				tailBytes := eventsSliceBytes(tail)
