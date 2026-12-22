@@ -2,11 +2,11 @@
 title: "External origin-commit lifecycles - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-11
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - external-origin-commit-lifecycles.md
-summary: "Six build slices (eoc1 through eoc6) implementing the origin reconciliation pass: resolved-elsewhere commit:<sha> outbox and wait release in tillr-item, the [hooks] on_external_land setting, the origin_reconcile_cursor table and pure matcher, the drain pass with settlement and per-batch trunk actions, and tillr-view observability."
+summary: "Six build slices (eoc1 through eoc6) implementing the origin reconciliation pass. eoc1 is built; the remaining slices add the [hooks] on_external_land setting, origin_reconcile_cursor and pure matcher, the drain pass with settlement and per-batch trunk actions, and tillr-view observability."
 vantage:
   status-chip: true
 ---
@@ -15,7 +15,7 @@ vantage:
 
 **Design:** [`external-origin-commit-lifecycles.md`](./external-origin-commit-lifecycles.md)
 
-Every entry in the design's [Decision Ledger](./external-origin-commit-lifecycles.md#decision-ledger) (`D-EOC1` through `D-EOC6`) is settled as a designer's decision, and no open question remains, so no task below waits on a question. Tasks `eoc1` through `eoc6` build the decisions in dependency order: the two store-side extensions and the new setting first, then the pure matcher, then the drain pass that uses all three, then the read-only views.
+Every entry in the design's [Decision Ledger](./external-origin-commit-lifecycles.md#decision-ledger) (`D-EOC1` through `D-EOC6`) is settled as a designer's decision, and no open question remains, so no task below waits on a question. Tasks `eoc1` through `eoc6` build the decisions in dependency order: the two store-side extensions and the new setting first, then the pure matcher, then the drain pass that uses all three, then the read-only views. Re-audited 2026-12-22: `eoc1` is already built by `f2a8f4ac` (with broader proven-wait handling retained by `3eb4e12d`); `eoc2` through `eoc6` remain.
 
 Two terms from the design are used throughout. An **external origin commit** is a first-parent trunk commit in `origin_reconcile_cursor.cursor_sha..HEAD` with no `landings` row whose `trunk_after` names it and whose `result` is `landed` ([design §1](./external-origin-commit-lifecycles.md#1-terms-and-current-tree-diagnosis)). The **origin reconciliation pass** is the deterministic drain pass that finds those commits and settles the items they match (same section).
 
@@ -32,10 +32,12 @@ Two terms from the design are used throughout. An **external origin commit** is 
 
 ### Task eoc1: Close external tickets and release waiters on commit resolutions
 
-Extend `tools/tillr-item` so a transition to `resolved-elsewhere` whose `resolves_via` starts with `commit:` behaves like a landing for the two consumers that today look only at `landed` ([design §4.1](./external-origin-commit-lifecycles.md#41-item-settlement-and-run-cancellation-d-eoc1) step 4 and [§4.2](./external-origin-commit-lifecycles.md#42-external-ticket-closeout-and-hooks-on_external_land-d-eoc4) step 1):
+**Built:** Yes, by `f2a8f4ac`; `3eb4e12d` later generalized the waiter proof to valid `item:` chains and `doc:` resolutions while preserving the required `commit:` case.
 
-- `enqueueResolvedOnLanded` (in [`tools/tillr-item/item/state.go`](../../tools/tillr-item/item/state.go), called from [`tools/tillr-item/item/lifecycle.go`](../../tools/tillr-item/item/lifecycle.go)) enqueues, in the same transaction, one `resolved` row in `external_ticket_outbox` per active inbound `external_ticket_links` row, with `commit_sha = <sha>`, the comment ``Landed on trunk in commit `<sha>` (external origin commit).`` and idempotency key `tillr:resolved:<item_id>:<sha>` (`ON CONFLICT(idempotency_key) DO NOTHING`).
-- `LandedBlocker` in [`tools/tillr-item/item/wait_release.go`](../../tools/tillr-item/item/wait_release.go) and `releaseWaitersForBlocker` release items waiting on `item:<id>` when that item reaches `resolved-elsewhere` with a `commit:` resolution. Resolutions such as `doc:<path>` keep today's behavior.
+Extend `tools/tillr-item` so a transition to `resolved-elsewhere` whose `resolves_via` starts with `commit:` behaves like a landing for the two consumers that looked only at `landed` ([design §4.1](./external-origin-commit-lifecycles.md#41-item-settlement-and-run-cancellation-d-eoc1) step 4 and [§4.2](./external-origin-commit-lifecycles.md#42-external-ticket-closeout-and-hooks-on_external_land-d-eoc4) step 1):
+
+- `enqueueResolvedOnCommit` (in [`tools/tillr-item/item/lifecycle.go`](../../tools/tillr-item/item/lifecycle.go), called from [`tools/tillr-item/item/state.go`](../../tools/tillr-item/item/state.go)) enqueues, in the same transaction, one `resolved` row in `external_ticket_outbox` per active inbound `external_ticket_links` row, with `commit_sha = <sha>`, the comment ``Landed on trunk in commit `<sha>` (external origin commit).``, and the link-specific idempotency key `tillr:resolved:<bridge_name>:<link_id>:<item_id>:<external_id>:<sha>` (`ON CONFLICT(idempotency_key) DO NOTHING`). The link identity prevents multiple active inbound links from colliding.
+- `LandedBlocker` in [`tools/tillr-item/item/wait_release.go`](../../tools/tillr-item/item/wait_release.go) and `releaseWaitersForBlocker` release items waiting on `item:<id>` when that item reaches `resolved-elsewhere` with a valid `commit:` resolution. The landed implementation intentionally also proves fulfilled `item:` chains and `doc:` resolutions; those are compatible supersets, not regressions.
 
 - **Seat:** `build`
 - **Workflow:** `single-worker@v1`
@@ -43,9 +45,9 @@ Extend `tools/tillr-item` so a transition to `resolved-elsewhere` whose `resolve
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test ./item -run 'ResolvedElsewhere|Outbox|WaitRelease|LandedBlocker'`
 - **Criteria:**
-  - **c1:** Moving an item with one active inbound external ticket link to `resolved-elsewhere` with `resolves_via = commit:<sha>` writes exactly one `resolved` outbox row carrying that `commit_sha` and key `tillr:resolved:<item_id>:<sha>`; repeating the transition writes no second row.
-  - **c2:** An item waiting on `item:<id>` is released when `<id>` moves to `resolved-elsewhere` with `commit:<sha>`, and is not released for a `doc:<path>` resolution.
-  - **c3:** The `landed` path's outbox rows and wait release are unchanged (existing tests pass); `just format` and `just pack-sync` pass and the mirror is committed.
+  - **c1:** Moving an item with one active inbound external ticket link to `resolved-elsewhere` with `resolves_via = commit:<sha>` writes exactly one `resolved` outbox row carrying that `commit_sha` and the link-specific key; repeating the transition writes no second row. **Built.**
+  - **c2:** An item waiting on `item:<id>` is released when `<id>` moves to `resolved-elsewhere` with `commit:<sha>`; valid `doc:` and transitive fulfilled `item:` resolutions also release as the stronger proven-outcome invariant. **Built.**
+  - **c3:** The `landed` path's outbox rows and wait release remain correct and the pack mirror is synchronized. **Built:** existing targeted coverage lives in `resolved_elsewhere_commit_test.go`; `f2a8f4ac` committed the mirror.
 
 ### Task eoc2: Add the `[hooks] on_external_land` setting
 
