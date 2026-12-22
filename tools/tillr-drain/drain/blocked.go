@@ -978,7 +978,13 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		}
 		var err error
 		if raw, err = l.git(ctx, repoDir, "show", showRef+":"+file); err != nil {
-			return err
+			// A graduation deletes its source design document on purpose (design seat `git rm`):
+			// its answer has no document to sync, so an absent file is not a settle failure.
+			// Any other item, or a file present but unreadable, still fails.
+			if !strings.HasPrefix(c.ItemID, "item-graduate-") || !l.docAbsentAt(ctx, repoDir, showRef, file) {
+				return err
+			}
+			file, raw = "", ""
 		}
 	}
 	var answerDetail string
@@ -1156,6 +1162,12 @@ func resumedDesignAnswer(c item.Conflict) string {
 		return detail
 	}
 	return "Design run " + c.DesignRunID + " answered this conflict; its report is recorded on the conflict."
+}
+
+// docAbsentAt reports whether file is not in the tree at ref. A failed listing answers false.
+func (l *Loop) docAbsentAt(ctx context.Context, dir, ref, file string) bool {
+	listed, err := l.git(ctx, dir, "ls-tree", "--name-only", ref, "--", file)
+	return err == nil && strings.TrimSpace(listed) == ""
 }
 
 func (l *Loop) designAnswerSummary(ctx context.Context, candidate Candidate, file string) string {

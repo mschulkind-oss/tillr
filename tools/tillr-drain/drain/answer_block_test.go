@@ -909,3 +909,73 @@ func TestALandedAnswerOnAPausedRoadmapNestedCompanionPlanTaskSyncsAndAnswersConf
 		t.Fatal(err)
 	}
 }
+
+// pendingDeletedDocFixture commits a design document and then deletes it on a later commit.
+// It returns the commit that still holds the document and the commit that deletes it.
+func pendingDeletedDocFixture(t *testing.T, root, docPath string) (docHead, deleteHead string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, docPath), "---\nstage: DECIDED\n---\n\n# Old design\n")
+	runGit(t, root, "add", docPath)
+	runGit(t, root, "commit", "-qm", "add source design")
+	docHead = runGit(t, root, "rev-parse", "HEAD")
+	runGit(t, root, "rm", "-q", docPath)
+	runGit(t, root, "commit", "-qm", "delete source design")
+	deleteHead = runGit(t, root, "rev-parse", "HEAD")
+	return docHead, deleteHead
+}
+
+// A graduation deletes its source design document on purpose. Pre-landing settlement of its
+// candidate reads the document at the candidate head, where it is absent; that absence is
+// not a settle failure for a graduation.
+func TestPreLandingSettlementOfAGraduationWithDeletedSourceDocDoesNotSettleFail(t *testing.T) {
+	const itemID = "item-graduate-old-design"
+	const docPath = "docs/design/old-design.md"
+	f, l := passFixture(t, itemID)
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	ctx := context.Background()
+	docHead, deleteHead := pendingDeletedDocFixture(t, f.root, docPath)
+
+	c := item.Conflict{ConflictID: "conflict-graduate-a", ItemID: itemID, RunID: "run-graduate-a2", Text: "a conflict", Status: "awaiting", WaitingOn: "design", DesignRunID: "run-graduate-a3", BodyRef: docPath, ObjectorHeadSHA: docHead, BlockedCriteria: []string{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ?, intake_source = ? WHERE item_id = ?`, docPath, docPath, item.IntakeSourceSyncDesign, itemID); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	cand := Candidate{ItemID: itemID, RunID: "run-graduate-a3", LaneID: "lane-1", BaseSHA: docHead, HeadSHA: deleteHead, BlockConflict: &c}
+	if err := l.recordBlockAnswer(ctx, cand); err != nil {
+		t.Fatalf("pre-landing answer on a graduation with a deleted source doc settle-failed: %v", err)
+	}
+	if got, _ := conflictOf(t, f, itemID); got.Status != "answered" || got.WaitingOn != "build" {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+}
+
+// A non-graduation item whose design_doc is missing from the candidate commit still fails
+// pre-landing settlement: the same read at the candidate head is an error.
+func TestPreLandingSettlementOfANonGraduationWithMissingDocStillSettleFails(t *testing.T) {
+	const itemID = "item-design-old-design"
+	const docPath = "docs/design/old-design.md"
+	f, l := passFixture(t, itemID)
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	ctx := context.Background()
+	docHead, deleteHead := pendingDeletedDocFixture(t, f.root, docPath)
+
+	c := item.Conflict{ConflictID: "conflict-design-a", ItemID: itemID, RunID: "run-design-a2", Text: "a conflict", Status: "awaiting", WaitingOn: "design", DesignRunID: "run-design-a3", BodyRef: docPath, ObjectorHeadSHA: docHead, BlockedCriteria: []string{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ? WHERE item_id = ?`, docPath, docPath, itemID); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	cand := Candidate{ItemID: itemID, RunID: "run-design-a3", LaneID: "lane-1", BaseSHA: docHead, HeadSHA: deleteHead, BlockConflict: &c}
+	if err := l.recordBlockAnswer(ctx, cand); err == nil {
+		t.Fatal("pre-landing answer on a non-graduation with its design_doc missing from the candidate settled; want a settle failure")
+	}
+	if got, _ := conflictOf(t, f, itemID); got.Status == "answered" {
+		t.Fatalf("conflict was answered despite the missing document: %+v", got)
+	}
+}
