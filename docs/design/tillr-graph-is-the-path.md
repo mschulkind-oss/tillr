@@ -2,7 +2,7 @@
 title: "The item graph is the whole path, and one pure function decides what comes next"
 status: accepted
 stage: DECIDED
-updated: 2026-12-20
+updated: 2026-12-22
 tags:
   - tillr
   - graphs
@@ -861,7 +861,7 @@ The running drain keeps working at every step. Two principles order the work.
 | Step | What moves | Waits on |
 | :--- | :--- | :--- |
 | 1 | Every ordinary item runs on the graph executor via the one-node `single-worker@v1` template (`LoadSingleWorkerWorkflow` in `internal/flowgraph/workflow_defaults.go`, `selectWorkflow`/`selectWorkflowFromStored` in `drain/workflow_defaults.go`), deleting the implicit `Decision.Workflow == nil` single-worker selection path and the plain-run `decision.Workflow == nil` unformatted-file check in `drain/loop.go` (built in `c69d73dc`; designer's scope clarification, 2026-12-16, which the owner may overturn: `LoadSingleWorkerWorkflow` and `allowsSingleWorkerNoChange` belong to the `single-worker@v1` graph path and stay, while residual `Decision.Workflow == nil` paths for legacy gate-refusal returns, `conflictDesignWorkflow`, and internal special-call dispatches stay intact until Step 9) | nothing |
-| 2 | Stated endings; exceptions logged apart from endings | step 1 |
+| 2 | Stated endings; exceptions logged apart from endings (built in `40f12974`: structured adapter ending resolution in `tools/tillr-run/run/ending_record.go`, closed cause validation and `node_exceptions` separation in `tools/tillr-drain/internal/statedending/ending.go` and `exceptions.go`, and `CheckEnd` objection validation in `tools/tillr/graphstore/fog.go`; designer's scope clarification, 2026-12-22, which the owner may overturn) | step 1 |
 | 3 | The policy function and the store's checks, with a table that reproduces the drain's routing. The checks are pure functions behind [the storage design's interface](./tillr-storage.md#6-the-interface-the-rest-of-tillr-sees), and from here on graph state is written only through it | step 2 |
 | 4 | Take-in, gate run and land attempt recorded as nodes | step 3 |
 | 5 | A landing or take-in conflict returns to its producer | step 4 |
