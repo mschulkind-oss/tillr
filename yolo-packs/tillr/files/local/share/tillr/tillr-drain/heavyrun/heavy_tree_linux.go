@@ -43,32 +43,42 @@ func siginfoPID(info *unix.Siginfo) int {
 	return int(*(*int32)(unsafe.Add(unsafe.Pointer(info), offset)))
 }
 
-// reapAdoptedOrphans reaps every exited child except direct, the supervised command,
-// whose exit status is the command's verdict and belongs to its own Wait. It looks
-// before it reaps (WNOWAIT), so an exited direct child is never taken: it stops there,
-// and finishHeavyTree reaps whatever remains once the command's Wait has returned.
+// reapAdoptedOrphans reaps every exited child of this supervisor except direct, the
+// supervised command, whose exit status is the command's verdict and belongs to its own
+// Wait. It scans every child rather than the first exited one, so an unrelated zombie
+// cannot mask an owned one, and it skips every child in the supervisor's own process
+// group: the supervisor may share its process with unrelated children (a test binary runs
+// many parallel commands), and those belong to their own Wait. Reaping one makes that
+// Wait fail with ECHILD.
 func reapAdoptedOrphans(direct int) error {
-	for {
-		var info unix.Siginfo
-		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
-		if err == unix.EINTR {
+	all, err := readHeavyTable()
+	if err != nil {
+		return err
+	}
+	self, group := os.Getpid(), unix.Getpgrp()
+	for _, p := range all {
+		if p.Parent != self || p.PID == direct || p.PGID == group || p.State != "Z" {
 			continue
 		}
-		if err == unix.ECHILD {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		pid := siginfoPID(&info)
-		if pid == 0 || pid == direct {
-			return nil
-		}
-		var status unix.WaitStatus
-		if _, err := unix.Wait4(pid, &status, unix.WNOHANG, nil); err != nil && err != unix.EINTR && err != unix.ECHILD {
+		if _, err := reapHeavyZombie(p.PID); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// reapHeavyZombie reaps pid if it has exited and reports whether it did. ECHILD means
+// someone else already reaped it, and EINTR means the next pass will see it again.
+func reapHeavyZombie(pid int) (bool, error) {
+	var status unix.WaitStatus
+	reaped, err := unix.Wait4(pid, &status, unix.WNOHANG, nil)
+	if err == unix.EINTR || err == unix.ECHILD {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return reaped == pid, nil
 }
 
 // reapWhileSupervising reaps adopted orphans on every SIGCHLD while the command runs.
@@ -130,8 +140,8 @@ func HeavySupervisorRunning(pid int, startTicks string) (bool, error) {
 }
 
 type HeavyProcess struct {
-	PID, Parent  int
-	State, Start string
+	PID, Parent, PGID int
+	State, Start      string
 }
 
 // heavyProcessDisappeared distinguishes a process that exited during observation
@@ -156,10 +166,16 @@ func ReadHeavyProcess(pid int) (HeavyProcess, error) {
 		return p, fmt.Errorf("process %d has incomplete lifetime fields", pid)
 	}
 	p.Parent, err = strconv.Atoi(fields[1])
+	if err != nil {
+		return p, err
+	}
+	p.PGID, err = strconv.Atoi(fields[2])
 	p.State, p.Start = fields[0], fields[19]
 	return p, err
 }
-func heavyTree() ([]HeavyProcess, error) {
+
+// readHeavyTable snapshots every process in /proc, skipping those that exit mid-read.
+func readHeavyTable() (map[int]HeavyProcess, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
@@ -178,6 +194,45 @@ func heavyTree() ([]HeavyProcess, error) {
 			return nil, err
 		}
 		all[pid] = p
+	}
+	return all, nil
+}
+
+// supervisedTree lists the processes this supervisor owns: descendants whose ancestry
+// reaches it without passing through a process in group (the supervisor's own group).
+func supervisedTree(group int) ([]HeavyProcess, error) {
+	all, err := readHeavyTable()
+	if err != nil {
+		return nil, err
+	}
+	self := os.Getpid()
+	owned := []HeavyProcess{}
+	for _, p := range all {
+		if p.PGID == group {
+			continue
+		}
+		seen := map[int]bool{}
+		ancestor := p.Parent
+		for ancestor > 0 && !seen[ancestor] {
+			if ancestor == self {
+				owned = append(owned, p)
+				break
+			}
+			seen[ancestor] = true
+			parent, ok := all[ancestor]
+			if !ok || parent.PGID == group {
+				break
+			}
+			ancestor = parent.Parent
+		}
+	}
+	return owned, nil
+}
+
+func heavyTree() ([]HeavyProcess, error) {
+	all, err := readHeavyTable()
+	if err != nil {
+		return nil, err
 	}
 	owned := []HeavyProcess{}
 	self := os.Getpid()
@@ -226,35 +281,57 @@ func killHeavyProcess(p HeavyProcess) error {
 	}
 	return err
 }
+
+// FinishHeavyTree kills every process the supervisor owns and reaps every exited child
+// it owns, then returns once none remain. Owned means a descendant whose ancestry reaches
+// this supervisor without passing through its process group. An unrelated sibling in that
+// group, and anything under it, is left to its own owner's Wait. Each pass scans all
+// children, so an unrelated zombie never masks an owned one.
 func FinishHeavyTree() error {
+	group := unix.Getpgrp()
 	for {
-		children, err := heavyTree()
+		owned, err := supervisedTree(group)
 		if err != nil {
 			return err
 		}
-		for _, child := range children {
-			if err := killHeavyProcess(child); err != nil {
+		for _, p := range owned {
+			if err := killHeavyProcess(p); err != nil {
 				return err
 			}
 		}
-		// ECHILD, not an empty /proc snapshot, is the kernel's acknowledgement that
-		// nothing remains owned. Adoption can race a snapshot while parents exit.
-		for {
-			var status unix.WaitStatus
-			pid, err := unix.Wait4(-1, &status, unix.WNOHANG, nil)
-			if err == unix.ECHILD {
-				return nil
-			}
-			if err == unix.EINTR {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if pid == 0 {
-				break
-			}
+		reaped, err := reapExitedChildren(group)
+		if err != nil {
+			return err
+		}
+		// Nothing owned and nothing reapable is the acknowledgement that the tree is
+		// finished. Adoption can race a snapshot while parents exit, so the pass repeats.
+		if len(owned) == 0 && reaped == 0 {
+			return nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// reapExitedChildren reaps every exited child of this supervisor outside group and
+// reports how many it reaped.
+func reapExitedChildren(group int) (int, error) {
+	all, err := readHeavyTable()
+	if err != nil {
+		return 0, err
+	}
+	self := os.Getpid()
+	reaped := 0
+	for _, p := range all {
+		if p.Parent != self || p.PGID == group || p.State != "Z" {
+			continue
+		}
+		pid, err := reapHeavyZombie(p.PID)
+		if err != nil {
+			return reaped, err
+		}
+		if pid {
+			reaped++
+		}
+	}
+	return reaped, nil
 }
