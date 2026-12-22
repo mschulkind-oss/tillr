@@ -736,6 +736,9 @@ func TestCleanStaleItemBaseRefusesLandingAndRecoversWithoutCandidate(t *testing.
 			if refusal := asLaneRefusal(err); refusal == nil || refusal.Reason != ReasonStaleBase {
 				t.Fatalf("settleRebasedBase error = %v, want retryable %s refusal", err, ReasonStaleBase)
 			}
+			if !strings.Contains(err.Error(), staleBaseNoCandidateClassKey) {
+				t.Fatalf("clean landing-offer refusal lacks class %s: %v", staleBaseNoCandidateClassKey, err)
+			}
 			if head := runGit(t, worktree, "rev-parse", "HEAD"); head != oldBase {
 				t.Fatalf("landing check moved HEAD to %s, want %s", head, oldBase)
 			}
@@ -903,6 +906,8 @@ func countStaleItemBaseClears(t *testing.T, f refusalLoopFixture, itemID string)
 func TestStaleItemBaseSettleFaultRecoversCleanLaneKeepingEarlierCandidate(t *testing.T) {
 	ctx := context.Background()
 	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	var report strings.Builder
+	l.cfg.Report = &report
 	runID := "run-item-a-a1"
 	detail := staleItemBaseSettleDetail(trunkTip)
 	hold := func() {
@@ -924,10 +929,24 @@ func TestStaleItemBaseSettleFaultRecoversCleanLaneKeepingEarlierCandidate(t *tes
 	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
 		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var class string
+		if err := r.QueryRow(`SELECT json_extract(payload, '$.class_key') FROM events WHERE kind = ? AND object_id = ? AND json_extract(payload, '$.auto_clear') = ?`,
+			itemFaultClearedKind, "item-a", staleItemBaseAutoClearKind).Scan(&class); err != nil {
+			return err
+		}
+		if class != staleBaseNoCandidateClassKey {
+			t.Fatalf("auto-clear class_key = %q, want %q", class, staleBaseNoCandidateClassKey)
+		}
+		return nil
+	})
 
 	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
 	if !errors.Is(err, errStaleItemBaseRecovered) {
 		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+	}
+	if !strings.Contains(report.String(), staleBaseNoCandidateClassKey) {
+		t.Fatalf("clean recovery log lacks class %s: %q", staleBaseNoCandidateClassKey, report.String())
 	}
 	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
 		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
@@ -997,6 +1016,9 @@ func TestStaleItemBaseSettleFaultDirtyLaneTransitionsOnceToStaleBase(t *testing.
 		fault, held := readFaultsForTest(t, r)["item-a"]
 		if !held || fault.Reason != ReasonStaleBase {
 			t.Fatalf("item-a fault = (%v, %+v), want one actionable %s hold", held, fault, ReasonStaleBase)
+		}
+		if !strings.Contains(fault.Detail, staleBaseNoCandidateClassKey) {
+			t.Fatalf("dirty ReasonStaleBase detail lacks class %s: %s", staleBaseNoCandidateClassKey, fault.Detail)
 		}
 		return nil
 	})
@@ -1102,8 +1124,41 @@ func TestStaleItemBaseInProgressOperationHoldsOnceNamingItemCandidate(t *testing
 		if !held || fault.Reason != ReasonStaleBase {
 			t.Fatalf("item-a fault = (%v, %+v), want one %s hold", held, fault, ReasonStaleBase)
 		}
+		if !strings.Contains(fault.Detail, staleBaseNoCandidateClassKey) {
+			t.Fatalf("in-progress ReasonStaleBase detail lacks class %s: %s", staleBaseNoCandidateClassKey, fault.Detail)
+		}
 		if !strings.Contains(fault.Detail, "MERGE_HEAD") || !strings.Contains(fault.Detail, "refs/tillr/items/item-a") {
 			t.Fatalf("fault detail lacks the in-progress op or retained item ref: %s", fault.Detail)
+		}
+		return nil
+	})
+}
+
+// TestStaleItemBaseUnlandedLaneHoldsOnceNamingClass: a stale item_base_sha lane whose HEAD
+// carries an unlanded commit is not reset. It becomes one ReasonStaleBase hold whose detail
+// names the stale-base no-candidate class, and the unlanded commit stays on HEAD.
+func TestStaleItemBaseUnlandedLaneHoldsOnceNamingClass(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		runGit(t, worktree, "commit", "--allow-empty", "-qm", "lane work")
+	})
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("unlanded lane HEAD moved to %s, want %s", got, head)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("item-a fault = (%v, %+v), want one %s hold", held, fault, ReasonStaleBase)
+		}
+		if !strings.Contains(fault.Detail, staleBaseNoCandidateClassKey) {
+			t.Fatalf("unlanded ReasonStaleBase detail lacks class %s: %s", staleBaseNoCandidateClassKey, fault.Detail)
 		}
 		return nil
 	})

@@ -620,6 +620,7 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 				autoClearField:      staleItemBaseAutoClearKind,
 				"effective_run_id":  runID,
 				"effective_lane_id": laneID,
+				"class_key":         staleBaseNoCandidateClassKey,
 			}); err != nil {
 				return err
 			}
@@ -633,7 +634,7 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	if err == nil {
 		for _, f := range cleared {
 			if isStaleItemBaseSettleFault(f) {
-				l.reportf("loop: cleared %s hold on %s: item_base_sha is off HEAD on a lane that settles from current trunk\n", f.Reason, f.ItemID)
+				l.reportf("loop: cleared %s hold on %s: item_base_sha is off HEAD on a lane that settles from current trunk; class: %s\n", f.Reason, f.ItemID, staleBaseNoCandidateClassKey)
 				continue
 			}
 			l.reportf("loop: cleared %s hold on %s: rebased-base.json off-trunk staged_base_sha now settles via item_base_sha lineage\n", f.Reason, f.ItemID)

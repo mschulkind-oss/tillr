@@ -720,6 +720,10 @@ func (l *Loop) unpreservedStaleItemBase(ctx context.Context, lane, workingDir, t
 	return "", nil
 }
 
+// staleBaseNoCandidateClassKey names the stale item_base_sha no-candidate recovery class in
+// fault details and settlement logs (D-OD15). It is a detail label, not a hold reason.
+const staleBaseNoCandidateClassKey = "drain-item-fault:stale-base-no-candidate"
+
 // holdStaleItemBase preserves a non-clean stale-base lane without resetting or cleaning it
 // (D-OD15 rule 4). It pins refs/tillr/runs/<runID> to HEAD (never refs/tillr/items/<itemID>),
 // preserves the work against merge-base(HEAD, trunkTip), and records one ReasonStaleBase fault.
@@ -741,8 +745,8 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 		base = strings.TrimSpace(mb)
 	}
 	itemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
-	detail := fmt.Sprintf("stale item_base_sha %s is not an ancestor of HEAD %s on lane %s; blocking condition: %s",
-		shortSHA(itemBase), shortSHA(head), lane, blocker)
+	detail := fmt.Sprintf("stale item_base_sha %s is not an ancestor of HEAD %s on lane %s; blocking condition: %s; class: %s",
+		shortSHA(itemBase), shortSHA(head), lane, blocker, staleBaseNoCandidateClassKey)
 	if err := l.preserveWorkFromBase(ctx, lane, runID, base, detail); err != nil {
 		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
 	}
@@ -897,13 +901,13 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 			// The landing-offer check refuses without mutating anything; settlement recovery runs next.
 			return "", laneRefusalf(lane, ReasonStaleBase,
 				"settle the clean lane's item base on the current trunk and retry the run",
-				"item_base_sha is not an ancestor of HEAD on clean lane %s with no candidate", lane)
+				"item_base_sha is not an ancestor of HEAD on clean lane %s with no candidate; class: %s", lane, staleBaseNoCandidateClassKey)
 		}
 		if err := l.recoverCleanStaleItemBase(ctx, lane, itemID, runID, trunkTip); err != nil {
 			return "", err
 		}
-		l.reportf("loop: settled clean lane %s (run %s) from a stale item_base_sha onto trunk %s; its earlier candidates keep their pins\n",
-			lane, runID, shortSHA(trunkTip))
+		l.reportf("loop: settled clean lane %s (run %s) from a stale item_base_sha onto trunk %s; its earlier candidates keep their pins; class: %s\n",
+			lane, runID, shortSHA(trunkTip), staleBaseNoCandidateClassKey)
 		return "", errStaleItemBaseRecovered
 	}
 	blocker, blockErr := l.unpreservedStaleItemBase(ctx, lane, workingDir, trunkTip)
