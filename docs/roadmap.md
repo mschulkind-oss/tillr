@@ -439,6 +439,7 @@ are not listed.
 | 15 | **[`OQ-HRS1`](design/headless-roadmap-sync.md#OQ-HRS1) to [`OQ-HRS2`](design/headless-roadmap-sync.md#OQ-HRS2): Deterministic or LLM formatting in `roadmap-sync`, and rebase-retry or wait on push conflicts.** | See the questions in the source. | [Headless roadmap sync](design/headless-roadmap-sync.md#OQ-HRS1) | [Headless event-driven roadmap-sync mode](design/headless-roadmap-sync.md) |
 | 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
 | 17 | **[`OQ-PFR1`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) to [`OQ-PFR7`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7): Scope of `accept-partial`, non-blocking re-review follow-ups, repeat size check after `no-split`, banking at the retry breaker, non-test heavy-red forward fix or quarantine, donor carry-over after amendments, and receipt reuse across conflict fixes.** | See the questions in the source. | [Partial delivery and forward-progress ratchets](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) | All ratchet mechanisms except the roll ratchet |
+| 18 | **[`OQ-KR1`](design/known-red-ledger.md#OQ-KR1) and [`OQ-KR2`](design/known-red-ledger.md#OQ-KR2): Authoritative storage home for the unified Known-Red ledger, and whether a repo policy toggle may allow related candidates to ship past a still-failing regression.** | See the questions in the source. | [Known-Red ledger](design/known-red-ledger.md#OQ-KR1) | Unifying disabled tests and known-red trunk checks on top of test-runner adapters |
 
 [`OQ-QB5`](design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07), amended only for the 45-minute worker timeout by the 2026-12-18 no-short-timeout ruling, and is not listed. Its build tasks `qb7` and `qb8` are built.
 
@@ -958,6 +959,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   ([design](design/test-runner-adapters.md)). Settled under
   [`OQ-TRA1`](design/test-runner-adapters.md#OQ-TRA1)–[`OQ-TRA3`](design/test-runner-adapters.md#OQ-TRA3)
   (zero open questions).
+
+- [Unify disabled tests and known-red trunk checks into one adapter-driven Known-Red ledger](design/known-red-ledger.md):
+  sits directly behind test-runner adapters because unifying quarantine and base-replay acquittal
+  through `gate.adapter.*` eliminates whole-tree leaf-selector freezes and wasted CPU on unrelated
+  lanes.
 
 - **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
   ([reference](reference/tillr-verifier-judgment-across-rebase.md)): built on `main`

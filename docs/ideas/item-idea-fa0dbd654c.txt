@@ -1,0 +1,30 @@
+# Unify disabled tests and known-red trunk checks into one Known-Red ledger with adapter-driven red-first selection
+
+## Settled Owner Rulings & Hard Constraints (2026-12-22)
+- Automatic post-gate trunk revert and inline historical bisection are removed (recorded in `docs/reference/operating-rulings.md` 3.1, `docs/design/landing-principles.md`, `docs/design/tillr-graph-is-the-path.md`, commit `b1172a41`).
+- Keep explicit operator/mechanic-gated `revert-landing` distinct from automatic dispatch.
+- Zero silent fallbacks (`R-TW-DR2`) and charter-agnostic core: test filtering/selection must work through the generic `test-runner-adapters` contract (`docs/design/test-runner-adapters.md`, `gate.adapter.*`, `record_version: 1`) rather than Go-only log scraping or hard-coded runner internals. Adapter-less opaque checks stay at whole-check granularity.
+- Disabled/known-red tests must never be reported as `pass` and must never silently rot without an active repair item and visible status surface.
+
+## Problem & Live Evidence (2026-12-22)
+Today tillr maintains two separate, overlapping subsystems for handling tests that are known-broken on `main`:
+1. Quarantine (`tools/gate/disabled-tests.json`, currently 50 entries) — skips listed tests everywhere and files `repair-disabled-*` items.
+2. Pre-land base-replay + `trunk-already-red` + `pass-inherited` + `fixer-main-*` waiter release (`tools/tillr-drain/drain/trunk.go`, `trunk_release.go`, `internal/trunkland/trunk.go`) — runs known-red tests on every candidate branch anyway, watches them fail, replays them on the base, and checks path overlap.
+
+On 2026-12-22 this split caused a 3.5-hour repo-wide landing freeze (88 refusals, ~$208 spent during stall) because leaf Go test selectors missed `checkReads` and fell back to `["."]`, AND running known-red tests on unrelated branches gives zero information while burning CPU.
+
+## Proposed Unified Architecture
+Build one **Known-Red Tests ledger** on top of `docs/design/test-runner-adapters.md`:
+- Every gate run emits structured per-test verdicts (`test_id`, `status`, `duration`, failure slice) so tillr has an exact machine-readable record of every test run and can select tests with `--include` / `--exclude`.
+- One Known-Red ledger tracks every currently broken test: `(test_id, read_scope, kind: flake | regression, repair_item_id)`, surfaced visibly in `tillr-view`, footer, and Observatory.
+- Candidate gating behavior:
+  1. **Unrelated candidate** (diff does not overlap `read_scope`): exclude `test_id` via `--exclude` — do not run it, do not base-replay it, do not block.
+  2. **Related candidate** (diff overlaps `read_scope`):
+     - `kind == flake`: exclude `test_id` via `--exclude`, let the candidate ship; `repair_item_id` deflakes and clears the entry on one pass.
+     - `kind == regression`: **run ONLY the red `test_id`(s) first via `--include`!** If they pass, the candidate fixed the regression — run the rest of the gate, land it, clear the Known-Red entry, and auto-close `repair_item_id`. If they still fail, fail fast in seconds and park behind `repair_item_id` (or follow explicit policy).
+- Converge existing `tools/gate/disabled-tests.json` (50 entries) into this unified ledger and retire redundant base-replay acquittal and quarantine-vs-fixer waiter-release duplication.
+
+## Open Questions for Design Convergence
+- Should the Known-Red ledger live in tracked Git (`tools/gate/known-red.json` replacing `disabled-tests.json`) or store-backed with tracked export, so local `just test` and CI share the same exclusions?
+- Under `kind == regression`, should there be an explicit per-repo policy toggle allowing related changes to ship even when the red test still fails (to allow forward progress despite one known bug), or always hold related changes behind `repair_item_id`?
+- How should this sequence with `docs/design/test-runner-adapters.md` slices (`tra1`–`tra3`) and `OQ-TRA1`–`OQ-TRA3`?
