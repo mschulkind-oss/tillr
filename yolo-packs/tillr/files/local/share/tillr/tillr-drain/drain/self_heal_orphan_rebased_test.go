@@ -352,8 +352,8 @@ func TestSettleRebasedBaseRemovesReceiptWithNonAncestorStagedBase(t *testing.T) 
 }
 
 // TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting verifies that a receipt whose
-// effective_base_sha is an ancestor of the lane HEAD but not of the trunk tip (written before
-// the trunk advanced past it) is cleared and re-evaluated, not settled as settle-failed.
+// effective_base_sha is an ancestor of the lane HEAD but not of the trunk tip is returned as a
+// retryable stale-base refusal instead of being settled as settle-failed.
 func TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
@@ -390,15 +390,13 @@ func TestSettleRebasedBaseClearsReceiptOffTrunkInsteadOfFaulting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rebasedFrom, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC())
-	if err != nil {
-		t.Fatalf("settleRebasedBase faulted on off-trunk receipt: %v", err)
+	_, err = l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC())
+	refusal := asLaneRefusal(err)
+	if refusal == nil || refusal.Reason != ReasonStaleBase {
+		t.Fatalf("settleRebasedBase error = %v, want retryable %s refusal", err, ReasonStaleBase)
 	}
-	if rebasedFrom != "" {
-		t.Fatalf("rebasedFrom = %q, want empty", rebasedFrom)
-	}
-	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
-		t.Fatalf("expected off-trunk %s to be removed, stat err = %v", rbPath, statErr)
+	if _, statErr := os.Stat(rbPath); statErr != nil {
+		t.Fatalf("off-trunk %s should remain scoped to this failed attempt, stat err = %v", rbPath, statErr)
 	}
 	if gotBase := l.laneFile("lane-1", BaseSHAFile); gotBase != base {
 		t.Fatalf("base_sha = %q, want unchanged %q", gotBase, base)

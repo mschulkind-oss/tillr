@@ -214,23 +214,48 @@ func TestPiResumeRelocationUpdatesLandingTranscript(t *testing.T) {
 	}
 }
 
-// A transcript absent from Pi's session root remains the harness's refusal path. That
-// preserves same-attempt continuation semantics; the adapter only replaces a transcript it
-// can prove ends on an unanswered parked tool call.
-func TestPiResumeWithoutSessionFileLeavesRefusalToPi(t *testing.T) {
+// A missing transcript must start a fresh session instead of passing Pi a stale resume id.
+func TestPiResumeWithoutSessionFileStartsFresh(t *testing.T) {
 	f := newRelocationFixture(t, "pi-relocate-missing")
+	writeExecutable(t, filepath.Join(f.dir, "bin", "pi"), `#!/bin/sh
+previous=
+for arg in "$@"; do
+  if [ "$previous" = --session ]; then
+    echo "No session found matching '$arg'" >&2
+    exit 1
+  fi
+  previous=$arg
+done
+printf '%s\n' "$@" > "$STUB_ARGV"
+cat > "$STUB_INPUT"
+`)
 	if out, err := f.run(t); err != nil {
-		t.Fatalf("adapter: %v %s", err, out)
+		t.Fatalf("adapter should start a fresh session instead of asking Pi to resume a missing one: %v %s", err, out)
 	}
 	args, err := os.ReadFile(f.argv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(args), "--session\n"+f.session+"\n") || strings.Contains(string(args), "--session-id") {
-		t.Fatalf("argv for a missing session: %s", args)
+	if strings.Contains(string(args), "--session\n"+f.session+"\n") || !strings.Contains(string(args), "--session-id\n") {
+		t.Fatalf("argv for a missing session should start fresh: %s", args)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(f.agentDir, "sessions")); len(entries) != 0 {
-		t.Fatalf("a session directory was created for a missing session: %v", entries)
+	session, err := runner.ReadSessionID(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == f.session || !runner.IsSessionID(session) {
+		t.Fatalf("replacement session = %q, want a new UUID instead of %q", session, f.session)
+	}
+	input, err := os.ReadFile(f.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief, err := os.ReadFile(filepath.Join(f.dir, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(input) != string(brief) {
+		t.Fatalf("fresh session input = %q, want the complete staged brief", input)
 	}
 }
 
