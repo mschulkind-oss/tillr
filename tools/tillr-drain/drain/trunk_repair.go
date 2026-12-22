@@ -651,20 +651,112 @@ func (l *Loop) cleanStaleItemBase(ctx context.Context, lane, workingDir, trunkTi
 	if strings.TrimSpace(status) != "" || !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
 		return false, nil
 	}
-	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
+	inProgress, err := l.inProgressGitOperation(ctx, worktree)
+	if err != nil || inProgress != "" {
+		return false, err
+	}
+	return true, nil
+}
+
+// inProgressGitStates names the Git state files whose presence means an operation is in progress.
+var inProgressGitStates = []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"}
+
+// inProgressGitOperation returns the first in-progress Git state file present in worktree, or "".
+func (l *Loop) inProgressGitOperation(ctx context.Context, worktree string) (string, error) {
+	for _, name := range inProgressGitStates {
 		gitPath, err := l.git(ctx, worktree, "rev-parse", "--git-path", name)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		gitPath = strings.TrimSpace(gitPath)
 		if !filepath.IsAbs(gitPath) {
 			gitPath = filepath.Join(worktree, gitPath)
 		}
 		if _, statErr := os.Stat(gitPath); statErr == nil {
-			return false, nil
+			return name, nil
 		}
 	}
-	return true, nil
+	return "", nil
+}
+
+// unpreservedStaleItemBase reports the condition that blocks a stale-base lane which is not
+// clean (D-OD15 rule 4): its recorded item base is off HEAD and it holds work a reset would
+// lose (a dirty or untracked tree, an in-progress Git operation, or HEAD not on trunkTip).
+// It returns "" when no such condition applies, so the caller keeps its existing path.
+func (l *Loop) unpreservedStaleItemBase(ctx context.Context, lane, workingDir, trunkTip string) (string, error) {
+	if l.nonLanding || lane == "" || trunkTip == "" || l.laneForkTarget(lane) != "" || strings.HasPrefix(workingDir, "nodes/") {
+		return "", nil
+	}
+	if strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile)) == "" {
+		return "", nil
+	}
+	worktree := l.laneTarget(lane)
+	if info, err := os.Stat(worktree); err != nil || !info.IsDir() {
+		return "", nil
+	}
+	if l.isCommitAncestor(ctx, worktree, strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile)), "HEAD") {
+		return "", nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(status) != "" {
+		return "dirty or untracked files in the lane worktree", nil
+	}
+	op, err := l.inProgressGitOperation(ctx, worktree)
+	if err != nil {
+		return "", err
+	}
+	if op != "" {
+		return "an in-progress Git operation (" + op + ")", nil
+	}
+	if !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
+		return "HEAD holds unlanded commits that are not on trunk " + shortSHA(trunkTip), nil
+	}
+	return "", nil
+}
+
+// holdStaleItemBase preserves a non-clean stale-base lane without resetting or cleaning it
+// (D-OD15 rule 4). It pins refs/tillr/runs/<runID> to HEAD (never refs/tillr/items/<itemID>),
+// preserves the work against merge-base(HEAD, trunkTip), and records one ReasonStaleBase fault.
+func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunkTip, blocker string) error {
+	worktree := l.laneTarget(lane)
+	head, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return err
+	}
+	if err := writeRunPin(ctx, l.git, l.lanePinRepository(lane), runID, head, false); err != nil {
+		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
+	}
+	base := trunkTip
+	if mb, err := l.git(ctx, worktree, "merge-base", "HEAD", trunkTip); err == nil && strings.TrimSpace(mb) != "" {
+		base = strings.TrimSpace(mb)
+	}
+	itemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
+	detail := fmt.Sprintf("stale item_base_sha %s is not an ancestor of HEAD %s on lane %s; blocking condition: %s",
+		shortSHA(itemBase), shortSHA(head), lane, blocker)
+	if err := l.preserveWorkFromBase(ctx, lane, runID, base, detail); err != nil {
+		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
+	}
+	preservedRefs, err := l.git(ctx, worktree, "for-each-ref", "--format=%(refname)", preservedPrefix+runID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(preservedRefs) == "" {
+		preservedRefs = "none (no uncommitted work to snapshot)"
+	}
+	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD); the lane was not reset or cleaned; "+
+		"recovery: resolve the lane work, then run `tillr-drain clear-fault --item %s --all-matching` and `tillr-drain retry --item %s --run %s`",
+		strings.TrimSpace(preservedRefs), pinRef(runID), itemID, itemID, runID)
+	c := Candidate{ItemID: itemID, RunID: runID, LaneID: lane, HeadSHA: head}
+	if err := l.holdItemFault(ctx, c, ReasonStaleBase, detail); err != nil {
+		return err
+	}
+	return errItemFaultHeld
 }
 
 // recoverCleanStaleItemBase settles a clean no-candidate lane (D-OD15 rule 3). It never
@@ -722,6 +814,13 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 		l.reportf("loop: settled clean lane %s (run %s) from a stale item_base_sha onto trunk %s; its earlier candidates keep their pins\n",
 			lane, runID, shortSHA(trunkTip))
 		return "", errStaleItemBaseRecovered
+	}
+	blocker, blockErr := l.unpreservedStaleItemBase(ctx, lane, workingDir, trunkTip)
+	if blockErr != nil {
+		return "", blockErr
+	}
+	if blocker != "" {
+		return "", l.holdStaleItemBase(ctx, lane, itemID, runID, trunkTip, blocker)
 	}
 	laneDir := l.laneDirPath(lane)
 	worktree := l.laneTarget(lane)

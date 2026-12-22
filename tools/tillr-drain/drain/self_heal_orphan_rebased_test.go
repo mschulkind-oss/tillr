@@ -767,3 +767,82 @@ func TestCleanStaleItemBaseRefusesLandingAndRecoversWithoutCandidate(t *testing.
 		})
 	}
 }
+
+// D-OD15 rule 4: a non-clean stale-base lane (dirty, in-progress, or unlanded) is never
+// reset or cleaned. Its work is preserved, the run ref is pinned without touching the item
+// ref, and exactly one ReasonStaleBase fault is recorded.
+func TestStaleItemBaseNonCleanLaneIsPreservedAndHeldOnce(t *testing.T) {
+	cases := map[string]func(t *testing.T, worktree string){
+		"dirty": func(t *testing.T, worktree string) {
+			writeForkFile(t, filepath.Join(worktree, "scratch.txt"), "work\n")
+		},
+		"unlanded": func(t *testing.T, worktree string) {
+			runGit(t, worktree, "commit", "--allow-empty", "-qm", "unlanded candidate")
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.Lanes = []string{"lane-1"}
+
+			oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+			laneDir := l.laneDirPath("lane-1")
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), oldBase+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), oldBase+"\n")
+			runGit(t, f.root, "commit", "--allow-empty", "-qm", "trunk advances")
+			trunkTip := runGit(t, f.root, "rev-parse", TrunkRef)
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), trunkTip+"\n")
+			worktree := l.laneTarget("lane-1")
+			mutate(t, worktree)
+			head := runGit(t, worktree, "rev-parse", "HEAD")
+			runGit(t, f.root, "update-ref", "refs/tillr/items/item-a", oldBase)
+			writeForkFile(t, filepath.Join(laneDir, FenceFile), "")
+
+			runID := "run-item-a-a1"
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-stale-base','item-a','lane-1','run-item-a-a1','dispatch','ready',1)`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-item-a-a1','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+				return err
+			})
+			_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+			if !errors.Is(err, errItemFaultHeld) {
+				t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+			}
+			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("lane HEAD moved to %s, want %s", got, head)
+			}
+			if _, statErr := os.Stat(filepath.Join(worktree, "scratch.txt")); name == "dirty" && statErr != nil {
+				t.Fatalf("dirty work was removed: %v", statErr)
+			}
+			if got := l.laneFile("lane-1", ItemBaseSHAFile); got != trunkTip {
+				t.Fatalf("item_base_sha = %s, want unchanged %s", got, trunkTip)
+			}
+			if got := runGit(t, f.root, "rev-parse", pinRef(runID)); got != head {
+				t.Fatalf("run pin = %s, want HEAD %s", got, head)
+			}
+			if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != oldBase {
+				t.Fatalf("item ref moved to %s, want %s", got, oldBase)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				fault, ok := faults["item-a"]
+				if !ok || fault.Reason != ReasonStaleBase {
+					t.Fatalf("item-a fault = %+v, want one %s fault", fault, ReasonStaleBase)
+				}
+				if !strings.Contains(fault.Detail, "item_base_sha") || !strings.Contains(fault.Detail, "clear-fault") {
+					t.Fatalf("fault detail lacks recovery facts: %s", fault.Detail)
+				}
+				return nil
+			})
+		})
+	}
+}

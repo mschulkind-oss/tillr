@@ -892,7 +892,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if err != nil {
 			return true, err
 		}
-		if hasReceipt || clean {
+		blocked, err := l.unpreservedStaleItemBase(ctx, d.LaneID, d.RunRequest.WorkingDir, mainSHA)
+		if err != nil {
+			return true, err
+		}
+		if hasReceipt || clean || blocked != "" {
 			_, err := l.settleRebasedBaseForRecovery(ctx, d.LaneID, d.ItemID, rec.RunID, d.RunRequest.WorkingDir, mainSHA, l.cfg.Now().UTC())
 			if errors.Is(err, errStaleItemBaseRecovered) {
 				// The lane is back on trunk with no candidate: retire the run without a settle fault.
