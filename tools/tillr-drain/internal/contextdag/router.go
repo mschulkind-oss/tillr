@@ -8,9 +8,42 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// topicOverviewDependsOn lists the deterministic leaves every planned topic-overview digest summarizes.
+var topicOverviewDependsOn = []string{LeafTreeAndPackages, LeafDocsIndex}
+
+// defaultDependsOn returns the built-in upstream leaves for nodeID, or nil when it has none.
+func defaultDependsOn(nodeID string) []string {
+	if nodeID == "topic-overview" {
+		return slices.Clone(topicOverviewDependsOn)
+	}
+	return nil
+}
+
+// topicOverviewQuestion is the parameterized question a topic-overview digest answers.
+func topicOverviewQuestion(topic string) string {
+	return fmt.Sprintf("What does a seat need to know about topic %s, based on the upstream repository and docs leaves? Summarize the current state in a few sentences.", topic)
+}
+
+// applyPlanDefaults fills DependsOn, Question and MaxBytes on a planned node without overriding
+// values already set. LLM digests default to the node byte cap; deterministic leaves stay
+// uncapped (0) so a large leaf is never rejected for lacking an explicit NodeOverride.MaxBytes.
+func applyPlanDefaults(cfg Config, pn PlannedNode) PlannedNode {
+	if len(pn.DependsOn) == 0 {
+		pn.DependsOn = defaultDependsOn(pn.NodeID)
+	}
+	if pn.Question == "" && pn.NodeID == "topic-overview" {
+		pn.Question = topicOverviewQuestion(pn.Params["topic"])
+	}
+	if pn.MaxBytes <= 0 && pn.Kind == NodeKindLLMDigest {
+		pn.MaxBytes = cfg.EffectiveNodeMaxBytes(pn.NodeID)
+	}
+	return pn
+}
 
 // RouteInput describes an item or subject being routed to Context DAG nodes.
 type RouteInput struct {
@@ -35,6 +68,9 @@ type PlannedNode struct {
 	Priority   int
 	Required   bool
 	SourceTag  string
+	DependsOn  []string
+	Question   string
+	MaxBytes   int
 }
 
 // BundleEntry is one rendered context node ready for per-seat budget assembly.
@@ -176,10 +212,20 @@ func PlanNodes(input RouteInput, cfg Config) []PlannedNode {
 			if ov.Priority != 0 {
 				pn.Priority = ov.Priority
 			}
+			if len(ov.DependsOn) > 0 {
+				pn.DependsOn = slices.Clone(ov.DependsOn)
+			}
+			if ov.Question != "" {
+				pn.Question = ov.Question
+			}
+			if ov.MaxBytes > 0 {
+				pn.MaxBytes = ov.MaxBytes
+			}
 		}
 		if pn.ParamsHash == "" && len(pn.Params) > 0 {
 			pn.ParamsHash = hashParams(pn.Params)
 		}
+		pn = applyPlanDefaults(cfg, pn)
 		k := nodeKey{id: pn.NodeID, hash: pn.ParamsHash}
 		if existing, ok := selected[k]; ok {
 			if pn.Required && !existing.Required {
@@ -190,6 +236,15 @@ func PlanNodes(input RouteInput, cfg Config) []PlannedNode {
 			}
 			if len(existing.WatchPaths) == 0 && len(pn.WatchPaths) > 0 {
 				existing.WatchPaths = pn.WatchPaths
+			}
+			if len(existing.DependsOn) == 0 {
+				existing.DependsOn = pn.DependsOn
+			}
+			if existing.Question == "" {
+				existing.Question = pn.Question
+			}
+			if existing.MaxBytes == 0 {
+				existing.MaxBytes = pn.MaxBytes
 			}
 			selected[k] = existing
 			return

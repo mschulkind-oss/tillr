@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -233,6 +234,17 @@ func (s *Store) Status(ctx context.Context, headSHA string) ([]StatusNode, error
 
 // Show renders the exact bundle section a seat receives for one node at HEAD.
 func (s *Store) Show(ctx context.Context, nodeID string, params map[string]string, headSHA string) (string, Snapshot, error) {
+	res, paramsHash, err := s.resolveShow(ctx, nodeID, params, headSHA)
+	if err != nil {
+		return "", Snapshot{}, err
+	}
+	entry := BundleEntry{NodeID: strings.TrimSpace(nodeID), ParamsHash: paramsHash, Content: res.Snapshot.Body, BaseSHA: res.Snapshot.BaseSHA, DeltaSummary: res.Delta.Summary}
+	return formatBundleSection(entry), res.Snapshot, nil
+}
+
+// resolveShow resolves one node at headSHA exactly as the seat planner does: deterministic upstream
+// leaves are resolved first and their live snapshots gate the dependent's staleness check.
+func (s *Store) resolveShow(ctx context.Context, nodeID string, params map[string]string, headSHA string) (ResolveResult, string, error) {
 	nodeID = strings.TrimSpace(nodeID)
 	paramsHash := ""
 	if len(params) > 0 {
@@ -240,33 +252,52 @@ func (s *Store) Show(ctx context.Context, nodeID string, params map[string]strin
 	}
 	snap, found, err := s.Get(nodeID, paramsHash)
 	if err != nil {
-		return "", Snapshot{}, err
+		return ResolveResult{}, "", err
 	}
 	kind := NodeKindLLMDigest
 	if isBuiltInDeterministicLeaf(nodeID) {
 		kind = NodeKindDeterministic
 	}
 	if !found && kind == NodeKindLLMDigest {
-		return "", Snapshot{}, &NodeNotCachedError{NodeID: nodeID}
+		return ResolveResult{}, "", &NodeNotCachedError{NodeID: nodeID}
 	}
-	req := ResolveRequest{NodeID: nodeID, ParamsHash: paramsHash, Params: params, Kind: kind, HeadSHA: headSHA, StalenessOptions: StalenessOptions{StorePath: filepath.Join(s.repoRoot, ".tillr", "state.db")}}
+	cfg, _ := contextConfig(s.repoRoot)
+	storePath := filepath.Join(s.repoRoot, ".tillr", "state.db")
+	leafOpts := LeafOptions{RepoRoot: s.repoRoot, BaseSHA: headSHA, StorePath: storePath}
+	dependsOn := defaultDependsOn(nodeID)
+	if ov, ok := cfg.Nodes[nodeID]; ok && len(ov.DependsOn) > 0 {
+		dependsOn = ov.DependsOn
+	}
+	if found {
+		dependsOn = append(slices.Clone(dependsOn), sortedKeys(snap.DepHashes)...)
+	}
+	resolver := NewResolver(s, DefaultDeltaThresholds())
+	upstream, _ := upstreamSnapshots(ctx, resolver, dependsOn, nodeID, headSHA, leafOpts, storePath, make(map[string]Snapshot))
+	req := ResolveRequest{NodeID: nodeID, ParamsHash: paramsHash, Params: params, Kind: kind, HeadSHA: headSHA, MaxBytes: cfg.EffectiveNodeMaxBytes(nodeID), StalenessOptions: StalenessOptions{StorePath: storePath, Upstream: upstream}}
+	if kind == NodeKindDeterministic {
+		req.MaxBytes = 0
+		req.DeterministicBuild = deterministicBuildFunc(nodeID, leafOpts)
+	}
 	if found {
 		req.WatchPaths = snap.WatchPaths
 	}
-	if kind == NodeKindDeterministic {
-		req.DeterministicBuild = func(ctx context.Context) (Snapshot, error) {
-			return BuildDeterministicLeaf(ctx, nodeID, LeafOptions{RepoRoot: s.repoRoot, BaseSHA: headSHA, StorePath: filepath.Join(s.repoRoot, ".tillr", "state.db")})
-		}
-	}
-	res, err := NewResolver(s, DefaultDeltaThresholds()).Resolve(ctx, req)
+	res, err := resolver.Resolve(ctx, req)
 	if err != nil {
-		return "", Snapshot{}, err
+		return ResolveResult{}, "", err
 	}
 	if res.Mode == ResolveMiss {
-		return "", Snapshot{}, &NodeNotCachedError{NodeID: nodeID}
+		return ResolveResult{}, "", &NodeNotCachedError{NodeID: nodeID}
 	}
-	entry := BundleEntry{NodeID: nodeID, ParamsHash: paramsHash, Content: res.Snapshot.Body, BaseSHA: res.Snapshot.BaseSHA, DeltaSummary: res.Delta.Summary}
-	return formatBundleSection(entry), res.Snapshot, nil
+	return res, paramsHash, nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // QueueCompaction records an explicit durable request for the cache worker.

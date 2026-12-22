@@ -7,6 +7,7 @@ import (
 	"log"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -92,18 +93,21 @@ func resolvePlannedBundle(ctx context.Context, seat string, input RouteInput, cf
 
 	var entries []BundleEntry
 	var cacheHits, cacheMisses, skippedNodes int
-	for _, pn := range plans {
-		req := ResolveRequest{NodeID: pn.NodeID, Params: pn.Params, ParamsHash: pn.ParamsHash, Kind: pn.Kind, HeadSHA: headSHA, WatchPaths: pn.WatchPaths, StalenessOptions: StalenessOptions{StorePath: input.StorePath}}
+	leafSnaps := make(map[string]Snapshot)
+	for _, pn := range deterministicFirst(plans) {
+		upstream, upWarnings := upstreamSnapshots(ctx, resolver, pn.DependsOn, pn.NodeID, headSHA, leafOpts, input.StorePath, leafSnaps)
+		warnings = append(warnings, upWarnings...)
+		req := ResolveRequest{NodeID: pn.NodeID, Params: pn.Params, ParamsHash: pn.ParamsHash, Kind: pn.Kind, HeadSHA: headSHA, WatchPaths: pn.WatchPaths, MaxBytes: pn.MaxBytes, StalenessOptions: StalenessOptions{StorePath: input.StorePath, Upstream: upstream}}
 		if pn.Kind == NodeKindDeterministic && leafBaseSHA != "" {
-			nodeID := pn.NodeID
-			req.DeterministicBuild = func(ctx context.Context) (Snapshot, error) {
-				return BuildDeterministicLeaf(ctx, nodeID, leafOpts)
-			}
+			req.DeterministicBuild = deterministicBuildFunc(pn.NodeID, leafOpts)
 		}
 		res, err := resolver.Resolve(ctx, req)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("skipped node %s: %v", pn.NodeID, err))
 			continue
+		}
+		if pn.Kind == NodeKindDeterministic && res.Mode != ResolveMiss {
+			leafSnaps[pn.NodeID] = res.Snapshot
 		}
 		if res.Warning != "" {
 			warnings = append(warnings, fmt.Sprintf("node %s: %s", pn.NodeID, res.Warning))
@@ -138,7 +142,7 @@ func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[strin
 		paramsHash = hashParams(params)
 	}
 	if isBuiltInDeterministicLeaf(nodeID) {
-		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindDeterministic, Priority: 1000, Required: true}, true, nil
+		return applyPlanDefaults(cfg, PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindDeterministic, Priority: 1000, Required: true}), true, nil
 	}
 	if nodeID == "topic-overview" {
 		topic := strings.TrimSpace(params["topic"])
@@ -161,16 +165,16 @@ func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[strin
 		if snap, found, err := store.Get(nodeID, paramsHash); err != nil {
 			return PlannedNode{}, false, err
 		} else if found {
-			return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, WatchPaths: snap.WatchPaths, Priority: 500, Required: true}, true, nil
+			return applyPlanDefaults(cfg, PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, WatchPaths: snap.WatchPaths, Priority: 500, Required: true, Question: topicOverviewQuestion(topic)}), true, nil
 		}
-		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, Priority: 500, Required: true}, true, nil
+		return applyPlanDefaults(cfg, PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: NodeKindLLMDigest, Priority: 500, Required: true, Question: topicOverviewQuestion(topic)}), true, nil
 	}
 	if ov, ok := cfg.Nodes[nodeID]; ok {
 		kind := ov.Kind
 		if kind == "" {
 			kind = NodeKindLLMDigest
 		}
-		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: ov.WatchPaths, Priority: ov.Priority, Required: true}, true, nil
+		return applyPlanDefaults(cfg, PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: ov.WatchPaths, Priority: ov.Priority, Required: true, DependsOn: slices.Clone(ov.DependsOn), Question: ov.Question, MaxBytes: ov.MaxBytes}), true, nil
 	}
 	cacheRoot := input.CacheRoot
 	if cacheRoot == "" {
@@ -184,9 +188,61 @@ func planQueryNode(input RouteInput, cfg Config, nodeID string, params map[strin
 		if isBuiltInDeterministicLeaf(nodeID) {
 			kind = NodeKindDeterministic
 		}
-		return PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: snap.WatchPaths, Priority: 1000, Required: true}, true, nil
+		return applyPlanDefaults(cfg, PlannedNode{NodeID: nodeID, Params: params, ParamsHash: paramsHash, Kind: kind, WatchPaths: snap.WatchPaths, Priority: 1000, Required: true}), true, nil
 	}
 	return PlannedNode{}, false, nil
+}
+
+// deterministicFirst orders plans so deterministic leaves resolve before the llm digests that depend on them.
+func deterministicFirst(plans []PlannedNode) []PlannedNode {
+	out := slices.Clone(plans)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Kind == NodeKindDeterministic && out[j].Kind != NodeKindDeterministic
+	})
+	return out
+}
+
+// deterministicBuildFunc returns the cache-miss builder for a deterministic leaf.
+func deterministicBuildFunc(nodeID string, leafOpts LeafOptions) DeterministicBuildFunc {
+	return func(ctx context.Context) (Snapshot, error) {
+		return BuildDeterministicLeaf(ctx, nodeID, leafOpts)
+	}
+}
+
+// upstreamSnapshots resolves each declared upstream leaf of nodeID at headSHA and returns the
+// current snapshots keyed by ID, the input CheckStaleness compares cached DepHashes against.
+// Leaves already resolved in this bundle are reused from known. Non-deterministic upstreams are
+// not built here; they are omitted, so a dependent that recorded them reads as dep_hash_mismatch.
+func upstreamSnapshots(ctx context.Context, resolver *Resolver, depIDs []string, nodeID, headSHA string, leafOpts LeafOptions, storePath string, known map[string]Snapshot) (map[string]Snapshot, []string) {
+	if len(depIDs) == 0 {
+		return nil, nil
+	}
+	var warnings []string
+	out := make(map[string]Snapshot, len(depIDs))
+	for _, depID := range depIDs {
+		if snap, ok := known[depID]; ok {
+			out[depID] = snap
+			continue
+		}
+		if !isBuiltInDeterministicLeaf(depID) {
+			continue
+		}
+		res, err := resolver.Resolve(ctx, ResolveRequest{
+			NodeID: depID, Kind: NodeKindDeterministic, HeadSHA: headSHA,
+			DeterministicBuild: deterministicBuildFunc(depID, leafOpts),
+			StalenessOptions:   StalenessOptions{StorePath: storePath},
+		})
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("upstream %s of node %s: %v", depID, nodeID, err))
+			continue
+		}
+		if res.Mode == ResolveMiss {
+			continue
+		}
+		known[depID] = res.Snapshot
+		out[depID] = res.Snapshot
+	}
+	return out, warnings
 }
 
 func validQueryNodeIDs(input RouteInput, cfg Config) []string {
