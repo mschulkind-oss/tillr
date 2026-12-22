@@ -2,11 +2,11 @@
 title: "Drain quota-burn and scope controls - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-16
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - drain-quota-burn-and-scope-controls.md
-summary: "Surveyed at commit 86cb0afbac86 and updated 2026-12-16: ten build slices (qb1 through qb8, with qb3 split into qb3, qb3b, and qb3c) implementing Controls 1 through 4 from drain-quota-burn-and-scope-controls.md with zero open-question waits; Control 5 (agy quota detection) stays deferred until Controls 1 through 4 land."
+summary: "Retired implementation plan: Controls 1 through 5 landed on HEAD, including the later 45-minute worker-timeout amendment; tasks qb1 through qb8 (plus qb3b and qb3c) are cancelled as already built."
 vantage:
   status-chip: true
 ---
@@ -14,9 +14,12 @@ vantage:
 # Drain quota-burn and scope controls - implementation plan
 
 **Design:** [`drain-quota-burn-and-scope-controls.md`](./drain-quota-burn-and-scope-controls.md)
-**Tree surveyed at:** `86cb0afbac86` (2026-12-08)
+**Originally surveyed at:** `86cb0afbac86` (2026-12-08)
+**Built reconciliation:** 2026-12-22 against `f2e14a62`
 
-All five owner rulings ([`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1) through [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5)) are settled in the design document's [Decision Ledger](./drain-quota-burn-and-scope-controls.md#decision-ledger). Tasks `qb1` through `qb8` (with `qb3` split into `qb3`, `qb3b`, and `qb3c` on 2026-12-16 so each slice fits a single build-seat pass without partial-completion handoffs) implement Controls 1 through 4 with zero open-question waits. Control 5 (`agy` quota-error and reset-window parsing in [Section 7](./drain-quota-burn-and-scope-controls.md#7-deferred-work-agy-quota-detection-and-window-pausing)) is intentionally deferred until Controls 1 through 4 land and are verified.
+Every build task below is retained for provenance and marked `Cancelled by ruling` because its repository delta already landed. The later owner ruling in [Operating rulings Section 0.4](../reference/operating-rulings.md#04-no-arbitrary-short-timeouts) supersedes qb7's 15-minute worker timeout with a 45-minute minimum/default worker band; finite `15-minute` classify and stream-silence periods remain distinct. The former Control 5 deferral also ended when quota parsing shipped in `193e2efd`.
+
+All five owner rulings ([`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1) through [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5)) are settled in the design document's [Decision Ledger](./drain-quota-burn-and-scope-controls.md#decision-ledger). Tasks `qb1` through `qb8` (with `qb3` split into `qb3`, `qb3b`, and `qb3c`) are historical provenance for the shipped Controls 1 through 4. Control 5 ([Section 7](./drain-quota-burn-and-scope-controls.md#7-built-agy-quota-detection-and-window-pausing)) subsequently shipped in `193e2efd`, so the whole design is now built.
 
 ## Ground truth on HEAD (`86cb0afbac86`)
 
@@ -36,6 +39,8 @@ All five owner rulings ([`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-Q
 
 ### Task qb1: Add `alert-triage` intake source and stamp system-filed alert, triage, and heavy-repair items
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1) - This task is already built on `HEAD`: the closed `alert-triage` intake source and system filing stamps landed in the intake work, including `e6086e3a`; the task has no remaining repository delta.
+
 Add `IntakeSourceAlertTriage = "alert-triage"` to the closed intake-source definitions in [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go), [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md), and [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go) ([Section 3](./drain-quota-burn-and-scope-controls.md#3-control-1-one-scope-gate-and-separate-system-filings), [`OQ-QB1`](./drain-quota-burn-and-scope-controls.md#OQ-QB1)). Stamp `IntakeSource: "alert-triage"` on all system-filed alert, triage, outside-work, and routine-hold requests in [`tools/tillr-drain/internal/alertroute/route.go`](../../tools/tillr-drain/internal/alertroute/route.go), [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go), [`tools/tillr-drain/internal/outsidework/triage.go`](../../tools/tillr-drain/internal/outsidework/triage.go), and [`tools/tillr-drain/drain/item_fault.go`](../../tools/tillr-drain/drain/item_fault.go), and stamp `IntakeSource: "generated"` in [`tools/tillr-drain/internal/heavycadence/repairs.go`](../../tools/tillr-drain/internal/heavycadence/repairs.go) (`FileBestEffortRepairs`). Update [`tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go`](../../tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go) validation so `dispatch_intake_sources` accepts `alert-triage` while keeping `"request"` strictly for human and whale requests.
 
 - **Seat:** `build`
@@ -50,6 +55,8 @@ Add `IntakeSourceAlertTriage = "alert-triage"` to the closed intake-source defin
 
 ### Task qb2: Enforce one scope gate across every dispatch path and add per-item manual unpause
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB2`](./drain-quota-burn-and-scope-controls.md#OQ-QB2) - Already built in `d5b5fe37`, with later scope-rule and linked-roadmap hardening; retained only as provenance for the dispatch-scope contract.
+
 Move `heldByDispatchScope` evaluation in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) (`decide`) ahead of `conflictDecision`, `splitCallDecision`, `rewriteCallDecision`, `repeatedUnfixedDecision`, and `filingReadDecision`, and enforce the same pure scope check on `workflow-next-node` continuations in [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) (`pendingDecisionInternal`) so in-flight runs finish and park on follow-on nodes ([Section 3](./drain-quota-burn-and-scope-controls.md#3-control-1-one-scope-gate-and-separate-system-filings)). Remove `IsHeavyRepairItem` from unconditional safety-repair seeding in `computeDispatchScopeAdmitted` (treating existing `heavy-repair-*` items with empty `intake_source` as `generated`), and pause `alrt-*` triage in [`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go) (`dispatchAlertTriage`) by default whenever `dispatch_intake_sources` is restricted unless `alert-triage` is included ([`OQ-QB2`](./drain-quota-burn-and-scope-controls.md#OQ-QB2)). Add per-item manual scope unpause in [`tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go`](../../tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go) and [`tools/tillr-drain/dispatch_scope_face.go`](../../tools/tillr-drain/dispatch_scope_face.go) so an operator or agent can unpause an individual paused `heavy-repair-*` item or `alrt-*` triage run without widening global `dispatch_intake_sources`, and verify `tillr-drain why` reports scope-held items.
 
 - **Seat:** `build`
@@ -63,6 +70,8 @@ Move `heldByDispatchScope` evaluation in [`tools/tillr-drain/internal/planner/pl
   - **c3:** `tillr-drain why` reports scope-excluded items with the scope-paused hold reason, and `just format`, `just pack-sync`, and `TestArchitecture` pass cleanly.
 
 ### Task qb3: Count active leases regardless of item state and enforce express bonus, backend, and seat caps
+
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3) - Live occupancy, express bonus, backend/seat caps, and continuation cap accounting landed in `0b07838e`, `d0ae1709`, and subsequent continuation fixes; this task no longer has an implementation delta.
 
 Complete live-lease concurrency accounting and planning/claim-time `BackendCaps`/`SeatCaps` enforcement across single and parallel workflow continuations ([Section 4](./drain-quota-burn-and-scope-controls.md#4-control-2-truthful-concurrency-accounting-and-reopen-ramp-up), [`OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3)). Two follow-on slices are split out below so each task completes in one commit (as a sync-plan item, `qb3` cannot accept `left_undone` / `LEFT-UNDONE:`): agent-judge (`ActionJudge`) review-seat and review-backend cap enforcement is in Task `qb3b`, and `tillr-drain why` default express-bonus resolution plus `why` CLI cap-surfacing tests are in Task `qb3c`.
 
@@ -87,6 +96,8 @@ On trunk (`ff42e504`), the baseline is already landed: live run leases on `block
 
 ### Task qb3b: Enforce review-seat and backend caps on agent-judge execution (`ActionJudge`)
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3) - Agent-judge backend and review-seat caps are present on `HEAD` with planner, claim, and execution coverage; the remaining slice was absorbed by the cap work beginning in `d0ae1709` and later judge fixes.
+
 Enforce `BackendCaps` and `SeatCaps` for `ActionJudge` (`judge_mode = "agent"`) across planning, atomic claim, and execution ([Section 4](./drain-quota-burn-and-scope-controls.md#4-control-2-truthful-concurrency-accounting-and-reopen-ramp-up), [`OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3)), completing the review-judge slice split from `qb3`:
 
 1. **Resolve judge backend and seat consistently** (matching `selectReviewDispatch` in [`tools/tillr-drain/drain/seat_review.go`](../../tools/tillr-drain/drain/seat_review.go)): when `work != nil && work.Candidate != nil && work.Candidate.Evaluator != nil`, use `Evaluator.Backend` and `Evaluator.Seat` (default `"review"`); otherwise set `seat = "review"`, clone `policy` with `Overrides = nil` when `policy != nil` to resolve `FirstBackend("", "review")` (or the first open backend in `SeatList("review")`), or leave `backend = ""` when `policy == nil` (still enforcing `SeatCaps["review"]`). Use a judge-specific `runKey` (such as `drainmodel.JudgeRunID` / `judgeRunID` of the writer's `RunID`, or `"judge:" + item.ItemID`), not the writer's `RunID`.
@@ -107,6 +118,8 @@ Enforce `BackendCaps` and `SeatCaps` for `ActionJudge` (`judge_mode = "agent"`) 
 
 ### Task qb3c: Resolve default express bonus in `tillr-drain why` and add `why` CLI cap-surfacing tests
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3) - Default express resolution and `why` cap surfacing are implemented and tested on `HEAD` in the cap work beginning in `d0ae1709`; no task delta remains.
+
 Complete the `tillr-drain why` CLI express-bonus resolution and cap-surfacing regression coverage split out from `qb3` ([Section 4](./drain-quota-burn-and-scope-controls.md#4-control-2-truthful-concurrency-accounting-and-reopen-ramp-up), [`OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3)):
 
 1. **Default express-bonus resolution in `whyFace` ([`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go)):** Inside `whyFace`'s `s.ReadTx` callback, after `tick.AvailableLanes` is determined from `--lanes` or `drain.LiveLoopLanes` (or counted from `SELECT lane_id FROM lanes ORDER BY lane_id` when `tick.AvailableLanes == nil`), count ordinary lanes (excluding `express-*` and `desk-*` lanes), call `runtimeconfig.ReadExpressOverrideFromReader(r)`, and resolve `tick.ExpressLimit` and `tick.ExpressLimitSet` via `runtimeconfig.ResolveExpressLimit(ordinaryLanes, repositorySettings.Lanes.Express, override, hasOverride)`. When no stored `express_lanes` override row exists and `repositorySettings.Lanes.Express == 0`, the default express bonus (`runtimeconfig.DefaultExpressRatio = 0.5`, `runtimeconfig.DefaultExpressFloor = 1`) applies so `tillr-drain why --lanes lane-1` enforces and surfaces `express pool cap (1/1)` while direct `Plan` callers (such as `TestExpressLimitZeroIsBindingOnlyWhenSet` in [`tools/tillr-drain/drain/scale_pause_test.go`](../../tools/tillr-drain/drain/scale_pause_test.go)) remain unchanged.
@@ -126,6 +139,8 @@ Complete the `tillr-drain why` CLI express-bonus resolution and cap-surfacing re
 
 ### Task qb4: Add staged reopen probe ramp-up after backend closure
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB3`](./drain-quota-burn-and-scope-controls.md#OQ-QB3) - Single-probe ramp-up after backend reopen landed in `2d552fa3`, followed by durable quota and probe recovery fixes.
+
 Add a pure reopen-ramp state machine in a new internal package under `tools/tillr-drain/internal/` (keeping `struct Loop` within `TestArchitecture` ceilings) and wire it into [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) (`runPasses`) and [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) ([Section 4](./drain-quota-burn-and-scope-controls.md#4-control-2-truthful-concurrency-accounting-and-reopen-ramp-up)). When a backend transitions from closed (quota or infrastructure closure) back to open, cap that backend to at most 1 concurrent probe run until the probe exits cleanly or has been running and healthy for the default 60-second cool-in window before admitting remaining capacity.
 
 - **Seat:** `build`
@@ -139,6 +154,8 @@ Add a pure reopen-ramp state machine in a new internal package under `tools/till
   - **c3:** Unit tests cover reopen-burst suppression, clean-exit promotion, cool-in promotion, and probe-failure re-closure, and `just format`, `just pack-sync`, and `TestArchitecture` pass cleanly.
 
 ### Task qb5: Fix alert template boilerplate, add filing-time deny-list validation, and bound rewrite/conflict escalation
+
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB4`](./drain-quota-burn-and-scope-controls.md#OQ-QB4) - The filing-time deny-list and bounded rewrite/conflict routing shipped in `378b6576`.
 
 Fix [`tools/tillr-drain/internal/alertroute/route.go`](../../tools/tillr-drain/internal/alertroute/route.go) so alert templates never emit commands forbidden by [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json) (such as `tillr watch investigate` without `--store`) ([Section 5](./drain-quota-burn-and-scope-controls.md#5-control-3-strict-design-seat-admission-and-per-run-ceilings), [`OQ-QB4`](./drain-quota-burn-and-scope-controls.md#OQ-QB4)). Add filing-time boilerplate validation against [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json) in [`tools/tillr-item/item/deny_list.go`](../../tools/tillr-item/item/deny_list.go) and [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go) so forbidden boilerplate is rejected immediately at filing time rather than reaching an agent. Update [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) (`rewriteCallDecision`) to route mechanical request-wording rewrites (`F6`, `F7`, `F3`) to `plan` or `build` while reserving `design` for genuine architectural conflicts or `docs/design/` edits. Update [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go) (`conflictDecision`) so generated items without `request_words` never dispatch to design conflict resolution and instead surface a structured hold for `whale` or `owner`.
 
@@ -154,6 +171,8 @@ Fix [`tools/tillr-drain/internal/alertroute/route.go`](../../tools/tillr-drain/i
 
 ### Task qb6: Tighten category classification, gate `LEFT-UNDONE:` brief rendering, and fix `needsFilingRead`
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB4`](./drain-quota-burn-and-scope-controls.md#OQ-QB4) - Category, brief, and filing-read fixes shipped in `27da0fb4`, with later conventional-prefix classification fixes.
+
 Update [`tools/tillr-item/itemmeta/category.go`](../../tools/tillr-item/itemmeta/category.go) (`ClassifyCategory`) and [`tools/tillr-item/itemmeta/principle_zero.go`](../../tools/tillr-item/itemmeta/principle_zero.go) (`ShouldPromoteFeatureRequest`) so unrecognized imperative bugfix titles default to build-tier work rather than `CategoryFeature`, requiring positive feature signals or an explicit feature category before promoting a request onto `design` ([Section 5](./drain-quota-burn-and-scope-controls.md#5-control-3-strict-design-seat-admission-and-per-run-ceilings)). Gate the `LEFT-UNDONE:` instruction in [`tools/tillr-run/backends/brief-template.md`](../../tools/tillr-run/backends/brief-template.md) and [`tools/tillr-drain/internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go) so it is rendered only for items that carry request words and can legally accept partial-completion records. Fix [`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go) (`needsFilingRead`) to check whether a completed `request_filing_reads` row exists rather than `p.Latest[row.ItemID] != ""`, so a failed filing-read attempt (for example exit code 3 on quota) retries filing-read instead of leaking into `build`.
 
 - **Seat:** `build`
@@ -168,6 +187,8 @@ Update [`tools/tillr-item/itemmeta/category.go`](../../tools/tillr-item/itemmeta
 
 ### Task qb7: Add default 15-minute per-run wall timeout and budget-exhausted outcomes
 
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) - Timeout forwarding and structured budget outcomes shipped in `1324b7e7` and `4dd0bcb8`. The later owner ruling in [Operating rulings Section 0.4](../reference/operating-rulings.md#04-no-arbitrary-short-timeouts) superseded only the proposed 15-minute worker default; `1bd6e9d2` established the current 45-minute worker default.
+
 Set a configurable default 15-minute (900,000 ms) wall timeout for build and design workflow nodes in [`config/tillr/charters/git-lean/workflows/single-worker@v1.json`](../../config/tillr/charters/git-lean/workflows/single-worker@v1.json), [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json), [`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go), and [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go), and forward configured wall-timeout, turn, and token ceilings to backend adapters that support them including [`tools/tillr-run/backends/agy/run-agy`](../../tools/tillr-run/backends/agy/run-agy) ([Section 5](./drain-quota-burn-and-scope-controls.md#5-control-3-strict-design-seat-admission-and-per-run-ceilings), [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5)). When a run hits its ceiling, stop the process cleanly, preserve any committed work on the lane branch, and record a structured budget-exhausted outcome so the drain retry logic can account for it.
 
 - **Seat:** `build`
@@ -181,6 +202,8 @@ Set a configurable default 15-minute (900,000 ms) wall timeout for build and des
   - **c3:** Unit tests verify default timeout resolution, clean termination with preserved commits, and recorded budget-exhausted outcomes, and `just format`, `just pack-sync`, and `TestArchitecture` pass cleanly.
 
 ### Task qb8: Add per-item retry circuit breaker, fix trunk-red acquittal and no-op hashing, and make liveness dialect-aware
+
+- **Cancelled by ruling:** [`docs/design/drain-quota-burn-and-scope-controls.md#OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) - The breaker, no-op/trunk-red handling, and buffered-liveness implementation shipped in `b8432824`; later changes hardened retry routing and false-silence sampling without moving the original ceilings.
 
 Implement a per-item retry circuit breaker in [`tools/tillr-drain/internal/runhistory/repeated_ending.go`](../../tools/tillr-drain/internal/runhistory/repeated_ending.go) and [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) that tracks failed attempts and cumulative recorded tokens per item generation (resetting only when the operator or whale explicitly retries or amends the item) and escalates to `whale` after 4 failed attempts or 15M cumulative tokens while keeping identical-repeat detection as the fast path ([Section 6](./drain-quota-burn-and-scope-controls.md#6-control-4-per-item-retry-circuit-breaker-and-dialect-aware-liveness), [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5)). Fix [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) (`trunkAlreadyRed`, `settleTrunkAlreadyRed`) so an accompanying gate-wrapper timeout does not block trunk-red acquittal when base replay confirms every failing check was already red on trunk. Fix [`tools/tillr-drain/drain/returned.go`](../../tools/tillr-drain/drain/returned.go) (`endingEvidence`) and [`tools/tillr-drain/drain/repeated_ending.go`](../../tools/tillr-drain/drain/repeated_ending.go) so `RefusalNoOp` hashes its refusal detail alongside worktree state and triggers identical-repeat detection without resetting the workflow back to `classify`. Update [`tools/tillr-run/run/silence.go`](../../tools/tillr-run/run/silence.go) and [`tools/tillr-run/run/settled.go`](../../tools/tillr-run/run/settled.go) (`settledMonitor.observe`) so streaming backends keep the 15-minute byte-stream silence watchdog while buffered-envelope backends disable byte-stream silence and check process liveness (new commits, progress events, or active CPU time) bounded by the explicit per-run wall timeout from `qb7`.
 

@@ -179,8 +179,8 @@ or queue entry names the behavior. The owner decides which gaps become work.
 - **Hung gate timeout and cleanup.** A test process that makes no CPU progress for tens of minutes
   can hold gigabytes of temporary space and block the trunk proof until an operator intervenes.
   Partly covered by [process slot bounds and run reaping](design/process-slot-bounds-and-run-reaping.md)
-  and the 15-minute per-run wall timeout (`qb7` in the
-  [quota-burn controls](design/drain-quota-burn-and-scope-controls.md)). Shipped: hung gate subprocesses are bounded and their process groups reaped. Not covered: a gate-specific
+  and the finite, 45-minute default worker wall timeout (`qb7` in the
+  [quota-burn controls](design/drain-quota-burn-and-scope-controls.md), amended by [Operating ruling 0.4](reference/operating-rulings.md#04-no-arbitrary-short-timeouts)). Shipped: hung gate subprocesses are bounded and their process groups reaped. Not covered: a gate-specific
   zero-CPU-progress timeout, a stack dump written to the gate log before the kill, and cleanup of the
   gate's temporary directory afterwards.
 
@@ -200,7 +200,7 @@ or queue entry names the behavior. The owner decides which gaps become work.
   judge already approved, with no change between them. The git-lean charter already skips the
   post-gate loop. Not covered for other charters: reusing a fresh judge pass on the same tree. Decided
   by [`OQ-PCV3`](#open-decisions-that-block-entries) (row 2), bounded by
-  [tillr review rules](design/tillr-review-rules.md). Scope after `qb7` and `qb8` land. A judge that already verified the landed tree now skips the redundant post-gate review (shipped); the reuse question in [`OQ-PCV3`](#open-decisions-that-block-entries) stays open.
+  [tillr review rules](design/tillr-review-rules.md). `qb7` and `qb8` are built. A judge that already verified the landed tree now skips the redundant post-gate review (shipped); the reuse question in [`OQ-PCV3`](#open-decisions-that-block-entries) stays open.
 
 - **Partial usage on reclaimed or timed-out runs.** A run reclaimed at its lease limit records zero
   cost, which hides provider spend already consumed. Not covered: recording the partial usage. Unknown
@@ -431,8 +431,7 @@ are not listed.
 | 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
 | 17 | **[`OQ-PFR1`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) to [`OQ-PFR7`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7): Scope of `accept-partial`, non-blocking re-review follow-ups, repeat size check after `no-split`, banking at the retry breaker, non-test heavy-red forward fix or quarantine, donor carry-over after amendments, and receipt reuse across conflict fixes.** | See the questions in the source. | [Partial delivery and forward-progress ratchets](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) | All ratchet mechanisms except the roll ratchet |
 
-[`OQ-QB5`](design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07) and is
-not listed. Its build tasks `qb7` and `qb8` wait on no owner question.
+[`OQ-QB5`](design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07), amended only for the 45-minute worker timeout by the 2026-12-18 no-short-timeout ruling, and is not listed. Its build tasks `qb7` and `qb8` are built.
 
 ## Open Owner Decisions (`OQ-*`)
 
@@ -453,13 +452,13 @@ Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorde
 | `cal3` verification-only commit and hook-enforced check-in | `cal3` hook adapters | [Composable audit loops](reference/composable-audit-loops.md#OQ-CAL1) | [`OQ-CAL1`](reference/composable-audit-loops.md#OQ-CAL1) |
 | Trunk replay deadline and timeout policy | Gate rule against deadlines that kill working checks | [Gate](reference/gate.md#OQ-GT1) | [`OQ-GT1`](reference/gate.md#OQ-GT1) |
 
-## Urgent: Drain quota-burn and scope controls
+## Resolved: Drain quota-burn and scope controls
 
-Top priority per the owner's 2026-12-07 direction after a scoped drain burned 124.1M tokens across two five-hour quota wipes to land 3 items. Issues 1–4 go first for an external agent to plan and build; Issue 5 (`agy` quota-window detection) stays in the local limited queue until Issues 1–4 are working.
+The owner's 2026-12-07 top priority followed a scoped drain burning 124.1M tokens across two five-hour quota wipes to land 3 items. The controls are now built and retained as operating/reference history rather than active roadmap work.
 
-1. [Fix drain quota-burn and scope controls - intake leaks, lane accounting, `design` waste, and retry/silence churn (Issues 1–4)](design/drain-quota-burn-and-scope-controls.md) ([build plan](design/drain-quota-burn-and-scope-controls-plan.md), `qb1` through `qb8`, zero open-question waits) - first because a scoped drain cannot safely run on any metered backend while `dispatch_intake_sources` is bypassed by conflicts, `heavy-repair-*`, and alert-filed `"request"` items, `blocked` `conflict-answer@v1` runs escape lane accounting, `rewrite-call`/`ClassifyCategory` escalate mechanical work onto `design`, and unbounded runs/retries burn 84% of tokens with zero landings.
+1. [Drain quota-burn and scope controls - intake leaks, lane accounting, `design` waste, and retry/silence churn (Issues 1–4)](design/drain-quota-burn-and-scope-controls.md) ([retired build plan](design/drain-quota-burn-and-scope-controls-plan.md), `qb1` through `qb8`) - shipped scope admission, live-lease caps, design-seat bounds, finite run ceilings, and retry/liveness guards.
 
-2. [Detect `agy` quota exhaustion and pause on the reset window (Issue 5)](design/drain-quota-burn-and-scope-controls.md#7-deferred-work-agy-quota-detection-and-window-pausing) - sequenced strictly after Issues 1–4 land and are verified locally; parses `agy`'s `"Individual quota reached … Resets in …"` error envelope in `AgyDialect` so `tillr-drain` records `backend_windows` and `quota_pauses` instead of classifying exit 3 as `infrastructure`.
+2. [Built `agy` quota exhaustion and reset-window pausing (Issue 5)](design/drain-quota-burn-and-scope-controls.md#7-built-agy-quota-detection-and-window-pausing) - the parser now extracts `"Individual quota reached … Resets in …"`, and the drain records backend windows and bounded probe recovery.
 
 3. [Proportionate ceremony without upfront judges, and the velocity levers behind it](design/proportionate-ceremony-and-drain-velocity.md) ([plan seed](design/proportionate-ceremony-and-drain-velocity-plan.md)): matches workflow and post-gate review ceremony to work size (`fast`, `standard`, `design`) with worker self-escalation and a zero-LLM Go diff-envelope guardrail, paired with mechanical `pack-sync` auto-repair, sub-60s pre-gate enforcement, disjoint-module admission scheduling, and `0001-scale-1` through `0001-scale-3` store scale (worktree reclamation already landed in `5ee7a7ee`). Waiting on owner ruling [`OQ-PCV3`](design/proportionate-ceremony-and-drain-velocity.md#OQ-PCV3) (`D-PCV1`, `D-PCV2`, `D-PCV4`, `D-PCV5` settled 2026-12-09).
 
