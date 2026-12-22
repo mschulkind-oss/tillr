@@ -319,7 +319,7 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 			if !lanepool.IsPreserveHoldReason(f.Reason) && !missingGitSettleFault {
 				continue
 			}
-			if missingGitSettleFault {
+			if missingGitSettleFault && !missingWorktreeBoundaryDetail(f.Detail) {
 				if w := works[f.ItemID]; w != nil && w.Candidate != nil {
 					continue
 				}
