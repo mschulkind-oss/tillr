@@ -17,6 +17,10 @@
 # from a refusal that ran nothing.
 set -eu
 
+# The adapter's node helpers produce machine-readable values, and Pi must not
+# inherit debugger flags that can pause a worker or add inspector output.
+unset NODE_OPTIONS
+
 PROG=run-pi
 SELF_DIR=$(dirname -- "$0")
 . "$SELF_DIR/../preflight.sh"
@@ -438,7 +442,9 @@ const doc = { allowedAgents: Object.keys(roles), ...settings,
 if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify(doc, null, 2) + "\n");
 process.stdout.write(JSON.stringify(settings));
 ' "$subagent_policy" "${subagent_scratch:+$subagent_scratch/subagent-run-settings.json}"); then
-            set -- "$@" --subagents-model-settings "$subagent_settings"
+            if [ -n "$subagent_settings" ]; then
+                set -- "$@" --subagents-model-settings "$subagent_settings"
+            fi
         fi
         if command -v node >/dev/null 2>&1; then
             if stripped_tools=$(node -e '
