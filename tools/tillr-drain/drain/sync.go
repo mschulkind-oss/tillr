@@ -122,7 +122,7 @@ func (s *ProcessSteps) syncRoadmaps() []string {
 	return append([]string(nil), s.SyncRoadmaps...)
 }
 
-// SyncRefusedError is a sync the item binary ran and refused (exit usage), as opposed to one
+// SyncRefusedError is a sync the item binary ran and refused, as opposed to one
 // that could not start or open the store. The refusal is about the documents against the
 // queue, so the loop records it and keeps running on the queue the store already holds.
 type SyncRefusedError struct{ Err error }
@@ -130,10 +130,10 @@ type SyncRefusedError struct{ Err error }
 func (e *SyncRefusedError) Error() string { return e.Err.Error() }
 func (e *SyncRefusedError) Unwrap() error { return e.Err }
 
-// Sync runs `tillr-item sync` over the loop's repository and store. Exit 0 and exit 1 are
-// both a sync that ran: 1 says a document carried a finding, and the documents without one
-// were written. Any other exit, or a binary that cannot be started, is a sync that could not
-// run, and the loop treats it as the fault it is.
+// Sync runs `tillr-item sync` over the loop's repository and store. Exit 1 with a record
+// says a document carried a finding, and the documents without one were written. Exit 1
+// without a record or exit usage is a refusal; the loop keeps running on the stored queue.
+// Other exits, or a binary that cannot be started, are faults.
 func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	if s.ItemBin == "" {
 		return SyncOutcome{}, Usagef("the loop was given no item binary: it cannot read the queue from the documents")
@@ -174,6 +174,9 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	switch {
 	case err == nil:
 	case errors.As(err, &exit) && exit.ExitCode() == record.ExitNegative:
+		if len(strings.TrimSpace(string(out))) == 0 {
+			return SyncOutcome{}, &SyncRefusedError{Err: Usagef("%s sync could not run: %s", s.ItemBin, strings.TrimSpace(stderr.String()))}
+		}
 	case errors.As(err, &exit) && exit.ExitCode() == record.ExitIncompatible:
 		// The store the loop was handed cannot be opened: the same fault the first tick would
 		// answer, so it keeps the class the loop's face promises for it.

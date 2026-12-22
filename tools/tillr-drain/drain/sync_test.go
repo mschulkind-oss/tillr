@@ -3,6 +3,7 @@ package drain_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,10 +171,35 @@ func TestASyncThatCannotRunIsAFault(t *testing.T) {
 	}
 }
 
-// A sync the item binary refuses (exit 2, as a placement the narrowed sync cannot make) must
+func TestSyncNegativeExitWithoutRecordReturnsRefusalWithStderr(t *testing.T) {
+	const refusal = `tillr-item: cannot place item "item-tasks-reliability-campaign-rc1" without changing a roadmap rank`
+	steps := &drain.ProcessSteps{
+		ItemBin: stub(t, "tillr-item", "echo '"+refusal+"' >&2; exit 1"),
+		Root:    scratch(t, "sync-refused"),
+	}
+	_, err := steps.Sync(context.Background())
+	var refused *drain.SyncRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("sync error = %v, want SyncRefusedError", err)
+	}
+	if !strings.Contains(refused.Error(), refusal) {
+		t.Fatalf("sync refusal lost stderr: %v", refused)
+	}
+}
+
+// A sync the item binary refuses (exit 1 without a record or exit 2) must
 // not end the loop: it keeps running on the items the store already holds, records the
 // refusal as a drain.sync-refused event the alert rules read, and does not repeat it.
 func TestARefusedSyncKeepsTheLoopRunningAndRecordsTheRefusal(t *testing.T) {
+	for _, exitCode := range []string{"1", "2"} {
+		t.Run("exit="+exitCode, func(t *testing.T) {
+			testRefusedSyncKeepsTheLoopRunningAndRecordsTheRefusal(t, exitCode)
+		})
+	}
+}
+
+func testRefusedSyncKeepsTheLoopRunningAndRecordsTheRefusal(t *testing.T, exitCode string) {
+	t.Helper()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	commitDocument(t, f, "docs/plan.md", "# Plan\n\n### Write the candidate\n\n"+
 		"<!-- tillr: item\n     id=\"item-from-doc\"\n     paths=\"candidate.txt\" -->\n\n- **c1:** candidate.txt exists.\n")
@@ -184,7 +210,7 @@ func TestARefusedSyncKeepsTheLoopRunningAndRecordsTheRefusal(t *testing.T) {
 		t.Fatalf("seeding the store from the document failed: %v\n%s", err, out)
 	}
 	real := steps.ItemBin
-	steps.ItemBin = stub(t, "tillr-item", `if [ "$1" = sync ]; then echo 'tillr-item: narrowed sync cannot place item "item-new" after its source "item-src"' >&2; exit 2; fi
+	steps.ItemBin = stub(t, "tillr-item", `if [ "$1" = sync ]; then echo 'tillr-item: narrowed sync cannot place item "item-new" after its source "item-src"' >&2; exit `+exitCode+`; fi
 exec `+real+` "$@"`)
 
 	var report bytes.Buffer
