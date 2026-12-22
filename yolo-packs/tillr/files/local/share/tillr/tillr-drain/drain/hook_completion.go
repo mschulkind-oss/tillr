@@ -467,6 +467,9 @@ func (l *Loop) applyHookCompletion(ctx context.Context, d Decision, declared def
 	}
 	err = db.WriteTx(ctx, func(tx *store.Tx) error {
 		now := l.cfg.Now()
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "complete-item"); err != nil {
+			return err
+		}
 		if receipt != nil {
 			opts := receipt.Options
 			opts.At = now

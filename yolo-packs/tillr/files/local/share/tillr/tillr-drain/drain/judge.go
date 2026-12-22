@@ -1157,6 +1157,9 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 				}
 				return err
 			}
+			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "judge-defective"); err != nil {
+				return err
+			}
 			if _, err := item.RecordJudge(ctx, tx, c.Judge.Raw, options); err != nil {
 				return err
 			}

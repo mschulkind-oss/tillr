@@ -186,6 +186,9 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 		if err != nil || seen != 0 {
 			return err
 		}
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "no-change-closed"); err != nil {
+			return err
+		}
 		closedBy := "run:" + c.NoChange.RunID
 		judgeRun := ""
 		if receipt := c.Judge; receipt != nil {

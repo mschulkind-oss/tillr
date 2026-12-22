@@ -1126,6 +1126,9 @@ func (l *Loop) settleReadOnlyScout(ctx context.Context, c Candidate, rec run.Rec
 		return err
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, StateResolvedElsewhere); err != nil {
+			return err
+		}
 		_, err := item.SetStateWithReceipt(ctx, tx, c.ItemID, StateResolvedElsewhere, l.cfg.Now().UTC(), item.MoveReceipt{
 			By:          Utility,
 			Reason:      "investigation complete",

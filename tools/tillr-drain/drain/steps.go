@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1729,11 +1730,41 @@ func (s *ProcessSteps) Verdict(ctx context.Context, candidate Candidate, verdict
 // queue after its candidate landed is the board disagreeing with the trunk, and an
 // unattended night may not report a landing the board never recorded.
 func (s *ProcessSteps) ItemState(ctx context.Context, itemID, runID, state string, waiting ...item.WaitingOn) error {
+	if err := s.refuseFinishedItemMove(ctx, itemID, state); err != nil {
+		return err
+	}
 	var extra []string
 	if len(waiting) > 0 {
 		extra = append(extra, "--waiter", waiting[0].Waiter, "--reason", waiting[0].Reason)
 	}
 	return s.itemState(ctx, itemID, runID, state, extra)
+}
+
+// refuseFinishedItemMove answers an itemTerminalError when the item is already finished and
+// the move is a real change away from that state: tillr-item would reject it as a reopen.
+// A same-state write is left to the subprocess, as tillr-item treats it as no move.
+func (s *ProcessSteps) refuseFinishedItemMove(ctx context.Context, itemID, state string) error {
+	if s.Store == "" {
+		return nil
+	}
+	s2, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return err
+	}
+	defer s2.Close()
+	return s2.ReadTx(ctx, func(r *store.Reader) error {
+		var current string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&current); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if current == state {
+			return nil
+		}
+		return refuseTerminalItem(r, itemID, "item-state "+state)
+	})
 }
 
 func (s *ProcessSteps) itemState(ctx context.Context, itemID, runID, state string, extra []string) error {

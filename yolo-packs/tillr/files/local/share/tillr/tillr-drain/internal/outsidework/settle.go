@@ -291,6 +291,18 @@ func SettleSurfaceBlockWithPolicy(ctx context.Context, root, dbPath, sourceItemI
 		if err != nil {
 			return err
 		}
+		finished, finishedState, err := sourceItemFinished(r, def.Parsed, sourceItemID)
+		if err != nil {
+			return err
+		}
+		if finished {
+			// A source closed or otherwise finished before this settle cannot be parked
+			// again: refuse, roll the write back, and leave the item in its finished state.
+			return errBlockRefused{
+				reason: ReasonItemAlreadyTerminal,
+				detail: fmt.Sprintf("cannot self-block %s: item is already %s", sourceItemID, finishedState),
+			}
+		}
 
 		res, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 			SourceItemID: sourceItemID,
@@ -388,6 +400,36 @@ func SettleSurfaceBlockWithPolicy(ctx context.Context, root, dbPath, sourceItemI
 		return BlockSettlement{}, err
 	}
 	return out, nil
+}
+
+// ReasonItemAlreadyTerminal is the block refusal recorded when the source item is finished.
+// It matches the drain's item-already-terminal settlement reason.
+const ReasonItemAlreadyTerminal = "item-already-terminal"
+
+// sourceItemFinished reports whether itemID is in a finished state of its lifecycle, and
+// which state. It reads the kind only where the store has that column, and falls back to
+// the declaration's own finished states the way the drain's terminal guard does.
+func sourceItemFinished(r *store.Reader, d definition.Definition, itemID string) (bool, string, error) {
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return false, "", err
+	}
+	var state, kind string
+	query := `SELECT state, '' FROM items WHERE item_id = ?`
+	if hasKind {
+		query = `SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`
+	}
+	if err := r.QueryRow(query, itemID).Scan(&state, &kind); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, "", nil
+		}
+		return false, "", err
+	}
+	lc, ok := d.LifecycleFor(kind)
+	if !ok {
+		lc = definition.Lifecycle{Finished: d.Finished}
+	}
+	return lc.IsFinished(state), state, nil
 }
 
 // RecordSavedRef records the git snapshot ref on an item_followups row.

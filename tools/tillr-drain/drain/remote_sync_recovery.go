@@ -98,6 +98,9 @@ func (l *Loop) completeRemoteSyncWithoutSteps(ctx context.Context, c Candidate) 
 		if _, err := item.RecordVerdict(ctx, tx, record.Envelope{Kind: item.VerdictRecordKind, CreatedAt: at, Payload: payload}); err != nil {
 			return err
 		}
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, StateLanded); err != nil {
+			return err
+		}
 		if _, err := item.SetState(ctx, tx, c.ItemID, StateLanded, at); err != nil {
 			return err
 		}
