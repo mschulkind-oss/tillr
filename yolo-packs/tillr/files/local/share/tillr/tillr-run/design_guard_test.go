@@ -80,11 +80,12 @@ func TestPiAdapterDesignGuardAndResumePreservesTranscript(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Simulate a resumed designer desk session with an existing JSONL transcript.
+	// Simulate a resumed designer desk session using Pi's cwd-scoped session layout.
 	sessionID := "desk-session-1234"
-	transcriptPath := filepath.Join(lane, "desk-transcript.jsonl")
-	priorTranscript := "{\"type\":\"session\",\"id\":\"desk-session-1234\"}\n{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"prior turn\"}\n"
-	if err := os.WriteFile(transcriptPath, []byte(priorTranscript), 0o644); err != nil {
+	transcriptPath := filepath.Join(agentDir, "sessions", piSessionDirName(worktree), "2026-12-01T09-00-00-000Z_"+sessionID+".jsonl")
+	writeSessionTranscript(t, transcriptPath, worktree, sessionID)
+	priorTranscript, err := os.ReadFile(transcriptPath)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +125,7 @@ func TestPiAdapterDesignGuardAndResumePreservesTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(afterTranscript) != priorTranscript {
+	if string(afterTranscript) != string(priorTranscript) {
 		t.Fatalf("prior JSONL transcript modified:\ngot:  %q\nwant: %q", string(afterTranscript), priorTranscript)
 	}
 

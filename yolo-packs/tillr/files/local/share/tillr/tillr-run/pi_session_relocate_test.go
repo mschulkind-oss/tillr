@@ -214,6 +214,42 @@ func TestPiResumeRelocationUpdatesLandingTranscript(t *testing.T) {
 	}
 }
 
+// The scenario fake and older transcripts store UUID.jsonl directly under sessions/;
+// preserve those sessions by moving them into Pi's cwd-scoped layout before resuming.
+func TestPiResumeRelocatesFlatSessionFile(t *testing.T) {
+	f := newRelocationFixture(t, "pi-relocate-flat")
+	oldSlot := filepath.Join(f.dir, "slot-old")
+	oldFile := filepath.Join(f.agentDir, "sessions", f.session+".jsonl")
+	writeSessionTranscript(t, oldFile, oldSlot, f.session)
+
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("adapter: %v %s", err, out)
+	}
+	newFile := filepath.Join(f.agentDir, "sessions", piSessionDirName(f.worktree), f.session+".jsonl")
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("flat transcript still in sessions root: %v", err)
+	}
+	raw, err := os.ReadFile(newFile)
+	if err != nil {
+		t.Fatalf("flat transcript not relocated: %v", err)
+	}
+	lines := strings.SplitN(string(raw), "\n", 2)
+	var header map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
+		t.Fatal(err)
+	}
+	if header["cwd"] != f.worktree {
+		t.Fatalf("header cwd = %v, want %s", header["cwd"], f.worktree)
+	}
+	args, err := os.ReadFile(f.argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "--session\n"+f.session+"\n") {
+		t.Fatalf("argv does not continue the session: %s", args)
+	}
+}
+
 // A missing transcript must start a fresh session instead of passing Pi a stale resume id.
 func TestPiResumeWithoutSessionFileStartsFresh(t *testing.T) {
 	f := newRelocationFixture(t, "pi-relocate-missing")
