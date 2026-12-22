@@ -1,22 +1,23 @@
 ---
-title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor () - implementation plan"
+title: "Normalize relative --root, --store, and spec paths with filepath.Abs for the detached gate supervisor - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-09
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - detached-gate-abs-paths.md
-summary: "Surveyed at commit 5dfc0cb0fc0e: single-commit build slice (dga1) normalizing --root and --store in loopFace, normalizing gateDir, specPath, detachedGateSpec path fields, and s.Root-derived gate env paths in startOrAttachDetachedGate, adding regression tests in tools/tillr-drain, and syncing yolo-packs/tillr, with zero open-question waits."
+summary: "Built across 8a7b07fcdc80283e5af01d8bb7695103b3a9c104 and bca98a874b07cbfc9b530076cad29ef31ecd55fa: dga1 normalizes loopFace startup paths, completes detached-supervisor path normalization, adds regression coverage, and syncs yolo-packs/tillr; zero build work remains."
 ---
 
-# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor () - implementation plan
+# Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor - implementation plan
 
 **Design:** [`detached-gate-abs-paths.md`](./detached-gate-abs-paths.md)
-**Tree surveyed at:** `5dfc0cb0fc0e` (2026-12-09)
+**Tree reconciled at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
+**Builds:** CLI normalization `8a7b07fcdc80283e5af01d8bb7695103b3a9c104` (2026-12-10); detached-supervisor completion `bca98a874b07cbfc9b530076cad29ef31ecd55fa` (2026-12-15)
 
-Decisions [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3) are designer's decisions (synthesized from the filed request for Flapboard ``), which the owner may overturn. Task `dga1` waits on zero open questions.
+Decisions [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3) are designer's decisions (synthesized from the filed request), which the owner may overturn. Task `dga1` is built; zero open questions and zero build tasks remain.
 
-## Ground truth on HEAD (`5dfc0cb0fc0e`)
+## Pre-build ground truth (`5dfc0cb0fc0e`)
 
 - **`tools/tillr-drain/main.go`** (`loopFace`) parses `--root` (`*root`) and resolves `--store` (`*path` via `resolveStringOption`) without calling `filepath.Abs`, then passes both into `drain.ProcessSteps`, `drain.LaneStager`, and `drain.LoopConfig`.
 - **`tools/tillr-drain/drain/steps.go`**:
@@ -39,7 +40,9 @@ Decisions [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](./detache
 
 ### Task dga1: Normalize `--root`, `--store`, `gateDir`/`specPath`, `detachedGateSpec` paths, and gate env paths with `filepath.Abs`
 
-Normalize `*root` and resolved `*path` (`--store`) with `filepath.Abs` in `loopFace` ([`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)), failing startup loudly on error ([Section 2.1](./detached-gate-abs-paths.md#21-normalize---root-and---store-at-the-loopface-cli-boundary-d-dga1), [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)). In `startOrAttachDetachedGate` ([`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go)), normalize `s.Root` (when non-empty, before clearing measurement files and building `TILLR_GATE_SPANS_OUT`/`TILLR_FAST_VERDICT_OUT`), `gateDir` (before reading/creating/deriving `specPath`, `StdoutFile`, `StderrFile`, `FaceFile`, `DoneFile`, `DetachedFile`), `s.Store` (when non-empty), `candidate.Worktree` (when non-empty, used for both `spec.Cwd` and `cmd.Dir`), and `stdinFile` (when non-empty) with `filepath.Abs`, returning `Externalf(...)` on error and leaving empty optional fields empty ([Section 2.2](./detached-gate-abs-paths.md#22-normalize-gatedir-specpath-detachedgatespec-path-fields-and-gate-env-paths-in-startorattachdetachedgate-d-dga2), [`D-DGA2`](./detached-gate-abs-paths.md#D-DGA2)). Add a regression test in `tools/tillr-drain/drain/` exercising `--tillr-gate-supervisor` with relative `Root` and `Store` plus a `loopFace` path-normalization test in `tools/tillr-drain/` ([Section 2.3](./detached-gate-abs-paths.md#23-verification-coverage-d-dga3), [`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3)). Run `just format` and `just pack-sync` before committing.
+**Status:** Built across two commits; retained here as completed build provenance.
+
+Commit `8a7b07fcdc80283e5af01d8bb7695103b3a9c104` normalized `*root` and resolved `*path` (`--store`) with `filepath.Abs` in `loopFace` ([`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)), failing startup loudly on error, and added the `loopFace` path-normalization regression case ([Section 2.1](./detached-gate-abs-paths.md#21-normalize---root-and---store-at-the-loopface-cli-boundary-d-dga1), [`D-DGA1`](./detached-gate-abs-paths.md#D-DGA1)). Commit `bca98a874b07cbfc9b530076cad29ef31ecd55fa` completed `startOrAttachDetachedGate` ([`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go)) by normalizing `s.Root` (when non-empty, before clearing measurement files and building `TILLR_GATE_SPANS_OUT`/`TILLR_FAST_VERDICT_OUT`), `gateDir` (before reading/creating/deriving `specPath`, `StdoutFile`, `StderrFile`, `FaceFile`, `DoneFile`, `DetachedFile`), `s.Store` (when non-empty), `candidate.Worktree` (when non-empty, used for both `spec.Cwd` and `cmd.Dir`), and `stdinFile` (when non-empty) with `filepath.Abs`, returning `Externalf(...)` on error and preserving empty optional fields ([Section 2.2](./detached-gate-abs-paths.md#22-normalize-gatedir-specpath-detachedgatespec-path-fields-and-gate-env-paths-in-startorattachdetachedgate-d-dga2), [`D-DGA2`](./detached-gate-abs-paths.md#D-DGA2)). That second commit also expanded the real `--tillr-gate-supervisor` regression coverage for relative `Root` and `Store` and synchronized the pack mirror ([Section 2.3](./detached-gate-abs-paths.md#23-verification-coverage-d-dga3), [`D-DGA3`](./detached-gate-abs-paths.md#D-DGA3)).
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
