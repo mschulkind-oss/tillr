@@ -3,6 +3,7 @@ package dutysched
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +73,7 @@ func (s *Scheduler) Step(ctx context.Context) (StepResult, error) {
 			}
 		}
 	}
-	if err := planDuties(ctx, ws, now, duties); err != nil {
+	if err := planDuties(ctx, ws, s.Root, now, duties); err != nil {
 		return result, err
 	}
 	orderDuties(duties)
@@ -119,7 +120,7 @@ func definitionFromConfig(cfg loops.Config) (Definition, error) {
 	return Definition{Responsibility: cfg.Responsibility, Responder: cfg.Responder, Cadence: cadence, Grace: grace, PressureSteps: steps, Completion: cfg.Completion}, nil
 }
 
-func planDuties(ctx context.Context, s *store.Store, now time.Time, duties []plannedDuty) error {
+func planDuties(ctx context.Context, s *store.Store, root string, now time.Time, duties []plannedDuty) error {
 	var admission watch.Observation
 	for _, duty := range duties {
 		if duty.input.Definition.Responsibility == "drain-health" {
@@ -152,7 +153,7 @@ func planDuties(ctx context.Context, s *store.Store, now time.Time, duties []pla
 			in := &duties[i].input
 			in.ResponderAttached = attached
 			in.Evidence = &Evidence{PlanRevision: revision}
-			facts, err := readFacts(r, in.Definition.Responsibility, admission, in.Evidence)
+			facts, err := readFacts(ctx, r, root, in.Definition.Responsibility, admission, in.Evidence)
 			if err != nil {
 				return fmt.Errorf("dutysched: read %s facts: %w", in.Definition.Responsibility, err)
 			}
@@ -169,12 +170,12 @@ func planDuties(ctx context.Context, s *store.Store, now time.Time, duties []pla
 	})
 }
 
-func readFacts(r *store.Reader, responsibility string, admission watch.Observation, evidence *Evidence) ([]Fact, error) {
+func readFacts(ctx context.Context, r *store.Reader, root, responsibility string, admission watch.Observation, evidence *Evidence) ([]Fact, error) {
 	switch responsibility {
 	case "drain-health":
 		return readStarvedAdmission(r, admission, evidence)
 	case "trunk-roll", "trunk-proof":
-		return readTrunk(r, evidence)
+		return readTrunk(ctx, r, root, evidence)
 	case "ticket-triage":
 		if !tableExists(r, "external_ticket_links") || !tableExists(r, "external_ticket_triage") {
 			return nil, nil
@@ -327,7 +328,7 @@ func latestTrunkEvent(r *store.Reader, kind, filter string) (trunkEvent, error) 
 	return e, err
 }
 
-func readTrunk(r *store.Reader, evidence *Evidence) ([]Fact, error) {
+func readTrunk(ctx context.Context, r *store.Reader, root string, evidence *Evidence) ([]Fact, error) {
 	progress, err := latestTrunkEvent(r, "drain.heavy-progress", "")
 	if err != nil {
 		return nil, err
@@ -365,7 +366,7 @@ func readTrunk(r *store.Reader, evidence *Evidence) ([]Fact, error) {
 			return nil, err
 		}
 	}
-	roll, err := readRoll(r)
+	roll, err := readRoll(ctx, r, root)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +380,7 @@ func readTrunk(r *store.Reader, evidence *Evidence) ([]Fact, error) {
 	return facts, nil
 }
 
-func readRoll(r *store.Reader) (*Fact, error) {
+func readRoll(ctx context.Context, r *store.Reader, root string) (*Fact, error) {
 	var latest trunkEvent
 	for _, signal := range []struct{ kind, filter string }{
 		{"drain.roll-pending", ""}, {"drain.roll-failed", ""},
@@ -404,10 +405,52 @@ func readRoll(r *store.Reader) (*Fact, error) {
 	}
 	f := Fact{Subject: latest.subject, ActionableAt: time.UnixMilli(latest.at), NextAction: "Verify the roll against this tip"}
 	if latest.kind != "drain.roll-pending" {
+		superseded, err := rollSuperseded(ctx, r, root, latest)
+		if err != nil || superseded {
+			return nil, err
+		}
 		f.priority = unownedTrunkRepair
 		f.NextAction = "Diagnose the failed roll for this tip and repair the reported failure"
 	}
 	return &f, nil
+}
+
+func rollSuperseded(ctx context.Context, r *store.Reader, root string, failed trunkEvent) (bool, error) {
+	if !fullCommitID(failed.subject) {
+		return false, nil
+	}
+	// Scenario admission describes a candidate, not the running executable.
+	// Match their commits, not their digests, in failure → admission → start order.
+	rows, err := r.Query(`SELECT DISTINCT json_extract(b.payload,'$.revision')
+   FROM events b WHERE b.kind=? AND b.seq>? AND json_extract(b.payload,'$.role')=?
+   AND json_extract(b.payload,'$.modified')=0 AND json_extract(b.payload,'$.revision')<>?
+   AND EXISTS(SELECT 1 FROM events a WHERE a.kind=? AND a.seq>? AND a.seq<b.seq
+    AND json_extract(a.payload,'$.commit')=json_extract(b.payload,'$.revision')
+    AND json_extract(a.payload,'$.digest')<>'' AND json_extract(a.payload,'$.scenario_run')<>'')`,
+		restart.BuildKind, failed.seq, restart.RoleDrain, failed.subject, restart.ScenarioAdmittedKind, failed.seq)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var revision string
+		if err := rows.Scan(&revision); err != nil {
+			return false, err
+		}
+		// Unknown commits and unavailable Git history are not evidence of replacement.
+		if fullCommitID(revision) && heavy.GitCommandContext(ctx, root, "merge-base", "--is-ancestor", "--", failed.subject, revision).Run() == nil {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func fullCommitID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 func trunkRepair(e trunkEvent) Fact {
