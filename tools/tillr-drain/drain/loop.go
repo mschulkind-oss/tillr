@@ -39,6 +39,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
 	"github.com/mschulkind-oss/tillr-drain/internal/upkeep"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -2868,6 +2869,12 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 	timeout := l.stageTimeout()
 	stageCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if !spec.Continue && spec.RunID != "" {
+		receipt := filepath.Join(run.DurableDir(l.laneDirPath(spec.LaneID), spec.RunID), trunkgreen.RebasedBaseFile)
+		if err := os.Remove(receipt); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("clearing prior %s before fresh staging: %w", trunkgreen.RebasedBaseFile, err)
+		}
+	}
 	err := stagelaunch.RetryGitConfigLock(stageCtx, waitFor, func() error {
 		return l.cfg.Stage.Stage(stageCtx, spec)
 	})

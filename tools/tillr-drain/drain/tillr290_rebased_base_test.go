@@ -1,0 +1,103 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
+	"github.com/mschulkind-oss/tillr-run/run"
+)
+
+type inspectStage func(StageSpec) error
+
+func (s inspectStage) Stage(_ context.Context, spec StageSpec) error { return s(spec) }
+
+func TestTILLR290FreshStageClearsPriorRebasedBase(t *testing.T) {
+	_, l := passFixture(t, "item-a")
+	laneDir := l.laneDirPath("lane-1")
+	runID := "run-item-a-retry"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	receipt := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(receipt, []byte(`{"effective_base_sha":"stale"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	l.cfg.Stage = inspectStage(func(StageSpec) error {
+		called = true
+		if _, err := os.Stat(receipt); !os.IsNotExist(err) {
+			t.Fatalf("prior attempt receipt survived fresh staging: stat err = %v", err)
+		}
+		return nil
+	})
+	if err := l.stageLane(context.Background(), StageSpec{LaneID: "lane-1", ItemID: "item-a", RunID: runID}); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("stage was not called")
+	}
+}
+
+func TestTILLR290OrphanedEffectiveBaseIsRetryableRefusal(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "checkout", "-q", "-b", "tillr290-orphan", base)
+	writeForkFile(t, filepath.Join(f.root, "orphan.txt"), "orphan\n")
+	runGit(t, f.root, "add", "orphan.txt")
+	runGit(t, f.root, "commit", "-qm", "orphaned effective base")
+	orphan := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	runGit(t, l.laneTarget("lane-1"), "reset", "--hard", orphan)
+	writeTILLR290Receipt(t, l, "run-item-a-orphan", trunkgreen.RebasedBase{
+		StagedBaseSHA: base, PreviousBaseSHA: base, EffectiveBaseSHA: orphan,
+		RebasedFromHead: base, RebasedToHead: orphan,
+	})
+	_, err := l.settleRebasedBase(ctx, "lane-1", "item-a", "run-item-a-orphan", base, time.Now())
+	refusal := asLaneRefusal(err)
+	if refusal == nil || refusal.Reason != ReasonStaleBase {
+		t.Fatalf("settlement error = %v, want retryable %s refusal", err, ReasonStaleBase)
+	}
+}
+
+func TestTILLR290MismatchedStagedAndRebasedFromIsRetryableRefusal(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "checkout", "-q", "-b", "tillr290-staged", base)
+	writeForkFile(t, filepath.Join(f.root, "staged.txt"), "staged\n")
+	runGit(t, f.root, "add", "staged.txt")
+	runGit(t, f.root, "commit", "-qm", "staged receipt base")
+	staged := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	writeTILLR290Receipt(t, l, "run-item-a-mismatch", trunkgreen.RebasedBase{
+		StagedBaseSHA: staged, PreviousBaseSHA: base, EffectiveBaseSHA: base,
+		RebasedFromHead: base, RebasedToHead: base,
+	})
+	_, err := l.settleRebasedBase(ctx, "lane-1", "item-a", "run-item-a-mismatch", base, time.Now())
+	refusal := asLaneRefusal(err)
+	if refusal == nil || refusal.Reason != ReasonStaleBase {
+		t.Fatalf("settlement error = %v, want retryable %s refusal", err, ReasonStaleBase)
+	}
+}
+
+func writeTILLR290Receipt(t *testing.T, l *Loop, runID string, rb trunkgreen.RebasedBase) {
+	t.Helper()
+	durableDir := run.DurableDir(l.laneDirPath("lane-1"), runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(durableDir, trunkgreen.RebasedBaseFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

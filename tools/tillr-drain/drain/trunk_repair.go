@@ -625,15 +625,24 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 				!rb.MatchesStagedBase(ctx, worktree, l.laneFile(lane, BaseSHAFile), l.laneFile(lane, ItemBaseSHAFile))
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
-			// A receipt whose effective base is not on the trunk tip was written before the trunk
-			// advanced past it (rebase_trunk + land); VerifyAndSettleRebasedBase would refuse it
-			// with settle-failed, so it is cleared and the base is re-evaluated from trunk.
+			// An orphaned effective base or an internally inconsistent staged/from pair
+			// means this run must be retried on a fresh base, not repeatedly settled as a
+			// hard fault. Keep the receipt until fresh staging clears this attempt's state.
+			rebasedFrom := strings.TrimSpace(rb.RebasedFromHead)
+			stagedFromMismatch := staged != "" && rebasedFrom != "" &&
+				!l.isCommitAncestor(ctx, worktree, staged, rebasedFrom)
 			offTrunk := eff != "" && strings.TrimSpace(mainSHA) != "" &&
 				!l.isCommitAncestor(ctx, worktree, eff, mainSHA)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if staleStaged || staleEff || staleNodeEff || offTrunk {
+			if (offTrunk && !staleEff) || stagedFromMismatch {
+				return "", laneRefusalf(lane, ReasonStaleBase,
+					"retry the run from the current trunk; rebase-conflict handling will route any conflict",
+					"%s for run %s has a stale base: effective_base_sha %s is off trunk or staged_base_sha %s is not an ancestor of rebased_from_head %s",
+					trunkgreen.RebasedBaseFile, runID, eff, staged, rebasedFrom)
+			}
+			if staleStaged || staleEff || staleNodeEff {
 				_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
 				l.reportf("loop: ignoring and removing stale %s for %s (run %s, lane %s): staged_base_sha %s is not a valid ancestor of effective_base_sha %s, or the effective base is no longer on HEAD/trunk\n",
 					trunkgreen.RebasedBaseFile, itemID, runID, lane, staged, eff)
