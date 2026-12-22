@@ -13,7 +13,7 @@ tags: [tillr, reliability, testing]
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
 **Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at
-`bd06d2c906647c8839b5d33021a054467e5c227f` (2026-12-22).
+`790a8bf7d38b7fff60c83f8846931b360b96ca74` (2026-12-22).
 
 This plan covers work left open by the campaign. It does not repeat the repairs and fixed
 replay infrastructure that the campaign already records as landed. It also treats mechanisms
@@ -101,7 +101,9 @@ share evidence rather than inventing another defect count.
   - R1 proves live producer inputs survive the tested collection boundaries, including normal
     reuse, later cleanup and missing-file handling; R2 proves valid unread input is consumed
     once without bypassing a genuine owner hold and names a correction accepted for invalid
-    input.
+    input. A conflict-answer n2 must still receive, audit and execute the n1 amendment or split
+    after n1 scratch collection, retaining the originating design run rather than substituting
+    the checker run.
   - R3 distinguishes quota evidence from malformed or successful responses while preserving
     the candidate and capacity; R4 proves only matching final publication proof closes work
     through busy-store and restart boundaries, including no-duplicate-publication controls.
@@ -132,8 +134,10 @@ separate.
     string; R8 checks both writer-completion orders, missing sibling refs and no early or
     partial release.
   - R9 proves unchanged attempts are bounded only after comparing exact and changed
-    prerequisites, and R10 measures actual processes, resource pressure and eventual exit or
-    hold rather than configuration alone.
+    prerequisites, including normalized ephemeral-tooling refusals with transient command and
+    evidence text removed; a distinct normalized evidence key must not trip the repeat ladder.
+    R10 measures actual processes, resource pressure and eventual exit or hold rather than
+    configuration alone.
   - Every P0 trigger is repaired and verified, excluded in the proposed scope with a
     mutation-sensitive control, or left explicit as a C2 restart blocker. Unrelated cases do
     not share a pass merely because they are in the same risk group.
