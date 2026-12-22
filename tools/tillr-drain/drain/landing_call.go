@@ -1861,6 +1861,28 @@ func landingCallHeldInTranscript(transcriptPath, callID string) (held bool, chec
 	return code == 0 || code == 3, true
 }
 
+// recordLandingCallDelivered appends the tool-result delivery for an answered callID unless
+// the store already holds one, so a delivered answer is never staged again as an open call.
+// A call the store never recorded as answered is left alone.
+func recordLandingCallDelivered(ctx context.Context, storePath, callID, runID string) error {
+	db, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.WriteTx(ctx, func(tx *store.Tx) error {
+		answered, err := judgmentSeen(tx, callAnswered, "call", callID)
+		if err != nil || answered == 0 {
+			return err
+		}
+		seen, err := judgmentSeen(tx, callDelivered, "call", callID)
+		if err != nil || seen != 0 {
+			return err
+		}
+		return appendLandingCallEvent(tx, callDelivered, callID, landingCallDelivery{Form: "tool-result", RunID: runID}, time.Now().UTC())
+	})
+}
+
 // reconcileStagedLandingAnswerForResume ensures run.resume (e.g. after lease-expired)
 // does not deliver a stale already-answered/delivered landing-answer.json that would
 // fail with call-not-held. When the staged call is no longer held, it replaces it with
@@ -1923,6 +1945,14 @@ func reconcileStagedLandingAnswerForResume(ctx context.Context, storePath, durab
 	if !stale && transcriptPath != "" {
 		if held, checked := landingCallHeldInTranscript(transcriptPath, staged.CallID); checked && !held {
 			stale = true
+			// The active branch of the selected session no longer holds the call. When it holds
+			// the call's tool result there, the answer was delivered before the restart: record
+			// the delivery so no later restage offers it again as an open call.
+			if storePath != "" && pihelper.LandingResultDelivered(transcriptPath, staged.CallID, sessionID) {
+				if err := recordLandingCallDelivered(ctx, storePath, staged.CallID, runID); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if !stale {

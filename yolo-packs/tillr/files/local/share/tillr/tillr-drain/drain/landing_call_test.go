@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/schema"
+	"github.com/mschulkind-oss/tillr-run/pihelper"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -2043,6 +2044,238 @@ func TestResumeReconcilesStaleAnsweredLandingCall(t *testing.T) {
 		}
 		if answerExists {
 			t.Fatal("stale landing-answer.json was not removed when no held call remained")
+		}
+	})
+
+	// fakeAdapterPreflight stands in for the Pi adapter's landing-answer preflight: it refuses
+	// call-not-held when the staged call is not held on the transcript's active branch, and
+	// otherwise records the staged call it was handed.
+	fakeAdapterPreflight := func(t *testing.T, l *Loop, durableDir string, refusals *int, staged *[]string) {
+		origSteps := l.cfg.Steps
+		l.cfg.Steps = stepFunc{
+			Steps: origSteps,
+			runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+				rec := run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}
+				raw, err := os.ReadFile(filepath.Join(durableDir, landingAnswerFile))
+				if os.IsNotExist(err) {
+					return rec, "", nil
+				}
+				if err != nil {
+					t.Fatalf("reading landing-answer.json: %v", err)
+				}
+				var answer landingAnswer
+				if err := json.Unmarshal(raw, &answer); err != nil {
+					t.Fatalf("unmarshaling landing-answer.json: %v", err)
+				}
+				transcript, err := os.ReadFile(filepath.Join(durableDir, "landing-transcript"))
+				if err != nil {
+					t.Fatalf("reading landing-transcript: %v", err)
+				}
+				if !pihelper.LandingCallHeld(strings.TrimSpace(string(transcript)), answer.CallID) {
+					*refusals++
+					rec.ExitCode = new(int)
+					*rec.ExitCode = 1
+					return rec, "call-not-held: landing call " + answer.CallID + " is not held in transcript\n", nil
+				}
+				*staged = append(*staged, answer.CallID)
+				return rec, "", nil
+			},
+		}
+	}
+	deliveredCount := func(t *testing.T, ctx context.Context, l *Loop, callID string) int {
+		t.Helper()
+		db, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var delivered int
+		if err := db.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type='call' AND object_id=? AND kind=?`, callID, callDelivered).Scan(&delivered)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return delivered
+	}
+
+	t.Run("delivered answer is recorded and never replayed across restarts", func(t *testing.T) {
+		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-old", landingCall{
+				landingOffer: landingOffer{CallID: "call-old", Tool: "obstacle", Commit: "c1", Base: "b0"},
+				ItemID:       d.ItemID,
+				RunID:        req.RunID,
+				Tool:         "obstacle",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callAnswered, "call-old", landingAnswer{
+				CallID: "call-old",
+				Kind:   "refused",
+				Text:   "delivered refusal",
+			}, now)
+		})
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		// The active branch ends with the assistant's follow-up after the saved tool result.
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-old","name":"obstacle"}]}}`,
+			`{"type":"message","id":"m2","parentId":"m1","message":{"role":"toolResult","toolCallId":"call-old","toolName":"obstacle"}}`,
+			`{"type":"message","id":"m3","parentId":"m2","message":{"role":"assistant","content":[{"type":"text","text":"fixing now"}]}}`,
+		)
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-old",
+			Kind:   "refused",
+			Text:   "delivered refusal",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+
+		var refusals int
+		var staged []string
+		fakeAdapterPreflight(t, l, durableDir, &refusals, &staged)
+		paused := run.Record{RunID: req.RunID, State: run.StatePaused}
+		for restart := 1; restart <= 2; restart++ {
+			_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), paused, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+			if err != nil || stop != "" {
+				t.Fatalf("restart %d runContinuation: stop=%q err=%v", restart, stop, err)
+			}
+		}
+		if refusals != 0 {
+			t.Fatalf("restart refused %d times with call-not-held for an already-delivered answer", refusals)
+		}
+		if len(staged) != 0 {
+			t.Fatalf("delivered answer was staged as an open call: %v", staged)
+		}
+		if _, err := os.Stat(filepath.Join(durableDir, landingAnswerFile)); err == nil {
+			t.Fatal("delivered landing-answer.json was not removed")
+		}
+		if got := deliveredCount(t, ctx, l, "call-old"); got != 1 {
+			t.Fatalf("delivered events for call-old = %d, want 1", got)
+		}
+	})
+
+	t.Run("delivered answer followed by compaction is recorded and never replayed", func(t *testing.T) {
+		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-old", landingCall{
+				landingOffer: landingOffer{CallID: "call-old", Tool: "obstacle", Commit: "c1", Base: "b0"},
+				ItemID:       d.ItemID,
+				RunID:        req.RunID,
+				Tool:         "obstacle",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callAnswered, "call-old", landingAnswer{
+				CallID: "call-old",
+				Kind:   "refused",
+				Text:   "compacted refusal",
+			}, now)
+		})
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		// The delivered result sits before a compaction on the active branch; the restarted
+		// session continues from the compaction's kept entries.
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-old","name":"obstacle"}]}}`,
+			`{"type":"message","id":"m2","parentId":"m1","message":{"role":"toolResult","toolCallId":"call-old","toolName":"obstacle"}}`,
+			`{"type":"message","id":"m3","parentId":"m2","message":{"role":"assistant","content":[{"type":"text","text":"fixing now"}]}}`,
+			`{"type":"compaction","id":"c1","parentId":"m3","firstKeptEntryId":"m3","summary":"earlier work"}`,
+			`{"type":"message","id":"m5","parentId":"c1","message":{"role":"user","content":[{"type":"text","text":"continue"}]}}`,
+		)
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-old",
+			Kind:   "refused",
+			Text:   "compacted refusal",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+
+		var refusals int
+		var staged []string
+		fakeAdapterPreflight(t, l, durableDir, &refusals, &staged)
+		paused := run.Record{RunID: req.RunID, State: run.StatePaused}
+		for restart := 1; restart <= 2; restart++ {
+			_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), paused, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+			if err != nil || stop != "" {
+				t.Fatalf("restart %d runContinuation: stop=%q err=%v", restart, stop, err)
+			}
+		}
+		if refusals != 0 || len(staged) != 0 {
+			t.Fatalf("compacted delivered answer replayed: refusals=%d staged=%v", refusals, staged)
+		}
+		if got := deliveredCount(t, ctx, l, "call-old"); got != 1 {
+			t.Fatalf("delivered events for call-old = %d, want 1", got)
+		}
+	})
+
+	t.Run("result on an abandoned branch is not recorded as delivery", func(t *testing.T) {
+		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		now := l.cfg.Now().UTC()
+		req := *d.RunRequest
+		req.SessionTurn = true
+		req.FreshSession = false
+		sessionID, err := ReadSessionID(l.laneDirPath(d.LaneID))
+		if err != nil || sessionID == "" {
+			t.Fatalf("ReadSessionID = %q (%v)", sessionID, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-old", landingCall{
+				landingOffer: landingOffer{CallID: "call-old", Tool: "obstacle", Commit: "c1", Base: "b0"},
+				ItemID:       d.ItemID,
+				RunID:        req.RunID,
+				Tool:         "obstacle",
+			}, now); err != nil {
+				return err
+			}
+			return appendLandingCallEvent(tx, callAnswered, "call-old", landingAnswer{
+				CallID: "call-old",
+				Kind:   "refused",
+				Text:   "off-branch refusal",
+			}, now)
+		})
+		durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+		// The result sits on m2, which the active leaf m4 does not descend from: the resumed
+		// branch never received the answer, so the call is still held there.
+		transcript := writePiTranscript(t, t.TempDir(),
+			`{"type":"session","id":"`+sessionID+`"}`,
+			`{"type":"message","id":"m1","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","id":"call-old","name":"obstacle"}]}}`,
+			`{"type":"message","id":"m2","parentId":"m1","message":{"role":"toolResult","toolCallId":"call-old","toolName":"obstacle"}}`,
+			`{"type":"message","id":"m4","parentId":"m1","message":{"role":"user","content":[{"type":"text","text":"new branch"}]}}`,
+		)
+		writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "call-old",
+			Kind:   "refused",
+			Text:   "off-branch refusal",
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-transcript"), transcript+"\n")
+
+		var refusals int
+		var staged []string
+		fakeAdapterPreflight(t, l, durableDir, &refusals, &staged)
+		_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", now, &LoopResult{}, nil, "lease-expired resume")
+		if err != nil || stop != "" {
+			t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+		}
+		if got := deliveredCount(t, ctx, l, "call-old"); got != 0 {
+			t.Fatalf("off-branch result recorded as delivery (%d events)", got)
+		}
+		if refusals != 0 || len(staged) != 1 || staged[0] != "call-old" {
+			t.Fatalf("held call was not handed to the adapter: refusals=%d staged=%v", refusals, staged)
 		}
 	})
 
