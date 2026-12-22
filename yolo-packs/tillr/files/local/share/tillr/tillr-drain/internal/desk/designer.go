@@ -137,15 +137,26 @@ func FailedDesignerResume(d ResumeFacts, rec run.Record) (bool, error) {
 		sessionID = ""
 		for _, ref := range rec.ArtifactRefs {
 			if ref.Kind == "lane-root" {
-				dir := ref.Ref
+				// Staging writes the session id into the run's own node directory when the run is
+				// isolated (a parallel writer), and into the lane directory otherwise. The lane
+				// directory is shared, so for an isolated infrastructure turn it can hold another
+				// run's id: read the node directory first, and fall back to the lane.
+				dirs := []string{ref.Ref}
 				if infraTurn && d.ReadOnlyGroup != "" {
-					dir = run.NodeDir(ref.Ref, rec.RunID)
+					dirs = []string{run.NodeDir(ref.Ref, rec.RunID)}
+				} else if infraTurn {
+					dirs = []string{run.NodeDir(ref.Ref, rec.RunID), ref.Ref}
 				}
-				id, err := run.ReadSessionID(dir)
-				if err != nil {
-					return false, err
+				for _, dir := range dirs {
+					id, err := run.ReadSessionID(dir)
+					if err != nil {
+						return false, err
+					}
+					sessionID = id
+					if sessionID != "" {
+						break
+					}
 				}
-				sessionID = id
 			}
 		}
 		if sessionID == "" {
