@@ -176,6 +176,10 @@ func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.De
 		underlying string
 	}
 	waitTarget := "item:" + closedID
+	aliases, err := fulfilledAliasesOf(r, closedID)
+	if err != nil {
+		return err
+	}
 	var waiters []blockedWaiter
 	for rows.Next() {
 		var bw blockedWaiter
@@ -189,7 +193,10 @@ func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.De
 			continue
 		}
 		var w WaitingOn
-		if json.Unmarshal([]byte(waitingRaw), &w) != nil || w.Waiter != waitTarget {
+		if json.Unmarshal([]byte(waitingRaw), &w) != nil {
+			continue
+		}
+		if waitedOn, isItem := strings.CutPrefix(w.Waiter, "item:"); w.Waiter != waitTarget && !(isItem && aliases[waitedOn]) {
 			continue
 		}
 		waiters = append(waiters, bw)
@@ -245,6 +252,61 @@ func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.De
 		}
 	}
 	return nil
+}
+
+// fulfilledAliasesOf returns the ids of resolved-elsewhere items whose `item:` resolution
+// chain reaches blockerID through items that fulfil their waits. A dependent waiting on one
+// of these aliases is released when blockerID fulfils its wait.
+func fulfilledAliasesOf(r *store.Reader, blockerID string) (map[string]bool, error) {
+	aliases := map[string]bool{}
+	frontier := []string{blockerID}
+	for len(frontier) > 0 {
+		target := frontier[0]
+		frontier = frontier[1:]
+		rows, err := r.Query(`SELECT item_id, COALESCE(resolves_via, '') FROM items WHERE state = 'resolved-elsewhere'`)
+		if err != nil {
+			return nil, Internalf("reading aliases of %q: %v", target, err)
+		}
+		var ids []string
+		for rows.Next() {
+			var id, via string
+			if err := rows.Scan(&id, &via); err != nil {
+				rows.Close()
+				return nil, Internalf("scanning aliases of %q: %v", target, err)
+			}
+			if itemPointerTarget(via) == target {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, Internalf("iterating aliases of %q: %v", target, err)
+		}
+		for _, id := range ids {
+			if id == blockerID || aliases[id] {
+				continue
+			}
+			ok, err := fulfilsWait(r, id)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				aliases[id] = true
+				frontier = append(frontier, id)
+			}
+		}
+	}
+	return aliases, nil
+}
+
+// itemPointerTarget returns the item id a resolves-via pointer names with `item:<id>`, read the
+// same way fulfilsWaitChain reads it (surrounding and inner whitespace trimmed), or "".
+func itemPointerTarget(resolvesVia string) string {
+	kind, value, ok := strings.Cut(strings.TrimSpace(resolvesVia), ":")
+	if !ok || kind != "item" {
+		return ""
+	}
+	return strings.TrimSpace(value)
 }
 
 func hasOtherOpenBlockers(r *store.Reader, d definition.Definition, itemID, closedID string) (bool, error) {
@@ -385,7 +447,7 @@ func refuseOpenDependents(r *store.Reader, d definition.Definition, id string) e
 		return Internalf("reading dependents of %q: %v", id, err)
 	}
 	if len(openDeps) > 0 {
-		return Rejectionf("close-has-open-dependents", id, "item %q cannot be closed while open dependents still depend on it (%s); confront them immediately: close them, remove the dependency, or reparent them", id, strings.Join(openDeps, ", "))
+		return Rejectionf("close-has-open-dependents", id, "item %q cannot be closed while open dependents still depend on it (%s); confront them immediately: close them, remove the dependency, or reparent them; if %q was resolved elsewhere, record it with `tillr item state --item %s --state resolved-elsewhere --resolves-via <commit:<sha>|doc:<path>|item:<id>>` instead", id, strings.Join(openDeps, ", "), id, id)
 	}
 	return nil
 }

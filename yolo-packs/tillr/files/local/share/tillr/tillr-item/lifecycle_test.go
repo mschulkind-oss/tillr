@@ -192,7 +192,7 @@ func TestCloseRefusesWithOpenDependents(t *testing.T) {
 	if rej.Payload.Rule != "close-has-open-dependents" {
 		t.Fatalf("rule = %q, want close-has-open-dependents: %s", rej.Payload.Rule, out)
 	}
-	for _, want := range []string{"dep-open-1", "dep-open-2", "confront them"} {
+	for _, want := range []string{"dep-open-1", "dep-open-2", "confront them", "--state resolved-elsewhere --resolves-via"} {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("refusal missing %q: %s", want, out)
 		}
@@ -290,5 +290,30 @@ func TestCloseDefectUnblocksDownstreamWaiter(t *testing.T) {
 	}
 	if got := stateRow(t, db, ownerBlockedID); got != "blocked" {
 		t.Fatalf("%s state = %q, want blocked (unrelated owner wait)", ownerBlockedID, got)
+	}
+}
+
+// A proven resolved-elsewhere blocker resolves without `dep --remove` while an open dependent
+// still carries its blocked_by edge.
+func TestResolvedElsewhereBlockerResolvesWithOpenDependent(t *testing.T) {
+	db := filepath.Join(scratch(t, "resolve-open-dependent"), "state.db")
+	for _, id := range []string{"blocker", "dep-open"} {
+		it := base(id, "item "+id)
+		it.State = "in-queue"
+		if id == "dep-open" {
+			it.BlockedBy = []string{"blocker"}
+		}
+		if code, out := apply(t, db, envelope(t, "item.record", "rec-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d %s", id, code, out)
+		}
+	}
+	if code, out := run(t, "state", "--store", db, "--item", "blocker", "--state", "resolved-elsewhere", "--resolves-via", "commit:1234567890abcdef1234567890abcdef12345678", "--by", "tillr-drain/origin-reconcile", "--now", "2026-11-16T11:00:00Z"); code != 0 {
+		t.Fatalf("resolve blocker with open dependent: %d %s", code, out)
+	}
+	if got := stateRow(t, db, "blocker"); got != "resolved-elsewhere" {
+		t.Fatalf("blocker state = %q, want resolved-elsewhere", got)
+	}
+	if got := stateRow(t, db, "dep-open"); got != "in-queue" {
+		t.Fatalf("dependent state = %q, want in-queue", got)
 	}
 }

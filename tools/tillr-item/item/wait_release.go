@@ -110,7 +110,7 @@ func recordWaitRelease(tx *store.Tx, id, blocker, reason string, at time.Time) e
 
 // resolvedElsewhereCommit returns the sha a `resolved-elsewhere` transition names with
 // `commit:<sha>`, or "" when the state is not resolved-elsewhere or the resolution is not a commit
-// (such as `doc:<path>`, which settles no external ticket and releases no waiter).
+// (such as `doc:<path>`, which settles no external ticket).
 func resolvedElsewhereCommit(state, resolvesVia string) string {
 	if state != "resolved-elsewhere" {
 		return ""
