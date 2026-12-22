@@ -3,7 +3,7 @@ title: "Implementation plan: conflict avoidance and low-cost repair"
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-22
 planning-actions: none
 tags:
   - tillr
@@ -13,8 +13,8 @@ tags:
   - conflict
   - repair
   - plan
-summary: "Stamped companion build plan for tillr-conflict-avoidance-and-repair.md: s1 (mechanical pre-gate and conflict rebase with effective-base detection, 5a25a56e), s2 (warm-session footer conflict repair plus conflict-return dispatch priority, 1b85946c), s3 (same-item Go package verdict reuse with incremental flushing, d41e0ecc), and s4 (hot-doc split of tillr-utility-contracts.md, 339795ff) are built on main alongside prerequisite tillr-green-trunk-worker-rebase (edea0bec..aff5af82, graduated in 2ebbeca8); OQ-CAR1, OQ-CAR2, and OQ-CAR3 settled on Option A on 2026-12-02 (designer's decisions pruned under the open-question gate, overturnable by the owner), leaving s5 (opt-in path-overlap turn-gap notices) as the sole remaining unblocked task and cancelling s6 (gate-entry pairwise holds)."
-next: "Build remaining task s5 (opt-in trunk-overlap.json turn-gap notices per OQ-CAR3 Option A on top of tillr-green-trunk-worker-rebase.md); s1-s4 are built on main and s6 is cancelled under OQ-CAR2 Option A."
+summary: "Completed companion plan: s1-s5 are built on main, including path-filtered trunk-overlap.json turn-gap delivery (06859792, 5e1f9e5e) and its later target-safety hardening (8214d549, 6a45c66f); s6 is cancelled. The plan records the retirement of pre-dispatch shared-path holds in f2217ef5 while retaining exact-path candidate inspection and pre-gate rebase."
+next: "Maintain the completed package; no plan task remains unbuilt (s6 is cancelled)."
 depends-on:
   - tillr-conflict-avoidance-and-repair.md
   - landing-principles.md
@@ -30,11 +30,11 @@ vantage:
 # Implementation plan: conflict avoidance and low-cost repair
 
 **Design stamped at:** `a336946c552ef5a210067c2b6e7b897229df6388`
-**Tree surveyed at:** `95833c6ab0cc` (2026-12-03)
+**Tree surveyed at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
 
-Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (`status: accepted`, `stage: DECIDED`). Former sketch item `CAR-B3` (pre-lane `livePaths` shared-path queue serialization, [`D-CAR5`](./tillr-conflict-avoidance-and-repair.md#D-CAR5)) was built in `36b0afd6`..`55da75f7` (with pre-dispatch `shared-path-held` holds later removed in `f2217ef5`) and is omitted here. Tasks `s1`–`s4` are built on `main` (`s1` in `5a25a56e`, `s2` in `1b85946c`, `s3` in `d41e0ecc` with digest v2 hardening in `ae8a995e`, and `s4` in `339795ff`). On 2026-12-02, [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1), [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2), and [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) (and sibling [`OQ-WR1`](../reference/tillr-green-trunk-worker-rebase.md#OQ-WR1)–[`OQ-WR3`](../reference/tillr-green-trunk-worker-rebase.md#OQ-WR3)) settled on Option A (designer's decisions pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), and prerequisite [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) (`wr1`–`wr5` in `edea0bec`..`aff5af82`, graduated in `2ebbeca8`) has since landed on `main`, leaving `s5` as the sole remaining unblocked task with zero open-question holds and cancelling `s6`.
+Completed companion plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md). Tasks `s1`–`s5` are built on `main`; `s6` is cancelled. Historical `CAR-B3` pre-dispatch holds were built and then removed in `f2217ef5`, while exact-path claims and path-filtered pre-gate rebase remain current. `s5` landed in `06859792` (producer/settlement) and `5e1f9e5e` (worker hooks), with orphan-pruning and green-target hardening in `8214d549` and `6a45c66f`.
 
-> **In short.** Six single-responsibility tasks (`s1`–`s6`) cover low-cost conflict repair and early avoidance on top of `lane_base = tip` (`43455fc4dd`), pre-gate and mid-gate `merge-tree` cancellation (`2c1adc45`), pack-mirror mechanical repair (`b0fc3f57`), and `call-suspends` landing answers (`8b3db8fb`): `s1`–`s4` have landed on `main` (`5a25a56e`, `1b85946c`, `d41e0ecc`, `339795ff`), `s5` is the sole remaining unblocked task under [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A (with prerequisite [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) built and graduated in `2ebbeca8`), and `s6` is cancelled under [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A.
+> **In short.** `s1`–`s5` cover the landed package: mechanical and warm-session repair, package-verdict reuse, hot-document splitting, and path-filtered turn-gap overlap delivery. `s6` is cancelled. The active design no longer includes pre-dispatch shared-path holds.
 
 ## Architecture and verification invariants
 
@@ -72,7 +72,7 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 - **Criteria:**
   - **c1:** In `conflictFix` (`tools/tillr-drain/drain/conflict.go`), when a candidate hits a real non-mirror conflict (`moved == ""`) and `conflictWorkerReason` validates an intact same-lane warm worker session (`resumed-worker`) on a non-`call-suspends` (`footer`) backend, preserve `<lane>/worker-session.json` and dispatch the `-cfix` run with `fix.SessionTurn = true` (`WorkerSessionReason = "resumed-worker"`) instead of forcing `reason = "trunk-conflict"` and `fix.SessionTurn = false`.
   - **c2:** Stage the warm `footer` `-cfix` worktree cleanly onto `trunkSHA` with conflict evidence - either materializing unmerged conflict markers from `effectiveBase..reapplyHead` or staging `trunkSHA` with `candidate.diff` and inline conflict markers in `ResumePrompt` / `spec.Conflict` - while keeping `call-suspends` `answerAsToolResult` (`8b3db8fb`) unchanged and falling back to a fresh session (`fix.SessionTurn = false` reset to `trunkSHA` with `candidate.diff` and conflict markers) when no warm session is available (`session-missing`, `lane-unavailable`, `cannot-resume`) or when a warm `-cfix` turn fails to resolve the conflict.
-  - **c3:** Update [`tools/tillr-drain/internal/dispatchorder/`](../../tools/tillr-drain/internal/dispatchorder/) and `promoteBlockers` / `planItems` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) so an ordinary item returning with conflict-repair evidence (`ReasonReturned` with `Cause == RefusalConflict` or an interrupted `-cfix` continuation) ranks ahead of unstarted ordinary items while staying behind express items and active blockers.
+  - **c3:** Update [`tools/tillr-drain/internal/dispatchorder/`](../../tools/tillr-drain/internal/dispatchorder/) and `promoteBlockers` / `planItems` in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go) so an ordinary item returning with conflict-repair evidence (`ReasonReturned` with `Cause == RefusalConflict` or an interrupted `-cfix` continuation) ranks ahead of unstarted ordinary items while staying behind express items and active blockers.
   - **c4:** Obey all `TestArchitecture` rules in `tools/tillr-drain` (no new domain `.go` file in `drain/`, bridge/alias wrappers `<= 10` lines, `struct Loop` ceilings unchanged) and verify `go -C tools/tillr-drain test . -run '^TestArchitecture$'`.
   - **c5:** Focused tests in `tools/tillr-drain/internal/dispatchorder/` and `tools/tillr-drain/drain/` verify warm `SessionTurn = true` resume on a `footer` conflict, fresh-session fallback when the session file is missing or in another lane, unchanged `call-suspends` landing-answer delivery, and dispatch ordering placing conflict-returning items ahead of unstarted ordinary items without overtaking express work.
 
@@ -106,6 +106,8 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 
 ### Task s5: Path-filtered trunk-overlap.json turn-gap delivery on worker rebase hooks
 
+*(Built in `06859792` and `5e1f9e5e`; hardened in `8214d549` and `6a45c66f`.)*
+
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** s1
@@ -122,7 +124,7 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** s1
-- **Cancelled by ruling:** [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) - designer's decision on 2026-12-02 selected Option A (omit the gate-entry pairwise conflict check for now; rely on pre-lane path holds, warm repair, and per-package test reuse; owner may overturn)
+- **Cancelled by ruling:** [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) - the 2026-12-02 designer decision selected Option A (omit gate-entry pairwise checking; rely on path-filtered overlap handling, warm repair, and package-verdict reuse; owner may overturn)
 - **Waits on questions:** none
 - **Allowed paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/internal/`, `tools/tillr-drain/holdrules/`, `tools/tillr-drain/contract/`
 - **Criteria:**
