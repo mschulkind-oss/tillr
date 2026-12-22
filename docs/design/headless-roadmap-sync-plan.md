@@ -40,12 +40,15 @@ Every design choice is settled in the parent's [Decision Ledger](./headless-road
   - **c2:** Do not restate origin reconciliation as already running. On the current candidate tree, `enqueueResolvedOnCommit` exists but the `origin_reconcile_cursor` and drain reconciliation pass do not; the standalone `hrs4`–`hrs5` milestone therefore does not depend on completion of this task.
 
 ### Task hrs2: Track the ticket bridge dependency
+
+This plan reuses the built `[[tickets.bridge]]` stack (`tools/tillr-bridge/`, `tools/tillr-drain/internal/ticketbridge`, and outbound `external_ticket_outbox` delivery specified in [`external-ticket-bridge.md`](./external-ticket-bridge.md)) with no duplicate bridge machinery in this plan. Automatic external ticket closeout happens only after the external origin reconciliation pass tracked by `hrs1` (`eoc2`–`eoc6` in [`external-origin-commit-lifecycles-plan.md`](./external-origin-commit-lifecycles-plan.md)) settles a matching item to `resolved-elsewhere` with `commit:<sha>` and invokes `enqueueResolvedOnCommit` (`tools/tillr-item/item/state.go`, `tools/tillr-item/item/lifecycle.go`); the built ticket bridge and outbox delivery alone do not claim that origin reconciliation is built. Because this dependency is already satisfied on trunk and the statements above are recorded here by the design seat, the `build` seat makes no code or `docs/design/` edit and closes this task via `no_change` once verified against `HEAD`.
+
 - **After:** none
 - **Seat:** build
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Reuse the built `[[tickets.bridge]]` stack and its outbound `external_ticket_outbox` delivery; no duplicate bridge machinery belongs in this plan.
-  - **c2:** State that ticket closeout happens only after `hrs1` settles a matching item to `resolved-elsewhere`; ticket bridge delivery alone does not claim that origin reconciliation is built.
+  - **c1:** Verify against `HEAD` that the built `[[tickets.bridge]]` stack (`tools/tillr-bridge/`, `tools/tillr-drain/internal/ticketbridge`) and outbound `external_ticket_outbox` delivery ([`external-ticket-bridge.md`](./external-ticket-bridge.md)) are already in place and that no duplicate bridge machinery is added by this plan (no code or design-document edit required; close with `no_change`).
+  - **c2:** Verify that this task block records that external ticket closeout runs only after the origin reconciliation pass tracked by `hrs1` (`eoc2`–`eoc6` in [`external-origin-commit-lifecycles-plan.md`](./external-origin-commit-lifecycles-plan.md)) settles a matching item to `resolved-elsewhere` with `commit:<sha>` (`enqueueResolvedOnCommit`), and that built ticket bridge delivery alone does not claim origin reconciliation is built (no code or design-document edit required; close with `no_change`).
 
 ### Task hrs3: Preserve the origin-watch command milestone
 - **After:** none
