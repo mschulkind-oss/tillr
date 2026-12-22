@@ -1123,6 +1123,13 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 			}
 		}
 		if head == effectiveBase {
+			// The node base was pinned at a commit made after the staged base, with no
+			// rebase onto HEAD recorded: the staged base..HEAD is the commit range to offer.
+			if staged := postStageBase(req.DurableDir, req.CWD, req.BaseSHA, head); staged != "" {
+				effectiveBase = staged
+			}
+		}
+		if head == effectiveBase {
 			baseLabel := "staged base"
 			if effectiveBase != req.BaseSHA {
 				baseLabel = "current base"
@@ -3122,6 +3129,27 @@ func laneItemBase(durable, cwd string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+// postStageBase returns the staged base that a node base pinned at head has moved past, or ""
+// when head is not such a pin. A rebase that recorded head as its target is not a pin.
+func postStageBase(durable, cwd, supplied, head string) string {
+	rb, ok, err := run.ReadRebasedBase(durable)
+	// A rebase that moved HEAD onto head is not a pin. A no-op rebase (from == to == head)
+	// did not move HEAD, so head is still the post-stage commit and the staged base applies.
+	if err == nil && ok && strings.TrimSpace(rb.RebasedToHead) == head && strings.TrimSpace(rb.RebasedFromHead) != head {
+		return ""
+	}
+	candidates := []string{strings.TrimSpace(supplied)}
+	if err == nil && ok {
+		candidates = append(candidates, strings.TrimSpace(rb.StagedBaseSHA))
+	}
+	for _, cand := range candidates {
+		if cand != "" && cand != head && isAncestorOf(cwd, cand, head) {
+			return cand
+		}
+	}
+	return ""
 }
 
 func isAncestorOf(cwd, ancestor, descendant string) bool {

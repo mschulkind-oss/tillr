@@ -1395,6 +1395,123 @@ func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
 	}
 }
 
+func TestLandOffersAnEmptyCommitMadeAfterStagingWhenTheNodeBasePinnedAtIt(t *testing.T) {
+	f := newLandingFixture(t)
+	staged := f.commit("staged-work")
+	f.sh("git", "commit", "-q", "--allow-empty", "-m", "empty post-stage commit")
+	postStage := f.head()
+
+	raw, err := json.Marshal(map[string]any{
+		"staged_base_sha":         staged,
+		"previous_base_sha":       staged,
+		"effective_base_sha":      staged,
+		"effective_node_base_sha": postStage,
+		"rebased_from_head":       staged,
+		"rebased_to_head":         "",
+		"trunk_green_seq":         1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.durable, "rebased-base.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The supplied staged base was pinned at the post-stage commit: the refusal must not
+	// report "HEAD is still the staged base" and the offer must name the post-stage commit.
+	req := EndingOfferRequest{
+		Tool:          "land",
+		CallID:        "toolu_postage_empty",
+		CWD:           f.repo,
+		Transcript:    f.transcript,
+		DurableDir:    f.durable,
+		BaseSHA:       postStage,
+		AllowNoChange: true,
+	}
+	offer, err := BuildEndingOffer(req)
+	if err != nil {
+		t.Fatalf("BuildEndingOffer(land) after an empty post-stage commit: %v", err)
+	}
+	if offer["base"] != staged || offer["commit"] != postStage {
+		t.Fatalf("offer base=%v commit=%v, want base %s commit %s", offer["base"], offer["commit"], staged, postStage)
+	}
+}
+
+func TestLandOffersAnEmptyCommitWhenANoOpRebaseRecordedIt(t *testing.T) {
+	f := newLandingFixture(t)
+	staged := f.commit("staged-work")
+	f.sh("git", "commit", "-q", "--allow-empty", "-m", "empty post-stage commit")
+	postStage := f.head()
+
+	// A no-op rebase records the existing post-stage HEAD as both its source and its target.
+	raw, err := json.Marshal(map[string]any{
+		"staged_base_sha":         staged,
+		"previous_base_sha":       staged,
+		"effective_base_sha":      postStage,
+		"effective_node_base_sha": postStage,
+		"rebased_from_head":       postStage,
+		"rebased_to_head":         postStage,
+		"trunk_green_seq":         1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.durable, "rebased-base.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	req := EndingOfferRequest{
+		Tool:          "land",
+		CallID:        "toolu_postage_noop",
+		CWD:           f.repo,
+		Transcript:    f.transcript,
+		DurableDir:    f.durable,
+		BaseSHA:       postStage,
+		AllowNoChange: true,
+	}
+	offer, err := BuildEndingOffer(req)
+	if err != nil {
+		t.Fatalf("BuildEndingOffer(land) after a no-op rebase of a post-stage commit: %v", err)
+	}
+	if offer["base"] != staged || offer["commit"] != postStage {
+		t.Fatalf("offer base=%v commit=%v, want base %s commit %s", offer["base"], offer["commit"], staged, postStage)
+	}
+}
+
+func TestLandStillRefusesAnUnchangedStagedHeadAfterANoOpRebaseRecord(t *testing.T) {
+	f := newLandingFixture(t)
+	staged := f.head()
+
+	raw, err := json.Marshal(map[string]any{
+		"staged_base_sha":         staged,
+		"previous_base_sha":       staged,
+		"effective_base_sha":      staged,
+		"effective_node_base_sha": staged,
+		"rebased_from_head":       staged,
+		"rebased_to_head":         staged,
+		"trunk_green_seq":         1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.durable, "rebased-base.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	req := EndingOfferRequest{
+		Tool:          "land",
+		CallID:        "toolu_noop_unchanged",
+		CWD:           f.repo,
+		Transcript:    f.transcript,
+		DurableDir:    f.durable,
+		BaseSHA:       staged,
+		AllowNoChange: true,
+	}
+	if _, err := BuildEndingOffer(req); err == nil || !strings.Contains(err.Error(), "HEAD is still the staged base") {
+		t.Fatalf("BuildEndingOffer(land) on an unchanged staged HEAD: err=%v, want the staged-base refusal", err)
+	}
+}
+
 func TestLandOffersARefusedCommitWhenTheNodeBaseWasRestagedAtIt(t *testing.T) {
 	f := newLandingFixture(t)
 	t.Setenv("TILLR_LANE_ROOT", "")

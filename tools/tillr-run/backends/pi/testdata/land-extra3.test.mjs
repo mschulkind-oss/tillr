@@ -260,6 +260,102 @@ test('land and no_change resolve effective_base_sha from rebased-base.json', () 
   assert.equal(landOffer.commit, head);
 });
 
+test('land offers an empty commit made after staging when the node base is pinned at it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'postage-empty-'));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const commit = (...args) => git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-q', ...args);
+  git('init', '-q');
+  writeFileSync(join(cwd, 'f'), 'v1\n');
+  git('add', 'f');
+  commit('-m', 'base');
+  writeFileSync(join(cwd, 'f'), 'v2\n');
+  git('add', 'f');
+  commit('-m', 'staged work');
+  const staged = git('rev-parse', 'HEAD');
+  commit('--allow-empty', '-m', 'empty post-stage commit');
+  const postStage = git('rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'rebased-base.json'), JSON.stringify({
+    staged_base_sha: staged,
+    previous_base_sha: staged,
+    effective_base_sha: postStage,
+    effective_node_base_sha: postStage,
+    rebased_from_head: staged,
+    rebased_to_head: '',
+    trunk_green_seq: 1,
+  }));
+
+  // The node base is pinned at the post-stage commit, so the staged base is recovered from
+  // rebased-base.json and the offer names the empty commit on top of it.
+  const park = executeLand('c-postage', cwd, dir, postStage, () => [], undefined, '/actual/session.jsonl');
+  assert.equal(park.park, true);
+  const offer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(offer.base, staged);
+  assert.equal(offer.commit, postStage);
+});
+
+test('land offers an empty commit made after staging when a no-op rebase recorded it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'postage-noop-'));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const commit = (...args) => git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-q', ...args);
+  git('init', '-q');
+  writeFileSync(join(cwd, 'f'), 'v1\n');
+  git('add', 'f');
+  commit('-m', 'base');
+  writeFileSync(join(cwd, 'f'), 'v2\n');
+  git('add', 'f');
+  commit('-m', 'staged work');
+  const staged = git('rev-parse', 'HEAD');
+  commit('--allow-empty', '-m', 'empty post-stage commit');
+  const postStage = git('rev-parse', 'HEAD');
+  // A no-op rebase records the existing HEAD as both its source and its target.
+  writeFileSync(join(dir, 'rebased-base.json'), JSON.stringify({
+    staged_base_sha: staged,
+    previous_base_sha: staged,
+    effective_base_sha: postStage,
+    effective_node_base_sha: postStage,
+    rebased_from_head: postStage,
+    rebased_to_head: postStage,
+    trunk_green_seq: 1,
+  }));
+
+  const park = executeLand('c-postage-noop', cwd, dir, postStage, () => [], undefined, '/actual/session.jsonl');
+  assert.equal(park.park, true);
+  const offer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(offer.base, staged);
+  assert.equal(offer.commit, postStage);
+});
+
+test('land still refuses an unchanged staged HEAD after a no-op rebase record', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'postage-noop-refuse-'));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const commit = (...args) => git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-q', ...args);
+  git('init', '-q');
+  writeFileSync(join(cwd, 'f'), 'v1\n');
+  git('add', 'f');
+  commit('-m', 'base');
+  const staged = git('rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'rebased-base.json'), JSON.stringify({
+    staged_base_sha: staged,
+    previous_base_sha: staged,
+    effective_base_sha: staged,
+    effective_node_base_sha: staged,
+    rebased_from_head: staged,
+    rebased_to_head: staged,
+    trunk_green_seq: 1,
+  }));
+
+  assert.throws(
+    () => executeLand('c-noop-unchanged', cwd, dir, staged, () => [], undefined, '/actual/session.jsonl'),
+    /HEAD is still the staged base/,
+  );
+});
+
 test('surface_work resolves effective_base_sha from rebased-base.json', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rebased-base-sw-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

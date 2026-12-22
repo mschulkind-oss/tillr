@@ -140,6 +140,26 @@ type LandPrepared =
 	| { result: unknown }
 	| { path: string; commit: string; effectiveBase: string };
 
+function postStageBase(durable: string, cwd: string, supplied: string, head: string): string {
+	const rb = readRecord(join(durable, "rebased-base.json"));
+	// A rebase that moved HEAD onto head is not a pin. A no-op rebase (from == to == head)
+	// did not move HEAD, so head is still the post-stage commit and the staged base applies.
+	const rebasedTo = typeof rb?.rebased_to_head === "string" ? rb.rebased_to_head.trim() : "";
+	const rebasedFrom = typeof rb?.rebased_from_head === "string" ? rb.rebased_from_head.trim() : "";
+	if (rebasedTo === head && rebasedFrom !== head) return "";
+	const candidates = [supplied.trim(), typeof rb?.staged_base_sha === "string" ? rb.staged_base_sha.trim() : ""];
+	for (const cand of candidates) {
+		if (!cand || cand === head) continue;
+		try {
+			execFileSync("git", ["merge-base", "--is-ancestor", cand, head], { cwd, stdio: "ignore" });
+			return cand;
+		} catch {
+			// Not an ancestor of HEAD; try the next candidate.
+		}
+	}
+	return "";
+}
+
 function prepareLand(
 	callId: string, cwd: string, durable: string, base: string,
 	answered: (id: string) => boolean,
@@ -187,6 +207,12 @@ function prepareLand(
 				// itemBase is not an ancestor of HEAD; keep effectiveBase.
 			}
 		}
+	}
+	if (commit === effectiveBase) {
+		// The node base was pinned at a commit made after the staged base, with no rebase
+		// onto HEAD recorded: the staged base..HEAD is the commit range to offer.
+		const staged = postStageBase(durable, cwd, base, commit);
+		if (staged) effectiveBase = staged;
 	}
 	if (commit === effectiveBase) throw new Error(`There is no commit to offer: HEAD is still the ${effectiveBase !== base ? "current" : "staged"} base.`);
 
