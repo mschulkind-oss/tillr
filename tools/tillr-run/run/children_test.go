@@ -1,8 +1,10 @@
 package run_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +17,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -748,7 +749,37 @@ func TestInnerExecPreservesRootMarkersAndLeavesOuterSiblingAlive(t *testing.T) {
 	}
 }
 
+type foreignChildHandshakeCase string
+
+const (
+	releaseBeforeExecDone   foreignChildHandshakeCase = "release-before-exec-done"
+	execDoneBeforeRelease   foreignChildHandshakeCase = "exec-done-before-release"
+	workerExitsBeforeFIFO   foreignChildHandshakeCase = "worker-exits-before-fifo"
+	foreignReapedBeforePing foreignChildHandshakeCase = "foreign-child-reaped-before-ping"
+)
+
 func TestExecLeavesConcurrentForeignRunChildAlive(t *testing.T) {
+	for _, tc := range []struct {
+		mode foreignChildHandshakeCase
+		want string
+		err  error
+	}{
+		{mode: releaseBeforeExecDone, want: "alive\n"},
+		{mode: execDoneBeforeRelease, want: "alive\n"},
+		{mode: workerExitsBeforeFIFO, err: errWorkerExitedBeforeFIFO},
+		{mode: foreignReapedBeforePing, err: syscall.EPIPE},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			reply, err := concurrentForeignRunChildReply(t, tc.mode)
+			if !errors.Is(err, tc.err) || reply != tc.want {
+				t.Fatalf("reply = %q, err = %v; want %q, %v", reply, err, tc.want, tc.err)
+			}
+		})
+	}
+}
+
+func concurrentForeignRunChildReply(t *testing.T, mode foreignChildHandshakeCase) (string, error) {
+	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(context.Background(), filepath.Join(dir, "run.db"), true)
 	if err != nil {
@@ -756,60 +787,209 @@ func TestExecLeavesConcurrentForeignRunChildAlive(t *testing.T) {
 	}
 	defer db.Close()
 
-	startedFile := filepath.Join(dir, "started")
-	releaseFile := filepath.Join(dir, "release")
+	releaseFIFO := filepath.Join(dir, "release")
+	if err := syscall.Mkfifo(releaseFIFO, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	worker := `IFS= read -r line < "$1" && [ "$line" = go ]`
+	finishFIFO := filepath.Join(dir, "finish")
+	switch mode {
+	case releaseBeforeExecDone:
+		if err := syscall.Mkfifo(finishFIFO, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		worker += ` && : < "$2"`
+	case workerExitsBeforeFIFO:
+		worker = `exit 0`
+	}
 	req := run.Request{
 		RunID:      "run-a",
 		LaneID:     "lane-a",
 		Backend:    "command",
-		Command:    []string{"sh", "-c", `touch "$1"; while [ ! -f "$2" ]; do sleep 0.01; done`, "run-a", startedFile, releaseFile},
+		Command:    []string{"sh", "-c", worker, "run-a", releaseFIFO, finishFIFO},
 		WorkingDir: run.WorktreeDir,
 	}
-	execDone := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	execDone := make(chan struct{})
+	var execErr error
+	var rec run.Record
 	go func() {
-		_, err := run.Exec(context.Background(), db, req, run.ExecOptions{
+		defer close(execDone)
+		env, err := run.Exec(ctx, db, req, run.ExecOptions{
 			LaneRoot: filepath.Join(dir, "lanes-a"),
 			Now:      time.Now(),
 		})
-		execDone <- err
+		if err == nil {
+			err = json.Unmarshal(env.Payload, &rec)
+		}
+		execErr = err
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-execDone:
+		case <-time.After(hangGuard):
+			t.Error("run.Exec did not stop after cancellation")
+		}
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if _, err := os.Stat(startedFile); err == nil {
-			break
+	// Read the result only after execDone is closed.
+	checkExecResult := func() error {
+		if execErr != nil {
+			return fmt.Errorf("run.Exec: %w", execErr)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("run.Exec child did not start in time")
+		if rec.ExitCode == nil || *rec.ExitCode != 0 {
+			return fmt.Errorf("worker did not exit successfully: %+v", rec)
 		}
-		time.Sleep(10 * time.Millisecond)
+		return nil
 	}
 
-	// Start a concurrent foreign run child with Setpgid: true AFTER run.Exec took
-	// snapshotSelfChildren(), simulating a parallel ProcessSteps.Run child.
-	foreign := exec.Command("sh", "-c", "sleep 30")
+	// The worker opening its end of the release FIFO proves it started after
+	// run.Exec took snapshotSelfChildren. It cannot finish until it reads go.
+	release, err := openWorkerFIFO(t, releaseFIFO, execDone)
+	if err != nil {
+		if errors.Is(err, errWorkerExitedBeforeFIFO) {
+			if execErr := checkExecResult(); execErr != nil {
+				return "", execErr
+			}
+		}
+		return "", err
+	}
+	defer release.Close()
+
+	foreign := exec.Command("sh", "-c", `IFS= read -r line && [ "$line" = ping ] && echo alive`)
 	foreign.Env = append(os.Environ(),
 		"TILLR_RUN_ID=run-b",
 		"TILLR_LOOP_STORE="+filepath.Join(dir, "other.db"),
 	)
 	foreign.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Cmd.Wait must not close the parent's pipe ends before it reads the reply.
+	inR, foreignIn, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inR.Close()
+	defer foreignIn.Close()
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outR.Close()
+	defer outW.Close()
+	foreign.Stdin = inR
+	foreign.Stdout = outW
 	if err := foreign.Start(); err != nil {
 		t.Fatal(err)
 	}
+	_ = inR.Close()
+	_ = outW.Close()
 	foreignReaped := make(chan struct{})
 	go func() { _ = foreign.Wait(); close(foreignReaped) }()
-	t.Cleanup(func() {
-		_ = procgroup.Kill(foreign.Process.Pid)
-		<-foreignReaped
-	})
+	reapForeign := func() {
+		_ = foreign.Process.Kill()
+		select {
+		case <-foreignReaped:
+		case <-time.After(hangGuard):
+			t.Fatal("foreign child was not reaped after kill")
+		}
+	}
+	defer reapForeign()
 
-	if err := os.WriteFile(releaseFile, []byte("go\n"), 0o600); err != nil {
+	releaseDone := make(chan error, 1)
+	go func() {
+		_, err := release.WriteString("go\n")
+		err = errors.Join(err, release.Close())
+		if mode == execDoneBeforeRelease {
+			// Delay only the notification, after the write and close.
+			select {
+			case <-execDone:
+			case <-ctx.Done():
+				return
+			}
+		}
+		releaseDone <- err
+	}()
+	// Once the FIFO is open, completion can race the writer's notification.
+	// Only the writer's own result tells us if release succeeded.
+	select {
+	case err := <-releaseDone:
+		if err != nil {
+			return "", fmt.Errorf("release worker: %w", err)
+		}
+	case <-time.After(hangGuard):
+		return "", errors.New("worker release did not finish")
+	}
+	if mode == releaseBeforeExecDone {
+		finish, err := openWorkerFIFO(t, finishFIFO, execDone)
+		if err != nil {
+			return "", err
+		}
+		if err := finish.Close(); err != nil {
+			return "", err
+		}
+	}
+	select {
+	case <-execDone:
+		if err := checkExecResult(); err != nil {
+			return "", err
+		}
+	case <-time.After(hangGuard):
+		return "", errors.New("run.Exec did not finish")
+	}
+
+	if mode == foreignReapedBeforePing {
+		reapForeign()
+	}
+	deadline := time.Now().Add(hangGuard)
+	if err := foreignIn.SetWriteDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-execDone; err != nil {
-		t.Fatalf("run.Exec: %v", err)
+	if err := outR.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
 	}
-	if err := foreign.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("run.Exec killed concurrent foreign Setpgid run child: %v", err)
+	if _, err := foreignIn.WriteString("ping\n"); err != nil {
+		return "", fmt.Errorf("ping foreign child after run.Exec: %w", err)
 	}
+	return bufio.NewReader(outR).ReadString('\n')
+}
+
+var errWorkerExitedBeforeFIFO = errors.New("run.Exec returned before the worker opened the FIFO")
+
+func openWorkerFIFO(t *testing.T, path string, execDone <-chan struct{}) (*os.File, error) {
+	t.Helper()
+	type openResult struct {
+		f   *os.File
+		err error
+	}
+	opened := make(chan openResult, 1)
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		opened <- openResult{f, err}
+	}()
+	var err error
+	select {
+	case result := <-opened:
+		return result.f, result.err
+	case <-execDone:
+		err = errWorkerExitedBeforeFIFO
+	case <-time.After(hangGuard):
+		err = errors.New("worker did not open the FIFO")
+	}
+
+	// A nonblocking reader unblocks open even if the goroutine has not yet
+	// reached the syscall. Hold it until the writer has opened and closed.
+	reader, cleanupErr := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if cleanupErr != nil {
+		t.Fatalf("unblock FIFO open: %v", cleanupErr)
+	}
+	defer reader.Close()
+	select {
+	case result := <-opened:
+		if result.f != nil {
+			_ = result.f.Close()
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("FIFO open did not stop after opening a reader")
+	}
+	return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 }
