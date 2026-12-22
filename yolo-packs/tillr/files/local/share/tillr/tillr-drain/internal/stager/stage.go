@@ -256,8 +256,12 @@ type StagedItem struct {
 	TrunkRepair      bool                      `json:"trunk_repair"`
 	AllowedPaths     []string                  `json:"allowed_paths"`
 	Topics           []string                  `json:"-"`
-	FiledRequest     bool                      `json:"-"`
-	Criteria         []struct {
+	// DesignLineage is the depends-on design lineage of the item (see designLineage), and
+	// DocumentDependencies the store rows it was walked from. Neither is part of the payload.
+	DesignLineage        []string                  `json:"-"`
+	DocumentDependencies []item.DocumentDependency `json:"-"`
+	FiledRequest         bool                      `json:"-"`
+	Criteria             []struct {
 		CriterionID string `json:"criterion_id"`
 		Text        string `json:"text"`
 	} `json:"criteria"`
@@ -355,6 +359,11 @@ func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 		designDoc = item.CompanionParentPath(file)
 	}
 	add(conflictDocPath(designDoc, file))
+	// Every governing document of the depends-on lineage is writable, whether or not the
+	// conflict text or its cited decisions name it.
+	for _, doc := range recorded.DesignLineage {
+		add(conflictDocPath(doc, file))
+	}
 	// A governing document the report names is editable by the answer whatever the obstacle
 	// kind: the decision it records may be the one the answer has to change.
 	for _, loc := range DocsDocumentPattern.FindAllStringIndex(c.Text, -1) {
@@ -397,6 +406,7 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 	var delivery boundary.DeliveryDecision
 	var filedBy string
 	var topics []string
+	var storeDeps []item.DocumentDependency
 	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
 		found, err := item.ReadStored(reader, itemID, root)
 		if err != nil {
@@ -409,6 +419,10 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 		}
 		filedBy, _ = requestmeta.Filer(reader, itemID)
 		topics, err = item.ItemTopics(reader, itemID)
+		if err != nil {
+			return err
+		}
+		storeDeps, err = item.ListDocumentDependencies(reader)
 		return err
 	}); err != nil {
 		return StagedItem{}, drainmodel.Externalf("reading item %s: %v", itemID, err)
@@ -420,6 +434,15 @@ func ReadStagedItem(ctx context.Context, storePath, root, itemID string) (Staged
 	recorded.Delivery = delivery
 	recorded.FiledBy = filedBy
 	recorded.Topics = topics
+	recorded.DocumentDependencies = storeDeps
+	bodyFile, _, _ := strings.Cut(recorded.BodyRef, "#")
+	seeds := []string{bodyFile}
+	if recorded.DesignDoc != "" {
+		seeds = append(seeds, conflictDocPath(recorded.DesignDoc, bodyFile))
+	} else {
+		seeds = append(seeds, conflictDocPath(item.CompanionParentPath(bodyFile), bodyFile))
+	}
+	recorded.DesignLineage = designLineage(root, seeds, storeDeps)
 	return recorded, nil
 }
 
