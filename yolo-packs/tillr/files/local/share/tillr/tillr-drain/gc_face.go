@@ -15,6 +15,14 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
+// optionalRoots returns a one-element slice for a non-empty flag value, or nil.
+func optionalRoots(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	return []string{dir}
+}
+
 // gcFace prunes stale terminal lane directories under .tillr/lanes (and .tillr/items)
 // and expired terminal run log directories under .tillr/loop/run-* without touching
 // active/in-flight lanes, dirty worktrees, or .tillr/state.db.
@@ -26,6 +34,8 @@ func gcFace(args []string) int {
 	retainAgeRaw := fs.String("retain-age", "7d", "retain terminal lane and loop run directories newer than this duration (e.g. 7d, 24h, 0)")
 	maxLoopRuns := fs.Int("max-loop-runs", dirgc.DefaultMaxLoopRuns, "maximum number of terminal .tillr/loop/run-* directories to retain (0 disables count cap)")
 	maxItems := fs.Int("max-items", 0, "maximum number of directories to prune in this pass (0 = unbounded)")
+	rollRoot := fs.String("roll-root", "", "additional directory whose stale tillr-roll-*/tillr-build-* directories are pruned (optional)")
+	durableWorktreeRoot := fs.String("durable-worktree-root", "", "additional directory whose stale clean linked worktrees of this repository are pruned (optional)")
 	dryRun := fs.Bool("dry-run", false, "report what would be pruned without deleting anything")
 	asJSON := fs.Bool("json", false, "emit the GC report as JSON")
 	if err := parseFlags(fs, args); err != nil {
@@ -75,7 +85,9 @@ func gcFace(args []string) int {
 		DryRun:                             *dryRun,
 		Now:                                time.Now().UTC(),
 		HasLiveProcess:                     drain.LiveChildProcessChecker(*storePath, func(err error) { probeErr = err }),
+		RollScanRoots:                      optionalRoots(*rollRoot),
 		IncludeDefaultRollRoots:            true,
+		DurableWorktreeRoots:               optionalRoots(*durableWorktreeRoot),
 		IncludeDefaultDurableWorktreeRoots: true,
 	})
 	if err != nil {

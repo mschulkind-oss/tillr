@@ -206,3 +206,58 @@ func TestGCFaceKeepsMarkedChildUntilExit(t *testing.T) {
 		t.Fatalf("expected cleanup after child exit, stat err = %v, report = %+v", err, rep)
 	}
 }
+
+func TestGCFaceRollAndDurableWorktreeRootFlags(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("marked process detection uses Linux /proc")
+	}
+	t.Setenv("YOLO_DURABLE_DIR", "")
+	root := t.TempDir()
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	rollRoot := t.TempDir()
+	staleRoll := filepath.Join(rollRoot, "tillr-roll-stale")
+	freshRoll := filepath.Join(rollRoot, "tillr-roll-fresh")
+	for _, d := range []string{staleRoll, freshRoll} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(staleRoll, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := captureDispatch(t, "gc", "--root", root, "--roll-root", rollRoot, "--json")
+	if code != record.ExitOK {
+		t.Fatalf("gc --roll-root --json = (%d, %s)", code, errOut)
+	}
+	var rep dirgc.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("decoding gc json: %v\n%s", err, out)
+	}
+	if len(rep.PrunedRollDirs) != 1 || rep.PrunedRollDirs[0].Path != staleRoll {
+		t.Fatalf("PrunedRollDirs = %+v, want only %s", rep.PrunedRollDirs, staleRoll)
+	}
+	if _, err := os.Stat(staleRoll); !os.IsNotExist(err) {
+		t.Fatalf("stale roll dir still present: %v", err)
+	}
+	if _, err := os.Stat(freshRoll); err != nil {
+		t.Fatalf("fresh roll dir was removed: %v", err)
+	}
+
+	// A non-git root for --durable-worktree-root must fail closed without error exit.
+	durable := t.TempDir()
+	code, _, errOut = captureDispatch(t, "gc", "--root", root, "--durable-worktree-root", durable, "--dry-run", "--json")
+	if code != record.ExitOK {
+		t.Fatalf("gc --durable-worktree-root = (%d, %s)", code, errOut)
+	}
+}
