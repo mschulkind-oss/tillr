@@ -2,15 +2,15 @@
 title: "Tillr convergence: three structural causes, one target"
 status: accepted
 stage: DECIDED
-updated: 2026-11-24
+updated: 2026-12-22
 tags:
   - tillr
   - drain
   - queue
   - observability
   - design
-summary: "Names three structural causes of a queue that stops - derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown - and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, and named per-user seat profiles (D-DSP9 revising OQ-TC2) are built; post-run cause statements, the two-unrelated-items stop, removed-block retirement, and derived-copy regeneration are unbuilt."
-next: "Build the two D-TC3 units in Section 4: the cause statement, then the stop on two unrelated items. Settle the removed-block retirement rule in D-TC2 against the triage of unshared open items; D-TC5 waits on OQ-SH2."
+summary: "Names three structural causes of a queue that stops - derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown - and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, named per-user seat profiles, missing-block triage, and D-TC5's regeneration and single-home module list are built; post-run cause statements and the two-unrelated-items stop remain unbuilt."
+next: "Build the two D-TC3 units in Section 4: the cause statement, then the stop on two unrelated items. Full pack-mirror retirement remains separate work governed by OQ-SH2."
 depends-on:
   - ../reference/tillr-queue-persistence.md
   - landing-principles.md
@@ -22,12 +22,12 @@ vantage:
 
 # Tillr convergence: three structural causes, one target
 
-**Status:** Partly built. Built: the item-block reader (`D-TC1`), sync as the document intake
-(`D-TC2`, apart from removed-block retirement), the "why is it not moving" face (`D-TC4`), and hold
-classes and movers (`D-TC3`, in part). Not built: the post-run hold cause statement and the
-two-unrelated-items stop, both drafted in [Section 4](#4-what-is-left-to-build); removed-block
-retirement (`D-TC2`), which waits on a design decision this document owes; regenerating derived
-copies (`D-TC5`), which waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2). [`OQ-TC2`](#OQ-TC2) is superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9) (built). The [Decision Ledger](#decision-ledger) names what each one waits
+**Status:** Partly built. Built: the item-block reader (`D-TC1`), sync as the document intake and
+missing-block triage (`D-TC2`), the "why is it not moving" face (`D-TC4`), and hold classes and
+movers (`D-TC3`, in part), and pipeline regeneration plus the single-home module list (`D-TC5`).
+Not built: the post-run hold cause statement and the two-unrelated-items stop, both drafted in
+[Section 4](#4-what-is-left-to-build). Full pack-mirror retirement is separate from `D-TC5` and
+remains in [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2). [`OQ-TC2`](#OQ-TC2) is superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9) (built). The [Decision Ledger](#decision-ledger) names what each one waits
 on. `D-TC1` to `D-TC5`, [`OQ-TC1`](#OQ-TC1) and [`OQ-TC2`](#OQ-TC2) are designer's decisions that the
 owner may overturn.
 
@@ -44,9 +44,11 @@ that make it hold: derive every copy, give every hold a mover, show every decisi
 the [Decision Ledger](#decision-ledger) remain open to the owner's review and overturn (tracked in
 [`decision-provenance-review.md`](../tillr/decision-provenance-review.md):
 [`OQ-PR6`](../tillr/decision-provenance-review.md#OQ-PR6),
-[`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)). Removed-block retirement versus
-triage of an unshared open item (`D-TC2`) is a design decision owed here, and
-`D-TC5` rests on [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2) (ruled 2026-11-20).
+[`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)). [`D-TC2`](#D-TC2) settles the
+removed-block case as triage rather than sync retirement. [`D-TC5`](#D-TC5) is built: the module
+manifest has one home and pre-gate regeneration consumes it. Full pack-mirror retirement is separate work
+under [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2) (ruled 2026-11-20) and its remaining Git-delivery
+work.
 
 **Reads with:** [queue persistence](../reference/tillr-queue-persistence.md) (documents are the
 intake), [`tillr-queue-mirrors-designs.md`](tillr-queue-mirrors-designs.md)
@@ -128,8 +130,13 @@ Three rules make it hold. Each is stated as behavior; mechanism is the implement
 - **A changed block is a changed item.** When a block's paths or criteria differ from the store's,
   sync updates the definition and records that it changed. Editing the block is the door back; no
   cloned item is needed to revise one.
-- **A removed block retires the item** in the store unless it has a live lease, in which case sync
-  reports it and changes nothing. *(Not built; see `D-TC2`.)*
+- **A removed open declaration goes to triage, never to sync retirement.** Sync does not infer
+  intent from a missing block: an open comment-backed item with no remaining declaration is
+  reported as `unshared_open`, and the planner sends it to the design seat as `triage-no-block`.
+  Only the post-worker landing path may remove a declaration (`RetireItemBlock`), after the work is
+  complete; that path retires the block in the candidate, not the item in the store. Sync never
+  closes an item merely because its tracked definition disappeared. (`D-TC2` in the
+  [Decision Ledger](#decision-ledger).)
 - **Malformed input stops sync, not the drain.** A block with no `id`, no path, no criterion, a
   duplicate id, or a `blocked_by` naming no block is reported with file and heading, and no item is
   written from that file. Items from other files are unaffected.
@@ -183,7 +190,9 @@ build, the backend policy, and the base commit.
   never asked to; a brief never mentions it.
 - **A count is asserted structurally or not at all.** A test may assert that every item has a fence
   and a criterion. It may not assert how many items exist.
-- **A list has one home.** The module list is read from the directory by both of its readers.
+- **A list has one home.** The module list is read from
+  `tools/tillr/modules/modules.json`; the pack, documentation, test, and build readers derive their
+  views from that manifest rather than keeping independent module lists.
 
 This is the direction [`tillr-selfhosted-build.md`](tillr-selfhosted-build.md) leans for the
 mirror; that document's questions stay there and are not reopened here.
@@ -333,10 +342,10 @@ It waits on the cause statement unit above, whose normalized error it compares.
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | `D-TC1` | A directive counts only when its opening `<!--` starts a line outside a fenced block. **Rejected:** skipping fences alone, which reads inline mentions as malformed blocks. | 2026-11-15 | [Section 1](#1-the-cold-machine-test) | ✅ (`tools/tillr-item/item/sync.go`, `TestSyncIgnoresInlineMentionsAndFencedDirectives`) |
-| `D-TC2` | Sync is the only document intake, is idempotent, never rewrites rank, runs or `landed`, and treats a changed block as a changed item. A block may name a `seat` ([block grammar](../reference/tillr-queue-persistence.md#block-grammar-and-attributes)), which is part of the definition a changed block changes. **Rejected:** a cloned item as the way to revise a judged item. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | Partial. Built: `tillr-item sync`, which the loop runs at start and after each trunk change, is the only document-block intake (`tillr-item` also accepts store-declared CLI filings `idea`, `doc-triage` and `request`). Sync is idempotent, never moves state, rank or runs, and updates a changed definition through an `item.update` event; once a criterion carries a state, the row is left alone and reported `definition-frozen`. **Not built, and not filed:** a removed block retiring its item. An open item with no block (`UnsharedOpenIDs` in `tools/tillr-item/item/sync.go`) goes to triage on the design seat (`triageDecision` in `tools/tillr-drain/drain/document_prerequisite.go`, called from `tools/tillr-drain/drain/plan.go`) and is not retired. Which of the two rules stands is a design decision this document owes, so no item is filed for it |
+| <a id="D-TC2"></a>[`D-TC2`](#D-TC2) | **Designer's decision (the owner may overturn this).** Sync is the only document intake, is idempotent, never rewrites rank, runs or `landed`, and treats a changed block as a changed item. A block may name a `seat` ([block grammar](../reference/tillr-queue-persistence.md#block-grammar-and-attributes)), which is part of the definition a changed block changes. A missing declaration for an open comment-backed item is not proof that the item is finished: sync reports it as `unshared_open`, and the planner routes `triage-no-block` to the design seat. Only the explicit post-worker retirement path removes a completed item's block from its candidate; sync never retires a store row from absence. **Rejected:** a cloned item as the way to revise a judged item, and automatic store retirement from block absence, which would make an accidental deletion terminal. | 2026-11-15; removal rule settled 2026-12-22 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item sync`, `UnsharedOpenIDsForItems`, `DocumentPrerequisites`, `triageDecision`, and `RetireItemBlock`; `TestDesignAnswerCannotDeleteOrRenameTheBlockedItem` proves deletion or rename returns to design rather than retiring) |
 | `D-TC3` | Every hold carries one of three classes and a mover; a post-run hold records a cause statement with its inputs. **Rejected:** a retry door per hold reason. | 2026-11-15 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | Partial. Built: the classes and movers, in the definitions every hold reason is entered in (`tools/tillr-drain/drain/definition.go`, `TestAllDefinedHoldReasonsAreClassified`) and the waiting face that shows them (`tools/tillr-view/waiting.go`, `TestWaitingEveryDrainReasonHasARule`); worker refusals also return with normalized check-log digests (`tools/tillr-drain/drain/returned.go`) and worker `tooling` obstacles file defect items (`tools/tillr-drain/drain/defect.go`). Not built: the post-run hold cause statement and the two-unrelated-items rule, written as the last two units of [Section 4](#4-what-is-left-to-build) |
 | `D-TC4` | One read face answers why each unlanded item is not moving, text first; a new hold or stop ships its row in the same commit. **Rejected:** fixing the board one field at a time. | 2026-11-15 | [Section 3.3](#33-every-decision-is-shown-where-the-owner-looks) | ✅ (`tools/tillr-view/waiting.go` and `tools/tillr-view/why.go`) |
-| `D-TC5` | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | - Not filed. It waits on [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2) in [the self-hosted build design](tillr-selfhosted-build.md), which [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) leaves there. That question decides what becomes of the pack mirror and its check. Until then the module list keeps multiple homes (`Modules` in `tools/tillr/packsync/packsync.go`, `MirroredModules` in `tools/tillr/packdocs/packdocs.go`, and `Modules` in `tools/tillr/tillrdocs/tillrdocs.go` and `tests/tillr-build.test.py`) |
+| <a id="D-TC5"></a>[`D-TC5`](#D-TC5) | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | ✅ (`StagePackMirror` regenerates touched pack modules before the gate; `tools/tillr/modules/modules.json` is the single module home, with `packsync.Modules`, `packdocs.MirroredModules`, `tillrdocs.Modules`, and `tests/tillr_build_test.go` deriving from it). Replacing the committed pack source mirror with Git delivery is a separate [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2) concern; mirror retirement remains Task `s4` in [the self-hosted build plan](tillr-selfhosted-build-plan.md#task-s4-deliver-tillr-from-git-on-host-launch-and-retire-the-committed-pack-source-mirror). |
 | OQ-TC1 | Sync is the only intake: there is no seed file and no working `seed` face of `tillr-item`. Designer's decision on recorded principle: the owner's standing goal that state lives in documents, and [queue persistence](../reference/tillr-queue-persistence.md)'s ruling that documents are the only intake. The owner may overturn it. **Rejected:** a second intake file kept beside the documents. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item seed` refuses in `tools/tillr-item/main.go`) |
 | OQ-TC2 | **Revised and superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9).** Named per-user seat profiles (`backend-policy.<name>.json` in `~/.config/tillr/`, selected via `seat_profile` in `drain_runtime_config` and `tillr drain profile`) are a lasting control rather than a stopgap, keeping model ids out of the repository while `config/tillr/seats.json` declares the canonical seat catalog and `config/tillr/backend-policy.json` serves as an `"example": true` specimen. | 2026-11-15, revised by `D-DSP9` | [Section 3.5](#35-a-seat-names-its-harness-and-the-harness-names-the-model) | ✅ (`D-DSP9` built: `config/tillr/seats.json`, `tillr drain profile`, `tillr drain config`, `seat_profile`, and the seven-rung lookup) |
 | OQ-TC3 | **Withdrawn.** The proposal was that a held item is dispatched again by itself when an input it failed on has changed. Settled in `D-JL10` ([the judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#decision-ledger)): nothing re-runs because an input's hash changed, and no ending is counted. | 2026-11-17 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | ✅ as ruled: `tools/tillr-drain/drain/readmit.go` only records a run's inputs (`TestAChangedInputReDispatchesNothing` in `tools/tillr-drain/drain/readmit_test.go`) |
