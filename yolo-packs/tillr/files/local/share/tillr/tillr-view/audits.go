@@ -56,7 +56,7 @@ func auditsFaceTo(args []string, out io.Writer) int {
 	limit := fs.Int("limit", 50, "maximum cycles and briefs to return")
 	clock := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print the audit summary as JSON")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
 		}

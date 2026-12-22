@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // restartPoll is how often `tillr-view restart --wait` polls for an answer.
@@ -48,6 +49,11 @@ func restartFace(args []string) int {
 			return record.ExitOK
 		}
 		return code
+	}
+	if *storePath == "" && *root == "" {
+		if err := storepath.Require(fs); err != nil {
+			return usagef("%v", err)
+		}
 	}
 	if *storePath == "" && *root != "" {
 		*storePath = filepath.Join(*root, ".tillr", "state.db")

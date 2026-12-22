@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 type runFaceOutput struct {
@@ -27,7 +28,7 @@ type runFaceOutput struct {
 
 func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 	fs := newFlagSet("run")
-	storePath := fs.String("store", "", "the store to read (required)")
+	storePath := fs.String("store", "", "the store to read (default <root>/.tillr/state.db)")
 	runID := fs.String("run", "", "the run id to inspect (or pass as a positional argument)")
 	laneRoot := fs.String("lane-root", "", "the lanes directory (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	loopDir := fs.String("loop-dir", "", "the loop result directory (default: <store dir>/loop)")
@@ -55,6 +56,9 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 			return record.Envelope{}, usagef("run takes --run <run-id> or one positional argument, not both")
 		}
 		*runID = positional
+	}
+	if err := storepath.Require(fs); err != nil {
+		return record.Envelope{}, usagef("%v", err)
 	}
 	if *storePath == "" || *runID == "" {
 		return record.Envelope{}, usagef("run needs --store <path> and <run-id> (or --run <run-id>)")

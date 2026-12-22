@@ -54,6 +54,8 @@ func TestMain(m *testing.M) {
 func runView(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
 	cmd := exec.Command(viewBinPath(t), args...)
+	// Run outside the repository: default store discovery must not find the checkout's store.
+	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {

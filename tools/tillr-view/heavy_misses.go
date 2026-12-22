@@ -49,7 +49,7 @@ func heavyMissesFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "repository containing the recorded trunk commits")
 	from := fs.String("from", "", "inclusive RFC3339 bound for landing, failure and fixer outcome event times (required)")
 	to := fs.String("to", "", "exclusive RFC3339 bound for the same events; sequence decides causality (required)")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	start, fromErr := time.Parse(time.RFC3339, *from)

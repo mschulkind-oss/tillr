@@ -197,7 +197,7 @@ func runningFace(args []string) (record.Envelope, int) {
 	watch := fs.Bool("watch", false, "keep rendering updates (table in a terminal, event-driven NDJSON with --json)")
 	asJSON := fs.Bool("json", false, "emit the record envelope instead of the table")
 	nowFlag := fs.String("now", "", "the clock elapsed and lease-left are measured against, RFC 3339 (default: now)")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	rootExplicit := false

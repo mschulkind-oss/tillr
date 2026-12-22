@@ -600,7 +600,7 @@ func alertsFace(args []string) int {
 	triage := fs.String("triage", "", "filter by triage state (untriaged, triaging, settled, escalated)")
 	clock := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print the alert projection as JSON")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
 		}

@@ -19,7 +19,7 @@ func alarmsFace(args []string) int {
 	policy := fs.String("policy", "", "the backend policy, when not using the loop's accepted policy")
 	clock := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print the active alarms as JSON")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
 		}

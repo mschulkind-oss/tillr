@@ -142,7 +142,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	plannerFlag := fs.String("tillr-drain", "", "the tillr-drain whose `why` answers (default: the one beside this executable, then PATH); it must be this program's build")
 	byRoadmap := fs.Bool("by-roadmap", false, "group designs by the mirrored roadmap's order with each design's landed / draining / waiting roll-up and exact question holds")
 	nowFlag := fs.String("now", "", "the clock quota windows and lease times are measured against, RFC 3339 (default: now)")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" {

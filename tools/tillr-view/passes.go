@@ -74,7 +74,7 @@ func passesFace(args []string) (record.Envelope, int) {
 	last := fs.Int("last", 3, "the number of newest passes to print (positive)")
 	loopDir := fs.String("loop-dir", "", "the loop result directory (default: <store dir>/loop)")
 	asJSON := fs.Bool("json", false, "print the pass rows as JSON instead of a table")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" || *last < 1 {

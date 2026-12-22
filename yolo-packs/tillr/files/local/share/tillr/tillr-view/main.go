@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -166,7 +167,7 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 	text := fs.Bool("text", false, "print a human-readable status summary and sync residue counts")
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	nowFlag := fs.String("now", "", "the observation clock, RFC 3339 (default: now)")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseSourceFlags(fs, args, src); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	now := time.Now().UTC()
@@ -326,7 +327,7 @@ func eventsFace(args []string) (record.Envelope, int) {
 	src := newSourceFlags(fs)
 	limit := fs.Int("limit", 0, "answer only the first N events after --since (0: all)")
 	tail := fs.Int("tail", 0, "answer only the newest N events after --since (0: all); not with --limit")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseSourceFlags(fs, args, src); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *limit < 0 || *tail < 0 {
@@ -514,6 +515,34 @@ func parseFlags(fs *flag.FlagSet, args []string) int {
 	}
 	if fs.NArg() > 0 {
 		return usagef("unexpected argument %q", fs.Arg(0))
+	}
+	return record.ExitOK
+}
+
+// parseStoreFlags is parseFlags for a face that cannot answer without a store. An omitted
+// --store takes the repository's <root>/.tillr/state.db; with no store to take, the
+// refusal names the expected path.
+func parseStoreFlags(fs *flag.FlagSet, args []string) int {
+	if code := parseFlags(fs, args); code != record.ExitOK {
+		return code
+	}
+	if err := storepath.Require(fs); err != nil {
+		return usagef("%v", err)
+	}
+	return record.ExitOK
+}
+
+// parseSourceFlags is parseStoreFlags for a face that reads either --store or --records.
+// A records file is its own source, so discovery of a store applies only without one.
+func parseSourceFlags(fs *flag.FlagSet, args []string, src sourceFlags) int {
+	if code := parseFlags(fs, args); code != record.ExitOK {
+		return code
+	}
+	if *src.records != "" {
+		return record.ExitOK
+	}
+	if err := storepath.Require(fs); err != nil {
+		return usagef("%v", err)
 	}
 	return record.ExitOK
 }

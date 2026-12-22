@@ -248,7 +248,7 @@ func serveFace(args []string) (record.Envelope, int) {
 	plannerFlag := fs.String("tillr-drain", "", "the tillr-drain whose `why` answers /why (default: the one beside this executable, then PATH); it must be this server's build")
 	fallbackPoll := fs.Duration("fallback-poll", wsFallbackPollInterval, "how often a subscribed live socket re-reads the store when no notification arrives")
 	noNotify := fs.Bool("no-notify", false, "disable local notification socket subscribe and relay auto-start, relying only on --fallback-poll")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *storePath == "" {

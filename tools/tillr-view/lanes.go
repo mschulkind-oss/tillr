@@ -99,7 +99,7 @@ func lanesFace(args []string) (record.Envelope, int) {
 	loop := fs.String("loop-dir", "", "finished step directory (default: <store dir>/loop)")
 	lanes := fs.String("lane-root", "", "lane stream directory (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	asJSON := fs.Bool("json", false, "print lane rows as JSON instead of a table")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" {

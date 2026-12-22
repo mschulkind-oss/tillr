@@ -37,7 +37,7 @@ func traceFace(args []string, out io.Writer) int {
 	format := fs.String("format", "otlp-json", "otlp-json or chrome-trace")
 	loop := fs.String("loop-dir", "", "the loop record directory (default: store sibling loop)")
 	traceBin := fs.String("trace-bin", "", traceBinHelp)
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
 		}
