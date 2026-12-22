@@ -840,7 +840,7 @@ func TestNestedLaneShimsOrdersAndZeroChildren(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s %q: err=%v out=%q stderr=%q", mode.name, c.sh, err, out.String(), errOut.String())
 				}
-			case <-time.After(hangGuard):
+			case <-time.After(2 * time.Second):
 				_ = procgroup.Kill(pgid)
 				<-done
 				t.Fatalf("%s %q: timed out waiting for shimmed command", mode.name, c.sh)
