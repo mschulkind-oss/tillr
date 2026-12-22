@@ -541,7 +541,7 @@ func runHoldsNoPoolBerth(r *store.Reader, at time.Time, runID string, work *Pend
 // active outside condition wait.
 func runItemConditionParked(r *store.Reader, runID string) (bool, error) {
 	var itemID string
-	if err := r.QueryRow(`SELECT item_id FROM runs WHERE run_id = ?`, runID).Scan(&itemID); err != nil {
+	if err := r.QueryRow(`SELECT COALESCE(item_id, '') FROM runs WHERE run_id = ?`, runID).Scan(&itemID); err != nil {
 		return false, err
 	}
 	if itemID == "" {

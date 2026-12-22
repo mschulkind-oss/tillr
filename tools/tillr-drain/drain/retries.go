@@ -230,7 +230,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		runnerStart string
 	)
 	if err := tx.QueryRow(
-		`SELECT item_id, run_id, COALESCE(lane_id, ''), backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, artifact_refs, COALESCE(started_at, 0), COALESCE(runner_pid, 0), COALESCE(runner_start, '')
+		`SELECT COALESCE(item_id, ''), run_id, COALESCE(lane_id, ''), backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, artifact_refs, COALESCE(started_at, 0), COALESCE(runner_pid, 0), COALESCE(runner_start, '')
 		   FROM runs WHERE run_id = ?`, req.RunID,
 	).Scan(&runItemID, &rec.RunID, &rec.LaneID, &rec.Backend, &rec.Seat, &rec.Workflow, &rec.Node, &rec.State, &rec.EndCause, &exitCode, &refs, &startedAtMS, &runnerPID, &runnerStart); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -712,7 +712,7 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		runItemID sql.NullString
 		runState  string
 	)
-	if err := tx.QueryRow(`SELECT item_id, state FROM runs WHERE run_id = ?`, req.RunID).Scan(&runItemID, &runState); err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(item_id, ''), state FROM runs WHERE run_id = ?`, req.RunID).Scan(&runItemID, &runState); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Regate{}, Usagef("the store holds no run %q", req.RunID)
 		}

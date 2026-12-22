@@ -192,7 +192,7 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 				return nil
 			}
 			if itemID == "" {
-				err := reader.QueryRow(`SELECT item_id FROM runs WHERE run_id = ?`, runID).Scan(&itemID)
+				err := reader.QueryRow(`SELECT COALESCE(item_id, '') FROM runs WHERE run_id = ?`, runID).Scan(&itemID)
 				if err == sql.ErrNoRows {
 					err = reader.QueryRow(`SELECT item_id FROM dispatches WHERE run_id = ? ORDER BY dispatched_at DESC LIMIT 1`, runID).Scan(&itemID)
 				}
