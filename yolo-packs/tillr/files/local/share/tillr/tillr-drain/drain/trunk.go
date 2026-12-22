@@ -899,16 +899,20 @@ func undeclaredAtTipDetail(undeclared, stillDeclared []string, base, tip, moved 
 // readDeclaredChecksAtCommit reads the check ids declared in checksDir/*.json on commit
 // rev without checking out rev. It returns (nil, false) when rev, checksDir, or any
 // declaration file cannot be read or parsed.
-func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string) (map[string]bool, bool) {
+func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string, env subprocenv.SubprocessEnvSpec) (map[string]bool, bool) {
 	if root == "" || rev == "" || checksDir == "" {
 		return nil, false
 	}
 	spec := rev + ":" + filepath.ToSlash(strings.TrimSuffix(checksDir, "/"))
-	typOut, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-t", spec).Output()
+	typCmd := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-t", spec)
+	env.Apply(typCmd)
+	typOut, err := typCmd.Output()
 	if err != nil || strings.TrimSpace(string(typOut)) != "tree" {
 		return nil, false
 	}
-	lsOut, err := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", spec).Output()
+	lsCmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", spec)
+	env.Apply(lsCmd)
+	lsOut, err := lsCmd.Output()
 	if err != nil {
 		return nil, false
 	}
@@ -958,11 +962,12 @@ func (l *Loop) declaredChecksAtBaseAndTip(ctx context.Context, base, tip string)
 	if checksDir == "" {
 		checksDir = "tools/gate/checks"
 	}
-	tipChecks, tipOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, tip, checksDir)
+	gitEnv := subprocenv.Git(nil, laneCeilingDir(l.cfg.LaneRoot)).WithMergeRaw(l.cfg.ChildEnv...)
+	tipChecks, tipOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, tip, checksDir, gitEnv)
 	if !tipOK {
 		return nil, nil, false
 	}
-	baseChecks, baseOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, base, checksDir)
+	baseChecks, baseOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, base, checksDir, gitEnv)
 	if !baseOK {
 		return nil, nil, false
 	}
