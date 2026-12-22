@@ -454,7 +454,6 @@ Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorde
 | Conflict-answer check artifact across rebase | [`OQ-RJ4`](design/tillr-review-rules.md#OQ-RJ4) | [Review rules](design/tillr-review-rules.md#OQ-RJ4) | Existing owner ruling; no new question |
 | Pi fork removal path | [`OQ-BMLT1`](design/blocking-mcp-landing-tool.md#OQ-BMLT1) to [`OQ-BMLT3`](design/blocking-mcp-landing-tool.md#OQ-BMLT3) | [Blocking MCP landing tool](design/blocking-mcp-landing-tool.md#OQ-BMLT1) | Existing questions, still open |
 | Stale donor on trunk update | `D-SP6` | [Invalidate stale donor](design/invalidate-stale-donor-on-trunk-update.md#R-ISD1) | Narrowed by `R-ISD1`; no new question |
-| Trunk-proof lag threshold from `heavy_cadence` | `D-TW-TPC1` | [Trunk-proof lag heavy cadence](design/tillr-watch/trunk-proof-lag-heavy-cadence.md#OQ-TPL1) | [`OQ-TPL1`](design/tillr-watch/trunk-proof-lag-heavy-cadence.md#OQ-TPL1) |
 | Planner read transaction split | `D-SCR1` | [Store checkpoint restart](reference/store-checkpoint-restart.md#OQ-SCR1) | [`OQ-SCR1`](reference/store-checkpoint-restart.md#OQ-SCR1) |
 | `cal3` verification-only commit and hook-enforced check-in | `cal3` hook adapters | [Composable audit loops](reference/composable-audit-loops.md#OQ-CAL1) | [`OQ-CAL1`](reference/composable-audit-loops.md#OQ-CAL1) |
 | Trunk replay deadline and timeout policy | Gate rule against deadlines that kill working checks | [Gate](reference/gate.md#OQ-GT1) | [`OQ-GT1`](reference/gate.md#OQ-GT1) |
