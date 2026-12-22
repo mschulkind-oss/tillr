@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // workerStatus labels a leased worker: alive when its process is visible, staging when it
@@ -92,7 +93,7 @@ func workersFace(args []string) int {
 
 func reclaimWorkerFace(args []string) int {
 	fs := newFlagSet("workers reclaim")
-	root := fs.String("root", ".", "the repository whose worker should be reclaimed")
+	fs.String("root", ".", "the repository whose worker should be reclaimed")
 	path := fs.String("store", "", "the store to update (default: <root>/.tillr/state.db)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -104,8 +105,8 @@ func reclaimWorkerFace(args []string) int {
 	if fs.NArg() != 1 {
 		return fail(drain.Usagef("workers reclaim requires <run-id>"))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	reclaimed, err := drain.ReclaimGhostWorker(context.Background(), *path, fs.Arg(0), time.Now().UTC())
 	if err != nil {

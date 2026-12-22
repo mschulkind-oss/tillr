@@ -81,6 +81,8 @@ func readRuntimeSeatProfileJSON(t *testing.T, storePath string) (string, int) {
 
 func TestProfileUseSingleListFileAndRefusals(t *testing.T) {
 	root, cfg := rungFixture(t)
+	// The fixture root is a plain directory: discovery must not reach an enclosing repository.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
 	storePath := filepath.Join(root, ".tillr", "state.db")
 	writeCfg(t, cfg, "backend-policy.alpha.json", useProfileDoc(t, root, `"summary":"alpha",`))
 	writeCfg(t, cfg, "backend-policy.beta.json", useProfileDoc(t, root, `"summary":"beta",`))

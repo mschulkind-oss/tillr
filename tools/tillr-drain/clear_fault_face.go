@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 type clearFaultEntry struct {
@@ -141,6 +142,9 @@ func clearFaultFace(args []string) int {
 	asJSON := fs.Bool("json", false, "emit the result as JSON")
 	if err := parseFlags(fs, normalizeAllMatching(args)); err != nil {
 		return fail(err)
+	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	byTrimmed := strings.TrimSpace(*by)
 	if byTrimmed == "" {

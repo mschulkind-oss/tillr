@@ -56,6 +56,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // main flushes the SQLite trace on every route out of the process: before os.Exit,
@@ -198,6 +199,9 @@ func acknowledgePatchMoveFace(args []string) int {
 	by := fs.String("by", "", "who acknowledges the move (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	if *path == "" || *seq <= 0 || strings.TrimSpace(*fork) == "" || strings.TrimSpace(*by) == "" {
 		return fail(drain.Usagef("acknowledge-patch-move needs --store <path>, --observation <sequence>, --fork <fork> and --by <owner>"))
@@ -473,6 +477,9 @@ func planFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
+	}
 	if *path == "" || *input == "" || *output == "" {
 		return fail(drain.Usagef("plan needs --store <path>, --input <tick.json> and --output <decisions.json>"))
 	}
@@ -558,6 +565,9 @@ func onceFace(args []string) int {
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	if *path == "" || *input == "" || *name == "" {
 		return fail(drain.Usagef("once needs --store <path>, --input <tick.json> and --runner <name>"))
@@ -1385,6 +1395,9 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 			printHelp(fs)
 			return errHelp
 		}
+		return drain.Usagef("%v", err)
+	}
+	if err := storepath.Default(fs); err != nil {
 		return drain.Usagef("%v", err)
 	}
 	if fs.NArg() > 0 {

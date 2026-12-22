@@ -28,12 +28,13 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 func whyFace(args []string) int {
 	fs := newFlagSet("why")
-	path := fs.String("store", "", "the store to read (required)")
+	path := fs.String("store", "", "the store to read (default <root>/.tillr/state.db)")
 	policyRef := fs.String("policy", "", "the loop's policy file; absent means no-policy, not a guessed backend")
 	lanesArg := fs.String("lanes", "", "running-agent limit or lanes offered by the loop: a comma-separated list, or a count N as the loop's --lanes takes it (lane-1..lane-N); default: the running loop's lanes when a loop is live for the root, otherwise all store lanes")
 	root := fs.String("root", ".", questionsRootHelp)
@@ -62,6 +63,9 @@ func whyFace(args []string) int {
 		itemID = fs.Arg(0)
 	} else if fs.NArg() != 0 {
 		return fail(drain.Usagef("why takes at most one item"))
+	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	if *path == "" {
 		return fail(drain.Usagef("why needs --store <path>"))

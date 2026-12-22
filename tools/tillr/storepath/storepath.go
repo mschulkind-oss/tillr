@@ -113,6 +113,16 @@ func apply(fs *flag.FlagSet) (value, start, root string, err error) {
 			return "", "", "", nil
 		}
 	}
+	if named, ok, err := namedRoot(start); err != nil {
+		return "", start, "", err
+	} else if ok {
+		// A --root that holds its own store (or .tillr.toml) names that repository, even
+		// when an enclosing repository would answer discovery differently.
+		if err := store.Value.Set(Expected(named)); err != nil {
+			return "", start, named, err
+		}
+		return Expected(named), start, named, nil
+	}
 	path, root, err := Resolve(start)
 	if err != nil {
 		return "", start, "", err
@@ -154,6 +164,23 @@ func Require(fs *flag.FlagSet) error {
 		return fmt.Errorf("no --store given and %s is not inside a git repository, so no repository .tillr/state.db is expected; pass --store <path>", where)
 	}
 	return fmt.Errorf("no --store given and no store found; expected %s; pass --store <path>", Expected(root))
+}
+
+// namedRoot answers the absolute directory start when it holds the repository's own
+// store or .tillr.toml, so a root that names a repository is not overridden by an
+// enclosing one. ok is false for an empty start or a directory without either.
+func namedRoot(start string) (string, bool, error) {
+	if start == "" {
+		return "", false, nil
+	}
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", false, err
+	}
+	if exists(Expected(dir)) || exists(filepath.Join(dir, ".tillr.toml")) {
+		return dir, true, nil
+	}
+	return "", false, nil
 }
 
 // explicit answers whether a flag was set on the command line.

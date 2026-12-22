@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // profileFace is `profile`: list, show, or use seat profiles. Bare `profile` is `profile list`.
@@ -105,8 +106,13 @@ func profileUseFace(args []string) int {
 	if *filePath == "" && len(names) == 0 {
 		return fail(drain.Usagef("profile use needs <name> [<name>...] or --file <path>"))
 	}
+	// A profile use may create the store it records into, so a missing store is not refused:
+	// the repository's store is the default, and the root's own .tillr/state.db otherwise.
+	if err := storepath.Default(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
+	}
 	if *storePath == "" {
-		*storePath = filepath.Join(*root, ".tillr", "state.db")
+		*storePath = profileStoreFallback(*root)
 	}
 
 	ctx := context.Background()
@@ -220,4 +226,13 @@ func formatHoldRefusal(target string, hold policy.ProfileHold, active string) er
 	}
 	fmt.Fprintf(&b, "\nactive profile remains: %s", active)
 	return drain.Usagef("%s", b.String())
+}
+
+// profileStoreFallback answers the store a profile use creates when none exists yet: the
+// main checkout's store for a root inside a repository, else the root's own store.
+func profileStoreFallback(root string) string {
+	if repo, ok, err := storepath.Repository(root); err == nil && ok {
+		return storepath.Expected(repo)
+	}
+	return filepath.Join(root, ".tillr", "state.db")
 }

@@ -195,3 +195,27 @@ func TestDefaultFillsStoreWithoutMarkingItExplicit(t *testing.T) {
 		}
 	})
 }
+
+// A --root that holds its own store answers that store, not the enclosing repository's.
+func TestDefaultNamedRootBeatsEnclosingRepository(t *testing.T) {
+	outer := newRepo(t)
+	inner := filepath.Join(outer, "nested")
+	if err := os.MkdirAll(filepath.Join(inner, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(Expected(inner), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	fs.String("store", "", "")
+	fs.String("root", inner, "")
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Require(fs); err != nil {
+		t.Fatal(err)
+	}
+	if got := fs.Lookup("store").Value.String(); !sameDir(t, got, Expected(inner)) {
+		t.Fatalf("store = %q; want the named root's %q", got, Expected(inner))
+	}
+}

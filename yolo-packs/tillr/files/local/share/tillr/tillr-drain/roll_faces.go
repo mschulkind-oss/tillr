@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // buildFactsFace prints the newest drain.build-started fact of every role as one JSON array.
@@ -69,6 +70,9 @@ func rollFailedFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
+	}
 	if *path == "" || *commit == "" || *step == "" {
 		return fail(drain.Usagef("roll-failed needs --store, --commit and --step"))
 	}
@@ -87,6 +91,9 @@ func scenarioAdmittedFace(args []string) int {
 	scenarioRun := fs.String("scenario-run", "", "the admitting scenario run ID")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if err := storepath.Require(fs); err != nil {
+		return fail(drain.Usagef("%v", err))
 	}
 	if *path == "" || *digest == "" || *scenarioRun == "" {
 		return fail(drain.Usagef("scenario-admitted needs --store, --digest and --scenario-run"))

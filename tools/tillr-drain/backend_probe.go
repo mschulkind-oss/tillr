@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 func probeBackendFace(args []string) int {
@@ -27,6 +28,9 @@ func probeBackendFace(args []string) int {
 			printHelp(fs)
 			return record.ExitOK
 		}
+		return fail(drain.Usagef("%v", err))
+	}
+	if err := storepath.Require(fs); err != nil {
 		return fail(drain.Usagef("%v", err))
 	}
 	if *path == "" || *backend == "" {
