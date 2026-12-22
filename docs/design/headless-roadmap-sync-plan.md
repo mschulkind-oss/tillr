@@ -26,7 +26,7 @@ Every design choice is settled in the parent's [Decision Ledger](./headless-road
 
 ## Milestone map
 
-- **Milestone 1 — Standalone origin-watch and fast-forward (`hrs3`–`hrs6`):** Ships without waiting for origin reconciliation. A valid `origin.pushed` event wakes an idle drain, fetches once, and fast-forwards trunk. Transient fetch or fast-forward failures remain pending and retry on the drain's backoff schedule without requiring another push. The moved trunk is then observed by the existing document-sync path.
+- **Milestone 1 — Standalone origin-watch and fast-forward (`hrs3`–`hrs6`):** Ships without waiting for origin reconciliation (`hrs3` is already built on trunk in `7482cf1e` and `ceb97849` and retired from active dispatch under [`D-HRS2`](./headless-roadmap-sync.md#D-HRS2); `hrs4`–`hrs6` remain owed). A valid `origin.pushed` event wakes an idle drain, fetches once, and fast-forwards trunk. Transient fetch or fast-forward failures remain pending and retry on the drain's backoff schedule without requiring another push. The moved trunk is then observed by the existing document-sync path.
 - **Milestone 2 — End-to-end item settlement and external ticket closeout (`hrs1` + `hrs2` + Milestone 1):** Requires the remaining origin reconciliation tasks (`eoc2`–`eoc6`) in [external-origin-commit-lifecycles-plan.md](./external-origin-commit-lifecycles-plan.md). Milestone 1's trunk move is the only handoff; this plan adds no reconciliation or outbox implementation.
 
 ## Tasks
@@ -51,12 +51,17 @@ This plan reuses the built `[[tickets.bridge]]` stack (`tools/tillr-bridge/`, `t
   - **c2:** Verify that this task block records that external ticket closeout runs only after the origin reconciliation pass tracked by `hrs1` (`eoc2`–`eoc6` in [`external-origin-commit-lifecycles-plan.md`](./external-origin-commit-lifecycles-plan.md)) settles a matching item to `resolved-elsewhere` with `commit:<sha>` (`enqueueResolvedOnCommit`), and that built ticket bridge delivery alone does not claim origin reconciliation is built (no code or design-document edit required; close with `no_change`).
 
 ### Task hrs3: Preserve the origin-watch command milestone
+
+Already landed on trunk in `7482cf1e` and trimmed in `ceb97849`, implementing [`D-HRS2`](./headless-roadmap-sync.md#D-HRS2). Retired from active dispatch via designer reconciliation in response to `conflict-run-item-headless-roadmap-sync-hrs3-a2-n1` so `tillr item sync` closes this task instead of dispatching a no-op build; the heading stays unchanged to preserve the task's identity and `body_ref` anchor.
+
 - **After:** none
 - **Seat:** build
+- **Cancelled by ruling:** `docs/design/headless-roadmap-sync.md#D-HRS2` - designer's reconciliation on 2026-12-22 (not an owner ruling; the owner may overturn it): both criteria (`c1`–`c2`) already landed on trunk in `7482cf1e` (trimmed in `ceb97849`) under [`D-HRS2`](./headless-roadmap-sync.md#D-HRS2), leaving no remaining repository diff for this task and answering `conflict-run-item-headless-roadmap-sync-hrs3-a2-n1`.
 - **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-bridge test ./originwatch -run 'GHPoller|AdapterWatcher' -count=1`
 - **Criteria:**
-  - **c1:** Preserve the existing `tillr-bridge origin-watch` command in `tools/tillr-bridge/origin_watch_cmd.go` and `tools/tillr-bridge/originwatch/originwatch.go` for conditional GitHub polling or NDJSON adapter streaming.
-  - **c2:** Keep the watcher stateless with respect to local Git: it emits each changed `origin.pushed` event once and accepts `--since-sha` as its comparison seed. The drain, not the watcher, owns retries of local fetch and fast-forward work.
+  - **c1:** Satisfied on trunk (`7482cf1e`, trimmed in `ceb97849`): `run` in [`tools/tillr-bridge/main.go`](../../tools/tillr-bridge/main.go) dispatches `origin-watch` to `runOriginWatch` in [`tools/tillr-bridge/origin_watch_cmd.go`](../../tools/tillr-bridge/origin_watch_cmd.go), supporting `--mode` (`gh-poll` and `adapter`), `--owner`, `--repo`, `--branch`, `--interval`, `--since-sha`, `--once`, `--wait`, `--adapter-cmd`, and `--adapter-arg`, backed by `GHPoller` (`NewGHPoller`, `Poll` using conditional `If-None-Match` ETag polling) and `AdapterWatcher` (`Stream`, `scanEvents` for NDJSON streaming) in [`tools/tillr-bridge/originwatch/originwatch.go`](../../tools/tillr-bridge/originwatch/originwatch.go), with unit tests `TestGHPollerConditionalETagFlow`, `TestGHPollerSetLastSHASkipsInitialUnchangedTip`, `TestGHPollerErrorsOnUnexpectedStatus`, and `TestAdapterWatcherStream` in [`tools/tillr-bridge/originwatch/originwatch_test.go`](../../tools/tillr-bridge/originwatch/originwatch_test.go).
+  - **c2:** Satisfied on trunk (`7482cf1e`, trimmed in `ceb97849`): the watcher is stateless with respect to local Git — `runOriginWatch` seeds `poller.SetLastSHA(*sinceSHA)` when `--since-sha` is supplied, `GHPoller.Poll` emits `KindOriginPushed` (`origin.pushed`) `Event` records only when the remote commit SHA changes and suppresses unchanged `304 Not Modified` or same-SHA polls, and `hrs5` owns drain-side retries of local fetch and fast-forward work.
 
 ### Task hrs4: Add `[[origin.watch]]` settings
 - **After:** none
