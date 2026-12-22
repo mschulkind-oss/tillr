@@ -797,11 +797,33 @@ func agyQuotaWindow(envelope map[string]any, now time.Time) *WindowInfo {
 	}
 }
 
+// A resumed run log can contain the runner's restart notice between envelope sequences.
+// Decode each segment separately so the notice cannot make a malformed envelope valid.
+func agyRunEnvelopes(streamText string) []map[string]any {
+	var envelopes []map[string]any
+	for {
+		segment, rest, interrupted := strings.Cut(streamText, "\n"+run.InterruptedRestartNotice)
+		if interrupted && strings.TrimSpace(segment) == "" {
+			streamText = rest
+			continue
+		}
+		parsed := agyEnvelopes(segment)
+		if len(parsed) == 0 {
+			return nil
+		}
+		envelopes = append(envelopes, parsed...)
+		if !interrupted {
+			return envelopes
+		}
+		streamText = rest
+	}
+}
+
 // agyEnvelopeHealthy reports whether the final agy envelope is a clean finish. A harness
 // error, a status other than SUCCESS, or a print timeout (no response and no tokens) leaves
 // nothing a judge verdict can certify.
 func agyEnvelopeHealthy(streamText string, found DialectResult) bool {
-	envelopes := agyEnvelopes(streamText)
+	envelopes := agyRunEnvelopes(streamText)
 	if len(envelopes) == 0 {
 		return false
 	}
@@ -818,7 +840,7 @@ func agyEnvelopeHealthy(streamText string, found DialectResult) bool {
 }
 
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
-	envelopes := agyEnvelopes(streamText)
+	envelopes := agyRunEnvelopes(streamText)
 	if len(envelopes) == 0 {
 		return DialectResult{
 			Text:             "",
