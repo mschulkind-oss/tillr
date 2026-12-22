@@ -422,7 +422,7 @@ are not listed.
 | 7 | **OQ-AMR2: Should `seat_fallbacks` stay quota-only, or allow opt-in health-aware degradation.** | A: quota-only, per [`D-JL24`](reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27). B: opt-in health-aware degradation on provider outages. | [Adaptive model routing](design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR2) | Health-aware per-seat failover |
 | 8 | **OQ-AMR3: On quota reopen, should a warm returned worker session finish its revision turn before switching back.** | A: switch back at once, per [`OQ-QPS2`](reference/tillr-quota-profile-switching.md#OQ-QPS2). B: finish the warm revision turn first. | [Adaptive model routing](design/adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) | Cache-warmth stickiness on quota reopen |
 | 9 | **OQ-TWEFR1: Handling a new matching instance on an alert settled `external-fix`.** | A: keep settlement single-instance. B: add a bounded `--until` window. C: keep watch reopening intact and suppress only autonomous LLM triage re-dispatch. | [External-fix reopen](design/tillr-watch/external-fix-reopen.md#OQ-TWEFR1) | [§8 watching and alerts](#8-watching-and-alerts) external-fix behavior |
-| 10 | **OQ-PT7: Is a planned build's plan committed as a document, or kept with its run.** | A: the item's page only; the runtime piece proposal records one attempt. B: commit the plan as a document. | [Planning node and model tiering](design/tillr-planning-node-model-tiering.md#OQ-PT7) | Stage `BUILT` and task `t2` of its companion plan; waits on a planned item with pieces landing and [`OQ-TS1`](design/tillr-storage.md#OQ-TS1) |
+| 10 | **OQ-PT7: Is a planned build's plan committed as a document, or kept with its run.** | A: the item's page only; the runtime piece proposal records one attempt. B: commit the plan as a document. | [Planning node and model tiering](design/tillr-planning-node-model-tiering.md#OQ-PT7) | Stage `BUILT` and task `t2` of its companion plan; waits on a planned item with pieces landing; the storage choice no longer blocks it ([`D-TS12`](design/tillr-storage.md#D-TS12)) |
 | 11 | **[`OQ-DSP1`](design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](design/tillr-seat-profiles.md#OQ-DSP2): Held subscription profile models and reserve behavior.** | See the questions in the source. | [Seat profiles](design/tillr-seat-profiles.md#OQ-DSP1) | Held subscription profile |
 | 12 | **[`OQ-GW1`](design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](design/general-agent-watch.md#OQ-GW3): Watcher command name, whether a rule may run a probe, and where episodes live.** | See the questions in the source. | [General agent watch](design/general-agent-watch.md#OQ-GW1) | Later slices of the general agent watch |
 | 13 | **[`OQ-HI1`](design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](design/installing-tillr-outside-yolo.md#OQ-HI3): Public release and Homebrew publication, `tillr-pi` prebuilt packages, and macOS bottles.** | See the questions in the source. | [Installing tillr outside yolo](design/installing-tillr-outside-yolo.md#OQ-HI1) | Slices 2 to 5 of the install work |
@@ -1100,9 +1100,10 @@ person who did not need to be asked.
     non-converging items and red trunks otherwise wait on a person. Core slices proceed while
     queue-reorder, revert-scope and profile rulings hold the rest.
 
-38. [Storage](design/tillr-storage.md): fix the store's usage faults, then compare today's
-    store with the proposed structures on one workload. Last here because its trials decide
-    whether any change is worth making.
+38. [Storage](design/tillr-storage.md): the usage repairs and the structure comparison are
+    complete. The trials met the pre-committed stop condition in today's multi-process SQLite
+    record, so the settled design stops at S2 behind `graphstore` and retires S3/S4; no writer
+    process or per-item-log migration is scheduled.
 
 - *Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers* - promoted to
   [Milestone: Token Efficiency & Spend Reduction](#milestone-token-efficiency--spend-reduction)

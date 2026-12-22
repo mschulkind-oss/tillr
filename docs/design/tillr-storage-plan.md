@@ -5,16 +5,16 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-storage.md
-summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository storage trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md) have landed (52213689, ba0854e6, eda4a3df, 984a6b76), with t3 retired from active dispatch via designer reconciliation; tasks t5 to t7 remain held on OQ-TS1 (now open for owner ruling) and OQ-TS3 (blocked on OQ-TS1)."
+summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks t1 to t4 have landed and D-TS12 settles the storage choice at S2, retaining graphstore over multi-process SQLite. Tasks t5 to t7 are cancelled: the single-writer SQLite and per-item-log migrations, plus their stuck-writer policy, are not selected."
 ---
 
-# The item graph's record is a log per item, written by one process - implementation plan
+# The item graph's narrow store interface stays on SQLite - implementation plan
 
 **Design:** [`tillr-storage.md`](./tillr-storage.md)
 **Design stamped at:** `d549e099e97c5dd0fa1d77a8c0e24e46b8d404fa`
 **Tree surveyed at:** `a9baa665beb7` (2026-12-20; originally surveyed at `4e08b1eb81f5` on 2026-12-03)
 
-The task cuts, package boundaries, cancellation reconciliation, and engineering mechanisms below implement the designer's decisions [`D-TS1`](./tillr-storage.md#D-TS1) to [`D-TS11`](./tillr-storage.md#D-TS11) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) in [`tillr-storage.md`](./tillr-storage.md) (**not** owner rulings; the owner may overturn any of them). Tasks `t1` through `t4` have landed on `main` (`t3` is retired from active dispatch under [`D-TS11`](./tillr-storage.md#D-TS11) so it does not re-queue a no-op build); [`OQ-TS1`](./tillr-storage.md#OQ-TS1) is now open for the owner's ruling using [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md), and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) remains blocked on [`OQ-TS1`](./tillr-storage.md#OQ-TS1).
+The task cuts, package boundaries, cancellation reconciliation, and engineering mechanisms below implement the designer's decisions in [`tillr-storage.md`](./tillr-storage.md) (**not** owner rulings; the owner may overturn them). Tasks `t1` through `t4` have landed on `main` (`t3` is retired from active dispatch under [`D-TS11`](./tillr-storage.md#D-TS11) so it does not re-queue a no-op build). [`D-TS12`](./tillr-storage.md#D-TS12) applies the measured Trial 1 stop condition and settles at S2, so tasks `t5` to `t7` are cancelled and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) is withdrawn.
 
 ## Ground truth on `HEAD` (`145af3e43e19`)
 
@@ -26,8 +26,8 @@ The task cuts, package boundaries, cancellation reconciliation, and engineering 
 2. **Built from S2 and Trials (`t3`, `t4`):**
    - **`tools/tillr/graphstore` (`t3`, `eda4a3df`):** implements the narrow `Store` interface of [Section 6](./tillr-storage.md#6-the-interface-the-rest-of-tillr-sees), pure fog-of-war refusal checks ([`tillr-graph-is-the-path.md` §4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses)), `request_id` deduplication, SQLite implementation over `tools/tillr/store`, and reusable `storetest` conformance tests ([`OQ-TS2`](./tillr-storage.md#OQ-TS2)). Steps 3–4 already landed the shadow projection (`recordGraphEnding` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) writes through `graphwire.Writer` while retaining the legacy `node_endings` write), and the remaining graph-driven fog-node dispatcher cutover belongs to Step 9 of [`tillr-graph-is-the-path.md` §13](./tillr-graph-is-the-path.md#13-migration-order).
    - **Repository storage trial harness and report (`t4`, `984a6b76`, graduated in `60b476c4`):** `tools/tillr-store/trials` (`tillr store trials`) ran Trials 1 to 6 on a verified healthy btrfs file system on 2026-11-30 with zero violations and recorded the measurements in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md) (`CURRENT`, verified at `fe64192683ca`).
-3. **Held tasks (`t5` to `t7`):**
-   - `t5` (S3 single writer over SQLite) and `t6` (S4 per-item logs) wait on [`OQ-TS1`](./tillr-storage.md#OQ-TS1); `t7` (stuck-writer action) waits on [`OQ-TS3`](./tillr-storage.md#OQ-TS3). If [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects Option A (stop at S2), `t5` to `t7` and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) are retired.
+3. **Cancelled tasks (`t5` to `t7`):**
+   - [`D-TS12`](./tillr-storage.md#D-TS12) selects S2. The S3 writer, S4 per-item logs and S3/S4 stuck-writer task are retired because A met the pre-committed Trial 1 stop condition after the S1 repairs.
 
 ## Standing architecture and mirror rules
 
@@ -95,12 +95,13 @@ Build the repeatable trial harness and prototype structures in `tools/tillr-stor
 
 ### Task t5: Run every `graphstore` write in one per-store writer process (`S3`)
 
-If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S3` (one writer over SQLite) or `S4` (one writer over per-item logs), promote the single-writer lifecycle (`D-TS2` in [`tillr-storage.md` §5.6](./tillr-storage.md#56-the-writers-life) and `S3` in [§9.2](./tillr-storage.md#92-the-order-against-the-graph-designs-sixteen-steps)) into production `tools/tillr/graphstore` and `tools/tillr-store`: auto-spawn a detached writer holding `<store>/writer.lock` (`flock`) listening on `<store>/writer.sock` (running in-process with no socket in tests, and refusing paths over the 107-byte Unix socket limit with a clear reason), keep SQLite as the record in `S3`, and wait with no time limit while reporting what the client is waiting on until [`OQ-TS3`](./tillr-storage.md#OQ-TS3) is ruled. Run `just format` and `just pack-sync`.
+- **Cancelled by ruling:** `docs/design/tillr-storage.md#D-TS12` - S2 met the Trial 1 stop condition, so the S3 single-writer-over-SQLite migration is not selected.
+
+The cancelled proposal would have promoted the trial's single-writer lifecycle (`D-TS2` in [`tillr-storage.md` §5.6](./tillr-storage.md#56-the-writers-life) and `S3` in [§9.2](./tillr-storage.md#92-the-order-against-the-graph-designs-sixteen-steps)) into production `tools/tillr/graphstore` and `tools/tillr-store`. The historical scope and criteria remain below for audit, but [`D-TS12`](./tillr-storage.md#D-TS12) makes them non-actionable.
 
 - **After:** t4
 - **Seat:** build
-- **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) - decides whether tillr stops at S2 or builds a single writer process (S3 or S4) after the trials
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-store test ./...`
 - **Criteria:**
   - **c1:** While a writer process holds `<store>/writer.lock`, no other process opens the store for writing; 20 clients starting concurrently elect one writer and complete all requests with zero lock errors.
@@ -109,12 +110,13 @@ If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S3` (one
 
 ### Task t6: Move item, queue, watch, and intake records to append-only logs and detach the SQLite view index (`S4`)
 
-If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S4` (the per-item log structure of [`tillr-storage.md` §5](./tillr-storage.md#5-the-recommended-structure), [§7](./tillr-storage.md#7-derived-data), and [§9.3](./tillr-storage.md#93-how-existing-state-is-carried-over)), implement the production log backend (`items/<item-id>.jsonl`, `queue.jsonl`, and [`D-TS10`](./tillr-storage.md#D-TS10)'s `watch.jsonl` and `intake.jsonl`, or a single store log if Trial 3 required the Section 8 fallback), migrate idle items one by one with live fold-comparison checks against the SQLite reference implementation, and move `state.db` to a detached rebuildable SQLite index read by `tillr-view` and CLI SQL readers while deleting `tools/tillr/store/checkpoint.go` from the write path. Run `just format` and `just pack-sync`.
+- **Cancelled by ruling:** `docs/design/tillr-storage.md#D-TS12` - the S4 log migration is retired because A met the Trial 1 stop condition and S2 is the selected record.
+
+The cancelled proposal would have implemented the production log backend (`items/<item-id>.jsonl`, `queue.jsonl`, `watch.jsonl` and `intake.jsonl`) and detached the SQLite view index. The historical scope and criteria remain below for audit, but [`D-TS12`](./tillr-storage.md#D-TS12) selects S2 and makes them non-actionable.
 
 - **After:** t5
 - **Seat:** build
-- **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) - decides whether tillr adopts the append-only log store (S4) or stops at S2 or S3
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./graphstore/... ./store/... && go -C tools/tillr-store test ./... && go -C tools/tillr-view test ./...`
 - **Criteria:**
   - **c1:** Every item's log reproduces its exact graph at every revision (verified against the SQLite `graphstore` implementation across all conformance fixtures), and all 69 tables of [`tillr-storage.md` §9.3](./tillr-storage.md#93-how-existing-state-is-carried-over) are accounted for across `items/<id>.jsonl`, `queue.jsonl`, `watch.jsonl`, `intake.jsonl`, and in-memory/index projections.
@@ -124,12 +126,13 @@ If the owner's ruling on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects `S4` (the
 
 ### Task t7: Enforce the ruled stuck-writer policy on writer clients and `tillr store`
 
-Implement the owner's ruling on [`OQ-TS3`](./tillr-storage.md#OQ-TS3) in `tools/tillr/graphstore` and `tools/tillr-store` once a single writer (`t5`) is built - either keeping unbounded client waits paired with stuck-writer diagnostics only, or implementing the ruled kill/replacement command and cross-namespace reporting behavior. Run `just format` and `just pack-sync`.
+- **Cancelled by ruling:** `docs/design/tillr-storage.md#D-TS12` - [`OQ-TS3`](./tillr-storage.md#OQ-TS3) is withdrawn because S2 selects no writer process.
+
+The cancelled proposal would have implemented a future stuck-writer ruling in `tools/tillr/graphstore` and `tools/tillr-store`. [`OQ-TS3`](./tillr-storage.md#OQ-TS3) is withdrawn and no single writer is selected; the historical criteria remain only for audit.
 
 - **After:** t5
 - **Seat:** build
-- **Waits on questions:**
-  - [`docs/design/tillr-storage.md#OQ-TS3`](./tillr-storage.md#OQ-TS3) - decides whether a command may kill an unresponsive writer process or must wait and report only
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-store test ./...`
 - **Criteria:**
   - **c1:** Writer clients and `tillr store` implement the exact stuck-writer wait, diagnostic, and (if authorized) kill behavior ruled in [`OQ-TS3`](./tillr-storage.md#OQ-TS3), including clear reporting when the writer lives in another PID namespace (`EPERM` / unaddressable PID).
