@@ -1,16 +1,16 @@
 ---
 title: "Add --outcome no-change to tillr watch settle ()"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-08
-updated: 2026-12-08
+stage: BUILT
+stage-since: 2026-12-22
+updated: 2026-12-22
 tags:
   - tillr
   - watch
   - alerting
   - settlement
   - design
-summary: "Specifies the --outcome no-change settlement path for tillr watch settle under Flapboard  (amending R-AW1 / D-TW64): requires non-empty --by, --cause, and --evidence, rejects --item and external-fix flags, persists outcome = 'no-change' with tracking_item_id = NULL and no alert_item_links row, and renders cleanly in settle and status output."
+summary: "Records the built --outcome no-change settlement path for tillr watch settle (amending R-AW1 / D-TW64): requires non-empty --by, --cause, and --evidence, rejects --item and external-fix flags, persists outcome = 'no-change' with tracking_item_id = NULL and no alert_item_links row, and renders cleanly in settle and status output."
 depends-on:
   - tillr-watch.md
   - ../reference/tillr-watch-alert-workflow.md
@@ -21,7 +21,7 @@ vantage:
 
 # Add `--outcome no-change` to `tillr watch settle` ()
 
-**Status:** 2026-12-08. Decided; implementation has not started. The policy change - permitting `--outcome no-change` without `--item` when `--by`, `--cause`, and `--evidence` are all non-empty - is recorded from the 2026-12-07 owner ruling on Flapboard `` (as stated in the filed request), amending settled owner ruling [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64)). Mechanism decisions [`D-WSNC1`](#D-WSNC1) through [`D-WSNC5`](#D-WSNC5) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and existing `tillr-watch` settlement paths), not owner rulings; the owner may overturn any of them. The single implementation task `wsnc1` lives in [`tillr-watch-settle-no-change-plan.md`](./tillr-watch-settle-no-change-plan.md).
+**Status:** 2026-12-22. Built on `HEAD`; the implementation is present in the current `tools/tillr/watch` and `tools/tillr-watch` trees and their pack mirrors. The policy change - permitting `--outcome no-change` without `--item` when `--by`, `--cause`, and `--evidence` are all non-empty - is recorded from the 2026-12-07 owner ruling on Flapboard `` (as stated in the filed request), amending settled owner ruling [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64)). Mechanism decisions [`D-WSNC1`](#D-WSNC1) through [`D-WSNC5`](#D-WSNC5) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and existing `tillr-watch` settlement paths), not owner rulings; the owner may overturn any of them. The completed implementation task `wsnc1` is retained as historical provenance in [`tillr-watch-settle-no-change-plan.md`](./tillr-watch-settle-no-change-plan.md).
 
 > **In short.** When an operator investigates a watch alert and establishes a known cause that requires neither a rule edit nor a code fix, `tillr watch settle <id> --by <actor> --outcome no-change --cause <text> --evidence <text>` settles the episode without `--item` while durably persisting `investigation_cause`, `investigation_evidence`, `outcome = "no-change"`, and `tracking_item_id = NULL` on `alert_episodes`.
 
@@ -35,7 +35,7 @@ vantage:
 
 **Needs your ruling:** None. Flapboard `` (owner ruling 2026-12-07) settles the policy amendment to [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64)), and the remaining mechanism choices follow existing `tillr-watch` settlement conventions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions [`D-WSNC1`](#D-WSNC1)–[`D-WSNC5`](#D-WSNC5) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./tillr-watch-settle-no-change-plan.md) (`wsnc1` implementation slice), [watch alert workflow reference](../reference/tillr-watch-alert-workflow.md) (`R-AW1`, `D-AW2`, `D-AW5`, `D-AW9`, `D-AW14` - updated after implementation lands because it is `stage: CURRENT`), and [the tillr-watch design](./tillr-watch.md) ([Section 6.8](./tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65), `D-TW64`).
+**Reads with:** [Completed companion build plan](./tillr-watch-settle-no-change-plan.md) (`wsnc1` implementation slice), [watch alert workflow reference](../reference/tillr-watch-alert-workflow.md) (`R-AW1`, `D-AW2`, `D-AW5`, `D-AW9`, `D-AW14` - still to be refreshed from this built design during reference graduation), and [the tillr-watch design](./tillr-watch.md) ([Section 6.8](./tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65), `D-TW64`).
 
 ---
 
@@ -46,7 +46,7 @@ Verified on `4b411e361b62` on 2026-12-08:
 1. **Relationship to `R-AW1` (`D-TW64`).** [`docs/reference/tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) records settled owner ruling [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1) ([`D-TW64`](./tillr-watch.md#D-TW64), 2026-11-22): every alert gets an investigation and one of three actions (`silence`, `fix-rule`, `fix-fault`), with no "known about, not filed" disposition. Designer decisions [`D-AW2`](../reference/tillr-watch-alert-workflow.md#D-AW2), [`D-AW5`](../reference/tillr-watch-alert-workflow.md#D-AW5), and [`D-AW9`](../reference/tillr-watch-alert-workflow.md#D-AW9) enforced that closed outcome set (later amended by [`D-AW14`](../reference/tillr-watch-alert-workflow.md#D-AW14) for `external-fix`). The 2026-12-07 owner ruling on Flapboard `` amends `R-AW1` (`D-TW64`) and `D-AW2`/`D-AW5`: prose-only `resolve` and unbounded `track` remain retired, and every alert still requires an investigation, but `--outcome no-change` is now an authorized single-instance settlement without `--item` when `--by`, `--cause`, and `--evidence` are all non-empty.
 2. **Existing settlement seam.** [`tools/tillr/watch/lifecycle.go`](../../tools/tillr/watch/lifecycle.go) already defines `OutcomeExternalFix = "external-fix"` alongside `fix-rule` and `fix-fault`, validates options in `validateSettleOptions`, enforces idempotency and conflict detection in `checkSettleConflict`, validates investigation fields in `validateInvestigationFields` (rejecting blank values and `"unknown"`), checks queue items in `validateStoreSettleItem`, and executes settlement in both in-memory (`memoryState.settle` in [`tools/tillr/watch/source.go`](../../tools/tillr/watch/source.go)) and SQLite (`Evaluator.Settle`) paths.
 3. **Statemap guard and CLI surfaces.** [`tools/tillr/watch/episode_machine.go`](../../tools/tillr/watch/episode_machine.go) checks the outcome allowlist in `CanSettleEpisode`. [`tools/tillr-watch/lifecycle.go`](../../tools/tillr-watch/lifecycle.go) parses `settle` flags and formats `settled (...)` output, [`tools/tillr-watch/main.go`](../../tools/tillr-watch/main.go) holds the `help` usage text, and [`tools/tillr/watch/status.go`](../../tools/tillr/watch/status.go) plus [`tools/tillr-watch/status.go`](../../tools/tillr-watch/status.go) project and render settled episodes.
-4. **Reference doc timing.** Because [`docs/reference/tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) is `stage: CURRENT`, it is not edited ahead of the Go implementation; its `R-AW1` note and outcome table are refreshed after `wsnc1` lands.
+4. **Reference graduation.** [`docs/reference/tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) remains a pre-`wsnc1` snapshot. Its `R-AW1` note, outcome table, event/output descriptions, and surface lists are to be refreshed from this built design before this design is graduated and removed.
 
 ---
 
@@ -86,7 +86,8 @@ Verified on `4b411e361b62` on 2026-12-08:
 
 - **Single source of truth:** `alert_episodes` owns `outcome`, `investigation_cause`, `investigation_evidence`, `tracking_item_id`, and single-instance watermarks (`settled_seq`, `settled_fingerprint`, `settled_lag_pair`). Both SQLite (`--store` and standalone `--state`) and in-memory (`memoryState`) paths enforce the same rules without importing `tillr-item` or `tillr-drain` ([`D-AW10`](../reference/tillr-watch-alert-workflow.md#D-AW10)).
 - **Single-instance reopen invariant:** Settling with `no-change` records the same single-instance watermarks (`settled_seq`, `settled_fingerprint`, `settled_lag_pair`) as other `settle` outcomes; it never silences later instances ([`R-AW5`](../reference/tillr-watch-alert-workflow.md#R-AW5), [`D-AW5`](../reference/tillr-watch-alert-workflow.md#D-AW5)).
-- **Pack mirror and formatting:** Because the implementation edits files under `tools/tillr/` and `tools/tillr-watch/`, the build commit runs `just format` (after `git add`) and `just pack-sync`, verified by `go run -C tools/tillr ./cmd/pack-sync-check`.
+- **Pack mirror:** The implementation is synchronized between `tools/tillr/`, `tools/tillr-watch/`, and `yolo-packs/tillr/`.
+- **Verification:** On 2026-12-22, `go -C tools/tillr test -timeout 60s ./watch -run 'Test.*Settle|TestSourceNeutralCoreFilesHaveZeroTillrImports'`, `go -C tools/tillr-watch test -timeout 60s . -run 'Test.*Settle|Test.*Lifecycle|Test.*Status'`, and `go run -C tools/tillr ./cmd/pack-sync-check` each exited `0` against the implementation on `HEAD`.
 
 ---
 
