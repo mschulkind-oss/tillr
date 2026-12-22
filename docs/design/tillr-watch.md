@@ -7,7 +7,7 @@ stage: DECIDED
 stage-since: 2026-11-24
 tags: [tillr, watch, alerting, lint, workflows, charter, foreground]
 summary: "Standing rules, kept as data, that read the tillr store and open one alert per condition for the agent in the foreground; an alert never fails, benches or caps work."
-next: "Build the shipped-versus-repository rule split in Section 10, agent watches, the subscribe stream, the outcome record, the five designed rules in Sections 5.14 to 5.18, the session-relaunch provenance in Section 5.19, and the ended-run scratch-process event and rule in Section 5.20; the owner reviews the designer decisions in the ledger."
+next: "Review the built implementation through the ledger and companion references; no tillr-watch build slice remains in this design."
 related:
   - ./landing-principles.md
   - ../reference/run-wall-ruling.md
@@ -24,16 +24,14 @@ vantage:
 
 # Agent Alerting and Process Watchdog (`tillr-watch`)
 
-**Status:** every question in [Section 8](#8-open-questions) is ruled; the engine, the command
-line, the linter and 36 rules are built; the shipped-versus-repository rule split
-([Section 4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87),
-[Section 10](#10-build-slices-for-shipped-and-repository-watch-rules)), agent watches, the
-subscribe stream, five designed rules, the session-relaunch provenance on
-`drain-unrequested-start`
-([Section 5.19](#519-session-relaunch-provenance-on-drain-unrequested-start-d-tw82)), and the
-ended-run scratch-process event and rule
-([Section 5.20](#520-process-left-alive-under-an-ended-runs-scratch-directory-d-tw89)) are not. The
-Built column of the [decision ledger](#9-decision-ledger) says which is which.
+**Status:** reconciled against the 2026-12-22 tree. Every question in
+[Section 8](#8-open-questions) is ruled, and the engine, command line, linter, shipped-versus-
+repository rule split, agent watches, subscribe stream, mandatory outcome record, rules in
+[Sections 5.14](#514-item-held-by-a-trunk-fixer-starting-a-new-attempt-instead-of-gating-its-kept-candidate-d-tw77)
+through [5.18](#518-sustained-cpu-usage-over-half-a-core-in-tillr-watch-wait-or-tillr-view-serve-d-tw81),
+session-relaunch provenance, and ended-run scratch-process monitoring are built. The implementation
+references and current verification are summarized in the companion references and the Build
+column of the [decision ledger](#9-decision-ledger).
 
 > **In short:** `tillr-watch` reads the tillr store, judges it against standing rules written as
 > TOML, and keeps one alert per condition until the condition ends. It tells the foreground agent
@@ -85,7 +83,7 @@ by a person reading the store by hand, usually late.
 | Term | Meaning |
 | :--- | :--- |
 | **Standing rule** | A declarative rule, stored as TOML, that is judged on every evaluation pass for as long as it is enabled. |
-| **Agent watch** | A temporary rule an agent registers for its own session and removes when done. Designed, not built. |
+| **Agent watch** | A temporary rule an agent registers for its own session and removes when done. Built through `watch add`, `list`, `edit`, and `drop` in `--state` mode. |
 | **Alert episode** | The single record of one condition holding for one subject under one rule, from the pass that first saw it to the pass that saw it end. |
 | **Subject** | What a rule groups by: an item, a run, a lane, a tree, or the word `global`. |
 | **Condition fingerprint** | A SHA-256 over the values a rule names in its `fingerprint` key, so a silence can end when the condition changes shape. |
@@ -180,8 +178,8 @@ Putting it inside the drain was rejected because the drain is one of the things 
 | `ack`, `track`, `silence`, `resolve` | Episode lifecycle | yes |
 | `rule list`, `show`, `add`, `tune`, `reset`, `export` | Live rule overrides | yes |
 | `lint` | Check a workflow's configuration | yes |
-| `add`, `list`, `edit`, `drop` | Agent watches | no |
-| `subscribe` | Stream of alert transitions | no |
+| `add`, `list`, `edit`, `drop` | Agent watches | yes |
+| `subscribe` | Stream of alert transitions with durable consumer cursors | yes |
 
 ### 4.2 What belongs in `tillr` core, in a workflow definition, and in the charter ([D-TW3](#D-TW3))
 
@@ -326,11 +324,11 @@ Runtime rules:
 
 ### 5.1 Declarative rule schema ([D-TW4](#D-TW4), [OQ-TW5](#OQ-TW5))
 
-A rule is data. It contains no code and names no command to run. Today the loader walks
-[`config/tillr/watch`](../../tools/tillr-watch/rules) for `.toml` files; under
-[Section 4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87)
-([D-TW84](#D-TW84) to [D-TW86](#D-TW86), not yet built) it layers `<root>/config/tillr/watch` over
-`tillr`'s embedded `tools/tillr-watch/rules/*.toml`. A file may hold more than one rule. A row in
+A rule is data. It contains no code and names no command to run. The loader uses the shipped rules
+embedded from [`tools/tillr-watch/rules`](../../tools/tillr-watch/rules), then layers an optional
+`<root>/config/tillr/watch` repository directory and store overrides over them
+([Section 4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87),
+[D-TW84](#D-TW84) to [D-TW86](#D-TW86)). A file may hold more than one rule. A row in
 the store table `watch_rule_overrides` replaces the whole file or shipped rule with the same id,
 so a threshold can be tuned without a commit, and `rule export` prints the override as TOML to
 commit later ([D-TW35](#D-TW35)).
@@ -406,15 +404,14 @@ shipped rule that covers a condition, where one exists, is named beside it.
 
 ### 5.3 Which rules belong to `tillr` and which stay with a repository ([D-TW83](#D-TW83))
 
-[`config/tillr/watch`](../../tools/tillr-watch/rules) currently holds 36 rules in 33 `.toml` files, each
-with a loader-and-evaluation test in [`tools/tillr-watch`](../../tools/tillr-watch)
-([D-TW42](#D-TW42)). All are `warning` except `drain-backend-closed`, which is `high`. Three files
-carry two rules each (`drain-revert.toml`: `drain-landing-reverted` and
-`drain-revert-not-possible`; `fast-gate-slow.toml`: `fast-gate-run-slow` and
-`fast-gate-median-slow`; `trunk-proof-lag.toml`: `trunk-proof-lag` and `trunk-proof-stalled`); each
-remaining file is `<id>.toml`.
+The original [D-TW83](#D-TW83) inventory was 36 rules in 33 `.toml` files. That split is built:
+the `tillr`-owned set lives in [`tools/tillr-watch/rules`](../../tools/tillr-watch/rules), while a
+repository may add or override rules under `<root>/config/tillr/watch`. The shipped set has grown
+since the original inventory and is covered by the loader and evaluation tests in
+[`tools/tillr-watch`](../../tools/tillr-watch) ([D-TW42](#D-TW42)); the table below remains the
+starting catalog from this design, not a complete count of later rules.
 
-Under the designer's classification ([D-TW83](#D-TW83), not yet built; the owner may overturn it):
+Under the built designer classification ([D-TW83](#D-TW83); the owner may overturn the mechanism):
 
 - **32 files (35 rules) describe `tillr`'s own behavior and move to `tools/tillr-watch/rules/`.**
   Every event and projection they read is emitted by `tillr-drain`, `tillr-run`, `tillr-gate`,
@@ -627,44 +624,49 @@ is that item's problem; two different items refused in a row points at the drain
 
 ### 5.14 Item held by a trunk fixer starting a new attempt instead of gating its kept candidate ([D-TW77](#D-TW77))
 
-Designed, not built. A trunk fixer is the item the drain files to repair a red trunk; while it is
-open, an item whose candidate is finished should wait and then gate that candidate. The rule opens
-when such an item is allocated a fresh run instead. It needs `after` and `reset` on
-`predicate_match`; the engine accepts `after` only on `duration_without_event`.
+Built. A trunk fixer is the item the drain files to repair a red trunk; while it is open, an item
+whose candidate is finished should wait and then gate that candidate. `drain-fixer-held-new-attempt`
+opens when such an item is allocated a fresh run instead. The evaluator supports `after` and `reset`
+on `predicate_match`; the shipped rule and its producer contract are covered by
+[`fixer-held-new-attempt.md`](./tillr-watch/fixer-held-new-attempt.md).
 
 ### 5.15 Overlapping and slow base replays ([D-TW78](#D-TW78))
 
-Partly built. A base replay re-applies a candidate onto a newer trunk. The drain records
-`drain.base-replay-started` and `drain.base-replay-ended`. The two designed rules, one for replays
-overlapping and one for a replay running past 50 minutes, are not shipped, and the `active_replays`
-field the overlap rule reads is not recorded.
+Built. A base replay re-applies a candidate onto a newer trunk. The drain records
+`drain.base-replay-started` and `drain.base-replay-ended` with the overlapping replay set. The
+shipped `drain-base-replay-overlap` rule opens on concurrent replays and
+`drain-base-replay-slow` opens when a replay remains active past 50 minutes; both live in
+[`tools/tillr-watch/rules/drain-base-replay.toml`](../../tools/tillr-watch/rules/drain-base-replay.toml).
 
 ### 5.16 Gate started for a trunk fixer the drain has already proved ([D-TW79](#D-TW79))
 
-Designed, not built. The events exist (`gate.started`, `drain.fixer-proved`). The rule needs a
-`group_by` that matches any of several fields and a `keep_on_terminal_item` key so the episode
-survives the fixer closing; the engine has neither.
+Built. The shipped `drain-proved-fixer-gated` rule reads `gate.started`, `drain.fixer-proved`, and
+`drain.fixer-attached`, selects a fixer subject, and uses `keep_on_terminal_item` so the episode
+survives the fixer closing. The rule and evaluator contract are covered by
+[`tools/tillr-watch/proved_fixer_gated_rule_test.go`](../../tools/tillr-watch/proved_fixer_gated_rule_test.go)
+and [`tools/tillr/watch/dtw79_test.go`](../../tools/tillr/watch/dtw79_test.go).
 
 ### 5.17 Trunk fixer still queued after a green proof passed its checks ([D-TW80](#D-TW80))
 
-Designed, not built. This rule holds on projections alone, with no triggering event: a fixer item
-is open while the latest green proof already covers the checks it was filed for. It needs
-`predicate_match` to accept a rule with no events and two projection names, `fixer_checks` and
-`green_proof`; the engine has neither.
+Built. `drain-trunk-fixer-proved-queued` is a projection-only `predicate_match`: a fixer item is
+open while the latest `green_proof` covers its `fixer_checks`. The engine accepts eventless
+projection rules, and the shipped rule is
+[`drain-trunk-fixer-proved-queued.toml`](../../tools/tillr-watch/rules/drain-trunk-fixer-proved-queued.toml).
 
 ### 5.18 Sustained CPU usage over half a core in `tillr watch wait` or `tillr-view serve` ([D-TW81](#D-TW81))
 
-Partly built. Both processes should be idle between events, so sustained CPU in either is a defect
-worth an alert. The drain records `drain.process-cpu` samples. The rule and the `for_each` key it
-needs, to open one episode per sampled process, are not built.
+Built. Both processes should be idle between events, so sustained CPU in either is a defect worth
+an alert. The drain records `drain.process-cpu` samples, the evaluator expands array payloads with
+`for_each`, and `drain-process-cpu-high` opens one episode per sampled process in
+[`tools/tillr-watch/rules/drain-process-cpu-high.toml`](../../tools/tillr-watch/rules/drain-process-cpu-high.toml).
 
 ### 5.19 Session-relaunch provenance on `drain-unrequested-start` ([D-TW82](#D-TW82))
 
-Designed, not built. The loop-restart design graduated in commit `ec98c55f` to the
-[restart reference](../reference/tillr-restart.md), which records built behavior only, so unbuilt
-loop-start provenance for `drain-unrequested-start` is specified here beside [D-TW44](#D-TW44) and
-[D-TW71](#D-TW71) ([Section 5.12](#512-requested-stop-and-start-quiet-on-drain-unrequested-start-d-tw71))
-and updates the [restart reference](../reference/tillr-restart.md) in the final build slice below.
+Built. The loop-restart design graduated in commit `ec98c55f` to the
+[restart reference](../reference/tillr-restart.md). This section retains the design decision beside
+[D-TW44](#D-TW44) and [D-TW71](#D-TW71)
+([Section 5.12](#512-requested-stop-and-start-quiet-on-drain-unrequested-start-d-tw71)); the
+reference now records the landed start provenance as current behavior.
 This section answers a 2026-11-24 operator request from a **consumer repository** (a repository
 whose queue tillr works using the binaries the tillr pack delivers, without carrying tillr's
 source). Every mechanism, field name, rule change and rejected alternative below is the designer's
@@ -677,17 +679,17 @@ PID namespace. A **session relaunch** is a `tillr-drain loop` start in a new pro
 the prior process domain's loop ended without a recorded loop fault, stop request or in-place
 restart request.
 
-#### Why `drain-unrequested-start` fires on session relaunch today
+#### Why session relaunch needs explicit provenance
 
 When an operating session's container or jail exits (closing PID 1 in a Linux PID namespace sends
 `SIGKILL` to every background process in that namespace) or the host reboots,
-[`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go) and `tillr-drain loop` vanish
-together without running `tillr drain stop` or `endSession`. On the next session launch,
-`publishDrainBuild` in [`tools/tillr-drain/drain/restart.go`](../../tools/tillr-drain/drain/restart.go)
-sees an earlier `drain.build-started` for `role == "drain"`, no `TILLR_RESTART_REQUEST`, and no
-newer `drain.stop-requested` (landed in commit `7afe7a37`), so it appends `drain.build-started`
-with `restart_request`, `stop_request` and `initial` all absent - matching
-[`config/tillr/watch/drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml).
+[`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go) and `tillr-drain loop` vanish together
+without running `tillr drain stop` or `endSession`. On the next launch there is still no
+`restart_request`, `stop_request`, or `initial` value. The built provenance logic therefore records
+that this was a relaunch from a dead prior process domain, and
+[`drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml) excludes
+that classified start while retaining alerts for same-domain unstopped restarts, prior faults, and
+live foreign-loop collisions.
 
 #### Who leaves the record, and what was set aside *(designer's decisions)*
 
@@ -758,8 +760,8 @@ with `restart_request`, `stop_request` and `initial` all absent - matching
 
 #### Watch-rule predicate and guidance *(designer's decision)*
 
-[`config/tillr/watch/drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml)
-updates its `match` expression to:
+[`drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml) uses this
+`match` expression:
 
 ```toml
 match = 'event.role == "drain" and empty(event.restart_request) and empty(event.stop_request) and not (event.initial == true) and not (event.session_relaunch == true)'
@@ -773,7 +775,7 @@ process domain without a prior loop fault, so a firing notice points to an unsto
 same domain, a prior loop `fault` before relaunch, or a second domain started while a foreign loop
 was still live.
 
-#### Build slices
+#### Implemented build slices
 
 1. **Slice 1 - Loop-owner presence and `session_relaunch` provenance on `drain.build-started`**
    ([`tools/tillr-drain/restart/restart.go`](../../tools/tillr-drain/restart/restart.go),
@@ -790,9 +792,9 @@ was still live.
 2. **Slice 2 - `drain-unrequested-start` rule predicate and guidance**
    ([`config/tillr/watch/drain-unrequested-start.toml`](../../tools/tillr-watch/rules/drain-unrequested-start.toml),
    [`tools/tillr-watch/drain_unrequested_start_rule_test.go`](../../tools/tillr-watch/drain_unrequested_start_rule_test.go);
-   follows Slice 1): add `and not (event.session_relaunch == true)` to `match`, update
-   `guidance.check` without calling any start `"expected"` ([D-TW73](#D-TW73)), and add the
-   `session_relaunch` case to `TestDrainUnrequestedStartRule`.
+   follows Slice 1): added `and not (event.session_relaunch == true)` to `match`, updated
+   `guidance.check` without calling any start `"expected"` ([D-TW73](#D-TW73)), and cover the
+   `session_relaunch` case in `TestDrainUnrequestedStartRule`.
 3. **Slice 3 - Pack mirror and reference update** (`yolo-packs/tillr/` via `just pack-sync`,
    [`docs/reference/tillr-restart.md`](../reference/tillr-restart.md), `docs/design/tillr-watch.md`;
    follows Slices 1 and 2): mirror the updated `tillr-drain` source and
@@ -804,7 +806,7 @@ was still live.
 
 ### 5.20 Process left alive under an ended run's scratch directory ([D-TW89](#D-TW89))
 
-Designed, not built. On 2026-11-24 the operator filed alert-rule request `item-request-ccd99e5fbb`
+Built. On 2026-11-24 the operator filed alert-rule request `item-request-ccd99e5fbb`
 ("one rule, one new file, change nothing else") for a process whose command line names a path under
 an ended run's scratch directory while still alive (and not belonging to a live run), then closed it
 before a worker ran because no recorded event or projection tracked live processes by ended-run
@@ -966,7 +968,7 @@ also_notify = ["subscribers"]
   `condition-cleared` if the drain stopped longer than `window` while the leaked process remained
   alive, and would open multiple episodes for one leaked process tree.
 
-#### Follow-up build items *(designer's decision)*
+#### Implemented build items *(designer's decision)*
 
 1. **Build item 1 - Record `drain.run-scratch-process` in `tillr-drain` (the event):** register
    `drain.run-scratch-process` in `tools/tillr-drain/drain/`, scan `l.procRootPath()` once per
@@ -1018,11 +1020,12 @@ unmarked events are cut first and the cut is counted in the bundle ([D-TW19](#D-
 
 ### 6.3 Mode A: Mechanical answers inside `tillr` and non-wasting drain triage ([D-TW7](#D-TW7), [OQ-TW2](#OQ-TW2), [OQ-TW4](#OQ-TW4))
 
-Mode A would have the drain answer some alerts itself by dispatching a triage seat. Two owner
-rulings bound it. No rule executes a remedy ([OQ-TW2](#OQ-TW2)). Every alert goes to the foreground
-agent, and seat dispatch is designed separately ([OQ-TW4](#OQ-TW4)) in
-[`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md). Until that is built, Mode A does not
-exist and the drain dispatches nothing in response to an alert.
+Mode A is built in the separate [alert triage reference](../reference/tillr-alert-triage-seat.md),
+without weakening the watcher boundary. Rules routed to `triage` are investigated by a read-only
+seat outside ordinary build lanes; it may file or link a queue item, or escalate to the operating
+session or owner. It cannot execute a remedy ([OQ-TW2](#OQ-TW2)). Liveness rules still route directly
+to `operator-session`, and receiver-lease fallback delivers triage-routed alerts to waiting watchers
+when no triage receiver is active ([OQ-TW4](#OQ-TW4)).
 
 ### 6.4 Mode B: Persistent, self-registered foreground agent watches ([D-TW8](#D-TW8), [OQ-TW3](#OQ-TW3))
 
@@ -1043,14 +1046,17 @@ already supports; no harness extension is involved ([OQ-TW3](#OQ-TW3), [D-TW11](
 - **Status.** `status` reports an attached owner whose `waiting_since` is null as attached with no
   start time ([D-TW37](#D-TW37)).
 
-Agent watches, the temporary rules an agent registers for itself with `watch add` and removes with
-`watch drop`, are designed and not built ([D-TW8](#D-TW8)).
+Agent watches are built: an agent can `watch add`, `list`, `edit`, and `drop` temporary rules in
+standalone `--state` mode, and the evaluator appends active agent-watch rules to standing rules
+([D-TW8](#D-TW8)). The CLI and state model live in
+[`tools/tillr-watch/agent_watch_cli.go`](../../tools/tillr-watch/agent_watch_cli.go) and
+[`tools/tillr/watch/agent_watch.go`](../../tools/tillr/watch/agent_watch.go).
 
 ### 6.5 How other mechanisms subscribe to the same alerts ([D-TW9](#D-TW9))
 
-Designed, not built. `tillr watch subscribe` would print one JSON object per line for each episode
-transition and keep each consumer's position in a `watch_consumers` table. Until then a consumer
-reads the `watch.alert.*` events from the store, which carry the same information.
+Built. `tillr watch subscribe --consumer <id>` prints one JSON object per episode transition,
+advances the named consumer's durable cursor in `watch_consumers`, and resumes strictly after that
+cursor in either `--store` or `--state` mode ([D-TW9](#D-TW9)).
 
 ### 6.6 Event rules, episodes and `wait` ([D-TW15](#D-TW15))
 
@@ -1081,31 +1087,36 @@ lifecycle commands. All of it is built.
 - **Fingerprint.** `fingerprint` lists names; their values are hashed with SHA-256. It is not
   available on `lag_behind`. `silence --until-change` ends when the hash changes
   ([D-TW32](#D-TW32)).
-- **Lifecycle.** `ack ID --by ACTOR [--note]`, `silence ID (--until | --until-change) [--reason]`,
-  `resolve ID --reason`. A silenced episode reopens with cause `silence-expired` or
-  `fingerprint-changed` ([D-TW33](#D-TW33)).
+- **Lifecycle.** The initial `ack`, `silence`, and `resolve` commands established the condition
+  lifecycle ([D-TW33](#D-TW33)). The later outcome workflow retires prose-only `resolve` and uses
+  `investigate` plus `settle` or a bounded `silence`; a silenced episode still reopens with cause
+  `silence-expired` or `fingerprint-changed`.
 - **Rule store.** `watch_rule_overrides` holds one whole rule per row: `rule_id`, `rule_toml`,
   `set_by`, `set_at` ([D-TW35](#D-TW35)). A pass reads the stored rules twice and uses the second
   read, so an override written during the pass is not half-applied ([D-TW38](#D-TW38)).
 
 ### 6.8 Alert investigation, mandatory outcomes, tracking-item links, and variable-scoped silences ([D-TW64](#D-TW64), [D-TW65](#D-TW65))
 
-Owner ruling: every alert is investigated, and every investigation ends in one of three recorded
-actions.
+Owner ruling: every alert is investigated, and every investigation ends in one recorded settlement
+outcome.
 
-| Outcome | Meaning |
-| :--- | :--- |
-| Silence this instance | The rule is right in general and this instance is understood |
-| Fix the rule | The rule fired on something that is not a problem; change the rule |
-| Fix the fault | The rule is right; file or do the work that removes the cause |
+| Outcome | Meaning | Command |
+| :--- | :--- | :--- |
+| Silence this variable binding | The rule is right in general and this binding is understood | `tillr watch silence` |
+| Fix the rule | The rule fired on something that is not a problem; change the rule | `tillr watch settle --outcome fix-rule` |
+| Fix the fault | The rule is right; file or link the work that removes the cause | `tillr watch settle --outcome fix-fault` |
+| Fix landed elsewhere | The cause was resolved outside this store or by closing a local item; record the external target and reason | `tillr watch settle --outcome external-fix` |
 
 A silence is scoped to the values that made this instance, so the same rule still fires for a
-different subject or a changed condition. `ack --note`, `silence`, `track` and `resolve --reason`
-exist. What is not built: a command that refuses to close an alert without one of the three
-outcomes, and a silence scoped by variable values and not by episode. Who performs the
-investigation is specified in [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md)
-and [`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md); this document owns the episode
-and those own the work ([D-TW65](#D-TW65)).
+different subject or a changed condition. The original `track` and prose-only `resolve` faces were
+superseded by the mandatory outcome workflow. It is built and specified in
+[`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md). `investigate` records
+cause and evidence. The `settle` command accepts exactly `fix-rule`, `fix-fault`, and `external-fix`;
+it rejects `silence`. The separate `silence` command records the `silence` outcome, and every
+durable silence binds a rule, variable values, an open item, and an explicit time or change bound.
+Who performs the investigation is specified there and in
+[`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md); this document owns the
+condition episode and those references own its settlement and work ([D-TW65](#D-TW65)).
 
 ### 6.9 Rule load baselines: judging only events from a rule's first load onward ([D-TW66](#D-TW66))
 
@@ -1117,15 +1128,21 @@ load of the current definition, so a changed rule is distinguishable from an unc
 
 ### 6.10 Tracking an alert cause with an open queue item ([D-TW67](#D-TW67))
 
-When the answer to an alert is a queue item, `tillr watch track ID --item ITEM_ID` links them and
-writes `watch.alert.tracked`. The episode is then acknowledged and stays quiet while the item is
-open, which is the point: the cause has an owner.
+The original `track` command implemented this decision by linking an open queue item and writing
+`watch.alert.tracked`. The graduated workflow retires that unbounded face: `investigate` followed by
+`tillr watch settle --outcome fix-rule|fix-fault --item ITEM_ID` creates the durable alert-item link.
+That settlement covers only the observed instance. The link and the item's open state provide work
+context; they do not suppress a later qualifying instance, which reopens for investigation even
+while the item remains open. A separately recorded, bounded `silence` is the mechanism that
+suppresses matching variable bindings while its open item and time-or-change bound remain in force.
 
-| Case | Item | Condition | Episode |
+| Case | Item / silence | Condition | Episode |
 | :--- | :--- | :--- | :--- |
-| A | open | still holds | stays acknowledged, no new notice |
-| B | landed or closed | still holds | reopens for the foreground: the fix did not work |
-| either | any | cleared | resolves with `condition-cleared`, as an untracked episode does ([D-TW72](#D-TW72)) |
+| settled instance | open, no active silence | same instance still holds | remains settled under its single-instance watermark |
+| new instance | open, no active silence | qualifies after settlement | reopens for investigation; the item is retained as context |
+| suppressed binding | open, active silence | matching observations continue | stays silenced until the item ends, the bound expires, or the fingerprint changes |
+| recurrence | landed or closed | matching observation arrives later | reopens for investigation with a recurrence cause: the linked work did not cover it |
+| cleared | any | no longer holds | condition resolves with `condition-cleared`; settlement and investigation remain independent facts ([D-TW72](#D-TW72)) |
 
 ## 7. Non-Git Workflows and `tillr watch lint`
 
@@ -1162,8 +1179,8 @@ misbehave at run time. It prints one finding per line and exits non-zero on any 
 | `watch-lint-empty-guidance` | A rule has no guidance text |
 | `watch-lint-forbidden-remedy` | A rule names an action to execute |
 
-**What `lint` reads when shipped and repository rules are both present** (designer's decision,
-[D-TW87](#D-TW87); not yet built, and the owner may overturn it):
+**What `lint` reads when shipped and repository rules are both present** (built designer's
+decision, [D-TW87](#D-TW87); the owner may overturn the mechanism):
 
 1. Unless `--no-shipped-rules` is passed, `lint` first loads and checks `tillr`'s embedded
    `tools/tillr-watch/rules/*.toml` (`shipped:rules/<file>.toml`).
@@ -1211,9 +1228,9 @@ code was not read for that row.
 | <a id="D-TW4"></a>**D-TW4** | Rules are declarative data with a total expression grammar and no code. | 2026-11-20 | [§5.1](#51-declarative-rule-schema-d-tw4-oq-tw5) | yes |
 | <a id="D-TW5"></a>**D-TW5** | One unresolved episode per rule and subject. | 2026-11-20 | [§6.1](#61-one-record-per-condition-never-per-pass-the-alert-episode-state-machine-d-tw5) | yes |
 | <a id="D-TW6"></a>**D-TW6** | Each alert carries a timeline bundle of at most 8 KiB. | 2026-11-20 | [§6.2](#62-how-the-receiver-gets-the-items-timeline-with-the-alert-d-tw6) | yes |
-| <a id="D-TW7"></a>**D-TW7** | Mode A triage inside the drain; set aside by the fourth owner ruling above and kept for seat dispatch. | 2026-11-20 | [§6.3](#63-mode-a-mechanical-answers-inside-tillr-and-non-wasting-drain-triage-d-tw7-oq-tw2-oq-tw4) | no |
-| <a id="D-TW8"></a>**D-TW8** | Agents register temporary watches with `watch add`. | 2026-11-20 | [§6.4](#64-mode-b-persistent-self-registered-foreground-agent-watches-d-tw8-oq-tw3) | no |
-| <a id="D-TW9"></a>**D-TW9** | `subscribe` streams transitions as JSON lines, with positions in `watch_consumers`. | 2026-11-20 | [§6.5](#65-how-other-mechanisms-subscribe-to-the-same-alerts-d-tw9) | no |
+| <a id="D-TW7"></a>**D-TW7** | Mode A triage inside the drain; set aside by the original fourth owner ruling, then graduated and built as a separate read-only triage seat. | 2026-11-20 | [§6.3](#63-mode-a-mechanical-answers-inside-tillr-and-non-wasting-drain-triage-d-tw7-oq-tw2-oq-tw4) | yes (graduated) |
+| <a id="D-TW8"></a>**D-TW8** | Agents register, list, edit, and remove temporary watches. | 2026-11-20 | [§6.4](#64-mode-b-persistent-self-registered-foreground-agent-watches-d-tw8-oq-tw3) | yes |
+| <a id="D-TW9"></a>**D-TW9** | `subscribe` streams transitions as JSON lines, with positions in `watch_consumers`. | 2026-11-20 | [§6.5](#65-how-other-mechanisms-subscribe-to-the-same-alerts-d-tw9) | yes |
 | <a id="D-TW10"></a>**D-TW10** | `tillr watch lint` checks a workflow's configuration and runs in the gate. | 2026-11-20 | [§7.2](#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10) | yes |
 | <a id="D-TW11"></a>**D-TW11** | `wait` is the one delivery primitive, the same for every harness. | 2026-11-21 | [§6.4](#64-mode-b-persistent-self-registered-foreground-agent-watches-d-tw8-oq-tw3) | yes |
 | <a id="D-TW12"></a>**D-TW12** | The `alternating_pair` threshold counts observations. | 2026-11-21 | [§5.1](#51-declarative-rule-schema-d-tw4-oq-tw5) | yes |
@@ -1237,7 +1254,7 @@ code was not read for that row.
 | <a id="D-TW30"></a>**D-TW30** | Three projections, `items`, `charter`, `git_refs:`, read once per pass. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes |
 | <a id="D-TW31"></a>**D-TW31** | Named scopes `charter:<name>` and `workflow:<name>`. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | not checked |
 | <a id="D-TW32"></a>**D-TW32** | `fingerprint` is a list of names hashed with SHA-256; `silence --until-change`. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes |
-| <a id="D-TW33"></a>**D-TW33** | `ack`, `silence`, `resolve` semantics; a silence reopens on expiry or fingerprint change. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes |
+| <a id="D-TW33"></a>**D-TW33** | Lifecycle semantics; prose-only `resolve` was later retired for investigated `settle`, while silence still reopens on expiry or fingerprint change. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes (superseded face) |
 | <a id="D-TW34"></a>**D-TW34** | What `status` prints, and the `daemon` loop. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes |
 | <a id="D-TW35"></a>**D-TW35** | `watch_rule_overrides` holds one whole rule per row; `rule list/show/add/tune/reset/export`. | 2026-11-21 | [§6.7](#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27) | yes |
 | <a id="D-TW36"></a>**D-TW36** | The watcher is started with explicit `--store` and `--rules`; a missing path defers attachment. | 2026-11-21 | [§6.4](#64-mode-b-persistent-self-registered-foreground-agent-watches-d-tw8-oq-tw3) | not checked |
@@ -1268,38 +1285,38 @@ code was not read for that row.
 | <a id="D-TW61"></a>**D-TW61** | The linter lives in the engine package, imports the drain's registrations, and runs in the gate's `workflows` check. | 2026-11-22 | [§7.2](#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10) | yes |
 | <a id="D-TW62"></a>**D-TW62** | Progress snapshots from inside a check keep the stalled threshold at 10 minutes. | 2026-11-22 | [§5.9](#59-trunk-proof-lag-and-stalled-heavy-proof-progress-d-tw54) | yes |
 | <a id="D-TW63"></a>**D-TW63** | An item-subject episode closes when its item lands or closes. | 2026-11-22 | [§6.1](#61-one-record-per-condition-never-per-pass-the-alert-episode-state-machine-d-tw5) | yes |
-| <a id="D-TW64"></a>**D-TW64** | Owner: every alert is investigated and ends in a recorded action; silences are scoped to the instance's values. | 2026-11-22 | [§6.8](#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65) | partly: no enforced outcome, no value-scoped silence |
+| <a id="D-TW64"></a>**D-TW64** | Owner: every alert is investigated and ends in a recorded action; silences are scoped to the instance's values. | 2026-11-22 | [§6.8](#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65) | yes |
 | <a id="D-TW65"></a>**D-TW65** | This design owns the episode; the alert-workflow and triage-seat designs own the work. | 2026-11-22 | [§6.8](#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65) | yes |
 | <a id="D-TW66"></a>**D-TW66** | Rule load baselines: a rule judges only events after its first load. | 2026-11-22 | [§6.9](#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66) | yes |
-| <a id="D-TW67"></a>**D-TW67** | `track` links an episode to an open queue item and keeps it quiet while the item is open. | 2026-11-22 | [§6.10](#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67) | yes |
+| <a id="D-TW67"></a>**D-TW67** | Item-linked settlement preserves work context but covers only the observed instance; the original `track` face is superseded by `settle`, and only bounded `silence` suppresses later matching instances. | 2026-11-22 | [§6.10](#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67) | yes (superseded face) |
 | <a id="D-TW68"></a>**D-TW68** | `land-repeated-squash-conflicts`: three in a row; scalar lists render plainly in guidance. | 2026-11-22 | [§5.10](#510-repeated-squash-conflicts-in-a-row-on-one-item-d-tw68) | yes |
 | <a id="D-TW69"></a>**D-TW69** | `drain-backend-closed` at severity `high`, cleared by a successful probe. | 2026-11-22 | [§5.11](#511-backend-closed-by-the-drain-d-tw69) | yes |
 | <a id="D-TW70"></a>**D-TW70** | The progress contract holds in the cached mode of the shard runner. | 2026-11-23 | [§5.9](#59-trunk-proof-lag-and-stalled-heavy-proof-progress-d-tw54) | not checked |
 | <a id="D-TW71"></a>**D-TW71** | `stop_request` and `initial` on `drain.build-started` keep requested starts quiet. | 2026-11-24 | [§5.12](#512-requested-stop-and-start-quiet-on-drain-unrequested-start-d-tw71) | yes |
-| <a id="D-TW72"></a>**D-TW72** | A tracked episode resolves on a cleared condition as an untracked one does. | 2026-11-24 | [§6.10](#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67) | yes |
+| <a id="D-TW72"></a>**D-TW72** | An item-linked episode resolves condition state on a clearing event independently of settlement. | 2026-11-24 | [§6.10](#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67) | yes |
 | <a id="D-TW73"></a>**D-TW73** | Owner: no rule or alert text calls a firing alarm "expected". | 2026-11-22 | [§5.3](#53-which-rules-belong-to-tillr-and-which-stay-with-a-repository-d-tw83) | yes |
 | <a id="D-TW74"></a>**D-TW74** | The guidance of `drain-unrequested-start` says what to check and nothing about normality. | 2026-11-23 | [§5.12](#512-requested-stop-and-start-quiet-on-drain-unrequested-start-d-tw71) | yes |
 | <a id="D-TW75"></a>**D-TW75** | `reopen_when` on `lag_behind`, `acked_seq` on the episode, `failing_checks` on a red proof. | 2026-11-23 | [§5.9](#59-trunk-proof-lag-and-stalled-heavy-proof-progress-d-tw54) | yes |
 | <a id="D-TW76"></a>**D-TW76** | `distinct_by` and `{{distinct_values}}`; `drain-repeated-refusal` at two distinct items. | 2026-11-23 | [§5.13](#513-drain-refusals-across-different-items-with-no-landing-between-them-d-tw76) | yes |
-| <a id="D-TW77"></a>**D-TW77** | A rule for a fixer-held item starting a new attempt; `after` and `reset` on `predicate_match`. | 2026-11-23 | [§5.14](#514-item-held-by-a-trunk-fixer-starting-a-new-attempt-instead-of-gating-its-kept-candidate-d-tw77) | no |
-| <a id="D-TW78"></a>**D-TW78** | Rules for overlapping and slow base replays; 50-minute threshold. | 2026-11-24 | [§5.15](#515-overlapping-and-slow-base-replays-d-tw78) | partly: events only |
-| <a id="D-TW79"></a>**D-TW79** | A rule for a gate started on a proved fixer; any-field `group_by`, `keep_on_terminal_item`. | 2026-11-24 | [§5.16](#516-gate-started-for-a-trunk-fixer-the-drain-has-already-proved-d-tw79) | no |
-| <a id="D-TW80"></a>**D-TW80** | A projection-only `predicate_match` for a fixer still queued under a green proof. | 2026-11-23 | [§5.17](#517-trunk-fixer-still-queued-after-a-green-proof-passed-its-checks-d-tw80) | no |
-| <a id="D-TW81"></a>**D-TW81** | Per-process CPU samples and a `for_each` rule over them. | 2026-11-24 | [§5.18](#518-sustained-cpu-usage-over-half-a-core-in-tillr-watch-wait-or-tillr-view-serve-d-tw81) | partly: event only |
-| <a id="D-TW82"></a>**D-TW82** | Designer (answering a 2026-11-24 consumer-repository operator request; not an owner ruling): `tillr-drain` records `session_id`, `loop_owner` and `.present` lease before `publishDrainBuild`, sets `session_relaunch` and `prior_domain` on `drain.build-started` when a dead prior foreign process domain ended without `stop == "fault"` (with pre-upgrade `drain_sessions` stale-heartbeat fallback), and `drain-unrequested-start` adds `not (event.session_relaunch == true)`. | 2026-11-25 | [§5.19](#519-session-relaunch-provenance-on-drain-unrequested-start-d-tw82) | no |
+| <a id="D-TW77"></a>**D-TW77** | A rule for a fixer-held item starting a new attempt; `after` and `reset` on `predicate_match`. | 2026-11-23 | [§5.14](#514-item-held-by-a-trunk-fixer-starting-a-new-attempt-instead-of-gating-its-kept-candidate-d-tw77) | yes |
+| <a id="D-TW78"></a>**D-TW78** | Rules for overlapping and slow base replays; 50-minute threshold. | 2026-11-24 | [§5.15](#515-overlapping-and-slow-base-replays-d-tw78) | yes |
+| <a id="D-TW79"></a>**D-TW79** | A rule for a gate started on a proved fixer; any-field `group_by`, `keep_on_terminal_item`. | 2026-11-24 | [§5.16](#516-gate-started-for-a-trunk-fixer-the-drain-has-already-proved-d-tw79) | yes |
+| <a id="D-TW80"></a>**D-TW80** | A projection-only `predicate_match` for a fixer still queued under a green proof. | 2026-11-23 | [§5.17](#517-trunk-fixer-still-queued-after-a-green-proof-passed-its-checks-d-tw80) | yes |
+| <a id="D-TW81"></a>**D-TW81** | Per-process CPU samples and a `for_each` rule over them. | 2026-11-24 | [§5.18](#518-sustained-cpu-usage-over-half-a-core-in-tillr-watch-wait-or-tillr-view-serve-d-tw81) | yes |
+| <a id="D-TW82"></a>**D-TW82** | Designer (answering a 2026-11-24 consumer-repository operator request; not an owner ruling): `tillr-drain` records `session_id`, `loop_owner` and `.present` lease before `publishDrainBuild`, sets `session_relaunch` and `prior_domain` on `drain.build-started` when a dead prior foreign process domain ended without `stop == "fault"` (with pre-upgrade `drain_sessions` stale-heartbeat fallback), and `drain-unrequested-start` adds `not (event.session_relaunch == true)`. | 2026-11-25 | [§5.19](#519-session-relaunch-provenance-on-drain-unrequested-start-d-tw82) | yes |
 | <a id="D-TW83"></a>**D-TW83** | Designer (no owner ruling on mechanism; owner may overturn): of the 33 `.toml` files (36 rules) in `config/tillr/watch/`, 32 files (35 rules) watch `tillr`'s own behavior and ship with `tillr` (`34` `core`, plus `trunk-proof-lag` moved to `charter:git-landing`); `drain-pi-build-stale.toml` watches repository-specific `pi`-fork artifacts and stays only in that repository's `config/tillr/watch/`. | 2026-11-25 | [§5.3](#53-which-rules-belong-to-tillr-and-which-stay-with-a-repository-d-tw83) | yes |
 | <a id="D-TW84"></a>**D-TW84** | Designer (no owner ruling on mechanism; owner may overturn): canonical shipped rules live in `tools/tillr-watch/rules/*.toml`, mirrored by `just pack-sync` into `yolo-packs/tillr/files/local/share/tillr/tillr-watch/rules/*.toml` and embedded via `//go:embed`, with `*.toml` and `*.json` added to pack launcher input hashing. | 2026-11-25 | [§4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87) | yes |
 | <a id="D-TW85"></a>**D-TW85** | Designer (no owner ruling on mechanism; owner may overturn): a consumer's optional `<root>/config/tillr/watch/*.toml` adds rules via `[[rule]]`, patches leaf keys of shipped rules via `[[override]]`, or replaces a shipped rule in full via `[[rule]]` with the same `id`; duplicate `id`s within the repository layer or `[[override]]` on a non-shipped `id` are refused. | 2026-11-25 | [§4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87) | yes |
 | <a id="D-TW86"></a>**D-TW86** | Designer (no owner ruling on mechanism; owner may overturn): runtime precedence is `shipped` (`source=shipped`) < repository files (`source=file`) < `watch_rule_overrides` (`source=store`); `--rules` becomes optional (inferring `<root>` from `--root` or `<root>/.tillr/<file>`), explicit `--rules` still layers over shipped rules unless `--no-shipped-rules` is given, and charter scope is checked before requiring `--root` or reading `git_refs:`. | 2026-11-25 | [§4.3](#43-shipped-rules-pack-delivery-and-repository-overrides-d-tw83-to-d-tw87) | yes |
 | <a id="D-TW87"></a>**D-TW87** | Designer (no owner ruling on mechanism; owner may overturn): `tillr watch lint` validates shipped rules (unless `--no-shipped-rules`), validates repository `[[rule]]` and `[[override]]` files, merges by `id` attributing overridden entries to the repository file, and runs workflow and charter cross-checks over the merged set. | 2026-11-25 | [§7.2](#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10) | yes |
 | <a id="D-TW88"></a>**D-TW88** | Designer (no owner ruling on mechanism; owner may overturn): land the shipped-and-repository rule split in three slices - library layering and lint merge, embedded rules and pack launcher stamp, then duplicate removal and cross-reference updates - so consumer repositories have no flag day. | 2026-11-25 | [§10](#10-build-slices-for-shipped-and-repository-watch-rules) | yes |
-| <a id="D-TW89"></a>**D-TW89** | Designer (answering a 2026-11-24 operator request; not an owner ruling, and the owner may overturn it): `tillr-drain` records state-change `drain.run-scratch-process` events (`session_id`, `run_id`, `item_id`, `lane_id`, `scratch_dir`, `live_count`, `process_keys`, `process_summary`, `processes`) from 1-minute `/proc` scans for live non-zombie processes naming an ended run's scratch directory (excluding live runs on `lanes`, `read_only_runs`, in-flight `Loop` runs and `/proc/<pid>/environ`), and `drain-run-scratch-process-live` uses unwindowed `predicate_match` grouped by `run_id` (`match = 'event.live_count > 0'`, `clear_when = 'event.live_count == 0'`, `fingerprint = ["process_keys"]`), built in two follow-up items (the event, then the rule). | 2026-11-25 | [§5.20](#520-process-left-alive-under-an-ended-runs-scratch-directory-d-tw89) | no |
+| <a id="D-TW89"></a>**D-TW89** | Designer (answering a 2026-11-24 operator request; not an owner ruling, and the owner may overturn it): `tillr-drain` records state-change `drain.run-scratch-process` events (`session_id`, `run_id`, `item_id`, `lane_id`, `scratch_dir`, `live_count`, `process_keys`, `process_summary`, `processes`) from 1-minute `/proc` scans for live non-zombie processes naming an ended run's scratch directory (excluding live runs on `lanes`, `read_only_runs`, in-flight `Loop` runs and `/proc/<pid>/environ`), and `drain-run-scratch-process-live` uses unwindowed `predicate_match` grouped by `run_id` (`match = 'event.live_count > 0'`, `clear_when = 'event.live_count == 0'`, `fingerprint = ["process_keys"]`), built in two follow-up items (the event, then the rule). | 2026-11-25 | [§5.20](#520-process-left-alive-under-an-ended-runs-scratch-directory-d-tw89) | yes |
 
 ## 10. Build Slices for Shipped and Repository Watch Rules
 
-These slices are the designer's plan ([D-TW88](#D-TW88); not built, and the owner may overturn
-them). Each slice lands green on its own and leaves rolling pack consumers working before and after
-they delete their duplicate rule files.
+These slices are the completed designer plan ([D-TW88](#D-TW88); the owner may overturn the
+mechanism). Each slice landed separately and kept rolling pack consumers working while duplicate
+repository rule files were removed.
 
 | Slice | Scope | Verification |
 | :--- | :--- | :--- |
