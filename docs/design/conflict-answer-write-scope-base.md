@@ -1,16 +1,16 @@
 ---
 title: "Prevent conflict-answer write_scope from diffing a sibling objector head"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-08
-updated: 2026-12-08
+stage: BUILT
+stage-since: 2026-12-22
+updated: 2026-12-22
 tags:
   - tillr
   - drain
   - conflict-answer
   - write-scope
   - design
-summary: "Binds conflict-answer@v1 worker_session.node_base_sha to the commit actually checked out in the node worktree, and guards post-node write_scope diffing and conflict-answer settlement so a non-ancestor nodeBase (such as a sibling objector_head_sha) cannot trigger false boundary-scope-escape refusals."
+summary: "The landed conflict-answer@v1 implementation binds worker_session.node_base_sha to the checked-out node commit and guards post-node write_scope diffing and settlement so a non-ancestor nodeBase cannot trigger false boundary-scope-escape refusals. All planned caw1 work landed in 022152fbed7131633e22c1e553ae1bb26ce340c4."
 depends-on:
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/gate-non-ancestor-precondition.md
@@ -20,7 +20,7 @@ vantage:
 
 # Prevent `conflict-answer` `write_scope` from diffing a sibling objector head
 
-**Status:** 2026-12-08. Decided; implementation has not started. Verified against `083b3e65ef80`. [`D-CAW1`](#D-CAW1) through [`D-CAW4`](#D-CAW4) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from Flapboard `` and the existing [`tools/tillr-drain`](../../tools/tillr-drain/) conflict-answer and boundary-fence contracts), not owner rulings; the owner may overturn any of them. The implementation slice (`caw1`) lives in [`conflict-answer-write-scope-base-plan.md`](./conflict-answer-write-scope-base-plan.md).
+**Status:** Built on `main` at `022152fbed7131633e22c1e553ae1bb26ce340c4` (2026-12-15). The `caw1` implementation landed with its regression coverage and synced pack mirror; zero build tasks remain. The original diagnosis was verified against `083b3e65ef80` on 2026-12-08, and this document was re-verified against base `3537bed9b836829a43a22f16795490721fc858ee` on 2026-12-22. [`D-CAW1`](#D-CAW1) through [`D-CAW4`](#D-CAW4) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from Flapboard `` and the existing [`tools/tillr-drain`](../../tools/tillr-drain/) conflict-answer and boundary-fence contracts), not owner rulings; the owner may overturn any of them. The completed implementation slice is recorded in [`conflict-answer-write-scope-base-plan.md`](./conflict-answer-write-scope-base-plan.md).
 
 > **In short.** When `tillr-drain` runs a `conflict-answer@v1` `answer` node on a worktree checked out at `base_sha`, an earlier sibling `objector_head_sha` can still be recorded as `Decision.NodeBaseSHA` / `worker_session.node_base_sha` or substituted directly during settlement. Post-node `write_scope` diffing then compares `objector_head_sha..head_sha` across sibling commits, observes the inverse of the objector's out-of-scope edits, falsely refuses the run as `node answer: boundary-scope-escape`, and propagates the bad `nodeBase` into the returned `WorkerSession` for the next attempt. Binding `node_base_sha` to the actual checked-out commit at planning/staging and guarding every post-node diff and settlement site against non-ancestor bases closes the defect permanently.
 
@@ -110,13 +110,13 @@ In `fenceDiffBase` (`tools/tillr-drain/drain/loop.go`), when `c.BaseSHA != ""` a
 
 ## 4. Verification, invariants, and rollout (`D-CAW4`)
 
-- **Single cohesive slice (`caw1`):** All changes live in `tools/tillr-drain` (`internal/planner/plan.go`, `drain/loop.go`, `drain/workflow.go`, and existing `*_test.go` files) plus the `just pack-sync` mirror in `yolo-packs/tillr/`.
+- **Single cohesive slice (`caw1`), landed:** `022152fbed7131633e22c1e553ae1bb26ce340c4` changed `tools/tillr-drain` (`internal/planner/plan.go`, `drain/loop.go`, `drain/workflow.go`, `drain/owner_question.go`, and existing `*_test.go` files) plus the `just pack-sync` mirror in `yolo-packs/tillr/`.
 - **Invariants:**
   - Starting `conflict-answer@v1` on `base_sha` records `worker_session.node_base_sha == base_sha`; starting on `objector_head_sha` records `worker_session.node_base_sha == objector_head_sha`.
   - A sibling `BlockConflict.ObjectorHeadSHA` that modified an out-of-scope file never causes `changeFenceEscapeAt`, `settleNodeFormat`, `settleConflictAnswerMechanical`, or `settle` to diff `objector_head_sha..head_sha` or refuse with `boundary-scope-escape`.
   - A real out-of-scope edit committed by the `answer` node itself is still refused with `boundary-scope-escape`, and the persisted `WorkerSession` records the true ancestor `nodeBase`.
   - `TestArchitecture` in `tools/tillr-drain` remains green (no new domain `.go` file in `tools/tillr-drain/drain/`).
-- **Regression tests:** Add targeted regression tests in `tools/tillr-drain/drain/` (and planner unit coverage in `tools/tillr-drain/internal/planner/` if warranted) where `conflict-answer@v1` `answer` starts on `base_sha`, `BlockConflict.ObjectorHeadSHA` is a sibling child commit touching an out-of-scope file, and the `answer` node commits an in-scope file: assert `NodeBaseSHA == base_sha`, no `boundary-scope-escape` refusal, and clean settlement.
+- **Regression tests, landed:** `tools/tillr-drain/drain/conflict_answer_stale_objector_test.go` now covers `conflict-answer@v1` `answer` starting on `base_sha` while `BlockConflict.ObjectorHeadSHA` is a sibling child commit touching an out-of-scope file. The tests assert `NodeBaseSHA == base_sha`, no `boundary-scope-escape` refusal for an in-scope answer, clean settlement, and continued refusal for a genuine answer-owned out-of-scope edit.
 
 ---
 
