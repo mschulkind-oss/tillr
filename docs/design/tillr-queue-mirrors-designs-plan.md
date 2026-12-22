@@ -2,11 +2,11 @@
 title: "The queue mirrors the roadmap's outstanding designs - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - tillr-queue-mirrors-designs.md
-summary: "Six-task implementation plan (qm1–qm6) for the remaining work in tillr-queue-mirrors-designs.md surveyed at 4f50c4f5: pre-landing task path validation (D-QM24) in tillr-item (qm1) and tillr-drain (qm2), operational surface parity for icebox parked class, why ordering, sync companion-plan counts, and waiting quiet states (qm3), retiring the last live HTML item block with unfenced-comment gate refusal and packdocs cleanup (qm4), deleting tillr-item's HTML comment scanner and obsolete plumbing (qm5), and deleting drain/view retirement and residue plumbing plus graduating the design to BUILT (qm6)."
+summary: "Six-task implementation plan for the remaining Slice 5 cutover and the completed work it rests on: cancel the superseded path-rule tasks, record the landed operational parity, retire the final live declaration and its one-way guard, delete item- and drain-side comment machinery without leaving a broken dependency between commits, then remove residue plumbing and graduate the design."
 vantage:
   status-chip: true
 ---
@@ -14,107 +14,110 @@ vantage:
 # The queue mirrors the roadmap's outstanding designs - implementation plan
 
 **Design:** [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md)
-**Design stamped at:** `bbc75e1ca09247fd565c4efa0f66b2305877f81e`
-**Tree surveyed at:** `4f50c4f5` (2026-12-02)
+**Design stamped at:** `5e23a4b0a0cdccecfe02c81b5b28e41c3fb32c34`
+**Tree surveyed at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`qm1` through `qm6`), item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-QM4`](./tillr-queue-mirrors-designs.md#decision-ledger)–[`D-QM24`](./tillr-queue-mirrors-designs.md#decision-ledger)) translating the remaining unbuilt slices of [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md). Every owner question in the parent design is settled (`D-QM1`–`D-QM3`, `D-QM23`, [`OQ-QM1`](./tillr-queue-mirrors-designs.md#OQ-QM1)–[`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3)), so all six tasks carry `Waits on questions: none` and are immediately dispatchable.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every remaining task cut, local identifier, seat, dependency edge, verification command, and acceptance criterion below is a designer's decision translating the remaining Slice 5 work in [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md). Every owner question in the parent design is settled, so no active task waits on a question.
 
-Sequential `After:` edges (`qm1 -> qm2 -> qm3 -> qm4 -> qm5 -> qm6`) keep commits small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)), ensure Slice 5's HTML-comment removal lands after pre-landing path validation and surface parity, and avoid concurrent-lane collisions on `tools/tillr/buildstamp/support-revision` and `yolo-packs/tillr/`.
+The `After:` chain preserves the cutover's safety order: the last live declaration is removed in the same candidate that installs the durable refusal, item-side scanning and every drain caller of its retirement API are deleted together, and only then can residue and view plumbing be removed and the design graduated. Work under `tools/tillr*` includes its `yolo-packs/tillr/` mirror and runs `just format` and `just pack-sync` in the landing commit.
 
-## Ground truth on `HEAD` (`4f50c4f5`)
+## Ground truth on `HEAD`
 
-Most of Slices 1 through 4 are already built on `HEAD`:
+Slices 1 through 4 are built. Their implementation is visible in `tools/tillr-item/item/sync_design.go`, `companion_plan.go`, `companion_sync.go`, and the corresponding drain and view surfaces. The earlier plan tasks resolve as follows:
 
-- **Slice 1 (`D-QM1`, `D-QM2`, `D-QM4`, `D-QM5`, `D-QM12`, `D-QM23`, [`OQ-QM2`](./tillr-queue-mirrors-designs.md#OQ-QM2), [`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3)):** Built (`f9f5129a`, `7aa1b377`) in [`tools/tillr/vantage/vantage.go`](../../tools/tillr/vantage/vantage.go), [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go), and [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go).
-- **Slice 2 ([`OQ-QM1`](./tillr-queue-mirrors-designs.md#OQ-QM1), `D-QM10`, `D-QM11` piece parking, `D-QM16`–`D-QM19`):** Built (`c3aa9b2a`) in [`tools/tillr-item/item/companion_plan.go`](../../tools/tillr-item/item/companion_plan.go), [`tools/tillr-item/item/companion_sync.go`](../../tools/tillr-item/item/companion_sync.go), and [`tools/tillr-item/item/question_waits.go`](../../tools/tillr-item/item/question_waits.go).
-- **Slice 3 (`D-QM6`, `D-QM7` reopening):** Built in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) and [`tools/tillr-item/item/state.go`](../../tools/tillr-item/item/state.go), reopening finished `item-design-*` rows with `MoveReceipt{By: "tillr-item/sync", reopenFinished: true}` and calling `WithdrawVerdicts`.
-- **Core Slice 4 (`D-QM8`, `D-QM13`, `D-QM19` `BUILT` stamping, `D-QM20`):** Built in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) (`decidedDesignState`, `ReasonWaitsOnPieces`), [`tools/tillr-drain/drain/node_brief.go`](../../tools/tillr-drain/drain/node_brief.go) (companion-plan `plan` run and completion-pass `BUILT` stamping), [`tools/tillr-drain/drain/workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go) (`stampMirroredDesignBuiltOnNoChange`), [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go) (`applyQuestionHolds`), [`tools/tillr-view/question_rollup.go`](../../tools/tillr-view/question_rollup.go), and [`tools/tillr-drain/internal/designsettle/check_plan.go`](../../tools/tillr-drain/internal/designsettle/check_plan.go) (`ValidateCompanionPlans` pre-gate structural check).
+- `qm1` and `qm2` originally added the `plan-task-missing-path` rule and drain-side path validation. Their commits (`2fd67b4e`, `e9604b8e`) landed, but `488114e7` removed the brittle path-rule machinery. [`D-QM24`](./tillr-queue-mirrors-designs.md#decision-ledger) now defines the surviving structural/current-tree companion-plan validation. These two historical tasks are cancelled rather than re-filed on a cold store.
+- `qm3` landed as `3bce1f67`: `icebox` has the `parked` hold class, `why` puts design holds first, sync reports mirrored roadmaps and companion-plan counts, and waiting renders parked and quiet states.
+- Slice 5 remains unbuilt. [`docs/design/tillr-autoqa.md`](./tillr-autoqa.md) still carries the final live item declaration. `tools/tillr-item` still scans item comments through `docshare` and `parseItemBlocks`; `tools/tillr-drain` still performs post-landing retirement; `tools/tillr-view` still reports comment residue; `packdocs` still neutralizes directives; and the deny-list still protects `item-declaration`.
+- [`OQ-PR9`](../tillr/decision-provenance-review.md#OQ-PR9) is settled to Icebox-only parking, but `parkedSections` and legacy intake helpers still include `Exploration`. That drift belongs to the same cutover.
 
-What remains unbuilt on `HEAD` is covered by `qm1` through `qm6`:
-
-1. **Pre-landing task path validation (`D-QM24`):** `CheckCompanionPlan` in [`tools/tillr-item/item/companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) validates `plan-has-question` and `plan-task-invalid` only; `plan-task-missing-path`, `--trunk <ref>`, `SyncNote.Path`, `BUILT`/`GRADUATED`/`SUPERSEDED` skip, and `landCandidate` live-trunk re-validation against `observeTrunk` are absent (`rg -n 'plan-task-missing-path' tools/` returns nothing).
-2. **Operational surface parity (`D-QM11`, `D-QM14`):** `"icebox"` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) still uses class `"needs you"` instead of `"parked"`; `SyncText` in [`tools/tillr-item/item/sync.go`](../../tools/tillr-item/item/sync.go) omits companion-plan counts (`DECIDED` vs `SKETCH`) and mirrored roadmaps; and [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go) does not report `parked N` separately or the three quiet states.
-3. **Slice 5 (`D-QM3`, `D-QM15`, `D-QM17` packdocs, `D-QM21`, `D-QM22`):** One live unfenced HTML item block remains in [`docs/design/tillr-autoqa.md`](./tillr-autoqa.md) (`item-design-autoqa-slices`, which only asks for the design to be cut into build items); [`tools/tillr-item/docshare/`](../../tools/tillr-item/docshare/), `parseItemBlocks`, `retire.go`, `owner_question.go`, `prose.go`, `prose_rewrite.go`, `design_without_item.go`, `reconcile.go`, `drain/retire.go`, `packdocs` directive neutralization, `item-declaration` in [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json), `roadmap_sections.go`'s `<!-- tillr:` allowance, and `stale_doc_blocks`/`unshared_open` residue plumbing remain in the tree.
+The remaining tasks are sequential because removing the scanner before its last input and one-way refusal are in place would lose live work, and drain/view residue deletion depends on the item-side reader being gone.
 
 ## Shared repository constraints and traps
 
-1. **`tillr-drain` architecture bounds (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)).** Tasks `qm2`, `qm3`, `qm4`, `qm5`, and `qm6` touch `tools/tillr-drain` and must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`: add **no** new domain `.go` file directly in `tools/tillr-drain/drain/` (place new drain helpers in `tools/tillr-drain/internal/<pkg>`), keep `*_bridge.go` / `*_aliases.go` wrappers in `drain/` to at most 10 lines, and keep `struct Loop` within its ceilings (`maxLoopFields = 159`, `maxLoopMutexes = 26`).
-2. **Pack mirror, Go formatting, and `tillrdocs` (`just format` and `just pack-sync`).** Stage newly created files first, run `just format`, and run `just pack-sync` so `yolo-packs/tillr/files/local/share/tillr/` and `tools/tillr/buildstamp/support-revision` match `tools/` in the same commit. Never add a Markdown flag table or indented `--flag` option list to any `tools/*/README.md` (`CheckNoFlagTable` in [`tools/tillr/tillrdocs/tillrdocs.go`](../../tools/tillr/tillrdocs/tillrdocs.go)).
-3. **Neutral helpers currently hosted in `tools/tillr-item/docshare/`.** `docshare.Document`, `docshare.Fence`, `docshare.ReadTracked`, `docshare.TrackedPaths`, `docshare.IsCommentItem`, and `docshare.SubdirectoryError` are imported by [`tools/tillr-item/item/`](../../tools/tillr-item/item/), [`tools/tillr-drain/internal/docintake/`](../../tools/tillr-drain/internal/docintake/), and [`tools/tillr-view/`](../../tools/tillr-view/). Move those non-comment helpers before deleting `tools/tillr-item/docshare/` in `qm5`.
-4. **`item-declaration` guard vs. removing [`tillr-autoqa.md`](./tillr-autoqa.md)'s block.** [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json)'s `item-declaration` rule refuses edits that remove unfenced HTML item blocks; `qm4` removes `item-design-autoqa-slices` from [`docs/design/tillr-autoqa.md`](./tillr-autoqa.md) in the same commit that replaces `item-declaration` with the one-way gate refusal of unfenced `<!-- tillr:` comments.
-5. **`TestRealQuestionIndexReaderRefusesToRunUnderGoTest`.** New `tillr-item` or `tillr-drain` tests exercising sync or question index reads must pass an explicit `SyncInput.Index` (`vantage.ParseIndex`) or stub `QuestionsCmd` rather than invoking `uvx` under `go test`.
-6. **Companion stamp stability.** Tasks `qm1` through `qm5` must **not** edit [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md); Task `qm6` graduates both [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md) and this plan to `stage: BUILT` (`status: implemented`), updates the Decision Ledger `Built` marks, and refreshes `**Design stamped at:**` in the same commit.
+1. Work under `tools/tillr*` runs `just format` and `just pack-sync` in the same commit. Stage newly created files before formatting.
+2. Do not edit or remove an item directive before the same candidate enforces the replacement one-way rule. The current `item-declaration` deny-list entry deliberately blocks that edit until `qm4` replaces it.
+3. `tools/tillr-item/docshare` currently also hosts neutral Markdown readers. Move only those neutral readers before deleting the package; keep no comment-scanning API behind a renamed package.
+4. Do not delete `RetireItemBlock` in an item-side commit while any drain package still calls it. The task that removes the API must also remove all production callers and compile `tools/tillr-drain/drain`.
+5. Do not add a new top-level domain file in `tools/tillr-drain/drain/`: pass `TestArchitecture` and place neutral helpers in an internal package or an existing bridge alias.
+6. `tillr item sync` remains a store-only reconciliation. It never edits Markdown; the build tasks delete legacy store import machinery rather than replacing it with another Markdown scanner.
+7. Tasks use targeted verification. Leave package-wide and landing gate regressions to the landing gate.
+8. Tasks `qm1` through `qm5` must not edit [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md); `qm6` graduates both documents and refreshes this plan's design blob stamp after the design edit.
 
 ## Tasks
 
-### Task qm1: Add `plan-task-missing-path` validation and `--trunk` to `CheckCompanionPlan`
+### Task qm1: Add and exercise the original companion-plan path rule
 
-- **Seat:** build
-- **Workflow:** planned-build@v1
+The original implementation task is retained only as history for the already-landed wave.
+
 - **After:** none
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-item test ./... -run 'CheckPlan|CompanionPlan|MissingPath' && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** [`tools/tillr-item/item/sync.go`](../../tools/tillr-item/item/sync.go) adds `Path string` (`json:"path,omitempty"`) to `SyncNote`, and [`tools/tillr-item/item/companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) defines `ruleTaskMissingPath = "plan-task-missing-path"` and updates `CheckCompanionPlan` (plus an options variant supporting a trunk tree ref and optional candidate-added paths / finished-task skip list) to skip `SKETCH`, `DESIGN`, `BUILT`, `GRADUATED`, and `SUPERSEDED` plans while running `plan-task-missing-path` on every non-cancelled `### Task` of a `DECIDED` plan ([Section 7.4](./tillr-queue-mirrors-designs.md#74-pre-landing-task-path-validation-d-qm24), `D-QM24`).
-  - **c2:** Path extraction and created-vs-existing classification in [`tools/tillr-item/item/companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) collect repository-relative paths from `- **Creates:**`, `- **Paths:**`/`Writes`/`Scope`/`Allowed paths`, relative Markdown links, and whitespace-free inline code spans containing `/` (ignoring fenced code blocks, `- **Verify:**`, `- **Waits on questions:**`, `- **Cancelled by ruling:**`, URLs, globs/placeholders, `refs/...`, domain-prefixed module paths, and suffix-matched shorthands), exclude paths declared created by the task or any transitive `- **After:**` predecessor, and emit deduplicated `SyncNote` findings with `File`, `Heading`, `Line`, `ItemID`, `Path`, `Rule: "plan-task-missing-path"`, and `Message`.
-  - **c3:** [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go) adds optional `--trunk <ref>` alongside `--check-plan <plan.md>` without opening `.tillr/state.db`, [`tools/tillr-item/check_plan_test.go`](../../tools/tillr-item/check_plan_test.go) and unit tests in `tools/tillr-item/item/` cover missing paths, `- **Creates:**` / `(new)` / creation-wording exclusions, transitive `After:` predecessor creations, cancelled tasks, `BUILT` skip, and `--trunk <ref>`, and `just format` + `just pack-sync` pass.
-
-### Task qm2: Run companion-plan path validation before gate and in `landCandidate`
-
 - **Seat:** build
-- **Workflow:** planned-build@v1
+- **Waits on questions:** none
+- **Cancelled by ruling:** `tillr-queue-mirrors-designs.md#D-QM24` - the brittle `plan-task-missing-path` rule was removed in `488114e7`; the surviving structural/current-tree validator is built.
+- **Criteria:**
+  - **c1:** No new piece is filed for this historical task; `D-QM24` records the current validation contract.
+
+### Task qm2: Exercise the original drain-side path validation
+
+The original drain integration accompanied the removed path rule and is not current work.
+
 - **After:** qm1
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/designsettle ./drain -run 'CompanionPlan|ValidateCompanion|CheckPlan|MissingPath' && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** [`tools/tillr-drain/internal/designsettle/check_plan.go`](../../tools/tillr-drain/internal/designsettle/check_plan.go) updates `ValidateCompanionPlans` (and adds a trunk-tip parameter for `landCandidate`) to validate candidates that create a `DECIDED` `*-plan.md`, promote a `*-plan.md` to `DECIDED`, or modify `## Tasks` on a `DECIDED` `*-plan.md` (skipping `**Design stamped at:**`-only refreshes and tasks already in a finished state in `.tillr/state.db`), overlaying paths added in `base_sha..head_sha` onto the trunk tip tree ([Section 7.4](./tillr-queue-mirrors-designs.md#74-pre-landing-task-path-validation-d-qm24), `D-QM24`).
-  - **c2:** [`tools/tillr-drain/drain/designsettle_bridge.go`](../../tools/tillr-drain/drain/designsettle_bridge.go) and [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) run companion-plan path validation both before the gate and inside `landCandidate` against `observeTrunk`'s live trunk tip, returning any `plan-task-missing-path` (or structural) findings uncounted via `RefusalFence` to the warm `plan` session without re-running the gate when paths remain valid.
-  - **c3:** Tests in `tools/tillr-drain/internal/designsettle/` and `tools/tillr-drain/drain/` cover stale-path refusal before the gate, live-trunk deletion caught in `landCandidate` returning via `RefusalFence`, `**Design stamped at:**`-only refresh skip, and finished-task skip; `TestArchitecture`, `just format`, and `just pack-sync` pass.
-
-### Task qm3: Align `icebox` parked class, `why` order, `sync` counts, and quiet states
-
 - **Seat:** build
-- **Workflow:** planned-build@v1
+- **Waits on questions:** none
+- **Cancelled by ruling:** `tillr-queue-mirrors-designs.md#D-QM24` - candidate/head validation remains only for the surviving companion-plan structural checks.
+- **Criteria:**
+  - **c1:** No new piece is filed for this historical task; `ValidateCompanionPlans` continues to validate the current rule set.
+
+### Task qm3: Align parked holds and operational reporting
+
+The operational parity work landed in `3bce1f67` and remains in the plan as completed evidence.
+
 - **After:** qm2
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./holdrules ./drain -run 'Icebox|Why|Waiting|HoldRule' && go -C tools/tillr-item test ./item -run 'SyncDesign|CompanionPlanSync|SyncText' && go -C tools/tillr-view test . -run 'Waiting|TestWaitingEveryDrainReasonHasARule' && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) and [`tools/tillr-drain/contract/holds/hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json) classify `"icebox"` as `"parked"` with mover `"owner; move ..."` (`D-QM11`), and [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go) orders document holds (`icebox`, `question-open`/`questions-unknown`, `waits-on-pieces`) ahead of loop-wide holds (such as `trunk-broken`) for `item-design-*` items with `<who>; <act>` movers ([Section 6](./tillr-queue-mirrors-designs.md#6-the-icebox), [Section 9](./tillr-queue-mirrors-designs.md#9-what-the-owner-sees), `D-QM14`).
-  - **c2:** [`tools/tillr-item/item/sync.go`](../../tools/tillr-item/item/sync.go) (`SyncReport` and `SyncText`) reports mirrored roadmaps read and companion-plan counts (`DECIDED` plans read vs `SKETCH` plans skipped) on every sync (`D-QM14`).
-  - **c3:** [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go) counts `parked` rows separately in the summary line (`parked N`, excluded from both `owner-waiting` and `drain`) and renders the three quiet states when no active or owner-waiting rows remain (`queue empty: ...`, `nothing draining, nothing needs you; ...`, and `queue state unknown: ...`); targeted tests, `TestArchitecture`, `TestWaitingEveryDrainReasonHasARule`, `just format`, and `just pack-sync` pass.
-
-### Task qm4: Retire last HTML item block, gate unfenced comments, and update `packdocs`
-
 - **Seat:** build
-- **Workflow:** planned-build@v1
+- **Waits on questions:** none
+- **Cancelled by ruling:** `tillr-queue-mirrors-designs.md#D-QM14` - completed by `3bce1f67` on trunk; the criteria are evidence for the remaining Slice 5 tasks, not work to dispatch again.
+- **Criteria:**
+  - **c1:** `icebox` is a `parked` hold; document holds precede loop-wide holds in `why`.
+  - **c2:** Sync reports mirrored roadmaps and companion-plan `DECIDED`/`SKETCH` counts, and waiting renders parked and quiet states.
+
+### Task qm4: Finish Icebox-only parking and retire the last live item declaration
+
+Replace the legacy protected declaration with the durable one-way rule and align the remaining Icebox switch with the settled owner ruling.
+
 - **After:** qm3
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr test ./packdocs ./tillrdocs && go -C tools/tillr-item test ./item -run 'DenyList' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/boundary -run 'DenyList' && go -C tools/gate test . -run 'Roadmap' && go run -C tools/tillr ./cmd/tillr-docs-check && uvx vantage-check docs/design/tillr-autoqa.md docs/reference/tillr-queue-persistence.md docs/design/tillr-intake-paths.md && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** [`docs/design/tillr-autoqa.md`](./tillr-autoqa.md) removes the last live unfenced `<!-- tillr: item id="item-design-autoqa-slices" ... -->` block and its `- **c1:**`..`- **c4:**` checklist (replaced by its mirrored design item per [Section 8.1](./tillr-queue-mirrors-designs.md#81-fate-of-the-existing----tillr-item-----comments-in-docs), `D-QM21`), and [`docs/reference/tillr-queue-persistence.md`](../reference/tillr-queue-persistence.md) plus [`docs/design/tillr-intake-paths.md`](./tillr-intake-paths.md) are amended per [Section 12](./tillr-queue-mirrors-designs.md#12-what-this-supersedes-or-amends).
-  - **c2:** [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json), [`tools/tillr-item/item/deny_list.go`](../../tools/tillr-item/item/deny_list.go), and [`tools/tillr-drain/internal/boundary/deny_list.go`](../../tools/tillr-drain/internal/boundary/deny_list.go) retire `"content": "item-declaration"`, [`tools/gate/roadmap_sections.go`](../../tools/gate/roadmap_sections.go) removes the `<!-- tillr:.* -->` allowance, and [`tools/tillr/tillrdocs/tillrdocs.go`](../../tools/tillr/tillrdocs/tillrdocs.go) (run by the live `tillr-docs` gate check) refuses any unfenced `<!-- tillr:` comment in tracked Markdown under `docs/` while allowing fenced specimens (`D-QM3`, `D-QM22`).
-  - **c3:** [`tools/tillr/packdocs/packdocs.go`](../../tools/tillr/packdocs/packdocs.go) excludes `*-plan.md` files from external workspace snapshots (`D-QM17`) and deletes its `<!-- tillr: ... -->` directive-neutralizing shim (`D-QM22`), with updated tests in [`tools/tillr/packdocs/packdocs_test.go`](../../tools/tillr/packdocs/packdocs_test.go); `TestArchitecture`, `tillr-docs-check`, `vantage-check`, `just format`, and `just pack-sync` pass.
-
-### Task qm5: Delete `tillr-item` HTML comment scanner, `docshare`, `retire`, `prose`, and `reconcile`
-
 - **Seat:** build
-- **Workflow:** planned-build@v1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-item test ./item -run 'Sync|Parking|DenyList' && go -C tools/tillr-drain test ./internal/boundary -run 'DenyList' && go -C tools/gate test . -run 'Roadmap|Comment' && go run -C tools/tillr ./cmd/tillr-docs-check && uvx vantage-check docs/design/tillr-autoqa.md docs/reference/tillr-queue-persistence.md docs/design/tillr-intake-paths.md && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** [`docs/design/tillr-autoqa.md`](./tillr-autoqa.md) removes the sole live unfenced item declaration and its criterion block; its mirrored design item is the replacement. [`docs/reference/tillr-queue-persistence.md`](../reference/tillr-queue-persistence.md) and [`docs/design/tillr-intake-paths.md`](./tillr-intake-paths.md) describe companion plans and `tillr item request`, not live document declarations.
+  - **c2:** The `item-declaration` content entry is removed from [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json) and its request/boundary validators, while `tillr-docs` refuses newly added or retained unfenced `<!-- tillr:` comments under `docs/` and permits fenced specimens. [`tools/gate/roadmap_sections.go`](../../tools/gate/roadmap_sections.go) no longer exempts `<!-- tillr:` lines.
+  - **c3:** [`tools/tillr-item/item/sync.go`](../../tools/tillr-item/item/sync.go) and the drain's roadmap parking parser recognize only Icebox-starting headings as parked, with tests proving an `Exploration` heading is on the active spine. [`D-QM2`](./tillr-queue-mirrors-designs.md#decision-ledger), [`D-QM11`](./tillr-queue-mirrors-designs.md#decision-ledger), and the settled [`OQ-PR9`](../tillr/decision-provenance-review.md#OQ-PR9) agree.
+  - **c4:** `just format` and `just pack-sync` pass; all changed `tools/tillr*` files have matching pack copies.
+
+### Task qm5: Delete item-side HTML comment machinery and every drain caller
+
+Remove the legacy declaration reader only after `qm4` has migrated its last live input and installed the refusal rule. This task owns both the item API deletion and the drain call removal so it cannot land an uncompilable intermediate commit.
+
 - **After:** qm4
-- **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-item test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/docintake && go -C tools/tillr-view test . -run 'Roadmap|Why|Rollup' && go run -C tools/tillr ./cmd/tillr-docs-check && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** Neutral document-reading, fence, and comment-ID helpers (`Document`, `Fence`, `ReadTracked`, `TrackedPaths`, `IsCommentItem`, `SubdirectoryError`) are moved out of [`tools/tillr-item/docshare/`](../../tools/tillr-item/docshare/) with callers in [`tools/tillr-item/item/`](../../tools/tillr-item/item/), [`tools/tillr-drain/internal/docintake/`](../../tools/tillr-drain/internal/docintake/), and [`tools/tillr-view/`](../../tools/tillr-view/) updated, and [`tools/tillr-item/docshare/`](../../tools/tillr-item/docshare/) is deleted (`D-QM22`).
-  - **c2:** `parseItemBlocks` in [`tools/tillr-item/item/sync.go`](../../tools/tillr-item/item/sync.go) and [`tools/tillr-item/item/retire.go`](../../tools/tillr-item/item/retire.go) (plus the `retire` CLI face in [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go)), [`tools/tillr-item/item/owner_question.go`](../../tools/tillr-item/item/owner_question.go), [`tools/tillr-item/item/prose.go`](../../tools/tillr-item/item/prose.go), [`tools/tillr-item/item/prose_rewrite.go`](../../tools/tillr-item/item/prose_rewrite.go), [`tools/tillr-item/item/design_without_item.go`](../../tools/tillr-item/item/design_without_item.go), and [`tools/tillr-item/item/reconcile.go`](../../tools/tillr-item/item/reconcile.go) (plus `reconcile` CLI face) are deleted so `tillr item sync` reads only mirrored roadmaps and `DECIDED` companion plans (`D-QM3`, `D-QM15`, `D-QM22`).
-  - **c3:** [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md) reflects the removed subcommands and HTML-block machinery without any Markdown flag tables, and `go -C tools/tillr-item test ./...`, `TestArchitecture`, `tillr-docs-check`, `just format`, and `just pack-sync` pass.
-
-### Task qm6: Delete drain/view comment-retirement and residue plumbing and graduate to `BUILT`
-
 - **Seat:** build
-- **Workflow:** planned-build@v1
-- **After:** qm5
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./internal/docintake -run 'DesignAnswer|Blocked|Sync|Request|Idea' && go -C tools/tillr-view test . -run 'Status|Waiting|Triage' && go run -C tools/tillr ./cmd/tillr-docs-check && uvx vantage-check docs/design/tillr-queue-mirrors-designs.md docs/design/tillr-queue-mirrors-designs-plan.md && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-item test ./item ./intakemeta ./internal/cli -run 'Sync|Body|Companion|Retire|Reconcile|OwnerQuestion|Prose|DenyList' && go -C tools/tillr-drain build ./drain && go -C tools/tillr-drain test ./internal/docintake ./internal/boundary -run 'Request|Idea|DenyList|Roadmap' && go -C tools/tillr test ./packdocs -run 'Pack|Directive|Declared|Snapshot|Rewrite' && go -C tools/tillr-view test . -run 'Roadmap|Why|Rollup' && go run -C tools/tillr ./cmd/tillr-docs-check && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** [`tools/tillr-drain/drain/retire.go`](../../tools/tillr-drain/drain/retire.go) and post-landing block-retirement calls/exemptions in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go) and [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) are deleted; [`tools/tillr-drain/drain/design_answer.go`](../../tools/tillr-drain/drain/design_answer.go) replaces `blockSection` comment-marker lookup with companion-plan `### Task <id>:` heading lookup; and `DefinitionBlockIDs` diff checks in [`tools/tillr-drain/internal/docintake/request.go`](../../tools/tillr-drain/internal/docintake/request.go) and [`tools/tillr-drain/internal/docintake/idea.go`](../../tools/tillr-drain/internal/docintake/idea.go) are removed (`D-QM22`).
-  - **c2:** Obsolete `stale_doc_blocks` and `unshared_open` residue counters are removed from [`tools/tillr-item/item/sync_residue.go`](../../tools/tillr-item/item/sync_residue.go), [`tools/tillr-drain/drain/sync.go`](../../tools/tillr-drain/drain/sync.go), [`tools/tillr-view/status.go`](../../tools/tillr-view/status.go), [`tools/tillr-view/sync_residue.go`](../../tools/tillr-view/sync_residue.go), and [`tools/tillr-view/README.md`](../../tools/tillr-view/README.md) (`D-QM22`).
-  - **c3:** [`docs/design/tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md) and [`docs/design/tillr-queue-mirrors-designs-plan.md`](./tillr-queue-mirrors-designs-plan.md) graduate to `stage: BUILT` (`status: implemented`) with updated Decision Ledger `Built` marks (`D-QM3`, [`OQ-QM1`](./tillr-queue-mirrors-designs.md#OQ-QM1), `D-QM6`–`D-QM8`, `D-QM10`–`D-QM22`, `D-QM24`), date, commit SHA, `MEASURED:`/`UNMEASURED:` note, and refreshed `**Design stamped at:**`; `TestArchitecture`, `tillr-docs-check`, `vantage-check`, `just format`, and `just pack-sync` pass.
+  - **c1:** Neutral document/fence/path helpers still needed by sync, doc intake, or view move out of [`tools/tillr-item/docshare/`](../../tools/tillr-item/docshare/); every caller is updated. The package is then deleted, including its scanner-specific `Start`, `AttributePattern`, `Declared`, and `Sharing` machinery.
+  - **c2:** `parseItemBlocks`, [`RetireItemBlock`](../../tools/tillr-item/item/retire.go), the `reconcile` CLI face and its item files, `owner_question.go`, `prose.go`, `prose_rewrite.go`, and `design_without_item.go` are deleted. `tillr item sync` reads configured roadmaps plus `DECIDED` companion plans only; its public README describes that remaining intake.
+  - **c3:** In the same candidate, [`tools/tillr-drain/drain/retire.go`](../../tools/tillr-drain/drain/retire.go) no longer calls `RetireItemBlock` or creates document-retirement maintenance, and the `RetireItemBlock`-based exemption in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go) is removed. Every production caller of the deleted API is gone before `go -C tools/tillr-drain build ./drain` compiles the affected package.
+  - **c4:** [`tools/tillr/packdocs/packdocs.go`](../../tools/tillr/packdocs/packdocs.go) stops neutralizing `<!-- tillr:` directives, excludes `*-plan.md` from delivered snapshots, and updates its tests and delivered-copy banner.
+  - **c5:** Targeted item, intake, view, packdocs, and docs checks pass; `just format` and `just pack-sync` pass with `go -C tools/tillr-drain build ./drain` proving that no caller outlives the removed API.
+
+### Task qm6: Delete drain/view retirement residue and graduate the design
+
+Remove the consumers left behind by the item-side deletion, then record the fully verified terminal state in both documents.
+
+- **After:** qm5
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./internal/desk ./internal/docintake -run 'DesignAnswer|Blocked|Sync|Request|Idea' && go -C tools/tillr-view test . -run 'Status|Waiting|Triage|Residue' && go run -C tools/tillr ./cmd/tillr-docs-check && uvx vantage-check docs/design/tillr-queue-mirrors-designs.md docs/design/tillr-queue-mirrors-designs-plan.md && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** Remaining post-landing retirement events, recovery fields, and exemptions are deleted from the drain. Design/task answers resolve companion-plan `### Task <id>:` headings instead of an HTML block marker. Request and idea definition checks no longer diff declaration block IDs.
+  - **c2:** Obsolete `stale_doc_blocks` and `unshared_open` schema, sync, export, status, README, and view counter plumbing is removed or migrated to the surviving skipped-roadmap visibility introduced by `D-QM15`.
+  - **c3:** A repository search scoped to tracked `docs/`, `tools/`, `config/tillr/`, and `yolo-packs/` finds no live parser, import path, deny rule, retirement commit, or residue counter for `<!-- tillr: item` declarations; fenced documentation examples are the only allowed occurrences.
+  - **c4:** [`docs/design/tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md) and this plan move to `status: implemented`, `stage: BUILT`, with the `updated` date, completion evidence, Decision Ledger `Built` marks, `MEASURED:`/`UNMEASURED:` note, and a refreshed `**Design stamped at:**` carrying the Git blob SHA of the design after its graduation edit. The final task's verification commands pass along with `just format` and `just pack-sync`.
