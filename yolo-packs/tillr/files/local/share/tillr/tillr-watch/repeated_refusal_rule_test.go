@@ -311,14 +311,15 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	}
 
 	// 8. A fresh pair of distinct refused items sharing a cause after that landing opens
-	// episode 2: two verifier returns whose findings name the same file (docs/reference/tillr-watch/repeated-refusal-shared-cause.md#D-TW-RRS5).
+	// episode 2: two gate refusals naming the same shared check (a genuine shared pipeline fault;
+	// verify-not-done findings are excluded from this rule).
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ep2-a", "item-ep2-a", wire.RefusalVerifyNotDone, "c1: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
+	appendRefusalTo(s, "run-ep2-a", "item-ep2-a", wire.RefusalGate, "failing checks: shared-ep2", []string{"gate:shared-ep2"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ep2-b", "item-ep2-b", wire.RefusalVerifyNotDone, "c2: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
+	appendRefusalTo(s, "run-ep2-b", "item-ep2-b", wire.RefusalGate, "failing checks: shared-ep2", []string{"gate:shared-ep2"}, now)
 	reopened := pending()
-	if len(reopened) != 1 || reopened[0].AlertID == firstAlert.AlertID || reopened[0].Bundle.Subject != "verify-not-done:tools/shared/broken.go" {
-		t.Fatalf("expected new episode for verify-not-done:tools/shared/broken.go after prior landing resolution, got %+v", reopened)
+	if len(reopened) != 1 || reopened[0].AlertID == firstAlert.AlertID || reopened[0].Bundle.Subject != "gate:shared-ep2" {
+		t.Fatalf("expected new episode for gate:shared-ep2 after prior landing resolution, got %+v", reopened)
 	}
 
 	// 8a. Two gate refusals whose only common failing check is the gate adapter's own entry
@@ -371,6 +372,17 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	appendRefusalTo(s, "run-eval-d", "item-vnd-d", wire.ReasonEvalFailed, "c2: missing test", []string{}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("verifier returns with different findings opened notice: %+v", notices)
+	}
+
+	// 8c-2. Two unrelated review findings naming the same file on distinct items (the
+	// 2026-12 verify-not-done false alert on tools/tillr-drain/drain/workflow.go) open no alert:
+	// per-item verify-not-done causes are excluded from the shared-fault rule.
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-vnd-same-a", "item-vnd-same-a", wire.RefusalVerifyNotDone, "c1: markExamined before sibling settlement", []string{"verify-not-done:tools/tillr-drain/drain/workflow.go"}, now)
+	now = now.Add(2 * time.Minute)
+	appendRefusalTo(s, "run-vnd-same-b", "item-vnd-same-b", wire.RefusalVerifyNotDone, "c1: missing size measurement", []string{"verify-not-done:tools/tillr-drain/drain/workflow.go"}, now)
+	if notices := pending(); len(notices) != 0 {
+		t.Fatalf("unrelated review findings on one file opened a shared-fault notice: %+v", notices)
 	}
 
 	// 8d. The same verifier fault on two distinct items (verify-no-verdict) still opens an alert.

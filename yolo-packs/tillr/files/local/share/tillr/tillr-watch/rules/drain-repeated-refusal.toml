@@ -1,5 +1,7 @@
 # Repeated drain refusals sharing a cause across distinct items with no landing between them
 # (D-TW76, docs/reference/tillr-watch/repeated-refusal-shared-cause.md: D-TW-RRS1..D-TW-RRS5).
+# Per-item review findings (cause "verify-not-done:<file>") are excluded: they are ordinary
+# candidate gaps, not a shared pipeline fault, and must not wake triage.
 #
 # threshold = 2 matches RepeatedRefusalThreshold in tools/tillr-drain/drain/refusal.go,
 # the source of the drain's cross-item repeated-refusal count.
@@ -16,7 +18,7 @@ for_each = "refusal_causes"
 group_by = "cause"
 broadcast_events = ["land.landing"]
 pattern = "consecutive_count"
-match = 'event.kind == "drain.refusal"'
+match = 'event.kind == "drain.refusal" and not (event.cause matches "^verify-not-done:")'
 distinct_by = "item_id"
 reset = 'event.kind == "land.landing" and event.result == "landed"'
 clear_when = 'event.kind == "land.landing" and event.result == "landed"'
