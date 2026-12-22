@@ -133,6 +133,8 @@ func TestPiTriageSessionAndTraceDir(t *testing.T) {
 
 	traceDir := filepath.Join(dir, "writable-trace")
 	sideDutyDir := filepath.Join(dir, "side-duties")
+	agentDir := filepath.Join(dir, "agent")
+	seedPiAgentDir(t, agentDir)
 
 	for _, tc := range []struct {
 		name     string
@@ -154,6 +156,7 @@ func TestPiTriageSessionAndTraceDir(t *testing.T) {
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"STUB_ARGV="+argv,
 				"STUB_ENV="+envLog,
+				"PI_CODING_AGENT_DIR="+agentDir,
 				"TILLR_SEAT=triage",
 				"TILLR_RUN_ID=run-triage-test",
 				"TILLR_TRACE_DIR="+traceDir,
@@ -164,6 +167,7 @@ func TestPiTriageSessionAndTraceDir(t *testing.T) {
 				env = append(env, "TILLR_SESSION_MODE="+tc.mode)
 			}
 			if tc.mode == "resume" {
+				writeSessionTranscript(t, filepath.Join(agentDir, "sessions", piSessionDirName(worktree), "2026-12-01T09-00-00-000Z_"+session+".jsonl"), worktree, session)
 				env = append(env, "TILLR_RESUME_PROMPT_FILE="+prompt)
 			}
 			cmd.Env = env

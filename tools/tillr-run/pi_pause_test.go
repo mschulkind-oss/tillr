@@ -40,7 +40,11 @@ func TestPiPauseAtGapAndStraggler(t *testing.T) {
 			write(filepath.Join(lane, "brace-literals"), "0\n")
 			write(filepath.Join(lane, "base_sha"), strings.Repeat("0", 40)+"\n")
 			write(filepath.Join(lane, "ending-capability"), "footer\n")
-			write(filepath.Join(lane, "session-id"), "12345678-1234-1234-1234-123456789abc\n")
+			session := "12345678-1234-1234-1234-123456789abc"
+			write(filepath.Join(lane, "session-id"), session+"\n")
+			agentDir := filepath.Join(dir, "agent")
+			seedPiAgentDir(t, agentDir)
+			writeSessionTranscript(t, filepath.Join(agentDir, "sessions", piSessionDirName(worktree), "2026-12-01T09-00-00-000Z_"+session+".jsonl"), worktree, session)
 			binDir := filepath.Join(dir, "bin")
 			writeExecutable(t, filepath.Join(binDir, "pi"), `#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
@@ -80,6 +84,7 @@ if os.environ["HONORS_STOP"] == "yes": sys.exit(0)
 while True: time.sleep(.01)
 `)
 			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 			t.Setenv("HONORS_STOP", map[bool]string{true: "yes", false: "no"}[honors])
 			// Do not inherit the enclosing lane's continuation or recording locations.
 			t.Setenv("TILLR_RESUME_PROMPT_FILE", "")

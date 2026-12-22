@@ -265,7 +265,7 @@ relocate_pi_session() {
     for candidate in "$PI_CODING_AGENT_DIR"/sessions/*/*_"$session".jsonl; do
         [ -e "$candidate" ] && moved=$candidate
     done
-    # Nothing to move: leave the missing-session refusal to Pi's --session validation.
+    # Nothing to move: the caller starts a fresh session rather than passing a stale id to Pi.
     [ -n "$moved" ] || return 0
     relocated=$here_dir/${moved##*/}
     # Relocate and rewrite the header in node before pi starts so we do not invoke the
@@ -310,7 +310,9 @@ if [ -n "$session" ] && [ "$session_mode" = resume ]; then
     PWD_PHYSICAL=$(pwd -P)
     relocate_pi_session
     resume_unusable=
-    if [ -n "$resume_session_file" ] && { [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; }; then
+    if [ -z "$resume_session_file" ]; then
+        resume_unusable=missing
+    elif { [ -z "${YOLO_DURABLE_DIR:-}" ] || [ ! -e "$YOLO_DURABLE_DIR/landing-answer.json" ]; }; then
         if node -e '
 const fs = require("node:fs");
 let entries;
