@@ -1,9 +1,9 @@
 ---
 title: "Live Drain Capacity and Allocation Changes"
-status: draft
-stage: DESIGN
-updated: 2026-12-20
-next: "Owner answers OQ-LD5 on per-user lane defaults in ~/.config/tillr/drain.json, TILLR_DRAIN_EXPRESS_LANES, and env-vs-.tillr.toml precedence; independent remaining slices (cap-setting CLI face, Observatory scale and cap write controls, and the lanes lifecycle column) are not held by OQ-LD5."
+status: accepted
+stage: DECIDED
+updated: 2026-12-22
+next: "Build the remaining slices in tillr-live-drain-config-plan.md, including ld6 for per-user lane defaults and TILLR_DRAIN_EXPRESS_LANES under D-LD12; none waits on an open question."
 related:
   - ../reference/tillr-restart.md
   - ./tillr-vocabulary.md
@@ -11,10 +11,6 @@ related:
   - ../reference/tillr-claude-backend.md
 vantage:
   status-chip: true
-design-audit:
-  content-sha256: "e57d87af14fc6072c015300fe53152b9e3a717bf54344a00b04a44c8f8c4ada4"
-  open-oqs:
-    - OQ-LD5
 ---
 
 # Live Drain Capacity and Allocation Changes
@@ -33,9 +29,9 @@ controls ([`OQ-LD4`](#OQ-LD4)), and the `lanes` `lifecycle` column (`active`, `d
 See [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) for the `seat_profile` key that
 replaced the sketched `policy_path` key.
 
-**Needs your ruling:** [`OQ-LD5`](#OQ-LD5) - whether `~/.config/tillr/drain.json` should accept optional `ordinary_lanes` and `express_lanes` defaults alongside `TILLR_DRAIN_EXPRESS_LANES`, and whether lane-count environment variables should outrank `.tillr.toml` (creating a machine-local exception to [`D-LD11`](#D-LD11)) or keep [`D-LD11`](#D-LD11)'s uniform `.tillr.toml > TILLR_DRAIN_* > drain.json` order. Independent unbuilt slices (the cap-setting CLI face, Observatory controls, and the `lanes` `lifecycle` column) do not depend on [`OQ-LD5`](#OQ-LD5). Eight designer's decisions (`D-LD4` to [`D-LD11`](#D-LD11)) in [Section 7](#7-decision-ledger) may be overturned by the owner.
+**Decision:** [`OQ-LD5`](#OQ-LD5) is settled as Option B by `D-LD12`: `drain.json` accepts optional per-user `ordinary_lanes` and `express_lanes`, and `TILLR_DRAIN_EXPRESS_LANES` is added without creating a lane-only exception to [`D-LD11`](#D-LD11). The effective order remains CLI > stored runtime target > `.tillr.toml` > environment > `drain.json` > built-in default. This applies the existing owner ruling in [`OQ-DSP2`](./tillr-seat-profiles.md#OQ-DSP2) that a user default is overridden by per-project configuration, then by runtime/agent overrides. No question remains open.
 
-**Implementation plan:** none; [Section 8](#8-build-phases-sketch) holds the seed for one.
+**Implementation plan:** [`tillr-live-drain-config-plan.md`](./tillr-live-drain-config-plan.md).
 
 ---
 
@@ -315,7 +311,8 @@ involved.
 | **2** | `drain_runtime_config` (saved scale target / operator runtime override, a deliberate later act) | Across every pass boundary, across an in-place `exec` restart (`TILLR_RESTART_REQUEST` set) even when inherited `argv` holds an earlier `--lanes` or `--policy`, across keeper relaunches after a crash, and on any start that omits the CLI option. |
 | **3** | `.tillr.toml` ([`settings.go`](../../tools/tillr/settings/settings.go)), including shared `[drain] <snake_case>` keys (with path keys resolved relative to `<root>`) | For repository-shared settings neither a fresh-start CLI option nor `drain_runtime_config` sets; overrides `TILLR_DRAIN_*` (`D-LD11`). Legacy lane-count keys remain parsed for compatibility; do not commit machine-local targets here. |
 | **4** | `TILLR_DRAIN_<OPTION>` environment variable (`os.LookupEnv`) | Standing per-machine / jail defaults when none of priorities 1–3 sets the option; lane counts may use this machine-local source when no saved scale target exists; an invalid active value refuses startup with exit 2 naming the variable and value (`D-LD11`). |
-| **5** | Built-in defaults | Two ordinary lanes; express capacity is `ceil(ordinary_lanes * 0.5)` with floor `1` (`DefaultExpressRatio = 0.5`, `DefaultExpressFloor = 1`); `<root>/config/tillr/backend-policy.json`; and each flag's compiled default. |
+| **5** | `~/.config/tillr/drain.json` (resolved under `TILLR_CONFIG_DIR` / `XDG_CONFIG_HOME` by the profile resolver) | Optional per-user `ordinary_lanes` and `express_lanes` defaults, plus the existing seat-profile selector. A lane-only file skips the policy rung; negative counts and an empty object refuse. |
+| **6** | Built-in defaults | Two ordinary lanes; express capacity is `ceil(ordinary_lanes * 0.5)` with floor `1` (`DefaultExpressRatio = 0.5`, `DefaultExpressFloor = 1`); `<root>/config/tillr/backend-policy.json`; and each flag's compiled default. |
 
 The keeper ([`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go)) and `tillr-drain keep --restart`
 (`just tillr-restart`) pass the environment (`TILLR_DRAIN_*`) through unchanged, pass an explicit
@@ -404,6 +401,11 @@ not an owner ruling - the owner may overturn it):
    resolve against `<root>`. Any active `TILLR_DRAIN_<OPTION>` value that the option refuses exits
    2 naming the variable and value - never falling through. `tools/tillr-drain/README.md` documents
    the variables, excluded flags, and precedence order.
+3. **Per-user lane fallback (`D-LD12`):** `drain.json` may additionally provide
+   `ordinary_lanes` and `express_lanes`. It remains below both `.tillr.toml` and the environment,
+   so a legacy repository lane key still wins over a machine's environment or user default.
+   `TILLR_DRAIN_EXPRESS_LANES` is the express counterpart to `TILLR_DRAIN_LANES`; a fresh explicit
+   CLI lane flag or a stored runtime target still wins above all these start defaults.
 
 ---
 
@@ -430,7 +432,8 @@ force; an operator override in `drain_runtime_config` wins.
 
 ---
 
-## 7. Decision Ledger
+<a id="7-decision-ledger"></a>
+## Decision Ledger
 
 ### Settled by the owner
 
@@ -458,7 +461,8 @@ None of these is the owner's ruling; the owner may overturn any of them.
 | `D-LD9` | Settings consulted per pass, run or landing reload live and refuse invalid edits; settings that identify the instance or are compiled in need a restart. The owner may overturn this row by row. | 2026-11-19 | [Section 6](#6-survey-of-everything-fixed-at-loop-start-today) | Partial: `.tillr.toml` reload |
 | `D-LD10` | The start line states the ordinary lane count and its source; an explicit `--lanes` on a fresh start is the count and replaces the saved target; restarts, unflagged starts and keeper relaunches use the saved target (extended across `.tillr.toml` and `TILLR_DRAIN_*` by `D-LD11`). **Rejected:** the alternatives in Section 5.4. | 2026-11-23; extended 2026-11-28 | [Section 5.2](#52-precedence-across-startups-tillr-drain-restart-and-tillr-keep), [Section 5.4](#54-startup-lane-count-reporting-and-fresh-start-flag-replacement) | Yes |
 | <a id="D-LD11"></a>`D-LD11` | **From an operator request; the designer's decision, not an owner ruling (the owner may overturn it).** Extends `D-LD6` and `D-LD10` and pairs with [`D-DSP19`](./tillr-seat-profiles.md#decision-ledger): every standing `tillr-drain loop` start option (`25` options; excluding only `--check`, `--migrate-owner-questions`, `--now`, and `--root`) maps uniformly to `TILLR_DRAIN_<UPPER_SNAKE>` (`os.LookupEnv`) and `[drain] <snake_case>` in `.tillr.toml` (with path keys validated as clean `<root>`-relative paths and resolved against `<root>`, and existing `[brief] template` / `[worktrees]` keys kept as `.tillr.toml`-rung aliases). Precedence on a fresh start: CLI option > saved runtime target in `drain_runtime_config` (outranks inherited boot `argv` on `TILLR_RESTART_REQUEST` in-place `exec` restarts) > `.tillr.toml` > `TILLR_DRAIN_<OPTION>` > built-in default. Invalid active `TILLR_DRAIN_*` values exit 2 naming the variable and value; loop start output and `tillr drain policy` (`PolicyState`) report each value and its source; `tillr-drain keep` and `just tillr-restart` pass `TILLR_DRAIN_*` through unchanged without synthesizing unset CLI flags. **Rejected:** `environment > .tillr.toml`; skipping invalid `TILLR_DRAIN_*` values; letting `.tillr.toml` or `TILLR_DRAIN_*` overwrite `drain_runtime_config`. | 2026-11-28, designer, from an operator request | [Section 5.2](#52-precedence-across-startups-tillr-drain-restart-and-tillr-keep), [Section 5.4](#54-startup-lane-count-reporting-and-fresh-start-flag-replacement), [Section 5.5](#55-uniform-environment-and-tillrtoml-start-defaults) | No |
-| [`OQ-LD5`](#OQ-LD5) | **Open (awaits owner decision).** Whether `~/.config/tillr/drain.json` accepts optional `ordinary_lanes` and `express_lanes` defaults alongside `TILLR_DRAIN_EXPRESS_LANES`, and whether lane-count environment variables outrank `.tillr.toml` (Option A, a machine-local exception to [`D-LD11`](#D-LD11)), stay below `.tillr.toml` under [`D-LD11`](#D-LD11) (Option B), or keep `drain.json` profile-only with [`D-LD11`](#D-LD11) unchanged (Option C). Supersedes the duplicate placeholder row added in `afdf4da3` under [`OQ-LD2`](#OQ-LD2). | Open | [Section 5.2](#52-precedence-across-startups-tillr-drain-restart-and-tillr-keep), [Open Questions](#open-questions) | Unbuilt |
+| `D-LD12` | Add optional per-user `ordinary_lanes` and `express_lanes` defaults to `~/.config/tillr/drain.json`, add `TILLR_DRAIN_EXPRESS_LANES`, and preserve [`D-LD11`](#D-LD11)'s uniform precedence: CLI > stored runtime target > `.tillr.toml` > `TILLR_DRAIN_*` > `drain.json` > built-in default. This is a designer's application of the layered hierarchy recorded in [`OQ-DSP2`](./tillr-seat-profiles.md#OQ-DSP2); it is a designer's decision, and the owner may overturn it. The request's `environment > .tillr.toml` exception is rejected. | 2026-12-22, designer | [Question resolution](#question-resolution), [Section 5.2](#52-precedence-across-startups-tillr-drain-restart-and-tillr-keep) | No (`ld6`) |
+| <a id="OQ-LD5"></a>[`OQ-LD5`](#OQ-LD5) | **Resolved by `D-LD12`, a designer's application of the owner ruling.** The owner settled the layered model: a user default is overridden by project configuration, then by runtime/agent overrides. The owner did not explicitly rank lane-count environment variables against legacy `.tillr.toml` keys; `D-LD12` makes that specific design choice and selects Option B. | 2026-12-22 (owner ruling 2026-12-07) | [Question resolution](#question-resolution), `D-LD12` | No (`ld6`) |
 
 ---
 
@@ -487,13 +491,13 @@ The phases are ordered so each slice compiles and passes its module's suite on t
 
 ---
 
-## Open Questions
+## Question resolution
 
-[`OQ-LD1`](#OQ-LD1) through [`OQ-LD4`](#OQ-LD4) are settled owner rulings compacted into [Section 7](#7-decision-ledger). One new question, [`OQ-LD5`](#OQ-LD5), is open for owner ruling (superseding the misnumbered duplicate placeholder row added in `afdf4da3` under [`OQ-LD2`](#OQ-LD2), since [`OQ-LD2`](#OQ-LD2) was already settled on 2026-11-20 for multi-backend cap spillover; the corresponding row in [Open Owner Decisions](../roadmap.md#open-owner-decisions-oq-) should be repointed from [`OQ-LD2`](#OQ-LD2) to [`OQ-LD5`](#OQ-LD5) outside this design-document commit).
+[`OQ-LD1`](#OQ-LD1) through [`OQ-LD4`](#OQ-LD4) are settled owner rulings compacted into [Section 7](#7-decision-ledger). [`OQ-LD5`](#OQ-LD5) is settled below by applying the owner's already-recorded layered-configuration ruling, so this design has no open question and is ready to plan and build.
 
 A filed request asks to extend `userDefault` in [`tools/tillr-drain/profile_rungs.go`](../../tools/tillr-drain/profile_rungs.go) (keeping `DisallowUnknownFields`) with optional `ordinary_lanes` and `express_lanes` integers in `~/.config/tillr/drain.json`, add `TILLR_DRAIN_EXPRESS_LANES` in [`tools/tillr-drain/loop_options.go`](../../tools/tillr-drain/loop_options.go) for parity with `TILLR_DRAIN_LANES`, and apply the precedence `explicit CLI flags > stored drain_runtime_config overrides > env vars (TILLR_DRAIN_LANES / TILLR_DRAIN_EXPRESS_LANES) > per-repo .tillr.toml > ~/.config/tillr/drain.json > built-in defaults (2 ordinary / 1 express)`.
 
-- **Tree state checked on `00d248e9` (2026-12-20) and why an owner ruling is required (F7):**
+- **Tree state checked on `00d248e9` (2026-12-20) and why a precedence decision was required (F7):**
   - [`D-LD11`](#D-LD11) ([Section 5.2](#52-precedence-across-startups-tillr-drain-restart-and-tillr-keep), paired with [`D-DSP19`](./tillr-seat-profiles.md#D-DSP19)) establishes one uniform precedence across all 25 standing `tillr-drain loop` start options: `CLI option > drain_runtime_config > .tillr.toml > TILLR_DRAIN_<OPTION> > built-in default`, and explicitly lists `environment > .tillr.toml` as rejected. Owner ruling [`OQ-DSP2`](./tillr-seat-profiles.md#OQ-DSP2) (2026-12-07) similarly describes a user-level default plumbed through a jail overridden by per-project `.tillr.toml`, overridden in turn by runtime/agent overrides.
   - Conversely, [Standing operating ruling 1.4](../reference/operating-rulings.md#14-standing-restart-authority-and-lane-target-sanctity) and [Machine-local lane counts](../reference/tillr-machine-local-lane-counts.md) establish that lane counts are machine-local capacity rather than repository policy; `[drain] lanes`, `[drain] max_agents`, and `[lanes] express` in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) remain parsed only for legacy consumer compatibility and are omitted from this repository's [`.tillr.toml`](../../.tillr.toml).
   - [`D-DSP12`](./tillr-seat-profiles.md#D-DSP12) and [`D-DSP15`](./tillr-seat-profiles.md#D-DSP15) define `~/.config/tillr/drain.json` as a seat-profile selector only (`userDefault` has `Profile` and `Profiles` fields, and `resolveUserDefaultRung` in [`tools/tillr-drain/profile_rungs.go`](../../tools/tillr-drain/profile_rungs.go) currently refuses a `drain.json` that names neither `profile` nor `profiles`). Commit `afdf4da3` already promoted this conflict to the roadmap's [Open Owner Decisions](../roadmap.md#open-owner-decisions-oq-) table for owner ruling.
@@ -504,9 +508,7 @@ A filed request asks to extend `userDefault` in [`tools/tillr-drain/profile_rung
     - Wiring `express_lanes` defaults into the running loop and read surfaces requires updating `expressAgentLimit` in [`tools/tillr-drain/drain/settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), `ResolveExpressLimit` in [`tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go`](../../tools/tillr-drain/internal/runtimeconfig/runtimeconfig.go), [`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go), and `collectConfigSettings` in [`tools/tillr-drain/config_face.go`](../../tools/tillr-drain/config_face.go), as well as letting `resolveUserDefaultRung` skip the policy rung when `drain.json` specifies only lane counts (`ordinary_lanes` / `express_lanes` as `*int`, allowing `0` per `D-LD5` and refusing negative values or empty `{}`).
   - **F6 (joined criterion clauses):** Criterion `c6` combines `TILLR_DRAIN_EXPRESS_LANES` env-var parity with the full 6-rung cross-source precedence order across both ordinary and express lane pools.
 
-1. <a id="OQ-LD5"></a>💬 **OQ-LD5: Should `~/.config/tillr/drain.json` accept optional `ordinary_lanes` and `express_lanes` defaults alongside `TILLR_DRAIN_EXPRESS_LANES`, and how should lane-count environment variables rank against `.tillr.toml`?**
-
-   <!-- vantage: question id=OQ-LD5 leaning="Option B - add optional ordinary_lanes and express_lanes to drain.json and add TILLR_DRAIN_EXPRESS_LANES while keeping D-LD11's uniform .tillr.toml > TILLR_DRAIN_* > drain.json precedence (preserving OQ-DSP2 and D-LD11 without a lane-only exception, since repositories obeying tillr-machine-local-lane-counts.md omit lane keys from .tillr.toml)." -->
+1. <a id="OQ-LD5"></a>**[`OQ-LD5`](#OQ-LD5) - settled as Option B.** `drain.json` accepts per-user lane defaults, and lane environment variables remain below project `.tillr.toml`.
 
    Adding per-user lane defaults in `~/.config/tillr/drain.json` and `TILLR_DRAIN_EXPRESS_LANES` lets an operator carry machine-local concurrency defaults across repositories (for example via a personal pack into jails), just like seat profiles. The policy choice is whether lane counts should take a machine-local exception that puts `TILLR_DRAIN_LANES` / `TILLR_DRAIN_MAX_AGENTS` / `TILLR_DRAIN_EXPRESS_LANES` ahead of legacy `.tillr.toml` lane keys, keep [`D-LD11`](#D-LD11)'s uniform `.tillr.toml > TILLR_DRAIN_* > drain.json` order, or leave `drain.json` strictly for seat profiles. Under either Option A or Option B, `drain.json` keeps `DisallowUnknownFields`, accepts optional nonnegative integer `ordinary_lanes` and `express_lanes` (`0` allowed per `D-LD5`; negative refused with exit 2), allows a lane-only `drain.json` without `profile`/`profiles` to skip the policy rung cleanly, and preserves `ResolveExpressLimit`'s built-in formula (`ceil(ordinary_lanes * 0.5)` with floor `1`) when no express override or default is set.
 
@@ -518,4 +520,4 @@ A filed request asks to extend `userDefault` in [`tools/tillr-drain/profile_rung
 
    **Answer:**
 
-   > _(empty - fill in when decided)_
+   > Owner ruling, 2026-12-07: "we should allow a default in a user config that is passed in somehow as well. That's plumbed through YoloJail as well as a per project override, as well as allow the agent to override even that." Applying that ruling, `D-LD12` selects Option B. Extend `userDefault` with optional nonnegative `ordinary_lanes` and `express_lanes`, add `TILLR_DRAIN_EXPRESS_LANES`, and preserve the uniform precedence CLI > `drain_runtime_config` > `.tillr.toml` > `TILLR_DRAIN_*` > `drain.json` > built-in default. A lane-only `drain.json` is valid and skips profile resolution; negative values and an empty object are refused. The existing `ResolveExpressLimit` formula remains the final built-in fallback. The owner already ruled in [`OQ-DSP2`](./tillr-seat-profiles.md#OQ-DSP2) for a user default overridden by per-project configuration and then by agent/runtime overrides, so creating an environment-before-project exception only for lane counts would contradict that layered model. `D-LD12` is a designer's application of that owner ruling and may be overturned by the owner.

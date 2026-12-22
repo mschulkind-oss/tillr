@@ -451,7 +451,6 @@ Every unresolved owner-decision conflict above the Milestone 3 cutoff is recorde
 | Skip `S12` on single-file sync-design items | `D-SP4` | [Item split](design/tillr-item-split.md#OQ-SP4) | [`OQ-SP4`](design/tillr-item-split.md#OQ-SP4) |
 | Count only substantive refusals for `S12` | `D-SP11`, `D-SP4` | [Item split](design/tillr-item-split.md#OQ-SP5) | [`OQ-SP5`](design/tillr-item-split.md#OQ-SP5) |
 | Suppress repeat `S1` after `no-split` | `D-SP15` | [Item split](design/tillr-item-split.md#OQ-SP7) | [`OQ-SP7`](design/tillr-item-split.md#OQ-SP7) |
-| Per-user lane defaults and env precedence | `D-LD11` | [Live drain config](design/tillr-live-drain-config.md#OQ-LD2) | [`OQ-LD2`](design/tillr-live-drain-config.md#OQ-LD2) |
 | Conflict-answer check artifact across rebase | [`OQ-RJ4`](design/tillr-review-rules.md#OQ-RJ4) | [Review rules](design/tillr-review-rules.md#OQ-RJ4) | Existing owner ruling; no new question |
 | Pi fork removal path | [`OQ-BMLT1`](design/blocking-mcp-landing-tool.md#OQ-BMLT1) to [`OQ-BMLT3`](design/blocking-mcp-landing-tool.md#OQ-BMLT3) | [Blocking MCP landing tool](design/blocking-mcp-landing-tool.md#OQ-BMLT1) | Existing questions, still open |
 | Stale donor on trunk update | `D-SP6` | [Invalidate stale donor](design/invalidate-stale-donor-on-trunk-update.md#R-ISD1) | Narrowed by `R-ISD1`; no new question |
@@ -1368,8 +1367,10 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 
 59. [Seat profiles and one-command switching](design/tillr-seat-profiles.md) and
     [live changes to drain capacity](design/tillr-live-drain-config.md)
-    ([build sketch](design/tillr-live-drain-config.md#8-build-phases-sketch)): named policies an operator
-    switches while the drain runs.
+    ([implementation plan](design/tillr-live-drain-config-plan.md)): named policies an operator
+    switches while the drain runs. The remaining per-user lane-default implementation is
+    [`D-LD12`](design/tillr-live-drain-config.md#7-decision-ledger), tracked by
+    [Task ld6](design/tillr-live-drain-config-plan.md#task-ld6-per-user-lane-defaults-and-express-environment-parity).
 
 60. [The `claude` run adapter](reference/tillr-claude-backend.md) and
     [the landing call](reference/tillr-landing-call.md): built on `main` across pi, Claude Code,
