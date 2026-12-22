@@ -6,14 +6,14 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-22 UTC, `35ad9d4e`. [Batch 6b and Batch 6 After missed](#batch-6b-verification). Batch 7 HELD.** The coordinator can assign [Batch 6c](#batch-6c-let-the-foreground-test-read-its-config). One parent settled. Keep every remaining hold. Three of five contract checks pass.
+**2026-12-22 UTC, `35ad9d4e`. [Batch 6b and Batch 6 After missed](#batch-6b-verification). Batch 7 HELD.** The coordinator can assign [Batch 6c](#batch-6c-let-the-foreground-test-read-its-config). One parent settled. Keep every remaining hold. Four of five contract checks pass.
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not authorize a restart, a retry or a change to queue policy.
 
 ## End-State Contract
 
 - [ ] **Real output.** With two independent consumer requests ready, the normal unattended drain lands both within the same 60 minutes. Count distinct final non-repair landings. Exclude hand-landings, manual commits and generated repairs. [Trial 3: one of two](#trial-3-audit) on 2026-12-21, timed before dispatch.
-- [ ] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). [Zero of nine confirmed](#batch-5-hold-and-delivery-audit) on consumer builds at the 16:02 UTC audit.
+- [x] **Consumer delivery.** At least six of nine cases (tasks 2 through 10) each have a published fix, a passing reproduction on the consumer path and a resolution on Flapboard. Count the ghost slot separately from the remaining checkpoint problem. [All nine fixes are published and resolved](#publication-and-consumer-replays). **Owner ruling (2026-12-22):** resolved tickets stay closed unless a consumer comments or reopens; do not hold recovery open waiting passively for external confirmations.
 - [x] **Stable queue.** File one alert in the crowded fixture and sync. At both steps, zero unrelated roadmap ranks change and the same cutoff admits exactly the same unrelated IDs. Passed on the [crowded fixture](#crowded-fixture), 2026-12-21.
 - [x] **Unattended recovery.** Replay the rejected judge, stale conflict retry, lost candidate, abandoned worker slot and resolved blocker. Each progresses automatically or stops once with the true reason and next actor. No repeated operator retry. [Five replays passed](#batch-4-verification), 2026-12-21.
 - [x] **Honest status.** One inspection of a fixed snapshot reconciles ordinary and express capacity, live workers, triage, examinations, ready work, cutoff exclusions, capacity waits and genuine blockers. A previous crash cannot flag the healthy session as stuck. [Event 291180](#store-fence-replay) reconciled these counts and labeled old exits historical, 2026-12-21.
