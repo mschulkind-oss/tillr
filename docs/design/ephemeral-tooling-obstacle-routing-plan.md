@@ -15,7 +15,7 @@ summary: "Audit the delivered D-ETO1/D-ETO2 implementation, add an explicit end-
 **Design:** [`ephemeral-tooling-obstacle-routing.md`](./ephemeral-tooling-obstacle-routing.md)  
 **Plan scope:** `tools/tillr-drain/internal/triage/`, `tools/tillr-drain/drain/`, mirrored files under `yolo-packs/tillr/files/local/share/tillr/tillr-drain/`, and this design's companion-plan/document closure prose.
 
-The implementation named by [`D-ETO1`](./ephemeral-tooling-obstacle-routing.md#D-ETO1) and [`D-ETO2`](./ephemeral-tooling-obstacle-routing.md#D-ETO2) is present on the surveyed base in `4b8e467e`, with the later unreproducible-command boundary from `fc93bb2c` retained. The work is therefore a correctness audit and coverage completion, not a second implementation. Any audit finding that contradicts the design is fixed in source and its pack mirror; otherwise the task updates only the stale design statement and the tests needed to prove the complete contract.
+The implementation named by [`D-ETO1`](./ephemeral-tooling-obstacle-routing.md#D-ETO1) and [`D-ETO2`](./ephemeral-tooling-obstacle-routing.md#D-ETO2) is present on the surveyed base in `4b8e467e`, with lane `HeadSHA` preserved in `380d300c` and the later unreproducible-command boundary from `fc93bb2c` retained. The design seat has reconciled [`ephemeral-tooling-obstacle-routing.md`](./ephemeral-tooling-obstacle-routing.md) to reflect those delivered changes and the current no-owner-hold escalation path, so build tasks audit and complete regression coverage without editing the settled design document. Any audit finding that contradicts the design is fixed in source and its pack mirror.
 
 ## Ground truth and boundaries
 
@@ -61,7 +61,7 @@ The `RouteObstacle` table test must assert `Handled=true`, `Refused=true`, a non
 
 Add a focused drain test that runs the actual ephemeral-refusal path twice with command formatting and transient evidence detail differences that normalize to the same `EphemeralToolingEvidenceKey`. Persist or construct the first refusal, feed the second `RefusalNoOp` ending with the same producer and normalized key, and assert `repeatedEnding` identifies the first run as the identical repeat. Assert that a different normalized command or evidence is not a repeat. Query the store after both executions to prove zero generated defect items, zero obstacle holds, and zero defect waits so repeat escalation cannot bypass the no-defect carve-out; a standalone test of `endingEvidence` or refusal-detail hashing does not satisfy this task.
 
-Reconcile the design's stale implementation-status and escalation-ladder wording only after the behavioral proof passes: record `D-ETO1` and `D-ETO2` as built, remove the obsolete "nothing built" statement, and describe the current no-owner-hold design/whale handling without introducing `conflict-owner` or `obstacle-owner`.
+The design seat has already reconciled [`ephemeral-tooling-obstacle-routing.md`](./ephemeral-tooling-obstacle-routing.md) to record `D-ETO1` and `D-ETO2` as built, remove the obsolete "nothing built" statement, and describe the current no-owner-hold design/whale handling (`worker -> design -> whale`, with genuine owner policy calls routed only via designer-authored `OQ-*` open questions held on `question-open`). Do not edit the settled design document in this build task; verify that the companion plan validates, `TestArchitecture` passes, and source/pack parity passes alongside the new repeat-ladder test.
 
 - **After:** eto1
 - **Seat:** `build`
@@ -71,4 +71,4 @@ Reconcile the design's stale implementation-status and escalation-ladder wording
   - **c1:** Two ephemeral refusals with the same producer and normalized command/evidence key are recognized by `repeatedEnding`; distinct normalized evidence is not recognized as a repeat.
   - **c2:** The repeat test uses the actual ephemeral evidence-key producer rather than only testing `endingEvidence` or refusal-detail hashing in isolation.
   - **c3:** Both first and repeated outcomes retain the `D-ETO2` invariants of no defect item, no obstacle hold, and no defect wait.
-  - **c4:** The design truthfully names the delivered behavior and the current no-owner-hold escalation path, the companion plan validates, architecture passes, and source/pack parity passes.
+  - **c4:** Without editing the settled design document, the companion plan validates, `TestArchitecture` passes, and source/pack parity passes alongside the repeat-ladder test.
