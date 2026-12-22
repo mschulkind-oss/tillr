@@ -1,9 +1,9 @@
 ---
 title: "Forbid raw syscall.Kill and unix.Kill outside procgroup and proctest"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-08
-updated: 2026-12-08
+stage: BUILT
+stage-since: 2026-12-15
+updated: 2026-12-22
 tags:
   - tillr
   - procgroup
@@ -11,7 +11,7 @@ tags:
   - gate
   - safety
   - design
-summary: "Replaces the regex-only production scan in tools/tillr/procgroup with a Go AST static check covering both production and *_test.go files under tools/ for syscall.Kill and unix.Kill, migrates all raw negative-PID and unguarded test kills to procgroup or proctest, and locks the invariant with unit tests."
+summary: "Built on main in 97f4e5b9: the tools/tillr/procgroup AST check covers production and *_test.go files under tools/, proctest.SignalOwned provides ownership-checked signaling, and forbidden raw syscall.Kill and unix.Kill call sites were migrated to procgroup or proctest."
 depends-on:
   - process-slot-bounds-and-run-reaping.md
   - ../reference/operating-rulings.md
@@ -21,9 +21,9 @@ vantage:
 
 # Forbid raw `syscall.Kill` and `unix.Kill` outside `procgroup` and `proctest`
 
-**Status:** 2026-12-08. Decided; implementation has not started. Verified against `32b64aa36b7f`. [`D-RK1`](#D-RK1) through [`D-RK5`](#D-RK5) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the filed request and existing [`tools/tillr/procgroup`](../../tools/tillr/procgroup/procgroup.go) / [`tools/tillr/proctest`](../../tools/tillr/proctest/proctest.go) contracts), not owner rulings; the owner may overturn any of them. The two implementation slices (`rk1` and `rk2`) live in [`forbid-raw-kill-outside-procgroup-plan.md`](./forbid-raw-kill-outside-procgroup-plan.md).
+**Status:** Built on `main` and verified at `3537bed9b836829a43a22f16795490721fc858ee` on 2026-12-22. Commit `97f4e5b9` added the AST scanner and ownership-checked signaling helper, migrated the forbidden call sites, and enabled enforcement across production and test files. The intended two slices (`rk1` and `rk2`) were delivered together in that verified commit; no build work remains, and both this document and its [`companion plan`](./forbid-raw-kill-outside-procgroup-plan.md) are `stage: BUILT`. [`D-RK1`](#D-RK1) through [`D-RK5`](#D-RK5) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the filed request and existing [`tools/tillr/procgroup`](../../tools/tillr/procgroup/procgroup.go) / [`tools/tillr/proctest`](../../tools/tillr/proctest/proctest.go) contracts), not owner rulings; the owner may overturn any of them. Dependency updates through 2026-12-22 leave these decisions unchanged.
 
-> **In short.** `TestNoDirectGroupKillOutsideHelper` in `tools/tillr/procgroup` currently skips every `*_test.go` file and checks only a single-line regex for `syscall.Kill`, leaving 17 test files under `tools/` free to call raw `syscall.Kill(-pgid, ...)` or unguarded `syscall.Kill(pid, ...)` where a `0`, `1`, or inner-namespace process ID (PID) can signal init (PID 1) or the entire container. Replacing that regex with a Go abstract syntax tree (AST) scanner covering both `syscall.Kill` and `unix.Kill` across production and `*_test.go` files, and migrating those 17 test files onto `procgroup` and `proctest`, closes the bypass permanently.
+> **In short.** `TestNoDirectGroupKillOutsideHelper` in `tools/tillr/procgroup` now uses a Go abstract syntax tree (AST) scanner for `syscall.Kill` and `unix.Kill` across production and `*_test.go` files under `tools/`. The original bypass skipped tests, missed aliases and `unix.Kill`, and left 17 test files able to signal a `0`, `1`, or private-namespace PID that could name an unrelated outer process. Commit `97f4e5b9` replaced the regex check, migrated the forbidden sites to `procgroup` or `proctest`, and closed the bypass permanently.
 
 **Why it matters.** A drain test signaling init (PID 1) killed the container jail. When `pgid` (process group ID) or `cmd.Process.Pid` is `0` or `1`, `syscall.Kill(-pgid, sig)` signals the caller's own process group (`0`) or every process the caller may signal (`-1` - the entire container as root). Likewise, when a test reads a PID emitted inside a private PID namespace (such as `7`) and passes it raw to `syscall.Kill`, it signals an unrelated outer process.
 
@@ -123,10 +123,8 @@ Every `syscall.Kill(pidArg, sigArg)` or `unix.Kill(pidArg, sigArg)` call outside
 
 ## 4. Verification, invariants, and rollout (`D-RK5`)
 
-- **Two trunk-green slices:**
-  1. `rk1` adds `proctest.SignalOwned`, adds the AST scanner in `tools/tillr/procgroup/scan.go`, adds synthetic-fixture unit tests in `tools/tillr/procgroup/procgroup_test.go` and `tools/tillr/proctest/proctest_test.go`, and switches `TestNoDirectGroupKillOutsideHelper` to the AST scanner on non-test files (immediately catching `unix.Kill` and aliased/multiline group kills in production code while keeping trunk green).
-  2. `rk2` migrates all 17 test files under `tools/` and enables `*_test.go` scanning in `TestNoDirectGroupKillOutsideHelper` in the same commit so zero raw negative-PID or unguarded test kills remain anywhere under `tools/`.
-  - **Rejected alternatives:** Combining `rk1` and `rk2` into one 20+-file commit was rejected because it mixes scanner/helper design with mechanical migrations across six modules; enabling `*_test.go` scanning before migrating the 17 files was rejected because it would leave trunk red between commits.
+- **Delivered rollout:** The plan divided the work into two intended trunk-green slices: `rk1` would add `proctest.SignalOwned` and the AST scanner with production scanning and unit tests, then `rk2` would migrate the forbidden test call sites and enable test scanning. Commit `97f4e5b9` delivered the same outcome atomically instead: the scanner, helper, migrations, mirror updates, and full production/test enforcement landed together, so the invariant was never enabled without the required migrations. The landed tree preserves every intended invariant and leaves zero build work.
+  - **Rejected alternative:** enabling `*_test.go` scanning before migrating the forbidden calls was rejected because it would leave trunk red between commits. Atomic delivery avoided that intermediate state but did not retain the originally preferred review split.
 - **Invariants:**
   - `procgroup.Check` refuses `pgid <= 1`, own PGID, and parent PGID (`ErrRefused`) with zero signals sent.
   - `proctest.Signal` and `proctest.SignalOwned` refuse `pid <= 1`, `os.Getpid()`, `os.Getppid()`, and any unowned PID with zero signals sent.
@@ -146,4 +144,4 @@ All entries below are **designer's decisions** (synthesized from the filed reque
 | <a id="D-RK2"></a>`D-RK2` | **Forbid all negative/zero-PID `syscall.Kill`/`unix.Kill` calls in every `.go` and `*_test.go` file outside `procgroup`/`proctest`, and forbid all non-self, non-zero-signal `Kill` calls in `*_test.go` while permitting `os.Getpid()` self-crash and positive-PID `Kill(pid, 0)` liveness probes.** | Blanket ban on all `syscall.Kill`/`unix.Kill` calls (breaking self-crash tests, liveness probes, and production single-PID signaling), or banning only negative/zero PIDs (leaving namespaced test PIDs unguarded). | Designer (from filed request), 2026-12-08 | Directly implements the request's scope without breaking legitimate self-crash tests, non-destructive liveness probes, or production single-PID signaling, while still preventing unguarded namespaced PID kills in tests. |
 | <a id="D-RK3"></a>`D-RK3` | **Add `proctest.SignalOwned(reported int, sig syscall.Signal) error` parallel to `proctest.IsAlive`.** | Threading `testing.TB` through every test helper function that signals a child process. | Designer (from filed request), 2026-12-08 | Lets test helper functions without `testing.TB` route signals through `proctest.Resolve` ownership checks without invasive signature churn, matching `proctest.IsAlive`. |
 | <a id="D-RK4"></a>`D-RK4` | **Migrate all 17 offending `*_test.go` files under `tools/` to `procgroup` / `proctest` (using `Setpgid: true` + `procgroup` for env-scrubbed reparented orphans) and leave standalone `tests/observatory_dev_test.go` out of scope.** | Adding a `go.mod` under `tests/` or duplicating `procgroup` guards inside `tests/observatory_dev_test.go`. | Designer (from filed request), 2026-12-08 | Every Go module under `tools/` already depends on `github.com/mschulkind-oss/tillr`; `tests/` sits outside the request's `tools/` scope with no `go.mod`. |
-| <a id="D-RK5"></a>`D-RK5` | **Deliver in two trunk-green slices (`rk1` helpers + AST scanner + unit tests; `rk2` test migrations + full `*_test.go` scan activation).** | A single combined 20+-file commit, or activating `*_test.go` scanning before migrating the 17 test files. | Designer (from filed request), 2026-12-08 | Keeps each commit small, reviewable, and green on trunk without disabling `TestNoDirectGroupKillOutsideHelper` at any intermediate commit. |
+| <a id="D-RK5"></a>`D-RK5` | **Deliver the helper/scanner and call-site migrations in a trunk-green rollout, with full test scanning enabled only after the forbidden calls are migrated.** The preferred plan used two slices (`rk1`, `rk2`), but `97f4e5b9` delivered the equivalent atomic transition in one verified commit. | Activating `*_test.go` scanning before migrating the forbidden test calls, or splitting the work in a way that leaves an intermediate red trunk. | Designer (from filed request), 2026-12-08; rollout reconciled 2026-12-22 | The atomic landed commit kept trunk green, synchronized the pack mirror, and preserved all intended invariants without an intermediate scanner-bypass state. |

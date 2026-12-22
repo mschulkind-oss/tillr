@@ -1135,7 +1135,8 @@ person who did not need to be asked.
   production scan in `tools/tillr/procgroup` with a Go AST scanner covering both production and
   `*_test.go` files under `tools/` for `syscall.Kill` and `unix.Kill`, adds
   `proctest.SignalOwned`, and migrates all 17 offending test files under `tools/` to `procgroup`
-  or `proctest` (`rk1` and `rk2`, zero open-question waits).
+  or `proctest`. Built on `main` in `97f4e5b9`; the intended `rk1` and `rk2` outcomes landed
+  atomically, and the design and plan are now `stage: BUILT`.
 
 - [Prevent `conflict-answer` `write_scope` from diffing a sibling objector head](design/conflict-answer-write-scope-base.md)
   ([build plan](design/conflict-answer-write-scope-base-plan.md)): binds `conflict-answer@v1`
