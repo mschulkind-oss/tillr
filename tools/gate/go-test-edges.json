@@ -207,6 +207,11 @@
       "github.com/mschulkind-oss/tillr-view",
       "github.com/mschulkind-oss/tillr/cmd/git-identity"
     ],
+    "read_tests": {
+      "config/tillr/loops/watch-alert-response.json": [
+        "TestWhaleDutyActorAddressesForegroundHandoff"
+      ]
+    },
     "reads": [
       ".justfile",
       "config/tillr/backend-policy.json",
@@ -215,6 +220,7 @@
       "config/tillr/commands.json",
       "config/tillr/deny-list.json",
       "config/tillr/gate-policy.json",
+      "config/tillr/loops/watch-alert-response.json",
       "config/tillr/plan-guidance.md",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
