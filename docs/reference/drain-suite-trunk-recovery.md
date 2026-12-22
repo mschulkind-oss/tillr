@@ -28,7 +28,7 @@ The `tools/tillr-drain` test suite exercises live drain loops, Git worktrees, SQ
 | Sibling binary bundle resolution | [`tools/tillr/siblings`](../../tools/tillr/siblings/) (`Resolve`, `hasOtherPlainTillr`) |
 | SQLite write-lock I/O guard | [`tools/tillr/store/ioguard.go`](../../tools/tillr/store/ioguard.go) (`CheckIO`, `ErrIOUnderWrite`) |
 | Synchronous cold question-index loading | [`tools/tillr-drain/internal/docintake`](../../tools/tillr-drain/internal/docintake/) (`NewSavedQuestionsInitialSync`, `ErrNoIndexYet`) |
-| Heavy trunk proof and attribution | [`tools/tillr-drain/heavyrun`](../../tools/tillr-drain/heavyrun/) (`HeavyRunner`, `FindFirstRed`, `SearchFirstRed`) |
+| Heavy trunk proof and attribution | [`tools/tillr-drain/heavyrun`](../../tools/tillr-drain/heavyrun/) (`HeavyRunner`; tip-scoped verdicts, no historical attribution) |
 | Heavy proof fixer filing and open-item linking | [`tools/tillr-drain/drain`](../../tools/tillr-drain/drain/) (`fixHeavyChecks`, `findOpenCheckFixer`, `linkMatchingOpenFixers`) |
 | Heavy-suite process priority | [`tools/tillr-drain/internal/procguard`](../../tools/tillr-drain/internal/procguard/) (`ProcessPriority.ApplyHeavyToCmd`) |
 | Sharded test runner and hermetic environment | [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards/) (`applyHermeticEnv`, `failureFold`, `DisabledFailures`, `CheckWholeSuiteWorkerRefusal`) |
@@ -92,7 +92,7 @@ During a post-merge trunk proof, `HeavyRunner` ([`tools/tillr-drain/heavyrun`](.
 
 ### Heavy-proof attribution, tip fixers, and open-item linking
 
-`HeavyRunner.Run` ([`tools/tillr-drain/heavyrun`](../../tools/tillr-drain/heavyrun/)) judges the trunk tip directly (`judgeTip`) rather than running automatic culprit bisection and automatic trunk reverts on every proof. When a heavy check fails, `fixHeavyChecks` ([`tools/tillr-drain/drain`](../../tools/tillr-drain/drain/)) attaches `mechanicjob.LandingsNote` and calls `linkMatchingOpenFixers` (`findOpenCheckFixer`) to avoid filing duplicate trunk fixers when an actionable open item already covers the failing check. Meanwhile, `revertHeavyLanding`, `FindFirstRed`, `SearchFirstRed`, `RetainRedRepairs`, and `withdrawRevertedVerdicts` remain live entry points for explicit attribution and revert flows.
+`HeavyRunner.Run` ([`tools/tillr-drain/heavyrun`](../../tools/tillr-drain/heavyrun/)) judges the trunk tip directly (`judgeTip`) rather than running automatic culprit bisection and automatic trunk reverts on every proof. When a heavy check fails, `fixHeavyChecks` ([`tools/tillr-drain/drain`](../../tools/tillr-drain/drain/)) attaches `mechanicjob.LandingsNote` and calls `linkMatchingOpenFixers` (`findOpenCheckFixer`) to avoid filing duplicate trunk fixers when an actionable open item already covers the failing check. A red verdict is recorded once, at the tested tip, with the failing check identity and its logs. The proof probes no historical commit: `FindFirstRed` and `SearchFirstRed` no longer exist, and no proof-time path reverts a landing or rewrites `heavy-attributions.json`. Existing `heavy-attributions.json` files are read-only compatibility state read by `ReadHeavyAttributions`. The only remaining revert-side entry point is `withdrawRevertedVerdicts`.
 
 ---
 
@@ -132,7 +132,7 @@ These rulings from the `2026-11-30`–`2026-12-01` trunk-recovery investigation 
 | <a id="D-DSR2"></a>D-DSR2 | Perform a synchronous initial question-index read when `.tillr/state.db` has no saved index yet while keeping background refresh once a saved index exists. |
 | <a id="D-DSR3"></a>D-DSR3 | Split held-lane, held-fork, retry-supersede, and unfinished-run resets so Git/worktree I/O runs outside `store.WriteTx`, and prevent non-actionable `drain.lane-kept` events from spinning `settleActorsBeforeDrained`. |
 | <a id="D-DSR4"></a>D-DSR4 | Pre-read `briefs/<id>.md`, `git status --porcelain`, and `git rev-parse` targets outside `store.WriteTx` in recovery, set-aside, and fork-drift paths. |
-| <a id="D-DSR5"></a>D-DSR5 | Test `revertHeavyLanding`, `FindFirstRed`, `SearchFirstRed`, `RetainRedRepairs`, and `withdrawRevertedVerdicts` directly while asserting `HeavyRunner.Run` tip-judging and `mechanicjob.LandingsNote` fixer contracts, without bulk-retiring heavy tests. |
+| <a id="D-DSR5"></a>D-DSR5 | Test `withdrawRevertedVerdicts` directly while asserting `HeavyRunner.Run` tip-judging, that a red proof files one check-scoped fixer at the tested tip without probing history (`TestRedHeavyProofFilesCheckScopedFixerAtTestedTipWithoutProbingHistory`), and that an existing `heavy-attributions.json` stays byte-identical (`TestHeavyProofLeavesExistingAttributionsFileUnchanged`), without bulk-retiring heavy tests. |
 | <a id="D-DSR6"></a>D-DSR6 | Short-circuit `ensureAuthorityDirs` on non-landing loops and preserve running settings across degraded unknown-table `.tillr.toml` landings. |
 | <a id="D-DSR7"></a>D-DSR7 | Avoid re-gating trunk-acquitted candidates while their blocking `fixer-main-*` is open, redo candidates whose commit pin ref is gone, and preserve `RebasedFromHead` in `resolves_via`. |
 | <a id="D-DSR8"></a>D-DSR8 | Perform out-of-band ref writes from the test harness rather than inside `tillr-run`-confined workers, and give synthetic lease tests live lease holders. |

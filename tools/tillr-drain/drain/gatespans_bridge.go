@@ -128,7 +128,6 @@ var (
 	runSupervisedTree                 = gatespans.RunSupervisedTree
 	publishHeavyJSON                  = gatespans.PublishHeavyJSON
 	saveHeavyReplay                   = gatespans.SaveHeavyReplay
-	heavyLandings                     = gatespans.HeavyLandings
 	heavyGitOutput                    = gatespans.HeavyGitOutput
 	heavyGreen                        = gatespans.HeavyGreen
 	recoverHeavyCleanupGuards         = gatespans.RecoverHeavyCleanupGuards

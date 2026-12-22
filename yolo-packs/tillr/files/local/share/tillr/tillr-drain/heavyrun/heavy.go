@@ -364,21 +364,8 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		attemptCtx = context.WithValue(attemptCtx, stopSupersedeKey{}, stopSupersede)
 		run, e = r.judgeTip(attemptCtx, run)
 		if e == nil {
-			if err := r.ForgetGreenAttributions(attemptCtx, run); err != nil {
-				r.progressf("loop: could not clear stale heavy attribution: %v\n", err)
-			}
-			for i := range run.Checks {
-				check := &run.Checks[i]
-				if classifyCheckCtx(attemptCtx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
-					continue
-				}
-				first, attrErr := r.FindFirstRed(attemptCtx, run, *check)
-				if attrErr != nil {
-					r.progressf("loop: could not attribute heavy failure %s: %v\n", check.CheckID, attrErr)
-					continue
-				}
-				check.FirstRedLanding = first
-			}
+			// A red verdict is recorded at the tested tip only: no historical commit is probed
+			// to attribute it, so FirstRedLanding stays empty and the fixer is tip-scoped.
 		}
 		stopSupersede()
 		attemptErr := attemptCtx.Err()

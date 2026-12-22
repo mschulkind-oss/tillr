@@ -64,7 +64,7 @@ Under `landing_strategy: after-merge` in [`config/tillr/gate-policy.json`](../..
 
 - **Deployment protection:** `refs/tillr/green` advances only when the full after-merge proof passes ([`D-GR5`](./gate.md#D-GR5)). Broken `tillr-drain` code that passes `go-build` and consumer tests never replaces the running `tillr-drain loop` binary.
 - **Tip judgment and fixer filing:** `HeavyRunner.judgeTip` evaluates the trunk tip directly. When `go-test-tillr-drain` fails, the drain links an existing open fixer via `openFixerFor` or files a `fixer-main-<sha>` item whose pre-merge `settleFixerGate` ([`tools/tillr-drain/drain`](../../tools/tillr-drain/drain/fixer_gate.go)) runs `go-test-tillr-drain` before landing.
-- **Attribution and revert:** When `auto_revert` is enabled and culprit attribution (`SearchFirstRed` / `revertFromGateReplay` in [`tools/tillr-drain/drain`](../../tools/tillr-drain/drain/trunk.go)) isolates a single offending landing on a clean tip, the drain reverts the landing and returns the failure to the originating lane.
+- **No historical attribution:** A red proof records one verdict at the tested tip, with the failing check identity and its logs. The proof probes no earlier commit and reverts no landing; `ReadHeavyAttributions` reads any existing `heavy-attributions.json` as read-only compatibility state.
 
 ### Fast-gate timing and slow-gate alerts
 

@@ -1,7 +1,6 @@
 package heavyrun
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,31 +26,5 @@ func TestHeavyFailureFingerprintNormalizesVolatileOutput(t *testing.T) {
 	}
 	if a, b := HeavyFailureFingerprint(left), HeavyFailureFingerprint(right); a == b {
 		t.Fatalf("different diagnostics share fingerprint %q", a)
-	}
-}
-
-func TestFindFirstRedReusesGoTestEpisodeAcrossAdvancingTip(t *testing.T) {
-	root, base := heavyRepo(t)
-	culprit := heavyCommit(t, root, "culprit")
-	tip := heavyCommit(t, root, "still-red")
-	calls := 0
-	checkID := "go-test:tools/x:./pkg:TestX"
-	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
-		calls++
-		return []HeavyCheck{{CheckID: checkID, Result: "fail", Detail: "same diagnostic"}}, nil
-	})
-	ctx := context.Background()
-	got, err := runner.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: checkID, Result: "fail", Detail: "same diagnostic"})
-	if err != nil || got != culprit {
-		t.Fatalf("first attribution = %q, %v; want %q", got, err, culprit)
-	}
-	firstCalls := calls
-	nextTip := heavyCommit(t, root, "advanced")
-	got, err = runner.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: nextTip}, HeavyCheck{CheckID: checkID, Result: "fail", Detail: "same diagnostic"})
-	if err != nil || got != culprit {
-		t.Fatalf("reused attribution = %q, %v; want %q", got, err, culprit)
-	}
-	if calls != firstCalls {
-		t.Fatalf("episode reuse re-ran attribution: calls %d -> %d", firstCalls, calls)
 	}
 }
