@@ -11,13 +11,13 @@ depends-on:
   - ../reference/statemap.md
   - escalation-ladder.md
 tags: [tillr, design, plan, escalation, holds, statemap, declarative-policy]
-summary: "Fresh plan at ad67c2bb for the remaining D-DEL3 through D-DEL5 work: finish live statemap and handler verification, make the closed seven-kind hook/registry contract authoritative, and move domain holds and prefix dispatch from Go into the embedded declarative pack while preserving core safety holds."
+summary: "Fresh plan reconciled at 72252589 for the remaining D-DEL3 through D-DEL5 work: finish live statemap and handler verification, make the closed seven-kind hook/registry contract authoritative, and move git-lean domain holds and prefix dispatch from Go into the embedded declarative pack while preserving core safety holds and the P1 graph/check boundary."
 ---
 
 # Declarative escalation ladders and retry/exhaustion policy - implementation plan
 
 **Design:** [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md)
-**Tree surveyed at:** `ad67c2bb768df27a9129b64fd0d4a6f3c8d164cf` (2026-12-22)
+**Tree reconciled at:** `72252589` (2026-12-22)
 
 The earlier `del-1` and `del-2` slices have landed. The remaining work is the verification, executable-handler, and hold-table extraction promised by [`D-DEL3`](./declarative-escalation-ladders.md#D-DEL3), [`D-DEL4`](./declarative-escalation-ladders.md#D-DEL4), and [`D-DEL5`](./declarative-escalation-ladders.md#D-DEL5). The tasks below wait on no open questions and use fresh local IDs `del-r3`, `del-r4`, and `del-r5`; the first has no predecessor. All three decisions remain open to owner overturn, but the implementation must obey the settled 2026-12-19 terminal-routing rule in [Operating rulings: conflict and obstacle routing without owner holds](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds).
 
@@ -35,6 +35,7 @@ The earlier `del-1` and `del-2` slices have landed. The remaining work is the ve
 - **One authoritative compiler:** `tools/tillr/escalation` must own strict schema, defaults, target resolution, prefix collisions, handler-kind checks, and static bindings. `tools/tillr/domainpolicy` should adapt or invoke that compiler, not maintain a second permissive interpretation of the same TOML.
 - **Verify topology, not spelling:** statemap verification must discover or accept compiled `.sm` state and edge data. A handwritten list of expected names is not a statemap binding and must be removed from the production path.
 - **Keep hook discovery after the verifier boundary:** `del-r3` makes `CompileFiles` honor explicitly supplied hook-capability data in tests, but the embedded startup pack has no active hook row to discover yet. `del-r4` alone introduces configured `<hook-argv> describe` discovery and supplies its live capabilities during startup; this keeps the two commits independently landable.
+- **Keep check-graph policy in P1:** the reconciled [`declarative-review-loops.md`](./declarative-review-loops.md) treats check infrastructure exceptions as same-node resumptions and repeated endings as graph diagnosis, not as `[retry]` exhaustion. `D-DEL3` verifies generic transient retry targets and ladder/hold transitions without reviving check attempt counters, `on_stall`, or `owner-stop` semantics.
 - **Preserve closed routing:** Optional `whale` rungs may be skipped, but every ladder must remain total. Terminal `owner` validation is reconciled with the standing routing rule by validating owner as an authority target while refusing live `conflict-owner` / `obstacle-owner` holds and routing owner-owned uncertainty through the question-open handler.
 - **No prose fallback:** a missing `handler_id`, nil Go function, or absent hook capability is a startup and CI error (exit 2 for the CLI face), never a `mover`-text fallback.
 - **History is data:** retired rows may remain available for `why` rendering, with `handler_kind = "history"` and `handler_id = "retired"`; they must never become executable live movers.
@@ -44,7 +45,7 @@ The earlier `del-1` and `del-2` slices have landed. The remaining work is the ve
 
 ### Task del-r3: Finish statemap, registry, and terminal-routing verification at startup and in CI
 
-Make the existing escalation/domain-policy compilers share one authoritative validation path; bind every declared `sm_state`, timeout transition, rung target, retry exhaustion target, and `handler_id` to actual compiled statemap topology and explicitly supplied live registries. Wire the checks into pack load, `tillr-drain loop --check`, and a deterministic `tillr escalation check` face, with the 2026-12-19 owner-routing reconciliation encoded in tests and the embedded specimen updated so it does not promote conflict/obstacle machinery directly to `owner`. Explicit hook-capability options are verified by compiler tests here; configured-hook discovery and startup binding arrive independently in `del-r4`.
+Make the existing escalation/domain-policy compilers share one authoritative validation path; bind every declared `sm_state`, timeout transition, rung target, transient retry exhaustion target, and `handler_id` to actual compiled statemap topology and explicitly supplied live registries. Wire the checks into pack load, `tillr-drain loop --check`, and a deterministic `tillr escalation check` face, with the 2026-12-19 owner-routing reconciliation encoded in tests and the embedded specimen updated so it does not promote conflict/obstacle machinery directly to `owner`. Explicit hook-capability options are verified by compiler tests here; configured-hook discovery and startup binding arrive independently in `del-r4`. P1 check nodes remain outside this retry policy: compiler/startup integration must not translate their exceptions, repeated evidence, or missing verdicts into escalation retry exhaustion.
 
 - **After:** none
 - **Seat:** `tricky`
@@ -53,9 +54,9 @@ Make the existing escalation/domain-policy compilers share one authoritative val
 - **Verify:** `go -C tools/tillr test -timeout 60s ./escalation/... ./domainpolicy/... && go -C tools/tillr-drain test -timeout 60s ./internal/domainpolicy/... -run 'Test.*Policy|Test.*Chart' && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$|^TestContractEveryNonTerminalStateHasExecutableHandler$'`
 - **Criteria:**
   - **c1:** `tools/tillr/escalation.CompileFiles` consumes the supplied loop, seat, hook-capability, registered-handler, and known-state options and returns deterministic errors for unknown `.sm` states, undeclared timeout/rung/hold edges, missing or nil Go handlers, and absent explicitly supplied hook capabilities before any store transaction; `tools/tillr/domainpolicy` delegates escalation compilation or validation to that implementation instead of accepting a weaker duplicate schema.
-  - **c2:** Startup and `tillr escalation check` discover the repository's checked-in `.sm` states/edges and supply `LoopHandlerRegistry` / `SeatHandlerRegistry` to the compiler; invalid policy exits 2 before store access, and `--json` emits stable state/handler binding results for the embedded `git-landing` pack and a non-Git fixture with no configured hook argv.
-  - **c3:** Static checks distinguish a declared terminal authority endpoint from a live hold: every non-empty ladder remains total, optional-rung skipping is preserved, direct owner-only questions resolve through `question-open`, and policy cannot declare or target live `conflict-owner` / `obstacle-owner` holds; the built-in `on_timeout` target follows the current `conflict-whale` / `drain` machinery-routing ruling.
-  - **c4:** Focused tests cover unknown state, unknown target, unregistered drain/seat/hook handler, nil registry entry, absent explicit hook capability, invalid timeout edge, owner-question terminal routing, and a clean embedded-pack check; the architecture and executable-handler contract tests remain green. Run `just format` and `just pack-sync` for the commit.
+  - **c2:** Startup and `tillr escalation check` discover the repository's checked-in `.sm` states/edges and supply `LoopHandlerRegistry` / `SeatHandlerRegistry` to the compiler; invalid policy exits 2 before store access, and `--json` emits stable state/handler binding results for the embedded `git-lean` pack and a non-Git fixture with no configured hook argv.
+  - **c3:** Static checks distinguish a declared terminal authority endpoint from a live hold: every non-empty ladder remains total, optional-rung skipping is preserved, direct owner-only questions resolve through `question-open`, and policy cannot declare or target live `conflict-owner` / `obstacle-owner` holds; the built-in `on_timeout` target follows the current `conflict-whale` / `drain` machinery-routing ruling. The implementation also preserves the P1 graph boundary: check exceptions and repeated endings continue to graph resumption/diagnosis and cannot become `[retry]` exhaustion, `on_stall`, or an implicit owner stop.
+  - **c4:** Focused tests cover unknown state, unknown target, unregistered drain/seat/hook handler, nil registry entry, absent explicit hook capability, invalid timeout edge, owner-question terminal routing, a clean embedded-pack check, and refusal of any check-policy attempt budget in the escalation path; the architecture and executable-handler contract tests remain green. Run `just format` and `just pack-sync` for the commit.
 
 ### Task del-r4: Make the seven-kind handler registry and pack hook capability contract authoritative
 
@@ -74,7 +75,7 @@ Consolidate the closed seven-value `HandlerKind` and owner-handler contract so p
 
 ### Task del-r5: Extract domain holds and prefix dispatch from Go into the declarative pack
 
-Move the Git-specific exact and prefix hold rows from `holdrules.Rules` into the embedded `git-landing` `escalation/default.toml`, retain only reserved core holds plus loader/validator logic in core, and make runtime presentation and clearing resolution consume the immutable compiled domain policy. Reproduce every dynamic-detail reason through `match_prefix = true` without Go `HasPrefix` switch tables, then verify backward-compatible rendering of existing store reasons and the zero-config default.
+Move the git-lean-specific exact and prefix hold rows from `holdrules.Rules` into the embedded `git-lean` `escalation/default.toml`, retain only reserved core holds plus loader/validator logic in core, and make runtime presentation and clearing resolution consume the immutable compiled domain policy. Reproduce every dynamic-detail reason through `match_prefix = true` without Go `HasPrefix` switch tables, then verify backward-compatible rendering of existing store reasons and the zero-config default.
 
 - **After:** del-r4
 - **Seat:** `tricky`
