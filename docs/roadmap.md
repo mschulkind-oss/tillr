@@ -600,7 +600,7 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    parallel, and conflict-free (`e11`–`e22`).
 
 7. [Constant-time critical paths across `tillr`: eliminating history-scaled queries, walks, and folds](design/constant-time-critical-paths.md)
-   ([plan seed](design/constant-time-critical-paths-plan.md)): complexity audit and target
+   ([implementation plan](design/constant-time-critical-paths-plan.md)): complexity audit and target
    architecture moving every hot SQL query, filesystem walk, `/proc` scan, and Git revision walk
    to `O(1)` or `O(delta)` via materialized projections, cursor readers, covering/partial indexes,
    Tier-2 telemetry isolation, active-set lane indexing, keyset-paginated Observatory archives, and

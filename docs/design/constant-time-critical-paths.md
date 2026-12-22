@@ -2,17 +2,17 @@
 title: "Constant-time critical paths across tillr: eliminating history-scaled queries, walks, and folds"
 status: accepted
 stage: DECIDED
-updated: 2026-12-11
+updated: 2026-12-22
 tags: [design, performance, complexity, sqlite, drain, view, watch, land, gate]
 summary: "Comprehensive algorithmic complexity audit across all tillr critical paths and the target architecture to make every hot scheduling, reconciliation, watch, landing, and Observatory path O(1) or O(delta) in historical size, backed by mechanical EXPLAIN QUERY PLAN and scale-invariance guards."
-next: "Complete the companion implementation plan (docs/design/constant-time-critical-paths-plan.md) against HEAD for the remaining unbuilt slices."
+next: "Execute docs/design/constant-time-critical-paths-plan.md, beginning with the profile-first planner investigation before selecting an optimization seam."
 vantage:
   status-chip: true
 ---
 
 # Constant-time critical paths across `tillr`: eliminating history-scaled queries, walks, and folds
 
-**Status:** 2026-12-11. Decided; partially built on trunk. Audit refreshed against commit `bc43aaf041a8` (following the initial `c69af0f8` audit).
+**Status:** 2026-12-22. Decided; partially built on trunk. Audit originally refreshed against commit `bc43aaf041a8` and implementation ownership was re-surveyed at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` (following the initial `c69af0f8` audit).
 
 > **In short.** Too many `tillr` critical paths still scale with total repository history (all events ever written, all landed items, all historical `.tillr/lanes/` directories, or all commits on `main`) instead of active work or recent deltas. Moving every hot path onto incremental projections, cursor-based delta reads, covering and partial indexes paired with Tier-2 telemetry storage, active-set directory indexes, keyset-paginated [Observatory](../reference/observatory-redesign.md) (`tillr-view`) archives, and bounded Git walks makes runtime independent of store age, and mechanical `EXPLAIN QUERY PLAN` plus synthetic `100k`-row scale-invariance tests prevent regressions from ever landing again.
 
@@ -26,7 +26,7 @@ vantage:
 
 **Needs your ruling:** None - two owner rulings ([`OQ-CT1`](#OQ-CT1), [`OQ-CT5`](#OQ-CT5)) and three designer's decisions ([`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4); owner may overturn) are recorded in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [Companion plan seed](./constant-time-critical-paths-plan.md) (parked implementation slices ready for the `plan` seat now that all decisions are settled), [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (accepted companion design owning `.tillr/telemetry.db`, `history.db`, and `.tillr/archive/`), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](../reference/tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../roadmap.md).
+**Reads with:** [Companion implementation plan](./constant-time-critical-paths-plan.md) (surveyed implementation slices; the first task profiles the incident before choosing a seam), [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (accepted companion design owning `.tillr/telemetry.db`, `history.db`, and `.tillr/archive/`), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](../reference/tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../roadmap.md).
 
 ---
 
@@ -55,7 +55,15 @@ Every critical path in `tillr` must run in $O(1)$, $O(\Delta)$, or $O(\text{acti
 
 ## 2. Complexity Inventory: verified wrong-scaling offenders
 
-The initial audit was verified at commit `c69af0f8` and refreshed against commit `bc43aaf041a8`. Several targeted fixes have already landed on trunk (`c518fd761`, `1fdb75550`, `af13db1d6`, `7ce7f6e51`, `cc0042d09`, and `a47ef7958`); the tables below record both what is already fixed and what remains wrong-scaling on `bc43aaf041a8`.
+The initial audit was verified at commit `c69af0f8` and refreshed against commit `bc43aaf041a8`. Several targeted fixes have already landed on trunk (`c518fd761`, `1fdb75550`, `af13db1d6`, `7ce7f6e51`, `cc0042d09`, and `a47ef7958`); the tables below preserve that audit as the historical baseline. The accepted [companion plan](./constant-time-critical-paths-plan.md) owns the later `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` ground truth and separates landed mechanisms from work that remains.
+
+### 2026-12-22 operational evidence: profile before attribution
+
+Alert `alrt-53b8d4bf096e31739cf35611ca0fe312` (`drain-pass-step-slow`) observed three passes over `120000 ms` in one hour, with the latest pass at `121200 ms`, `87174 ms` attributed to `plan`, and wake cursor `through_seq 398563`. The live drain PID `4738` reported approximately `181%` cumulative CPU. This is evidence that planner history scaling remains worth investigating and that CPU-heavy work is probable; it is **not** proof that the pending-work fold, cache copying, state-partition snapshot, store waiting, Git subprocesses, or child waiting is the responsible seam.
+
+`drain.loop-pass` and `drain.process-cpu` have moved to `.tillr/telemetry.db`, while the supported `tillr-view` event faces and `tillr store events` expose `state.db` events and `tillr-watch status` exposes the finding rather than raw samples. Therefore this incident cannot yet be allocated between CPU time, store work, Git, and child waiting with the supported read faces. The first implementation task is a profiling step that measures each candidate seam before optimization; the `plan` figure and process CPU alone must not be converted into a root-cause claim.
+
+This incident stays under this planner/history-scaling design. `item-request-4e665e97cd` separately owns idle-CPU and heartbeat-cache implementation; this plan must not duplicate or broaden that request into planner, projection, snapshot, or landing work.
 
 ### 2.1 Event-log full-history and full-kind folds
 
@@ -113,8 +121,9 @@ Every state currently reconstructed by folding `events` from `seq = 0` or scanni
 
 - **`active_item_work`**: one row per non-terminal item holding its current pending-work state, latest run ID, lane ID, latest refusal step, latest gate verdict digest, retry authorization, and active conflict run ID. Rows are inserted or updated on item/run/refusal/verdict/conflict writes and deleted when the item enters a terminal state (`landed`, `closed`, `resolved-elsewhere`).
 - **`active_item_faults`**: one row per currently held item (replacing full cold folds of `drain.item-fault`, `drain.item-fault-cleared`, and dirty `boundary.check`). Deleted on clear or terminal item transition.
-- **`heavy_proof_summary` and `control_room_rollups`**: single-row or fixed-bucket summary tables (`24` hourly buckets and `7` daily buckets for efficiency metrics, plus a bounded ring of the last `50` heavy-proof durations for `HeavyProofMedianMS`).
-- **One-writer rule, trigger, and rebuild path**: Every projection is updated synchronously inside the same `store.Tx` as its source event or state mutation using custom Go-side projection helpers or a benchmark-selected pluggable embedded library / tiny in-process TSDB engine rather than SQLite JSON triggers (settled by [`OQ-CT1`](#OQ-CT1)). No read face ever mutates a projection. If a schema upgrade or recovery leaves a projection out of sync, `tillr-store rebuild-projections` reconstructs all projections deterministically from the authoritative tables and events in one exclusive write transaction, recording a `projection_head_seq` watermark in `meta`.
+- **`heavy_proof_summary` and `control_room_rollups`**: `heavy_proof_summary` is a `state.db` single-row summary containing the current proof state plus a bounded ring of the last `50` completed heavy-proof durations. `control_room_rollups` is a fixed-bucket projection in `telemetry.db`, co-located with its authoritative `telemetry_samples` (`24` hourly and `7` daily efficiency buckets). Keeping telemetry rollups out of `state.db` avoids a duplicate telemetry ring and gives the sample and rollup writes one SQLite transaction boundary.
+- **One-writer rule, trigger, and database ownership**: Each projection is updated synchronously in the same SQLite database transaction as its source write, using custom Go-side projection helpers or a benchmark-selected pluggable embedded library / tiny in-process TSDB engine rather than SQLite JSON triggers (settled by [`OQ-CT1`](#OQ-CT1)). `active_item_work`, `active_item_faults`, and `heavy_proof_summary` therefore live with their `state.db` sources; `control_room_rollups` lives with `telemetry_samples` in `telemetry.db`, and a telemetry append plus affected rollup commit or roll back together. No read face ever mutates a projection.
+- **Rebuild path and watermarks**: If a schema upgrade or recovery leaves a projection out of sync, `tillr-store rebuild-projections` deterministically rebuilds the three `state.db` projections in one exclusive state transaction and `control_room_rollups` in one exclusive `telemetry.db` transaction. Each transaction writes its own completion watermark: `projection_head_seq` in `state.db` and `control_room_rollup_sample_id` in `telemetry.db`. The verb does not claim one atomic cross-database commit. A state watermark never asserts telemetry coverage; after a crash between rebuild commits, rerunning the verb deterministically repairs whichever database is stale.
 - **Degenerate inputs and failure handling**: On an empty store or zero active items, every projection returns an empty set in $O(1)$ without error. If a write transaction rolls back, the projection update rolls back atomically with the event append.
 
 ### 3.2 Mechanism 2: Cursor-based $O(\Delta)$ readers and active-set eviction
@@ -134,7 +143,7 @@ SQLite supports partial indexes (`WHERE ...`) and composite covering indexes tha
 - **`items`**: add partial index `items_active(state, rank, item_id) WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')` so planners, `statepartition`, `tillr-watch`, and `tillr-view` never touch landed or closed items.
 - **`alert_episodes`**: add partial index `alert_episodes_active(state, rule_id, subject_key) WHERE state != 'resolved'`, `alert_episodes_unsettled(settlement_state, state) WHERE settlement_state != 'settled'`, and `alert_episodes_silence(silence_id) WHERE silence_id IS NOT NULL`.
 - **`events`**: rely on `idx_events_kind_ts(kind, ts DESC)` and `idx_events_object_kind_seq(object_id, kind, seq DESC)` (landed in `c518fd761`) for domain-event time-window and object-kind queries; never add `DELETE`-based pruning on `events` for telemetry.
-- **High-churn telemetry isolation ([`OQ-CT2`](#OQ-CT2))**: Route all high-churn telemetry (`drain.process-cpu`, `drain.read-face-timing`, `drain.loop-pass`, `drain.lane-cpu`, `drain.heavy-progress`, `drain.heartbeat`, `drain.tmp-usage`, `drain.fast-gate-timing`, and related housekeeping samplers) out of `state.db`'s `events` table into the dedicated Tier-2 `.tillr/telemetry.db` (`telemetry_samples` + `telemetry_rollups`, already started in [`tools/tillr-drain/internal/telemetrydb/telemetrydb.go`](../../tools/tillr-drain/internal/telemetrydb/telemetrydb.go) and specified in [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md#32-tier-2-telemetry-db-tillrtelemetrydb)). Do not introduce duplicate ring-buffer tables inside `state.db`; keep `state.db` `events` strictly append-only for domain history.
+- **High-churn telemetry isolation ([`OQ-CT2`](#OQ-CT2))**: Route the bounded set of high-frequency, droppable samples to the dedicated Tier-2 `.tillr/telemetry.db` (`telemetry_samples` + `telemetry_rollups`), exactly as settled by [D-TS6](./tiered-storage-and-event-compaction.md#D-TS6). This includes timing, CPU, loop-pass, and housekeeping samplers, but not the durable `drain.heavy-progress` domain transition family: that remains in `state.db` so `heavy_proof_summary` and its event source commit together. Production loop liveness uses `drain_sessions`; only legacy `drain.heartbeat` samples move to telemetry. Do not introduce duplicate ring-buffer tables inside `state.db`; keep `state.db` `events` strictly append-only for domain history.
 
 ### 3.4 Mechanism 4: Active-set directory indexing and single-pass `/proc` snapshots
 
@@ -187,9 +196,13 @@ An indexed query can still scale linearly if it scans all rows of a growing kind
 
 ## 5. Rollout, risks, and observable done state
 
+### Incident triage invariant
+
+A slow-pass alert names the next measurement, not a chosen implementation. Before a build slice changes a suspected seam, the planner profile must distinguish own-process CPU from SQLite/store time, Git subprocess time, child waiting, and unrelated `drain` steps. If the incident points to idle-CPU or heartbeat-cache behavior, it is handed to `item-request-4e665e97cd` rather than expanded into this design.
+
 ### Existing stores on ship day
 
-On first writable open after upgrade, `store.migrate` applies the new indexes and projection tables inside one `IMMEDIATE` transaction and runs a one-time backfill for `active_item_work`, `active_item_faults`, `heavy_proof_summary`, `control_room_rollups`, and `lane_dirs` (importing any existing `.tillr/lanes/` entries once so ended directories drain cleanly). Read-only faces (`tillr drain why`, `tillr-view`, `tillr watch status`) remain strictly read-only and never migrate or mutate projections; if opened against an unmigrated store, they either report the schema-version mismatch clearly or fall back read-only until `tillr-drain` or `tillr-store` migrates the store.
+On first writable open after upgrade, `store.migrate` applies the `state.db` indexes and projections in one `IMMEDIATE` transaction and runs a one-time backfill for `active_item_work`, `active_item_faults`, `heavy_proof_summary`, and `lane_dirs` (importing any existing `.tillr/lanes/` entries once so ended directories drain cleanly). The telemetry writer/migrator independently applies and backfills telemetry-owned `control_room_rollups` in one `telemetry.db` transaction, committing the resulting `control_room_rollup_sample_id`. These are separate database-local migrations, not a claimed cross-database atomic upgrade. Read-only faces (`tillr drain why`, `tillr-view`, `tillr watch status`) remain strictly read-only and never migrate or mutate projections; if opened against an unmigrated store, they either report the schema-version mismatch clearly or fall back read-only until `tillr-drain` or `tillr-store` migrates the affected store.
 
 ### Forbidden behaviors
 
@@ -203,7 +216,7 @@ On first writable open after upgrade, `store.migrate` applies the new indexes an
 
 | Risk | Mitigation |
 | :--- | :--- |
-| Projection drift between `events` and materialized tables | Maintain projections atomically inside the same `store.Tx` as source writes, verify parity in tests, and ship `tillr-store rebuild-projections` as a deterministic repair verb. |
+| Projection drift between source rows and materialized tables | Maintain each projection atomically in the same database transaction as its source (`store.Tx` for state projections; the telemetry transaction for `control_room_rollups`), verify parity and rollback in tests, and ship `tillr-store rebuild-projections` with independent database-local watermarks and crash recovery. |
 | Added indexes slow down write transactions | Use narrow partial indexes (`WHERE state NOT IN (...)`) so terminal rows are never indexed, keeping index B-trees tiny and write overhead negligible. |
 | `lane_dirs` table drifts from on-disk `.tillr/lanes/` after manual deletion or crash | Treat `ENOENT` on reclamation as already removed, and reconcile any untracked on-disk directories during startup migration or `tillr-store rebuild-projections`. |
 | Scale-invariance wall-time assertions flake on noisy CI hosts | Assert deterministic work counters (SQLite rows scanned, `/proc` scans, `ReadDir` entries) as the hard gate, and use wall-time ratio only with a `5 ms` floor inside the dedicated heavy-gate suite ([`OQ-CT5`](#OQ-CT5)). |

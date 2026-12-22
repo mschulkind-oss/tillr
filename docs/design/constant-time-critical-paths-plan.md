@@ -1,104 +1,139 @@
 ---
-title: "Constant-time critical paths across tillr: companion plan seed"
-status: draft
-stage: DESIGN
-updated: 2026-12-11
-tags: [plan-seed, performance, complexity, sqlite, drain, view, watch, land, gate]
-summary: "Implementation-plan seed parked during the constant-time critical-paths design wave. All design decisions (OQ-CT1 through OQ-CT5) are now settled; ready for the plan seat to survey HEAD and promote into a DECIDED implementation plan."
+title: "Constant-time critical paths across tillr: implementation plan"
+status: accepted
+stage: DECIDED
+updated: 2026-12-22
+planning-actions: none
 depends-on:
   - ./constant-time-critical-paths.md
+summary: "Implementation plan surveyed against 91e69daa9f8993ab85c4a6c8056c3f832db6d0e8 for the remaining history-scaled planner, state, filesystem, Git, Observatory, and regression-guard work, beginning with profile-first attribution of the 2026-12-22 slow-plan incident."
+tags: [plan, performance, complexity, sqlite, drain, view, watch, land, gate]
 vantage:
   status-chip: true
 ---
 
-# Constant-time critical paths across `tillr`: companion plan seed
+# Constant-time critical paths across `tillr`: implementation plan
 
-**Status:** 2026-12-11. Seeded during design; all parent design decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5)) are settled in the [Decision Ledger](./constant-time-critical-paths.md#decision-ledger). Ready for the `plan` seat to survey `HEAD` and write the completed `DECIDED` implementation plan.
+**Design:** [`constant-time-critical-paths.md`](./constant-time-critical-paths.md)
+**Tree surveyed at:** `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` (2026-12-22)
 
-**Precedence:** [The constant-time critical-paths design](./constant-time-critical-paths.md) owns all behavioral and architectural rulings. This seed only parks file-level hints and schema sketches that surfaced during the audit.
+All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5)) are settled. This plan introduces no behavioral ruling; it orders the remaining work and records which historical audit findings have already moved.
 
----
+## Ground truth on HEAD
 
-## 1. Already landed on trunk since the initial audit (`c69af0f8` to `bc43aaf041a8`)
+- The planner now has an incremental `PendingHistoryCacheEntry`, scoped object reads, and copy-on-write delta support in [`tools/tillr-drain/internal/planner/`](../../tools/tillr-drain/internal/planner/). A fresh reader can still reconstruct from historical pending kinds, and completed items are not yet represented by a durable active-only projection.
+- The general event cache is no longer the whole-log implementation: `store.CacheSelectedEvents` in [`narrowcache.go`](../../tools/tillr/store/narrowcache.go) bounds retained bytes per store and key and reads committed deltas. Cold selected histories and consumers that still request all rows of a historical kind therefore remain in scope only where profiling demonstrates them on a critical path.
+- `items_active` and `runs_live` indexes already exist in the item and run schemas. `statepartition.ReadSnapshot` still selects all `items`, all `runs` before filtering live states in Go, all `read_only_runs`, and all `landings` in its reconciler snapshot; the existing indexes are not yet sufficient for the snapshot's read shape.
+- Tier-2 `telemetry.db` is implemented and watch reads merge it with `state.db`. The current migration covers `drain.loop-pass`, `drain.process-cpu`, `drain.read-face-timing`, `drain.lane-cpu`, and other listed telemetry kinds; preserve the tiered-storage design's distinction between high-frequency telemetry and domain-durable `drain.heavy-progress`. The 2026-12-22 finding does not prove which store operation is slow.
+- Active-lane directory indexing does not exist. Critical drain and boundary code still calls `os.ReadDir(l.cfg.LaneRoot)` or `os.ReadDir(absLaneRoot)` in worktree collection, ended-item reclamation, start coordination, worktree budgeting cache misses, and boundary snapshots.
+- `DeriveGlobalGreen` still requests `git rev-list --first-parent <trunkRef>` and `RebasedLanding` still walks the full first-parent line and scans landed rows. `operator_brief.go` still needs a bounded fallback for unproved commit counts.
+- Observatory and watch have partial-index coverage and some bounded telemetry reads, but live and archive endpoints still contain unbounded historical reads and raw-event folds. The fast event-index plan tests do not yet constitute the repository-wide critical-query registry or the `100` versus `100,000` scale-invariance suite required by [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5).
 
-Do not re-implement these; verify and build on them when completing the plan:
+## 2026-12-22 incident and attribution boundary
 
-- **Single-pass `/proc` snapshot in `collectIdleWorktrees` and warm caches** (`a47ef7958`): `liveChildProcessChecker` in [`tools/tillr-drain/drain/worktree_collect.go`](../../tools/tillr-drain/drain/worktree_collect.go), `MeasureLaneRoot` cache in [`tools/tillr-drain/internal/worktreebudget/cache.go`](../../tools/tillr-drain/internal/worktreebudget/cache.go), and `faults.Read` cache in [`tools/tillr-drain/faults/cache.go`](../../tools/tillr-drain/faults/cache.go).
-- **`events` covering indexes and scoped conflict/hot reads** (`c518fd761`, `1fdb75550`, `7ce7f6e51`): `idx_events_object_kind_seq`, `idx_events_kind_seq`, `idx_events_kind_ts`, and `idx_events_payload_run_id` in [`tools/tillr/event/append.go`](../../tools/tillr/event/append.go); scoped conflict reads in [`tools/tillr/statepartition/snapshot.go`](../../tools/tillr/statepartition/snapshot.go); scoped hot reads in [`tools/tillr-drain/readiness/readiness.go`](../../tools/tillr-drain/readiness/readiness.go) and [`tools/tillr-drain/faults/read.go`](../../tools/tillr-drain/faults/read.go).
-- **Initial Tier-2 `.tillr/telemetry.db` and bounded watch windows** (`af13db1d6`, `cc0042d09`): [`tools/tillr-drain/internal/telemetrydb/telemetrydb.go`](../../tools/tillr-drain/internal/telemetrydb/telemetrydb.go) and [`tools/tillr/watch/telemetry_source.go`](../../tools/tillr/watch/telemetry_source.go) (routing `drain.process-cpu`, `drain.tmp-usage`, `drain.loop-pass`, and `drain.system-cpu`).
+Alert `alrt-53b8d4bf096e31739cf35611ca0fe312` recorded three passes over `120000 ms` in one hour, with the latest `121200 ms`, `plan 87174 ms`, wake cursor `through_seq 398563`, and approximately `181%` cumulative CPU for live PID `4738`. CPU-heavy planner work is probable; the split between own CPU, SQLite/store operations, Git subprocesses, and child waiting is unknown. Profile before assigning a projection, cache, SQL, or Git fix to that incident.
 
----
+`item-request-4e665e97cd` owns idle-CPU and heartbeat-cache implementation. This plan neither treats idle-loop policy as a new product nor adds heartbeat caching, throttling, or a second cache mechanism.
 
-## 2. Quick wins (unblocked)
+## Task ordering
 
-These fixes touch isolated seams with zero cross-tier dependencies:
+- `ct0` profiles the slow-pass incident and produces reusable work counters/timing boundaries.
+- `ct1` builds and maintains all four materialized projections, including bounded heavy-proof and Control Room summaries, then removes the planner's remaining cold history fold if `ct0` confirms that seam or the existing audit's work-bound requirement independently requires it.
+- `ct2` converts state reconciliation and active-table readers to indexed active-set queries.
+- `ct3` owns filesystem active-set indexing; keep it separate from idle-CPU behavior.
+- `ct4` bounds Git history walks and can proceed independently after the baseline profile.
+- `ct5` moves Observatory live reads to projections/indexed active state and archives to keyset pages.
+- `ct6` adds the mechanical complexity gates last so they cover the resulting critical paths rather than the pre-migration shapes.
 
-1. **Add missing leading-column index on `landings.trunk_after`**:
-   - [`tools/tillr-land/schema/ddl/ddl.go`](../../tools/tillr-land/schema/ddl/ddl.go): add `CREATE INDEX IF NOT EXISTS landings_trunk_after ON landings (trunk_after, result);` to fix full table scans in [`tools/tillr-land/land/proof.go`](../../tools/tillr-land/land/proof.go) and [`tools/tillr-land/land/landing.go`](../../tools/tillr-land/land/landing.go).
-2. **Bound Git history walks**:
-   - [`tools/tillr-drain/heavyrun/watermarks.go`](../../tools/tillr-drain/heavyrun/watermarks.go) (`DeriveGlobalGreen`): bound `git rev-list --first-parent` to `oldGreen..trunkRef` when `oldGreen` is an ancestor of `trunkRef`, falling back to pairwise `git merge-base --is-ancestor`.
-   - [`tools/tillr-drain/heavyrun/heavy_rebase.go`](../../tools/tillr-drain/heavyrun/heavy_rebase.go) (`RebasedLanding`): bound `git rev-list --first-parent` to `greenCommit..tip` (or `lostTip` merge-base) and narrow the `landings` query to the unproved window.
-   - [`tools/tillr-cli/operator_brief.go`](../../tools/tillr-cli/operator_brief.go): add `--max-count=1000` to the unbounded `git rev-list --count` fallback.
-3. **Add partial and covering indexes on active tables**:
-   - [`tools/tillr-item/schema/schema.go`](../../tools/tillr-item/schema/schema.go): `items_active(state, rank, item_id) WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`.
-   - [`tools/tillr-run/schema/ddl/ddl.go`](../../tools/tillr-run/schema/ddl/ddl.go): `runs_live(state, run_id, item_id, lane_id) WHERE state NOT IN ('finished', 'failed', 'interrupted', 'reaped', 'cancelled')`.
-   - [`tools/tillr/watch/eval.go`](../../tools/tillr/watch/eval.go): indexes on `alert_episodes(state)` (partial `WHERE state != 'resolved'`), `alert_episodes(silence_id) WHERE silence_id IS NOT NULL`, and `alert_episodes(settlement_state, state) WHERE settlement_state != 'settled'`.
-   - [`tools/tillr/statepartition/snapshot.go`](../../tools/tillr/statepartition/snapshot.go): update `ReadSnapshot` queries to use the active/live partial indexes and avoid scanning terminal `items`, finished `runs`, settled `read_only_runs`, and historical `landings`.
+## Tasks
 
----
+### Task ct0: Profile the slow planner pass and establish reusable attribution boundaries
 
-## 3. Main slices (all design decisions settled)
+Measure the 2026-12-22 slow-pass shape with a focused reproduction or representative synthetic store before changing a suspected algorithm. Attribute wall time within `plan` to own CPU, selected-event and table reads, Git subprocess execution, child-process waiting, and serialization/copying; keep row and event counts alongside timing. If supported tooling cannot recover the live raw samples, add a targeted diagnostic/profiling path for this investigation rather than inferring a root cause from cumulative CPU. Do not modify idle-heartbeat semantics or absorb `item-request-4e665e97cd` scope.
 
-### Slice A: Materialized active projections and rebuild verb
+- **Seat:** `tricky`
+- **After:** none
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** A repeatable test, benchmark, or trace captures per-seam elapsed time and deterministic work counts for the planner hot path and labels unsupported measurements explicitly; no conclusion relies only on the alert's aggregate `plan` or cumulative process CPU fields.
+  - **c2:** The evidence distinguishes CPU, SQLite/store, Git, and child-wait time well enough to select or reject `ct1` as the response to this incident, while the design and existing `O(1)` / `O(delta)` / `O(active)` requirements remain authoritative independent of that incident.
+  - **c3:** The work neither changes heartbeat-cache behavior nor duplicates the idle-CPU implementation owned by `item-request-4e665e97cd`.
+  - **c4:** Targeted tests and the profiling command pass; failures discovered in unrelated suites are reported and not hidden by a broad rerun.
 
-Settled by [`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) (Go write-transaction helpers or benchmark-selected embedded library, never SQLite JSON triggers).
+### Task ct1: Build bounded projections and replace cold pending-history folds
 
-- Target tables: `active_item_work`, `active_item_faults`, `heavy_proof_summary`, `control_room_rollups`.
-- Callers to migrate off full `events` folds:
-  - [`tools/tillr-drain/internal/planner/pass.go`](../../tools/tillr-drain/internal/planner/pass.go) (`ReadPendingHistory`) and [`pending_cache.go`](../../tools/tillr-drain/internal/planner/pending_cache.go) (evict `Done == true` items from warm cache).
-  - [`tools/tillr-drain/readiness/readiness.go`](../../tools/tillr-drain/readiness/readiness.go) (`readRefusals`, `readRetryAcks`, verdict scan).
-  - [`tools/tillr-drain/faults/read.go`](../../tools/tillr-drain/faults/read.go) (`Read`, `ReadForItems`).
-  - [`tools/tillr/statepartition/snapshot.go`](../../tools/tillr/statepartition/snapshot.go) (active `item.conflict` lookup).
-  - [`tools/tillr-store/`](../../tools/tillr-store/): add `tillr-store rebuild-projections` and wire migration backfill in [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go).
+Implement the [`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) projection mechanism. Maintain `active_item_work`, `active_item_faults`, and `heavy_proof_summary` in `state.db`; maintain `control_room_rollups` in `telemetry.db`, alongside its authoritative `telemetry_samples`. Go-side write helpers update a projection in the same database transaction as that projection's source, provide deterministic migration/backfill and `tillr-store rebuild-projections`, and migrate planner, readiness, and fault readers off fresh full-history folds. `heavy_proof_summary` owns the current proof state and a bounded ring of the last `50` completed durations; `control_room_rollups` owns exactly the fixed `24` hourly and `7` daily efficiency buckets. Retain the selected-event cache for genuine delta readers, evict terminal items from warm in-memory state, and preserve store-replacement cursor reset semantics.
 
-### Slice B: Coordinate remaining telemetry migration with Tier-2 `telemetry.db`
+- **Seat:** `tricky`
+- **After:** ct0
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Cold `ReadPendingHistory`, readiness, and fault reads visit only indexed active rows or `seq > last_seq` deltas; no reader reconstructs active state from `seq = 0` over terminal pending history.
+  - **c2:** The database boundary is explicit: `active_item_work`, `active_item_faults`, and `heavy_proof_summary` live in `state.db`, while `control_room_rollups` lives in `telemetry.db` with `telemetry_samples`. Every source write updates its affected projection in the same SQLite database transaction, including the telemetry sample and rollup writes; targeted tests cover rollback parity, terminal-row eviction, empty-store behavior, and store-replacement reset. No implementation makes a cross-database consistency claim, and no state-store watermark is used as proof that telemetry rows were applied.
+  - **c3:** `heavy_proof_summary` retains current in-flight proof state and only the last `50` completed durations, and `control_room_rollups` retains only the fixed `24` hourly and `7` daily buckets; tests cover ring rotation, bucket boundaries, and empty stores without replaying unbounded history.
+  - **c4:** First writable migration and `tillr-store rebuild-projections` deterministically rebuild the `state.db` projections in one state transaction and the telemetry-owned `control_room_rollups` in one `telemetry.db` transaction. Rebuild commits are separate across the two databases, but each commit includes its source scan, projection replacement, and database-local watermark: `projection_head_seq` in `state.db` and `control_room_rollup_sample_id` in `telemetry.db`. Tests cover empty and mixed stores, rebuild idempotence, crash between the two commits, and repeatable recovery to both recorded watermarks without a cross-database transaction or a state-store watermark standing in for telemetry progress.
+  - **c5:** Projections use Go-side helpers or a benchmark-justified embedded engine, never SQLite JSON triggers, and the work adds no duplicate telemetry ring buffer inside `state.db`.
+  - **c6:** The `ct0` counters and a `100` versus `100,000` historical planner fixture show active-state or delta-bounded work; relevant planner, store, telemetry, and `tillr-store` targeted tests pass and verify every projection's bounded size.
 
-Settled by [`OQ-CT2`](./constant-time-critical-paths.md#OQ-CT2) (route remaining high-churn telemetry to `.tillr/telemetry.db`; do not create duplicate ring tables in `state.db`).
+### Task ct2: Make state reconciliation and active-table reads active-set indexed
 
-- Coordinate directly with [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (`ts1`–`ts3`) so `drain.read-face-timing`, `drain.lane-cpu`, `drain.heavy-progress`, `drain.heartbeat`, and `drain.fast-gate-timing` move cleanly onto `telemetry.db` and `control_room.go` / `control_room_metrics.go` read rollups rather than raw `events`.
+Use the existing `items_active` and `runs_live` partial indexes, add the missing active predicates and indexes required for `read_only_runs`, active holds, unsettled episodes, and landing lookups, and rewrite `statepartition.ReadSnapshot`, item/watch projectors, and direct active readers so terminal rows are never scanned. Preserve point lookups needed to explain a recently referenced terminal item.
 
-### Slice C: Active lane directory indexing (`lane_dirs`)
+- **Seat:** `build`
+- **After:** ct0
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** `ReadSnapshot` returns equivalent live state while selecting non-terminal items and live runs directly, not loading all rows and filtering in Go; historical `landings` reads are replaced by scoped active-item receipts or indexed point lookups.
+  - **c2:** `tools/tillr-land`, item/watch projectors, and alert status use the required leading-column or partial indexes, including an index for `landings.trunk_after` leading the lookup columns.
+  - **c3:** `EXPLAIN QUERY PLAN` targeted tests name the intended indexes and parity tests cover active, terminal, empty, and legacy-schema stores.
 
-Settled by [`OQ-CT3`](./constant-time-critical-paths.md#OQ-CT3) (SQLite `lane_dirs` index + prompt removal of ended directories after terminal settlement and green-ref containment unless `preserved = 1`).
+### Task ct3: Index active lane directories and remove root-wide filesystem walks
 
-- Callers to migrate off `os.ReadDir(laneRoot)`:
-  - [`tools/tillr-drain/drain/worktree_collect.go`](../../tools/tillr-drain/drain/worktree_collect.go) (`collectIdleWorktrees`).
-  - [`tools/tillr-drain/drain/ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) (`reclaimEndedItemLanes`).
-  - [`tools/tillr-drain/internal/worktreebudget/budget.go`](../../tools/tillr-drain/internal/worktreebudget/budget.go) (`MeasureLaneRoot`).
-  - [`tools/tillr-drain/internal/boundary/plain.go`](../../tools/tillr-drain/internal/boundary/plain.go) (`TakePlainBoundary`).
-  - [`tools/tillr-cli/operator_brief.go`](../../tools/tillr-cli/operator_brief.go).
+Introduce and migrate the `lane_dirs` active-directory index, stage and reclaim its rows synchronously with lane lifecycle changes, and migrate worktree collection, ended-lane reclamation, worktree-budget cache misses, boundary snapshots, start coordination, and operator brief directory accounting away from root-wide `ReadDir`/walks. Reconcile missing directories as already reclaimed and handle preserved lanes explicitly.
 
-### Slice D: Observatory active-set defaults and keyset cursor pagination
+- **Seat:** `tricky`
+- **After:** ct0
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Every critical lane operation enumerates indexed active or pending-reclaim rows; a one-time existing-store reconciliation backfill is deterministic and `ENOENT` deletes stale index rows without faulting the loop.
+  - **c2:** Ended directories are removed promptly after terminal settlement and required green-ref containment unless `preserved = 1`; retention semantics and live-worker protection retain the existing safety boundary.
+  - **c3:** Tests pin row/entry counts that remain flat as historical root-directory entries grow and a single `/proc` snapshot is reused per sweep.
+  - **c4:** No idle-loop/heartbeat cache or policy is added; this slice changes lane-directory enumeration and reclamation only.
 
-Settled by [`OQ-CT4`](./constant-time-critical-paths.md#OQ-CT4) (live views strictly active-set + 24h/7d rollups; archive endpoints require keyset pagination `before_seq` / `limit` default `50`, max `200`).
+### Task ct4: Bound first-parent Git history walks
 
-- Callers to update in [`tools/tillr-view/`](../../tools/tillr-view/):
-  - `serveread.go`, `lanes.go`, `split.go`, `disabled_tests.go` (unbounded `SELECT ... FROM items`).
-  - `running_work.go`, `running.go`, `waiting_conflict.go`, `landings.go`, `landing_calls.go`, `usage.go` (add explicit `spend_status` on `runs`), `worker_records.go` (query via `events_by_object` by `run_id`, removing `json_extract(payload, '$.item_id')`).
-- Also check [`tools/tillr-item/item/`](../../tools/tillr-item/item/): `order_places.go`, `reconcile.go`, `followups.go`, `sync.go`.
+Rewrite global-green derivation to walk `oldGreen..trunkRef` when the old green is a valid ancestor, with an `O(checks)` merge-ancestor fallback only when no usable lower bound exists. Bound rebased-landing detection to the rewrite window and the relevant unproved landing rows, and cap the operator-brief fallback count with a displayed `1000+` sentinel.
 
-### Slice E: Principle Zero regression guards
+- **Seat:** `build`
+- **After:** ct0
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** No changed critical-path function executes unbounded `git rev-list <tip>`; successful normal paths use a lower revision or an explicit maximum.
+  - **c2:** Rebased trunks, absent green refs, gone commit objects, and no-match cases retain existing outcomes, and targeted tests prove the bounded commands and row windows.
+  - **c3:** The operator-facing `1000+` case is explicit and no exact whole-history count is claimed when the command is capped.
 
-Settled by [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) (`EXPLAIN QUERY PLAN` no-full-`SCAN` suite in fast pre-gate; `100` vs `100,000`-row scale-invariance suite in heavy gate).
+### Task ct5: Make live Observatory reads active-set bounded and historical reads keyset paginated
 
-- Expand `EXPLAIN QUERY PLAN` coverage modeled on [`tools/tillr/store/events_index_test.go`](../../tools/tillr/store/events_index_test.go) across all critical-path packages.
-- Add synthetic `100` vs `100,000`-row scale-invariance harness checking row-read counters, `/proc` scan counts, `ReadDir` entry counts, and bounded wall-time ratios (`2x`, `5 ms` floor).
+Migrate live Control Room, Queue, Running, Waiting, lane, split, and disabled-test reads to active projections/indexes and bounded `telemetry.db` rollups. Replace historical item, run, and landing lists with keyset cursors (`before_seq`, `limit`, default `50`, maximum `200`, empty `next_cursor` at exhaustion), and look up worker records through known `run_id` object indexes instead of payload scans.
 
----
+- **Seat:** `build`
+- **After:** ct1, ct2
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Live endpoints never scan terminal item histories, full `events`, full `landings`, or `history.db`; their reads are active-set or fixed-bucket bounded and preserve current visible live-state semantics.
+  - **c2:** Every historical archive page uses keyset pagination and validates/clamps limits, with deterministic empty-page and cursor-past-oldest behavior.
+  - **c3:** Worker-record lookup uses `events_by_object` for the item's known run IDs; no `json_extract(payload, '$.item_id')` payload scan remains on that critical path.
+  - **c4:** Targeted `tillr-view` and `tillr-item` tests, index-plan assertions, and JSON/text contract tests pass without weakening existing output contracts.
 
-## 4. Notes for the future planner
+### Task ct6: Add Principle Zero query and scale-invariance regression guards
 
-- Verify whether `tools/tillr/store/eventcache.go` (`CacheCommittedEvents`) and `narrowcache.go` (`CacheSelectedEvents`) can be simplified or retired once hot callers move to materialized projections and `seq > last_seq` cursors.
-- Check `tools/tillr-watch/store_tables.go` vs `tools/tillr-item/schema/watch_reader.go` for duplicated `items` table readers that should share one active-set query helper.
-- Check `tools/tillr-view/worker_records.go` (`readWorkerRecordsOfItem`) to confirm whether `run.progress`, `run.children-recorded`, and `run.observation-error` always set `object_id = run_id` so the `json_extract(payload, '$.item_id')` fallback can be deleted safely.
-- When promoting this seed to `stage: DECIDED`, remember `planning-actions: none`, `depends-on: [constant-time-critical-paths.md]`, `## Tasks` with `### Task <local_id>: <Title>`, `- **Criteria:**`, and `- **Waits on questions:** none`.
+Create the repository-wide critical-query registry required by [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5), assert no unbounded `SCAN` or avoidable history-sized sort on critical tables, and add the synthetic `100` versus `100,000` work fixture across planner, reconciliation, lane filesystem, watch, Observatory, and landing proof paths. Put the millisecond query-plan checks in the fast gate and the synthetic scale suite in the heavy gate.
+
+- **Seat:** `build`
+- **After:** ct1, ct2, ct3, ct4, ct5
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** The query registry covers the migrated critical SQL in `tools/tillr/`, `tools/tillr-drain/`, `tools/tillr-view/`, `tools/tillr-watch/`, `tools/tillr-item/`, and `tools/tillr-land/`; failures identify the query and plan step.
+  - **c2:** Deterministic row/entry counters are the hard assertion for equivalent active state at `100` and `100,000` historical rows; the wall-time ratio is secondary, uses at most the designed `2x` bound, and applies the `5 ms` floor in the heavy suite only.
+  - **c3:** Gate registrations place the plan suite in fast pre-gate and the synthetic scale suite in the heavy gate, with no whole-module wrapper added to a lane criterion.
+  - **c4:** Targeted fast guard tests and the named heavy scale test pass, and touched Go mirrors are synchronized with `just pack-sync` in each implementation commit.
