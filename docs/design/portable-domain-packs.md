@@ -2,33 +2,34 @@
 title: "Portable domain packs, lockfile SHA pinning, no-fork overrides, and secret-by-pointer credentials"
 author: "Agent"
 date: 2026-12-06
+updated: 2026-12-22
 status: accepted
 stage: DECIDED
-next: "Wait for statemap core migrations, P1 (declarative-review-loops.md), and P2 (declarative-escalation-ladders.md) to complete, then author the implementation plan."
+next: "Finish CLI/domainpolicy/gate wiring, bind the embedded git-lean policy pack to the existing charter bundle without duplication, and prove the complete non-Git chart path per portable-domain-packs-plan.md."
 depends-on:
   - declarative-domain-policy.md
   - declarative-review-loops.md
   - declarative-escalation-ladders.md
   - tillr-core-and-git-landing.md
 tags: [tillr, design, packs, overrides, credentials, gascity-borrowing, chart]
-summary: "P3 sub-design (after statemap, P1, and P2): packages charters, declarative loops, escalation ladders, checks, watch rules, and prompt assets into lockfile-pinned domain packs (pack.toml + packs.lock) with [[patches.*]] no-fork overrides and secret-by-pointer credentials.toml, extracting git-landing out of core so chart ships as a first-class peer pack."
+summary: "P3 sub-design: strict lockfile-pinned domain packs provide transitive SHA resolution, namespaced no-fork overrides, and secret-by-pointer credentials. The pack package, resolver, cache, patches, and credential substrate are built; CLI/domainpolicy/gate integration and full git-lean/chart bundle proof remain."
 vantage:
   status-chip: true
 ---
 
 # Package charters, loops, ladders, and checks into SHA-pinned domain packs with no-fork overrides
 
-**Status:** 2026-12-06. Nothing built; grounded against `HEAD` (`b06d6939503b`) and [`gascity-borrowing.md`](../research/gascity-borrowing.md). Priority **P3** after `statemap` core migrations, P1, and P2. Every `D-PDP` decision below is a designer decision (not an owner ruling; the owner may overturn any of them).
+**Status:** Reconciled 2026-12-22. The strict pack resolver, SHA-256/commit verifier, transitive cache, binding namespaces, patches, literal-secret refusal, credential pointer loader, environment scrubbing, and redaction are built in `tools/tillr/pack`. The `pack` / `credential` CLI nouns, `domainpolicy.Compile` bridge, gate check loading, and complete non-Git proof remain unbuilt. [`git-lean` is the sole Git landing charter](./tillr-core-and-git-landing.md#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter); the retired `git-landing` name is historical only. Every `D-PDP` decision below remains a designer decision the owner may overturn.
 
-> **In short.** Bundling a consumer's charter (`definition.json`), P1 review loops, P2 escalation ladders, checks, watch rules, and prompt assets into a SHA-pinned **domain pack** (`pack.toml` + `packs.lock`) with `[[patches.*]]` no-fork overrides and secret-by-pointer `credentials.toml` completes the extraction of `git-landing` from `tillr` core and makes non-Git consumers like **`chart`** first-class, reproducible, zero-fork peers.
+> **In short.** A consumer can distribute review loops, escalation ladders, checks, watch rules, and prompt assets as a SHA-pinned **domain pack** (`pack.toml` + `packs.lock`), customize it with `[[patches.*]]`, and bind secrets by pointer. The pack mechanism complements - rather than replaces - charter bundles: `git-lean` remains the sole built-in Git charter, while a portable `chart` pack composes its own charter bundle and domain policy without forking core.
 
-**Why it matters.** Without a pack layer, every repository or team that wants shared review loops, compliance rulebooks, escalation ladders, or a non-Git lifecycle (`chart`) has to copy-paste files across repos or fork `tillr`. Borrowing Gas City Packs v2's manifest, lockfile pinning, `[[patches]]` overrides, and secret-by-pointer credentials solves distribution cleanly **without** coupling `tillr` to `gc`'s runtime or Dolt.
+**Why it matters.** Without a pack layer, every repository or team that wants shared review loops, compliance rulebooks, escalation ladders, or a non-Git lifecycle (`chart`) has to copy-paste files across repos or fork `tillr`. The built resolver borrows Gas City Packs v2's manifest, lockfile pinning, `[[patches]]` overrides, and secret-by-pointer credentials without coupling `tillr` to `gc`'s runtime or Dolt.
 
-**The shape.** A conventional pack directory (`pack.toml` + reserved subdirs), a deterministic resolver + `packs.lock` SHA-256/commit verifier, a `[[patches.*]]` no-fork override merger, a secret-by-pointer `credentials.toml` loader, and `git-landing` embedded as the default built-in pack.
+**The shape.** A conventional pack directory (`pack.toml` + reserved subdirectories), deterministic locked resolution into a content-addressed cache, binding-qualified item merging, `[[patches.*]]` no-fork overrides, and pointer-only `credentials.toml`. Repo, XDG, and embedded charter bundles keep their existing discovery and byte identity; domain-policy packs reference that charter substrate rather than inventing a second copy.
 
-**Cost.** Adds a `tools/tillr/pack` package (strict TOML via `github.com/pelletier/go-toml/v2` with `DisallowUnknownFields()`, per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5), kept distinct from the existing `tools/tillr/packsync` and `tools/tillr/packmirror` repository-mirror packages), `tillr pack {sync,lock,check,resolve}` and `tillr credential add` CLI subcommands, and moves the embedded `git-landing` charter (`tools/tillr/definition/landing.json`), workflows, loops, escalation tables, and watch rules into one built-in pack directory compiled into the binary.
+**Cost.** Keep the built `tools/tillr/pack` package distinct from repository-mirror synchronization. Complete the `tillr pack {sync,lock,check,resolve}` and `tillr credential add` faces, replace `domainpolicy.Compile`'s bespoke manifest/import loader with the pack resolver, and wire read-only resolution into drain and gate. The embedded `git-lean` default policy must reuse the existing charter bundle and its workflows instead of reviving `git-landing`.
 
-**Start at [§2](#2-domain-pack-layout-and-packslock)** for the pack layout and pinning rules, and [§5](#5-peer-packs-git-landing-extracted-vs-chart) for the `git-landing` vs. `chart` comparison.
+**Start at [§2](#2-domain-pack-layout-and-packslock)** for the pack layout and pinning rules, and [§5](#5-peer-packs-git-lean-bundle-vs-chart) for the `git-lean` vs. `chart` boundary.
 
 **Needs your ruling:** None - [`OQ-PDP1`](#OQ-PDP1) is withdrawn and superseded by designer decision [`D-PDP4`](#D-PDP4) (all five designer's decisions [`D-PDP1`](#D-PDP1)–[`D-PDP5`](#D-PDP5) may be overturned by the owner); umbrella format choice [`OQ-DDP1`](./declarative-domain-policy.md#OQ-DDP1) is already settled in [`D-DDP5`](./declarative-domain-policy.md#D-DDP5).
 
@@ -74,10 +75,10 @@ Remote imports declare `[imports.<binding>]` with `source` (Git URL, optional `/
 [pack]
 name = "my-repo-policy"
 schema = 1
-description = "Repo-level composition over git-landing and org review pack."
+description = "Repo-level composition over git-lean policy and org review pack."
 
 [imports.base]
-source = "builtin://git-landing"
+source = "builtin://git-lean"
 
 [imports.org_review]
 source = "https://github.com/example/agent-packs.git//pr-review"
@@ -112,7 +113,7 @@ Designer's decision ([`D-PDP5`](#D-PDP5); owner may overturn): `tillr-gate` cons
    - `tillr-gate` calls `domainpolicy.Compile(worktree, ...)` (`tools/tillr/domainpolicy/compile.go`) rather than invoking `pack.Resolve` directly or running `git` / writing the pack cache ([`D-PDP3`](#D-PDP3)). `domainpolicy.Compile` wires `pack.Resolve` read-only against `<worktree>/pack.toml`, `<worktree>/packs.lock`, and the local content-addressed cache (`$XDG_CACHE_HOME/tillr/packs/<tree_sha256>` or configured durable cache root), exposing the resolved, patched `KindCheck` items on `EffectivePolicy` (`EffectivePolicy.Checks()` / `Snapshot.Checks`).
    - `<worktree>` is the candidate checkout being judged: `--worktree` in `checksFace` (`tools/tillr-gate/checks.go`, which `change-gate` also invokes with `--worktree .`) and `--root` (defaulting to `os.Getwd()`) in directory-mode `planFace` (`tools/tillr-gate/main.go`).
    - When `tillr-gate plan --registry <file.json>` receives a pre-generated registry file rather than a directory, `LoadRegistry` (`tools/tillr-gate/registry.go`) verifies and loads that sealed file as-is without calling `domainpolicy.Compile` or merging pack checks.
-   - When `<worktree>/pack.toml` and `<worktree>/packs.lock` are absent, `domainpolicy.Compile(worktree)` falls back cleanly to embedded `builtin://git-landing` and contributes zero extra pack checks, leaving zero-config repositories unchanged. When `<worktree>/pack.toml` or `<worktree>/packs.lock` is present and fails verification (invalid TOML, unknown key, missing/mismatched `packs.lock` entry, uncached or tampered `tree_sha256`, diamond SHA conflict, dangling `[[patches.*]]`, or literal secret), `tillr-gate` refuses ("could not judge") with no partial fallback and no network fetch.
+   - When `<worktree>/pack.toml` and `<worktree>/packs.lock` are absent, `domainpolicy.Compile(worktree)` falls back cleanly to the embedded `builtin://git-lean` default policy and contributes zero extra pack checks, leaving zero-config repositories unchanged. The charter itself continues to resolve through the existing embedded charter bundle, preserving one source of truth. When `<worktree>/pack.toml` or `<worktree>/packs.lock` is present and fails verification (invalid TOML, unknown key, missing/mismatched `packs.lock` entry, uncached or tampered `tree_sha256`, diamond SHA conflict, dangling `[[patches.*]]`, or literal secret), `tillr-gate` refuses ("could not judge") with no partial fallback and no network fetch.
    - When `domainpolicy.Compile` resolves a repository checkout root containing `pack.toml`, non-pack repository directories (such as `tools/`, `docs/`, or `src/`) coexist beside `pack.toml` and reserved pack subdirectories, while every imported pack still enforces strict reserved-directory validation (`ValidatePackDir` / `ValidatePackFS` in `tools/tillr/pack/validate.go`).
 2. **Merge rule between pack `checks/*.json` and `[gate] checks_dir` (`tools/gate/checks/*.json`):**
    - In directory mode, `tillr-gate` loads direct `*.json` declarations from `--checks` (or `[gate] checks_dir` in `.tillr.toml`, default `tools/gate/checks`) and merges the resolved `KindCheck` items from `EffectivePolicy.Checks()` in deterministic sorted `Qualified` order.
@@ -129,7 +130,7 @@ Designer's decision ([`D-PDP5`](#D-PDP5); owner may overturn): `tillr-gate` cons
 4. **Timeout overrides on gate checks:**
    - `[[patches.check]]` `timeout` overrides apply to `tillr-gate` checks under `tillr-gate`'s tier contract (`checkFile.validate` in `tools/tillr-gate/checkfiles.go`, `watchCommand` enforcement in `tools/tillr-gate/run.go`). A positive Go duration string (`"2m"`, `"90s"`) converts to integer milliseconds `int(d / time.Millisecond)`; sub-millisecond durations (`< 1ms`) are rejected so `timeout_ms` never truncates to `0`.
    - **`tier: "heavy"` and `tier: "live"` checks:** An explicit `[[patches.check]]` `timeout` overrides `Declaration.TimeoutMS` (enforced as the hard wall-clock deadline). A pack's `[defaults].check_timeout` supplies `timeout_ms` only when the check declaration omits `timeout_ms`; it never overwrites an explicitly declared `timeout_ms`.
-   - **`tier: "fast"` checks:** Because `checkFile.validate()` forbids `timeout_ms` on `tier: "fast"` checks (which use `budget_ms` as a soft target), `[defaults].check_timeout` does not inject `timeout` / `timeout_ms` onto `tier: "fast"` checks (`applyDefaults` in `tools/tillr/pack/items.go` skips `"timeout"` when `tier == "fast"` or `timeout_ms` is already present), and an explicit `[[patches.check]]` setting `timeout` on a `tier: "fast"` gate check is refused with an actionable validation error.
+   - **`tier: "fast"` checks:** Because `checkFile.validate()` forbids `timeout_ms` on `tier: "fast"` checks (which use `budget_ms` as a soft target), a pack-wide `[defaults].check_timeout` may coexist with `tier: "fast"` checks but leaves them unchanged. The gate-consumer task must update `applyDefaults` in `tools/tillr/pack/items.go` to skip `"timeout"` when `tier == "fast"` or `timeout_ms` is already present. An explicit `[[patches.check]]` setting `timeout` on a `tier: "fast"` gate check is different observable input and must be refused with an actionable validation error; it is never truncated to `timeout_ms = 0` or silently hidden. Focused tests must distinguish the accepted default/skipped case from the refused explicit-patch case.
 
 ---
 
@@ -146,30 +147,30 @@ Borrowed from Gas City's `internal/gitcred` (`cmd_import_credential.go`), `inter
 
 ---
 
-## 5. Peer Packs: `git-landing` Extracted vs. `chart`
+## 5. Peer Packs: `git-lean` Bundle vs. `chart`
 
-Once P3 lands, `tillr` core ships **zero** Git-landing logic outside the embedded `builtin://git-landing` pack:
+The pack layer and charter bundles solve adjacent problems. A **charter bundle** supplies the active lifecycle, brief template, workflows, commands, and completion hook through repo / `TILLR_CHARTER_PATH` / XDG / built-in discovery. A **domain pack** supplies portable policy imports, lockfiles, patches, loops, escalation, checks, watch rules, assets, and credentials. A standalone pack may carry `charter/definition.json`; a host that already has a discovered bundle must bind to that bundle's effective definition, not maintain a duplicate byte copy. The embedded `git-lean` path therefore reuses [`tools/tillr/definition/builtin/git-lean/`](../../tools/tillr/definition/builtin/git-lean/) and contributes domain policy through the built-in `git-lean` pack. `git-landing` is retired and must not return as a compatibility pack.
 
-| Dimension | `builtin://git-landing` (embedded default) | `chart` domain pack (non-Git consumer) |
+| Dimension | embedded `git-lean` (default Git bundle + policy pack) | `chart` domain pack (non-Git consumer) |
 | :--- | :--- | :--- |
-| **Charter (`charter/definition.json`)** | `in-queue -> landed`, `completes: "landing"`, `document_paths: ["docs/**/*.md"]` | `queued -> reviewed -> published`, `completes: "hook"`, `hooks.argv: ["chart-hook"]` |
-| **Loops (`loops/`)** | `post-gate-review.toml` (diff-review + compliance readers, worktree hygiene) | `artifact-review.toml` (schema validator + domain reviewer loop) |
-| **Escalation (`escalation/`)** | `worker -> designer -> whale (optional) -> owner`; Git holds (`trunk-broken`, `conflict-fix`, `gate-stalled`, `fork-held`) | `worker -> reviewer -> owner`; domain holds (`upstream-api-down`, `schema-check-stalled`) |
-| **Checks & Watch (`checks/`, `watch/`)** | `tillr-gate` checks (`go-test-*`, `documents`, `scratch`, `citations`) + drain watch rules | `chart` artifact checks + `chart` SLA watch rules |
-| **Credentials (`credentials.toml`)** | Optional `yolo-git` broker / GitHub token pointer for remote pack sync | `chart_api` pointer (`env:CHART_API_TOKEN` or `helper`) injected only into `chart-hook` |
+| **Charter / bundle** | Existing `git-lean` lifecycle, `in-queue -> landed`, `completes: "landing"`, bundled brief and workflows | Discovered `chart` bundle: `queued -> reviewed -> published`, `completes: "hook"`, `hooks.argv: ["chart-hook"]` |
+| **Loops (`loops/`)** | Git-domain post-gate policy as it migrates out of live hardcoded review paths | `artifact-review.toml` (schema validator + domain reviewer loop) |
+| **Escalation (`escalation/`)** | Git domain holds and their current statemap/handler bindings | `worker -> reviewer -> owner`; domain holds (`upstream-api-down`, `schema-check-stalled`) |
+| **Checks & Watch (`checks/`, `watch/`)** | Repository / pack checks and drain watch rules | `chart` artifact checks + `chart` SLA watch rules |
+| **Credentials (`credentials.toml`)** | Optional broker or remote-pack credential pointer | `chart_api` pointer (`env:CHART_API_TOKEN` or `helper`) injected only into `chart-hook` |
 
 ---
 
 ## 6. Completeness and Operational Invariants
 
-- **Degenerate inputs:** No `pack.toml` in a repo resolves cleanly to `builtin://git-landing`. Unknown keys in `pack.toml` or `packs.lock`, dangling `[[patches.*]]` targets, diamond SHA conflicts, or literal secrets fail `tillr pack check` with exit 2.
+- **Degenerate inputs:** No `pack.toml` in a repo resolves cleanly to the embedded `builtin://git-lean` policy. Unknown keys in `pack.toml` or `packs.lock`, dangling `[[patches.*]]` targets, diamond SHA conflicts, or literal secrets fail `tillr pack check` with exit 2.
 - **Defaults (with units):** `helper_timeout = "10s"`, cache dir `$XDG_CACHE_HOME/tillr/packs` (or the jail's configured durable cache root), lockfile path `packs.lock` beside `pack.toml`.
 - **Trigger:** Network fetch runs **only** on explicit `tillr pack sync` / `tillr pack lock`; local read-only verification (`tillr pack check` / `domainpolicy.Compile`) runs on `tillr drain loop --check`, drain startup, pass-boundary reload, and directory-mode `tillr-gate` (`checks` and `plan --registry <dir>`).
 - **Concurrency & ordering:** Import bindings resolve in deterministic lexicographical order; pack cache extraction writes to a temp directory and atomically renames into `<cache>/<tree_sha256>` so concurrent readers never observe partial trees.
 - **One writer:** Only `tillr pack lock` / `sync` writes `packs.lock` and the pack cache; `tillr-drain` and `tillr-gate` are strictly read-only consumers of resolved packs.
-- **Existing state:** Existing repositories without `pack.toml` require zero changes and automatically load `builtin://git-landing`.
-- **Forbidden behavior:** Core must never branch on pack name (`git-landing` vs. `chart`); remote imports must never float without a lockfile SHA during drain; packs must never override local model/quota seat policies or read undeclared ambient secrets.
-- **What done looks like:** `tillr pack resolve --json` prints the deterministic resolved pack closure, tree digests, and patched policy; an end-to-end test runs a `chart` pack in a directory with no `.git` folder through queue -> P1 check loop -> P2 escalation -> hook completion.
+- **Existing state:** Existing repositories without `pack.toml` require zero changes and automatically load the embedded `git-lean` policy alongside the existing charter-bundle fallback.
+- **Forbidden behavior:** Core must never branch on pack name (`git-lean` vs. `chart`); remote imports must never float without a lockfile SHA during drain; packs must never override local model/quota seat policies, duplicate the active charter's definition, or read undeclared ambient secrets.
+- **What done looks like:** `tillr pack resolve --json` prints the deterministic resolved pack closure, tree digests, and patched policy; drain and directory-mode gate consume that same graph read-only; and an end-to-end test runs a `chart` charter bundle plus domain pack in a directory with no `.git` folder through queue -> P1 check loop -> P2 escalation -> hook completion.
 
 ---
 
@@ -183,8 +184,8 @@ None - [`OQ-PDP1`](#OQ-PDP1) is withdrawn under [Operating rulings Section 2.2a]
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-PDP1"></a>`D-PDP1` | **Designer's decision (owner may overturn):** Local seat policy remains authoritative for backends, models, fallback chains, and quota shares; imported packs name capability seats only. | 2026-12-06 | [§3](#3-binding-namespaces-defaults-and-no-fork-patches) | not built |
-| <a id="D-PDP2"></a>`D-PDP2` | **Designer's decision (owner may overturn):** Enforce secret-by-pointer `credentials.toml` with literal-token refusal and ambient secret-env stripping for all pack commands and hooks. | 2026-12-06 | [§4](#4-secret-by-pointer-credentialstoml-and-env-scrubbing) | not built |
-| <a id="D-PDP3"></a>`D-PDP3` | **Designer's decision (owner may overturn):** Forbid silent network fetches during drain/gate runs; resolve remote packs strictly from `packs.lock` and the local content-addressed cache via system `git`. | 2026-12-06 | [§2.2](#22-packtoml-and-packslock-pinning) | not built |
-| <a id="D-PDP4"></a><a id="OQ-PDP1"></a>`D-PDP4` ([`OQ-PDP1`](#OQ-PDP1)) | **Designer's decision (owner may overturn); [`OQ-PDP1`](#OQ-PDP1) withdrawn / superseded:** Keep the overlapping outer pack envelope aligned with Gas City Packs v2 conventions (`pack.toml` with `[pack]`, `[imports.<binding>]`, `[defaults]`, `[[patches.*]]`, plus `packs.lock`) while keeping all internal directories and schemas `tillr`-native (`charter/`, `loops/`, `escalation/`, `checks/`, `watch/`), decoded in strict TOML per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5) with zero `gc` runtime coupling ([`D-DDP1`](./declarative-domain-policy.md#D-DDP1)). **Rejected:** Purely custom outer filenames (`tillr-pack.toml`, `.tillr-pack.lock`, Option B), which adds naming divergence without reducing schema complexity. | 2026-12-06 | [§2.1](#21-reserved-directory-layout), [§2.2](#22-packtoml-and-packslock-pinning) | not built |
+| <a id="D-PDP1"></a>`D-PDP1` | **Designer's decision (owner may overturn):** Local seat policy remains authoritative for backends, models, fallback chains, and quota shares; imported packs name capability seats only. | 2026-12-06 | [§3](#3-binding-namespaces-defaults-and-no-fork-patches) | ✅ pack merge and validation |
+| <a id="D-PDP2"></a>`D-PDP2` | **Designer's decision (owner may overturn):** Enforce secret-by-pointer `credentials.toml` with literal-token refusal and ambient secret-env stripping for all pack commands and hooks. | 2026-12-06 | [§4](#4-secret-by-pointer-credentialstoml-and-env-scrubbing) | partial: loader/scrubber/redactor built; command and hook wiring remains |
+| <a id="D-PDP3"></a>`D-PDP3` | **Designer's decision (owner may overturn):** Forbid silent network fetches during drain/gate runs; resolve remote packs strictly from `packs.lock` and the local content-addressed cache via system `git`. | 2026-12-06 | [§2.2](#22-packtoml-and-packslock-pinning) | ✅ resolver/`Sync`/`Lock`; consumers remain to wire |
+| <a id="D-PDP4"></a><a id="OQ-PDP1"></a>`D-PDP4` ([`OQ-PDP1`](#OQ-PDP1)) | **Designer's decision (owner may overturn); [`OQ-PDP1`](#OQ-PDP1) withdrawn / superseded:** Keep the outer pack envelope aligned with Gas City Packs v2 conventions (`pack.toml` with `[pack]`, `[imports.<binding>]`, `[defaults]`, `[[patches.*]]`, plus `packs.lock`) while keeping all internal directories and schemas `tillr`-native, decoded in strict TOML per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5), with zero `gc` runtime coupling ([`D-DDP1`](./declarative-domain-policy.md#D-DDP1)). The active charter continues to resolve through the charter-bundle substrate; a pack must not duplicate it. **Rejected:** Purely custom outer filenames or a second embedded charter copy. | 2026-12-06, reconciled 2026-12-22 | [§2.1](#21-reserved-directory-layout), [§5](#5-peer-packs-git-lean-bundle-vs-chart) | ✅ envelope in `tools/tillr/pack`; bundle binding remains |
 | <a id="D-PDP5"></a>`D-PDP5` | **Designer's decision (owner may overturn):** `tillr-gate` consumes pack checks strictly read-only via `domainpolicy.Compile(worktree)` (`<worktree>/packs.lock`) in directory mode (`checks` and `plan --registry <dir>`, leaving pre-generated registry files sealed). Imported pack checks merge with `[gate] checks_dir` under binding-qualified ID `<binding>.<id>` (bare `<id>` for root-pack `checks/<id>.json`), duplicate effective IDs are a hard error, `[[patches.check]]` targets strictly pack-closure `KindCheck` IDs (`enabled = false` excludes after schema validation; `timeout` overrides `TimeoutMS` on `heavy`/`live` checks and is refused on `fast` checks, while `[defaults].check_timeout` skips `fast` checks and explicit `timeout_ms`), and `DeclarationDigest`/`Registry.Digest` bind canonical post-patch declarations. | 2026-12-16 | [§3.1](#31-gate-check-loading-merge-namespace-and-timeout-overrides-d-pdp5), [§6](#6-completeness-and-operational-invariants) | not built |
