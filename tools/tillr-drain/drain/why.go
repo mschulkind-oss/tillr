@@ -206,7 +206,15 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 	}
 
 	// Direct edges touching namedItem (blockers, dependents, split links).
-	edgeRows, err := r.Query(`SELECT item_id, blocked_by FROM item_edges WHERE item_id = ? OR blocked_by = ?`, namedItem, namedItem)
+	edgeQuery := `SELECT item_id, blocked_by FROM item_edges WHERE item_id = ? OR blocked_by = ?`
+	var hasKind bool
+	if kErr := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); kErr != nil {
+		return nil, nil, 0, readFailure(kErr)
+	}
+	if hasKind {
+		edgeQuery = `SELECT item_id, blocked_by FROM item_edges WHERE (item_id = ? OR blocked_by = ?) AND COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') != '` + item.EdgeKindDerivedFrom + `'`
+	}
+	edgeRows, err := r.Query(edgeQuery, namedItem, namedItem)
 	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") {
 		return nil, nil, 0, readFailure(err)
 	}
