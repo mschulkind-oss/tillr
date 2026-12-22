@@ -101,3 +101,30 @@ func writeTILLR290Receipt(t *testing.T, l *Loop, runID string, rb trunkgreen.Reb
 		t.Fatal(err)
 	}
 }
+
+// A landing offer whose run holds a stale rebased-base receipt is a no-op refusal the lane
+// retries from the current trunk, not a settle-failed hold: intake must not return the
+// stale-base refusal as a settlement error.
+func TestLandingOfferStaleRebasedBaseIsRetryableNoOp(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+	rec := run.Record{RunID: d.RunRequest.RunID}
+	base := l.laneBase(d.LaneID)
+	if got, err := l.intakeLandingOffer(ctx, d, rec, base); err != nil || got != landingOfferSubmitted {
+		t.Fatalf("initial offer: %v, %v", got, err)
+	}
+	runGit(t, f.root, "checkout", "-q", "-b", "tillr290-intake-staged", base)
+	writeForkFile(t, filepath.Join(f.root, "intake-staged.txt"), "staged\n")
+	runGit(t, f.root, "add", "intake-staged.txt")
+	runGit(t, f.root, "commit", "-qm", "staged receipt base")
+	staged := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	writeTILLR290Receipt(t, l, rec.RunID, trunkgreen.RebasedBase{
+		StagedBaseSHA: staged, PreviousBaseSHA: base, EffectiveBaseSHA: base,
+		RebasedFromHead: base, RebasedToHead: base,
+	})
+	got, err := l.intakeLandingOffer(ctx, d, rec, base)
+	if err != nil || got != landingOfferMissingCommit {
+		t.Fatalf("intakeLandingOffer under stale rebased base = (%v, %v), want (%v, nil): a retryable no-op, not settle-failed", got, err, landingOfferMissingCommit)
+	}
+}

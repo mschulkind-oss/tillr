@@ -354,7 +354,7 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 			// names a new HEAD on its staged base: that is the same no-op refusal the
 			// lane retries, not a settle fault that holds the item for good.
 			var replayMismatch *landingOfferMismatchError
-			if errors.As(validateErr, &replayMismatch) {
+			if errors.As(validateErr, &replayMismatch) || staleBaseRefusal(validateErr) {
 				intake = landingOfferMissingCommit
 				return nil
 			}
@@ -364,9 +364,9 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 			return err
 		}
 		var mismatch *landingOfferMismatchError
-		if errors.As(validateErr, &mismatch) {
-			// A landing offer that names no new HEAD on its staged base is a no-op
-			// refusal the lane retries, not a settle fault.
+		if errors.As(validateErr, &mismatch) || staleBaseRefusal(validateErr) {
+			// A landing offer that names no new HEAD on its staged base, or whose
+			// rebased base is stale, is a no-op refusal the lane retries, not a settle fault.
 			intake = landingOfferMissingCommit
 			return nil
 		}
@@ -385,6 +385,13 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		}, noChangeMismatch.Error())
 	}
 	return intake, err
+}
+
+// staleBaseRefusal reports whether err is the lane refusal that a run's stale
+// rebased-base receipt raises: the run must be retried from the current trunk.
+func staleBaseRefusal(err error) bool {
+	refusal := asLaneRefusal(err)
+	return refusal != nil && refusal.Reason == ReasonStaleBase
 }
 
 // landingOfferMismatchError reports a landing offer whose commit and base are not a
