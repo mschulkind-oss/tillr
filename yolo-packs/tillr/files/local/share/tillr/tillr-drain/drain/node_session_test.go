@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
@@ -118,5 +119,61 @@ func TestToolingObstacleForgetsNodeSessionForRoute(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A resumed read-only review continuation names the current run's writable verdict path and
+// marks the prior run's output directory read-only, whether the staged prompt is the empty
+// fallback or a prepopulated prompt that names only the prior run's path.
+func TestStageNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt string
+	}{
+		{"empty-prompt", ""},
+		{"prior-path-only", "Continue the review from run round-one; its verdict is " + filepath.Join("round-one", "artifacts", "verdict") + "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			path := filepath.Join(root, "state.db")
+			db, err := store.Open(ctx, path, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			adapter := filepath.Join(root, "fixture")
+			writeForkFile(t, adapter, "#!/bin/sh\n")
+			writeForkFile(t, filepath.Join(root, "pause-kind"), "stops-where-it-stands\n")
+			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+				return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{
+					ItemID: "item-a", NodeID: "judge", Seat: "review", Backend: "fixture", Route: "model-a",
+					SessionID: "session-judge", LastRunID: "round-one", TranscriptLocator: "round-one.log", UpdatedAt: 1,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			stage := WorkflowStage{ID: "judge", Seat: "review", Access: "read_only", Outputs: map[string]string{"verdict": "json"}}
+			d := Decision{
+				ItemID: "item-a", Seat: "review",
+				Workflow:   &Workflow{Stages: []WorkflowStage{stage}},
+				RunRequest: &run.Request{RunID: "round-two", Backend: "fixture", Seat: "review", Access: "read_only", Command: []string{adapter, "--model", "model-a"}, ResumePrompt: tc.prompt},
+			}
+			loop := &Loop{cfg: LoopConfig{Root: root, Store: path}}
+			if err := loop.stageNodeSession(ctx, &d, &StageSpec{}); err != nil {
+				t.Fatal(err)
+			}
+			if !d.RunRequest.SessionTurn {
+				t.Fatalf("staging did not keep the node session: %+v", d.RunRequest)
+			}
+			current := nodeOutputsDir(root, "round-two")
+			verdict := filepath.Join(current, "verdict")
+			prompt := d.RunRequest.ResumePrompt
+			if !strings.Contains(prompt, verdict) {
+				t.Fatalf("continuation prompt does not name the current verdict path %s:\n%s", verdict, prompt)
+			}
+			if !strings.Contains(prompt, "The output directory of prior run round-one is read-only") {
+				t.Fatalf("continuation prompt does not mark the prior output directory read-only:\n%s", prompt)
+			}
+		})
 	}
 }

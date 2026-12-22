@@ -693,7 +693,24 @@ func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpe
 	if d.RunRequest.ResumePrompt == "" {
 		d.RunRequest.ResumePrompt = "Continue node " + nodeID + " from run " + binding.LastRunID + ". Review the changed requirements, prior verdict, and current checkout delta only; do not replay the original brief."
 	}
+	l.appendContinuationOutputs(d, binding.LastRunID)
 	return nil
+}
+
+// appendContinuationOutputs is the staging safety net for a continuation prompt that does
+// not already name the current run's output directory and declared output paths. A resumed
+// session carries the absolute paths of its earlier turn, so the current run's paths are
+// appended unless the prompt already names them.
+func (l *Loop) appendContinuationOutputs(d *Decision, priorRunID string) {
+	if l.cfg.Root == "" || d.RunRequest == nil || d.RunRequest.RunID == "" || d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return
+	}
+	dir := nodeOutputsDir(l.cfg.Root, d.RunRequest.RunID)
+	note := flowgraph.ContinuationOutputsNotice(dir, priorRunID, d.Workflow.Stages[d.NodeIndex])
+	if note == "" || strings.Contains(d.RunRequest.ResumePrompt, dir) {
+		return
+	}
+	d.RunRequest.ResumePrompt = strings.TrimRight(d.RunRequest.ResumePrompt, "\n") + "\n" + note
 }
 
 func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {

@@ -430,13 +430,17 @@ func continuationSessionID(ctx context.Context, s *store.Store, req Request, lan
 // prepareContinuation supplies the adapter's first prompt without replacing the
 // staged brief. A non-resumable adapter gets a new UUID, but the run and lane stay.
 func prepareContinuation(req Request, kind, lane, worktree, durable string) (string, string, error) {
-	mode, prompt, _, _, err := prepareContinuationSession(req, kind, lane, worktree, durable)
+	mode, prompt, _, _, err := prepareContinuationSession(req, kind, lane, worktree, durable, "", "")
 	return mode, prompt, err
 }
 
 // Mint in memory. Publishing session-id before the resume claim would lose the
 // original session if the executor died before claiming a backend handoff.
-func prepareContinuationSession(req Request, kind, lane, worktree, durable string) (string, string, string, string, error) {
+//
+// access and outputsDir name the run's access and its own writable artifacts directory. A
+// read-only continuation is told to write only there: a resumed session keeps the prior
+// run's absolute artifacts path in its context, and that directory is read-only.
+func prepareContinuationSession(req Request, kind, lane, worktree, durable, access, outputsDir string) (string, string, string, string, error) {
 	mode, session, resumeReason := "new", "", ""
 	if !req.Resume && !req.SessionTurn {
 		return mode, "", "", "", nil
@@ -454,12 +458,24 @@ func prepareContinuationSession(req Request, kind, lane, worktree, durable strin
 	} else if restarting {
 		resumeReason = "pause-notice"
 	}
+	readOnly := access == AccessReadOnly
 	if len(notice) == 0 {
 		resumeReason = "interrupted-and-continued"
-		notice = []byte("Interrupted-and-continued: no pause notice or resume prompt was recorded; continuing the recorded session in the preserved worktree.\nContinue the same attempt from where you stopped. The session was interrupted; keep existing work and make only the one requested commit.\n")
+		if readOnly {
+			notice = []byte("Interrupted-and-continued: no pause notice or resume prompt was recorded; continuing the recorded session.\nContinue the same attempt from where you stopped. This run is read-only: do not modify the worktree or commit; write declared outputs only under the current run's artifacts directory.\n")
+		} else {
+			notice = []byte("Interrupted-and-continued: no pause notice or resume prompt was recorded; continuing the recorded session in the preserved worktree.\nContinue the same attempt from where you stopped. The session was interrupted; keep existing work and make only the one requested commit.\n")
+		}
 	}
 	if req.SessionTurn {
-		notice = append(notice, []byte("\nThis is a new run record in your existing session. Use the continuation delta above, inspect the current checkout, and make only the newly requested change.\n")...)
+		if readOnly {
+			notice = append(notice, []byte("\nThis is a new run record in your existing session. Use the continuation delta above, inspect the current checkout without modifying it, and write declared outputs only under the current run's artifacts directory.\n")...)
+		} else {
+			notice = append(notice, []byte("\nThis is a new run record in your existing session. Use the continuation delta above, inspect the current checkout, and make only the newly requested change.\n")...)
+		}
+	}
+	if outputsDir != "" && !strings.Contains(string(notice), outputsDir) {
+		notice = append(notice, []byte("\nThe current run's writable artifacts directory (TILLR_OUTPUTS_DIR) is "+outputsDir+". Write every declared output there. Any earlier run's .tillr/loop/<prior-run-id>/artifacts directory is read-only and must not be written to.\n")...)
 	}
 	if req.FreshSession || kind == PauseCannotResume {
 		mode = "new"

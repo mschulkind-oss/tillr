@@ -471,7 +471,15 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, Usagef("run %q cannot be resumed: %s carries no session id, so there is no session to continue and a resume would start cold", req.RunID, filepath.Join(artifactDir, SessionIDFile))
 		}
 	}
-	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir)
+	contAccess, err := resolveRunAccess(req, artifactDir)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	contOutputs := ""
+	if req.RunID != "" {
+		contOutputs = filepath.Join(filepath.Dir(root), "loop", req.RunID, "artifacts")
+	}
+	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir, contAccess, contOutputs)
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -666,28 +674,10 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(env, "TILLR_NODE_ENDING_CONTRACT="+req.EndingContract)
 	}
 	writeNodeStartHead(durableDir, workDir, req.EndingContract)
-	access := strings.TrimSpace(req.Access)
-	if access != "" && access != AccessReadOnly && access != AccessWrite {
+	access, err := resolveRunAccess(req, artifactDir)
+	if err != nil {
 		logFile.Close()
-		return record.Envelope{}, Usagef("run %q has invalid access %q: want %q or %q", req.RunID, access, AccessReadOnly, AccessWrite)
-	}
-	if access == "" {
-		if req.Seat == triageSeatName {
-			access = AccessReadOnly
-		} else {
-			stagedAccess, err := ReadAccess(artifactDir)
-			if err != nil {
-				logFile.Close()
-				return record.Envelope{}, err
-			}
-			if stagedAccess != "" {
-				access = stagedAccess
-			} else if req.ReadOnlyGroup != "" {
-				access = AccessReadOnly
-			} else {
-				access = AccessWrite
-			}
-		}
+		return record.Envelope{}, err
 	}
 	// A read-only node is told it is one, so an adapter that keeps a writer going until it
 	// has committed (backends/pi/keep-going.ts) leaves a reader to end when it is done.
@@ -789,6 +779,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	if access == AccessReadOnly && req.Seat != triageSeatName {
 		env = append(withoutEnv(env, "GIT_OPTIONAL_LOCKS"), "GIT_OPTIONAL_LOCKS=0")
+	}
+	// The run's own writable artifacts directory exists before the shims and the mount
+	// namespace pin it, so a resumed read-only run can always write its verdict there.
+	if outputsDir := lookupEnvValue(env, "TILLR_OUTPUTS_DIR"); outputsDir != "" {
+		if err := os.MkdirAll(outputsDir, 0o755); err != nil {
+			logFile.Close()
+			return record.Envelope{}, Internalf("creating run artifacts directory %q: %v", outputsDir, err)
+		}
 	}
 	env, err = InstallLaneShims(LaneShimSpec{
 		DurableDir:            durableDir,
@@ -1328,6 +1326,32 @@ func withoutEnv(env []string, key string) []string {
 // minute is generous, and an extractor that hangs must not hold a finished run's record
 // hostage.
 const SpendExtractorTimeout = 60 * time.Second
+
+// resolveRunAccess answers a run's access: the request's own, else the staged access, else
+// read-only for a triage seat or a read-only group and write otherwise.
+func resolveRunAccess(req Request, artifactDir string) (string, error) {
+	access := strings.TrimSpace(req.Access)
+	if access != "" && access != AccessReadOnly && access != AccessWrite {
+		return "", Usagef("run %q has invalid access %q: want %q or %q", req.RunID, access, AccessReadOnly, AccessWrite)
+	}
+	if access != "" {
+		return access, nil
+	}
+	if req.Seat == triageSeatName {
+		return AccessReadOnly, nil
+	}
+	stagedAccess, err := ReadAccess(artifactDir)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case stagedAccess != "":
+		return stagedAccess, nil
+	case req.ReadOnlyGroup != "":
+		return AccessReadOnly, nil
+	}
+	return AccessWrite, nil
+}
 
 // spendOutputsDir is the artifacts directory whose verdict.json the final spend extraction
 // may read. Only a read-only run can settle on a judge verdict; a write run keeps its footer.

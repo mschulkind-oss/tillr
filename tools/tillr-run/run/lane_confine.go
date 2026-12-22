@@ -121,14 +121,14 @@ func laneMountOps(c LaneConfinement) []MountOp {
 	if exists(tillrDir) {
 		mounts = append(mounts, MountOp{Src: tillrDir, Dst: tillrDir, ReadOnly: true})
 	}
-	targetCanon := canonicalPath(c.TargetDir)
-	artifactCanon := canonicalPath(c.ArtifactDir)
+	targetCanon := canonicalPathWithMissing(c.TargetDir)
+	artifactCanon := canonicalPathWithMissing(c.ArtifactDir)
 	seen := map[string]bool{}
 	for _, dir := range []string{c.ArtifactDir, c.BriefDir, c.TargetDir, c.ScratchDir, c.OutputDir, c.TraceDir, c.ShimLogDir} {
 		if dir == "" {
 			continue
 		}
-		dir = canonicalPath(dir)
+		dir = canonicalPathWithMissing(dir)
 		if seen[dir] || !isUnder(dir, tillrDir) {
 			continue
 		}

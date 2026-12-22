@@ -1295,11 +1295,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			continue
 		}
 		if singleReader != nil {
-			if err := applyNodeSessionBindings(singleReader, decisions); err != nil {
+			if err := applyNodeSessionBindings(singleReader, p.DocumentRoot, decisions); err != nil {
 				return nil, storelog.ReadFailure(err)
 			}
 		} else {
-			if err := readTx(func(reader *store.Reader) error { return applyNodeSessionBindings(reader, decisions) }); err != nil {
+			if err := readTx(func(reader *store.Reader) error { return applyNodeSessionBindings(reader, p.DocumentRoot, decisions) }); err != nil {
 				return nil, storelog.ReadFailure(err)
 			}
 		}
@@ -6537,7 +6537,7 @@ func nodeSessionIdentity(d *Decision) (itemID, nodeID, seat, backend, route stri
 	return d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route(), true
 }
 
-func bindNodeSession(r *store.Reader, d *Decision) error {
+func bindNodeSession(r *store.Reader, root string, d *Decision) error {
 	itemID, nodeID, seat, backend, route, ok := nodeSessionIdentity(d)
 	if !ok {
 		return nil
@@ -6558,7 +6558,7 @@ func bindNodeSession(r *store.Reader, d *Decision) error {
 		d.NodeSession = binding
 		d.RunRequest.SessionTurn = true
 		if d.RunRequest.ResumePrompt == "" {
-			d.RunRequest.ResumePrompt = nodeSessionDeltaPrompt(d, binding)
+			d.RunRequest.ResumePrompt = nodeSessionDeltaPrompt(root, d, binding)
 		}
 		return nil
 	}
@@ -6575,7 +6575,7 @@ func bindNodeSession(r *store.Reader, d *Decision) error {
 	return nil
 }
 
-func nodeSessionDeltaPrompt(d *Decision, binding *flowgraph.NodeSessionBinding) string {
+func nodeSessionDeltaPrompt(root string, d *Decision, binding *flowgraph.NodeSessionBinding) string {
 	prompt := "Continue the same attempt for node " + binding.NodeID + " in this session from your prior run " + binding.LastRunID + ". Review only the current delta before acting."
 	if d.Returned != nil {
 		prompt += " Prior verdict: " + strings.TrimSpace(d.Returned.Detail)
@@ -6583,20 +6583,23 @@ func nodeSessionDeltaPrompt(d *Decision, binding *flowgraph.NodeSessionBinding) 
 		prompt += " New input: " + d.PreviousReport + "."
 	}
 	prompt += " Inspect the current checkout and changed requirements; do not replay the original brief."
+	if root != "" && d.RunRequest != nil && d.RunRequest.RunID != "" && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		prompt += "\n" + flowgraph.ContinuationOutputsNotice(nodeOutputsDir(root, d.RunRequest.RunID), binding.LastRunID, d.Workflow.Stages[d.NodeIndex])
+	}
 	return prompt
 }
 
-func applyNodeSessionBindings(r *store.Reader, envelopes []record.Envelope) error {
+func applyNodeSessionBindings(r *store.Reader, root string, envelopes []record.Envelope) error {
 	for i := range envelopes {
 		var d Decision
 		if err := json.Unmarshal(envelopes[i].Payload, &d); err != nil {
 			return err
 		}
-		if err := bindNodeSession(r, &d); err != nil {
+		if err := bindNodeSession(r, root, &d); err != nil {
 			return err
 		}
 		for j := range d.Parallel {
-			if err := bindNodeSession(r, &d.Parallel[j]); err != nil {
+			if err := bindNodeSession(r, root, &d.Parallel[j]); err != nil {
 				return err
 			}
 		}

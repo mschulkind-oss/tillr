@@ -124,7 +124,7 @@ func TestSessionTurnUsesDeltaPromptWithoutReplayingBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := Request{RunID: "run-2", SessionTurn: true, ResumePrompt: "Prior verdict: fix criterion 2. Current delta: only check.go changed."}
-	mode, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable)
+	mode, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestContinuationRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 		}
 	}
 	req := Request{RunID: "run-ic", ItemID: "item-ic", LaneID: "lane-ic", Backend: "alpha", Resume: true}
-	mode, promptPath, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable)
+	mode, promptPath, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

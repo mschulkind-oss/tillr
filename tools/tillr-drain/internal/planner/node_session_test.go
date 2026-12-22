@@ -42,7 +42,7 @@ func TestGraphSeatsReuseNodeSessionsAcrossRounds(t *testing.T) {
 				Workflow:   &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: tc.node, Seat: tc.seat, Access: "write"}}},
 				RunRequest: &run.Request{ItemID: "item-a", RunID: "round-two-" + tc.node, Backend: "fixture", Seat: tc.seat, Command: []string{"fixture", "--model", "model-a"}},
 			}
-			if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, &d) }); err != nil {
+			if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, "", &d) }); err != nil {
 				t.Fatal(err)
 			}
 			if d.NodeSession == nil || d.NodeSession.SessionID != binding.SessionID || !d.RunRequest.SessionTurn {
@@ -68,10 +68,37 @@ func TestNodeSessionRouteChangeGetsCompactHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := Decision{ItemID: "item-a", Seat: "judge", Workflow: &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "judge", Seat: "judge"}}}, RunRequest: &run.Request{Backend: "fixture", Seat: "judge", Command: []string{"fixture", "--model", "model-b"}}}
-	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, &d) }); err != nil {
+	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, "", &d) }); err != nil {
 		t.Fatal(err)
 	}
 	if d.NodeSession != nil || d.RunRequest.SessionTurn || !strings.Contains(d.SessionHandoff, "model-a") {
 		t.Fatalf("route handoff = session=%+v turn=%v handoff=%q", d.NodeSession, d.RunRequest.SessionTurn, d.SessionHandoff)
+	}
+}
+
+func TestNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{ItemID: "item-a", NodeID: "judge", Seat: "review", Backend: "fixture", Route: "model-a", SessionID: "s1", LastRunID: "round-one", TranscriptLocator: "t.log", UpdatedAt: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	stage := flowgraph.WorkflowStage{ID: "judge", Seat: "review", Access: "read_only", Outputs: map[string]string{"verdict": "json"}}
+	d := Decision{ItemID: "item-a", Seat: "review", Workflow: &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{stage}}, RunRequest: &run.Request{ItemID: "item-a", RunID: "round-two", Backend: "fixture", Seat: "review", Command: []string{"fixture", "--model", "model-a"}}}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, root, &d) }); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, ".tillr", "loop", "round-two", "artifacts", "verdict")
+	if !strings.Contains(d.RunRequest.ResumePrompt, want) {
+		t.Fatalf("continuation prompt does not name the current verdict path %q: %s", want, d.RunRequest.ResumePrompt)
+	}
+	if !strings.Contains(d.RunRequest.ResumePrompt, "round-one") {
+		t.Fatalf("continuation prompt does not name the prior run as read-only: %s", d.RunRequest.ResumePrompt)
 	}
 }
