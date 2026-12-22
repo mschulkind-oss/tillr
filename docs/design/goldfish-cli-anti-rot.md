@@ -1,9 +1,9 @@
 ---
 title: "Goldfish CLI Anti-Rot: Starter goldfish.json Probes, Level-2 Verification Tests, and Gate Wiring"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-10
-updated: 2026-12-10
+stage: BUILT
+stage-since: 2026-12-22
+updated: 2026-12-22
 tags:
   - tillr
   - statemap
@@ -11,7 +11,7 @@ tags:
   - gate
   - testing
   - design
-summary: "Adds a repository-root goldfish.json probe manifest covering statemap and tillr* read-only verbs and refusal paths, a two-layer Go anti-rot verification test (goldfish check --level 2 when goldfish is on PATH plus unconditional pure-Go zero-side-effects, no-ANSI, exit-code, and valid-JSON assertions), and a dedicated heavy gate check tools/gate/checks/goldfish-cli.json."
+summary: "Built: repository-root goldfish.json probes for statemap and all fourteen tillr* CLIs, unconditional pure-Go anti-rot assertions plus optional goldfish checks, and the heavy tools/gate/checks/goldfish-cli.json gate. Thirteen binaries are ratcheted to Level 2; tillr-roll and tillr-bridge retain unconditional Layer A probes at Level 0."
 depends-on:
   - ../reference/gate.md
   - ../reference/operating-rulings.md
@@ -22,25 +22,29 @@ vantage:
 
 # Goldfish CLI Anti-Rot: Starter `goldfish.json` Probes, Level-2 Verification Tests, and Gate Wiring
 
-**Status:** 2026-12-10. Decided; implementation has not started. Evidence verified at `cfe2d632891b`. Decisions [`D-GAR1`](#D-GAR1) through [`D-GAR6`](#D-GAR6) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the filed request and standing gate rules in [`gate.md`](../reference/gate.md)), not owner rulings; the owner may overturn any of them. The single implementation task `gar1` lives in [`goldfish-cli-anti-rot-plan.md`](./goldfish-cli-anti-rot-plan.md).
+**Status:** Built on `main` at `d3f83f99`, with the bounded-parallel performance refinement at `a98f77bc` (2026-12-10; both commits are ancestors of this tree). The single implementation task `gar1` is complete, so this design and its [companion plan](./goldfish-cli-anti-rot-plan.md) describe the built contract rather than pending work. Decisions [`D-GAR1`](#D-GAR1) through [`D-GAR6`](#D-GAR6) remain designer's decisions, not owner rulings, and the owner may overturn any of them.
 
-> **In short.** A single repository-root `goldfish.json` manifest paired with a two-layer Go verification test and a dedicated heavy gate check locks CLI ergonomics across `statemap` and `tillr*` against silent regressions - enforcing `goldfish check --level 2` wherever a binary has reached Level 2 (starting with `statemap`) and `goldfish check --level 1` wherever a binary has reached Level 1 (including `tillr-gate`, `tillr-land`, and `tillr-watch`), while unconditionally asserting zero side effects, no ANSI escape codes, expected exit codes, and valid JSON on every declared read-only verb and refusal path even when `goldfish` is absent from `PATH`.
+**MEASURED:** On 2026-12-22, `cd tools/gate && CGO_ENABLED=0 GOFLAGS=-trimpath go test -timeout 180s -tags goldfish_cli -run '^TestGoldfishCLIAntiRot$' .` exited `0` in 36.271s on the candidate tree with `goldfish 0.2.0-dev` on `PATH`; that run exercised Layer A and the enabled Level-2 Layer B checks. The aggregate `goldfish-cli` repo-gate check has not been separately rerun on the resulting documentation-only commit.
 
-**Why it matters.** `statemap` already implements CLI Schema v1 (`__schema`, landed in `39944c02`) and passes `goldfish check --level 2` (7/7 checks), and `tillr-gate` (`b98934f7`), `tillr-land` (`4f7cbdd5`), and `tillr-watch` (`efc5ee54`) already pass `goldfish check --level 1` (5/5 checks), while shared `__schema` and `docs` helpers have landed in `tools/tillr/discovery/` (`9a2c6c44`, `f966e925`). Yet across the fourteen user-facing `tillr*` binaries and `statemap`, no shared mechanical gate prevents a subcommand or flag edit from reintroducing ANSI escapes on piped output, creating stray files in `HOME` or `cwd` on read-only invocations, emitting invalid JSON, or breaking `--help` / `__schema` discovery silently.
+> **In short.** The repository-root `goldfish.json` manifest, two-layer Go verifier, and dedicated heavy gate check now lock CLI ergonomics across `statemap` and every covered `tillr*` binary. The manifest enforces Goldfish Level 2 for `statemap` and twelve `tillr*` binaries; `tillr-roll` and `tillr-bridge` remain at Level 0 while their declared read-only and refusal probes still run unconditionally. Layer A checks exit codes, zero side effects, ANSI absence, JSON, and CLI Schema v1 whether or not `goldfish` is installed; Layer B runs the binary's declared `goldfish check --level N` when the tool is on `PATH`.
 
-**The shape.** Three cooperating artifacts:
+**Why it matters.** A subcommand or flag edit can no longer silently reintroduce ANSI escapes on piped output, create stray files in `HOME` or `cwd`, emit invalid JSON, or break `--help` / `__schema` discovery across the fifteen covered binaries.
 
-1. A starter `goldfish.json` manifest at repository root declaring top-level `discovery_args` plus per-binary `goldfish_level` and read-only/refusal `probes[]`.
-2. Two Go tests under `tools/gate/` - an untagged fast manifest validator (`TestGoldfishManifestValid`) and a build-tagged (`goldfish_cli`) black-box runner (`TestGoldfishCLIAntiRot`) that builds each binary into `t.TempDir()`, executes every probe in isolated `cwd`/`HOME` with `NO_COLOR=1`, and runs `goldfish check --level <N> --probes goldfish.json --output json` when `goldfish` is on `PATH`.
-3. A dedicated heavy tree-scope gate check `tools/gate/checks/goldfish-cli.json` selected on changes to `goldfish.json`, `tools/statemap/`, or any covered `tools/tillr*/` module.
+**The shape.** Three built artifacts cooperate:
 
-**Cost.** Adds one root manifest (`goldfish.json`), two test files in `tools/gate/`, one heavy check declaration under `tools/gate/checks/`, and one `read_tests` edge entry in `tools/gate/go-test-edges.json`. Zero changes to production CLI code in `tools/tillr*` or `tools/statemap`, zero store schema changes, zero impact on the `9000 ms` fast-check budget, and zero widening of `go-test-gate`'s Landlock read policy.
+1. Repository-root [`goldfish.json`](../../goldfish.json) declares top-level `discovery_args`, each build target, its `goldfish_level`, and read-only/refusal `probes[]`.
+2. [`tools/gate/goldfish_manifest_test.go`](../../tools/gate/goldfish_manifest_test.go) validates the manifest in the fast gate, while [`tools/gate/goldfish_cli_test.go`](../../tools/gate/goldfish_cli_test.go) builds every binary and runs Layer A plus optional Layer B.
+3. [`tools/gate/checks/goldfish-cli.json`](../../tools/gate/checks/goldfish-cli.json) selects the tagged black-box test as a heavy tree check on the manifest, verifier, `statemap`, and covered `tillr*` modules.
 
-**Start at [Section 2](#2-manifest-and-two-layer-verification-contract)** - the `goldfish.json` schema, ratcheting conformance levels, and two-layer test semantics.
+**Current inventory, verified at `bd06d2c9` (2026-12-22).** `statemap` and `tillr`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-watch`, `tillr-trace`, `tillr-loop`, and `tillr-audit` carry `goldfish_level: 2`; `tillr-roll` and `tillr-bridge` carry `goldfish_level: 0`. All fifteen entries have at least one read-only and one refusal probe.
 
-**Needs your ruling:** None. All decisions follow standing gate and architecture rulings ([`gate.md`](../reference/gate.md), [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)); designer's decisions [`D-GAR1`](#D-GAR1)–[`D-GAR6`](#D-GAR6) remain open to owner review and overturn.
+**Cost.** The implementation adds only the root manifest, two gate tests, the heavy check declaration, and scoped gate read-edge metadata. It changes no production CLI or store schema, does not add cross-module builds to the fast tier, and does not widen unrelated Landlock reads.
 
-**Reads with:** [Companion build plan](./goldfish-cli-anti-rot-plan.md) (`gar1` implementation slice), [the gate reference](../reference/gate.md) (check declarations, tiers, budgets, and Landlock edges), and [utility contracts](./tillr-utility-contracts.md) (the `tillr*` binary inventory).
+**Start at [Section 2](#2-manifest-and-two-layer-verification-contract)** for the retained manifest and verification contract.
+
+**Needs your ruling:** None. All decisions follow the standing gate and open-question rulings ([`gate.md`](../reference/gate.md), [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)).
+
+**Reads with:** [Companion build plan](./goldfish-cli-anti-rot-plan.md) (`gar1`, built), [the gate reference](../reference/gate.md), and [utility contracts](./tillr-utility-contracts.md).
 
 ---
 
@@ -123,10 +127,10 @@ Place the starter probe manifest at repository root (`goldfish.json`). Its top-l
 
 **Starter coverage (`D-GAR5`):**
 
-- `statemap` (`tools/statemap`, `./cmd/statemap`, `goldfish_level: 2`): `__schema` (`expect_schema_v1: true`), `--help`, `check --help`, `export --help`, `gen --help`, `verify --help`, plus refusal probes (`__nonexistent-subcommand__` exiting `2`, `check` with missing spec exiting non-zero).
-- Core `tillr*` CLI binaries (`tools/tillr-cli` → `tillr`, `tools/tillr-store`, `tools/tillr-item`, `tools/tillr-land`, `tools/tillr-drain`, `tools/tillr-run`, `tools/tillr-gate`, `tools/tillr-view`, `tools/tillr-watch`, `tools/tillr-trace`, `tools/tillr-loop`, `tools/tillr-roll`, `tools/tillr-bridge`, and `tools/tillr` `./cmd/tillr-audit` → `tillr-audit`): each declares key read-only verbs (`--help`, `--version` where supported, plus zero-store read-only `--json` faces where available) and refusal paths (unknown subcommand or unknown flag exiting non-zero). Each `tillr*` binary is stamped with the highest `goldfish_level` (`1` or `0`) it already passes on `HEAD`, without altering production CLI code in this item.
+- `statemap` (`tools/statemap`, `./cmd/statemap`, `goldfish_level: 2`) probes `__schema`, `--help`, and two refusal paths.
+- The fourteen `tillr*` binaries each declare key read-only discovery/usage probes and refusal paths. Twelve currently enforce Level 2 (`tillr`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-watch`, `tillr-trace`, `tillr-loop`, and `tillr-audit`); `tillr-roll` and `tillr-bridge` are the two Level-0 entries whose probes remain enforced by Layer A. Their temporary Level-0 status does not exempt side-effect, ANSI, exit-code, or JSON assertions.
 
-**Ratcheting invariant (`D-GAR2`):** As separate CLI-ergonomics items add `Usage:`/`Examples:` or wire `discovery.HandleSchema` (`__schema`) into a `tillr*` binary, that item bumps the binary's `goldfish_level` in `goldfish.json` to `1` or `2` in the same commit. Lowering a binary's `goldfish_level` is forbidden unless an owner-approved rollback explicitly justifies it.
+**Ratcheting invariant (`D-GAR2`):** A binary carries the highest `goldfish_level` it currently passes. As separate CLI-ergonomics items add `Usage:`/`Examples:` or wire `discovery.HandleSchema` (`__schema`), that item bumps the binary's `goldfish_level` to the newly passing level in the same commit. Lowering a binary's `goldfish_level` is forbidden unless an owner-approved rollback explicitly justifies it.
 
 ### 2.2 Two-layer Go verification test (`D-GAR3`, `D-GAR6`)
 
@@ -134,11 +138,11 @@ Split verification into two test files in `tools/gate/` (module `github.com/msch
 
 1. **Fast untagged manifest validator (`tools/gate/goldfish_manifest_test.go`, `TestGoldfishManifestValid`, `D-GAR6`):**
    - Runs as part of `go-test-gate` with zero binary builds (millisecond runtime).
-   - Parses `../../goldfish.json` and enforces every schema invariant from [Section 2.1](#21-repository-root-goldfishjson-manifest-d-gar1-d-gar2-d-gar5): non-empty `discovery_args`, unique binary names, valid `module` directories on disk, `goldfish_level` in `0..2`, `statemap` present with `goldfish_level >= 2`, at least one `read-only` probe and one `refusal` probe per binary, unique probe names per binary, non-empty `args`, and mutually exclusive `expect_exit` vs. `expect_nonzero`.
+   - Parses [`../../goldfish.json`](../../goldfish.json) and enforces every schema invariant from [Section 2.1](#21-repository-root-goldfishjson-manifest-d-gar1-d-gar2-d-gar5): non-empty `discovery_args`, unique binary names, valid `module` directories on disk, `goldfish_level` in `0..2`, `statemap` present with `goldfish_level >= 2`, at least one `read-only` probe and one `refusal` probe per binary, unique probe names per binary, non-empty `args`, and mutually exclusive `expect_exit` vs. `expect_nonzero`.
    - Declares `"goldfish.json"` in `tools/gate/checks/go-test-gate.json` `reads` and in `tools/gate/go-test-edges.json` under `github.com/mschulkind-oss/tillr-repo-gate` (`reads` and `read_tests["goldfish.json"]: ["TestGoldfishManifestValid"]`) so Landlock grants read-only access to `goldfish.json` without widening other tests.
 
 2. **Build-tagged black-box anti-rot runner (`tools/gate/goldfish_cli_test.go`, `//go:build goldfish_cli`, `TestGoldfishCLIAntiRot`, `D-GAR3`):**
-   - Loads `../../goldfish.json` and builds each declared binary once into `t.TempDir()` using `CGO_ENABLED=0 go -C <module> build -o <bin> <pkg>` (sequential or bounded-parallel subtests with per-command timeout of `15s` for probes and `60s` for `goldfish check`).
+   - Loads [`../../goldfish.json`](../../goldfish.json) and builds each declared binary once into `t.TempDir()` using `CGO_ENABLED=0 go -C <module> build -o <bin> <pkg>` (bounded-parallel subtests with a five-minute hang-only deadline for builds, probes, and `goldfish check`).
    - **Layer A (unconditional pure-Go probe assertions - runs whether or not `goldfish` is on `PATH`):** For every probe in `binary.probes`:
      - Creates fresh `cwd := t.TempDir()` and `home := t.TempDir()`.
      - Runs the built binary with `cmd.Dir = cwd`, minimal isolated environment (`HOME=<home>`, `PATH=<parent PATH>`, `NO_COLOR=1`, `TERM=dumb`), and piped stdout/stderr buffers (non-TTY).
@@ -242,13 +246,13 @@ Wire the anti-rot suite as a dedicated heavy tree-scope gate check at `tools/gat
   - Any probe emitting `\x1b[` on stdout or stderr fails Layer A quoting the offending snippet.
   - Any `expect_json` probe emitting non-JSON fails Layer A with the parse error and raw stdout.
   - Any `goldfish check --level N` finding with `ok: false` fails Layer B quoting `id`, `detail`, and `fix`.
-  - A hung binary or hung `goldfish` process is killed at its `context.WithTimeout` deadline (`15s` per probe, `60s` per `goldfish check`) and fails the subtest immediately.
+  - A hung build, binary, or `goldfish` process is killed at the five-minute hang-only deadline and fails the subtest immediately; the deadline is not a performance target.
 - **Concurrency:** Each probe subtest allocates its own `t.TempDir()` for `cwd` and `HOME`; built binaries are read-only executables in a per-binary temp dir, so subtests have zero shared mutable state.
 - **Forbidden behavior:** The test must never mutate the repository working tree, never read or write `.tillr/`, never skip Layer A when `goldfish` is absent, and never alter production `tillr*` or `statemap` CLI code to hide a failure.
-- **What done looks like:**
-  - `goldfish.json` exists at repo root and validates cleanly with `go -C tools/gate test . -run '^TestGoldfishManifestValid$'`.
-  - `cd tools/gate && CGO_ENABLED=0 GOFLAGS=-trimpath go test -tags goldfish_cli -run '^TestGoldfishCLIAntiRot$' .` passes with `statemap` verified at `goldfish check --level 2` (and Level-1 `tillr*` binaries verified at `goldfish check --level 1`) when `goldfish` is on `PATH`, plus all declared `statemap` and `tillr*` probes verified for exit code, zero side effects, no ANSI, and valid JSON.
-  - `tools/gate/checks/goldfish-cli.json` is registered, `tools/gate/repo-gate go-edges` and `tools/gate/repo-gate gate-budget tools/gate/checks/` pass, and `tools/gate/repo-gate done --only goldfish-cli` passes on the committed tree.
+- **Built outcomes:**
+  - `goldfish.json` exists at the repository root and is validated by `TestGoldfishManifestValid` in the fast gate.
+  - `TestGoldfishCLIAntiRot` runs the declared probes unconditionally and runs Level-2 Goldfish checks for the thirteen Level-2 entries when `goldfish` is on `PATH`. The dedicated heavy gate check invokes that tagged test and is selected by the covered manifest and CLI inputs.
+  - `tools/gate/checks/goldfish-cli.json` is registered. Its behavioral test was measured as recorded above; the aggregate repo-gate invocation is intentionally not claimed without a run on the resulting committed tree.
 
 ---
 
@@ -259,7 +263,7 @@ All entries below are **designer's decisions** (synthesized from the filed reque
 | ID | Decision | Provenance | Basis |
 | :--- | :--- | :--- | :--- |
 | <a id="D-GAR1"></a>`D-GAR1` | **Place the starter probe manifest at repo-root `goldfish.json` with top-level `discovery_args` and a `binaries[]` array.** Keep top-level `discovery_args: ["__schema"]` so `goldfish check <bin> --level 2 --probes goldfish.json` works directly, while `binaries[]` declares each binary's build target, `goldfish_level`, and read-only/refusal `probes[]`. | Designer (from filed request), 2026-12-10 | Matches `goldfish init` convention and lets one versioned file drive both `goldfish check --probes` and the Go probe runner without duplicating probe lists. |
-| <a id="D-GAR2"></a>`D-GAR2` | **Ratchet `goldfish_level` per binary (`statemap` at `2`, `tillr*` at highest currently passing level `0` or `1`).** Lock `statemap` at `goldfish_level: 2` immediately and stamp each `tillr*` binary at the highest level it passes on `HEAD` without changing production `tillr*` CLI code in this item; future CLI-ergonomics items bump `goldfish_level` to `1` or `2` in one line. | Designer (from filed request), 2026-12-10 | Measured on `cfe2d632891b`: `statemap` passes Level 2 today, `tillr-gate`/`tillr-land`/`tillr-watch` pass Level 1, and `tillr` still fails `l1-help-usage` while no `tillr*` binary wires `discovery.HandleSchema` yet. Keeps this anti-rot item scoped strictly to verification without silently weakening `statemap`'s Level-2 lock. |
+| <a id="D-GAR2"></a>`D-GAR2` | **Ratchet `goldfish_level` per binary to the highest currently passing value in `0..2`, with `statemap` locked at `2`.** Stamp the initial manifest from measured `HEAD`, and require later CLI-ergonomics items to bump the level in the same commit when a binary reaches a new level. At build time, the tree had reached Level 2 for twelve `tillr*` binaries while `tillr-roll` and `tillr-bridge` remained at Level 0. | Designer (from filed request), 2026-12-10; inventory reconciled 2026-12-22 | The starter slice stays strictly mechanical, Layer A always runs, and the ratchet cannot silently weaken a passing discovery surface. The older survey measurements remain historical evidence, not the built inventory. |
 | <a id="D-GAR3"></a>`D-GAR3` | **Run a two-layer Go test (`TestGoldfishCLIAntiRot`): unconditional pure-Go probe assertions (Layer A) plus `goldfish check --level N` when `goldfish` is on `PATH` (Layer B).** Layer A always verifies exit code, zero side effects in isolated `cwd`/`HOME`, no ANSI escapes with `NO_COLOR=1`, and valid JSON / CLI Schema v1; Layer B runs `goldfish check --level <N> --probes goldfish.json --output json` preserving parent env for launcher shims. | Designer (from filed request), 2026-12-10 | Directly implements the request's wording ("using `goldfish check --level 2` when `goldfish` is on `PATH`, plus zero-side-effects / no-ANSI / valid-JSON assertions") and ensures environments without `goldfish` still get mechanical anti-rot coverage. |
 | <a id="D-GAR4"></a>`D-GAR4` | **Wire a dedicated heavy tree-scope check `tools/gate/checks/goldfish-cli.json` using build tag `goldfish_cli` instead of running cross-module builds inside `go-test-gate` or `fast-checks`.** Keep `tools: ["sh", "go", "git"]` and trigger via `lane_gate_selects` on `goldfish.json`, `tools/statemap/`, and covered `tools/tillr*/` paths. | Designer (from filed request), 2026-12-10 | Respects the `9000 ms` `gate-budget` ceiling on `fast` checks, avoids widening `go-test-gate`'s Landlock policy across all 15 tool modules, and avoids `could not judge` when `goldfish` is absent. |
 | <a id="D-GAR5"></a>`D-GAR5` | **Cover `statemap` and all 14 `tillr*` CLI binaries (`tillr`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`, `tillr-bridge`, `tillr-audit`) with starter read-only and refusal probes.** Every binary declares at least one read-only verb probe and one refusal probe. | Designer (from filed request), 2026-12-10 | Matches the request's scope ("across `tillr*` and `statemap`") and the canonical binary inventory in `tools/tillr-roll/roll/types.go` plus `tillr-bridge`, `tillr-roll`, `tillr-trace`, and `statemap`. |

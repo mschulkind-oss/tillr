@@ -2,11 +2,11 @@
 title: "Goldfish CLI Anti-Rot: Starter goldfish.json Probes, Level-2 Verification Tests, and Gate Wiring - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-10
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - goldfish-cli-anti-rot.md
-summary: "Surveyed at commit cfe2d632891b: single-commit build slice (gar1) adding repository-root goldfish.json starter probes for statemap and all 14 tillr* CLIs, fast manifest test TestGoldfishManifestValid (with scoped Landlock read_tests edge), build-tagged black-box test TestGoldfishCLIAntiRot (Layer A pure-Go probes plus Layer B goldfish check --level N), and heavy gate check tools/gate/checks/goldfish-cli.json, with zero open-question waits."
+summary: "Task gar1 is built: repository-root goldfish.json probes cover statemap and all fourteen tillr* CLIs, TestGoldfishManifestValid and TestGoldfishCLIAntiRot enforce the two-layer contract, and tools/gate/checks/goldfish-cli.json wires the heavy gate. Implementation landed at d3f83f99 with performance refinement a98f77bc."
 ---
 
 # Goldfish CLI Anti-Rot: Starter `goldfish.json` Probes, Level-2 Verification Tests, and Gate Wiring - implementation plan
@@ -14,7 +14,9 @@ summary: "Surveyed at commit cfe2d632891b: single-commit build slice (gar1) addi
 **Design:** [`goldfish-cli-anti-rot.md`](./goldfish-cli-anti-rot.md)
 **Tree surveyed at:** `cfe2d632891b` (2026-12-10)
 
-All decisions ([`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](./goldfish-cli-anti-rot.md#D-GAR6)) are designer's decisions (synthesized from the filed request and standing gate rules in [`gate.md`](../reference/gate.md)), which the owner may overturn. Task `gar1` waits on zero open questions.
+All decisions ([`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](./goldfish-cli-anti-rot.md#D-GAR6)) are designer's decisions (synthesized from the filed request and standing gate rules in [`gate.md`](../reference/gate.md)), which the owner may overturn. Task `gar1` completed with zero open-question waits.
+
+**Implementation status (2026-12-22):** `d3f83f99` added the manifest, verifier tests, Landlock edges, and heavy check; `a98f77bc` made the black-box probes bounded-parallel and removed build debug information. On the current tree, thirteen entries are at Goldfish Level 2 and `tillr-roll` plus `tillr-bridge` remain at Level 0 with all Layer A probes active. No build work remains; the retained task below records the acceptance criteria for the built slice.
 
 ## Ground truth on HEAD (`cfe2d632891b`)
 
@@ -34,9 +36,9 @@ All decisions ([`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](./gold
 
 ## Tasks
 
-### Task gar1: Add starter `goldfish.json` probes, two-layer Go anti-rot tests, and `goldfish-cli` gate check
+### Task gar1: Add starter `goldfish.json` probes, two-layer Go anti-rot tests, and `goldfish-cli` gate check (built)
 
-Add repository-root `goldfish.json` covering `statemap` (`goldfish_level: 2`) and all 14 `tillr*` CLI binaries (`tillr`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`, `tillr-bridge`, `tillr-audit`) with key read-only verbs and refusal paths ([Section 2.1](./goldfish-cli-anti-rot.md#21-repository-root-goldfishjson-manifest-d-gar1-d-gar2-d-gar5), [`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1), [`D-GAR2`](./goldfish-cli-anti-rot.md#D-GAR2), [`D-GAR5`](./goldfish-cli-anti-rot.md#D-GAR5)). Add untagged `tools/gate/goldfish_manifest_test.go` (`TestGoldfishManifestValid`) and declare the `"goldfish.json"` read edge in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and [`tools/gate/checks/go-test-gate.json`](../../tools/gate/checks/go-test-gate.json) ([Section 2.2](./goldfish-cli-anti-rot.md#22-two-layer-go-verification-test-d-gar3-d-gar6), [`D-GAR6`](./goldfish-cli-anti-rot.md#D-GAR6)). Add build-tagged `tools/gate/goldfish_cli_test.go` (`//go:build goldfish_cli`, `TestGoldfishCLIAntiRot`) implementing Layer A (unconditional pure-Go exit-code, zero-side-effects in isolated `cwd`/`HOME`, no-ANSI with `NO_COLOR=1`, valid-JSON, and CLI Schema v1 assertions) and Layer B (`goldfish check --level <N> --probes goldfish.json --output json` when `goldfish` is on `PATH`) ([Section 2.2](./goldfish-cli-anti-rot.md#22-two-layer-go-verification-test-d-gar3-d-gar6), [`D-GAR3`](./goldfish-cli-anti-rot.md#D-GAR3)). Wire the dedicated heavy gate check `tools/gate/checks/goldfish-cli.json` ([Section 3](./goldfish-cli-anti-rot.md#3-gate-wiring-and-isolation-boundaries-d-gar4), [`D-GAR4`](./goldfish-cli-anti-rot.md#D-GAR4)). Run `just format` before committing.
+**Historical acceptance record:** The implementation at `d3f83f99` and `a98f77bc` added repository-root `goldfish.json` covering `statemap` (`goldfish_level: 2`) and all 14 `tillr*` CLI binaries (`tillr`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`, `tillr-bridge`, `tillr-audit`) with key read-only verbs and refusal paths ([Section 2.1](./goldfish-cli-anti-rot.md#21-repository-root-goldfishjson-manifest-d-gar1-d-gar2-d-gar5), [`D-GAR1`](./goldfish-cli-anti-rot.md#D-GAR1), [`D-GAR2`](./goldfish-cli-anti-rot.md#D-GAR2), [`D-GAR5`](./goldfish-cli-anti-rot.md#D-GAR5)). It added untagged `tools/gate/goldfish_manifest_test.go` (`TestGoldfishManifestValid`) and the scoped `"goldfish.json"` read edges in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and [`tools/gate/checks/go-test-gate.json`](../../tools/gate/checks/go-test-gate.json) ([Section 2.2](./goldfish-cli-anti-rot.md#22-two-layer-go-verification-test-d-gar3-d-gar6), [`D-GAR6`](./goldfish-cli-anti-rot.md#D-GAR6)). It added build-tagged `tools/gate/goldfish_cli_test.go` (`//go:build goldfish_cli`, `TestGoldfishCLIAntiRot`) with Layer A (unconditional pure-Go exit-code, zero-side-effects in isolated `cwd`/`HOME`, no-ANSI with `NO_COLOR=1`, valid-JSON, and CLI Schema v1 assertions) and Layer B (`goldfish check --level <N> --probes goldfish.json --output json` when `goldfish` is on `PATH`) ([Section 2.2](./goldfish-cli-anti-rot.md#22-two-layer-go-verification-test-d-gar3-d-gar6), [`D-GAR3`](./goldfish-cli-anti-rot.md#D-GAR3)). It wired the dedicated heavy gate check `tools/gate/checks/goldfish-cli.json` ([Section 3](./goldfish-cli-anti-rot.md#3-gate-wiring-and-isolation-boundaries-d-gar4), [`D-GAR4`](./goldfish-cli-anti-rot.md#D-GAR4)); formatting was part of landing acceptance. These are completed acceptance records, not remaining instructions.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
