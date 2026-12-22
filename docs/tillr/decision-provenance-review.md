@@ -4,7 +4,7 @@ status: in-review
 stage: DESIGN
 tags: [tillr, review, provenance, decisions, design]
 summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the two questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
-next: "The owner answers the two remaining open questions (OQ-PR10 and OQ-PR19); OQ-PR11, OQ-PR15, OQ-PR16, and OQ-PR18 were settled on 2026-12-09 (and OQ-PR6, OQ-PR7, and OQ-PR9 on 2026-12-07). All prior settled work owned by this document - including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) - is built; OQ-PR16 requires removing unruled Observatory write modifications."
+next: "The owner answers the two remaining open questions (OQ-PR10 and OQ-PR19); OQ-PR11, OQ-PR15, OQ-PR16, and OQ-PR18 were settled on 2026-12-09 (and OQ-PR6, OQ-PR7, and OQ-PR9 on 2026-12-07). All prior settled work owned by this document - including the Section 6 provenance gate check (D-PR3, built in 6564b02d and migrated to sh/awk in fb8301ab and 91d695b5) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) - is built; OQ-PR16 requires removing unruled Observatory write modifications."
 depends-on:
   - ../design/tillr-queue-mirrors-designs.md
 ---
@@ -14,9 +14,11 @@ depends-on:
 **Status:** Awaiting the owner's rulings on two open questions. Twenty are settled in
 [the ledger](#decision-ledger), whose Built column says what each ruling still owes. All
 prior settled work owned by this document is built: the [Section 6](#6-how-this-stops-happening)
-provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)
-(`6564b02d`), and `[prose] rewrite = true` is removed from `.tillr.toml` ([OQ-PR14](#OQ-PR14),
-`b21feee7`).
+provenance check (`D-PR3`) runs in [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh)
+and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) (`fb8301ab`, `91d695b5`,
+migrated from [`tools/gate/provenance.go`](../../tools/gate/provenance.go) in `6564b02d`, which
+remains intact as the `repo-gate provenance` Go subcommand), and `[prose] rewrite = true` is
+removed from `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`).
 
 > **In short.** A review of 380 recorded decisions in the tillr designs found 303 that carry
 > no words of the owner's, 64 of them of high significance. This page puts the ones that
@@ -160,14 +162,21 @@ It refuses:
 - a question closed in a change whose ledger row carries no dated quotation of the owner's
   words.
 
-**What is built:** the gate check of `D-PR3` and its tests (`6564b02d` in
+**What is built:** the gate check of `D-PR3` and its tests (built in `6564b02d` in
 [`tools/gate/provenance.go`](../../tools/gate/provenance.go) and
-[`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json)), turning off
-`[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`), and the sync and planner
-rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
+[`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json), and migrated
+in `fb8301ab` and `91d695b5` so the declared fast check runs
+[`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and
+[`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) without building `repo-gate`,
+guarded by [`tools/gate/provenance_test.go`](../../tools/gate/provenance_test.go) while keeping
+`tools/gate/provenance.go` intact; designer's engineering choice, open to owner overturn),
+turning off `[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`), and the sync
+and planner rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
 ([per-step question holds](../reference/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
 `d1d56756`, `99bdb8cb`). Nothing else in this document waits to be built until the owner
-answers one of the nine open questions.
+answers one of the remaining open questions (beyond syncing
+[`docs/reference/gate-check-rules.md`](../reference/gate-check-rules.md) to name the `sh`/`awk`
+check files alongside `tools/gate/provenance.go`).
 
 ## Decision Ledger
 
@@ -194,8 +203,8 @@ answers one of the nine open questions.
 | <a id="OQ-PR18"></a>[OQ-PR18](#OQ-PR18) | **Owner ruling:** No hard default run time limit; pair unbounded runs with alarms and check-ins: *"no limit, but alarms and checkins"* | 2026-12-09 | [Run wall ruling](../reference/run-wall-ruling.md) | Partly (confirm alarms and check-ins cover long-running sessions without hard kills) |
 | OQ-PR20 | **Owner ruling (closed under [OQ-PR22](#OQ-PR22) on the owner's ruling of [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)):** There is no cap on landings while a check is failing on the trunk; work that does not touch what the failing check reads keeps landing, and work that touches it waits for the repair. The owner asked *"why does a red check hold a queue?"* and took the stated leaning: *"C, weakly: it lets through exactly the items that cannot have made the red worse, so nothing is hidden and no 20-landing stop is needed; it is weak because a red on one of the eight whole-tree checks still holds the queue, and only B moves it then."* | 2026-11-18 | [Graph is the path](../design/tillr-graph-is-the-path.md#OQ-GP7) | Yes, as a drain rule (`pass-inherited`, `trunk-already-red`; see [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)) |
 | <a id="OQ-PR21"></a>[OQ-PR21](#OQ-PR21) | **Owner ruling:** A decision that touches the owner's documents, repository, money, models or what the owner sees is put to the owner as a question, and nothing is built on that design until the owner answers; engineering detail is marked as the agent's and may be built on. The owner took option A, the stated leaning: *"A: it matches what you said on 2026-11-18, that you decide product direction and trade-offs and the agent decides engineering detail."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes: per-step question holds in sync and planner ([OQ-PR8](#OQ-PR8)) and provenance brief rules in `node_brief.go` |
-| <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
-| D-PR1 | **Designer's decision; the owner may overturn this.** Only the owner's quoted, dated words are recorded as a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
-| D-PR2 | **Designer's decision; the owner may overturn this.** A designer's decision says so in its row, and its document never claims that nothing needs a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
-| D-PR3 | **Designer's decision; the owner may overturn this.** A gate check refuses an unquoted "ruled" row, a question closed without a dated quotation of the owner's words, and a false "Needs your ruling: None", on added lines only. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go) and [`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json)) |
+| <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5`) |
+| D-PR1 | **Designer's decision; the owner may overturn this.** Only the owner's quoted, dated words are recorded as a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5`) |
+| D-PR2 | **Designer's decision; the owner may overturn this.** A designer's decision says so in its row, and its document never claims that nothing needs a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5`) |
+| D-PR3 | **Designer's decision; the owner may overturn this.** A gate check refuses an unquoted "ruled" row, a question closed without a dated quotation of the owner's words, and a false "Needs your ruling: None", on added lines only. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go) and [`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5` without building `repo-gate`) |
 | D-PR4 | **Designer's decision; the owner may overturn this.** Where two audits rate a decision differently, this review uses the higher rating. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (applied in [Section 2](#2-questions-for-the-owner)) |
