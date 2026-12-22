@@ -430,12 +430,15 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 	cmd.Stdout = lockedCombined
 	cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 	onStart, onEnd := cfg.checkHooks(ctx)
-	runErr := RunCheckGroupStarted(cmd, onStart)
+	runErr := runSupervisedGroupStarted(ctx, cmd, onStart, lockedCombined)
 	if onEnd != nil {
 		onEnd()
 	}
 	if ctx.Err() != nil {
 		return true, false, false, combined.String(), ctx.Err()
+	}
+	if stallErr := replayStall(runErr); stallErr != nil {
+		return true, false, false, combined.String(), stallErr
 	}
 	if cmd.ProcessState == nil {
 		return true, false, false, combined.String(), drainmodel.Externalf("replaying %s on %s: %v: %s",
@@ -531,12 +534,15 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 		cmd.Stdout = lockedCombined
 		cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 		onStart, onEnd := cfg.checkHooks(ctx)
-		runErr := RunCheckGroupStarted(cmd, onStart)
+		runErr := runSupervisedGroupStarted(ctx, cmd, onStart, lockedCombined)
 		if onEnd != nil {
 			onEnd()
 		}
 		if ctx.Err() != nil {
 			return false, combined.String(), ctx.Err()
+		}
+		if stallErr := replayStall(runErr); stallErr != nil {
+			return false, combined.String(), stallErr
 		}
 		if cmd.ProcessState == nil {
 			return false, combined.String(), drainmodel.Externalf("replaying %s on %s: %v: %s",
@@ -618,12 +624,15 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 			cmd.Stdout = lockedCombined
 			cmd.Stderr = io.MultiWriter(lockedCombined, &stderr)
 			onStart, onEnd := cfg.checkHooks(ctx)
-			runErr := RunCheckGroupStarted(cmd, onStart)
+			runErr := runSupervisedGroupStarted(ctx, cmd, onStart, lockedCombined)
 			if onEnd != nil {
 				onEnd()
 			}
 			if ctx.Err() != nil {
 				return false, combined.String(), ctx.Err()
+			}
+			if stallErr := replayStall(runErr); stallErr != nil {
+				return false, combined.String(), stallErr
 			}
 			if cmd.ProcessState == nil {
 				return false, combined.String(), drainmodel.Externalf("replaying %s (%s %s) on %s: %v: %s",

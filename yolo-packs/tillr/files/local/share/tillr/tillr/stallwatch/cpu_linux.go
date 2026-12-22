@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package stallwatch
 
 import (
 	"errors"
@@ -223,7 +223,7 @@ func startWithStallDetector(cmd *exec.Cmd, detector string, open func(int) (*os.
 	case StallDetectorCgroupV2:
 		return startWithCgroupV2(cmd, openCgroup)
 	default:
-		return nil, nil, usagef("invalid stall detector %q: must be %q, %q, or %q",
+		return nil, nil, fmt.Errorf("invalid stall detector %q: must be %q, %q, or %q",
 			detector, StallDetectorProcessAccounting, StallDetectorTaskClock, StallDetectorCgroupV2)
 	}
 }

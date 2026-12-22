@@ -710,9 +710,9 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	ended := sources.Now()
 	outcome.EndUnixNano = ended.UnixNano()
 	outcome.DurationMS = ended.Sub(started).Milliseconds()
-	outcome.CPUTimeMS = state.previous.CPUTimeMS
-	outcome.CPUSource = state.previous.CPUSource
-	outcome.LastOutputLine = state.previous.LastLine
+	outcome.CPUTimeMS = state.Previous.CPUTimeMS
+	outcome.CPUSource = state.Previous.CPUSource
+	outcome.LastOutputLine = state.Previous.LastLine
 	outcome.OutputReadError = state.OutputReadError
 	outcome.SilentSamples = state.SilentSamples
 	outcome.WatchdogUnavailable = state.Unavailable

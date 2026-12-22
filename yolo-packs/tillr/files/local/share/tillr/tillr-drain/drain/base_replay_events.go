@@ -189,17 +189,6 @@ func (l *Loop) releaseBaseReplayFlight(flight *baseReplayFlight) {
 	}
 }
 
-// DefaultBaseReplayTimeout is the default wall-time bound for a single base-replay
-// flight so a hung or unbounded-timeout replay cannot hold active_replays indefinitely.
-const DefaultBaseReplayTimeout = 30 * time.Minute
-
-func (l *Loop) baseReplayTimeout() time.Duration {
-	if l != nil && l.cfg.BaseReplayTimeout > 0 {
-		return l.cfg.BaseReplayTimeout
-	}
-	return DefaultBaseReplayTimeout
-}
-
 // runReplay answers which of checks are red on rev. Each check is replayed and singleflighted
 // on its own key (see runCheckReplay), so overlapping subsets such as [A] and [A, B] share
 // A's replay instead of running it twice.
@@ -266,7 +255,7 @@ func (l *Loop) runCheckReplay(ctx context.Context, replay ReplayStep, candidate 
 		if out, ok := l.memoizedCheckOutcome(ctx, rev, check, mk, candidate); ok {
 			return out, nil
 		}
-		acquired, err := basereplaymemo.Acquire(ctx, l.cfg.Store, mk, os.Getpid(), l.currentSessionID(), candidate.RunID, l.cfg.Now().UTC(), l.baseReplayTimeout())
+		acquired, err := basereplaymemo.Acquire(ctx, l.cfg.Store, mk, os.Getpid(), l.currentSessionID(), candidate.RunID, l.cfg.Now().UTC(), 0)
 		if err != nil {
 			// No lease means no cross-process claim: run the check, but persist nothing.
 			memoOK = false
@@ -337,7 +326,7 @@ func (l *Loop) runReplayFlight(ctx context.Context, replay ReplayStep, candidate
 		flight.refs++
 		l.baseReplayMu.Unlock()
 	} else {
-		flightCtx, flightCancel := context.WithTimeout(context.WithoutCancel(ctx), l.baseReplayTimeout())
+		flightCtx, flightCancel := context.WithCancel(context.WithoutCancel(ctx))
 		flight = &baseReplayFlight{
 			key:    key,
 			done:   make(chan struct{}),

@@ -1,6 +1,6 @@
 //go:build darwin
 
-package main
+package stallwatch
 
 import (
 	"fmt"

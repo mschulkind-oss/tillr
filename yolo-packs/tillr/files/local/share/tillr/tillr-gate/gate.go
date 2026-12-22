@@ -187,9 +187,9 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 	if out.check.BudgetMS > 0 && out.check.DurationMS > int64(out.check.BudgetMS) {
 		out.check.OverBudgetMS = out.check.DurationMS - int64(out.check.BudgetMS)
 	}
-	out.check.CPUTimeMS = state.previous.CPUTimeMS
-	out.check.CPUSource = state.previous.CPUSource
-	out.check.LastOutputLine = state.previous.LastLine
+	out.check.CPUTimeMS = state.Previous.CPUTimeMS
+	out.check.CPUSource = state.Previous.CPUSource
+	out.check.LastOutputLine = state.Previous.LastLine
 	out.check.OutputReadError = state.OutputReadError
 	out.check.SilentSamples = state.SilentSamples
 	out.check.WatchdogUnavailable = state.Unavailable

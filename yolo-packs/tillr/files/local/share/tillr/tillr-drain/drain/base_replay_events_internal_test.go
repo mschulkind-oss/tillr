@@ -463,22 +463,21 @@ func TestRunReplaySingleFlightCanonicalChecksAndContextCancellation(t *testing.T
 	waitForActiveReplaysZero(t, loop)
 }
 
-func TestRunReplayTimeoutEmitsEndedAndDecrementsActiveReplays(t *testing.T) {
-	ctx := context.Background()
+func TestRunReplayCallerCancelEndsHungFlightWithoutDrainDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	loop, storePath := newTestReplayLoop(t)
-	if got := loop.baseReplayTimeout(); got != DefaultBaseReplayTimeout {
-		t.Fatalf("default baseReplayTimeout() = %v, want %v", got, DefaultBaseReplayTimeout)
-	}
-	loop.cfg.BaseReplayTimeout = 50 * time.Millisecond
 
 	hung := &singleFlightReplayStep{
 		started: make(chan string, 1),
 		release: make(chan struct{}), // never closed
 		ctxDone: make(chan struct{}),
 	}
+	// No drain timer bounds the flight: it runs until the caller cancels it.
+	time.AfterFunc(150*time.Millisecond, cancel)
 	out, err := loop.runReplay(ctx, hung, Candidate{ItemID: "item-hung", RunID: "run-hung"}, "sha-hung", []string{"go-test-tillr-drain"})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("hung runReplay err = %v, want context.DeadlineExceeded", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("hung runReplay err = %v, want context.Canceled", err)
 	}
 	if out.Known {
 		t.Fatalf("hung runReplay out.Known = true, want false")
@@ -490,8 +489,9 @@ func TestRunReplayTimeoutEmitsEndedAndDecrementsActiveReplays(t *testing.T) {
 	}
 	waitForActiveReplaysZero(t, loop)
 
+	// The cancelled caller is done; later calls run on a live context.
+	ctx = context.Background()
 	// A subsequent replay must start with active_replays=1 (not 2) and finish cleanly.
-	loop.cfg.BaseReplayTimeout = 5 * time.Second
 	healthy := &singleFlightReplayStep{
 		outcome: ReplayOutcome{Rev: "sha-next", Known: true},
 	}
@@ -547,7 +547,7 @@ func TestRunReplayTimeoutEmitsEndedAndDecrementsActiveReplays(t *testing.T) {
 	}
 }
 
-func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
+func TestRunReplayCancelKillsProcessGroupAndCleansWorktree(t *testing.T) {
 	root, tip := committedRoot(t)
 	tmp := t.TempDir()
 	laneRoot := filepath.Join(tmp, "lanes")
@@ -571,26 +571,36 @@ func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
 	t.Cleanup(steps.CloseReplayPool)
 	loop := &Loop{
 		cfg: LoopConfig{
-			Root:              root,
-			LaneRoot:          laneRoot,
-			Store:             storePath,
-			Steps:             steps,
-			Report:            io.Discard,
-			Now:               time.Now,
-			BaseReplayTimeout: 5 * time.Second,
+			Root:     root,
+			LaneRoot: laneRoot,
+			Store:    storePath,
+			Steps:    steps,
+			Report:   io.Discard,
+			Now:      time.Now,
 		},
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The replay runs until the caller cancels it; no drain timer ends it first.
+	go func() {
+		deadline := time.Now().Add(hangGuard)
+		for time.Now().Before(deadline) {
+			if _, statErr := os.Stat(childPIDFile); statErr == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
 
 	out, err := loop.runReplay(ctx, steps, Candidate{
-		ItemID:  "item-pg-timeout",
-		RunID:   "run-pg-timeout",
+		ItemID:  "item-pg-cancel",
+		RunID:   "run-pg-cancel",
 		BaseSHA: tip,
 	}, tip, []string{"unit"})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("runReplay err = %v, want context.DeadlineExceeded", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("runReplay err = %v, want context.Canceled", err)
 	}
 	if out.Known {
 		t.Fatalf("runReplay out.Known = true, want false")
@@ -604,6 +614,7 @@ func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
 	waitForProcessDead(t, childPID)
 	waitForActiveReplaysZero(t, loop)
 
+	ctx = context.Background()
 	st, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		t.Fatalf("store.OpenRead: %v", err)
@@ -636,6 +647,6 @@ func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
 		t.Fatalf("ReadDir ephemeral replay root: %v", err)
 	}
 	if len(replayEntries) != 0 {
-		t.Fatalf("leftover ephemeral replay entries after timeout: %v", replayEntries)
+		t.Fatalf("leftover ephemeral replay entries after cancel: %v", replayEntries)
 	}
 }

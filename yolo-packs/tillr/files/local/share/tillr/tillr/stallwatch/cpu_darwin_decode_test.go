@@ -1,4 +1,4 @@
-package main
+package stallwatch
 
 import (
 	"encoding/binary"

@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package stallwatch
 
 import (
 	"context"
@@ -203,7 +203,7 @@ for n in range(20):
 				body, _ := os.ReadFile(log.Name())
 				t.Fatalf("active check stopped: %+v, %v; %s", state, err, body)
 			}
-			if mode != "silent" && mode != "output" && state.previous.CPUTimeMS == 0 {
+			if mode != "silent" && mode != "output" && state.Previous.CPUTimeMS == 0 {
 				t.Fatal("CPU from work was lost")
 			}
 		})
@@ -308,7 +308,7 @@ func TestNeitherCPUSourceDisablesDetection(t *testing.T) {
 	if err != nil || !strings.Contains(state.Unavailable, "process accounting") || state.SilentSamples != 0 {
 		t.Fatalf("unavailable accounting changed verdict: %+v %v", state, err)
 	}
-	if state.previous.CPUSource != "" {
+	if state.Previous.CPUSource != "" {
 		t.Fatal("unavailable source recorded")
 	}
 	body, _ := os.ReadFile(log.Name())
@@ -543,7 +543,7 @@ sys.exit(p.wait())
 		body, _ := os.ReadFile(log.Name())
 		t.Fatalf("active guarded-session check judged stalled: %+v, %v; %s", state, err, body)
 	}
-	if state.previous.CPUTimeMS == 0 {
+	if state.Previous.CPUTimeMS == 0 {
 		t.Fatal("CPU from guarded session child was lost")
 	}
 }
@@ -638,8 +638,8 @@ func TestStallDetectorSelection(t *testing.T) {
 		if err != nil || state.Unavailable != "" {
 			t.Fatalf("watchCommand = %v, %+v", err, state)
 		}
-		if state.previous.CPUSource != "process accounting" {
-			t.Fatalf("got cpu_source=%q; want 'process accounting'", state.previous.CPUSource)
+		if state.Previous.CPUSource != "process accounting" {
+			t.Fatalf("got cpu_source=%q; want 'process accounting'", state.Previous.CPUSource)
 		}
 		body, _ := os.ReadFile(log.Name())
 		if !strings.Contains(string(body), "watchdog CPU source: process accounting") {
@@ -751,8 +751,8 @@ func TestStallDetectorSelection(t *testing.T) {
 		if attachedPID == 0 {
 			t.Fatal("cgroup attach was not called")
 		}
-		if state.previous.CPUSource != "cgroup v2 cpu.stat" || state.previous.CPUTimeMS != 42 {
-			t.Fatalf("got sample=%+v; want cpu_source='cgroup v2 cpu.stat' cpu_time_ms=42", state.previous)
+		if state.Previous.CPUSource != "cgroup v2 cpu.stat" || state.Previous.CPUTimeMS != 42 {
+			t.Fatalf("got sample=%+v; want cpu_source='cgroup v2 cpu.stat' cpu_time_ms=42", state.Previous)
 		}
 		os.Remove(filepath.Join(cgDir, "cpu.stat"))
 		os.Remove(filepath.Join(cgDir, "cgroup.procs"))

@@ -39,9 +39,9 @@ func scratch(t *testing.T, prefix string) string {
 
 func TestProcessMembershipProgressBelowTotal(t *testing.T) {
 	state := watchdogState{}
-	state.observe(watchSample{CPUTimeNS: 1000000000}, nil)
+	state.Observe(watchSample{CPUTimeNS: 1000000000}, nil)
 	for n := 0; n < WatchdogSilentSamples*2; n++ {
-		if state.observe(watchSample{CPUTimeNS: 1000000000, CPUChanged: true}, nil) {
+		if state.Observe(watchSample{CPUTimeNS: 1000000000, CPUChanged: true}, nil) {
 			t.Fatal("membership/runtime progress mistaken for silence below total high water")
 		}
 	}
@@ -114,7 +114,7 @@ func TestWatchdogSampleRule(t *testing.T) {
 	for _, mode := range []string{"silent", "cpu", "child", "output", "unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			state := watchdogState{}
-			state.observe(watchSample{}, nil)
+			state.Observe(watchSample{}, nil)
 			for n := 1; n <= 60; n++ {
 				sample := watchSample{}
 				switch mode {
@@ -127,7 +127,7 @@ func TestWatchdogSampleRule(t *testing.T) {
 				if mode == "unavailable" {
 					err = errors.New("no process accounting")
 				}
-				stalled := state.observe(sample, err)
+				stalled := state.Observe(sample, err)
 				if stalled != (mode == "silent" && n == 60) {
 					t.Fatalf("%s sample %d: stalled %v", mode, n, stalled)
 				}
@@ -402,14 +402,14 @@ func TestDisappearingMemberCPUDisablesWatchdog(t *testing.T) {
 	})
 	state := watchdogState{}
 	first, err := sampler(1, nil)
-	state.observe(first, err)
+	state.Observe(first, err)
 	next, err := sampler(1, nil)
 	if err == nil {
 		t.Fatal("lost child CPU was treated as a complete reading")
 	}
-	state.observe(next, err)
+	state.Observe(next, err)
 	for i := 0; i < 60; i++ {
-		if state.observe(next, nil) {
+		if state.Observe(next, nil) {
 			t.Fatal("unknown CPU was treated as a stall")
 		}
 	}
@@ -438,11 +438,11 @@ func TestDiscardedChildCPURetainedByKernelCounter(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if state.observe(sample, err) {
+				if state.Observe(sample, err) {
 					t.Fatal("discarded child CPU falsely stalled")
 				}
 			}
-			if state.previous.CPUTimeMS != 61*120 {
+			if state.Previous.CPUTimeMS != 61*120 {
 				t.Fatalf("exited-child usage lost: %+v", state)
 			}
 		})
@@ -451,9 +451,9 @@ func TestDiscardedChildCPURetainedByKernelCounter(t *testing.T) {
 
 func TestSubMillisecondCPUIsProgress(t *testing.T) {
 	state := watchdogState{}
-	state.observe(watchSample{}, nil)
+	state.Observe(watchSample{}, nil)
 	for i := uint64(1); i <= 61; i++ {
-		if state.observe(watchSample{CPUTimeNS: i}, nil) {
+		if state.Observe(watchSample{CPUTimeNS: i}, nil) {
 			t.Fatal("rounding erased CPU progress")
 		}
 	}
@@ -472,7 +472,7 @@ func TestMissingKernelCounterNeverUsesSnapshots(t *testing.T) {
 		if err == nil {
 			t.Fatal("unavailable CPU became a snapshot")
 		}
-		if state.observe(sample, err) {
+		if state.Observe(sample, err) {
 			t.Fatal("unavailable CPU triggered a stall")
 		}
 	}
@@ -497,7 +497,7 @@ func TestWatchdogOutputTailReadErrorRecordsSideDuty(t *testing.T) {
 		t.Fatalf("OutputReadError = %q, want reading check output tail error", sample.OutputReadError)
 	}
 	var state watchdogState
-	state.observe(sample, nil)
+	state.Observe(sample, nil)
 	if state.Unavailable != "" {
 		t.Fatalf("Unavailable = %q, want empty", state.Unavailable)
 	}

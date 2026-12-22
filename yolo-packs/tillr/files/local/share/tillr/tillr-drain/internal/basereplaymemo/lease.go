@@ -29,7 +29,8 @@ func PIDAlive(pid int) bool {
 
 // Acquire claims the cross-process in-flight lease for k. It returns true when the key
 // has no lease, when the holder PID is dead, or when the holder started at or before
-// now-stale (a takeover). It returns false while a live, fresh holder owns the lease.
+// now-stale (a takeover). A stale of zero or less has no age cut-off: a live holder keeps
+// the lease for as long as its PID is alive. It returns false while a live holder owns it.
 func Acquire(ctx context.Context, storePath string, k Key, pid int, sessionID, runID string, now time.Time, stale time.Duration) (bool, error) {
 	s, err := store.Open(ctx, storePath, false)
 	if err != nil {
@@ -47,7 +48,7 @@ func Acquire(ctx context.Context, storePath string, k Key, pid int, sessionID, r
 		}
 		if scanErr == nil {
 			startedAt, perr := time.Parse(time.RFC3339Nano, started)
-			if perr == nil && PIDAlive(ownerPID) && now.Sub(startedAt) < stale {
+			if perr == nil && PIDAlive(ownerPID) && (stale <= 0 || now.Sub(startedAt) < stale) {
 				return nil
 			}
 		}
