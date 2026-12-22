@@ -182,11 +182,19 @@ func isOwnerAttachedLock(storePath, owner string) bool {
 	return lock.Type != syscall.F_UNLCK
 }
 
-func isLoopHealthyForEscalation(watchRD, storeRD StateQuerier) bool {
+// StoreBusyHealthWindow is how far back a drain-store-busy episode still counts
+// as a current loop fault. It matches the drain-store-busy rule's 1h window; an
+// older open episode is a historical, recovered alert and does not by itself
+// mark the loop unhealthy.
+const StoreBusyHealthWindow = time.Hour
+
+func isLoopHealthyForEscalation(watchRD, storeRD StateQuerier, now time.Time) bool {
 	var badOpen int
 	err := watchRD.QueryRow(`SELECT COUNT(*) FROM alert_episodes
 		WHERE state != 'resolved'
-		  AND rule_id IN ('drain-loop-fault', 'drain-loop-no-pass', 'drain-backend-closed', 'drain-store-busy')`).Scan(&badOpen)
+		  AND (rule_id IN ('drain-loop-fault', 'drain-loop-no-pass', 'drain-backend-closed')
+		    OR (rule_id = 'drain-store-busy' AND last_observed_at >= ?))`,
+		now.Add(-StoreBusyHealthWindow).UnixMilli()).Scan(&badOpen)
 	if err == nil && badOpen > 0 {
 		return false
 	}
@@ -211,7 +219,81 @@ func hasOpenProofAlarm(rd StateQuerier) bool {
 	return err == nil && cnt > 0
 }
 
-func readTrunkStatusAndFixers(rd StateQuerier, now time.Time) (string, []ActiveFixerSummary) {
+// fixerRunState is what the runs table and the run.activity events say about one
+// fixer item: whether a workflow run was ever staged for it, whether the newest
+// run is still live, and the newest time anything observed it working.
+type fixerRunState struct {
+	started    bool
+	live       bool
+	lastState  string
+	activityMs int64
+}
+
+// readFixerRunState reads the runs table and run.activity events for one fixer item.
+// Query errors are returned, never folded into "not started": a failed store read
+// must not look like a fixer that never started.
+func readFixerRunState(rd StateQuerier, t StateTables, itemID string) (fixerRunState, error) {
+	var out fixerRunState
+	hasRuns, err := tableExists(rd, "runs")
+	if err != nil {
+		return out, err
+	}
+	if !hasRuns {
+		return out, nil
+	}
+	var runCount int
+	var maxStarted, maxFinished int64
+	if err := rd.QueryRow(`SELECT COUNT(*), COALESCE(MAX(started_at), 0), COALESCE(MAX(finished_at), 0)
+		FROM runs WHERE item_id = ?`, itemID).Scan(&runCount, &maxStarted, &maxFinished); err != nil {
+		return out, err
+	}
+	if runCount == 0 {
+		return out, nil
+	}
+	out.started = true
+	var machineState string
+	if err := rd.QueryRow(`SELECT COALESCE(machine_state, '')
+		FROM runs WHERE item_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`, itemID).Scan(&machineState); err != nil {
+		return out, err
+	}
+	out.lastState = machineState
+	switch machineState {
+	case "staged", "running", "stopping":
+		out.live = true
+	}
+	out.activityMs = maxStarted
+	if maxFinished > out.activityMs {
+		out.activityMs = maxFinished
+	}
+	if ok, err := tableExists(rd, t.Events); err != nil {
+		return out, err
+	} else if ok {
+		var lastObserved int64
+		if err := rd.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM `+t.Events+`
+			WHERE kind = 'run.activity' AND json_extract(payload, '$.item_id') = ?`, itemID).Scan(&lastObserved); err != nil {
+			return out, err
+		}
+		if lastObserved > out.activityMs {
+			out.activityMs = lastObserved
+		}
+	}
+	return out, nil
+}
+
+// isTerminalFailedRunMachineState reports whether a run's machine_state ended
+// without success (failed, interrupted, or cancelled), so its fixer is stalled.
+func isTerminalFailedRunMachineState(machineState string) bool {
+	switch machineState {
+	case "failed", "interrupted", "cancelled":
+		return true
+	}
+	return false
+}
+
+// readTrunkStatusAndFixers reads the trunk status and the open fixer items. It
+// returns an error when the items, runs, or events cannot be read, so the caller
+// can escalate a real store fault instead of guessing at fixer state.
+func readTrunkStatusAndFixers(rd StateQuerier, now time.Time) (string, []ActiveFixerSummary, error) {
 	trunkStatus := "unproved"
 	t := noticeTables(rd)
 	if ok, err := tableExists(rd, t.Events); err == nil && ok {
@@ -228,60 +310,69 @@ func readTrunkStatusAndFixers(rd StateQuerier, now time.Time) (string, []ActiveF
 			}
 		}
 	}
-	var fixers []ActiveFixerSummary
 	ir := currentItemTableReader()
-	if ir != nil {
-		if ok, err := ir.HasItemsTable(rd); err == nil && ok {
-			rows, err := ir.ListFixerItems(rd, true)
-			if err == nil {
-				hasRuns, _ := tableExists(rd, "runs")
-				for _, r := range rows {
-					summary := ActiveFixerSummary{
-						ItemID:    r.ItemID,
-						State:     r.State.String,
-						WaitingOn: r.WaitingOn.String,
-					}
-					lastActivity := r.UpdatedAt
-					if hasRuns {
-						var runCount int
-						var maxRunStarted, maxRunFinished int64
-						var lastRunState string
-						_ = rd.QueryRow(`SELECT COUNT(*), COALESCE(MAX(started_at), 0), COALESCE(MAX(finished_at), 0)
-						FROM runs WHERE item_id = ?`, r.ItemID).Scan(&runCount, &maxRunStarted, &maxRunFinished)
-						if runCount > 0 {
-							summary.Started = true
-							if maxRunStarted > lastActivity {
-								lastActivity = maxRunStarted
-							}
-							if maxRunFinished > lastActivity {
-								lastActivity = maxRunFinished
-							}
-							_ = rd.QueryRow(`SELECT COALESCE(state, '') FROM runs WHERE item_id = ? ORDER BY started_at DESC LIMIT 1`, r.ItemID).Scan(&lastRunState)
-							if lastRunState == "faulted" || lastRunState == "blocked" {
-								summary.Stalled = true
-							}
-						}
-					}
-					if lastActivity > 0 {
-						summary.LastActivityAt = time.UnixMilli(lastActivity).UTC().Format(time.RFC3339)
-						if now.Sub(time.UnixMilli(lastActivity)) >= DefaultFixerStallAfter {
-							summary.Stalled = true
-						}
-					}
-					if r.State.String == "blocked" {
-						summary.Stalled = true
-					}
-					fixers = append(fixers, summary)
-				}
+	if ir == nil {
+		return trunkStatus, nil, nil
+	}
+	hasItems, err := ir.HasItemsTable(rd)
+	if err != nil {
+		return trunkStatus, nil, err
+	}
+	if !hasItems {
+		return trunkStatus, nil, nil
+	}
+	rows, err := ir.ListFixerItems(rd, true)
+	if err != nil {
+		return trunkStatus, nil, err
+	}
+	var fixers []ActiveFixerSummary
+	for _, r := range rows {
+		summary := ActiveFixerSummary{
+			ItemID:    r.ItemID,
+			State:     r.State.String,
+			WaitingOn: r.WaitingOn.String,
+		}
+		rs, err := readFixerRunState(rd, t, r.ItemID)
+		if err != nil {
+			return trunkStatus, nil, err
+		}
+		lastActivity := r.UpdatedAt
+		if rs.started {
+			summary.Started = true
+			if rs.activityMs > lastActivity {
+				lastActivity = rs.activityMs
+			}
+			if isTerminalFailedRunMachineState(rs.lastState) {
+				summary.Stalled = true
 			}
 		}
+		if lastActivity > 0 {
+			summary.LastActivityAt = time.UnixMilli(lastActivity).UTC().Format(time.RFC3339)
+			if now.Sub(time.UnixMilli(lastActivity)) >= DefaultFixerStallAfter {
+				summary.Stalled = true
+			}
+		}
+		if r.State.String == "blocked" {
+			summary.Stalled = true
+		}
+		fixers = append(fixers, summary)
 	}
-	return trunkStatus, fixers
+	return trunkStatus, fixers, nil
 }
 
-func evaluateRung1FixerHealth(watchRD, storeRD StateQuerier, c escalationCandidate, fixers []ActiveFixerSummary, now time.Time) (healthy bool, escalateReason string) {
-	if !isLoopHealthyForEscalation(watchRD, storeRD) {
+// ProjectTrunkStatusFixers is the exported read of the open fixer projection, so a
+// store-level test outside this package can check it against a workflow-created run.
+func ProjectTrunkStatusFixers(rd StateQuerier, now time.Time) ([]ActiveFixerSummary, error) {
+	_, fixers, err := readTrunkStatusAndFixers(rd, now)
+	return fixers, err
+}
+
+func evaluateRung1FixerHealth(watchRD, storeRD StateQuerier, c escalationCandidate, fixers []ActiveFixerSummary, fixersErr error, now time.Time) (healthy bool, escalateReason string) {
+	if !isLoopHealthyForEscalation(watchRD, storeRD, now) {
 		return false, "loop-unhealthy"
+	}
+	if fixersErr != nil {
+		return false, "fixer-read-failed"
 	}
 	if hasOpenProofAlarm(watchRD) {
 		return false, "trunk-proof-alarm"
@@ -470,7 +561,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 	whaleAttached := e.isWhaleAttached(rd)
 
 	buildTransitions := func(storeRD StateQuerier) []escalationTransition {
-		trunkStatus, fixers := readTrunkStatusAndFixers(storeRD, now)
+		trunkStatus, fixers, fixersErr := readTrunkStatusAndFixers(storeRD, now)
 		var transitions []escalationTransition
 		for _, c := range candidates {
 			var b Bundle
@@ -491,7 +582,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 			zeroProgress := c.AckedAt == 0 && c.InvestigatedAt == 0
 			if currentRung == 1 {
 				// At Rung 1, a healthy fixer making progress is NOT zero progress.
-				healthy, _ := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now)
+				healthy, _ := evaluateRung1FixerHealth(rd, storeRD, c, fixers, fixersErr, now)
 				if healthy {
 					zeroProgress = false
 				}
@@ -525,7 +616,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 
 			if currentRung == 0 {
 				if c.RuleID == "drain-trunk-fixer-filed" {
-					if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now); healthy {
+					if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, fixersErr, now); healthy {
 						transitions = append(transitions, escalationTransition{
 							Candidate:    c,
 							TargetRung:   1,
@@ -565,7 +656,7 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 			}
 
 			if currentRung == 1 && c.RuleID == "drain-trunk-fixer-filed" {
-				if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, now); !healthy {
+				if healthy, reason := evaluateRung1FixerHealth(rd, storeRD, c, fixers, fixersErr, now); !healthy {
 					transitions = append(transitions, escalationTransition{
 						Candidate:    c,
 						TargetRung:   2,

@@ -37,6 +37,7 @@ func setupEscalationStore(t *testing.T) *store.Store {
 			lane_id TEXT NOT NULL DEFAULT '',
 			backend TEXT NOT NULL DEFAULT '',
 			state TEXT NOT NULL DEFAULT 'running',
+			machine_state TEXT NOT NULL DEFAULT 'staged',
 			started_at INTEGER NOT NULL DEFAULT 0,
 			finished_at INTEGER NOT NULL DEFAULT 0
 		)`)
