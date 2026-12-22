@@ -5,7 +5,7 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-ended-item-saves.md
-summary: "Stamps tillr-ended-item-saves.md into five immediate tasks (t1 to t5) for shared ended-work projection, pre-add untracked metadata and SQLite event capping, non-destructive custody-transfer dispositions and mechanical SweepRefs pruning, active/reopened item recovery, watch rules, and inventory/view surfaces, plus three tasks (t6 to t8) held on OQ-EW1 to OQ-EW3."
+summary: "Implementation record for the eight built slices of tillr-ended-item-saves.md: shared ended-work projection and bounded saves; custody-transfer, drop, and sweep pruning; active-item recovery; watch and read surfaces; and the settled idle-reclamation policy. All OQ-EW1 to OQ-EW3 waits are resolved."
 ---
 
 # When a saved ended-item ref ends, and bounding untracked files in lane saves - implementation plan
@@ -13,6 +13,7 @@ summary: "Stamps tillr-ended-item-saves.md into five immediate tasks (t1 to t5) 
 **Design:** [`tillr-ended-item-saves.md`](./tillr-ended-item-saves.md)
 **Design stamped at:** `ba0fd782dd0348f94bb34f94e942cb2d328b1ed3`
 **Tree surveyed at:** `6662c2e0bd6b` (2026-11-28)
+**Implementation complete at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
 
 ## Ground truth on `HEAD` (`6662c2e0bd6b`)
 
@@ -44,7 +45,7 @@ summary: "Stamps tillr-ended-item-saves.md into five immediate tasks (t1 to t5) 
    - `vantage.RunIndexCommand` refuses default `uvx` invocations under `go test`. Tests in `tillr-drain` or `tillr-item` that exercise sync or planner paths must pass an explicit `vantage.VantageIndex` or stubbed `QuestionsCmd`.
 4. **Per-step question holds ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)):**
    - Tasks `t1` to `t5` implement mechanism, non-destructive custody transfer (`promote`, `hold`), mechanical `trunk-contains` / `custody-transferred` pruning, active-item recovery, watch rules, and read surfaces (`D-EW1` to `D-EW6`) without assuming any answer to [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2), or [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3).
-   - Tasks `t6` (`drop` disposition authorization), `t7` (`[preservation]` untracked bounds and over-bound checkout behavior), and `t8` (idle ended-item lane reclamation policy) declare `- **Waits on questions:**` on [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2), and [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3) respectively so `tillr-drain` holds only those three tasks until ruled.
+   - Tasks `t6` (`drop` disposition authorization), `t7` (`[preservation]` untracked bounds and over-bound checkout behavior), and `t8` (idle ended-item lane reclamation policy) originally waited on [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2), and [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3). The owner settled all three as Option A, the waits are empty, and all three tasks are built.
 
 ## Tasks
 
@@ -54,7 +55,9 @@ Move `EndedWorkSaved` into `tools/tillr-drain/preserved` (with `ReadEndedWork` r
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place shared record/reader code in `tools/tillr-drain/preserved` or `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`), keep any `*_bridge.go` / `*_aliases.go` forwarding wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`e936ca19`)
 - **After:** none
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./preserved/... ./drain/... -run 'TestArchitecture|TestEndedItem|TestPreserve|TestSnapshot'`
 - **Waits on questions:** none
 - **Criteria:**
@@ -68,7 +71,9 @@ Implement `drain.ended-work-disposed` and `drain.ended-work-pruned` (`D-EW1`, `D
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place new domain logic in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch:` in `doc.go`, and CLI subcommand wiring in `tools/tillr-drain/cmd/tillr-drain/`), keep any `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`ae928631`)
 - **After:** t1
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./cmd/tillr-drain/... ./drain/... -run 'TestArchitecture|TestSweepRefs|TestDisposeEnded|TestEnded'`
 - **Waits on questions:** none
 - **Criteria:**
@@ -82,7 +87,9 @@ Extend `preservedFacts` in `tools/tillr-drain/drain/preserved.go` (and helper lo
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep any `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`245d8e4a`)
 - **After:** t2
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./drain/... -run 'TestArchitecture|TestPreserved|TestReopen|TestEnded'`
 - **Waits on questions:** none
 - **Criteria:**
@@ -93,7 +100,9 @@ Extend `preservedFacts` in `tools/tillr-drain/drain/preserved.go` (and helper lo
 
 Add standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` (`pattern = "predicate_match"`, `group_by = "run_id"`, `receiver = "triage"`, `also_notify = ["subscribers"]`) reading `drain.ended-work-saved`, `drain.ended-work-disposed`, and `drain.ended-work-pruned` with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` (`D-EW3`, leaving episode settlement open for root-cause investigation per [`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2)), add matching `clear_when` on `drain-ended-work-large.toml` when the saved ref is disposed of or pruned, register `drain.ended-work-disposed` and `drain.ended-work-pruned` in `tools/tillr/watch/testdata/shipped_watch_kinds.json`, and add evaluation tests verifying that episodes stay open on terminal items (`group_by = "run_id"` vs `D-TW63`) and transition to `condition-cleared` without auto-settling on disposition or prune. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`0a2845a6`)
 - **After:** t2
+- **Seat:** build
 - **Verify:** `go -C tools/tillr test ./watch/... && go -C tools/tillr-watch test ./...`
 - **Waits on questions:** none
 - **Criteria:**
@@ -104,7 +113,9 @@ Add standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` (`
 
 Add descriptions for `ended` (and operator custody refs `held`) in `refDescriptions` in `tools/tillr-store/inventory.go` so `tillr store inventory` describes `refs/tillr/ended` explicitly instead of printing `"undescribed"`, and extend `tools/tillr-view` (`preserved.go`, `serve.go`, templates, and view tests) to read `preserved.ReadEndedWork` plus latest `drain.ended-work-disposed` status so item and run pages display unpruned `refs/tillr/ended/<run>` saves alongside `refs/tillr/preserved/<run>` (`D-EW3`). Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`65a3f378`)
 - **After:** t2
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-store test ./... && go -C tools/tillr-view test ./...`
 - **Waits on questions:** none
 - **Criteria:**
@@ -113,41 +124,44 @@ Add descriptions for `ended` (and operator custody refs `held`) in `refDescripti
 
 ### Task t6: Authorize drop dispositions and SweepRefs disposed-drop pruning
 
-Implement `--disposition drop` in `tillr drain dispose-ended` and the `disposed-drop` ending predicate in `SweepRefs` (`D-EW2`) per the owner's ruling on [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), enforcing the ruled actor authorization (`--by` / CLI vs triage vs autonomous whale) and required evidence packet (`--reason` and diff/stat inspection proof bound to `--sha`).
+Implement `--disposition drop` in `tillr drain dispose-ended` and the `disposed-drop` ending predicate in `SweepRefs` (`D-EW2`) per the owner's ruling on [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), enforcing the ruled `operator`, `owner`, `triage`, and `tillr-triage` actors and the required evidence packet (`--reason` and diff/stat inspection proof bound to `--sha`).
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place domain logic in `tools/tillr-drain/internal/<pkg>`), keep any `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`19987ca1`)
 - **After:** t2
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./cmd/tillr-drain/... ./drain/... -run 'TestArchitecture|TestDisposeEnded|TestSweepRefs'`
-- **Waits on questions:**
-  - [`docs/design/tillr-ended-item-saves.md#OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1) - decides who may record `drop` on non-trunk `refs/tillr/ended/<run>` work and what evidence packet is required
+- **Waits on questions:** none
 - **Criteria:**
   - **c1:** `tillr drain dispose-ended --disposition drop` enforces the actor and evidence rules from [`OQ-EW1`](./tillr-ended-item-saves.md#OQ-EW1), refusing unauthorized actors or mismatched `--sha` values.
   - **c2:** `SweepRefs` prunes a finished item's `refs/tillr/ended/<run>` with `prune_reason = "disposed-drop"` only when a valid `drop` disposition matching `ended_sha` is recorded, while retaining reopened/active items (`D-EW1`).
 
 ### Task t7: Enforce pre-add untracked bounds and over-bound worktree handling
 
-Add configurable `[preservation]` untracked bounds (`max_untracked_files = 256`, `max_untracked_file_bytes = 2097152`, `max_untracked_total_bytes = 16777216`) to `.tillr.toml` config parsing and `snapshotWork` (`D-EW4`), staging tracked updates (`git add -u -- .`) plus explicit nul-delimited `git update-index --add --` paths when within bounds, and implementing the over-bound checkout behavior ruled in [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2) across both `saveEndedItemWork` (pool lanes and item-owned worktrees in `collectEndedItemDir` / `collectOneIdleWorktree`) and `preserveWork`.
+Add configurable `[preservation]` untracked bounds (`max_untracked_files = 256`, `max_untracked_file_bytes = 2097152`, `max_untracked_total_bytes = 16777216`) to `.tillr.toml` config parsing and `snapshotWork` (`D-EW4`), staging tracked updates (`git add -u -- .`) plus exact nul-delimited literal pathspecs through `git --literal-pathspecs add --pathspec-from-file=- --pathspec-file-nul` when within bounds, and implementing the over-bound checkout behavior ruled in [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2) across both `saveEndedItemWork` (pool lanes and item-owned worktrees in `collectEndedItemDir` / `collectOneIdleWorktree`) and `preserveWork`.
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/` (place domain logic in `tools/tillr-drain/internal/<pkg>` or `preserved`), keep any `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`c4877a4e`)
 - **After:** t1
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./drain/... -run 'TestArchitecture|TestUntracked|TestEndedItem|TestPreserve'`
-- **Waits on questions:**
-  - [`docs/design/tillr-ended-item-saves.md#OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2) - chooses whether over-bound untracked trees hold the checkout without cleaning (Option A), save a subset and clean, or drop and clean
+- **Waits on questions:** none
 - **Criteria:**
   - **c1:** `[preservation]` bounds parse from `.tillr.toml` with defaults (`256` files, `2 MiB` single file, `16 MiB` total), and within-bound snapshots stage only tracked modifications plus enumerated regular/symlink untracked files without `git add -A -- .`.
   - **c2:** Over-bound untracked trees never hash oversized build output into `.git/objects/` and follow the exact lane/item-worktree retention, event, and cleanup behavior ruled in [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2).
 
 ### Task t8: Align idle ended-item lane and worktree reclamation with the owner's ruling
 
-Update `reclaimEndedItemLanes` and `collectEndedItemDir` in `tools/tillr-drain/drain/ended_item_lane.go` (and `tools/tillr-drain/README.md`) to implement the owner's ruling on [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3) - either keeping save-and-reclaim paired with `t4`'s standing `drain-ended-work-saved` alert and `t7`'s pre-add untracked bounds (Option A) or holding dirty idle ended-item checkouts in place with `drain.lane-refused` until inspected (Option B).
+Update `reclaimEndedItemLanes` and `collectEndedItemDir` in `tools/tillr-drain/drain/ended_item_lane.go` (and `tools/tillr-drain/README.md`) to implement the settled Option A ruling on [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3): save and reclaim within-bound idle ended-item worktrees while `t4`'s standing `drain-ended-work-saved` alert requires investigation, and hold over-bound or failed saves in place under the `t7` policy.
 
 **Standing `tools/tillr-drain` rules:** Must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'` - add no new domain `.go` file in `tools/tillr-drain/drain/`, keep any `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and keep `struct Loop` within its field and mutex ceilings. Run `just format` and `just pack-sync` before committing.
 
+- **Status:** Built (`57e0f5f9`, with over-bound hold behavior from `c4877a4e`)
 - **After:** t4, t7
+- **Seat:** build
 - **Verify:** `go -C tools/tillr-drain test . ./drain/... -run 'TestArchitecture|TestEndedItem|TestReclaim'`
-- **Waits on questions:**
-  - [`docs/design/tillr-ended-item-saves.md#OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3) - reconciles automatic save-and-reclaim on idle ended-item lanes against `D-JL33` hold-in-place
+- **Waits on questions:** none
 - **Criteria:**
   - **c1:** `reclaimEndedItemLanes` and `collectEndedItemDir` implement the exact reclamation vs hold-in-place policy ruled in [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3), with regression tests and updated `tools/tillr-drain/README.md` prose.
