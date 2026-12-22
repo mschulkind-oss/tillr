@@ -26,6 +26,12 @@ The implementation named by [`D-ETO1`](./ephemeral-tooling-obstacle-routing.md#D
 - Repeat handling remains the existing `repeatedEnding` identity check: the same producer, `RefusalNoOp`, and normalized `EphemeralToolingEvidenceKey` is a repeat. The plan adds no counter, timer, schema field, flag, or special retry branch.
 - Any source edit under `tools/tillr-drain/` runs `just format` and `just pack-sync` in the same writing task and commits the corresponding `yolo-packs/tillr/` files.
 
+## Verification contract
+
+Classifier-only evidence is not sufficient: the four-class routing matrix must run through both `RouteObstacle` and `holdToolingDefect`, and the store-level assertions must observe the absence of generated items, holds, and waits. Likewise, normalizing the key and hashing refusal details in isolation does not prove repeat detection; the repeat test must pass two actual `RefusalNoOp` endings produced from `EphemeralToolingEvidenceKey` into `repeatedEnding` and assert the first run is named as the prior ending.
+
+The positive routing matrix and the negative boundary controls are complementary. A passing classifier test must not excuse selected-example routing coverage, and a passing repeat test must not mask a defect, hold, or wait created by either refusal. Each task's `Verify` line therefore names both the behavior being exercised and the persistence boundary that must remain unchanged.
+
 ## Tasks
 
 ### Task eto1: Prove the classifier and both routing entry points with the full four-class matrix
@@ -39,7 +45,7 @@ Add or revise focused regression tests so the same table of representative comma
 
 It must also contain negative controls for a repository build/test command, a repository script path, an interpreter `-m` invocation, and a repository-tool argument containing a quoted pipe.
 
-The `RouteObstacle` table test must assert `Handled=true`, `Refused=true`, a non-empty refusal detail, `EphemeralToolingEvidenceKey(command, evidence)`, worker continuation through `ForgetSegment` and `AbandonFromBase`, and no call to `FileDefectItem`, `HoldBehindDefect`, or `RecordObstacleHold`. The store-level `holdToolingDefect` table test must assert a persisted `RefusalNoOp` with the same detail/key and query the store to prove zero `defect-*` items, zero `drain.obstacle-hold` events, and no blocked-by/after wait on a defect. Keep focused controls proving working-method interception still runs first and that non-ephemeral repository tools still file a defect while unreproducible/out-of-repository tools retain their existing hold path. If a matrix row fails, fix the smallest source defect and synchronize the pack mirror.
+The `RouteObstacle` table test must assert `Handled=true`, `Refused=true`, a non-empty refusal detail, `EphemeralToolingEvidenceKey(command, evidence)`, worker continuation through `ForgetSegment` and `AbandonFromBase`, and no call to `FileDefectItem`, `HoldBehindDefect`, or `RecordObstacleHold` for **each** of the four classes. The store-level `holdToolingDefect` table test must invoke that entry point separately for every class, assert a persisted `RefusalNoOp` with the same detail/key, and query the store to prove zero `defect-*` items, zero `drain.obstacle-hold` events, and no blocked-by/after wait on a defect. Keep focused controls proving working-method interception still runs first and that non-ephemeral repository tools still file a defect while unreproducible/out-of-repository tools retain their existing hold path. If a matrix row fails, fix the smallest source defect and synchronize the pack mirror.
 
 - **After:** none
 - **Seat:** `build`
@@ -53,7 +59,7 @@ The `RouteObstacle` table test must assert `Handled=true`, `Refused=true`, a non
 
 ### Task eto2: Prove normalized ephemeral refusals trip the existing repeat ladder
 
-Add a focused drain test that runs the ephemeral-refusal path twice with command formatting and transient evidence detail differences that normalize to the same `EphemeralToolingEvidenceKey`. Persist or construct the first refusal, feed the second `RefusalNoOp` ending with the same producer and normalized key, and assert `repeatedEnding` identifies the first run as the identical repeat. Assert that a different normalized command or evidence is not a repeat. The test must continue to prove zero generated defect/hold/wait writes for both executions so repeat escalation cannot bypass the no-defect carve-out.
+Add a focused drain test that runs the actual ephemeral-refusal path twice with command formatting and transient evidence detail differences that normalize to the same `EphemeralToolingEvidenceKey`. Persist or construct the first refusal, feed the second `RefusalNoOp` ending with the same producer and normalized key, and assert `repeatedEnding` identifies the first run as the identical repeat. Assert that a different normalized command or evidence is not a repeat. Query the store after both executions to prove zero generated defect items, zero obstacle holds, and zero defect waits so repeat escalation cannot bypass the no-defect carve-out; a standalone test of `endingEvidence` or refusal-detail hashing does not satisfy this task.
 
 Reconcile the design's stale implementation-status and escalation-ladder wording only after the behavioral proof passes: record `D-ETO1` and `D-ETO2` as built, remove the obsolete "nothing built" statement, and describe the current no-owner-hold design/whale handling without introducing `conflict-owner` or `obstacle-owner`.
 
