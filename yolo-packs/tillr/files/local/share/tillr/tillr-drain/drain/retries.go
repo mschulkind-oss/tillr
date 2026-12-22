@@ -566,7 +566,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 				if err := item.RecordConflict(tx, c, at); err != nil {
 					return Retry{}, Internalf("releasing legacy verifier repeat for %q: %v", req.ItemID, err)
 				}
-			} else if triage.Reason != reasonVerifyTriage && c.Status != "awaiting" && c.Status != "raised" && c.DesignRunID == "" && c.TriageVersion == "" {
+			} else if (triage.Reason != reasonVerifyTriage || (c.Status == "whale" && c.RunID == req.RunID)) && c.Status != "awaiting" && c.Status != "raised" && c.DesignRunID == "" && c.TriageVersion == "" {
 				releaseBlocked = true
 				if c.Status == "owner" || c.Status == "whale" {
 					c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
