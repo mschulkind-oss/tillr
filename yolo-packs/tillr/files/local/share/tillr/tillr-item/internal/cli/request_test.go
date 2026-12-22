@@ -268,6 +268,7 @@ func TestReadRequestBody(t *testing.T) {
 }
 
 func TestRequestBodyFlagsAndHelpAndTTYRefusal(t *testing.T) {
+	t.Setenv("TILLR_ITEM_ID", "")
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "state.db")
 	root := filepath.Join(dir, "repo")
@@ -381,5 +382,95 @@ func TestRequestBodyFlagsAndHelpAndTTYRefusal(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "--body") {
 		t.Fatalf("expected TTY refusal hint mentioning --body, got: %s", out)
+	}
+	if code != 2 {
+		t.Fatalf("TTY refusal exit=%d, want 2: %s", code, out)
+	}
+	wantHint := "pipe body on stdin, pass --body/--body-file, or redirect </dev/null"
+	if !strings.Contains(string(out), wantHint) {
+		t.Fatalf("TTY refusal hint missing %q: %s", wantHint, out)
+	}
+}
+
+func TestRequestEmptyBodyFlags(t *testing.T) {
+	t.Setenv("TILLR_ITEM_ID", "")
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	root := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Explicit empty --body-file "" refuses with exit 2 and never reads stdin.
+	orig := stdinIsTerminal
+	stdinIsTerminal = func(*os.File) bool { return false }
+	t.Cleanup(func() { stdinIsTerminal = orig })
+	code, out := RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "Empty file", "--body-file", "", "--now", "2026-11-18T11:03:00Z"},
+		"Stdin body that must not be read.\n",
+		nil,
+		true,
+	)
+	if code != 2 {
+		t.Fatalf("--body-file \"\" exit=%d, want 2: %s", code, out)
+	}
+	if !strings.Contains(string(out), "--body-file requires a non-empty file path") {
+		t.Fatalf("--body-file \"\" missing hint: %s", out)
+	}
+
+	// Explicit empty --body "" routes to words-empty and does not fall back to stdin.
+	code, out = RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "Empty body", "--body", "", "--now", "2026-11-18T11:04:00Z"},
+		"Stdin body that must not be read.\n",
+		nil,
+		true,
+	)
+	if code == 0 {
+		t.Fatalf("--body \"\" filed a request: %s", out)
+	}
+	if !strings.Contains(string(out), "words-empty") {
+		t.Fatalf("--body \"\" expected words-empty rejection: %s", out)
+	}
+}
+
+func TestRequestBodyMutualExclusionExit2(t *testing.T) {
+	t.Setenv("TILLR_ITEM_ID", "")
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	root := filepath.Join(dir, "repo")
+	bodyFile := filepath.Join(dir, "b.txt")
+	if err := os.WriteFile(bodyFile, []byte("File body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out := RunInProcessWithIO(
+		[]string{"request", "--store", dbPath, "--root", root, "--title", "Both", "--body", "x", "--body-file", bodyFile},
+		"",
+		nil,
+		true,
+	)
+	if code != 2 {
+		t.Fatalf("--body with --body-file exit=%d, want 2: %s", code, out)
+	}
+	if !strings.Contains(string(out), "cannot combine --body and --body-file") {
+		t.Fatalf("mutual exclusion message missing: %s", out)
+	}
+}
+
+func TestStdinIsTerminalDevNullIsNotTTY(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skipf("no %s: %v", os.DevNull, err)
+	}
+	defer devNull.Close()
+	if isTerminalFile(devNull) {
+		t.Fatalf("%s reported as a terminal", os.DevNull)
+	}
+	if isTerminalFile(nil) {
+		t.Fatal("nil file reported as a terminal")
 	}
 }

@@ -38,7 +38,13 @@ func readRequestBody(stdin *os.File, body string, bodyExplicit bool, bodyFile st
 		return []byte(body), nil
 	}
 	if bodyFileExplicit {
+		if bodyFile == "" {
+			return nil, item.Usagef("--body-file requires a non-empty file path")
+		}
 		if bodyFile == "-" {
+			if isTTY != nil && isTTY(stdin) {
+				return nil, item.Usagef("refusing to read request body from an interactive terminal: pipe body on stdin, pass --body/--body-file, or redirect </dev/null")
+			}
 			return io.ReadAll(io.LimitReader(stdin, item.MaxIdeaWords+1))
 		}
 		f, err := os.Open(bodyFile)
@@ -49,7 +55,7 @@ func readRequestBody(stdin *os.File, body string, bodyExplicit bool, bodyFile st
 		return io.ReadAll(io.LimitReader(f, item.MaxIdeaWords+1))
 	}
 	if isTTY != nil && isTTY(stdin) {
-		return nil, item.Usagef("request body is required: stdin is an interactive terminal; pass --body \"...\", pass --body-file PATH, or pipe the body on stdin")
+		return nil, item.Usagef("refusing to read request body from an interactive terminal: pipe body on stdin, pass --body/--body-file, or redirect </dev/null")
 	}
 	return io.ReadAll(io.LimitReader(stdin, item.MaxIdeaWords+1))
 }
@@ -100,8 +106,10 @@ func requestFace(args []string) (record.Envelope, int) {
 		fmt.Fprintf(out, "When neither --body nor --body-file is given and stdin is an interactive terminal, request\n")
 		fmt.Fprintf(out, "refuses immediately instead of waiting on stdin.\n\n")
 		fmt.Fprintf(out, "Examples:\n")
-		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix bug\" --body \"Details...\"\n")
-		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix bug\" <<'EOF'\n")
+		fmt.Fprintf(out, "  printf 'Fix X in tools/tillr-item/...\\n' | tillr item request --store .tillr/state.db --title \"Fix X\"\n")
+		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix X\" --body \"Fix X in tools/tillr-item/...\"\n")
+		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix X\" --body-file request.txt\n")
+		fmt.Fprintf(out, "  tillr item request --store .tillr/state.db --title \"Fix X\" <<'EOF'\n")
 		fmt.Fprintf(out, "  Details...\n")
 		fmt.Fprintf(out, "  EOF\n\n")
 		fmt.Fprintf(out, "Two-doors intake standard (Principle Zero):\n")
