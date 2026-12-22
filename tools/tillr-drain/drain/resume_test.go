@@ -40,6 +40,7 @@ type resumableFixture struct {
 const resumingHarness = `prev=
 for arg in "$@"; do
     if [ "$prev" = "--session-id" ] || [ "$prev" = "--session" ]; then printf 'session-id %s\n' "$arg" >> "$STUB_ARGV"; fi
+    if [ "$prev" = "--session-id" ]; then sid=$arg; fi
     prev=$arg
 done
 if [ -f "$STUB_SEGMENT" ]; then
@@ -47,6 +48,10 @@ if [ -f "$STUB_SEGMENT" ]; then
 else
     seg=1
     : > "$STUB_SEGMENT"
+    # A harness that dies mid-run leaves its transcript behind, as Pi does: the adapter
+    # continues a session only when its transcript is on disk, so the stub writes one.
+    mkdir -p "$PI_CODING_AGENT_DIR/sessions/fixture"
+    printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-11-15T06:00:00.000Z","cwd":"%s"}\n' "$sid" "$PWD" > "$PI_CODING_AGENT_DIR/sessions/fixture/2026-11-15T06-00-00-000Z_$sid.jsonl"
 fi
 echo "harness-segment: $seg"
 if [ "$seg" = 1 ]; then
