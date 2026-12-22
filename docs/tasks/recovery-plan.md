@@ -7,8 +7,8 @@ summary: "Restore the loop, deploy the upstream Pi flag fix, and recover stale-b
 
 # Post-relaunch drain recovery
 
-Date: 2026-12-22, EST. Revision: 2. Current batch: restore runtime services.
-Next responsible role: cold whale check-in worker, then host deployment operator.
+Date: 2026-12-22, EST. Revision: 3. Current batch: deploy Pi and repair roll failures.
+Next responsible role: host deployment operator and active drain repair workers.
 
 ## Owner Intent & End-State Contract
 
@@ -49,7 +49,8 @@ Result: FAIL, 26.847 seconds; resumed invocations used different session IDs.
 
 | Action | Measured result | Verdict |
 | --- | --- | --- |
-| Start serialized `just tillr-roll --no-request` | Tests executing before install | Unmeasured |
+| Run serialized `just tillr-roll --no-request` | Drain and gate suites fail; no install | Failed |
+| Start keeper on existing rolled build after refusal | Live repair workers; rolled build still lags HEAD | Helped |
 | Start `just observatory 4318` | HTTP 200; checkout build serves the store | Helped |
 | Replay policy-bearing Pi launch | Same flag lifecycle failure | Failed |
 | Replay session-continuation tests | All three fail despite fake transcript layout fix | Failed |
@@ -78,8 +79,14 @@ Result: FAIL, 26.847 seconds; resumed invocations used different session IDs.
 
 1. Restore runtime services without changing owner limits.
    - [x] Before: dead process namespace; stale installed drain.
-   - [ ] After: serialized roll finishes; keeper and loop run current build.
-   - Observatory is already serving on port 4318.
+   - [ ] After: keeper and loop run a verified current build.
+   - Normal roll refused installation after six drain shard failures and a gate
+     declaration failure. The supervisor authorized starting the existing rolled
+     `4408bf52+dirty` build while retaining red verdicts. No tests were bypassed.
+   - At 2:32 AM EST, the keeper and loop were live, with repair worker PIDs
+     observed. The loop preserved ceiling 10, express target 2, open intake, no
+     cutoff, and the explicit copilot-bedrock-floor policy. Observatory serves
+     on port 4318. Binary lag remains unresolved.
 2. Deploy the available upstream Pi fix.
    - [x] Before: policy-bearing smoke reproduces the flag failure.
    - [ ] Host: `yolo pack update && yolo stop && yolo`.
@@ -88,10 +95,16 @@ Result: FAIL, 26.847 seconds; resumed invocations used different session IDs.
    - [x] Before: three successful workers cannot settle; continuation tests fail.
    - [ ] After: prioritize the existing settlement repair, preserve original
      output, and clear faults only after the implicated input changes.
+   - Startup automatically cleared old settlement faults, then reproduced them
+     against the same retained metadata. Treat this as an active defect, not
+     recovery. The existing settlement and overnight-roll repair workers run.
+   - The gate declaration separately references a removed CPU-source test;
+     `TestEdgesFileHonestAndEnvRead` fails. A deduplicated express repair was filed.
 4. Reconcile check-in evidence and proof.
    - [x] Before: code-gate p50 265302 CPU ms, p90 930780 CPU ms over 20 runs;
      16 exceed the 120000 CPU ms pre-gate line. Doc/config p50 is 5402 CPU ms.
-   - [ ] After: record the current audit snapshot, liveness, proof, and queue.
+   - [x] After: recorded an evidence-verified degraded check-in and host
+     deployment escalation. The duty remains open; current proof is not green.
 
 ## Evaluation Protocol & Stop Rules
 
