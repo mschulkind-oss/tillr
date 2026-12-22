@@ -2,7 +2,7 @@
 title: "Periodic run-efficiency and bug-cluster audits: mechanical reminders, cheap scout passes, and target-routed findings"
 status: accepted
 stage: DECIDED
-updated: 2026-12-10
+updated: 2026-12-22
 tags: [design, audit, tillr-audit, tillr-watch, scheduled-tasks, efficiency, telemetry]
 summary: "Accepted, unbuilt specification for a periodic Run-Efficiency and Bug-Cluster Audit on composable-audit-loops (tillr-audit), triggered mechanically by tillr-watch (never operator memory) and executable autonomously via scheduled-tasks (st4), using a cheap read-only scout to route self-repo findings to tillr-item and cross-project findings through a pluggable external sink with zero Flapboard coupling in tillr core."
 next: "Plan and build the run-efficiency-audit loop config, audit_run_lag projection and run-efficiency-audit-due watch rule, single-active-cycle StartCycle guard, and optional [audit.external_sink] hook. The owner may overturn any of the four designer's decisions (D-PEA1 through D-PEA4) in the Decision Ledger."
@@ -72,6 +72,8 @@ flowchart TD
 A shipped rule at `tools/tillr-watch/rules/run-efficiency-audit-due.toml` tracks how many runs have completed and how much time has elapsed since the last verified `run-efficiency-audit` cycle closed.
 
 The rule reads a store projection `audit_run_lag:run-efficiency-audit` (computed from `runs` finished after the latest `audit_cycles` row with `loop_id = "run-efficiency-audit"` and `state = "closed"`, or from store start if none exists) alongside `run.finish` and `loop.cycle.closed` events.
+
+The watch boundary is the verified close timestamp, not the scout window's reservation boundary. The scout freezes one immutable terminal-run window when `StartCycle` reserves the cycle; that reservation watermark prevents work from entering mid-flight, but it does not delay or advance the watch reset. Runs that finish after reservation and before verified close are not in that scout window and are excluded from post-close watch lag. They remain eligible for the next scout window after its prior reservation end, subject to the configured trailing cap: if enough newer runs finish first, some intervening runs may fall outside that bounded selection. Runs finishing after close accrue normally toward the next reminder. A failed or unverified close does not move either the watch boundary or the next verified-window lower bound.
 
 The rule fires when **either** condition holds ([`D-PEA1`](#D-PEA1), all three thresholds configurable in the rule TOML):
 
@@ -259,6 +261,7 @@ Valid `status` values are `"filed"`, `"commented"`, `"already-open"`, or `"skipp
 | **Zero actionable findings** | Scout records `window_metrics` and `findings_packet` with `outcome: "no-change"` and an explicit `no_change_reason`, then closes the cycle so counters reset. |
 | **Existing store with `>= 150` historical runs and no prior cycle** | `audit_run_lag:run-efficiency-audit` counts from store start, so the rule fires once on adoption; the baseline scout analyzes the bounded trailing `200`-run cap and its closed receipt establishes the watermark. |
 | **Scout hits turn, spend, or wall-clock ceiling before closing** | Cycle stays `open` with no `closed` receipt, firing `loop-cycle-unverified` and leaving `run-efficiency-audit-due` active until closed or escalated. |
+| **Runs finish after reservation but before verified close** | The active scout keeps its immutable reservation window. A verified close resets watch lag from its close timestamp, so those intervening runs do not retrigger the watch; the next scout window remains anchored after its prior reservation end and keeps the runs eligible, subject to the configured trailing cap (newer runs may displace them from the bounded selection). |
 | **Large finding burst (`> 5` findings in one cycle)** | Scout ranks findings by estimated token/wall-time savings and caps auto-filed `scope: "self"` items at `5` per cycle (remaining findings are recorded in the brief for the next cycle). |
 
 ### 5.2 Concurrency and single-writer boundaries
