@@ -13,7 +13,7 @@ tags: [tillr, reliability, testing]
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
 **Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at
-`790a8bf7d38b7fff60c83f8846931b360b96ca74` (2026-12-22).
+`3dcb4c0e459b94d0822ebb9b7b89a59430f1984e` (2026-12-22).
 
 This plan covers work left open by the campaign. It does not repeat the repairs and fixed
 replay infrastructure that the campaign already records as landed. It also treats mechanisms
@@ -103,14 +103,18 @@ share evidence rather than inventing another defect count.
     once without bypassing a genuine owner hold and names a correction accepted for invalid
     input. A conflict-answer n2 must still receive, audit and execute the n1 amendment or split
     after n1 scratch collection, retaining the originating design run rather than substituting
-    the checker run.
+    the checker run. Its resumed review continuation must publish the verdict under n2's current
+    run identity, while stale or read-only continuation output remains a refusal rather than a
+    successful completion.
   - R3 distinguishes quota evidence from malformed or successful responses while preserving
     the candidate and capacity; R4 proves only matching final publication proof closes work
     through busy-store and restart boundaries, including no-duplicate-publication controls.
   - R5 distinguishes dead, live, reused-PID and reassigned-lane ownership and proves an
     unrelated ready peer can progress without collecting uncertain or live work. The current
-    clean-stale-base recovery is also challenged with a lane whose recorded item base is off
-    trunk, preserving earlier candidate pins and avoiding a false settlement failure.
+    stale-base recovery is challenged in both branches: a clean no-candidate lane recovers onto
+    trunk and releases one eligible pre-fix `settle-failed` hold without clearing a repeated hold
+    or moving earlier pins; dirty, diverged or operation-in-progress lanes remain preserved and
+    held for an authorized recovery action rather than being reset.
   - Each case records setup, ordered actions, expected and actual result, revision, control,
     owning layer and disposition. Every reproduced failure has a red permanent regression
     before its repair and a passing replay afterward.
@@ -127,9 +131,10 @@ separate.
 - **Waits on questions:** none
 - **Criteria:**
   - R6 verifies the shipped quota/scope controls admit only permitted work and spend through
-    restart and explicit unpause, including the finite worker timeout's later 45-minute
-    default; missing or surviving defenses are new regressions, not a plan to rebuild the
-    controls. R7 binds the
+    restart and explicit unpause, including the finite worker timeout's later 45-minute default
+    and startup during a live backend quota window. A closed primary must not be admitted until
+    its window clears, and configured fallback capacity must remain usable. Missing or surviving
+    defenses are new regressions, not a plan to rebuild the controls. R7 binds the
     actual named failure to the current base, tree, checkout and inputs rather than a log
     string; R8 checks both writer-completion orders, missing sibling refs and no early or
     partial release.
