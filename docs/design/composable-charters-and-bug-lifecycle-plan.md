@@ -31,7 +31,7 @@ vantage:
 **Design:** [`composable-charters-and-bug-lifecycle.md`](./composable-charters-and-bug-lifecycle.md)
 **Tree re-surveyed:** 2026-12-22 (the 2026-12-17 owner ruling makes `git-lean` the sole Git landing charter)
 
-The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all eight designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB8`](./composable-charters-and-bug-lifecycle.md#D-CB8)) are settled with zero open questions. The 2026-12-17 owner ruling later retired `git-landing`; this plan therefore composes the `statemap`-backed `bug-lifecycle` fragment into the sole `git-lean` charter without reviving any retired fallback. The six sequential slices (`cb1`–`cb6`) keep `tillr` core free of software-bug assumptions.
+The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all eight designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB8`](./composable-charters-and-bug-lifecycle.md#D-CB8)) are settled with zero open questions. The 2026-12-17 owner ruling later retired `git-landing` in favor of `git-lean`, and the 2026-12-22 owner ruling ([`tillr-core-and-git-landing.md` Section 8.7](./tillr-core-and-git-landing.md#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev), `R-CG1`, not yet built on trunk) renames `git-lean` to `software-dev` with `git-lean` kept as a transparent alias; this plan therefore composes the `statemap`-backed `bug-lifecycle` fragment into that sole canonical root charter (`git-lean` on the current tree, `software-dev` once the rename build lands) without reviving any retired fallback. The six sequential slices (`cb1`–`cb6`) keep `tillr` core free of software-bug assumptions.
 
 ## Ground truth on the 2026-12-22 tree
 
@@ -89,7 +89,7 @@ Author the standalone reusable `builtin://bug-lifecycle` charter fragment (`tool
 - **Workflow:** `planned-build@v1`
 - **After:** cb2
 - **Creates:** `tools/tillr/domainpolicy/builtin/bug-lifecycle/`, `tools/tillr/buglifecycle/`
-- **Touches:** `tools/tillr/definition/builtin/git-lean/definition.json`, `config/tillr/charters/git-lean/definition.json`, `tools/tillr/domainpolicy/builtin/default/pack.toml`
+- **Touches:** `tools/tillr/definition/builtin/git-lean/definition.json`, `config/tillr/charters/git-lean/definition.json` (or their `software-dev` paths once [`R-CG1`](./tillr-core-and-git-landing.md#R-CG1) lands), `tools/tillr/domainpolicy/builtin/default/pack.toml`
 - **Waits on questions:** none
 - **Verify:** `go -C tools/statemap run ./cmd/statemap check ../tillr/domainpolicy/builtin/bug-lifecycle/statemachines/bug-lifecycle.sm && go -C tools/tillr test -v ./buglifecycle/... ./domainpolicy/...`
 - **Criteria:**

@@ -2,7 +2,7 @@
 title: "tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it"
 status: accepted
 stage: DECIDED
-updated: 2026-12-17
+updated: 2026-12-22
 tags:
   - tillr
   - design
@@ -25,8 +25,8 @@ finished-state projection on item and snapshot views, `not-applicable` command s
 charter that lands nothing are built ([Section 8.2](#82-what-is-built-and-what-is-not));
 [Section 7](#7-where-follow-up-charter-and-non-landing-gaps-live) maps the sibling designs that
 own downstream charter extensions, and [Section 8.5](#85-the-unbuilt-units) specifies the five
-remaining units owned here. Eleven engineering decisions in [the ledger](#decision-ledger) (`D-CG1`
-to `D-CG11`) are the designer's and may be overturned by the owner.
+remaining units owned here. Twelve engineering decisions in [the ledger](#decision-ledger) (`D-CG1`
+to `D-CG12`) are the designer's and may be overturned by the owner.
 
 > **In short.** tillr is a core of queues and graphs plus one charter per use, and a charter is a
 > data file and one hook program. Landing changes in Git is the first charter (`git-landing`); a
@@ -45,7 +45,7 @@ core: lifecycle, prerequisites, retention and the completion rule are each chart
 [Section 3](#3-where-the-git-landing-assumption-is-wired-in-today) for what is still wired into
 the core's programs.
 
-**Needs your ruling:** None in this document; eleven designer's decisions in [the ledger](#decision-ledger) (`D-CG1` to `D-CG11`) may be overturned by the owner and do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21).
+**Needs your ruling:** None in this document; twelve designer's decisions in [the ledger](#decision-ledger) (`D-CG1` to `D-CG12`) may be overturned by the owner and do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21).
 
 **Reads with:** [the definition package's README](../../tools/tillr/definition/README.md) (the file's keys and the
 hook contract), [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside one
@@ -74,8 +74,10 @@ the core, and the contract it gets), [charter kinds, moves, and owner handoff](.
   landed changes in a Git repository, from item blocks in documents through a gate; retired
   2026-12-17 in favor of `git-lean`
   ([definition.json](../../tools/tillr/definition/builtin/git-lean/definition.json),
-  [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)). Its hook program is
-  [tillr-loop](../../tools/tillr-loop/).
+  [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)), which the owner's
+  2026-12-22 ruling renames to `software-dev` with `git-lean` kept as a transparent migration alias
+  ([Section 8.7](#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev); rename not
+  yet built on trunk). Its hook program is [tillr-loop](../../tools/tillr-loop/).
 - **Definition file:** the JSON file that states a definition's vocabulary and rules. Not a
   workflow file, which states the steps of one item's graph.
 - **Hook program:** the one program a definition names, which the core calls for each judgment it
@@ -572,15 +574,95 @@ may overturn this).** Deleting the drifting top-level duplicates
    workflows, both resolvers must preserve their prior Tier-3 error or missing-file path unchanged
    so non-embedded references keep their existing diagnostics.
 
+The 2026-12-22 owner ruling in
+[Section 8.7](#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev) renames the
+canonical charter from `git-lean` to `software-dev` (preserving `git-lean` as a transparent
+backward-compatible alias) and updates `D-CG11`'s charter name and bundle paths once built.
+
+### 8.7 Owner ruling, 2026-12-22: rename canonical charter to software-dev
+
+**Owner ruling, 2026-12-22 (verbatim, from the owner-filed request):**
+
+> Owner ruling (2026-12-22): rename the canonical charter from `git-lean` to `software-dev` (peer to `auto-qa`, `web-crawl`, `deep-research`, `experiment` — Git is just commit plumbing, not the domain).
+
+**Status on trunk:** Settled (`DECIDED`), **not yet built**. The live tree still carries
+`tools/tillr/definition/builtin/git-lean/` and `config/tillr/charters/git-lean/` until the rename
+build lands; Markdown links across `docs/` stay pointed at those live paths until the build commit
+moves the directories and updates the links atomically.
+
+**Rename, transparent `git-lean` migration alias, and bounded documentation maintenance (`D-CG12`;
+designer's decision, the owner may overturn this):**
+
+1. **Canonical ID, embedded bundle, and shipped config mirror.** Rename the canonical built-in
+   charter ID from `git-lean` to `software-dev` (exporting `SoftwareDevName = "software-dev"` in
+   [builtin.go](../../tools/tillr/definition/builtin.go) and keeping `BuiltinNames()` returning
+   only the canonical `["software-dev"]`). Move the embedded bundle from
+   `tools/tillr/definition/builtin/git-lean/` to `tools/tillr/definition/builtin/software-dev/`
+   (`definition.json` with `"name": "software-dev"` and
+   `"brief_template": "config/tillr/charters/software-dev/brief-template.md"`, `brief-template.md`,
+   `workflows/single-worker@v1.json`, `workflows/work-then-judge@v1.json`) and move its
+   byte-identical config mirror from `config/tillr/charters/git-lean/` to
+   `config/tillr/charters/software-dev/` (pinned by the embedded-vs.-config drift test). Update
+   [`.tillr.toml`](../../.tillr.toml) (`[charter].path`, `[charter].workflows`, `[brief].template`)
+   to `config/tillr/charters/software-dev`, update `D-CG11`'s Tier-4 built-in workflow fallback in
+   `ResolveWorkflow` ([setupcheck.go](../../tools/tillr/setupcheck/setupcheck.go)) and
+   `resolveWorkflowPath` ([workflow.go](../../tools/tillr-drain/workflow/workflow.go)) to resolve
+   via `SoftwareDevName`, and run `just pack-sync` so `yolo-packs/tillr/` mirrors match in the same
+   commit.
+2. **Transparent `git-lean` alias on `.tillr/state.db` stores.** In `readStore`
+   ([store.go](../../tools/tillr/definition/store.go)), translate a recorded `meta` row
+   (`key = "store.definition"`) whose `Name` is `"git-lean"` at read time to the embedded
+   `software-dev` definition with `Default: false`, matching the existing `legacyGitLandingName`
+   (`"git-landing"`) read-time substitution. Missing declarations continue resolving to embedded
+   `software-dev` with `Default: true`; corrupt JSON records continue failing explicitly with no
+   silent fallback. Read-only opens require no SQL rewrite, and CLI/statusline surfaces
+   ([statusline.go](../../tools/tillr-view/statusline.go),
+   [sync_residue.go](../../tools/tillr-view/sync_residue.go),
+   [serve.go](../../tools/tillr-view/serve.go), [tools/tillr-store/main.go](../../tools/tillr-store/main.go))
+   project `charter: software-dev` for declared stores automatically.
+3. **Transparent `git-lean` alias on `.tillr.toml` files and built-in lookups.** Accept `"git-lean"`
+   as a transparent alias for `"software-dev"` across the built-in accessors in
+   [builtin.go](../../tools/tillr/definition/builtin.go) (`IsBuiltin`, `BuiltinDefinitionBytes`,
+   `BuiltinDefinition`, `BuiltinBriefTemplate`, `BuiltinWorkflow`, `BuiltinWorkflowNames`,
+   `BuiltinAssetsDir`, `BuiltinBriefTemplateFile`, `BuiltinWorkflowFile`) and in
+   `resolveCharterSettings` / `ResolveCharterRef` ([charter.go](../../tools/tillr/setupcheck/charter.go))
+   and `resolveInitCharterFromSettings` ([tools/tillr-store/definition.go](../../tools/tillr-store/definition.go)),
+   canonicalizing resolved built-in identity to `"software-dev"` (`BuiltinAssetsDir` materializes
+   under `software-dev-<hash>`). When a consumer `.tillr.toml` names `[charter].path`
+   (`config/tillr/charters/git-lean` or `config/tillr/charters/git-lean/definition.json`),
+   `[charter].workflows` (`config/tillr/charters/git-lean/workflows`), or `[brief].template`
+   (`config/tillr/charters/git-lean/brief-template.md`) and that legacy path does not exist on disk
+   in that repository, resolve it transparently to the corresponding
+   `config/tillr/charters/software-dev/...` path if present on disk or else to the embedded
+   `software-dev` asset. Existing on-disk files at a consumer's local path remain respected, and
+   genuinely nonexistent non-alias paths continue to fail explicitly.
+4. **Bounded documentation and mechanical link maintenance by the `build` seat.** Because
+   `tools/gate`'s `documents` check (`vantage-check`) rejects missing Markdown link targets
+   (`link/missing-target`), the build commit that moves the `git-lean` directories is explicitly
+   authorized to update:
+   - the 34 tracked Markdown link targets pointing to `tools/tillr/definition/builtin/git-lean/...`
+     and `config/tillr/charters/git-lean/...` across the 15 linking files under `docs/design/`,
+     plus updating active status lines in `docs/design/tillr-core-and-git-landing.md` (`R-CG1` /
+     `D-CG12` built status) and `docs/design/composable-charters-and-bug-lifecycle(-plan).md`;
+   - active charter references in the 8 non-design files under `docs/` (`docs/charter.md`,
+     `docs/glossary.md`, `docs/guide/charters.md`, `docs/reference/item-store-transitions.md`,
+     `docs/reference/tillr-item-states.md`, `docs/reference/tillr-principles.md`,
+     `docs/roadmap.md`, `docs/tasks/reliability-campaign.md`),
+     `tools/tillr/definition/README.md`, and `config/tillr/charters/software-dev/README.md`.
+   Historical dated rulings and headings (including Section 8.6's 2026-12-17 ruling and its
+   `#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter` anchor) stay verbatim, and no
+   `<!-- tillr: item ... -->` comment may be added, edited, or removed.
+
 ---
 
 ## Decision Ledger
 
-No question is open in this document. [`OQ-CG2`](#OQ-CG2), [`OQ-CG3`](#OQ-CG3) and
-[`OQ-CG5`](#OQ-CG5) record the owner's rulings (with [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) and
-[`OQ-VO5`](./tillr-vocabulary.md#OQ-VO5) quoted in [the vocabulary](./tillr-vocabulary.md));
-`D-CG1` to `D-CG11` are the designer's engineering decisions, which the owner may overturn and
-which do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21).
+No question is open in this document. [`OQ-CG2`](#OQ-CG2), [`OQ-CG3`](#OQ-CG3),
+[`OQ-CG5`](#OQ-CG5), and [`R-CG1`](#R-CG1) record the owner's rulings (with
+[`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) and [`OQ-VO5`](./tillr-vocabulary.md#OQ-VO5) quoted in
+[the vocabulary](./tillr-vocabulary.md)); `D-CG1` to `D-CG12` are the designer's engineering
+decisions, which the owner may overturn and which do not hold planning under
+[`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -599,4 +681,6 @@ which do not hold planning under [`OQ-PR21`](../tillr/decision-provenance-review
 | `D-CG8` | **Designer's decision; the owner may overturn this.** Represent charter graph-reshaping and size policy as an optional `graph_policy` struct (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) enforced inside the core's four invariants, holding oversized expansions as `workflow-size-budget` with `owner` as mover. **Rejected:** arbitrary runtime rewrites of started nodes or silent workflow-expansion refusals. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
 | `D-CG9` | **Superseded 2026-12-17 by the owner's ruling in [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter).** Run `after-completion` outside SQLite write locks once per `(item_id, completion_event_seq)` via a `drain.after-completion` event, wrap post-landing roll/push in `tillr-loop after-completion` while keeping embedded `landing.json` `hooks: null`, and keep `retention: "keep"` as the sole store-retention value until a consumer or owner asks to prune history. **Rejected:** rolling back a completed item on `after-completion` fault or inventing unasked store-event deletion rules. | 2026-11-27, designer | [Section 8.5](#85-the-unbuilt-units) | - |
 | `D-CG10` | **Designer's decision; the owner may overturn this.** The verdict check on a move into a finished state stays a flag the caller passes (`--require-verdicts`), which the drain passes on every `complete-item` move; no definition key makes it mandatory. **Rejected:** a definition key that refuses every unjudged move, which would also refuse the owner's hand moves and which no use has asked for. | 2026-11-27, designer | [Section 8.4](#84-completion-through-the-definitions-hook-for-items-that-never-land) | ✅ |
-| `D-CG11` | **Designer's decision; the owner may overturn this.** Carry typed `ending` contracts (`"land"` on `work`, `"verdict"` on `judge`) in `config/tillr/charters/git-lean/workflows/{single-worker,work-then-judge}@v1.json` and their embedded copies under `tools/tillr/definition/builtin/git-lean/workflows/`, add a Tier-4 fallback via `BuiltinWorkflowFile(GitLeanName, ref)` (returning `WorkflowOriginBuiltinCharter`) in `ResolveWorkflow` and `resolveWorkflowPath` when Tiers 1–3 do not find `<ref>.json`, and delete the drifting top-level `config/tillr/workflows/{single-worker,work-then-judge}@v1.json` duplicates and their pack mirrors. **Rejected:** keeping the drifting top-level workflow duplicates; requiring roots without `.tillr.toml [charter]` to declare `[charter]` explicitly. | 2026-12-17, designer | [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter) | - |
+| `D-CG11` | **Designer's decision; the owner may overturn this.** Carry typed `ending` contracts (`"land"` on `work`, `"verdict"` on `judge`) in `config/tillr/charters/git-lean/workflows/{single-worker,work-then-judge}@v1.json` and their embedded copies under `tools/tillr/definition/builtin/git-lean/workflows/`, add a Tier-4 fallback via `BuiltinWorkflowFile(GitLeanName, ref)` (returning `WorkflowOriginBuiltinCharter`) in `ResolveWorkflow` and `resolveWorkflowPath` when Tiers 1–3 do not find `<ref>.json`, and delete the drifting top-level `config/tillr/workflows/{single-worker,work-then-judge}@v1.json` duplicates and their pack mirrors. **Updated 2026-12-22 by [`R-CG1`](#R-CG1) / [`D-CG12`](#D-CG12):** the `git-lean` charter name and paths migrate to `software-dev` (`SoftwareDevName`) once the rename build lands. **Rejected:** keeping the drifting top-level workflow duplicates; requiring roots without `.tillr.toml [charter]` to declare `[charter]` explicitly. | 2026-12-17, designer | [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter) | - |
+| <a id="R-CG1"></a>`R-CG1` | **Owner ruling (2026-12-22, verbatim):** "Owner ruling (2026-12-22): rename the canonical charter from `git-lean` to `software-dev` (peer to `auto-qa`, `web-crawl`, `deep-research`, `experiment` — Git is just commit plumbing, not the domain)." Supersedes the `git-lean` canonical name from [Section 8.6](#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter) while keeping `git-lean` as a transparent backward-compatible alias. | 2026-12-22, owner | [Section 8.7](#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev) | - |
+| <a id="D-CG12"></a>`D-CG12` | **Designer's decision; the owner may overturn this.** Rename the canonical built-in charter ID and bundle directories to `software-dev` (`SoftwareDevName`), keep `BuiltinNames()` canonical-only (`["software-dev"]`), translate stored `git-lean` declarations at read time in `readStore` (`Default: false`) and accept `git-lean` name and missing legacy `config/tillr/charters/git-lean/...` path references transparently in `builtin.go` / `setupcheck/charter.go` / `tillr-store`, and authorize the rename build commit to update the 34 tracked `docs/design/` Markdown link targets across 15 files plus the 8 active non-design `docs/` files and charter READMEs without altering historical rulings or item declarations. **Rejected:** breaking existing `.tillr/state.db` stores or consumer `.tillr.toml` files on roll; listing `git-lean` as a second charter in `BuiltinNames()`; rewriting historical dated rulings. | 2026-12-22, designer | [Section 8.7](#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev) | - |
