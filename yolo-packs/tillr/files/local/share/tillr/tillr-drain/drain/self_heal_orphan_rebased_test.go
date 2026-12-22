@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1028,4 +1029,82 @@ func TestStaleItemBaseSettleFaultRefusesSecondClearForSameRun(t *testing.T) {
 	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
 		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
 	}
+}
+
+// staleItemBaseEarlierCandidate commits an unlanded earlier candidate on top of oldBase
+// (not reachable from trunkTip) and pins refs/tillr/items/item-a to it. The earlier run
+// run-item-a-a0 is recorded in the store, so recovery must keep its candidate.
+func staleItemBaseEarlierCandidate(t *testing.T, f refusalLoopFixture, oldBase string) string {
+	t.Helper()
+	tree := runGit(t, f.root, "rev-parse", oldBase+"^{tree}")
+	cand := runGit(t, f.root, "commit-tree", tree, "-p", oldBase, "-m", "earlier candidate")
+	runGit(t, f.root, "update-ref", "refs/tillr/items/item-a", cand)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-item-a-a0','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	})
+	return cand
+}
+
+// TestStaleItemBaseCleanRecoveryRestoresEarlierCandidatePin: a clean no-candidate lane
+// recovers onto trunk, and the earlier unlanded candidate's missing run pin is restored
+// from its surviving item pin before the lane is reset.
+func TestStaleItemBaseCleanRecoveryRestoresEarlierCandidatePin(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	if out, err := exec.Command("git", "-C", f.root, "rev-parse", "--verify", "--quiet", pinRef("run-item-a-a0")).CombinedOutput(); err == nil {
+		t.Fatalf("earlier run pin unexpectedly present: %s", out)
+	}
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errStaleItemBaseRecovered) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+	}
+	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
+		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef("run-item-a-a0")); got != cand {
+		t.Fatalf("restored earlier run pin = %s, want candidate %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("item pin moved to %s, want candidate %s", got, cand)
+	}
+}
+
+// TestStaleItemBaseInProgressOperationHoldsOnceNamingItemCandidate: a clean-looking lane with
+// an in-progress merge (MERGE_HEAD) is not reset. It becomes one ReasonStaleBase hold whose
+// detail names the retained refs/tillr/items/<itemID> candidate distinct from HEAD.
+func TestStaleItemBaseInProgressOperationHoldsOnceNamingItemCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	mergeHead := runGit(t, worktree, "rev-parse", "--git-path", "MERGE_HEAD")
+	if !filepath.IsAbs(mergeHead) {
+		mergeHead = filepath.Join(worktree, mergeHead)
+	}
+	writeForkFile(t, mergeHead, head+"\n")
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("in-progress lane HEAD moved to %s, want %s", got, head)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("item candidate ref = %s, want retained %s", got, cand)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("item-a fault = (%v, %+v), want one %s hold", held, fault, ReasonStaleBase)
+		}
+		if !strings.Contains(fault.Detail, "MERGE_HEAD") || !strings.Contains(fault.Detail, "refs/tillr/items/item-a") {
+			t.Fatalf("fault detail lacks the in-progress op or retained item ref: %s", fault.Detail)
+		}
+		return nil
+	})
 }

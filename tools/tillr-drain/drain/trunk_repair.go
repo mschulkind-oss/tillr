@@ -732,6 +732,10 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 	if err := writeRunPin(ctx, l.git, l.lanePinRepository(lane), runID, head, false); err != nil {
 		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
 	}
+	retainedItem := ""
+	if sha, err := l.git(ctx, l.lanePinRepository(lane), "rev-parse", "--verify", "--quiet", itemPinRef(itemID)); err == nil && strings.TrimSpace(sha) != "" && strings.TrimSpace(sha) != head {
+		retainedItem = fmt.Sprintf("; retained item candidate ref: %s (pinned to %s, distinct from HEAD)", itemPinRef(itemID), shortSHA(strings.TrimSpace(sha)))
+	}
 	base := trunkTip
 	if mb, err := l.git(ctx, worktree, "merge-base", "HEAD", trunkTip); err == nil && strings.TrimSpace(mb) != "" {
 		base = strings.TrimSpace(mb)
@@ -749,9 +753,9 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 	if strings.TrimSpace(preservedRefs) == "" {
 		preservedRefs = "none (no uncommitted work to snapshot)"
 	}
-	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD); the lane was not reset or cleaned; "+
+	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD)%s; the lane was not reset or cleaned; "+
 		"recovery: resolve the lane work, then run `tillr-drain clear-fault --item %s --all-matching` and `tillr-drain retry --item %s --run %s`",
-		strings.TrimSpace(preservedRefs), pinRef(runID), itemID, itemID, runID)
+		strings.TrimSpace(preservedRefs), pinRef(runID), retainedItem, itemID, itemID, runID)
 	c := Candidate{ItemID: itemID, RunID: runID, LaneID: lane, HeadSHA: head}
 	if err := l.holdItemFault(ctx, c, ReasonStaleBase, detail); err != nil {
 		return err
@@ -764,9 +768,13 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 // refs/tillr/preserved/..., so an earlier unlanded candidate keeps its pins; it never
 // lands anything. It removes the stale receipt, resets the lane to trunkTip, and moves
 // BaseSHAFile and ItemBaseSHAFile in the lane (and run, when present) to trunkTip.
-func (l *Loop) recoverCleanStaleItemBase(ctx context.Context, lane, runID, trunkTip string) error {
+func (l *Loop) recoverCleanStaleItemBase(ctx context.Context, lane, itemID, runID, trunkTip string) error {
 	laneDir := l.laneDirPath(lane)
 	durableDir := run.DurableDir(laneDir, runID)
+	if err := l.verifyEarlierCandidatePins(ctx, lane, itemID, runID, trunkTip); err != nil {
+		head, _ := l.revParse(ctx, l.laneTarget(lane), "HEAD")
+		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
+	}
 	if err := os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -789,6 +797,89 @@ func (l *Loop) recoverCleanStaleItemBase(ctx context.Context, lane, runID, trunk
 	return nil
 }
 
+// verifyEarlierCandidatePins checks that the latest earlier unlanded candidate of itemID
+// (found in the store, not runID) keeps refs/tillr/runs/<earlierRunID> and
+// refs/tillr/items/<itemID>. A missing pin is restored from the candidate's surviving pin;
+// an existing distinct pin is never overwritten. It never lands anything and never touches
+// refs/tillr/held/... or refs/tillr/preserved/....
+func (l *Loop) verifyEarlierCandidatePins(ctx context.Context, lane, itemID, runID, trunkTip string) error {
+	if l.cfg.Store == "" || itemID == "" {
+		return nil
+	}
+	repo := l.lanePinRepository(lane)
+	earlier, err := l.latestEarlierUnlandedRun(ctx, itemID, runID, repo, trunkTip)
+	if err != nil || earlier == "" {
+		return err
+	}
+	commit := l.pinnedCommit(ctx, repo, pinRef(earlier))
+	if commit == "" {
+		commit = l.pinnedCommit(ctx, repo, itemPinRef(itemID))
+	}
+	if commit == "" {
+		return fmt.Errorf("earlier candidate %s for item %s has no pinned commit to verify", earlier, itemID)
+	}
+	if l.pinnedCommit(ctx, repo, pinRef(earlier)) == "" {
+		if err := writeRunPin(ctx, l.git, repo, earlier, commit, true); err != nil {
+			return fmt.Errorf("restoring pin for earlier candidate %s: %w", earlier, err)
+		}
+	}
+	if l.pinnedCommit(ctx, repo, itemPinRef(itemID)) == "" {
+		if err := writeItemPin(ctx, l.git, repo, itemID, commit); err != nil {
+			return fmt.Errorf("restoring item pin for earlier candidate %s: %w", earlier, err)
+		}
+	}
+	return nil
+}
+
+// pinnedCommit returns the commit ref resolves to in repo, or "" when the ref is absent.
+func (l *Loop) pinnedCommit(ctx context.Context, repo, ref string) string {
+	sha, err := l.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(sha)
+}
+
+// latestEarlierUnlandedRun returns the newest run of itemID other than runID whose pinned
+// commit exists in repo and is not an ancestor of trunkTip, or "" when there is none.
+func (l *Loop) latestEarlierUnlandedRun(ctx context.Context, itemID, runID, repo, trunkTip string) (string, error) {
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	var runs []string
+	err = r.ReadTx(ctx, func(reader *store.Reader) error {
+		rows, err := reader.Query(`SELECT run_id FROM runs WHERE item_id = ? AND run_id != ? ORDER BY rowid DESC`, itemID, runID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			runs = append(runs, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, id := range runs {
+		commit := l.pinnedCommit(ctx, repo, pinRef(id))
+		if commit == "" {
+			commit = l.pinnedCommit(ctx, repo, itemPinRef(itemID))
+		}
+		if commit == "" || l.isCommitAncestor(ctx, repo, commit, trunkTip) {
+			continue
+		}
+		return id, nil
+	}
+	return "", nil
+}
+
 func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool, workingDir string) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
@@ -808,7 +899,7 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 				"settle the clean lane's item base on the current trunk and retry the run",
 				"item_base_sha is not an ancestor of HEAD on clean lane %s with no candidate", lane)
 		}
-		if err := l.recoverCleanStaleItemBase(ctx, lane, runID, trunkTip); err != nil {
+		if err := l.recoverCleanStaleItemBase(ctx, lane, itemID, runID, trunkTip); err != nil {
 			return "", err
 		}
 		l.reportf("loop: settled clean lane %s (run %s) from a stale item_base_sha onto trunk %s; its earlier candidates keep their pins\n",

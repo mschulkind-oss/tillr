@@ -4623,6 +4623,30 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA)}
 	}
+	if decision.Workflow == nil && !l.nonLanding && l.laneForkTarget(lane) == "" && !strings.HasPrefix(request.WorkingDir, "nodes/") {
+		// Single-worker stale item_base_sha recovery (D-OD15): a clean no-candidate lane
+		// is settled onto trunk, and a non-clean one is held before candidate admission.
+		rb, hasReceipt, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(lane), request.RunID))
+		hasReceipt = hasReceipt && rb.EffectiveBaseSHA != ""
+		clean, err := l.cleanStaleItemBase(ctx, lane, request.WorkingDir, mainSHA)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		blocked, err := l.unpreservedStaleItemBase(ctx, lane, request.WorkingDir, mainSHA)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		if hasReceipt || clean || blocked != "" {
+			_, err := l.settleRebasedBaseForRecovery(ctx, lane, request.ItemID, request.RunID, request.WorkingDir, mainSHA, at)
+			if errors.Is(err, errStaleItemBaseRecovered) {
+				// The lane is back on trunk with no candidate: retire the run without a settle fault.
+				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", mainSHA, "stale item base recovered on a clean lane with no candidate")}
+			}
+			if err != nil {
+				return laneOutcome{err: err}
+			}
+		}
+	}
 	target := l.laneTarget(lane)
 	baseSHA := l.settleBase(lane, mainSHA)
 	baseRef := l.lanePatchRef(lane)
