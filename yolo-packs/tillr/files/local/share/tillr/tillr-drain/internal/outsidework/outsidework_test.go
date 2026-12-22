@@ -616,3 +616,150 @@ func TestRecordMissingTriageBackendOnceDeduplicates(t *testing.T) {
 		t.Fatalf("event count after new batch duplicate = %d, want 2", got)
 	}
 }
+
+func TestRecoverStaleOutsideWorkTriageClaimsRecordsReason(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cases := []struct {
+		name       string
+		sourceID   string
+		triageRun  string
+		wantReason string // empty means the claim must be left alone
+	}{
+		{
+			name:       "missing run",
+			sourceID:   "item-missing",
+			triageRun:  "run-missing",
+			wantReason: "outside-work triage run run-missing is missing from runs table",
+		},
+		{
+			name:       "terminal run",
+			sourceID:   "item-terminal",
+			triageRun:  "run-terminal",
+			wantReason: "outside-work triage run run-terminal is terminal (exited)",
+		},
+		{
+			name:       "running run without live lease",
+			sourceID:   "item-leaseless",
+			triageRun:  "run-leaseless",
+			wantReason: "outside-work triage run run-leaseless has no live lane lease",
+		},
+		{
+			name:      "running run with live lease is kept",
+			sourceID:  "item-leased",
+			triageRun: "run-leased",
+		},
+	}
+	var sources []string
+	for _, c := range cases {
+		sources = append(sources, c.sourceID)
+	}
+	dbPath, now := setupOutsideWorkStore(t, sources...)
+
+	s, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		created := now.UTC().Format(time.RFC3339Nano)
+		for i, c := range cases {
+			if _, err := tx.Exec(
+				`INSERT INTO item_followups (
+					followup_link_id, source_item_id, source_run_id, mode, entry_hash,
+					title, words, disposition, triage_run_id, created_at, updated_at
+				) VALUES (?, ?, 'run-src', ?, ?, 'Title', 'Words', ?, ?, ?, ?)`,
+				"fup-"+c.sourceID, c.sourceID, item.OutsideWorkModeContinue, fmt.Sprintf("h%d", i),
+				item.OutsideWorkDispositionPendingTriage, c.triageRun, created, created,
+			); err != nil {
+				return err
+			}
+		}
+		// Lanes and runs for the non-missing cases.
+		for _, stmt := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO lanes (lane_id, state) VALUES ('lane-terminal', 'idle')`, nil},
+			{`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+			  VALUES ('run-terminal', 'item-terminal', 'lane-terminal', 'fixture', 'triage', 'exited', 1, 2)`, nil},
+			{`INSERT INTO lanes (lane_id, state) VALUES ('lane-leaseless', 'idle')`, nil},
+			{`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+			  VALUES ('run-leaseless', 'item-leaseless', 'lane-leaseless', 'fixture', 'triage', 'running', 1, 0)`, nil},
+			{`INSERT INTO lanes (lane_id, state, run_id) VALUES ('lane-leased', 'leased', 'run-leased')`, nil},
+			{`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+			  VALUES ('run-leased', 'item-leased', 'lane-leased', 'fixture', 'triage', 'running', 1, 0)`, nil},
+		} {
+			if _, err := tx.Exec(stmt.query, stmt.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed stale claims: %v", err)
+	}
+	_ = s.Close()
+
+	if err := RecoverStaleOutsideWorkTriageClaims(ctx, dbPath, nil, now.Add(time.Second)); err != nil {
+		t.Fatalf("RecoverStaleOutsideWorkTriageClaims: %v", err)
+	}
+
+	sr, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	defer sr.Close()
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		for _, c := range cases {
+			var claim string
+			if err := r.QueryRow(`SELECT triage_run_id FROM item_followups WHERE source_item_id = ?`, c.sourceID).Scan(&claim); err != nil {
+				return err
+			}
+			var payloads []string
+			rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, item.OutsideWorkTriageFailedKind, c.sourceID)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var p string
+				if err := rows.Scan(&p); err != nil {
+					rows.Close()
+					return err
+				}
+				payloads = append(payloads, p)
+			}
+			rows.Close()
+
+			if c.wantReason == "" {
+				if claim == "" || len(payloads) != 0 {
+					t.Errorf("%s: live claim was modified: triage_run_id=%q events=%d", c.name, claim, len(payloads))
+				}
+				continue
+			}
+			if claim != "" {
+				t.Errorf("%s: triage_run_id = %q, want cleared", c.name, claim)
+			}
+			if len(payloads) != 1 {
+				t.Errorf("%s: failed events = %d, want 1", c.name, len(payloads))
+				continue
+			}
+			var got struct {
+				Reason       string `json:"reason"`
+				TriageRunID  string `json:"triage_run_id"`
+				SourceItemID string `json:"source_item_id"`
+			}
+			if err := json.Unmarshal([]byte(payloads[0]), &got); err != nil {
+				return err
+			}
+			if got.Reason != c.wantReason {
+				t.Errorf("%s: reason = %q, want %q", c.name, got.Reason, c.wantReason)
+			}
+			if got.SourceItemID != c.sourceID {
+				t.Errorf("%s: source_item_id = %q, want %q", c.name, got.SourceItemID, c.sourceID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+}
