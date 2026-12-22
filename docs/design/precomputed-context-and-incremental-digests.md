@@ -3,7 +3,7 @@ title: "Precomputed context DAG, topic-routed preloading, and incremental git-de
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-22
 tags:
   - tillr
   - context
@@ -22,7 +22,7 @@ vantage:
 
 # Precomputed context DAG, topic-routed preloading, and incremental git-delta compaction
 
-**Status:** 2026-12-10. Accepted / `DECIDED` (see the [current priority sequence](../roadmap.md#ordering-basis)). Tree surveyed at `54e7ba32`.
+**Status:** 2026-12-22. Accepted / `DECIDED` (see the [ordering basis](../roadmap.md#ordering-basis)). A 2026-12-22 [completion audit](./precomputed-context-and-incremental-digests-plan.md#completion-audit-2026-12-22) verified tasks `pc1` through `pc16` on trunk (`DefaultMaxDeltaCommits`, `SeatBundle`, `QueryNodeBundle`, `BuildAlertEvidenceBundle`, `Store.Status`, `Store.Show`, `NormalizeTopics`, `attachEvalAnchors`, `EvalProvenance.CompactionMode`, and `TestEvalMinePC16CoverageReportsFailuresDuplicatesAndMissingSeats`). Four tasks remain unbuilt before advancing to `stage: BUILT`: [`pc17`](./precomputed-context-and-incremental-digests-plan.md#task-pc17-inherit-epic-and-milestone-slugs-on-synced-items) (epic and milestone slug inheritance: `documentTopics` in `tools/tillr-item/item/topics.go` reads only frontmatter `tags`), [`pc18`](./precomputed-context-and-incremental-digests-plan.md#task-pc18-add-explicit-no-decision-bail-out-outcome-for-triage) (explicit triage `"no-decision"` bail-out: `rg -n 'no-decision|needs-more-context' tools/tillr/watch/triage.go tools/tillr-watch/triage.go tools/tillr-drain/drain/alert_triage.go tools/tillr-run/backends/brief-template-triage.md` returned 0 matches on 2026-12-22), [`pc19`](./precomputed-context-and-incremental-digests-plan.md#task-pc19-wire-live-upstream-dephashes-staleness-and-maxbytes-propagation) (live upstream staleness: `rg -n 'StalenessOptions' tools/tillr-drain -g '*.go' -g '!*_test.go'` on 2026-12-22 shows `resolvePlannedBundle` and `Store.Show` passing only `StorePath` with an empty `Upstream` map), and [`pc20`](./precomputed-context-and-incremental-digests-plan.md#task-pc20-wire-production-topic-overview-scout-compaction-and-queue-draining) (production compaction: `rg -n 'NewTopicOverviewCompactor|ScoutRunner|compaction-requests' tools/tillr-drain -g '*.go' -g '!*_test.go'` on 2026-12-22 returns only the definitions in `topic_digest.go` and the writer in `observability.go`).
 
 > **In short.** Decision seats (`classify`, `triage`, `review`, `compliance`) currently start cold on every run and spend 3x more turns running read-only `rg`/`bash` archaeology than `build` spends writing code. Instead of rediscovering the repository on every item, `tillr` should maintain a DAG of parameterized, concrete context questions keyed by topic/epic/tag, serve cached digests plus exact git-commit deltas (`base_sha..head_sha`) on demand, compact deltas incrementally when they cross a threshold, and enforce strict turn caps on decision seats.
 
@@ -38,7 +38,7 @@ vantage:
 
 Together, `classify` and `triage` alone burned **$147.93/24h** (~28% of total spend) and **40 to 88 turns per run** re-reading the same module map, design docs, roadmap headings, and event logs over and over.
 
-**Settled decisions:** all four open questions ([`OQ-PC1`](#OQ-PC1)–[`OQ-PC4`](#OQ-PC4)) settled on 2026-12-10; ready for companion build plan and implementation.
+**Settled decisions:** All four open questions ([`OQ-PC1`](#OQ-PC1), [`OQ-PC2`](#OQ-PC2), [`OQ-PC3`](#OQ-PC3), and [`OQ-PC4`](#OQ-PC4)) were settled as designer decisions on 2026-12-10 (the owner may overturn them; no verbatim owner quote is recorded in this document). Because this repository ships tool-specific binaries rather than an umbrella `tillr` binary, the live CLI surface uses `tillr-drain context <status|show|query|compact>`, rejecting a new umbrella `tillr` wrapper binary (which would duplicate dispatch across existing tool binaries) and rejecting `tillr-view context` (because `tillr-view` is read-only and does not own the drain's cache writer or compaction queue) (designer's decision, 2026-12-16; the owner may overturn it). The 2026-12-22 completion audit keeps `stage: DECIDED` and tracks the remaining implementation work in `pc17`, `pc18`, `pc19`, and `pc20`, rejecting premature promotion to `stage: BUILT` while epic and milestone topic inheritance, triage `"no-decision"`, upstream staleness, and production compaction remain unbuilt and rejecting reopening already-landed tasks `pc1` through `pc16` (designer's decision, 2026-12-22; the owner may overturn it).
 
 ---
 
@@ -122,7 +122,7 @@ Recomputing a digest from scratch on every trunk landing defeats the entire purp
      2. The compact `Delta since <base_sha> (N commits)` block.
    - The agent receives 100% up-to-date facts immediately, and the cached prefix stays identical across parallel lanes (maximizing prompt-cache hits).
 3. **Incremental compaction (when delta exceeds threshold):**
-   - When the delta crosses the compaction threshold (or on an explicit `tillr context compact` command), a single cheap compaction run loads **only** `(cached_digest + delta_window + updated upstream leaf nodes)` and rewrites the digest stamped at `head_sha`.
+   - When the delta crosses the compaction threshold (or on an explicit `tillr-drain context compact` command), a single cheap compaction run loads **only** `(cached_digest + delta_window + updated upstream leaf nodes)` and rewrites the digest stamped at `head_sha`.
    - It never re-scans unchanged files in the repository.
    - **Concurrency and one-writer rule:** Compaction is serialized per `(node_id, params_hash)` via a single-writer lease. Concurrent seats never block waiting on an in-flight compaction: they read the last committed snapshot plus the live git delta until the compacted snapshot commits atomically.
    - **Failure path:** If a compaction run fails or exceeds its byte budget, the previous committed snapshot remains valid and callers continue using pass-through mode (`previous_snapshot + delta`), recording a metric and warning without blocking the drain.
@@ -148,8 +148,9 @@ Precomputed context only saves spend and latency if decision seats actually rely
 ## 6. Observability (what done looks like)
 
 An operator can verify the system without reading source code via:
-- `tillr context status [--json]`: lists each context node, its `base_sha`, delta commits/lines behind `HEAD`, byte size, last compaction time, and hit/pass-through/compaction counts.
-- `tillr context show <node_id> [--param k=v]`: prints the exact cached digest plus live delta that a seat would receive.
+- `tillr-drain context status [--json]`: lists each context node, its `base_sha`, delta commits/lines behind `HEAD`, byte size, last compaction time, and hit/pass-through/compaction counts.
+- `tillr-drain context show <node_id> [--param k=v]`: prints the exact cached digest plus live delta that a seat would receive.
+- `tillr-drain context query <node_id> [--param k=v]`: seat-facing targeted expansion query returning the same cached digest plus live delta (or naming valid node IDs on refusal).
 - `tillr-view running --json` / `run.finish` usage metrics: records `context_bytes_injected`, `context_delta_commits`, and per-seat median turns so the drop from 40+ turns to 1-3 turns is directly visible.
 
 ---
@@ -178,7 +179,7 @@ Precomputed context, briefing changes, and skill edits must prove positive impac
    - **Option B (embedded directly in `.tillr.toml`):** Keeps all configuration in one file, at the cost of making `.tillr.toml` verbose for large monorepos with many topics.
 
    **Answer:**
-   > **Settled (2026-12-10):** Convention over configuration first (`tillr` is optional and must not require committed config that steps on other contributors). Built-in deterministic leaves and emergent topic derivation from existing repo structure, tags, and item declarations must work out of the box with zero repo config; optional shared overrides may live in `config/tillr/context/*.toml`, per-user/operator overrides in local untracked config, and items/agents can dynamically declare or request context topics to expand into.
+   > **Settled by the designer (2026-12-10; the owner may overturn it):** Convention over configuration first (`tillr` is optional and must not require committed config that steps on other contributors). Built-in deterministic leaves and emergent topic derivation from existing repo structure, tags, and item declarations must work out of the box with zero repo config; optional shared overrides may live in `config/tillr/context/*.toml`, per-user/operator overrides in local untracked config, and items/agents can dynamically declare or request context topics to expand into.
 
 2. <a id="OQ-PC2"></a>✅ **Where should computed context snapshots be stored?**
 
@@ -187,7 +188,7 @@ Precomputed context, briefing changes, and skill edits must prove positive impac
    - **Option C (git-tracked snapshots in the repo, e.g., `docs/context/`):** Shared across clones and agents immediately, at the cost of noisy automated commits on trunk.
 
    **Answer:**
-   > **Settled (2026-12-10):** **Option A** - store computed context snapshots in a Tier-2 local cache directory (content-addressed JSON/Markdown files). Keep snapshot blobs out of `.tillr/state.db` so SQLite/WAL performance is never degraded.
+   > **Settled by the designer (2026-12-10; the owner may overturn it):** **Option A**: store computed context snapshots in a Tier-2 local cache directory (content-addressed JSON/Markdown files). Keep snapshot blobs out of `.tillr/state.db` so SQLite/WAL performance is never degraded.
 
 3. <a id="OQ-PC3"></a>✅ **Should `classify` run strictly tool-free by default, or allow a small read-only turn cap?**
 
@@ -195,7 +196,7 @@ Precomputed context, briefing changes, and skill edits must prove positive impac
    - **Option B (always allow up to 4 read-only turns):** Simpler single-stage implementation, but models still tend to spend 2-4 turns double-checking files they already have in the digest.
 
    **Answer:**
-   > **Settled (2026-12-10):** **Tool-free single-shot first** wherever preloaded context suffices; when more context is needed, expose an intelligent targeted context-expansion surface (narrow structured tools / MCP or CLI context queries) rather than a blind 5-turn read-only cap, and always support an explicit `"no-decision"` / `"needs-more-context"` outcome so a seat is never railroaded into guessing under missing context.
+   > **Settled by the designer (2026-12-10; the owner may overturn it):** **Tool-free single-shot first** wherever preloaded context suffices; when more context is needed, expose an intelligent targeted context-expansion surface (narrow structured tools / MCP or CLI context queries) rather than a blind 5-turn read-only cap, and always support an explicit `"no-decision"` / `"needs-more-context"` outcome so a seat is never railroaded into guessing under missing context.
 
 4. <a id="OQ-PC4"></a>✅ **What should the default compaction thresholds and trigger mode be?**
 
@@ -203,4 +204,4 @@ Precomputed context, briefing changes, and skill edits must prove positive impac
    - **Option B (synchronous compaction on threshold crossing):** Guarantees no caller ever sees a delta larger than the threshold, at the cost of occasional latency spikes on the first seat after a big merge wave.
 
    **Answer:**
-   > **Settled (2026-12-10):** **Option A** as initial instrumented defaults (async background compaction at `> 15` matching commits OR `> 400` changed lines OR age `> 24h`; immediate pass-through `cached_digest + delta`; `--stat`-only truncation above `50` commits), treated explicitly as starting numbers to observe and tune from live system telemetry.
+   > **Settled by the designer (2026-12-10; the owner may overturn it):** **Option A** as initial instrumented defaults (async background compaction at `> 15` matching commits OR `> 400` changed lines OR age `> 24h`; immediate pass-through `cached_digest + delta`; `--stat`-only truncation above `50` commits), treated explicitly as starting numbers to observe and tune from live system telemetry.
