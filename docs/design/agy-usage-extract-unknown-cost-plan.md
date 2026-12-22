@@ -1,18 +1,18 @@
 ---
 title: "Exempt agy run reports from usage-extract cost-usd alarms: implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-12-09
+stage: BUILT
+updated: 2026-12-22
 planning-actions: none
-next: "Execute Task aue1 on the build seat"
+next: "Maintain the shipped implementation if its verified contract changes."
 depends-on:
   - agy-usage-extract-unknown-cost.md
-summary: "Surveyed at commit 62dfa95bf495: exempts agy backends (agy, agy-*, and runners executing run-agy) from cost usd: unknown usage-extract side-duty failures in tools/tillr-run/run/side_duty.go across one single-commit build task (aue1) with unit tests and pack-mirror sync."
+summary: "Built in 41fc5c9e9764e18251b5b9db9f242dd7edb2cf2e and verified on HEAD at 3537bed9b836829a43a22f16795490721fc858ee: agy, agy-*, and run-agy-backed reports are exempt from cost usd: unknown usage-extract failures with unit coverage and a synchronized pack mirror."
 ---
 
 # Exempt `agy` run reports from `usage-extract` `cost usd` alarms: implementation plan
 
-**Status:** 2026-12-09. Completed against the tree at `62dfa95bf495`.
+**Status:** Task `aue1` built in `41fc5c9e9764e18251b5b9db9f242dd7edb2cf2e` on 2026-12-15 and verified against `HEAD` (`3537bed9b836829a43a22f16795490721fc858ee`) on 2026-12-22. No build work remains.
 **Design:** [`agy-usage-extract-unknown-cost.md`](./agy-usage-extract-unknown-cost.md).
 **Precedence:** The design doc wins on behavior, the tree wins on cosmetic fact, and this plan is general advice ([Section 2.4 of the operating rulings](../reference/operating-rulings.md#24-companion-plans-are-general-advice-no-design-blob-restamping)). Stop and report an obstacle rather than guessing if a named symbol is missing, a file is dirty with unrelated work, or a gate check outside this task's scope fails.
 

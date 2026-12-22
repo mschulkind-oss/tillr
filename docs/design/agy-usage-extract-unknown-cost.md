@@ -1,10 +1,10 @@
 ---
 title: "Exempt agy run reports from usage-extract cost-usd alarms"
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-09
-updated: 2026-12-09
-next: "Build task aue1 in ./agy-usage-extract-unknown-cost-plan.md"
+stage: BUILT
+stage-since: 2026-12-15
+updated: 2026-12-22
+next: "Maintain the shipped agy cost-usd exemption and update the design if its backend-identification or usage-validation contract changes."
 tags:
   - tillr
   - run
@@ -22,7 +22,7 @@ vantage:
 
 # Exempt `agy` run reports from `usage-extract` `cost usd` alarms
 
-**Status:** 2026-12-09. Nothing specified here is built yet on `62dfa95bf495`. [`D-AUE1`](#D-AUE1) and [`D-AUE2`](#D-AUE2) in the [Decision Ledger](#decision-ledger) are designer's decisions from an operator request (Flapboard ticket ``, reported by `project:seatbench/agent`), which the owner may overturn. Implementation task `aue1` lives in [`agy-usage-extract-unknown-cost-plan.md`](./agy-usage-extract-unknown-cost-plan.md).
+**Status:** Built in `41fc5c9e9764e18251b5b9db9f242dd7edb2cf2e` on 2026-12-15 and verified against `HEAD` (`3537bed9b836829a43a22f16795490721fc858ee`) on 2026-12-22. [`D-AUE1`](#D-AUE1) and [`D-AUE2`](#D-AUE2) in the [Decision Ledger](#decision-ledger) are designer's decisions from an operator request (Flapboard ticket ``, reported by `project:seatbench/agent`), which the owner may overturn. Implementation task `aue1` in [`agy-usage-extract-unknown-cost-plan.md`](./agy-usage-extract-unknown-cost-plan.md) is complete.
 
 > **In short.** Antigravity (`agy`) emits token counters in its JSON output envelope and emits no USD billing figure, so `cost usd: unknown` is the truthful extracted value on every `agy` run rather than a broken extractor. `inspectReportSideDuties` in [`tools/tillr-run/run/side_duty.go`](../../tools/tillr-run/run/side_duty.go) must accept `cost usd: unknown` for `agy` runs and let clean `agy` runs clear any previously latched `usage-extract` alarm, while still failing `usage-extract` on `tokens: unknown` for `agy` and on `cost usd: unknown` for backends that report USD cost.
 
@@ -36,7 +36,7 @@ vantage:
 
 **Needs your ruling:** None. Standing decisions ([`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) on side-duty alarms, [Section 2.1 of the operating rulings](../reference/operating-rulings.md#21--icebox-is-strictly-owner-only) keeping per-backend subscription pricing in the [roadmap Icebox](../roadmap.md#icebox), and [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) on the open-question gate) fix the scope; the two designer's decisions ([`D-AUE1`](#D-AUE1) and [`D-AUE2`](#D-AUE2)) remain open to owner review and overturn.
 
-**Reads with:** [Companion build plan](./agy-usage-extract-unknown-cost-plan.md) (`aue1` build task), [Backend adapters, brief staging, and the Muse backend](../reference/tillr-muse-backend.md#report-extraction-and-attempt-classification) (run report keys and adapter layout), [Fallback inventory](./tillr-fallback-inventory.md#OQ-FB2) (`side-duty-failed` contract), and [Operating rulings](../reference/operating-rulings.md).
+**Reads with:** [Companion build plan](./agy-usage-extract-unknown-cost-plan.md) (completed `aue1` task), [Backend adapters, brief staging, and the Muse backend](../reference/tillr-muse-backend.md#report-extraction-and-attempt-classification) (run report keys and adapter layout), [Fallback inventory](./tillr-fallback-inventory.md#OQ-FB2) (`side-duty-failed` contract), and [Operating rulings](../reference/operating-rulings.md).
 
 ---
 
@@ -103,5 +103,5 @@ All entries below are **designer's decisions** (synthesized from operator reques
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-AUE1"></a>`D-AUE1` | **Designer's decision (from operator request Flapboard ``; the owner may overturn).** Recognize a run as `agy` when `backend` (or the report's `backend:` header line) is `"agy"`, starts with `"agy-"`, or has base name `"run-agy"`, or when the runner executable `req.Command[0]` passed from `Exec` has base name `"run-agy"`. Pass `req.Command[0]` as an optional variadic argument (`command ...string`) through `recordRunSideDuties` and `inspectReportSideDuties`. **Rejected:** matching only literal `backend == "agy"` (misses `"agy-designer"`, `"agy-build"`, and custom policy keys backed by `run-agy`). | 2026-12-09 | [Section 2.1](#21-identifying-an-agy-run-across-policy-names-and-runner-commands-d-aue1) | Not built |
-| <a id="D-AUE2"></a>`D-AUE2` | **Designer's decision (from operator request Flapboard ``; the owner may overturn).** Exempt only `cost usd: unknown` from `unknownFields` in `inspectReportSideDuties` when `isAgyBackend` holds, allowing clean `agy` runs to clear latched `usage-extract` alarms while still latching `usage-extract` on `tokens: unknown` (and `stream-parse` on `unparseable lines > 0`), and leaving `pi`/`claude` cost validation untouched. **Rejected:** synthesizing `$0.00` for `agy` runs (falsifies spend records while subscription pricing stays in the [Icebox](../roadmap.md#icebox) under [Operating Rulings Section 2.1](../reference/operating-rulings.md#21--icebox-is-strictly-owner-only)). | 2026-12-09 | [Section 2.2](#22-field-validation-rules-in-inspectreportsideduties-d-aue2) | Not built |
+| <a id="D-AUE1"></a>`D-AUE1` | **Designer's decision (from operator request Flapboard ``; the owner may overturn).** Recognize a run as `agy` when `backend` (or the report's `backend:` header line) is `"agy"`, starts with `"agy-"`, or has base name `"run-agy"`, or when the runner executable `req.Command[0]` passed from `Exec` has base name `"run-agy"`. Pass `req.Command[0]` as an optional variadic argument (`command ...string`) through `recordRunSideDuties` and `inspectReportSideDuties`. **Rejected:** matching only literal `backend == "agy"` (misses `"agy-designer"`, `"agy-build"`, and custom policy keys backed by `run-agy`). | 2026-12-09 | [Section 2.1](#21-identifying-an-agy-run-across-policy-names-and-runner-commands-d-aue1) | Built in `41fc5c9e9764e18251b5b9db9f242dd7edb2cf2e` |
+| <a id="D-AUE2"></a>`D-AUE2` | **Designer's decision (from operator request Flapboard ``; the owner may overturn).** Exempt only `cost usd: unknown` from `unknownFields` in `inspectReportSideDuties` when `isAgyBackend` holds, allowing clean `agy` runs to clear latched `usage-extract` alarms while still latching `usage-extract` on `tokens: unknown` (and `stream-parse` on `unparseable lines > 0`), and leaving `pi`/`claude` cost validation untouched. **Rejected:** synthesizing `$0.00` for `agy` runs (falsifies spend records while subscription pricing stays in the [Icebox](../roadmap.md#icebox) under [Operating Rulings Section 2.1](../reference/operating-rulings.md#21--icebox-is-strictly-owner-only)). | 2026-12-09 | [Section 2.2](#22-field-validation-rules-in-inspectreportsideduties-d-aue2) | Built in `41fc5c9e9764e18251b5b9db9f242dd7edb2cf2e` |
