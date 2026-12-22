@@ -606,20 +606,122 @@ func (l *Loop) isCommitAncestor(ctx context.Context, dir, ancestor, descendant s
 // unrelated staged or effective bases is removed instead of failing settlement
 // with settle-failed across clear-fault.
 func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
-	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, false)
+	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, false, "")
 }
 
 // settleRebasedBaseForRecovery settles a receipt on the drain's automatic recovery path.
 // A receipt whose rebased_to_head is off HEAD but whose effective base is still valid
 // is an obsolete result of an earlier rebase: its base is settled, and the receipt is
 // removed so the later candidate at HEAD is not blocked by it.
-func (l *Loop) settleRebasedBaseForRecovery(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
-	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, true)
+func (l *Loop) settleRebasedBaseForRecovery(ctx context.Context, lane, itemID, runID, workingDir, mainSHA string, at time.Time) (string, error) {
+	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, true, workingDir)
 }
 
-func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool) (string, error) {
+// errStaleItemBaseRecovered reports that settlement recovered a clean no-candidate lane
+// whose item base was off HEAD (D-OD15 rule 3). The lane now sits on trunk and the run
+// is retired by the caller; it is not a settlement fault.
+var errStaleItemBaseRecovered = errors.New("clean lane recovered from a stale item_base_sha")
+
+// cleanStaleItemBase reports whether lane is a clean no-candidate lane whose recorded
+// item base is off HEAD (D-OD15 rule 2): a non-fork landing lane outside nodes/, with
+// an empty `git status --porcelain --untracked-files=all`, HEAD ancestral to trunkTip,
+// and no Git rebase, merge, cherry-pick, or revert in progress.
+func (l *Loop) cleanStaleItemBase(ctx context.Context, lane, workingDir, trunkTip string) (bool, error) {
+	if l.nonLanding || lane == "" || trunkTip == "" || l.laneForkTarget(lane) != "" || strings.HasPrefix(workingDir, "nodes/") {
+		return false, nil
+	}
+	curItemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
+	worktree := l.laneTarget(lane)
+	if curItemBase == "" {
+		return false, nil
+	}
+	if info, err := os.Stat(worktree); err != nil || !info.IsDir() {
+		return false, nil
+	}
+	if l.isCommitAncestor(ctx, worktree, curItemBase, "HEAD") {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(status) != "" || !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
+		return false, nil
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
+		gitPath, err := l.git(ctx, worktree, "rev-parse", "--git-path", name)
+		if err != nil {
+			return false, err
+		}
+		gitPath = strings.TrimSpace(gitPath)
+		if !filepath.IsAbs(gitPath) {
+			gitPath = filepath.Join(worktree, gitPath)
+		}
+		if _, statErr := os.Stat(gitPath); statErr == nil {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// recoverCleanStaleItemBase settles a clean no-candidate lane (D-OD15 rule 3). It never
+// calls pinLane with the stale trunk HEAD and never writes refs/tillr/held/... or
+// refs/tillr/preserved/..., so an earlier unlanded candidate keeps its pins; it never
+// lands anything. It removes the stale receipt, resets the lane to trunkTip, and moves
+// BaseSHAFile and ItemBaseSHAFile in the lane (and run, when present) to trunkTip.
+func (l *Loop) recoverCleanStaleItemBase(ctx context.Context, lane, runID, trunkTip string) error {
+	laneDir := l.laneDirPath(lane)
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := l.resetLaneTo(ctx, lane, trunkTip); err != nil {
+		return err
+	}
+	dirs := []string{laneDir}
+	if l.cfg.Root != "" {
+		if info, err := os.Stat(RunDir(l.cfg.Root, runID)); err == nil && info.IsDir() {
+			dirs = append(dirs, RunDir(l.cfg.Root, runID))
+		}
+	}
+	for _, dir := range dirs {
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(trunkTip+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool, workingDir string) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
+	}
+	trunkTip := strings.TrimSpace(mainSHA)
+	if trunkTip == "" {
+		trunkTip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	}
+	clean, cleanErr := l.cleanStaleItemBase(ctx, lane, workingDir, trunkTip)
+	if cleanErr != nil {
+		return "", cleanErr
+	}
+	if clean {
+		if !recovering {
+			// The landing-offer check refuses without mutating anything; settlement recovery runs next.
+			return "", laneRefusalf(lane, ReasonStaleBase,
+				"settle the clean lane's item base on the current trunk and retry the run",
+				"item_base_sha is not an ancestor of HEAD on clean lane %s with no candidate", lane)
+		}
+		if err := l.recoverCleanStaleItemBase(ctx, lane, runID, trunkTip); err != nil {
+			return "", err
+		}
+		l.reportf("loop: settled clean lane %s (run %s) from a stale item_base_sha onto trunk %s; its earlier candidates keep their pins\n",
+			lane, runID, shortSHA(trunkTip))
+		return "", errStaleItemBaseRecovered
 	}
 	laneDir := l.laneDirPath(lane)
 	worktree := l.laneTarget(lane)

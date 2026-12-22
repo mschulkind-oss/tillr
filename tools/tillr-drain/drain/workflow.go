@@ -885,9 +885,26 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if !l.nonLanding && d.LaneID != "" && d.RunRequest != nil && !strings.HasPrefix(d.RunRequest.WorkingDir, "nodes/") {
-		if rb, ok, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID)); ok && rb.EffectiveBaseSHA != "" {
-			mainSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-			if _, err := l.settleRebasedBaseForRecovery(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC()); err != nil {
+		rb, hasReceipt, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID))
+		hasReceipt = hasReceipt && rb.EffectiveBaseSHA != ""
+		mainSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		clean, err := l.cleanStaleItemBase(ctx, d.LaneID, d.RunRequest.WorkingDir, mainSHA)
+		if err != nil {
+			return true, err
+		}
+		if hasReceipt || clean {
+			_, err := l.settleRebasedBaseForRecovery(ctx, d.LaneID, d.ItemID, rec.RunID, d.RunRequest.WorkingDir, mainSHA, l.cfg.Now().UTC())
+			if errors.Is(err, errStaleItemBaseRecovered) {
+				// The lane is back on trunk with no candidate: retire the run without a settle fault.
+				if err := l.nodeOutcome(ctx, d, "unjudged"); err != nil {
+					return true, err
+				}
+				if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, "", mainSHA, "stale item base recovered on a clean lane with no candidate"); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+			if err != nil {
 				return true, err
 			}
 		}

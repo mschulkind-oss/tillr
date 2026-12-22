@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -669,7 +671,7 @@ func TestSettleRebasedBaseRecoveryPreservesCandidateAcrossStaleResultHead(t *tes
 		t.Fatalf("strict settle err = %v, want off-HEAD refusal for landing offers", err)
 	}
 
-	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC()); err != nil {
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", base, l.cfg.Now().UTC()); err != nil {
 		t.Fatalf("settleRebasedBaseForRecovery returned error on stale result head with valid effective base: %v", err)
 	}
 	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
@@ -677,5 +679,91 @@ func TestSettleRebasedBaseRecoveryPreservesCandidateAcrossStaleResultHead(t *tes
 	}
 	if gotBase := l.laneFile("lane-1", BaseSHAFile); gotBase != base {
 		t.Fatalf("base_sha = %q, want %q", gotBase, base)
+	}
+}
+
+// TestCleanStaleItemBaseRefusesLandingAndRecoversWithoutCandidate covers D-OD15 rules 2-3: a
+// clean no-candidate lane whose item_base_sha is off HEAD is refused without mutation by the
+// landing-offer check, and settlement recovery moves it onto trunk while leaving an earlier
+// candidate ref untouched. It runs with and without a stale rebased-base.json.
+func TestCleanStaleItemBaseRefusesLandingAndRecoversWithoutCandidate(t *testing.T) {
+	for _, withReceipt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("receipt=%t", withReceipt), func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.Lanes = []string{"lane-1"}
+
+			oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+			laneDir := l.laneDirPath("lane-1")
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), oldBase+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), oldBase+"\n")
+
+			// Trunk advances past the lane HEAD; the recorded item base is now the new trunk tip,
+			// which is not an ancestor of the lane HEAD.
+			runGit(t, f.root, "commit", "--allow-empty", "-qm", "trunk advances")
+			trunkTip := runGit(t, f.root, "rev-parse", TrunkRef)
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), trunkTip+"\n")
+			worktree := l.laneTarget("lane-1")
+			if head := runGit(t, worktree, "rev-parse", "HEAD"); head != oldBase {
+				t.Fatalf("lane HEAD = %s, want %s", head, oldBase)
+			}
+
+			// An earlier unlanded candidate ref must survive recovery unchanged.
+			runGit(t, f.root, "update-ref", "refs/tillr/items/item-a", oldBase)
+
+			runID := "run-item-a-a1"
+			durableDir := run.DurableDir(laneDir, runID)
+			if err := os.MkdirAll(durableDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+			if withReceipt {
+				rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+					StagedBaseSHA: oldBase, PreviousBaseSHA: oldBase, EffectiveBaseSHA: oldBase,
+					RebasedFromHead: oldBase, RebasedToHead: oldBase, TrunkGreenSeq: 1,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Landing-offer check: retryable stale-base refusal, nothing mutated.
+			_, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, trunkTip, l.cfg.Now().UTC())
+			if refusal := asLaneRefusal(err); refusal == nil || refusal.Reason != ReasonStaleBase {
+				t.Fatalf("settleRebasedBase error = %v, want retryable %s refusal", err, ReasonStaleBase)
+			}
+			if head := runGit(t, worktree, "rev-parse", "HEAD"); head != oldBase {
+				t.Fatalf("landing check moved HEAD to %s, want %s", head, oldBase)
+			}
+			if got := l.laneFile("lane-1", BaseSHAFile); got != oldBase {
+				t.Fatalf("landing check changed %s to %s", BaseSHAFile, got)
+			}
+			if _, statErr := os.Stat(rbPath); (statErr == nil) != withReceipt {
+				t.Fatalf("landing check receipt present = %t, want %t (stat err %v)", statErr == nil, withReceipt, statErr)
+			}
+
+			// Settlement recovery: lane reset onto trunk, receipt removed, no refs changed.
+			_, err = l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+			if !errors.Is(err, errStaleItemBaseRecovered) {
+				t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+			}
+			if head := runGit(t, worktree, "rev-parse", "HEAD"); head != trunkTip {
+				t.Fatalf("recovery HEAD = %s, want trunk %s", head, trunkTip)
+			}
+			for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+				if got := l.laneFile("lane-1", name); got != trunkTip {
+					t.Fatalf("recovery %s = %s, want %s", name, got, trunkTip)
+				}
+			}
+			if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+				t.Fatalf("recovery left %s behind, stat err = %v", rbPath, statErr)
+			}
+			if ref := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); ref != oldBase {
+				t.Fatalf("recovery moved earlier candidate ref to %s, want %s", ref, oldBase)
+			}
+		})
 	}
 }
