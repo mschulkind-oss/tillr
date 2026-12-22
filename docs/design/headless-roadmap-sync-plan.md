@@ -1,45 +1,91 @@
 ---
-title: "Headless roadmap-sync and pluggable origin-watch: implementation plan seed"
-status: draft
-stage: DESIGN
+title: "Headless roadmap-sync and pluggable origin-watch: implementation plan"
+status: accepted
+stage: DECIDED
 updated: 2026-12-22
+planning-actions: none
 tags:
   - tillr
   - plan
   - sync
   - origin
   - bridge
-summary: "Companion plan seed for [[origin.watch]] settings, drain supervision with idle wake and transient-failure retry, and the yolo-jail pilot, distinguishing the standalone fast-forward milestone from end-to-end ticket closeout."
-next: "Turn hrs4 and hrs5 into an implementation plan once headless-roadmap-sync.md is scheduled for planning."
 depends-on:
   - headless-roadmap-sync.md
-  - external-ticket-bridge-plan.md
-  - external-origin-commit-lifecycles-plan.md
+summary: "Companion implementation plan for [[origin.watch]] settings, drain supervision with idle wake and transient-failure retry, and the yolo-jail pilot, distinguishing the standalone fast-forward milestone from end-to-end ticket closeout."
+next: "Build hrs4 ([[origin.watch]] settings) and hrs5 (drain supervision, wake, fast-forward and retry), then run the hrs6 pilot."
 vantage:
   status-chip: true
 ---
 
-# Headless roadmap-sync and pluggable origin-watch: implementation plan seed
+# Headless roadmap-sync and pluggable origin-watch: implementation plan
 
-**Status:** 2026-12-22 — seeded during design for [headless-roadmap-sync.md](./headless-roadmap-sync.md) (`D-HRS1` to `D-HRS5`); not a hand-off, and the `plan` seat owns the final task breakdown. The design wins on behavior.
+**Design:** [`headless-roadmap-sync.md`](./headless-roadmap-sync.md)
 
-## Milestones and pilot sequence
+Every design choice is settled in the parent's [Decision Ledger](./headless-roadmap-sync.md#5-decision-ledger). No task below waits on an owner question. This plan separates the standalone origin-watch fast-forward milestone from the later end-to-end settlement and external ticket closeout milestone.
 
-Two milestones are distinct on `bd06d2c90664` (2026-12-22):
+## Milestone map
 
-- **Milestone 1 — Standalone origin-watch and fast-forward (`hrs3`–`hrs6`):** Ships on its own without waiting for origin reconciliation. An idle drain wakes on `origin.pushed`, fetches and fast-forwards trunk (retrying transient fetch/fast-forward failures on its own backoff without a second push), and runs the existing `observeTrunk` and `refreshDocuments` (`tillr-item sync`) against the new tip.
-- **Milestone 2 — End-to-end item settlement and external ticket closeout (`hrs1` + `hrs2` + Milestone 1):** Requires the remaining origin reconciliation tasks (`eoc2`–`eoc6`) in [external-origin-commit-lifecycles-plan.md](./external-origin-commit-lifecycles-plan.md) to land. Moving trunk in Milestone 1 is the whole handoff; no extra glue is needed here once those tasks land.
+- **Milestone 1 — Standalone origin-watch and fast-forward (`hrs3`–`hrs6`):** Ships without waiting for origin reconciliation. A valid `origin.pushed` event wakes an idle drain, fetches once, and fast-forwards trunk. Transient fetch or fast-forward failures remain pending and retry on the drain's backoff schedule without requiring another push. The moved trunk is then observed by the existing document-sync path.
+- **Milestone 2 — End-to-end item settlement and external ticket closeout (`hrs1` + `hrs2` + Milestone 1):** Requires the remaining origin reconciliation tasks (`eoc2`–`eoc6`) in [external-origin-commit-lifecycles-plan.md](./external-origin-commit-lifecycles-plan.md). Milestone 1's trunk move is the only handoff; this plan adds no reconciliation or outbox implementation.
 
-1. **`hrs1` - Origin reconciliation (external dependency — not yet built; not this plan's work).** Tracked under [external-origin-commit-lifecycles-plan.md](./external-origin-commit-lifecycles-plan.md) (`eoc1`–`eoc6`). Verified on `bd06d2c90664` (2026-12-22): `enqueueResolvedOnCommit` exists in `tools/tillr-item/item/state.go` and `tools/tillr-item/item/lifecycle.go`, while `origin_reconcile_cursor`, the pure matcher, and the drain reconciliation pass (`eoc3`–`eoc6`) are not yet built (`rg -n 'origin_reconcile_cursor|originreconcile' --type go -l tools` returns nothing). Milestone 1 (`hrs4`–`hrs5`) does not wait on `hrs1`; Milestone 2 (automatic `resolved-elsewhere` item settlement and ticket closeout) activates once `eoc2`–`eoc6` land.
-2. **`hrs2` - Ticket bridge (built on trunk; not this plan's work).** Built under [external-ticket-bridge-plan.md](./external-ticket-bridge-plan.md) (`tillr-bridge`, `tillr-bridge-flapboard`, `.tillr/local.toml` overlay, and `tools/tillr-drain/internal/ticketbridge` supervision); its outbox delivers closeout updates once `hrs1` settles items.
-3. **`hrs3` - `tillr-bridge origin-watch` (built).** `runOriginWatch` in `tools/tillr-bridge/origin_watch_cmd.go` and `tools/tillr-bridge/originwatch/originwatch.go`, added in `7482cf1e` and trimmed in `ceb97849`.
-4. **`hrs4` - `[[origin.watch]]` settings (`D-HRS3`, Milestone 1).** In `tools/tillr/settings`: add `origin` to the known tables in `read`, parse and validate entries as [Section 2](./headless-roadmap-sync.md#2-configuration-d-hrs3) states (reusing the adapter-path rule from `parseTicketBridge`), accept `origin` in `overlayLocal` with the ticket bridge's merge rule, and name the watchers in `StartupLine`. Tests: one valid tracked entry of each mode, each refusal in the validation list, a local-only entry, a name declared in both files, and `StartupLine` output.
-5. **`hrs5` - Drain supervision, idle wake, fast-forward and transient-failure retry (`D-HRS4`, `D-HRS5`, Milestone 1).** Follow `tools/tillr-drain/internal/ticketbridge` and respect `tools/tillr-drain` `TestArchitecture` (put watcher supervision and the pure pending-sync/classification state machine in an `internal/` package such as `tools/tillr-drain/internal/originwatch`, with minimal wiring in `drain/` and no new domain file or extra `struct Loop` ceilings). Supervise one `tillr-bridge origin-watch` child per entry in its own process group (`tools/tillr/procgroup`) with `--since-sha` seeded from current local trunk `T` and `5s`–`300s` restart backoff; refuse loop start on a non-landing definition or when `pushDestination` cannot resolve a target while a watcher is configured. On a valid `origin.pushed` line, arm pending sync immediately (clearing any backoff), wake an idle loop (`waitForTrigger` and `idleUnchanged`), fetch once per pass and fast-forward trunk (`git merge --ff-only FETCH_HEAD`) before planning and before `observeTrunk` / `refreshDocuments`, and record the five events (keeping `drain.origin-watch-exited`, `drain.origin-watch-line-skipped`, and `drain.origin-fetch-failed` non-waking in `isIdleTelemetryEvent`). On a failed fetch or refused fast-forward, keep pending sync armed and retry in the drain on `5s`–`300s` exponential backoff wired into `waitForTrigger`'s next-expiry deadline; clear pending sync on `already-contained`, `fast-forwarded`, or `diverged`.
-   - **Tests for `hrs5` (fake watcher adapter against a bare-repo remote):**
-     - **Idle wake:** emit one `origin.pushed` line while the loop is idle in `waitForTrigger`; verify the loop wakes immediately (without waiting for the fallback poll timer) and fast-forwards trunk.
-     - **Transient-failure recovery without a second push:** emit one `origin.pushed` line while `git fetch` or `git merge --ff-only` fails (for example a temporarily dirty main checkout or unreachable remote); clear the fault with no second push and verify the idle drain wakes on its backoff schedule and fast-forwards trunk automatically.
-     - **Classification and coalescing:** `already-contained`, `fast-forwarded`, `diverged` (verifying trunk is untouched and retries stop), multiple entries coalescing into one fetch per pass, and a second event arriving while a fetch is in flight triggering one follow-up pass.
-     - **Supervision and hygiene:** undecodable or wrong-kind stdout line (`drain.origin-watch-line-skipped`, does not wake an idle loop), child exit and restart with backoff (`drain.origin-watch-exited`), startup refusal on unresolvable `pushDestination` or non-landing definition, and process-group teardown on loop stop.
-6. **`hrs6` - `yolo-jail` pilot (Milestone 1).** Run the watcher in `yolo-jail` both under its drain and as a persistent `--wait` watcher followed by `git pull --ff-only`, as [Section 3](./headless-roadmap-sync.md#3-drain-supervision-wake-fast-forward-and-retry-d-hrs2-d-hrs4-d-hrs5) describes. A Flapboard push-stream adapter is a later `mode = "adapter"` entry with no core change.
+## Tasks
 
-The earlier seed's step for hook-enforced check-ins is not this design's work: harness enforcement was split under [External ticket bridge, `D-ETB11`](./external-ticket-bridge.md#45-manual-ticket-linking-and-harness-enforcement-are-four-separate-parts-d-etb11) and blocking turn-end hooks were deferred by the owner in `D-ETB13`.
+### Task hrs1: Track the external origin reconciliation dependency
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Keep origin reconciliation owned by [external-origin-commit-lifecycles-plan.md](./external-origin-commit-lifecycles-plan.md), with `eoc2`–`eoc6` unambiguously identified as the remaining prerequisite for automatic item settlement and external ticket closeout.
+  - **c2:** Do not restate origin reconciliation as already running. On the current candidate tree, `enqueueResolvedOnCommit` exists but the `origin_reconcile_cursor` and drain reconciliation pass do not; the standalone `hrs4`–`hrs5` milestone therefore does not depend on completion of this task.
+
+### Task hrs2: Track the ticket bridge dependency
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Reuse the built `[[tickets.bridge]]` stack and its outbound `external_ticket_outbox` delivery; no duplicate bridge machinery belongs in this plan.
+  - **c2:** State that ticket closeout happens only after `hrs1` settles a matching item to `resolved-elsewhere`; ticket bridge delivery alone does not claim that origin reconciliation is built.
+
+### Task hrs3: Preserve the origin-watch command milestone
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Preserve the existing `tillr-bridge origin-watch` command in `tools/tillr-bridge/origin_watch_cmd.go` and `tools/tillr-bridge/originwatch/originwatch.go` for conditional GitHub polling or NDJSON adapter streaming.
+  - **c2:** Keep the watcher stateless with respect to local Git: it emits each changed `origin.pushed` event once and accepts `--since-sha` as its comparison seed. The drain, not the watcher, owns retries of local fetch and fast-forward work.
+
+### Task hrs4: Add `[[origin.watch]]` settings
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./settings -run 'OriginWatch|Settings' -timeout 60s`
+- **Criteria:**
+  - **c1:** In `tools/tillr/settings`, accept tracked and `.tillr/local.toml` `[[origin.watch]]` entries, parse the keys and mode-specific defaults in [Section 2](./headless-roadmap-sync.md#2-configuration-d-hrs3), and reuse the ticket bridge's safe adapter-path rule.
+  - **c2:** Refuse invalid, duplicate, cross-file-duplicate, or unknown entries with errors identifying the watcher and source as applicable; accept no entry as an inert no-op that starts no watcher.
+  - **c3:** Report configured watcher names in `StartupLine` and cover tracked `gh-poll`, tracked `adapter`, local-only, cross-file duplicate, every validation refusal, and startup-line output in focused settings tests.
+  - **c4:** Run `just format` and `just pack-sync`; commit the `yolo-packs/tillr/` mirror with the implementation.
+
+### Task hrs5: Supervise origin watchers and fast-forward trunk
+- **After:** hrs4
+- **Seat:** tricky
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test ./internal/originwatch ./drain -run 'OriginWatch|OriginSync' -timeout 60s && go -C tools/tillr-drain test . -run '^TestArchitecture$' -timeout 60s`
+- **Criteria:**
+  - **c1:** Follow `tools/tillr-drain/internal/ticketbridge` and satisfy `TestArchitecture`: keep watcher supervision and the pure pending-sync/classification state machine in an `internal/originwatch`-style package, wire them through existing `drain/` files, add no domain file or `Loop` field/mutex, and never widen an architecture ceiling.
+  - **c2:** Start one process-group-isolated `tillr-bridge origin-watch` child per entry, seed `--since-sha` from current local trunk, restart failed children with `5s`–`300s` backoff, terminate every child group on loop stop, and refuse watcher startup for a non-landing definition or an unresolvable fetch target.
+  - **c3:** A valid `origin.pushed` line immediately arms pending sync and wakes an idle loop. The wake reaches `waitForTrigger` and makes `idleUnchanged` enter a pass; malformed or wrong-kind lines only emit idle telemetry and do not wake the loop. Bursts and multiple entries coalesce to at most one fetch per pass.
+  - **c4:** On a due pass, fetch exactly once and classify `FETCH_HEAD` against local trunk as `already-contained`, `fast-forward`, or `diverged`. Only a fast-forward runs `git merge --ff-only`; never merge, rebase, reset, or push in this path. Clear pending sync for all three terminal classifications, and run the existing observation/document refresh path after a successful trunk move.
+  - **c5:** A failed fetch or refused fast-forward keeps pending origin sync armed, records failure telemetry, and retries with `5s`–`300s` exponential backoff through the idle wake deadline. Recovery must occur without a second remote push; unrelated passes before the deadline do not retry early, while a fresh valid event clears the backoff and wakes immediately.
+  - **c6:** Focused fake-watcher and bare-remote tests prove: idle wake without fallback polling; recovery from one event after a temporary fetch or fast-forward failure; classification and coalescing; a follow-up event during an in-flight fetch; malformed-line non-wake; child restart and process-group teardown; startup refusal; and no second push required for retry recovery.
+  - **c7:** Run `just format` and `just pack-sync`; commit the `yolo-packs/tillr/` mirror with the implementation.
+
+### Task hrs6: Pilot in `yolo-jail`
+- **After:** hrs5
+- **Seat:** build
+- **Waits on questions:** none
+- **Criteria:**
+  - **c1:** Run `tillr-bridge origin-watch` in `yolo-jail` under the drain and as a standalone persistent `--wait` watcher followed by `git pull --ff-only`.
+  - **c2:** Verify a normal external push fast-forwards trunk in the pilot and that a transient retry recovers without repushing. A Flapboard push-stream adapter remains a later `mode = "adapter"` configuration, with no core change required.
+
+The earlier seed's hook-enforced check-in step is outside this design: [External ticket bridge `D-ETB11`](./external-ticket-bridge.md#45-manual-ticket-linking-and-harness-enforcement-are-four-separate-parts-d-etb11) owns harness enforcement, and its blocking turn-end hooks were deferred by `D-ETB13`.
