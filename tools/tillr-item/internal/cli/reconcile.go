@@ -19,7 +19,7 @@ func reconcileFace(args []string) int {
 	root := fs.String("root", ".", "the repository root to reconcile")
 	path := fs.String("store", "", "optional store to read carrying and landed items from (never created)")
 	command := fs.String("questions-cmd", "", "the Vantage index command as one command line (default: "+vantage.IndexCommandName(nil)+")")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseFlagsOptionalStore(fs, args); err != nil {
 		return fail(err)
 	}
 	ctx := context.Background()

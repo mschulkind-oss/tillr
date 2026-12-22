@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -34,7 +35,7 @@ func commentsFace(args []string) int {
 	vantage := fs.String("vantage", "", "the Vantage HTTP server URL")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	older := fs.Bool("older", false, "include pending comments predating the first intake")
-	if err := parseFlags(fs, args[1:]); err != nil {
+	if err := parseFlagsOptionalStore(fs, args[1:]); err != nil {
 		return fail(err)
 	}
 	config, err := settings.Read(*root)
@@ -161,7 +162,7 @@ func commentFace(args []string) int {
 	wait := fs.Bool("wait", false, "wait for settlement/delivery and print the reply summary")
 	timeout := fs.Duration("timeout", 5*time.Minute, "wait timeout when --wait is set")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseFlagsOptionalStore(fs, args); err != nil {
 		return fail(err)
 	}
 	if fs.NArg() != 0 {
@@ -344,6 +345,9 @@ func commentShowFace(args []string) int {
 			printHelp(fs)
 			return 0
 		}
+		return fail(item.Usagef("%v", err))
+	}
+	if err := storepath.Default(fs); err != nil {
 		return fail(item.Usagef("%v", err))
 	}
 	id := *itemID

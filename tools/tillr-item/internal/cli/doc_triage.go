@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 )
 
 // docTriageFace files one document triage: an item that runs doc-triage@v1 over the
@@ -33,6 +34,9 @@ func docTriageFace(args []string) (record.Envelope, int) {
 			printHelp(fs)
 			return record.Envelope{}, fail(errHelp)
 		}
+		return record.Envelope{}, fail(item.Usagef("%v", err))
+	}
+	if err := storepath.Require(fs); err != nil {
 		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
 	dest := item.Destination{To: *to, Before: *before, After: *after}

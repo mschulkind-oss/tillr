@@ -155,6 +155,10 @@ func TestLifecyclePositionalAndReasonWhy(t *testing.T) {
 }
 
 func TestListItemsUsageAndMissingStore(t *testing.T) {
+	// Run outside any repository: the checkout's own store must not answer for a missing --store.
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	t.Chdir(outside)
 	for _, args := range [][]string{{"list"}, {"list", "--store", "unused", "extra"}, {"list", "--unknown"}} {
 		if code, out := run(t, args...); code != 2 || len(out) != 0 {
 			t.Fatalf("%v exited %d: %s", args, code, out)

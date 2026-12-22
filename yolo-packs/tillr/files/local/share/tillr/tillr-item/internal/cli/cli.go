@@ -28,6 +28,7 @@ import (
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/storepath"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -443,7 +444,7 @@ func syncFace(args []string) int {
 		roadmaps = append(roadmaps, path)
 		return nil
 	})
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseFlagsOptionalStore(fs, args); err != nil {
 		return fail(err)
 	}
 	at := time.Now().UTC()
@@ -1528,6 +1529,9 @@ func editFace(args []string) (record.Envelope, int) {
 		}
 		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
+	if err := storepath.Require(fs); err != nil {
+		return record.Envelope{}, fail(item.Usagef("%v", err))
+	}
 	if *path == "" {
 		return record.Envelope{}, fail(item.Usagef("edit needs --store <path>"))
 	}
@@ -1789,14 +1793,25 @@ func newFlagSet(face string) *flag.FlagSet {
 	return fs
 }
 
-// parseFlags turns a flag error into the usage exit, with the diagnostic on stderr.
+// parseFlags turns a flag error into the usage exit, with the diagnostic on stderr. A
+// face that needs a store and got no --store takes the repository's store
+// (storepath.Require), and refuses naming the expected path when there is none.
 func parseFlags(fs *flag.FlagSet, args []string) error {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printHelp(fs)
-			return errHelp
-		}
-		return item.Usagef("%v", err)
+	if err := parseFlagsStore(fs, args, storepath.Require); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return item.Usagef("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
+// parseFlagsOptionalStore is parseFlags for a face whose store is optional or whose
+// --root fallback names the store (sync --check-plan, reconcile, comments): it takes the
+// repository's store when there is one and never refuses for a missing store.
+func parseFlagsOptionalStore(fs *flag.FlagSet, args []string) error {
+	if err := parseFlagsStore(fs, args, storepath.Default); err != nil {
+		return err
 	}
 	if fs.NArg() > 0 {
 		return item.Usagef("unexpected argument %q", fs.Arg(0))
@@ -1805,11 +1820,18 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 }
 
 func parseFlagsAllowPositional(fs *flag.FlagSet, args []string) error {
+	return parseFlagsStore(fs, args, storepath.Require)
+}
+
+func parseFlagsStore(fs *flag.FlagSet, args []string, store func(*flag.FlagSet) error) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(fs)
 			return errHelp
 		}
+		return item.Usagef("%v", err)
+	}
+	if err := store(fs); err != nil {
 		return item.Usagef("%v", err)
 	}
 	return nil
