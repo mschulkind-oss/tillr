@@ -2,9 +2,10 @@
 title: "Build plan: Exempt completed split parents from drain-resolved-elsewhere-after-run"
 author: "Agent"
 date: 2026-12-09
+updated: 2026-12-22
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-09
+stage: BUILT
+stage-since: 2026-12-22
 planning-actions: none
 tags: [tillr, watch, drain, splits, plan]
 summary: "Companion build plan for resolved-elsewhere-split-parent.md: expose item.split_parts_landed on the items watch projection, update drain-resolved-elsewhere-after-run.toml, sync pack mirrors, and add projection and rule tests."
@@ -20,6 +21,8 @@ vantage:
 # Build plan: Exempt completed split parents from `drain-resolved-elsewhere-after-run`
 
 Companion build plan for [Exempt completed split parents from `drain-resolved-elsewhere-after-run`](./resolved-elsewhere-split-parent.md) ([`D-TW-RESP1`](./resolved-elsewhere-split-parent.md#D-TW-RESP1)). Every task boundary, verification command, and criterion here is a designer decision (from a filed operator request), not an owner ruling, and the owner may overturn any of them.
+
+**Status:** All tasks are built by `71edb4b65dc9e17f983845c894fca75ff8d14d37` and verified at `3537bed9b836829a43a22f16795490721fc858ee` on 2026-12-22. This plan and its parent design are `stage: BUILT`; the targeted projection, shipped-rule, item-reader, and pack-sync commands recorded in the parent design all passed. No planning actions or build tasks remain.
 
 ---
 
