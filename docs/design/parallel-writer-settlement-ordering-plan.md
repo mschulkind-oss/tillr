@@ -2,21 +2,21 @@
 title: "Prevent premature lane release and unpinned sibling drops in parallel writer settlement - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-09
+updated: 2026-12-22
 planning-actions: none
 depends-on:
   - parallel-writer-settlement-ordering.md
-summary: "Surveyed at commit 571eea12bc08: single-commit build slice (pws1) fixing parallel-writer group settlement ownership, pin-before-passed ordering, and fail-loudly join pin resolution in tools/tillr-drain/drain, with deterministic regression tests and zero open-question waits."
+summary: "Revalidated at commit 91e69daa9f8993ab85c4a6c8056c3f832db6d0e8: single-commit build slice (pws1) fixing parallel-writer group settlement ownership, pin-before-passed ordering, and fail-loudly join pin resolution in tools/tillr-drain/drain, with deterministic regression tests and zero open-question waits."
 ---
 
 # Prevent premature lane release and unpinned sibling drops in parallel writer settlement - implementation plan
 
 **Design:** [`parallel-writer-settlement-ordering.md`](./parallel-writer-settlement-ordering.md)
-**Tree surveyed at:** `571eea12bc08` (2026-12-08)
+**Tree surveyed at:** `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` (revalidated 2026-12-22; original survey 2026-12-08)
 
-All decisions ([`D-PWS1`](./parallel-writer-settlement-ordering.md#D-PWS1)–[`D-PWS4`](./parallel-writer-settlement-ordering.md#D-PWS4)) are designer's decisions (synthesized from the filed request and code inspection), which the owner may overturn. Task `pws1` waits on zero open questions.
+All decisions ([`D-PWS1`](./parallel-writer-settlement-ordering.md#D-PWS1)–[`D-PWS4`](./parallel-writer-settlement-ordering.md#D-PWS4)) are designer's decisions (synthesized from the filed request and code inspection), which the owner may overturn. The 2026-12-22 dependency review found no contradiction with the later operating rulings or item-graph join contract, so the decisions, task shape, and zero-open-question wait remain settled.
 
-## Ground truth on HEAD (`571eea12bc08`)
+## Ground truth on HEAD (`91e69daa9f8993ab85c4a6c8056c3f832db6d0e8`)
 
 - **`tools/tillr-drain/internal/planner/types.go` (`ParallelNodes`):** clears `primary.Parallel = nil` on every returned element, so `len(d.Parallel) > 0` is always false when `settleParallelWriters` calls `settleNode` on each element.
 - **`tools/tillr-drain/drain/parallel.go` (`settleParallelWriters`):** iterates `for i, node := range nodes` calling `l.settleNode(...)`, then checks `allPassed` and calls `l.nextWorkflowNode` + `l.advanceNode` (or `l.markExamined` / `l.finishWorkflow`).

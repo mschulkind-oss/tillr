@@ -3,7 +3,7 @@ title: "Prevent premature lane release and unpinned sibling drops in parallel wr
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-22
 tags:
   - tillr
   - drain
@@ -20,7 +20,7 @@ vantage:
 
 # Prevent premature lane release and unpinned sibling drops in parallel writer settlement
 
-**Status:** 2026-12-09. Decided; implementation has not started. Evidence verified at `571eea12bc08`. [`D-PWS1`](#D-PWS1) through [`D-PWS4`](#D-PWS4) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed investigation request and code inspection), not owner rulings; the owner may overturn any of them. The single implementation task `pws1` lives in [`parallel-writer-settlement-ordering-plan.md`](./parallel-writer-settlement-ordering-plan.md).
+**Status:** 2026-12-22. Decided and revalidated; implementation has not started. Source inspection at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` still exhibits all three defects. The later [operating rulings](../reference/operating-rulings.md) and the [item-graph join contract](./tillr-graph-is-the-path.md#38-concurrent-writers-checkouts-and-the-join) agree with this design: settlement must expose a passed sibling only after its durable pin exists, join must consume every incoming writer, and no silent fallback is permitted. No dependency change requires a new open question or changes the implementation scope. [`D-PWS1`](#D-PWS1) through [`D-PWS4`](#D-PWS4) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed investigation request and code inspection), not owner rulings; the owner may overturn any of them. The single implementation task `pws1` lives in [`parallel-writer-settlement-ordering-plan.md`](./parallel-writer-settlement-ordering-plan.md).
 
 > **In short.** `settleParallelWriters` iterates over `ParallelNodes(d)`, which clears `.Parallel` on every element, turning `settleNodeFormat`'s group guard into dead code. As a result, settling the first parallel writer prematurely releases the lane and wakes the scheduler before the second writer is pinned, while `runJoinStage` silently drops any sibling whose `NodePinRef` is missing - letting an incomplete commit pass verification and land.
 
@@ -40,7 +40,7 @@ vantage:
 
 ## 1. Diagnosis
 
-Verified on `571eea12bc08` on 2026-12-08 across [`tools/tillr-drain/internal/planner/types.go`](../../tools/tillr-drain/internal/planner/types.go), [`tools/tillr-drain/drain/parallel.go`](../../tools/tillr-drain/drain/parallel.go), [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go), and [`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go):
+Originally diagnosed on 2026-12-08 and revalidated by source inspection at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` on 2026-12-22 across [`tools/tillr-drain/internal/planner/types.go`](../../tools/tillr-drain/internal/planner/types.go), [`tools/tillr-drain/drain/parallel.go`](../../tools/tillr-drain/drain/parallel.go), [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go), and [`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go):
 
 1. **Dead group-settlement guard causes premature `markExamined` and duplicate `advanceNode`.**
    - `ParallelNodes(d)` in [`tools/tillr-drain/internal/planner/types.go`](../../tools/tillr-drain/internal/planner/types.go) copies `primary := d`, sets `primary.Parallel = nil`, and returns `append([]Decision{primary}, d.Parallel...)`. Every element therefore has `len(node.Parallel) == 0`.
@@ -117,7 +117,7 @@ Verified on `571eea12bc08` on 2026-12-08 across [`tools/tillr-drain/internal/pla
 
 ## 4. Decision Ledger
 
-All entries below are **designer's decisions** (synthesized from the filed investigation request and code inspection at `571eea12bc08` on 2026-12-08), not owner rulings. The owner may overturn any entry.
+All entries below are **designer's decisions** (synthesized from the filed investigation request and 2026-12-08 code inspection, then revalidated at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` on 2026-12-22), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Rejected alternative | Provenance | Basis |
 | :--- | :--- | :--- | :--- | :--- |
