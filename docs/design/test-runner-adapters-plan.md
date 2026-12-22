@@ -3,7 +3,7 @@ title: "Implementation plan: test runner adapters across tillr"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 planning-actions: none
 tags:
   - tillr
@@ -14,7 +14,7 @@ tags:
   - testing
   - plan
 summary: "Seven ordered build tasks (`tra1` through `tra7`) implementing `docs/design/test-runner-adapters.md` - wire contract and CLI (`tra1`), built-in `go-test` adapter (`tra2`), built-in `vitest` adapter (`tra3`), check-declaration migration (`tra4`), `tillr-drain` and `tillr-loop` structured-report integration (`tra5`), structured `test_selection` on items (`tra6`), and mechanical item `verify` plus verifier-less split closing checks (`tra7`) - all unheld under settled `OQ-TRA1`–`OQ-TRA3` Option A."
-next: "Dispatch `tra1` through `tra7` in order (`tra1` -> `tra2` -> `tra3` -> `tra4` -> `tra5` -> `tra6` -> `tra7`)."
+next: "Finish the remaining `tra1` criteria, then dispatch `tra2` through `tra7` in order; no task waits on an owner question."
 depends-on:
   - test-runner-adapters.md
   - landing-principles.md
@@ -26,9 +26,7 @@ vantage:
 
 # Implementation plan: test runner adapters across tillr
 
-**Design stamped at:** `9265d8650221617cc42f7f674d7f35e6bbe600dd`
-
-**Status:** Companion implementation plan for [`test-runner-adapters.md`](./test-runner-adapters.md) ([Section 6](./test-runner-adapters.md#6-build-slices-smallest-useful-first)). All three open questions ([`OQ-TRA1`](./test-runner-adapters.md#OQ-TRA1), [`OQ-TRA2`](./test-runner-adapters.md#OQ-TRA2), and [`OQ-TRA3`](./test-runner-adapters.md#OQ-TRA3)) are settled on **Option A** in the parent design's [Decision Ledger](./test-runner-adapters.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions, owner may overturn), so every task carries `Waits on questions: none`.
+**Status:** Companion implementation plan for [`test-runner-adapters.md`](./test-runner-adapters.md) ([Section 6](./test-runner-adapters.md#6-build-slices-smallest-useful-first)). [`OQ-TRA1`](./test-runner-adapters.md#OQ-TRA1), [`OQ-TRA2`](./test-runner-adapters.md#OQ-TRA2), and [`OQ-TRA3`](./test-runner-adapters.md#OQ-TRA3) are settled on **Option A** in the parent design's [Decision Ledger](./test-runner-adapters.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); designer's decisions, owner may overturn), so every task carries `Waits on questions: none`. The wire schemas, `TestID` keying, exit code `6`, and contract examples from `tra1.c1` landed in `33262f44`; `tra1.c2`–`c3` and Tasks `tra2`–`tra7` remain.
 
 > **In short.** Seven ordered build slices (`tra1` -> `tra2` -> `tra3` -> `tra4` -> `tra5` -> `tra6` -> `tra7`) introduce the `gate.adapter.*` (`record_version: 1`) contract and built-in `go-test` and `vitest` adapters inside `tillr-gate` before migrating `tools/gate/checks/*.json` (`D-GR32`), then switch `tillr-drain`, `tillr-loop`, and `tillr-item` onto structured `test_report_ref`, `tillr-gate test-run`, and persisted `test_selection`.
 
@@ -113,8 +111,8 @@ vantage:
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./store && go -C tools/tillr-item test -timeout 60s ./... && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'`
 - **Criteria:**
-  - **c1:** Add a [`tools/tillr/store/`](../../tools/tillr/store/) migration and [`tools/tillr-item/`](../../tools/tillr-item/) support (`--test-selection`, `item.show`) to persist optional structured `test_selection` (`[]TestSelectionEntry{check_id, tests []TestID, prove_disabled}`) on items ([`D-TRA6`](./test-runner-adapters.md#D-TRA6)).
-  - **c2:** Populate `test_selection` in [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) (`routeTrunkFixer`) and [`tools/tillr-drain/drain/flaky_repair.go`](../../tools/tillr-drain/drain/flaky_repair.go) (`sweepDisabledMarkers`), rendering exact `tillr-gate test-run` reproduction commands in worker briefs.
+  - **c1:** Add a [`tools/tillr/store/`](../../tools/tillr/store/) migration and [`tools/tillr-item/`](../../tools/tillr-item/) support (`--test-selection`, `item.show`) to persist optional structured `test_selection` (`[]TestSelectionEntry{check_id, tests []TestID}`) on items ([`D-TRA6`](./test-runner-adapters.md#D-TRA6)).
+  - **c2:** Populate `test_selection` from trunk-proof repair filing, tracked-disabled-list sync, and `routeTrunkFixer` in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/), rendering exact `tillr-gate test-run` reproduction commands in worker briefs.
   - **c3:** Update `holdForOpenTestFix` in [`tools/tillr-drain/drain/test_fix_hold.go`](../../tools/tillr-drain/drain/test_fix_hold.go) and `linkMatchingOpenFixers` in [`tools/tillr-drain/drain/heavy_link.go`](../../tools/tillr-drain/drain/heavy_link.go) to match exact canonical `TestID`s against open items' `test_selection` instead of `.log` regexes and English prose; verify `TestArchitecture` passes and run `just format` and `just pack-sync`.
 
 ### Task tra7: Mechanical test_selection execution in verify and verifier-less split closing checks
