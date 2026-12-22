@@ -887,6 +887,103 @@ func TestLandingCallReplayRejectsChangedHeadOrBase(t *testing.T) {
 	}
 }
 
+func TestLandingCallReplayHoldsNoChangeWithoutRebaseReceipt(t *testing.T) {
+	ctx := context.Background()
+	steps := &singleWorkerNoChangeSteps{callSuspend: true}
+	f, l := setupSingleWorkerNoChange(t, ctx, steps, run.EndingCallSuspends)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.build = BuildStamp{Revision: "before-restart", Digest: "before-restart"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: %v, %v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{p.decision}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage: %v (len=%d)", err, len(staged))
+	}
+	d := staged[0]
+	rec, _, err := steps.Run(ctx, *d.RunRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The fc4dfae20a part's call and HEAD match after an in-run fast-forward,
+	// but both staged base pins still name the old commit and the receipt is absent.
+	target := l.laneTarget(d.LaneID)
+	writeForkFile(t, filepath.Join(f.root, "trunk-change.txt"), "already on trunk\n")
+	runGit(t, f.root, "add", "trunk-change.txt")
+	runGit(t, f.root, "commit", "-qm", "advance trunk during the run")
+	head := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, target, "merge", "--ff-only", head)
+	offer := landingOffer{
+		CallID: "toolu_01CAUcera1SFSGfthewwKzxo", Tool: "no_change", Base: head,
+		Finding: &landingOfferFinding{Cause: "criterion already met", Evidence: "focused guard test passed on the rebased tip", WhyNoChange: "the exemption already exists"},
+	}
+	offerPath := filepath.Join(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID), landingOfferFile)
+	if err := writeLandingArtifact(filepath.Dir(offerPath), landingOfferFile, offer); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(offerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	graphPass(t, l, &LoopResult{})
+	assertHeld := func() {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault := faults[d.ItemID]
+			if fault.Reason != ReasonCandidateMismatch || fault.RunID != rec.RunID || fault.HeadSHA != head {
+				t.Fatalf("fault = %+v, want the original run held for a candidate mismatch", fault)
+			}
+			for _, want := range []string{offer.CallID, "staged base " + base, "HEAD " + head, "whale"} {
+				if !strings.Contains(fault.Detail, want) {
+					t.Fatalf("fault detail = %q, missing %q", fault.Detail, want)
+				}
+			}
+			var holds, settled, exams int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, itemFaultKind, d.ItemID).Scan(&holds); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_id=? OR kind=?`, offer.CallID, noChangeKind).Scan(&settled); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, examinationClaimedKind, rec.RunID).Scan(&exams); err != nil {
+				return err
+			}
+			if holds != 1 || settled != 0 || exams != 1 {
+				t.Fatalf("hold events=%d, call or no_change events=%d, examination claims=%d; want one examination, one hold and no settlement", holds, settled, exams)
+			}
+			return nil
+		})
+	}
+	assertHeld()
+
+	unknown := filepath.Join(target, "unknown.txt")
+	writeForkFile(t, unknown, "keep this edit\n")
+	next := replaceGraphLoop(t, f, l, steps)
+	next.build = BuildStamp{Revision: "after-restart", Digest: "after-restart"}
+	if err := next.releasePreUpgradeSettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	graphPass(t, next, &LoopResult{})
+	assertHeld()
+	if raw, err := os.ReadFile(unknown); err != nil || string(raw) != "keep this edit\n" {
+		t.Fatalf("unknown edit = %q, %v", raw, err)
+	}
+	if raw, err := os.ReadFile(offerPath); err != nil || !bytes.Equal(raw, original) {
+		t.Fatalf("original offer changed: %q, %v", raw, err)
+	}
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != head || l.laneFile(d.LaneID, BaseSHAFile) != base || steps.runs != 1 {
+		t.Fatalf("restart changed worktree or dispatched a replacement: HEAD=%s staged base=%s runs=%d", got, l.laneFile(d.LaneID, BaseSHAFile), steps.runs)
+	}
+}
+
 func TestLandingCallAnswersJudgeAndRevertFromTheirDurableRecords(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{"judge", "reverted"} {
