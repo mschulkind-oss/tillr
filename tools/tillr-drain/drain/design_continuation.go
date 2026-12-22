@@ -31,9 +31,6 @@ func (l *Loop) prepareDesignContinuation(ctx context.Context, r *store.Reader, d
 	if err != nil {
 		return err
 	}
-	if !sameLane && !isExpressLane(work.Decision.LaneID) && (rec == nil || !designInterrupted(work, ClassifyAttempt(*rec, logTail(rec.ArtifactRefs)), rec.EndCause)) {
-		return Internalf("design continuation of %s was offered a different lane", origin)
-	}
 	d.DesignContinuationFrom = origin
 	var session string
 	if sameLane {
