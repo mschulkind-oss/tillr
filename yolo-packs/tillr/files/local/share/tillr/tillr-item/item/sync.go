@@ -1106,6 +1106,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		if !b.parked {
 			desired.RoadmapMilestone = b.milestone
 		}
+		desired.Topics = withMilestoneTopic(b.payload.Topics, desired.RoadmapMilestone)
 		var stored itemPayload
 		found := false
 		if r != nil {
@@ -1150,6 +1151,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		park := stored.State == "in-queue" && b.parked && d.HasState("not-started")
 		if in.Partial || (stored.State != d.Ready && !unpark) {
 			desired.RoadmapMilestone = stored.RoadmapMilestone
+			desired.Topics = withMilestoneTopic(b.payload.Topics, desired.RoadmapMilestone)
 		}
 		field := syncDefinitionDiff(desired, stored)
 		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone
@@ -1167,6 +1169,9 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 				}
 			}
 		}
+		// Routing is not part of the frozen definition: compare the block's own topics with the
+		// stored milestone's slug, so a milestone move alone does not freeze topics.
+		withoutClaims.Topics = withMilestoneTopic(b.payload.Topics, stored.RoadmapMilestone)
 		if judged := judgedCriterion(stored); judged != "" && syncDefinitionDiff(withoutClaims, stored) != "" {
 			report.Frozen = append(report.Frozen, note(b, "definition-frozen",
 				fmt.Sprintf("the block's %s differs from the store's, and criterion %q already carries the state %q, so the stored definition stands: a presented criterion is not rewritten", field, judged, criterionState(stored, judged))))
@@ -1178,6 +1183,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			m := desired.RoadmapMilestone
 			desired = stored
 			desired.RoadmapMilestone = m
+			desired.Topics = withMilestoneTopic(stored.Topics, m)
 		}
 		if finished(stored.State) && stored.State != d.Closed {
 			report.Frozen = append(report.Frozen, note(b, "state-terminal",

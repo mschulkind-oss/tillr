@@ -244,3 +244,33 @@ func TestTopicSharedDocumentDropKeepsClassifyRow(t *testing.T) {
 		t.Fatalf("topics after document drop %v", got)
 	}
 }
+
+// A roadmap-synced item inherits its document's tags, its epic, and the ASCII slug of its
+// finalized milestone; a milestone heading with punctuation and non-ASCII letters still slugs.
+func TestTopicsInheritEpicAndMilestoneFromRoadmap(t *testing.T) {
+	s := syncStore(t)
+	work := "---\ntags:\n  - context-routing\nepic: precomputed-context\n---\n\n" + goodBlock
+	runSync(t, s, "", doc("docs/work.md", work), doc("docs/roadmap.md", "## Wave 1: Précomputed context & turns\n[Work](work.md)\n"))
+	want := []string{"context-routing", "precomputed-context", "wave-1-pr-computed-context-turns"}
+	if got := readItemTopics(t, s, "item-build-thing"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("inherited topics %v, want %v", got, want)
+	}
+}
+
+// A resync replaces only document-sourced rows: a classify-sourced topic survives a document
+// that drops its milestone and epic.
+func TestTopicResyncKeepsClassifyWhenMilestoneRemoved(t *testing.T) {
+	ctx := context.Background()
+	s := syncStore(t)
+	work := "---\nepic: e1\n---\n\n" + goodBlock
+	runSync(t, s, "", doc("docs/work.md", work), doc("docs/roadmap.md", "## Core\n[Work](work.md)\n"))
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.RecordItemTopics(ctx, tx, "item-build-thing", item.TopicSourceClassify, []string{"classify-only"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runSync(t, s, "", doc("docs/work.md", goodBlock), doc("docs/roadmap.md", "## Icebox\n[Work](work.md)\n"))
+	if got := readItemTopics(t, s, "item-build-thing"); !reflect.DeepEqual(got, []string{"classify-only"}) {
+		t.Fatalf("topics after resync %v", got)
+	}
+}

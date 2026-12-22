@@ -241,6 +241,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		if !partialNoRoadmap && !parkedOnly {
 			desired.RoadmapMilestone = rd.milestoneByTarget[parent]
 		}
+		desired.Topics = withMilestoneTopic(t.payload.Topics, desired.RoadmapMilestone)
 		st, exists := held[id]
 		if exists && finished(st.state) {
 			out.unchanged = append(out.unchanged, id)
@@ -277,6 +278,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		unpark := !partialNoRoadmap && stored.State == lc.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
 		if partialNoRoadmap {
 			desired.RoadmapMilestone = stored.RoadmapMilestone
+			desired.Topics = withMilestoneTopic(t.payload.Topics, desired.RoadmapMilestone)
 		}
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
 		// An operator's explicit seat (tillr-item edit --seat) is stored state the plan does not
@@ -293,7 +295,12 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			out.unchanged = append(out.unchanged, id)
 			continue
 		}
-		if judged := judgedCriterion(stored); judged != "" && field != "" {
+		// Routing is not part of the frozen definition: judge the plan's own topics against the
+		// stored milestone's slug, so a milestone move alone does not freeze topics.
+		frozenDesired := desired
+		frozenDesired.Topics = withMilestoneTopic(t.payload.Topics, stored.RoadmapMilestone)
+		if judged := judgedCriterion(stored); judged != "" && definitionDiff(frozenDesired, stored) != "" {
+			field := definitionDiff(frozenDesired, stored)
 			out.frozen = append(out.frozen, SyncNote{File: pt.file(), Heading: t.heading, Line: t.line, ItemID: id, Rule: "definition-frozen",
 				Message: fmt.Sprintf("the plan's %s differs from the store's, and criterion %q already carries the state %q, so the stored definition stands: a presented criterion is not rewritten", field, judged, criterionState(stored, judged))})
 			if !park && !unpark && !milestoneChanged {
@@ -302,6 +309,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			m := desired.RoadmapMilestone
 			desired = stored
 			desired.RoadmapMilestone = m
+			desired.Topics = withMilestoneTopic(stored.Topics, m)
 		}
 		desired.State, desired.Rank = stored.State, stored.Rank
 		var wait *WaitingOn

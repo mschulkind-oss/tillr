@@ -28,9 +28,40 @@ func sameTopicValues(a, b *[]string) bool {
 	return slices.Equal(*a, *b)
 }
 
+// documentTopics answers a document's inherited topics: its frontmatter tags and epic.
 func documentTopics(content []byte) (*[]string, error) {
-	values, _ := frontmatterValues(content, "tags")
-	normalized, err := NormalizeTopics(values)
+	return inheritedTopics(content)
+}
+
+// frontmatterTopicValues answers a document's frontmatter tags and epic, blank entries dropped.
+func frontmatterTopicValues(content []byte) []string {
+	var values []string
+	for _, key := range []string{"tags", "epic"} {
+		v, _ := frontmatterValues(content, key)
+		for _, t := range v {
+			if strings.TrimSpace(t) != "" {
+				values = append(values, t)
+			}
+		}
+	}
+	return values
+}
+
+// inheritedTopics answers a document's frontmatter tags and epic plus the given slugs, with
+// blank slugs dropped. The union is normalized like any other tag set and never nil.
+func inheritedTopics(content []byte, slugs ...string) (*[]string, error) {
+	return normalizeTopicSet(append(frontmatterTopicValues(content), slugs...))
+}
+
+// normalizeTopicSet normalizes a union of tags after dropping blank entries. It never answers nil.
+func normalizeTopicSet(values []string) (*[]string, error) {
+	var kept []string
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			kept = append(kept, v)
+		}
+	}
+	normalized, err := NormalizeTopics(kept)
 	if err != nil {
 		return nil, err
 	}
@@ -38,6 +69,43 @@ func documentTopics(content []byte) (*[]string, error) {
 		normalized = []string{}
 	}
 	return &normalized, nil
+}
+
+// milestoneSlug is the ASCII topic slug of a roadmap milestone heading: every run of characters
+// outside a-z and 0-9 becomes one hyphen. Empty for no milestone.
+func milestoneSlug(milestone string) string {
+	return strings.Trim(reconcileSlugRun.ReplaceAllString(strings.ToLower(milestone), "-"), "-")
+}
+
+// withMilestoneTopic answers topics with a milestone's slug merged in. It never mutates topics.
+// A nil topics pointer, or an empty slug, answers topics unchanged.
+func withMilestoneTopic(topics *[]string, milestone string) *[]string {
+	slug := milestoneSlug(milestone)
+	if topics == nil || slug == "" {
+		return topics
+	}
+	merged, err := normalizeTopicSet(append(append([]string{}, *topics...), slug))
+	if err != nil {
+		return topics
+	}
+	return merged
+}
+
+// companionTopics answers a companion plan task's inherited topics: the plan's tags and epic, its
+// design's tags and epic when the design is present, and the design's slug. The sync merges the
+// milestone slug, which only the sync knows once the milestone is finalized.
+func companionTopics(plan SyncDocument, byPath map[string]SyncDocument, parent string) (*[]string, error) {
+	values := frontmatterTopicValues(plan.Content)
+	if doc, ok := byPath[parent]; ok {
+		values = append(values, frontmatterTopicValues(doc.Content)...)
+	}
+	return normalizeTopicSet(append(values, companionSlug(parent)))
+}
+
+// designTopics answers a design doc's topics: its tags and epic, its design slug, and the linked
+// roadmap milestone slug when one is named.
+func designTopics(content []byte, target, milestone string) (*[]string, error) {
+	return inheritedTopics(content, companionSlug(target), milestoneSlug(milestone))
 }
 
 // NormalizeTopics trims, validates, deduplicates and sorts topic tags. It answers nil for

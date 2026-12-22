@@ -1137,6 +1137,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			next := stored
 			next.Seat = desired.seat
 			next.RoadmapMilestone = rd.milestoneByTarget[target]
+			reopenTopics, topicErr := designTopics(byPath[target].Content, target, next.RoadmapMilestone)
+			if topicErr != nil {
+				return out, topicErr
+			}
+			next.Topics = reopenTopics
 			next.State = desired.state
 			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
@@ -1174,7 +1179,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			return out, err
 		}
 		milestone := rd.milestoneByTarget[target]
-		topics, topicErr := documentTopics(byPath[target].Content)
+		topics, topicErr := designTopics(byPath[target].Content, target, milestone)
 		if topicErr != nil {
 			return out, topicErr
 		}
@@ -1255,7 +1260,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		})
 
 		if !exists {
-			topics, topicErr := documentTopics(byPath[target].Content)
+			topics, topicErr := designTopics(byPath[target].Content, target, rd.milestoneByTarget[target])
 			if topicErr != nil {
 				return out, topicErr
 			}
@@ -1319,6 +1324,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			next := stored
 			next.Seat = desired.seat
 			next.RoadmapMilestone = rd.milestoneByTarget[target]
+			reopenTopics, topicErr := designTopics(byPath[target].Content, target, next.RoadmapMilestone)
+			if topicErr != nil {
+				return out, topicErr
+			}
+			next.Topics = reopenTopics
 			next.State = desired.state
 			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
@@ -1355,7 +1365,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if parkedOnly {
 			milestone = ""
 		}
-		topics, topicErr := documentTopics(byPath[target].Content)
+		topics, topicErr := designTopics(byPath[target].Content, target, milestone)
 		if topicErr != nil {
 			return out, topicErr
 		}
@@ -1538,7 +1548,7 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			continue
 		}
 
-		topics, topicErr := documentTopics(rd.byPath[target].Content)
+		topics, topicErr := designTopics(rd.byPath[target].Content, target, rd.milestoneByTarget[target])
 		if topicErr != nil {
 			return topicErr
 		}
@@ -1666,7 +1676,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return SyncReport{}, err
 	}
 	if !found {
-		topics, topicErr := documentTopics(content)
+		topics, topicErr := designTopics(content, target, "")
 		if topicErr != nil {
 			return SyncReport{}, topicErr
 		}
@@ -1821,7 +1831,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if err != nil {
 		return SyncReport{}, err
 	}
-	topics, topicErr := documentTopics(content)
+	topics, topicErr := designTopics(content, target, "")
 	if topicErr != nil {
 		return SyncReport{}, topicErr
 	}
