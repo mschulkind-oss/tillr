@@ -74,6 +74,13 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		}
 		return nil
 	}
+	if face == "settle" && outcome == watch.OutcomeNoChange {
+		for _, name := range []string{"item", "link-kind", "repo", "commit", "ref", "reason"} {
+			if set[name] {
+				return refuseEpisodeOptions(ctx, tgt, operands, usagef("--%s is not accepted with --outcome no-change", name))
+			}
+		}
+	}
 	settleOpts := watch.SettleOptions{
 		By:       by,
 		Outcome:  outcome,

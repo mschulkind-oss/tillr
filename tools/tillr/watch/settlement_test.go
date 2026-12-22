@@ -818,5 +818,12 @@ func TestSettleNoChange(t *testing.T) {
 				t.Fatalf("in-memory settled payload unexpectedly contains item_id: %s", string(ev.payload))
 			}
 		}
+		st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Alerts) != 1 || st.Alerts[0].Outcome != OutcomeNoChange || st.Alerts[0].SettledBy != "op" || st.Alerts[0].ItemID != nil {
+			t.Fatalf("in-memory ReadStatus alerts = %+v, want outcome=no-change settled_by=op and no item", st.Alerts)
+		}
 	})
 }

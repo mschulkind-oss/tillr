@@ -731,6 +731,10 @@ func (m *memoryState) readStatusInto(s *Status, rules []Rule, opts StatusOptions
 			v := ep.trackingItemID.String
 			alert.ItemID = &v
 		}
+		if ep.settlementState == "settled" && ep.outcome.Valid && ep.outcome.String == OutcomeNoChange {
+			alert.Outcome = OutcomeNoChange
+			alert.SettledBy = ep.settledBy.String
+		}
 		s.Alerts = append(s.Alerts, alert)
 	}
 	for _, handle := range slices.Sorted(maps.Keys(m.owners)) {

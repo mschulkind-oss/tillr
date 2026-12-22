@@ -151,6 +151,12 @@ func TestWatchCLISettleNoChange(t *testing.T) {
 		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--link-kind", "filed"},
 		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--reason", "benign"},
 		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--ref", "pr#1"},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--item", ""},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--link-kind", ""},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--repo", ""},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--commit", ""},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--reason", ""},
+		{"--outcome", "no-change", "--cause", "transient load", "--evidence", "host log", "--ref", ""},
 	} {
 		c, _, e := invoke(append([]string{"settle", alertID, "--by", "op"}, bad...)...)
 		if c == 0 || e == "" {
