@@ -1133,3 +1133,315 @@ func TestSettleWorkflowOwnerQuestionSiblingObjector(t *testing.T) {
 		t.Fatalf("sibling ObjectorHeadSHA caused false refusal: %q", detail)
 	}
 }
+
+// staleObjectorDecision is a fresh eligible conflict-answer decision for item-a whose
+// objector head is objector and whose last take-in is last, staged against trunk tip.
+func staleObjectorDecision(f refusalLoopFixture, objector, last string) Decision {
+	wf := &Workflow{
+		Name: "conflict-answer", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "answer", Kind: "agent", Seat: "design", Access: "write"},
+			{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
+		},
+	}
+	return Decision{
+		Action: ActionDispatch, ItemID: "item-a", LaneID: "lane-1", Workflow: wf, NodeIndex: 0,
+		Attempt: 2, Reason: ReasonConflictDesign, ConflictID: "conflict-item-a",
+		BlockConflict: &item.Conflict{
+			ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a1",
+			Text: "needs design clarification", Status: "raised", WaitingOn: "design",
+			ObjectorHeadSHA: objector, LastTakeInSHA: last,
+		},
+		RunRequest: &run.Request{
+			RunID: "run-item-a-a2-n1", ItemID: "item-a", LaneID: "lane-1",
+			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+		},
+	}
+}
+
+// staleObjectorStage records the raised conflict and the dispatch claim, then stages d.
+func staleObjectorStage(t *testing.T, f refusalLoopFixture, l *Loop, d Decision, tip string) ([]Decision, error) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: tip}, l.cfg.Now())
+	})
+	return l.stageDispatches(context.Background(), []Decision{d}, tip, &LoopResult{})
+}
+
+// offTrunkCommit commits file on a detached side head of base and returns that head; the
+// trunk branch stays where it was, so the head is not contained in trunk.
+func offTrunkCommit(t *testing.T, root, base, file, content string) string {
+	t.Helper()
+	cur := runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD")
+	runGit(t, root, "checkout", "-q", "--detach", base)
+	writeForkFile(t, filepath.Join(root, file), content)
+	runGit(t, root, "add", file)
+	runGit(t, root, "commit", "-qm", "side: "+file)
+	sha := runGit(t, root, "rev-parse", "HEAD")
+	runGit(t, root, "checkout", "-q", cur)
+	return sha
+}
+
+func TestStageDispatchesConflictAnswerAtOrContainedInTrunk(t *testing.T) {
+	for _, tc := range []string{"equal", "contained"} {
+		t.Run(tc, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, true)
+			l.cfg.Lanes = []string{"lane-1"}
+			t0 := runGit(t, f.root, "rev-parse", TrunkRef)
+			writeForkFile(t, filepath.Join(f.root, "step1.txt"), "step 1\n")
+			runGit(t, f.root, "add", "step1.txt")
+			runGit(t, f.root, "commit", "-qm", "chore: step 1")
+			objector := runGit(t, f.root, "rev-parse", TrunkRef)
+			writeForkFile(t, filepath.Join(f.root, "step2.txt"), "step 2\n")
+			runGit(t, f.root, "add", "step2.txt")
+			runGit(t, f.root, "commit", "-qm", "chore: step 2")
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			if tc == "equal" {
+				objector = tip
+			}
+			staged, err := staleObjectorStage(t, f, l, staleObjectorDecision(f, objector, t0), tip)
+			if err != nil || len(staged) != 1 {
+				t.Fatalf("stageDispatches = (%d, %v), want one staged decision", len(staged), err)
+			}
+			if !staged[0].ConflictAnswerOnTrunk {
+				t.Fatal("want ConflictAnswerOnTrunk for a trunk-contained objector head")
+			}
+			if got := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"); got != tip {
+				t.Fatalf("lane HEAD = %s, want trunk tip %s", got, tip)
+			}
+		})
+	}
+}
+
+func TestStageDispatchesConflictAnswerDonorPredatesLandedTrunkUpdate(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	objector := offTrunkCommit(t, f.root, base, "side.txt", "side work\n")
+	writeForkFile(t, filepath.Join(f.root, "plan.md"), "<!-- tillr: item id=\"item-a\" paths=\"tools/\" -->\n\nDefinition of item-a.\n")
+	runGit(t, f.root, "add", "plan.md")
+	runGit(t, f.root, "commit", "-qm", "docs: trunk adds the body source")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'plan.md' WHERE item_id = 'item-a'`)
+		return err
+	})
+	staged, err := staleObjectorStage(t, f, l, staleObjectorDecision(f, objector, base), tip)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%d, %v), want one staged decision", len(staged), err)
+	}
+	if !staged[0].ConflictAnswerOnTrunk {
+		t.Fatal("want ConflictAnswerOnTrunk for a donor predating a landed trunk update")
+	}
+	if got := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("lane HEAD = %s, want trunk tip %s", got, tip)
+	}
+}
+
+func TestStageDispatchesConflictAnswerKeepsCurrentObjectorHead(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	objector := offTrunkCommit(t, f.root, base, "side.txt", "side work\n")
+	writeForkFile(t, filepath.Join(f.root, "other.txt"), "unrelated\n")
+	runGit(t, f.root, "add", "other.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: unrelated trunk commit")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	kept := staleObjectorDecision(f, objector, base)
+	kept.NodeBaseSHA = objector
+	staged, err := staleObjectorStage(t, f, l, kept, tip)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%d, %v), want one staged decision", len(staged), err)
+	}
+	if staged[0].ConflictAnswerOnTrunk {
+		t.Fatal("a current donor must not be sent to trunk")
+	}
+}
+
+func TestStageDispatchesConflictAnswerNoBuildCommitUsesSkipPath(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	writeForkFile(t, filepath.Join(f.root, "other.txt"), "unrelated\n")
+	runGit(t, f.root, "add", "other.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: unrelated trunk commit")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	staged, err := staleObjectorStage(t, f, l, staleObjectorDecision(f, base, base), tip)
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%d, %v), want one staged decision", len(staged), err)
+	}
+	if got := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("lane HEAD = %s, want trunk tip %s", got, tip)
+	}
+}
+
+// onePlannerPass runs one planner pass and answers its result.
+func onePlannerPass(ctx context.Context, l *Loop) (LoopResult, error) {
+	var res LoopResult
+	_, err := l.pass(ctx, &res)
+	return res, err
+}
+
+// staleLookupFixture builds item-a with a trunk that has moved past base, and returns the
+// fixture, the loop, base, and the trunk tip.
+func staleLookupFixture(t *testing.T) (refusalLoopFixture, *Loop, string, string) {
+	t.Helper()
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	writeForkFile(t, filepath.Join(f.root, "other.txt"), "unrelated\n")
+	runGit(t, f.root, "add", "other.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: unrelated trunk commit")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	return f, l, base, tip
+}
+
+const staleLookupBogus = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+
+// recordStaleLookupConflict records item-a's raised design conflict with the given heads.
+func recordStaleLookupConflict(t *testing.T, f refusalLoopFixture, l *Loop, objector, last string) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		c := item.Conflict{ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a1", Text: "needs design clarification", Status: "raised", WaitingOn: "design", ObjectorHeadSHA: objector, LastTakeInSHA: last}
+		return item.RecordConflict(tx, c, l.cfg.Now().UTC())
+	})
+}
+
+// TestStageDispatchesConflictAnswerLookupErrorHoldsUntilExplicitRecovery is the three-pass
+// regression. Pass 1 faults on a Check 1 or Check 2 lookup error and stages nothing. Pass 2 is
+// a real planner pass that dispatches nothing while the fault is active. Recovery is the
+// unstarted stage-failed run's retry or clear-fault; the cause is repaired in the conflict
+// record. Pass 3 is again a real planner pass and must dispatch design.
+func TestStageDispatchesConflictAnswerLookupErrorHoldsUntilExplicitRecovery(t *testing.T) {
+	for _, lookup := range []string{"check1", "check2"} {
+		for _, recovery := range []string{"retry", "clear-fault"} {
+			t.Run(lookup+"/"+recovery, func(t *testing.T) {
+				ctx := context.Background()
+				f, l, base, tip := staleLookupFixture(t)
+				const wantRun = "run-item-a-a2-n1"
+				objector, last := staleLookupBogus, base
+				if lookup == "check2" {
+					// Check 1 passes (a real off-trunk head); Check 2 fails on the unresolvable donor base.
+					objector = offTrunkCommit(t, f.root, base, "side.txt", "side work\n")
+					last = staleLookupBogus
+				}
+
+				// Pass 1: nothing stages; the claim is retracted and a classified fault is durable.
+				staged, err := staleObjectorStage(t, f, l, staleObjectorDecision(f, objector, last), tip)
+				if err != nil {
+					t.Fatalf("pass 1 stageDispatches: %v", err)
+				}
+				if len(staged) != 0 {
+					t.Fatalf("pass 1 staged %d decisions, want none", len(staged))
+				}
+				var fault ItemFault
+				fixtureRead(t, f, func(r *store.Reader) error {
+					faults, err := ReadItemFaults(r)
+					fault = faults["item-a"]
+					return err
+				})
+				if fault.Reason != ReasonStageFailed || fault.ItemID != "item-a" || fault.RunID != wantRun || fault.LaneID != "lane-1" {
+					t.Fatalf("fault = %+v, want stage-failed on item-a / %s / lane-1", fault, wantRun)
+				}
+				if !strings.Contains(fault.Detail, objector) || !strings.Contains(fault.Detail, "item-a") {
+					t.Fatalf("fault detail = %q, want the item, the objector head and the underlying error", fault.Detail)
+				}
+				if lookup == "check2" && (!strings.Contains(fault.Detail, "donor base") || !strings.Contains(fault.Detail, staleLookupBogus)) {
+					t.Fatalf("check2 fault detail = %q, want the invalid donor base %s and its lookup failure", fault.Detail, staleLookupBogus)
+				}
+				if c, ok, err := l.conflictForItem(ctx, "item-a"); err != nil || !ok || c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+					t.Fatalf("pass 1 conflict = (%+v, %v, %v), want raised on design with no design run", c, ok, err)
+				}
+
+				// Pass 2: a real planner pass withholds dispatch while the fault is active.
+				res, err := onePlannerPass(ctx, l)
+				if err != nil || res.Dispatched != 0 || !strings.Contains(res.Detail, "item-a (stage-failed)") {
+					t.Fatalf("pass 2 = (dispatched %d, %v, detail %q), want nothing dispatched and item-a held stage-failed", res.Dispatched, err, res.Detail)
+				}
+				if !itemFaultActive(t, f, "item-a") {
+					t.Fatal("pass 2 cleared the fault without recovery")
+				}
+
+				// Recovery: the stage-failed run is retried, or the fault is cleared.
+				if recovery == "retry" {
+					fixtureWrite(t, f, func(tx *store.Tx) error {
+						_, err := AuthorizeRetry(ctx, tx, RetryRequest{ItemID: "item-a", RunID: wantRun, By: "operator", Why: "repaired donor base", At: l.cfg.Now().Add(time.Minute)})
+						return err
+					})
+				} else {
+					fixtureWrite(t, f, func(tx *store.Tx) error {
+						return ClearItemFault(tx, "item-a", fault.Seq, l.cfg.Now().Add(time.Minute).UTC())
+					})
+				}
+				if itemFaultActive(t, f, "item-a") {
+					t.Fatalf("%s left the item fault active", recovery)
+				}
+
+				// Repair the cause: check1 names a trunk-equal head, which stages on trunk; check2
+				// names a valid donor base, a current donor, which must not be staged on trunk.
+				if lookup == "check1" {
+					recordStaleLookupConflict(t, f, l, tip, base)
+				} else {
+					recordStaleLookupConflict(t, f, l, objector, base)
+				}
+				res, err = onePlannerPass(ctx, l)
+				if err != nil || res.Dispatched != 1 {
+					t.Fatalf("pass 3 = (dispatched %d, %v), want the planner to dispatch design once", res.Dispatched, err)
+				}
+				got := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD")
+				if lookup == "check1" && got != tip {
+					t.Fatalf("pass 3 lane HEAD = %s, want trunk tip %s", got, tip)
+				}
+				if lookup == "check2" && got == tip {
+					t.Fatalf("pass 3 lane HEAD = trunk tip %s, want the current donor kept off trunk", got)
+				}
+			})
+		}
+	}
+}
+
+// TestConflictAnswerTypedFaultKeepsExistingClearCommand holds a typed preserve fault on the
+// conflict-answer item. The planner withholds dispatch while it is active, the presented
+// recovery is the fault's existing clear-fault command, and clearing it dispatches design.
+func TestConflictAnswerTypedFaultKeepsExistingClearCommand(t *testing.T) {
+	ctx := context.Background()
+	f, l, base, tip := staleLookupFixture(t)
+	recordStaleLookupConflict(t, f, l, tip, base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`)
+		return err
+	})
+	cand := Candidate{ItemID: "item-a", RunID: "run-item-a-a2-n1", LaneID: "lane-1"}
+	if err := l.holdItemFault(ctx, cand, ReasonPreserveFailed, "preserve failed before design staging"); err != nil {
+		t.Fatal(err)
+	}
+	var fault ItemFault
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		fault = faults["item-a"]
+		return err
+	})
+	if fault.Reason != ReasonPreserveFailed {
+		t.Fatalf("fault = %+v, want a preserve-failed fault", fault)
+	}
+	if detail := faultClearDetail(fault, f.storePath); !strings.Contains(detail, "clear-fault") {
+		t.Fatalf("presented recovery %q, want the fault's clear-fault command", detail)
+	}
+	res, err := onePlannerPass(ctx, l)
+	if err != nil || res.Dispatched != 0 {
+		t.Fatalf("pass with typed fault = (dispatched %d, %v), want nothing dispatched", res.Dispatched, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return ClearItemFault(tx, "item-a", fault.Seq, l.cfg.Now().Add(time.Minute).UTC())
+	})
+	res, err = onePlannerPass(ctx, l)
+	if err != nil || res.Dispatched != 1 {
+		t.Fatalf("pass after clear-fault = (dispatched %d, %v), want design dispatched once", res.Dispatched, err)
+	}
+}

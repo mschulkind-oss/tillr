@@ -3015,16 +3015,20 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.SessionID = decision.DesignerSessionID
 			spec.DesignContinuationHead = decision.DesignContinuationHead
 		} else if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) {
-			if l.cfg.Root != "" && mainSHA != "" && decision.BlockConflict.ObjectorHeadSHA != mainSHA {
-				if onTrunk, ancErr := containsCommit(ctx, l.cfg.Root, decision.BlockConflict.ObjectorHeadSHA, mainSHA); ancErr == nil && onTrunk {
-					decision.ConflictAnswerOnTrunk = true
-					spec.ConflictAnswerOnTrunk = true
-					if decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA {
-						decision.NodeBaseSHA = ""
-					}
+			stale, staleErr := l.freshAnswerObjectorStale(ctx, decision, mainSHA)
+			if staleErr != nil {
+				if holdErr := failStage("prove fresh answer objector head", staleErr); holdErr != nil {
+					return nil, holdErr
 				}
+				continue
 			}
-			if !conflictAnswerSkipsObjectorHead(decision) {
+			if stale {
+				decision.ConflictAnswerOnTrunk = true
+				spec.ConflictAnswerOnTrunk = true
+				if decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA {
+					decision.NodeBaseSHA = ""
+				}
+			} else {
 				spec.KeptHeadSHA = decision.BlockConflict.ObjectorHeadSHA
 				spec.KeptItemBaseSHA = decision.BlockConflict.LastTakeInSHA
 				if spec.KeptItemBaseSHA == "" {
@@ -8011,6 +8015,51 @@ func (l *Loop) revParse(ctx context.Context, dir, rev string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// freshAnswerObjectorStale proves a fresh eligible conflict-answer objector head stale on
+// the trunk tip mainSHA (D-CDHR2). Check 1 is head equal to or contained in mainSHA; Check 2
+// is lanepool.DonorPredatesTrunkUpdate with donorBase LastTakeInSHA, or the merge-base of
+// the head and mainSHA when that is empty. Any lookup error is returned, never read as false.
+func (l *Loop) freshAnswerObjectorStale(ctx context.Context, d Decision, mainSHA string) (bool, error) {
+	if l.cfg.Root == "" || mainSHA == "" {
+		return false, nil
+	}
+	head := d.BlockConflict.ObjectorHeadSHA
+	if head == mainSHA {
+		return true, nil
+	}
+	onTrunk, err := containsCommit(ctx, l.cfg.Root, head, mainSHA)
+	if err != nil {
+		return false, fmt.Errorf("objector head %s of %s on trunk: %w", head, d.ItemID, err)
+	}
+	if onTrunk {
+		return true, nil
+	}
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	donorBase := d.BlockConflict.LastTakeInSHA
+	if donorBase == "" {
+		mb, mbErr := l.git(ctx, l.cfg.Root, "merge-base", head, mainSHA)
+		if mbErr != nil {
+			return false, fmt.Errorf("merge-base of objector head %s of %s: %w", head, d.ItemID, mbErr)
+		}
+		donorBase = strings.TrimSpace(mb)
+		if donorBase == "" {
+			return false, fmt.Errorf("objector head %s of %s has no merge base with trunk", head, d.ItemID)
+		}
+	}
+	var stale bool
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		var e error
+		stale, e = lanepool.DonorPredatesTrunkUpdate(ctx, r, l.cfg.Root, donorBase, head, mainSHA, d.ItemID)
+		return e
+	})
+	if err != nil {
+		return false, fmt.Errorf("objector head %s of %s predates trunk update: %w", head, d.ItemID, err)
+	}
+	return stale, nil
 }
 
 // git runs one git command in a directory and answers its stdout. A failure is reported
