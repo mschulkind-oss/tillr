@@ -56,12 +56,12 @@ adapter where a retained case fails.
 - **Seat:** `build`
 - **Waits on questions:** none
 - **Criteria:**
-  - The fixed receipt, hook, delivery, collection and owner cases replay from clean fixtures;
+  - **c1:** The fixed receipt, hook, delivery, collection and owner cases replay from clean fixtures;
     each adapter checks safety immediately and its bounded recovery outcome.
-  - Every retained case names its source revision, fixture version, action schedule, real
+  - **c2:** Every retained case names its source revision, fixture version, action schedule, real
     dependencies and observed exclusions; no helper, timeout or malformed archive is counted
     as a product pass.
-  - The relevant shared-driver, adapter, architecture and pack-mirror focused checks pass, and
+  - **c3:** The relevant shared-driver, adapter, architecture and pack-mirror focused checks pass, and
     any confirmed defect is a separate retained regression before repair.
 
 ### Task rc2: Run bounded fresh schedule exploration
@@ -76,13 +76,13 @@ promoting it. Feed confirmed cases back to the responsible consumer-repair tasks
 - **Seat:** `test-write`
 - **Waits on questions:** none
 - **Criteria:**
-  - Fresh exploration varies duplicate, delayed and stale evidence, restart, competing
+  - **c1:** Fresh exploration varies duplicate, delayed and stale evidence, restart, competing
     ownership, collection and owner-review orders through the real adapters, without turning
     malformed bytes into store histories.
-  - Original Go inputs and original resolved actions are retained before reduction; changed
+  - **c2:** Original Go inputs and original resolved actions are retained before reduction; changed
     failure identity rejects a reduction, and each retained reduction reproduces the same
     failing boundary twice.
-  - The repository records exact limits and outcomes. A clean bounded run is reported only as
+  - **c3:** The repository records exact limits and outcomes. A clean bounded run is reported only as
     bounded evidence, and a confirmed product failure blocks this task until permanently
     reproduced and repaired or explicitly recorded as a campaign blocker.
 
@@ -98,7 +98,7 @@ share evidence rather than inventing another defect count.
 - **Seat:** `tricky`
 - **Waits on questions:** none
 - **Criteria:**
-  - R1 proves live producer inputs survive the tested collection boundaries, including normal
+  - **c1:** R1 proves live producer inputs survive the tested collection boundaries, including normal
     reuse, later cleanup and missing-file handling; R2 proves valid unread input is consumed
     once without bypassing a genuine owner hold and names a correction accepted for invalid
     input. A conflict-answer n2 must still receive, audit and execute the n1 amendment or split
@@ -106,16 +106,16 @@ share evidence rather than inventing another defect count.
     the checker run. Its resumed review continuation must publish the verdict under n2's current
     run identity, while stale or read-only continuation output remains a refusal rather than a
     successful completion.
-  - R3 distinguishes quota evidence from malformed or successful responses while preserving
+  - **c2:** R3 distinguishes quota evidence from malformed or successful responses while preserving
     the candidate and capacity; R4 proves only matching final publication proof closes work
     through busy-store and restart boundaries, including no-duplicate-publication controls.
-  - R5 distinguishes dead, live, reused-PID and reassigned-lane ownership and proves an
+  - **c3:** R5 distinguishes dead, live, reused-PID and reassigned-lane ownership and proves an
     unrelated ready peer can progress without collecting uncertain or live work. The current
     stale-base recovery is challenged in both branches: a clean no-candidate lane recovers onto
     trunk and releases one eligible pre-fix `settle-failed` hold without clearing a repeated hold
     or moving earlier pins; dirty, diverged or operation-in-progress lanes remain preserved and
     held for an authorized recovery action rather than being reset.
-  - Each case records setup, ordered actions, expected and actual result, revision, control,
+  - **c4:** Each case records setup, ordered actions, expected and actual result, revision, control,
     owning layer and disposition. Every reproduced failure has a red permanent regression
     before its repair and a passing replay afterward.
 
@@ -130,7 +130,7 @@ separate.
 - **Seat:** `tricky`
 - **Waits on questions:** none
 - **Criteria:**
-  - R6 verifies the shipped quota/scope controls admit only permitted work and spend through
+  - **c1:** R6 verifies the shipped quota/scope controls admit only permitted work and spend through
     restart and explicit unpause, including the finite worker timeout's later 45-minute default
     and startup during a live backend quota window. A closed primary must not be admitted until
     its window clears, and configured fallback capacity must remain usable. Missing or surviving
@@ -138,12 +138,12 @@ separate.
     actual named failure to the current base, tree, checkout and inputs rather than a log
     string; R8 checks both writer-completion orders, missing sibling refs and no early or
     partial release.
-  - R9 proves unchanged attempts are bounded only after comparing exact and changed
+  - **c2:** R9 proves unchanged attempts are bounded only after comparing exact and changed
     prerequisites, including normalized ephemeral-tooling refusals with transient command and
     evidence text removed; a distinct normalized evidence key must not trip the repeat ladder.
     R10 measures actual processes, resource pressure and eventual exit or hold rather than
     configuration alone.
-  - Every P0 trigger is repaired and verified, excluded in the proposed scope with a
+  - **c3:** Every P0 trigger is repaired and verified, excluded in the proposed scope with a
     mutation-sensitive control, or left explicit as a C2 restart blocker. Unrelated cases do
     not share a pass merely because they are in the same risk group.
 
@@ -159,13 +159,13 @@ paths instead of describing them as verification failures after the fact.
 - **Seat:** `mechanic`
 - **Waits on questions:** none
 - **Criteria:**
-  - Intake, retry, settlement, evidence, runtime, storage, routing and operator-action cases
+  - **c1:** Intake, retry, settlement, evidence, runtime, storage, routing and operator-action cases
     contain a distinguishing control and a tested actual state transition, not only a command
     exit or predicate result.
-  - External-charter cases cover missing or stale judgments, partial publication, changed
+  - **c2:** External-charter cases cover missing or stale judgments, partial publication, changed
     evidence, read-only refusal and non-Git recovery while keeping consumer publication
     semantics separate from Core guarantees.
-  - Each confirmed defect has a permanent reproduction and repair evidence; unresolved P1
+  - **c3:** Each confirmed defect has a permanent reproduction and repair evidence; unresolved P1
     cases identify the owning layer, residual impact, safe next action and recovery path.
 
 ### Task rp4: Complete diagnostics, N1 and boundary controls
@@ -179,14 +179,14 @@ diagnostic change never settles or silences a still-current failure.
 - **Seat:** `test-write`
 - **Waits on questions:** none
 - **Criteria:**
-  - CPU and elapsed time, absent and unknown usage, normal and repeated review/completion,
+  - **c1:** CPU and elapsed time, absent and unknown usage, normal and repeated review/completion,
     heavy-proof phases, replacement rolling, stale wakes and interactive stalls each have a
     comparison that distinguishes success from a misleading signal. Buffered-envelope runs
     are checked as silent-but-live work: ordinary byte-stream silence must not kill them,
     while their finite wall timeout and any explicit adapter idle heartbeat still do.
-  - A genuine new actionable alert still reaches its intended owner, and no diagnostic repair
+  - **c2:** A genuine new actionable alert still reaches its intended owner, and no diagnostic repair
     removes its underlying failure or recovery path.
-  - Confirmed defects have focused regressions; non-defect observations retain their scope and
+  - **c3:** Confirmed defects have focused regressions; non-defect observations retain their scope and
     limits as bounded evidence.
 
 ### Task rf1: Re-run and retain input-fuzz evidence
@@ -200,11 +200,11 @@ original Go input plus the smallest same-failure reduction.
 - **Seat:** `test-write`
 - **Waits on questions:** none
 - **Criteria:**
-  - Each target's seed corpus, environment, limits and result are recorded independently;
+  - **c1:** Each target's seed corpus, environment, limits and result are recorded independently;
     schedule-generation targets are not reported as parser-fuzz evidence.
-  - Any failure is replayed twice from clean fixtures before reduction and has an intended
+  - **c2:** Any failure is replayed twice from clean fixtures before reduction and has an intended
     negative/positive control; retained cases enter the normal Go checks.
-  - A clean run reports only the bounded input space explored, and no placeholder corpus is
+  - **c3:** A clean run reports only the bounded input space explored, and no placeholder corpus is
     added when no confirmed failure exists.
 
 ### Task rm1: Finish historical incident replay and mutation audit
@@ -218,13 +218,13 @@ historical boundary and demonstrates the stated invariant, enforcement and assum
 - **Seat:** `verify`
 - **Waits on questions:** none
 - **Criteria:**
-  - All 18 incidents retain an invariant, enforcement, assumptions, regression and bounded
+  - **c1:** All 18 incidents retain an invariant, enforcement, assumptions, regression and bounded
     classification; structural exclusions, recoveries and detections are not overstated as
     unrestricted production guarantees.
-  - Selected mutations fail for the intended assertion or safety boundary. A surviving
+  - **c2:** Selected mutations fail for the intended assertion or safety boundary. A surviving
     mutation, missing observation or unsupported historical schedule remains unresolved and
     visible instead of being counted as proof.
-  - Replayed evidence names the exact focused commands, source revisions, results and dates;
+  - **c3:** Replayed evidence names the exact focused commands, source revisions, results and dates;
     superseded duplicates link to the same trigger evidence without increasing the proof
     count.
 
@@ -240,11 +240,11 @@ separate design item.
 - **Seat:** `design`
 - **Waits on questions:** none
 - **Criteria:**
-  - The model states its participants, actions, invariants, bounds and omitted production
+  - **c1:** The model states its participants, actions, invariants, bounds and omitted production
     behavior, and contains a control that violates a named guard.
-  - One counterexample maps unambiguously to a retained shared replay and the production
+  - **c2:** One counterexample maps unambiguously to a retained shared replay and the production
     observations agree or the mismatch is reported as unknown with the missing field named.
-  - The resulting evidence supports no claim beyond the explored actions and mapping; the
+  - **c3:** The resulting evidence supports no claim beyond the explored actions and mapping; the
     design document is updated only after the focused model-to-Go check passes.
 
 ### Task rv1: Verify repair delivery and the combined resource envelope
@@ -259,19 +259,19 @@ CPU time, memory plus swap, task-limit events, queue wait and cleanup.
 - **Seat:** `verify`
 - **Waits on questions:** none
 - **Criteria:**
-  - Every delivered repair names its candidate, permanent red test, repaired replay, negative
+  - **c1:** Every delivered repair names its candidate, permanent red test, repaired replay, negative
     controls, mirrored/package state and consumer confirmation status; no candidate is
     described as delivered solely because it is committed locally.
-  - The combined verification records the first unsafe observation even if limits recover,
+  - **c2:** The combined verification records the first unsafe observation even if limits recover,
     distinguishes a Git-read failure from a valid empty result, and compares the predeclared
     two-, four- and eight-worker probes without treating their synthetic benchmark as a speed
     proof.
-  - Any affected-test slowness profile retained for diagnosis preserves truthful per-test,
+  - **c3:** Any affected-test slowness profile retained for diagnosis preserves truthful per-test,
     build/compile and candidate-range evidence through the gate and repair-lane handoff; it
     does not change test selection, correctness checks, CPU budgets or shared caches. This
     measurement is bounded by the [affected-test evidence plan](../design/affected-test-cpu-profile-evidence-plan.md)
     and is not a substitute for the resource-envelope checks above.
-  - Applicable local gates pass on the exact candidate. Native macOS tracing and exact-revision
+  - **c4:** Applicable local gates pass on the exact candidate. Native macOS tracing and exact-revision
     hosted Linux history-rewrite, roll and restart checks remain explicit prerequisites rather
     than inferred from local Linux.
 
@@ -285,15 +285,15 @@ impact, then either authorize the C2 entry review or leave C2 blocked with named
 
 - **After:** rv1, rf1, rm2
 - **Seat:** `verify`
-- **Waits on questions:** owner approval is required only to depart from the operating restart boundaries in C2; it is not required to complete the proof audit.
+- **Waits on questions:** none
 - **Criteria:**
-  - Every original incident and priority/roadmap trigger has a disposition, evidence or an
+  - **c1:** Every original incident and priority/roadmap trigger has a disposition, evidence or an
     explicit unresolved state; confirmed campaign defects are repaired and verified or named
     as restart blockers.
-  - B4's cooperative publication behavior, B5's replay reachability and B6's bounded input
+  - **c2:** B4's cooperative publication behavior, B5's replay reachability and B6's bounded input
     and schedule observations are reviewed separately, including surviving mutations and
     missing observations.
-  - The campaign's C1 and C2 status accurately reflects exact-revision local, hosted and native
+  - **c3:** The campaign's C1 and C2 status accurately reflects exact-revision local, hosted and native
     verification; no rollout, roll or restart is performed by this task itself.
 
 ### Task rr1: Controlled rollout and attended restart
@@ -304,13 +304,14 @@ the plan does not itself grant a new ordinary-lane, express-lane or ramp setting
 
 - **After:** rc3
 - **Seat:** `mechanic`
-- **Waits on questions:** C2's explicit owner approval and the live owner restart boundary must be satisfied.
+- **Waits on questions:** none
+- **Conditions:** c2-owner-restart-approval — C2 explicit owner approval and the live owner restart boundary must be satisfied before rollout and restart
 - **Criteria:**
-  - Remaining P0 blockers are absent, C1 evidence is reviewed, applicable exact-revision local
+  - **c1:** Remaining P0 blockers are absent, C1 evidence is reviewed, applicable exact-revision local
     and hosted checks are green, the fresh bounded corpus is replayable, and live work, holds
     and pins are reconciled without discarding them.
-  - The rolled and installed revisions are independently identified and verified. Startup,
+  - **c2:** The rolled and installed revisions are independently identified and verified. Startup,
     preserved-work admission, lane capacity and unrelated-ready-work progress are observed
     against explicit rollback and hold criteria.
-  - Restart completion is reported only after the predeclared post-start checks; an empty queue
+  - **c3:** Restart completion is reported only after the predeclared post-start checks; an empty queue
     alone is not evidence of campaign completion.
