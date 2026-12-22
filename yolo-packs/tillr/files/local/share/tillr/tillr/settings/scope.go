@@ -450,8 +450,19 @@ func overlayLocal(root string, s Settings) (Settings, error) {
 		if !ok {
 			return Settings{}, fmt.Errorf("%s: %s: expected a table", pathName, table)
 		}
-		if table != "sync" && table != "scope" && table != "tickets" {
-			return Settings{}, fmt.Errorf("%s: table %s is not allowed in the local overlay (only sync, scope or tickets)", pathName, table)
+		if table != "sync" && table != "scope" && table != "tickets" && table != "origin" {
+			return Settings{}, fmt.Errorf("%s: table %s is not allowed in the local overlay (only sync, scope, tickets or origin)", pathName, table)
+		}
+		if table == "origin" {
+			local, err := parseOrigin(pathName, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			trackedPath := filepath.Join(root, ".tillr.toml")
+			if err := validateOriginWatchers(trackedPath, pathName, s.Origin.Watchers, local.Watchers); err != nil {
+				return Settings{}, err
+			}
+			s.Origin.Watchers = append(s.Origin.Watchers, local.Watchers...)
 		}
 		if table == "tickets" {
 			local, err := parseTickets(pathName, values)

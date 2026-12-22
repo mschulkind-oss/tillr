@@ -229,6 +229,7 @@ type Settings struct {
 	WorkingMethods      WorkingMethods
 	CI                  CI
 	Tickets             Tickets
+	Origin              Origin
 	Conditions          map[string]Condition
 	Hooks               Hooks
 	Pool                Pool
@@ -670,8 +671,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	}
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, conditions, hooks, pool or storage)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, origin, conditions, hooks, pool or storage)")
 		}
 		if table == "charter" {
 			if str, ok := tables[table].(string); ok {
@@ -745,6 +746,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.Tickets = ticketsCfg
+			continue
+		}
+		if table == "origin" {
+			originCfg, err := parseOrigin(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Origin = originCfg
 			continue
 		}
 		if table == "conditions" {
@@ -1617,6 +1626,14 @@ func (s Settings) StartupLine() string {
 		}
 		encodedNames, _ := json.Marshal(names)
 		line += " tickets.bridges=" + string(encodedNames)
+	}
+	if len(s.Origin.Watchers) > 0 {
+		names := make([]string, len(s.Origin.Watchers))
+		for i, watch := range s.Origin.Watchers {
+			names[i] = watch.Name
+		}
+		encodedNames, _ := json.Marshal(names)
+		line += " origin.watchers=" + string(encodedNames)
 	}
 	if s.Hooks.Enabled() {
 		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
