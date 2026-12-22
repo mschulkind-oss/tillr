@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
@@ -100,5 +101,37 @@ func TestNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
 	}
 	if !strings.Contains(d.RunRequest.ResumePrompt, "round-one") {
 		t.Fatalf("continuation prompt does not name the prior run as read-only: %s", d.RunRequest.ResumePrompt)
+	}
+}
+
+func TestAmendedRequestDoesNotRebindVerifierSession(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{ItemID: "item-a", NodeID: "judge", Seat: "judge", Backend: "fixture", Route: "model-a", SessionID: "verifier", LastRunID: "judge-round-one", TranscriptLocator: "judge.log", UpdatedAt: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// An amendment recorded after the binding replaced the criteria the session judged against.
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS request_amendments (amendment_id TEXT PRIMARY KEY, item_id TEXT, seq INTEGER, design_run_id TEXT, call_ids_json TEXT, statement_json TEXT, content_hash TEXT, created_at TEXT)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO request_amendments(amendment_id,item_id,seq,design_run_id,call_ids_json,statement_json,content_hash,created_at) VALUES('amend-item-a-1','item-a',1,'design-run','[]','{}','hash-1',?)`,
+			time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := Decision{ItemID: "item-a", Seat: "judge", Workflow: &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{{ID: "judge", Seat: "judge"}}}, RunRequest: &run.Request{ItemID: "item-a", RunID: "round-two", Backend: "fixture", Seat: "judge", Command: []string{"fixture", "--model", "model-a"}}}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, "", &d) }); err != nil {
+		t.Fatal(err)
+	}
+	if d.NodeSession != nil || d.RunRequest.SessionTurn || d.RunRequest.ResumePrompt != "" {
+		t.Fatalf("amended request rebound the stale verifier: session=%+v turn=%v prompt=%q", d.NodeSession, d.RunRequest.SessionTurn, d.RunRequest.ResumePrompt)
 	}
 }

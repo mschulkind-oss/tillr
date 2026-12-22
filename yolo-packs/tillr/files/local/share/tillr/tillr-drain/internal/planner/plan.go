@@ -6552,6 +6552,15 @@ func bindNodeSession(r *store.Reader, root string, d *Decision) error {
 		return err
 	}
 	if binding != nil {
+		amended, err := flowgraph.AmendedSince(r, binding)
+		if err != nil {
+			return err
+		}
+		if amended {
+			// The bound session judged or built against criteria an amendment has since
+			// replaced; it must start fresh on the amended brief.
+			return nil
+		}
 		d.NodeSession = binding
 		d.RunRequest.SessionTurn = true
 		if d.RunRequest.ResumePrompt == "" {

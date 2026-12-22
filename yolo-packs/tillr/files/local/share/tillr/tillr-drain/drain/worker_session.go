@@ -648,21 +648,44 @@ func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpe
 		binding = nil
 	}
 	var prior *flowgraph.NodeSessionBinding
-	if binding == nil && l.cfg.Store != "" {
+	if l.cfg.Store != "" {
 		db, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
 			return err
 		}
+		stale := false
 		err = db.ReadTx(ctx, func(r *store.Reader) error {
-			binding, err = flowgraph.ReadNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
-			if err == nil && binding == nil {
-				prior, err = flowgraph.ReadPriorNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
+			if binding == nil {
+				binding, err = flowgraph.ReadNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
+				if err != nil {
+					return err
+				}
 			}
+			if binding != nil {
+				if stale, err = flowgraph.AmendedSince(r, binding); err != nil {
+					return err
+				}
+				if stale {
+					// Criteria changed after this session was bound: start fresh on the amended brief.
+					binding = nil
+					return nil
+				}
+				return nil
+			}
+			prior, err = flowgraph.ReadPriorNodeSession(r, d.ItemID, nodeID, seat, d.RunRequest.Backend, d.RunRequest.Route())
 			return err
 		})
 		db.Close()
 		if err != nil {
 			return err
+		}
+		if stale {
+			// The bound session predates the amendment: clear the handle, the continuation
+			// flag and the delta prompt so the request starts a fresh turn on the amended brief.
+			d.NodeSession = nil
+			d.RunRequest.SessionTurn = false
+			d.RunRequest.ResumePrompt = ""
+			return nil
 		}
 	}
 	if binding == nil {

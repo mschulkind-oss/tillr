@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
@@ -175,5 +176,109 @@ func TestStageNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
 				t.Fatalf("continuation prompt does not mark the prior output directory read-only:\n%s", prompt)
 			}
 		})
+	}
+}
+
+func TestStageNodeSessionInvalidatesVerifierBoundBeforeAmendment(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "state.db")
+	db, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	adapter := filepath.Join(root, "fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\n")
+	writeForkFile(t, filepath.Join(root, "pause-kind"), "stops-where-it-stands\n")
+	// The verifier session was bound at t=1ms, before the amendment below excluded
+	// findings the bound session was still judging against.
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{
+			ItemID: "item-a", NodeID: "judge", Seat: "judge", Backend: "fixture", Route: "model-a",
+			SessionID: "stale-verifier", LastRunID: "judge-round-one", TranscriptLocator: "judge-round-one.log", UpdatedAt: 1,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS request_amendments (amendment_id TEXT PRIMARY KEY, item_id TEXT, seq INTEGER, design_run_id TEXT, call_ids_json TEXT, statement_json TEXT, content_hash TEXT, created_at TEXT)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO request_amendments(amendment_id,item_id,seq,design_run_id,call_ids_json,statement_json,content_hash,created_at) VALUES('amend-item-a-1','item-a',1,'design-run','[]','{}','hash-1',?)`,
+			time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	loop := &Loop{cfg: LoopConfig{Root: root, Store: path}}
+	d := Decision{
+		ItemID: "item-a", Seat: "judge",
+		Workflow:   &Workflow{Stages: []WorkflowStage{{ID: "judge", Seat: "judge"}}},
+		RunRequest: &run.Request{Backend: "fixture", Seat: "judge", Command: []string{adapter, "--model", "model-a"}},
+	}
+	spec := StageSpec{}
+	if err := loop.stageNodeSession(ctx, &d, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.SessionID != "" || d.NodeSession != nil || d.RunRequest.SessionTurn {
+		t.Fatalf("amended criteria reached a stale verifier session: spec=%+v decision=%+v", spec, d)
+	}
+}
+
+func TestStageNodeSessionClearsPlannerBoundContinuationAfterAmendment(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "state.db")
+	db, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	adapter := filepath.Join(root, "fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\n")
+	writeForkFile(t, filepath.Join(root, "pause-kind"), "stops-where-it-stands\n")
+	binding := flowgraph.NodeSessionBinding{
+		ItemID: "item-a", NodeID: "judge", Seat: "judge", Backend: "fixture", Route: "model-a",
+		SessionID: "stale-verifier", LastRunID: "judge-round-one", TranscriptLocator: "judge-round-one.log", UpdatedAt: 1,
+	}
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, binding)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The planner bound this session and set the continuation fields; the amendment
+	// is recorded afterwards, before the decision reaches staging.
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS request_amendments (amendment_id TEXT PRIMARY KEY, item_id TEXT, seq INTEGER, design_run_id TEXT, call_ids_json TEXT, statement_json TEXT, content_hash TEXT, created_at TEXT)`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO request_amendments(amendment_id,item_id,seq,design_run_id,call_ids_json,statement_json,content_hash,created_at) VALUES('amend-item-a-1','item-a',1,'design-run','[]','{}','hash-1',?)`,
+			time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	loop := &Loop{cfg: LoopConfig{Root: root, Store: path}}
+	bound := binding
+	d := Decision{
+		ItemID: "item-a", Seat: "judge",
+		Workflow:    &Workflow{Stages: []WorkflowStage{{ID: "judge", Seat: "judge"}}},
+		NodeSession: &bound,
+		RunRequest: &run.Request{
+			Backend: "fixture", Seat: "judge", Command: []string{adapter, "--model", "model-a"},
+			SessionTurn: true, ResumePrompt: "Continue node judge from run judge-round-one. Review only the current delta.",
+		},
+	}
+	spec := StageSpec{}
+	if err := loop.stageNodeSession(ctx, &d, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.SessionID != "" || d.NodeSession != nil || d.RunRequest.SessionTurn || d.RunRequest.ResumePrompt != "" {
+		t.Fatalf("planner-bound continuation survived an amendment: spec=%+v decision=%+v", spec, d)
 	}
 }

@@ -3,9 +3,39 @@ package flowgraph
 import (
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// AmendedSince reports whether the item's newest request amendment was recorded at
+// or after the binding was staged. A session bound before an amendment carries the
+// superseded criteria, so it must not be resumed: the caller starts fresh instead.
+func AmendedSince(r *store.Reader, binding *NodeSessionBinding) (bool, error) {
+	if binding == nil {
+		return false, nil
+	}
+	var n int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='request_amendments'`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	var created string
+	err := r.QueryRow(`SELECT created_at FROM request_amendments WHERE item_id=? ORDER BY seq DESC LIMIT 1`, binding.ItemID).Scan(&created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	t, err := time.Parse(time.RFC3339Nano, created)
+	if err != nil {
+		return false, err
+	}
+	return !t.Before(time.UnixMilli(binding.UpdatedAt)), nil
+}
 
 // NodeSessionBinding is the durable conversation owned by one graph seat. A
 // route is part of the key because transcripts cannot cross model boundaries.
