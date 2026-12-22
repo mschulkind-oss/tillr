@@ -100,3 +100,20 @@ func TestBlockConflictPathsKeepsNestedCompanionDesignDoc(t *testing.T) {
 		})
 	}
 }
+
+// When the conflict's body ref is the item's own design document, that document's companion
+// plan is writable with it, so the conflict answer can update both in one commit.
+func TestBlockConflictPathsPermitsOwnDesignDocCompanionPlan(t *testing.T) {
+	t.Parallel()
+	const doc = "docs/design/tillr-charter-kinds-moves-and-owner-handoff.md"
+	recorded := StagedItem{BodyRef: "briefs/item.md", DesignDoc: doc}
+	c := item.Conflict{BodyRef: doc, Text: "OBSTACLE: build\nCRITERIA: c1\nEVIDENCE: nothing named\n"}
+	got := BlockConflictPaths(recorded, c)
+	want := []string{
+		doc,
+		"docs/design/tillr-charter-kinds-moves-and-owner-handoff-plan.md",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("BlockConflictPaths = %v, want %v", got, want)
+	}
+}

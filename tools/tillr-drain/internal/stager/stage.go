@@ -381,8 +381,14 @@ func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 		src, _, _ := strings.Cut(cited.Source, "#")
 		add(conflictDocPath(src, file))
 	}
-	// Each governing document's companion plan (<stem>-plan.md) travels with it.
-	for _, doc := range append([]string(nil), paths[1:]...) {
+	// Each governing document's companion plan (<stem>-plan.md) travels with it. The item's own
+	// design document is governing too when the conflict's body ref is that document, so its
+	// companion plan is expanded even though it sits at paths[0].
+	expand := append([]string(nil), paths[1:]...)
+	if recorded.DesignDoc != "" && conflictDocPath(recorded.DesignDoc, file) == file {
+		expand = append([]string{file}, expand...)
+	}
+	for _, doc := range expand {
 		if hasDocsSegment(doc) && !strings.HasSuffix(doc, "-plan.md") {
 			add(strings.TrimSuffix(doc, ".md") + "-plan.md")
 		}
