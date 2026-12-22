@@ -129,7 +129,7 @@ By the designer's decision (`D-TG1`, which the owner may overturn), tillr promot
    - `Fail`: preserve `green_commit` and `green_tree_sha`; set `status = "red"`, `last_judged_commit = tip`; if transitioning from non-red (or `red_since_commit == ""`), set `red_since_commit = tip` and `red_since_at = now`; record opaque `failing_units` emitted by the runner and active `fixer_item` once filed.
    - `Unavailable` (`error`, `stalled`, or `dropped`): preserve `green_commit`, `red_since_commit`, and `red_since_at`; set `status = "unknown"`, `last_judged_commit = tip`. Under [Landing Principle §8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), `"unknown"` is never treated as `"green"` and never clears an active `"red"`.
 2. **On tip advance before re-running unchanged checks (carry-forward):** When `tip` advances to a descendant `tip'` and `changed = diff(last_judged_commit, tip')` has zero overlap with a `"green"` check's `effective_reads` (and `remember != false`, and `effective_reads` is non-empty and not `"."`), carry the check forward immediately: `green_commit = tip'`, `green_tree_sha = tree(tip')`, `carried_from = prior.green_commit`, `last_judged_commit = tip'`. A check with `reads: []` or `["."]` (whole-tree) or `remember: false` never carries forward across a non-empty diff.
-3. **On fixer/revert landing that proves check `X`:** When a candidate or automatic revert lands with a `gate.verdict` proving check `X` passed on the landed tree (or `D-TFS3` pre-dispatch tip check proves `X` passed on `checked_tip`), `HeavyRunner` advances `X`'s watermark to that proved commit immediately without waiting for an unrelated check `Y` in the heavy tier.
+3. **On fixer landing that proves check `X`:** When a candidate (or an explicit operator/mechanic-gated revert; automatic post-gate revert was removed by the 2026-12-22 owner ruling in [operating rulings 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)) lands with a `gate.verdict` proving check `X` passed on the landed tree (or `D-TFS3` pre-dispatch tip check proves `X` passed on `checked_tip`), `HeavyRunner` advances `X`'s watermark to that proved commit immediately without waiting for an unrelated check `Y` in the heavy tier.
 
 **Degenerate inputs and existing state migration:**
 - **Absent `check-watermarks.json` on upgrade:** On first read, initialize each active heavy declaration from existing `refs/tillr/green` (`green.json`), `heavy-progress.json`, and `heavy.json`. Any check with no prior record starts as `status: "unknown"`, `green_commit: ""`.
@@ -163,7 +163,6 @@ Honoring the owner's 2026-12-01 direction (*"disable red_cap for now and let's s
    ```json
    {
      "landing_strategy": "after-merge",
-     "auto_revert": true,
      "budget_ms": 10000,
      "lane_base": "tip",
      "red_cap": {

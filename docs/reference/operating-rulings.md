@@ -258,10 +258,14 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   blast-radius and global cap (e.g., at most 3 failing tests per proof run); multi-test or
   change-caused regressions refuse the candidate pre-gate, and post-gate regressions route to
   deduplicated targeted fix-forward repair items (`heavy-repair` / `fixer-main-*`) rather than
-  automatic trunk revert. *(Amended 2026-12-22: automatic post-gate trunk revert is removed; with
-  per-check targeted green and fast fix-forward repairs, auto-revert created false-positive revert
-  storms and stranded waiters without net reliability benefit. Keep read-only decoding of historical
-  `drain.revert` events for store compatibility.)*
+  automatic trunk revert. *(Amended 2026-12-22: automatic post-gate trunk revert and inline
+  historical bisection (`HeavyRunner.FindFirstRed` / `SearchFirstRed` / `culpritLandingAttribution`)
+  are removed; with per-check targeted green and fast fix-forward repairs, auto-revert created
+  false-positive revert storms and stranded waiters, and inline bisection stalled rolling trunk
+  proofs for hours. Route post-merge failures exclusively to targeted fix-forward repairs at `HEAD`
+  or flake quarantine, keeping read-only decoding of historical `drain.revert` events for store
+  compatibility and keeping explicit operator/mechanic-gated `revert-landing` distinct from
+  automatic dispatch.)*
 
 - **Heavy tests run on a schedule/commit threshold and stay out of trunk red/green:** Explicitly
   `post-merge` heavy suites run on a repo-configured schedule or commit-count threshold (here:
