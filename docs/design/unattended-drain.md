@@ -350,21 +350,18 @@ and recording any deleted test names in
 
 ### 6.6 Rule 6: a drain build runs the live queue only after it passes the scenarios
 
-Every incident class becomes a scenario. The scenario suite runs against the newly built binary, a
-throwaway repository and a throwaway store.
+> **Owner ruling (2026-12-22, overturning `D-UD5`):** Synchronous scenario-suite admission inside `just tillr-roll` is retired. Every commit on `main` already passed the fast pre-land gate, and running the 5-minute `tools/tillr/scenario` suite synchronously inside `just tillr-roll` timed out under live drain CPU load, stranding the dogfooding drain 52 commits behind `HEAD` while other jails pull `HEAD` directly. `just tillr-roll` now verifies only fast build + targeted binary unit/smoke checks (completing in seconds) before atomically installing rolled binaries, with fast rollback (`--rollback`) intact; full scenario-suite verification runs asynchronously in the heavy trunk proof and CI. Incident-class scenario authoring (`D-UD6`) remains in force.
 
-1. A landing that changes the drain builds the new binary.
-2. The scenario suite runs against that binary. The live loop keeps running the old binary and
-   keeps starting workers.
-3. On green, the loop swaps to the new binary between two passes. It holds no start while it waits
-   for a gate; a running gate finishes under the binary that began it.
-4. On red, the live loop stays on the old binary, and the red scenario is a trunk failure that
-   rule 2 repairs.
+Every incident class still becomes a scenario (`D-UD6`).
+
+1. A landing that changes the drain builds the new binary and runs fast targeted binary unit/smoke checks.
+2. On green, the loop swaps to the new binary between two passes without holding worker starts; `--rollback` restores the prior binary if a rolled build misbehaves.
+3. Full scenario-suite verification runs asynchronously in the heavy trunk proof and CI; a red scenario is a trunk failure that rule 2 repairs.
 
 - **Trigger.** Each new drain build; not a timer.
-- **Rule for the future.** An incident is closed only when its scenario exists.
+- **Rule for the future.** An incident is closed only when its scenario exists (`D-UD6`).
 - **Forbidden.** A scenario does not sleep, read the clock or depend on machine load.
-- **Evidence.** The loop's build line names the scenario run that admitted the build.
+- **Evidence.** The loop's build line names the rolled commit SHA (fast smoke-admitted; full scenario verification tracked by the async heavy proof).
 
 ### 6.7 Rule 7: a hold names the operator only for a decision the rulebook reserves
 
@@ -573,7 +570,7 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | <a id="D-UD2"></a>[D-UD2](#D-UD2) | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Partial: `outside_inputs` and `tier: live` schema and non-refusing runtime reporting built (`95833c6a`, `f17092df`) in `tools/tillr-gate`; `rg -n '"outside_inputs"\|"tier":\s*"live"' tools/gate/checks/ --glob '*.json'` currently finds 0 declarations on `main` |
 | <a id="D-UD3"></a>[D-UD3](#D-UD3) | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Yes: `--upstream-base` fork-package scoping and `isLiveCredentialEnv` credential stripping built in `tools/tillr-gate` (`f17092df`, `TestForkGateAndRebasePackageSelection`, `TestForkGateRunsWithoutLiveCredentials`); the repository's fork-delivery subsystem was later removed in `bd2ffa38` |
 | D-UD4 | The loop ends only on an operator stop or an unreadable store; fault injection at every effectful step enforces it | 2026-11-21 | [Rule 5](#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) | Yes: `effectfulPassSteps` and `TestEffectfulStepFaultInjection` (`a7e6391d`, `ac8649a5`) in `tools/tillr-drain/drain/` |
-| D-UD5 | A drain build is admitted to the live queue by the scenario suite, and a roll holds no start | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: `RunScenarios` roll gating and `BuildStamp.ScenarioRun` without holding starts (`913545ff`) in `tools/tillr-roll` and `tools/tillr-drain` |
+| D-UD5 | **Overturned 2026-12-22 by owner ruling:** synchronous scenario-suite admission inside `just tillr-roll` is retired; a drain build rolls on fast build + targeted binary unit/smoke checks (holding no start, `--rollback` intact), while full scenario-suite verification runs asynchronously in the heavy trunk proof and CI | 2026-11-21, overturned 2026-12-22 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Removal queued (`item-request-00818ece59`) |
 | D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: deterministic incident-class scenario suite (`3bff258f`) in `tools/tillr/scenario/incident_scenarios_test.go` |
 | D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: `ReservedDecisionProblems` and `TestOperatorMovedRulesDeclareReservedDecision` (`5b84629d`) in `tools/tillr-drain/holdrules/` |
 | D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: report-only refusal handling and `TestReportOnlyFindingCannotRefuseCandidate` (`d48f7785`) in `tools/tillr-drain/drain/` |
