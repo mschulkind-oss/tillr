@@ -4,7 +4,7 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 
 ## Rules
 
-- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` - never open SQLite directly.
+- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, `tillr-watch`, and `tillr-audit` - never open SQLite directly.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Measure gate speed strictly in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs so fast doc runs never mask slow code gates.
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
@@ -75,6 +75,17 @@ Queue runway is the number of currently eligible queued items, not the total ope
 - Whenever code-gate CPU, spend goodput, or wheel-spin fails the repository's lane-scaling bar, verify an active, unblocked fix targets the top offender - or file one at `--to first`.
 
 ### 6. Concise Action-First Report
+
+Before recording the report, run `tillr-audit verify --store .tillr/state.db --cycle "$cycle" --json`. A missing-evidence refusal still returns `checkin_snapshot`. Use that snapshot as-is, alongside the live checks above. It includes the store and watch watermarks, the proof tip and state, the top held IDs, ordinary and express capacity and readiness counts, and live unsettled alert IDs. A recorded run is not proof of OS worker liveness; report any disagreement with the live checks.
+
+Record `priority_cork_audit` with these fields:
+
+- `snapshot`: the current `checkin_snapshot` from the verifier. If facts change before verification, read the new snapshot and reconcile the report rather than just updating its watermark.
+- `verdict`: `healthy` only when the current proof is green, admitted work is not starved, and no live alerts remain unsettled. Otherwise report `degraded` and name the work still outstanding.
+- `findings`: an object keyed by every top held ID from both the cycle's `trigger_payload.checkin_start` and the current snapshot. Give the concrete finding and inspected evidence for each. Use an empty object only when both lists are empty.
+- `action`: an object with `kind`, `subject`, `name`, and `event_seq`. For `advance`, name the change and cite a new event for that subject, such as a hold clear, worker start, landing, green proof for `main`, or alert settlement. For `escalate`, cite the new watch escalation event for the named unsettled alert. Use the event sequence in the corresponding store, not a local count, delivery acknowledgment, or a fresh ticket on a different subject. If both snapshots are healthy, use `kind: audit`, `subject: drain-health`, and `event_seq: 0` with the name of the audit performed.
+
+Record the subagent and CPU evidence separately, then verify again. A verified degraded report (`ok: true`, `duty_outstanding: true`) is a valid report, not a recovery. Leave the cycle open and follow the named action or escalation. Do not close the cycle or use cycle escalation as a substitute for evidence on the underlying subject.
 
 Format the report using emoji-anchored Markdown headings and compact key-value lines (avoid indented ASCII boxes and wide 2-column tables, which render flat or overly stretched in terminal harnesses like `agy`; stick to native color emojis like `🔧` and avoid `U+FE0F` monochrome emojis):
 

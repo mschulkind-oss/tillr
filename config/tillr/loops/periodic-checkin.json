@@ -12,7 +12,7 @@
     {"after": "4m", "level": "urgent"},
     {"after": "30m", "level": "escalate"}
   ],
-  "completion": "loop progress is healthy and ready work moves or idle capacity has an explained reason",
+  "completion": "current store facts support a healthy drain and verified check-in action; degraded reports leave the duty open",
   "trigger": {
     "type": "schedule",
     "interval": "2m",
@@ -62,9 +62,10 @@
       {
         "kind": "priority_cork_audit",
         "fields": [
-          "top_items_checked",
-          "corks_found",
-          "actions_taken"
+          "snapshot",
+          "verdict",
+          "findings",
+          "action"
         ]
       }
     ],

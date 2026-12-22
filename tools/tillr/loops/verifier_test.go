@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 func openTestStore(t *testing.T) *store.Store {
@@ -272,5 +274,178 @@ func TestEvidenceRejectsScratchPaths(t *testing.T) {
 	}`), time.Now().UTC())
 	if err == nil || !strings.Contains(err.Error(), "scratch") {
 		t.Fatalf("expected scratch-path refusal, got %v", err)
+	}
+}
+
+func seedCheckinSQL(t *testing.T, s *store.Store, sql string) {
+	t.Helper()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error { _, err := tx.Exec(sql); return err }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkinReport(t *testing.T, s *store.Store, verdict string, findings map[string]string, action checkinAction) json.RawMessage {
+	t.Helper()
+	var snapshot checkinSnapshot
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		snapshot, err = readCheckinSnapshot(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{"snapshot": snapshot, "verdict": verdict, "findings": findings, "action": action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
+
+func TestPeriodicCheckinVerifiesStoreFactsBeforeClosing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := loadRepoLoopConfig(t, "periodic-checkin")
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, verdict, reason                  string
+		findings                               map[string]string
+		action                                 checkinAction
+		stale, red, advance, close, wrongCount bool
+	}{
+		{name: "zero audit", verdict: "degraded", findings: map[string]string{}, reason: "missing priority hold audit"},
+		{name: "healthy on starved snapshot", verdict: "healthy", reason: "must be degraded"},
+		{name: "healthy on red proof", verdict: "healthy", red: true, reason: "must be degraded"},
+		{name: "stale current watermark", verdict: "degraded", stale: true, reason: "snapshot is stale"},
+		{name: "forged readiness count", verdict: "degraded", wrongCount: true, reason: "does not match store facts"},
+		{name: "unrelated change", verdict: "degraded", action: checkinAction{Kind: "advance", Subject: "item-held", Name: "cleared hold", EventSeq: 4}, reason: "no new store evidence"},
+		{name: "honest escalation keeps duty open", verdict: "degraded", action: checkinAction{Kind: "escalate", Subject: "alert-real", Name: "escalated to operator", EventSeq: 5}},
+		{name: "actual hold repair allows close", verdict: "healthy", advance: true, close: true, action: checkinAction{Kind: "advance", Subject: "item-held", Name: "cleared fault", EventSeq: 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			seedCheckinSQL(t, s, `CREATE TABLE items(item_id TEXT PRIMARY KEY, state TEXT, rank TEXT, roadmap_milestone TEXT, express INTEGER);
+			 CREATE TABLE runs(run_id TEXT PRIMARY KEY,item_id TEXT,lane_id TEXT,state TEXT);
+			 INSERT INTO items VALUES ('later','blocked','z','','0'),('item-held','blocked','a','','0');
+			 CREATE TABLE drain_runtime_config(key TEXT PRIMARY KEY,value_json TEXT,source TEXT,updated_at TEXT,updated_by TEXT);
+			 INSERT INTO drain_runtime_config VALUES('release_cutoff','{"rank":"b"}','operator','','');
+			 INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES
+			 (1,1,'drain.heavy-progress','trunk','main','{"phase":"ended","outcome":"green","tip_sha":"tip-a"}');`)
+			if tc.red {
+				seedCheckinSQL(t, s, `INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES(2,1,'drain.heavy-fault','trunk','main','{}'); DELETE FROM items;`)
+			}
+			if tc.action.Kind == "escalate" {
+				seedCheckinSQL(t, s, `INSERT INTO alert_episodes(alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json) VALUES('alert-real','rule','item-held',1,'open','warning','fp',1,1,1,1,'{}')`)
+			}
+			cycle, err := StartCycle(ctx, s, cfg, nil, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.advance {
+				seedCheckinSQL(t, s, `UPDATE items SET state='in-queue' WHERE item_id='item-held';
+				 INSERT INTO runs VALUES('run-repair','item-held','lane-1','running');
+				 INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES(4,2,'drain.item-fault-cleared','item','item-held','{}');`)
+			} else if tc.action.Kind == "escalate" {
+				seedCheckinSQL(t, s, `INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES(5,2,'watch.alert.escalated','alert','alert-real','{"escalated_to":"operator"}')`)
+			} else if tc.action.Kind == "advance" {
+				seedCheckinSQL(t, s, `INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES(4,2,'drain.item-fault-cleared','item','later','{}')`)
+			}
+			findings := tc.findings
+			if findings == nil {
+				findings = map[string]string{"item-held": "fault found in the candidate verdict"}
+			}
+			action := tc.action
+			if action.Kind == "" {
+				action = checkinAction{Kind: "audit", Subject: "drain-health", Name: "audited drain"}
+			}
+			payload := checkinReport(t, s, tc.verdict, findings, action)
+			if tc.wrongCount {
+				payload = json.RawMessage(strings.Replace(string(payload), `"held":1`, `"held":0`, 1))
+			}
+			if tc.stale {
+				seedCheckinSQL(t, s, `INSERT INTO events(ts,kind,payload) VALUES(2,'item.add','{}')`)
+			}
+			for k, v := range map[string]json.RawMessage{
+				"subagent_run":           json.RawMessage(`{"run_id":"c1","session_id":"fresh","distinct_from_coordinator":true}`),
+				"stratified_cpu_metrics": json.RawMessage(`{"code_p50_ms":10,"code_p90_ms":20,"doc_p50_ms":5,"over_budget_rate":0,"goodput":1}`),
+				"priority_cork_audit":    payload,
+			} {
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, k, v, now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := VerifyCycle(ctx, s, cycle.CycleID, now.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.reason != "" {
+				if res.OK || len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Reason, tc.reason) {
+					t.Fatalf("verify = %+v, want %q", res, tc.reason)
+				}
+				res, err = CloseCycle(ctx, s, cycle.CycleID, "whale", now.Add(time.Minute))
+				assertRefusalContains(t, res, err, "corks-audited")
+				return
+			}
+			if !res.OK {
+				t.Fatalf("verify = %+v", res)
+			}
+			if !tc.close && (!res.DutyOutstanding || res.State != CycleStateOpen) {
+				t.Fatalf("degraded verify = %+v", res)
+			}
+			res, err = CloseCycle(ctx, s, cycle.CycleID, "whale", now.Add(time.Minute))
+			if tc.close {
+				if err != nil || res.State != CycleStateClosed {
+					t.Fatalf("close = %+v, %v", res, err)
+				}
+			} else {
+				assertRefusalContains(t, res, err, "checkin-duty-outstanding")
+			}
+		})
+	}
+}
+
+func TestReadCheckinSnapshotUsesRankedHoldsAndWatchSidecar(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t)
+	seedCheckinSQL(t, s, `CREATE TABLE items(item_id TEXT PRIMARY KEY, state TEXT, rank TEXT, roadmap_milestone TEXT, express INTEGER);
+	 CREATE TABLE runs(run_id TEXT PRIMARY KEY,item_id TEXT,lane_id TEXT,state TEXT);
+	 CREATE TABLE scale_acks(pool TEXT PRIMARY KEY,value INTEGER);
+	 INSERT INTO scale_acks VALUES ('ordinary',4),('express',2);
+	 INSERT INTO items VALUES ('later','blocked','d','',0),('first','in-queue','a','',0),('second','blocked','b','',1),('ready','in-queue','c','',1),('express-live','in-queue','e','',1);
+	 INSERT INTO runs VALUES ('active','other','lane-1','running'),('ended','earlier','express-1','finished'),('desk','desk-item','desk-1','running'),('live','express-live','express-live','running');
+	 INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
+	 (1,'drain.heavy-fault','trunk','main','{"tip_sha":"old"}'),
+	 (2,'drain.heavy-progress','trunk','main','{"phase":"ended","outcome":"green","tip_sha":"new"}'),
+	 (3,'drain.operator-hold','item','first','{"reason":"retry-circuit-breaker"}');
+	 WITH RECURSIVE ticks(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ticks WHERE n<12)
+	 INSERT INTO events(ts,kind,object_type,object_id,payload)
+	 SELECT n+3,'drain.heavy-progress','trunk','main','{"phase":"running","tip_sha":"new"}' FROM ticks;`)
+	st, src, err := watch.OpenSidecar(ctx, s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	defer st.Close()
+	if err := st.WriteState(ctx, func(w watch.StateWriter) error {
+		_, err := w.Exec(`INSERT INTO alert_episodes(alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json)
+		 VALUES('alert-live','rule','first',1,'acknowledged','warning','fp',1,1,1,1,'{}'),('alert-history','rule','second',1,'resolved','warning','fp',1,1,1,1,'{}')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := readCheckinSnapshot(r)
+		if err != nil {
+			return err
+		}
+		if got.ProofState != "green" || got.ProofTip != "new" || !slices.Equal(got.TopHeldIDs, []string{"first", "second", "later"}) ||
+			!slices.Equal(got.UnsettledAlerts, []string{"alert-live"}) ||
+			got.Ordinary != (checkinPool{Target: 4, Running: 1, Held: 2}) ||
+			got.Express != (checkinPool{Target: 2, Running: 1, Held: 1, Ready: 1, TopReadyID: "ready"}) {
+			t.Fatalf("snapshot = %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

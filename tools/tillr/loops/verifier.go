@@ -9,13 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 // Cycle is one persisted execution of a composable audit loop.
@@ -52,13 +56,15 @@ type CheckpointFailure struct {
 
 // VerifyResult is the deterministic output of VerifyCycle and CloseCycle.
 type VerifyResult struct {
-	OK        bool                `json:"ok"`
-	CycleID   string              `json:"cycle_id"`
-	LoopID    string              `json:"loop_id"`
-	State     string              `json:"state"`
-	Passed    []string            `json:"passed"`
-	Failures  []CheckpointFailure `json:"failures"`
-	CheckedAt int64               `json:"checked_at"`
+	OK              bool                `json:"ok"`
+	CycleID         string              `json:"cycle_id"`
+	LoopID          string              `json:"loop_id"`
+	State           string              `json:"state"`
+	Passed          []string            `json:"passed"`
+	Failures        []CheckpointFailure `json:"failures"`
+	CheckedAt       int64               `json:"checked_at"`
+	CheckinSnapshot *checkinSnapshot    `json:"checkin_snapshot,omitempty"`
+	DutyOutstanding bool                `json:"duty_outstanding,omitempty"`
 }
 
 // RefusalError is returned when a precondition check or cycle close is mechanically refused.
@@ -148,6 +154,17 @@ func StartCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload 
 	}
 
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if slices.ContainsFunc(cfg.Mechanical.Postconditions, func(p Postcondition) bool { return strings.TrimSpace(p.Predicate) == "corks.audited" }) {
+			snapshot, err := readCheckinSnapshot(tx.Reader())
+			if err != nil {
+				return err
+			}
+			triggerObj["checkin_start"] = snapshot
+			cycle.TriggerPayload, err = json.Marshal(triggerObj)
+			if err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(
 			`INSERT INTO audit_cycles (cycle_id, loop_id, charter, state, trigger_payload, config_json, started_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -276,7 +293,7 @@ func VerifyCycle(ctx context.Context, s *store.Store, cycleID string, now time.T
 		if err != nil {
 			return err
 		}
-		if result.OK && result.State == CycleStateOpen {
+		if result.OK && !result.DutyOutstanding && result.State == CycleStateOpen {
 			verifiedAt := now.UnixMilli()
 			if _, err := tx.Exec(
 				`UPDATE audit_cycles SET state = ?, verified_at = ? WHERE cycle_id = ?`,
@@ -335,6 +352,17 @@ func CloseCycle(ctx context.Context, s *store.Store, cycleID, actor string, now 
 		result, err = verifyCycleTx(tx.Reader(), cycleID, now)
 		if err != nil {
 			return err
+		}
+		if result.DutyOutstanding && result.OK {
+			// Refuse closure, not the honest report; do not emit an unverified-cycle alarm.
+			refused = true
+			result.OK = false
+			result.Failures = append(result.Failures, CheckpointFailure{
+				ID: "checkin-duty-outstanding", Kind: "postcondition",
+				Reason: "the degraded report is valid, but the drain-health duty is still outstanding",
+				Hint:   "leave the cycle open and record a new check-in after the outstanding work advances",
+			})
+			return nil
 		}
 		if !result.OK {
 			refused = true
@@ -615,7 +643,23 @@ func verifyCycleTx(r *store.Reader, cycleID string, now time.Time) (VerifyResult
 
 	// 2. Verify postconditions.
 	for _, post := range cycle.Config.Mechanical.Postconditions {
-		ok, reason, hint := evalPostcondition(r, cycle, triggerObj, latestByKind, allByKind, post.Predicate)
+		var ok bool
+		var reason, hint string
+		if strings.TrimSpace(post.Predicate) == "corks.audited" && cycle.State == CycleStateClosed {
+			// A closed check-in was judged at close, not against later drain activity.
+			ok = true
+		} else if strings.TrimSpace(post.Predicate) == "corks.audited" {
+			snapshot, err := readCheckinSnapshot(r)
+			if err != nil {
+				return VerifyResult{}, err
+			}
+			res.CheckinSnapshot = &snapshot
+			res.DutyOutstanding = snapshot.outstanding()
+			ok, reason = evalCorksAudited(cycle, snapshot, latestByKind["priority_cork_audit"], r)
+			hint = "use verify --json for current check-in facts and record the named audit, change, or escalation"
+		} else {
+			ok, reason, hint = evalPostcondition(r, cycle, triggerObj, latestByKind, allByKind, post.Predicate)
+		}
 		if ok {
 			res.Passed = append(res.Passed, post.ID)
 		} else {
@@ -712,8 +756,6 @@ func evalPostcondition(
 		return evalSubagentFreshSession(triggerObj, latestByKind)
 	case "metrics.stratified_cpu_valid":
 		return evalStratifiedCPUValid(latestByKind)
-	case "corks.audited":
-		return evalCorksAudited(latestByKind)
 	case "briefs.covered_for_flagged_clusters":
 		return evalBriefsCoveredForFlaggedClusters(r, cycle.CycleID, latestByKind, allByKind)
 	case "briefs.valid":
@@ -1130,37 +1172,313 @@ func evalStratifiedCPUValid(latestByKind map[string]map[string]any) (bool, strin
 	return true, "", ""
 }
 
-func evalCorksAudited(latestByKind map[string]map[string]any) (bool, string, string) {
-	cObj, ok := latestByKind["priority_cork_audit"]
-	if !ok {
-		return false,
-			"priority_cork_audit evidence is not recorded",
-			"audit top-ranked in-queue items and active berths, then record priority_cork_audit"
+// checkinSnapshot describes durable admission and run projections, not OS process liveness.
+type checkinSnapshot struct {
+	Watermark       int64       `json:"watermark"`
+	WatchWatermark  int64       `json:"watch_watermark"`
+	ProofState      string      `json:"proof_state"`
+	ProofTip        string      `json:"proof_tip"`
+	TopHeldIDs      []string    `json:"top_held_ids"`
+	Ordinary        checkinPool `json:"ordinary"`
+	Express         checkinPool `json:"express"`
+	UnsettledAlerts []string    `json:"unsettled_alerts"`
+}
+
+type checkinPool struct {
+	Target     int    `json:"target"` // -1 when the drain has not recorded a target
+	Running    int    `json:"running"`
+	Ready      int    `json:"ready"`
+	Held       int    `json:"held"`
+	Blocked    int    `json:"blocked"`
+	TopReadyID string `json:"top_ready_id"`
+}
+
+func (p checkinPool) starved() bool {
+	return p.Target != 0 && (p.Ready > 0 || p.Held > 0) && (p.Target < 0 || p.Running < p.Target)
+}
+
+func (s checkinSnapshot) outstanding() bool {
+	return s.ProofState != "green" || s.Ordinary.starved() || s.Express.starved() || len(s.UnsettledAlerts) > 0
+}
+
+func readCheckinSnapshot(r *store.Reader) (s checkinSnapshot, err error) {
+	s.TopHeldIDs, s.UnsettledAlerts = []string{}, []string{}
+	s.Ordinary.Target, s.Express.Target = -1, -1
+	s.ProofState = "unknown"
+	if err = r.QueryRow(`SELECT coalesce(max(seq),0) FROM events WHERE object_type IS NOT 'audit_cycle'`).Scan(&s.Watermark); err != nil {
+		return s, err
 	}
-	checked, ok := toNumericOrTime(cObj["top_items_checked"])
-	if !ok || checked < 0 {
-		return false,
-			fmt.Sprintf("priority_cork_audit.top_items_checked must be a non-negative number (got %v)", cObj["top_items_checked"]),
-			"record how many top-ranked queue items were inspected"
+	// Use lifecycle edges, not heartbeat rows. A new landing without a proof cannot inherit green.
+	err = r.QueryRow(`SELECT CASE kind
+		WHEN 'drain.heavy-fault' THEN 'red'
+		WHEN 'drain.heavy-fault-cleared' THEN 'unknown'
+		WHEN 'land.landing' THEN 'pending'
+		ELSE CASE WHEN json_extract(payload,'$.phase')='started' THEN 'pending'
+		          WHEN json_extract(payload,'$.outcome') IN ('red','green') THEN json_extract(payload,'$.outcome')
+		          WHEN json_extract(payload,'$.outcome')='fault' THEN 'red' ELSE 'unknown' END END,
+		coalesce(json_extract(payload,'$.tip_sha'),json_extract(payload,'$.red_sha'),json_extract(payload,'$.trunk_after'),'')
+		FROM events WHERE kind IN ('drain.heavy-fault','drain.heavy-fault-cleared')
+		   OR (kind='drain.heavy-progress' AND json_extract(payload,'$.phase') IN ('started','ended'))
+		   OR (kind='land.landing' AND json_extract(payload,'$.result')='landed')
+		ORDER BY seq DESC LIMIT 1`).Scan(&s.ProofState, &s.ProofTip)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return s, err
 	}
-	corks, ok := toNumericOrTime(cObj["corks_found"])
-	if !ok || corks < 0 {
-		return false,
-			fmt.Sprintf("priority_cork_audit.corks_found must be a non-negative number (got %v)", cObj["corks_found"]),
-			"record the count of priority corks or idle-berth gaps found"
+	if s.ProofState == "green" {
+		var landedTip string
+		err := r.QueryRow(`SELECT coalesce(json_extract(payload,'$.trunk_after'),'') FROM events
+            WHERE kind='land.landing' AND json_extract(payload,'$.result')='landed' ORDER BY seq DESC LIMIT 1`).Scan(&landedTip)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return s, err
+		}
+		if s.ProofTip == "" || (landedTip != "" && landedTip != s.ProofTip) {
+			s.ProofState, s.ProofTip = "unknown", landedTip
+		}
 	}
-	actions, exists := cObj["actions_taken"]
-	if !exists || actions == nil {
-		return false,
-			"priority_cork_audit.actions_taken is missing",
-			"record actions_taken (empty array if no corks were found)"
+
+	if tableExists(r, "scale_acks") {
+		for role, pool := range map[string]*checkinPool{"ordinary": &s.Ordinary, "express": &s.Express} {
+			if err := r.QueryRow(`SELECT value FROM scale_acks WHERE pool=?`, role).Scan(&pool.Target); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return s, err
+			}
+		}
 	}
-	if corks > 0 && !isValueNonEmpty(actions) {
-		return false,
-			fmt.Sprintf("priority_cork_audit found %.0f cork(s) but actions_taken is empty", corks),
-			"record the concrete action(s) taken to clear or track every priority cork found"
+	if tableExists(r, "drain_runtime_config") {
+		for key, pool := range map[string]*checkinPool{"ordinary_lanes": &s.Ordinary, "express_lanes": &s.Express} {
+			if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&pool.Target); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return s, err
+			}
+		}
 	}
-	return true, "", ""
+	haveItems := tableExists(r, "items")
+	if tableExists(r, "runs") {
+		join, express := "", "r.lane_id LIKE 'express-%'"
+		if haveItems {
+			join = " LEFT JOIN items i ON i.item_id=r.item_id"
+			express = "(" + express + " OR coalesce(i.express,0)<>0)"
+		}
+		if err := r.QueryRow(`SELECT count(DISTINCT CASE WHEN NOT (`+express+`) THEN r.lane_id END),
+		 count(DISTINCT CASE WHEN `+express+` THEN r.lane_id END)
+		 FROM runs r`+join+` WHERE r.state='running' AND r.lane_id<>'' AND r.lane_id NOT LIKE 'desk-%'`).Scan(&s.Ordinary.Running, &s.Express.Running); err != nil {
+			return s, err
+		}
+	}
+	if haveItems {
+		if err := readCheckinQueue(r, &s); err != nil {
+			return s, err
+		}
+	}
+	err = withCheckinWatch(r, func(w watch.StateQuerier, events string) error {
+		if err := w.QueryRow(`SELECT coalesce(max(seq),0) FROM ` + events + ` WHERE kind GLOB 'watch.alert.*'`).Scan(&s.WatchWatermark); err != nil {
+			return err
+		}
+		var haveAlerts bool
+		if err := w.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&haveAlerts); err != nil || !haveAlerts {
+			return err
+		}
+		rows, err := w.Query(`SELECT alert_id FROM alert_episodes WHERE state<>'resolved' AND settlement_state<>'settled' ORDER BY alert_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			s.UnsettledAlerts = append(s.UnsettledAlerts, id)
+		}
+		return rows.Err()
+	})
+	return s, err
+}
+
+func withCheckinWatch(r *store.Reader, fn func(watch.StateQuerier, string) error) error {
+	return watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(w watch.StateQuerier) error {
+		if w == r {
+			return fn(w, "events")
+		}
+		return fn(w, "watch_events")
+	})
+}
+
+func readCheckinQueue(r *store.Reader, s *checkinSnapshot) error {
+	var cutoff heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+		return err
+	}
+	active, blocked := "0", "0"
+	// These are the latest per-item facts, not counts of historical holds.
+	held := `coalesce((SELECT kind='drain.operator-hold' FROM events WHERE object_type='item'
+        AND object_id=i.item_id AND kind IN ('drain.operator-hold','drain.operator-hold-cleared') ORDER BY seq DESC LIMIT 1),0)
+        OR coalesce((SELECT kind='drain.obstacle-hold' FROM events WHERE object_type='item'
+        AND object_id=i.item_id AND kind IN ('drain.obstacle-hold','drain.obstacle-hold-cleared') ORDER BY seq DESC LIMIT 1),0)
+        OR coalesce((SELECT kind='drain.item-fault' FROM events WHERE object_type='item'
+        AND object_id=i.item_id AND kind IN ('drain.item-fault','drain.item-fault-cleared') ORDER BY seq DESC LIMIT 1),0)`
+	if tableExists(r, "runs") {
+		active = `EXISTS(SELECT 1 FROM runs WHERE item_id=i.item_id AND state IN ('running','staged','stopping'))`
+	}
+	if tableExists(r, "holds") {
+		held += ` OR EXISTS(SELECT 1 FROM holds WHERE item_id=i.item_id AND state='active')`
+	}
+	if tableExists(r, "ready_step_holds") {
+		held += ` OR EXISTS(SELECT 1 FROM ready_step_holds WHERE item_id=i.item_id)`
+	}
+	if tableExists(r, "item_edges") {
+		blocked = `EXISTS(SELECT 1 FROM item_edges e LEFT JOIN items b ON b.item_id=e.blocked_by
+		 WHERE e.item_id=i.item_id AND e.kind IS NOT 'derived_from' AND coalesce(b.state,'') NOT IN ('landed','closed','resolved-elsewhere'))`
+	}
+	rows, err := r.Query(`SELECT i.item_id, i.state, i.rank, i.roadmap_milestone, i.express,
+	 (` + active + `), (` + held + `), (` + blocked + `)
+	 FROM items i WHERE i.state IN ('in-queue','blocked')
+	 ORDER BY CASE WHEN i.rank='' THEN 1 ELSE 0 END, i.rank, i.item_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, state, rank, milestone string
+		var express, active, held, blocked bool
+		if err := rows.Scan(&id, &state, &rank, &milestone, &express, &active, &held, &blocked); err != nil {
+			return err
+		}
+		if active || !checkinAboveCutoff(cutoff.Cutoff, id, rank, milestone) {
+			continue
+		}
+		p := &s.Ordinary
+		if express {
+			p = &s.Express
+		}
+		switch {
+		case held || (state == "blocked" && !blocked):
+			p.Held++
+			if len(s.TopHeldIDs) < 3 {
+				s.TopHeldIDs = append(s.TopHeldIDs, id)
+			}
+		case blocked:
+			p.Blocked++
+		default:
+			p.Ready++
+			if p.TopReadyID == "" {
+				p.TopReadyID = id
+			}
+		}
+	}
+	return rows.Err()
+}
+
+func checkinAboveCutoff(c *heavy.MilestoneCutoff, id, rank, milestone string) bool {
+	if c == nil || c.Rank == "" || (rank != "" && rank <= c.Rank) || id == c.ItemID || (c.Kind == "milestone" && c.Milestone != "" && milestone == c.Milestone) {
+		return true
+	}
+	return slices.ContainsFunc([]string{"fixer-", "defect-", "flaky-", "slow-check-", "heavy-repair-", "sync-remote-", "repair-disabled-", "revert-main-", "disable-main-"}, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+}
+
+type checkinAction struct {
+	Kind     string `json:"kind"`
+	Subject  string `json:"subject"`
+	Name     string `json:"name"`
+	EventSeq int64  `json:"event_seq"`
+}
+
+func evalCorksAudited(cycle Cycle, current checkinSnapshot, obj map[string]any, r *store.Reader) (bool, string) {
+	var trigger struct {
+		Start *checkinSnapshot `json:"checkin_start"`
+	}
+	if json.Unmarshal(cycle.TriggerPayload, &trigger) != nil || trigger.Start == nil {
+		return false, "check-in lacks a store-captured starting snapshot; start a new cycle"
+	}
+	start := *trigger.Start
+	if current.Watermark < start.Watermark || current.WatchWatermark < start.WatchWatermark {
+		return false, "check-in store watermark moved behind the starting snapshot"
+	}
+	var report struct {
+		Snapshot json.RawMessage   `json:"snapshot"`
+		Verdict  string            `json:"verdict"`
+		Findings map[string]string `json:"findings"`
+		Action   checkinAction     `json:"action"`
+	}
+	raw, _ := json.Marshal(obj)
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return false, "priority_cork_audit requires a snapshot, verdict, item findings, and named action"
+	}
+	// Compare JSON structure too: omitted counts cannot stand in for observed zeros.
+	expected, _ := json.Marshal(current)
+	var claimed, actual any
+	if json.Unmarshal(report.Snapshot, &claimed) != nil || json.Unmarshal(expected, &actual) != nil || !reflect.DeepEqual(claimed, actual) {
+		return false, "check-in snapshot is stale or does not match store facts"
+	}
+	for _, id := range append(slices.Clone(start.TopHeldIDs), current.TopHeldIDs...) {
+		if strings.TrimSpace(report.Findings[id]) == "" {
+			return false, "missing priority hold audit for " + id
+		}
+	}
+	if report.Findings == nil {
+		return false, "record findings as an object, empty only when no top holds needed audit"
+	}
+	wantVerdict := "healthy"
+	if current.outstanding() {
+		wantVerdict = "degraded"
+	}
+	if report.Verdict != wantVerdict {
+		return false, "check-in verdict must be " + wantVerdict + " for the current snapshot"
+	}
+	a := report.Action
+	if strings.TrimSpace(a.Name) == "" {
+		return false, "name the concrete check-in action"
+	}
+	if a.Kind == "audit" && !start.outstanding() && !current.outstanding() && a.Subject == "drain-health" && a.EventSeq == 0 {
+		return true, ""
+	}
+	if ok, err := checkinActionEvidenced(r, start, current, a); err != nil || !ok {
+		if err != nil {
+			return false, "cannot verify check-in action: " + err.Error()
+		}
+		return false, "action has no new store evidence advancing or escalating its check-in subject"
+	}
+	return true, ""
+}
+
+func checkinActionEvidenced(r *store.Reader, start, current checkinSnapshot, a checkinAction) (bool, error) {
+	var found bool
+	if slices.Contains(start.UnsettledAlerts, a.Subject) || slices.Contains(current.UnsettledAlerts, a.Subject) {
+		if a.EventSeq <= start.WatchWatermark || a.EventSeq > current.WatchWatermark {
+			return false, nil
+		}
+		err := withCheckinWatch(r, func(w watch.StateQuerier, events string) error {
+			return w.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+events+` WHERE seq=? AND object_type='alert' AND object_id=? AND
+			 ((?='escalate' AND kind='watch.alert.escalated' AND coalesce(json_extract(payload,'$.escalated_to'),'')<>'') OR (?='advance' AND kind IN ('watch.alert.resolved','watch.alert.settled'))))`, a.EventSeq, a.Subject, a.Kind, a.Kind).Scan(&found)
+		})
+		return found, err
+	}
+	if a.Kind != "advance" || a.EventSeq <= start.Watermark || a.EventSeq > current.Watermark {
+		return false, nil
+	}
+	if a.Subject == "main" && start.ProofState != "green" && current.ProofState == "green" {
+		err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE seq=? AND object_type='trunk' AND object_id='main'
+		 AND kind='drain.heavy-progress' AND json_extract(payload,'$.phase')='ended'
+		 AND json_extract(payload,'$.outcome')='green' AND json_extract(payload,'$.tip_sha')=?)`, a.EventSeq, current.ProofTip).Scan(&found)
+		return found, err
+	}
+	if !slices.Contains(start.TopHeldIDs, a.Subject) && !slices.Contains(current.TopHeldIDs, a.Subject) &&
+		a.Subject != start.Ordinary.TopReadyID && a.Subject != start.Express.TopReadyID {
+		return false, nil
+	}
+	if a.Subject == "" {
+		return false, nil
+	}
+	workerStarted := "0"
+	if tableExists(r, "runs") {
+		workerStarted = `kind='run.worker-started' AND object_type='run' AND EXISTS(SELECT 1 FROM runs WHERE run_id=events.object_id AND item_id=?)`
+	}
+	args := []any{a.EventSeq, a.Subject}
+	if workerStarted != "0" {
+		args = append(args, a.Subject)
+	}
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE seq=? AND (
+	 (object_type='item' AND object_id=? AND (kind IN ('drain.item-fault-cleared','drain.obstacle-hold-cleared','drain.operator-hold-cleared','item.wait-released')
+	  OR (kind='land.landing' AND json_extract(payload,'$.result')='landed'))) OR (`+workerStarted+`)))`, args...).Scan(&found)
+	return found, err
 }
 
 func evalBriefsCoveredForFlaggedClusters(
