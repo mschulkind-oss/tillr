@@ -85,7 +85,26 @@ func (e *RefusalError) Error() string {
 	return fmt.Sprintf("loops: checkpoint refusal (%d unsatisfied: %s)", len(e.Failures), strings.Join(ids, ", "))
 }
 
+// CycleAlreadyOpenCode is the typed refusal code for a second active cycle of one loop.
+const CycleAlreadyOpenCode = "cycle-already-open"
+
+// CycleAlreadyOpenError reports that a loop already has an active (open or verified)
+// cycle. CycleID names the winning row so the loser can yield without a second launch.
+type CycleAlreadyOpenError struct {
+	LoopID  string
+	CycleID string
+}
+
+func (e *CycleAlreadyOpenError) Error() string {
+	return fmt.Sprintf("loops: %s: loop %q already has an active cycle %s", CycleAlreadyOpenCode, e.LoopID, e.CycleID)
+}
+
+// Code returns the stable refusal code.
+func (e *CycleAlreadyOpenError) Code() string { return CycleAlreadyOpenCode }
+
 // StartCycle validates all preconditions, creates an open audit cycle in s, and returns it.
+// The single-active-cycle check runs inside the same write transaction as the insert, so a
+// concurrent pair of starts for one loop admits exactly one row.
 func StartCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload json.RawMessage, now time.Time) (Cycle, error) {
 	if s == nil {
 		return Cycle{}, errors.New("loops: store is required")
@@ -154,6 +173,16 @@ func StartCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload 
 	}
 
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var activeID string
+		switch err := tx.Reader().QueryRow(
+			`SELECT cycle_id FROM audit_cycles WHERE loop_id = ? AND state IN ('open', 'verified') ORDER BY started_at, cycle_id LIMIT 1`,
+			cfg.ID,
+		).Scan(&activeID); {
+		case err == nil:
+			return &CycleAlreadyOpenError{LoopID: cfg.ID, CycleID: activeID}
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("loops: checking for an active cycle: %w", err)
+		}
 		if slices.ContainsFunc(cfg.Mechanical.Postconditions, func(p Postcondition) bool { return strings.TrimSpace(p.Predicate) == "corks.audited" }) {
 			snapshot, err := readCheckinSnapshot(tx.Reader())
 			if err != nil {
@@ -402,6 +431,7 @@ func CloseCycle(ctx context.Context, s *store.Store, cycleID, actor string, now 
 			"cycle_id":  cycleID,
 			"loop_id":   result.LoopID,
 			"closed_by": actor,
+			"outcome":   closeOutcome(tx.Reader(), cycleID),
 		})
 		if _, err := tx.Append(event.Event{
 			At:         now,
@@ -639,6 +669,15 @@ func verifyCycleTx(r *store.Reader, cycleID string, now time.Time) (VerifyResult
 			continue
 		}
 		res.Passed = append(res.Passed, checkID)
+	}
+
+	// 1b. Run-efficiency packet rules (window, findings, and routing receipts).
+	if cycle.Config.RunEfficiency != nil {
+		failures := evalRunEfficiencyChecks(r, cycle, triggerObj, latestByKind)
+		if len(failures) == 0 {
+			res.Passed = append(res.Passed, "run-efficiency.packet")
+		}
+		res.Failures = append(res.Failures, failures...)
 	}
 
 	// 2. Verify postconditions.
@@ -1758,4 +1797,296 @@ func makeCycleID(loopID string, startedAt int64, payload []byte) string {
 
 func bytesTrimSpace(b []byte) []byte {
 	return []byte(strings.TrimSpace(string(b)))
+}
+
+// closeOutcome returns the verified outcome recorded on loop.cycle.closed: the
+// latest findings_packet outcome when one exists, otherwise "closed".
+func closeOutcome(r *store.Reader, cycleID string) string {
+	var raw string
+	err := r.QueryRow(
+		`SELECT payload_json FROM audit_evidence WHERE cycle_id = ? AND kind = 'findings_packet' ORDER BY evidence_id DESC LIMIT 1`,
+		cycleID,
+	).Scan(&raw)
+	if err != nil {
+		return "closed"
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(raw), &obj) != nil {
+		return "closed"
+	}
+	if o, _ := obj["outcome"].(string); o != "" {
+		return o
+	}
+	return "closed"
+}
+
+var runEfficiencyFindingFields = []string{"scope", "target_project", "dedupe_key", "summary", "evidence", "estimated_savings", "disposition"}
+
+// evalRunEfficiencyChecks enforces the run-efficiency evidence contract. The
+// zero-run exception applies only to a manual invocation on a fresh store. Every
+// packet field is type-checked before it is trusted: a malformed field is a
+// failure, never a silent zero or an empty list.
+func evalRunEfficiencyChecks(r *store.Reader, cycle Cycle, triggerObj map[string]any, latest map[string]map[string]any) []CheckpointFailure {
+	var out []CheckpointFailure
+	fail := func(id, reason, hint string) {
+		out = append(out, CheckpointFailure{ID: "run-efficiency." + id, Kind: "postcondition", Reason: reason, Hint: hint})
+	}
+
+	metrics, hasMetrics := latest["window_metrics"]
+	packet, hasPacket := latest["findings_packet"]
+	routing, hasRouting := latest["routing_receipts"]
+	if !hasMetrics || !hasPacket || !hasRouting {
+		fail("evidence-missing", "window_metrics, findings_packet, and routing_receipts must all be recorded",
+			"record each run-efficiency evidence kind before close")
+		return out
+	}
+	runsAnalyzed, ok := nonNegativeInt(metrics["runs_analyzed"])
+	if !ok {
+		fail("runs-analyzed", "window_metrics.runs_analyzed must be a non-negative integer",
+			"record runs_analyzed as a JSON number")
+		return out
+	}
+	if msg := windowMetricsFailure(metrics); msg != "" {
+		fail("window-metrics", msg, "record every window_metrics field with its documented type")
+		return out
+	}
+	outcome, ok := packet["outcome"].(string)
+	if !ok {
+		fail("outcome", "findings_packet.outcome must be a string", "record outcome findings-routed or no-change")
+		return out
+	}
+	reason := ""
+	if raw, present := packet["no_change_reason"]; present && raw != nil {
+		s, isString := raw.(string)
+		if !isString {
+			fail("no-change-reason", "findings_packet.no_change_reason must be a string", "record no_change_reason as text")
+			return out
+		}
+		reason = s
+	}
+	findings, ok := packet["findings"].([]any)
+	if !ok {
+		fail("findings-shape", "findings_packet.findings must be an array",
+			"record findings as a JSON array (empty when there are none)")
+		return out
+	}
+	receipts, ok := routing["receipts"].([]any)
+	if !ok {
+		fail("receipts-shape", "routing_receipts.receipts must be an array", "record receipts as a JSON array")
+		return out
+	}
+
+	zeroRunManual := runsAnalyzed == 0 && isManualFreshStore(r, cycle, triggerObj)
+	if runsAnalyzed == 0 && !zeroRunManual {
+		fail("window-analyzed", "window_metrics.runs_analyzed must be > 0 for an automated window",
+			"widen the window to at least one terminal run or leave the cycle open")
+	}
+	if zeroRunManual && (outcome != "no-change" || strings.TrimSpace(reason) != "no completed runs in window") {
+		fail("zero-run-no-change", "a zero-run manual cycle may close only as no-change with reason \"no completed runs in window\"",
+			"record findings_packet with outcome no-change and that exact no_change_reason")
+	}
+	if outcome != "findings-routed" && outcome != "no-change" {
+		fail("outcome", fmt.Sprintf("findings_packet.outcome %q must be findings-routed or no-change", outcome),
+			"record outcome findings-routed or no-change")
+	}
+	if len(findings) == 0 && strings.TrimSpace(reason) == "" {
+		fail("no-change-reason", "an empty findings packet requires a non-empty no_change_reason",
+			"record no_change_reason explaining why the window yields no actionable finding")
+	}
+	if outcome == "no-change" && len(findings) > 0 {
+		fail("no-change-findings", "outcome no-change must not carry findings", "route the findings or record an empty packet")
+	}
+
+	byKey := map[string]map[string]any{}
+	for _, rc := range asObjects(receipts) {
+		if key := receiptString(rc, "dedupe_key"); key != "" {
+			byKey[key] = rc
+		}
+	}
+	for i, f := range findings {
+		fo, ok := f.(map[string]any)
+		if !ok {
+			fail("finding-shape", fmt.Sprintf("findings[%d] is not an object", i), "record each finding as a JSON object")
+			continue
+		}
+		if missing := missingEvidenceFields(fo, runEfficiencyFindingFields); len(missing) > 0 {
+			fail("finding-fields", fmt.Sprintf("findings[%d] missing field(s): %s", i, strings.Join(missing, ", ")),
+				"record scope, target_project, dedupe_key, summary, evidence, estimated_savings, and disposition")
+			continue
+		}
+		if scope := receiptString(fo, "scope"); scope != "self" && scope != "external" {
+			fail("finding-scope", fmt.Sprintf("findings[%d].scope %q must be self or external", i, scope), "use scope self or external")
+		}
+		if !hasQuantitativeEvidence(fo["evidence"]) {
+			fail("finding-evidence", fmt.Sprintf("findings[%d] lacks quantitative evidence", i),
+				"cite a measured number (runs, seconds, USD, counts) in evidence")
+		}
+		key := receiptString(fo, "dedupe_key")
+		rc, ok := byKey[key]
+		if !ok {
+			fail("receipt-missing", fmt.Sprintf("findings[%d] (%s) has no routing receipt", i, key),
+				"record a routing_receipts entry with this dedupe_key")
+			continue
+		}
+		if msg := receiptFailure(r, cycle.CycleID, key, rc); msg != "" {
+			fail("receipt-invalid", msg, "file the finding, or record a durable brief entry for it")
+		}
+	}
+	return out
+}
+
+// receiptFailure returns a non-empty reason when a routing receipt cannot satisfy close.
+// A receipt satisfies close in one of two ways only:
+//   - filed, commented or proposed, with status equal to the action and a named destination and external_id;
+//   - recorded-in-brief, pointing at a brief entry retained for this cycle whose fingerprint is the
+//     finding's dedupe key. Degraded routes (filing-failed, sink-failed, skipped, already-open) use
+//     this form, so naming a failure status never satisfies close on its own.
+func receiptFailure(r *store.Reader, cycleID, key string, rc map[string]any) string {
+	action := receiptString(rc, "action")
+	status := receiptString(rc, "status")
+	switch action {
+	case "filed", "commented":
+		if status != action {
+			return fmt.Sprintf("receipt %s action %s needs status %q, got %q; a failed or unknown status cannot satisfy close", key, action, action, status)
+		}
+		if receiptString(rc, "destination") == "" {
+			return fmt.Sprintf("receipt %s action %s requires destination", key, action)
+		}
+		if receiptString(rc, "external_id") == "" {
+			return fmt.Sprintf("receipt %s action %s requires external_id", key, action)
+		}
+		return ""
+	case "proposed":
+		if status != action {
+			return fmt.Sprintf("receipt %s action proposed needs status \"proposed\", got %q; a failed or unknown status cannot satisfy close", key, status)
+		}
+		if receiptString(rc, "destination") == "" {
+			return fmt.Sprintf("receipt %s action proposed requires destination", key)
+		}
+		if receiptString(rc, "external_id") == "" {
+			return fmt.Sprintf("receipt %s action proposed requires external_id", key)
+		}
+		return ""
+	case "recorded-in-brief":
+		briefID := receiptString(rc, "brief_id")
+		if briefID == "" {
+			return fmt.Sprintf("receipt %s recorded-in-brief requires brief_id", key)
+		}
+		var fingerprint string
+		if err := r.QueryRow(`SELECT fingerprint FROM brainstorm_briefs WHERE brief_id = ? AND cycle_id = ?`, briefID, cycleID).Scan(&fingerprint); err != nil {
+			return fmt.Sprintf("receipt %s brief_id %q has no durable brief entry for this cycle", key, briefID)
+		}
+		if fingerprint != key {
+			return fmt.Sprintf("receipt %s brief_id %q is retained for a different finding", key, briefID)
+		}
+		return ""
+	default:
+		return fmt.Sprintf("receipt %s action %q is not a valid route", key, action)
+	}
+}
+
+// windowMetricsFailure type-checks every window_metrics field the design names. A
+// missing field is caught by the generic evidence check; a present field of the wrong
+// type (for example the string "unknown") must refuse close here.
+func windowMetricsFailure(metrics map[string]any) string {
+	for _, f := range []string{"window_start_run_id", "window_end_run_id"} {
+		if _, ok := metrics[f].(string); !ok {
+			return fmt.Sprintf("window_metrics.%s must be a string", f)
+		}
+	}
+	for _, f := range []string{"timeout_count"} {
+		if _, ok := nonNegativeInt(metrics[f]); !ok {
+			return fmt.Sprintf("window_metrics.%s must be a non-negative integer", f)
+		}
+	}
+	if _, ok := metrics["churn_items"].([]any); !ok {
+		if _, ok := nonNegativeInt(metrics["churn_items"]); !ok {
+			return "window_metrics.churn_items must be an array or a non-negative integer"
+		}
+	}
+	if spend, ok := metrics["total_spend_usd"].(float64); !ok || spend < 0 {
+		return "window_metrics.total_spend_usd must be a non-negative number"
+	}
+	if _, ok := metrics["top_bash_hotspots"].([]any); !ok {
+		return "window_metrics.top_bash_hotspots must be an array"
+	}
+	return ""
+}
+
+// receiptString returns a string field, or "" when it is absent or not a string.
+func receiptString(obj map[string]any, field string) string {
+	s, _ := obj[field].(string)
+	return strings.TrimSpace(s)
+}
+
+// nonNegativeInt accepts a JSON number that is a whole, non-negative count.
+func nonNegativeInt(v any) (int, bool) {
+	f, ok := v.(float64)
+	if !ok || f < 0 || f != float64(int(f)) {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// isManualFreshStore reports a manual invocation with no prior closed cycle and no terminal runs.
+func isManualFreshStore(r *store.Reader, cycle Cycle, triggerObj map[string]any) bool {
+	if inv, _ := triggerObj["invocation"].(string); inv != "manual" {
+		return false
+	}
+	var closed, terminal int
+	if err := r.QueryRow(`SELECT count(*) FROM audit_cycles WHERE loop_id = ? AND state = 'closed'`, cycle.LoopID).Scan(&closed); err != nil || closed > 0 {
+		return false
+	}
+	var runsTable int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'runs'`).Scan(&runsTable); err != nil {
+		return false
+	}
+	if runsTable > 0 {
+		if err := r.QueryRow(`SELECT count(*) FROM runs WHERE state NOT IN ('running', 'staged', 'stopping')`).Scan(&terminal); err != nil || terminal > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hasQuantitativeEvidence accepts a measured number or a string carrying a digit.
+func hasQuantitativeEvidence(v any) bool {
+	switch t := v.(type) {
+	case float64:
+		return true
+	case string:
+		return strings.ContainsAny(t, "0123456789")
+	case []any:
+		return slices.ContainsFunc(t, hasQuantitativeEvidence)
+	case map[string]any:
+		for _, x := range t {
+			if hasQuantitativeEvidence(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func asObjects(v any) []map[string]any {
+	raw, _ := v.([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, x := range raw {
+		if m, ok := x.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// startOrResumeCycle starts a cycle, or resumes the already-open cycle that won the
+// single-open-cycle guard. In-process audit runners re-run against the same open
+// cycle after a refusal, so the loser resumes the winner's row instead of failing.
+func startOrResumeCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload json.RawMessage, now time.Time) (Cycle, error) {
+	cycle, err := StartCycle(ctx, s, cfg, triggerPayload, now)
+	var active *CycleAlreadyOpenError
+	if errors.As(err, &active) {
+		return GetCycle(ctx, s, active.CycleID)
+	}
+	return cycle, err
 }

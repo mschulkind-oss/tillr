@@ -121,7 +121,7 @@ func RunSlowCheckAudit(
 		now = time.Now().UTC()
 	}
 
-	cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
+	cycle, err := startOrResumeCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
 	if err != nil {
 		return SlowCheckRunResult{}, err
 	}

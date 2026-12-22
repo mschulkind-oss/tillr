@@ -445,7 +445,7 @@ func RunBugClassAudit(
 		}
 	}
 
-	cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
+	cycle, err := startOrResumeCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
 	if err != nil {
 		return AuditRunResult{}, err
 	}

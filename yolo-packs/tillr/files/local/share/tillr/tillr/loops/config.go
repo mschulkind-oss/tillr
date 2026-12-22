@@ -53,6 +53,7 @@ type Config struct {
 	DeepDiveAudit  *DeepDiveAuditConfig  `json:"deep_dive_audit,omitempty"`
 	SlowCheckAudit *SlowCheckAuditConfig `json:"slow_check_audit,omitempty"`
 	DocDriftAudit  *DocDriftAuditConfig  `json:"doc_drift_audit,omitempty"`
+	RunEfficiency  *RunEfficiencyConfig  `json:"run_efficiency_audit,omitempty"`
 	Responsibility string                `json:"responsibility,omitempty"`
 	Responder      string                `json:"responder,omitempty"`
 	Cadence        string                `json:"cadence,omitempty"`
@@ -407,6 +408,57 @@ func (c Config) Validate() error {
 		if err := c.DocDriftAudit.Validate(); err != nil {
 			return fmt.Errorf("doc_drift_audit: %w", err)
 		}
+	}
+	if c.RunEfficiency != nil {
+		if err := c.RunEfficiency.Validate(); err != nil {
+			return fmt.Errorf("run_efficiency_audit: %w", err)
+		}
+	}
+	return nil
+}
+
+// Run-window bounds for the run-efficiency-audit scout (design section 3.1).
+const (
+	RunEfficiencyMinWindow = 100
+	RunEfficiencyMaxWindow = 200
+)
+
+// RunEfficiencyConfig configures the run-window and scout budgets for the
+// run-efficiency-audit loop. Every field is required for that loop and must be
+// positive; other loops never carry this block.
+type RunEfficiencyConfig struct {
+	RunWindow   int                   `json:"run_window"`
+	Scout       RunEfficiencyScoutCfg `json:"scout"`
+	SelfFileCap int                   `json:"self_file_cap"`
+}
+
+// RunEfficiencyScoutCfg bounds one read-only scout cycle.
+type RunEfficiencyScoutCfg struct {
+	MaxTurns       int     `json:"max_turns"`
+	MaxSpendUSD    float64 `json:"max_spend_usd"`
+	SoftWallBudget string  `json:"soft_wall_budget"`
+}
+
+// Validate checks the run window, scout ceilings, and self-filing cap.
+func (r RunEfficiencyConfig) Validate() error {
+	if r.RunWindow < RunEfficiencyMinWindow || r.RunWindow > RunEfficiencyMaxWindow {
+		return fmt.Errorf("run_window %d must be within %d..%d", r.RunWindow, RunEfficiencyMinWindow, RunEfficiencyMaxWindow)
+	}
+	if r.Scout.MaxTurns <= 0 {
+		return fmt.Errorf("scout.max_turns must be positive, got %d", r.Scout.MaxTurns)
+	}
+	if !(r.Scout.MaxSpendUSD > 0) {
+		return fmt.Errorf("scout.max_spend_usd must be positive, got %v", r.Scout.MaxSpendUSD)
+	}
+	d, err := time.ParseDuration(r.Scout.SoftWallBudget)
+	if err != nil {
+		return fmt.Errorf("scout.soft_wall_budget %q: %w", r.Scout.SoftWallBudget, err)
+	}
+	if d <= 0 {
+		return fmt.Errorf("scout.soft_wall_budget must be positive, got %s", r.Scout.SoftWallBudget)
+	}
+	if r.SelfFileCap <= 0 {
+		return fmt.Errorf("self_file_cap must be positive, got %d", r.SelfFileCap)
 	}
 	return nil
 }

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "id": "run-efficiency-audit",
+  "kind": "meta-loop",
+  "charters": ["*"],
+  "responsibility": "run-efficiency-audit",
+  "responder": "operator-session",
+  "cadence": "24h",
+  "grace": "0s",
+  "pressure_steps": [
+    {"after": "24h", "level": "nudge"},
+    {"after": "48h", "level": "urgent"},
+    {"after": "72h", "level": "escalate"}
+  ],
+  "completion": "the due run-efficiency cycle is closed with findings routed or a verified no-change receipt",
+  "trigger": {
+    "type": "schedule",
+    "interval": "24h",
+    "every_landings": 150
+  },
+  "prose": {
+    "playbook_file": "config/tillr/playbooks/run-efficiency-scout.md",
+    "summary": "Run a bounded, read-only scout over the trailing run window to find run-efficiency wins and bug clusters, and route each actionable finding through the audit receipt contract.",
+    "instructions": "The launcher reserves the cycle before any paid model runs. The scout uses the reserved cycle_id for window, record, verify, and close, and never calls start.",
+    "context_inputs": [
+      "runs",
+      "attempts",
+      "alert_episodes",
+      "bug_class_clusters",
+      "tillr_trace"
+    ]
+  },
+  "run_efficiency_audit": {
+    "run_window": 150,
+    "scout": {
+      "max_turns": 25,
+      "max_spend_usd": 0.5,
+      "soft_wall_budget": "5m"
+    },
+    "self_file_cap": 5
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "window_metrics",
+        "fields": [
+          "window_start_run_id",
+          "window_end_run_id",
+          "runs_analyzed",
+          "total_spend_usd",
+          "top_bash_hotspots",
+          "timeout_count",
+          "churn_items"
+        ]
+      },
+      {
+        "kind": "findings_packet",
+        "fields": [
+          "outcome",
+          "findings"
+        ]
+      },
+      {
+        "kind": "routing_receipts",
+        "fields": [
+          "receipts"
+        ]
+      }
+    ],
+    "postconditions": [],
+    "on_violation": "refuse-close"
+  }
+}

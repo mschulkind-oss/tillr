@@ -213,7 +213,7 @@ func RunDeepDiveAudit(
 	if err != nil {
 		return DeepDiveRunResult{}, fmt.Errorf("loops: encoding deep-dive scope: %w", err)
 	}
-	cycle, err := StartCycle(ctx, s, cfg, triggerBytes, now)
+	cycle, err := startOrResumeCycle(ctx, s, cfg, triggerBytes, now)
 	if err != nil {
 		return DeepDiveRunResult{}, err
 	}
