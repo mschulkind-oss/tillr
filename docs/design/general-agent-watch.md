@@ -1,11 +1,11 @@
 ---
 title: "Any agent can wait on structured conditions and wake on deduplicated episodes without tillr"
-status: in-review
-stage: DESIGN
-updated: 2026-12-16
+status: accepted
+stage: DECIDED
+updated: 2026-12-22
 tags: [watch, alerting, agents, tillr, contracts, design]
-summary: "Separate the watch engine from the tillr store along two seams, an observation-source interface and a standalone watch state file, so any agent can watch files, logs, Git refs or processes and wake on deduplicated episodes, while existing tillr rules keep their meaning as one source adapter. Slices 1 through 7 are built on HEAD; OQ-GW1 (keep tillr-watch in a small tillr-branded toolbox pack) and OQ-GW3 (sidecar .tillr/watch.db beside .tillr/state.db) were ruled 2026-12-07, unblocking Tasks s8 and s10 while Task s9 still waits on OQ-GW2."
-next: "Build unblocked Tasks s8 (OQ-GW1) and s10 (OQ-GW3) in general-agent-watch-plan.md at lower priority than the drain's own work, and rule OQ-GW2 to unblock Task s9."
+summary: "Separate the watch engine from the tillr store along two seams, an observation-source interface and a standalone watch state file, so any agent can watch files, logs, Git refs or processes and wake on deduplicated episodes, while existing tillr rules keep their meaning as one source adapter. Slices 1 through 7 and Task s10 are built on HEAD; OQ-GW1 keeps the binary in a standalone tillr-branded pack, OQ-GW2 permits bounded direct-argv command probes without an inserted shell, and OQ-GW3 moves store-mode watch state to a sidecar."
+next: "Build the remaining Tasks s8 (standalone pack) and s9 (bounded command source) in general-agent-watch-plan.md at lower priority than the drain's own work."
 depends-on:
   - tillr-watch.md
   - tillr-utility-contracts.md
@@ -16,7 +16,7 @@ vantage:
 
 # Any agent can wait on structured conditions and wake on deduplicated episodes without tillr
 
-**Status:** 2026-12-03, verified on `HEAD` (`8c0bd2ac`). **Slices 1 through 7 are built:** Slice 1 (`bdece543`: `ObservationSource`, `memoryState`, `prepareSourceRule`, `TillrStoreSource`, store-free `git_refs`, and `TestSourceNeutralCoreFilesHaveZeroTillrImports` in [`tools/tillr/watch/`](../../tools/tillr/watch)); Slice 2 (`98459053`: standalone `--state` SQLite WAL backend in [`state_sqlite.go`](../../tools/tillr/watch/state_sqlite.go) and [`state_eval.go`](../../tools/tillr/watch/state_eval.go), optional `scope` / `[rule.source]` / `[rule.delivery]`, multi-owner delivery, and `--state` across runtime faces in [`tools/tillr-watch/state_cli.go`](../../tools/tillr-watch/state_cli.go)); Slice 3 (`8cb9665e`: `jsonl` and `log` sources in [`file_source.go`](../../tools/tillr/watch/file_source.go) with rotation/truncation and partial-line handling); Slice 4 (`067bb2ce`: standalone `git` and `process` sources plus `process` projection in [`git_source.go`](../../tools/tillr/watch/git_source.go) and [`process_source.go`](../../tools/tillr/watch/process_source.go)); Slice 5 (`f4dc6cb2`: ad-hoc `add`/`list`/`drop` watches in [`agent_watch.go`](../../tools/tillr/watch/agent_watch.go) and [`agent_watch_cli.go`](../../tools/tillr-watch/agent_watch_cli.go), `--once` retirement on `seen`, and standalone `lint --rules`); Slice 6 (`d80d59f4`: embedded event contract manifest in [`tools/tillr/eventcontract/`](../../tools/tillr/eventcontract) pinned by provider tests, deleting the `tillr-drain/drain` blank import from [`tools/tillr-watch/main.go`](../../tools/tillr-watch/main.go) and [`tools/tillr-watch/go.mod`](../../tools/tillr-watch/go.mod)); and Slice 7 (`94ca672e`: `0..5` exit-code alignment in [`tools/tillr-watch/exitcodes.go`](../../tools/tillr-watch/exitcodes.go), `SKILL.md` and contract sync, and cross-harness wakeup recipes in [`tools/tillr-watch/README.md`](../../tools/tillr-watch/README.md)). **Slices 8 to 10 are not built:** `ls -d tools/agent-watch yolo-packs/agent-watch yolo-packs/tillr-watch` finds none (`s8`, [OQ-GW1](#OQ-GW1) ruled Option B on 2026-12-07); `state_cli.go` still refuses `[rule.source] type = "command"` as having no adapter in `--state` mode (`s9`, [OQ-GW2](#OQ-GW2)); and `rg -n 'watch\.db' tools/tillr/watch tools/tillr-watch tools/tillr-drain tools/tillr-view --glob '!*_test.go'` matches only [`tools/tillr-watch/README.md`](../../tools/tillr-watch/README.md) examples (`s10`, [OQ-GW3](#OQ-GW3) ruled Option A on 2026-12-07). Audited under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents): [OQ-GW1](#OQ-GW1) and [OQ-GW3](#OQ-GW3) were settled by the owner on 2026-12-07, leaving only [OQ-GW2](#OQ-GW2) open as an execution-boundary policy call. Companion build plan [`general-agent-watch-plan.md`](./general-agent-watch-plan.md) records Tasks `s2`–`s7` as built, unblocks Tasks `s8` and `s10`, and holds Task `s9` on [OQ-GW2](#OQ-GW2). Only rows `R-GW1` to `R-GW4`, [OQ-GW1](#OQ-GW1), and [OQ-GW3](#OQ-GW3) in [§1](#1-requirements) and the [Decision Ledger](#decision-ledger) quote owner rulings; `D-GW1` to `D-GW12` and all companion-plan task cuts are the designer's decisions, and the owner may overturn any of them.
+**Status:** 2026-12-22, accepted and decided. **Slices 1 through 7 and 10 are built:** Slice 1 (`bdece543`) separated the engine and `TillrStoreSource`; Slice 2 (`98459053`) added standalone `--state` SQLite persistence; Slices 3 and 4 (`8cb9665e`, `067bb2ce`) added `jsonl`, `log`, `git`, and `process` sources; Slice 5 (`f4dc6cb2`) added ad-hoc watches and standalone lint; Slice 6 (`d80d59f4`) replaced the drain blank import with the event contract manifest; Slice 7 (`94ca672e`) aligned exit codes and wakeup documentation; and Slice 10 (`443d320f`, `6ff9ae51`) moved `--store` alert state to `.tillr/watch.db` and updated drain and view readers. **Slices 8 and 9 remain to build:** `yolo-packs/tillr-watch` does not yet exist (`s8`, [OQ-GW1](#OQ-GW1) ruled Option B), and the command source schema is present but has no adapter (`s9`, [OQ-GW2](#OQ-GW2) now settled as Option B). Audited under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), no execution-blocking question remains. Companion plan [`general-agent-watch-plan.md`](./general-agent-watch-plan.md) records Tasks `s2`–`s7` and `s10` as built and leaves Tasks `s8` and `s9` unblocked. Only rows `R-GW1` to `R-GW4`, [OQ-GW1](#OQ-GW1), and [OQ-GW3](#OQ-GW3) in [§1](#1-requirements) and the [Decision Ledger](#decision-ledger) quote owner rulings; `D-GW1` to `D-GW12`, including the [OQ-GW2](#OQ-GW2) implementation choice, and all companion-plan task cuts are designer decisions the owner may overturn.
 
 > **In short.** Separate the watch engine from the tillr store along two seams: an **observation
 > source** interface for reading inputs and a standalone **watch state file** for episodes,
@@ -40,7 +40,7 @@ contract-pinned `tillr` adapter.
 [§4](#4-what-a-rule-or-watch-may-observe-without-a-tillr-store) to
 [§7](#7-how-an-agent-in-any-harness-is-woken).
 
-**Needs your ruling:** [OQ-GW2](#OQ-GW2). ([OQ-GW1](#OQ-GW1) and [OQ-GW3](#OQ-GW3) were settled by the owner on 2026-12-07.)
+**Needs your ruling:** None. The owner settled [OQ-GW1](#OQ-GW1) and [OQ-GW3](#OQ-GW3) on 2026-12-07, and the designer settled [OQ-GW2](#OQ-GW2) as Option B on 2026-12-22; the owner may overturn that designer decision.
 
 **Reads with:** [the tillr-watch design](./tillr-watch.md) (the episode state machine, the
 temporal patterns and the foreground `wait` this generalizes),
@@ -57,8 +57,10 @@ meanings from [the tillr-watch design](./tillr-watch.md). **Contract** and **rea
 theirs from [the utility contracts design](./tillr-utility-contracts.md). Four terms are coined
 here:
 
-- **Observation source**: a named read-only input adapter that yields timestamped, numbered
-  records to the watch engine. Not an action runner; it never changes what it reads.
+- **Observation source**: a named input adapter that yields timestamped, numbered records to the
+  watch engine and exposes no write operation to evaluation. Native adapters only read; a command
+  adapter executes an explicitly configured probe, whose author is responsible for making it
+  observational. A source is never an alert-response action runner.
 - **Observation**: one normalized record `(seq, ts, kind, fields)` from a source, evaluated by the
   same pattern and expression machinery wherever it came from.
 - **Watch state file**: the watcher's own SQLite database (`--state <path>`) holding episodes,
@@ -91,7 +93,9 @@ Three standing owner rulings also bind the design, quoted from their dated recor
 - **Written utility contracts pinned by fast unit tests (`R-GW4`, [utility contracts](./tillr-utility-contracts.md#1-the-ruling), 2026-11-21):** *"So not just Vue should have a contract, all of the Tiller utilities should have a contract. They are separate utilities, so they need to have a defined API and what they expect from others."*
 
 An alert informs an agent; it never fails, benches or caps work ([D-TW2](./tillr-watch.md#D-TW2)).
-Everything not settled by those owner words is either ruled in [OQ-GW1](#OQ-GW1) and [OQ-GW3](#OQ-GW3), left open in [OQ-GW2](#OQ-GW2), or chosen as a designer decision (`D-GW1`–`D-GW12`) that the owner may overturn.
+Everything not settled by those owner words is either ruled in [OQ-GW1](#OQ-GW1) and
+[OQ-GW3](#OQ-GW3) or chosen as a designer decision (`D-GW1`–`D-GW12`), including the bounded
+command-probe choice in [OQ-GW2](#OQ-GW2); the owner may overturn every designer decision.
 
 ---
 
@@ -127,12 +131,12 @@ Everything not settled by those owner words is either ruled in [OQ-GW1](#OQ-GW1)
 Splitting `tillr-watch` along these five seams rather than building a second watcher is the
 designer's decision `D-GW1` *(the owner may overturn it)*:
 
-| # | Coupling | State on `HEAD` (`8c0bd2ac`) | What remains |
+| # | Coupling | State on `HEAD` (2026-12-22) | What remains |
 | :--- | :--- | :--- | :--- |
 | **C1** | **Compile-time event registry.** `main.go` blank-imported `tillr-drain/drain` (`RI-42`) and gate kinds (`gate.*`) could not be linked via Go import. | **Separated in Slice 6 (`d80d59f4`):** blank import deleted from `tools/tillr-watch/main.go` and `go.mod`; embedded event contract manifest in [`tools/tillr/eventcontract/`](../../tools/tillr/eventcontract) pinned by provider tests; `gate.*` events watchable. | None. |
-| **C2** | **SQL over the store's `events` table.** | **Separated in Slices 1, 3, and 4 (`bdece543`, `8cb9665e`, `067bb2ce`):** `ObservationSource` (`source.go`), `TillrStoreSource` (`tillr_source.go`), and passive `jsonl`, `log`, `git`, and `process` adapters all built. | Optional `command` probe source awaits [OQ-GW2](#OQ-GW2) (`s9`). |
+| **C2** | **SQL over the store's `events` table.** | **Separated in Slices 1, 3, and 4 (`bdece543`, `8cb9665e`, `067bb2ce`):** `ObservationSource` (`source.go`), `TillrStoreSource` (`tillr_source.go`), and passive `jsonl`, `log`, `git`, and `process` adapters all built. | Bounded `command` probe source ([OQ-GW2](#OQ-GW2) Option B, Task `s9`) remains to build. |
 | **C3** | **Store scopes and projections.** `validateRule` (`rules.go`) previously required store `scope` and limited `reads.projections`. | **Separated in Slices 1, 2, and 4 (`bdece543`, `98459053`, `067bb2ce`):** `scope` defaults to `"*"`, `[rule.source]` / `[source.<alias>]` implemented, and `process` projection registered. | None. |
-| **C4** | **Episodes, overrides, settlements and delivery cursors inside `.tillr/state.db`.** | **Separated for `--state` in Slices 2 and 5 (`98459053`, `f4dc6cb2`):** standalone `--state` SQLite WAL file owns episodes, settlements, silences, external item links, per-owner cursors, overrides, and `agent_watches`, delivering to `"*"` and any matching `<role>` receiver. | Settled as Option A by [OQ-GW3](#OQ-GW3) (2026-12-07): move `--store` watch tables to sidecar `.tillr/watch.db` (Task `s10`, unblocked). |
+| **C4** | **Episodes, overrides, settlements and delivery cursors inside `.tillr/state.db`.** | **Separated in Slices 2, 5, and 10 (`98459053`, `f4dc6cb2`, `443d320f`, `6ff9ae51`):** standalone `--state` SQLite WAL owns standalone watch state, while `--store` writes the same state to sidecar `.tillr/watch.db` and reads `.tillr/state.db` read-only. | None. |
 | **C5** | **CLI, exit codes and packaging.** | **Separated for `--state` and exit codes in Slices 2 and 7 (`98459053`, `94ca672e`):** `--state` runs with no `--store`; exit codes aligned to `0..5` (`1` on quiet timeout); `SKILL.md`, contract, and [`tools/tillr-watch/README.md`](../../tools/tillr-watch/README.md) updated. | Settled as Option B by [OQ-GW1](#OQ-GW1) (2026-12-07): keep `tillr-watch` and ship standalone `yolo-packs/tillr-watch` (Task `s8`, unblocked). |
 
 ---
@@ -182,8 +186,9 @@ named projections; and name the filesystem paths to watch (`WatchTargets()`) plu
 
 ### 4.2 Non-tillr observation sources
 
-Shipping four passive sources in core and gating `command` on [OQ-GW2](#OQ-GW2) is the designer's
-decision `D-GW3` *(the owner may overturn it)*:
+Shipping the four passive sources plus the bounded, direct-`argv` `command` probe in core is the
+designer's decision `D-GW3` *(the owner may overturn it; the probe policy was settled as Option B
+under [OQ-GW2](#OQ-GW2))*:
 
 | Source | Observes | Wakes on |
 | :--- | :--- | :--- |
@@ -191,7 +196,7 @@ decision `D-GW3` *(the owner may overturn it)*:
 | `log` | An append-only text log (`path`, optional RE2 `match` pattern, `line_kind` defaulting to `"line"`, `max_scan_bytes` defaulting to `4 MiB`). Matching lines become observations whose named capture groups `(?P<name>...)` and raw `line` are fields. | The same. |
 | `git` | A repository on disk (`repo`): `ref.updated` observations on ref movements, plus commit distance and age between two refs (`git_refs`, `lag_behind`). | Watches on `<gitdir>/refs`, `<gitdir>/HEAD` and `<gitdir>/packed-refs`, plus a fallback ticker. |
 | `process` | A local process named by `pid`, `pid_file` or POSIX `fcntl` `lock_file`, with start-time identity so a reused pid is never mistaken for the original (`process.alive` / `process.exited`, `poll_every` default `2s`, minimum `500ms`). | A poll ticker (and lock/pid parent directory watch when file-backed). |
-| `command` | Only if [OQ-GW2](#OQ-GW2) allows it (`s9`): a read-only argument vector (`argv` string array, no shell) run on an interval (`every >= 5s`, `timeout <= 30s`, `<= 256 KiB` output cap). Never run in response to an alert. | A poll ticker. |
+| `command` | A declared probe argument vector (`argv` string array) run directly on an interval (`every >= 5s`, `timeout <= 30s`, `<= 256 KiB` output cap; Task `s9`). The watcher performs no command-string parsing and inserts no shell; the configured executable may itself be a shell or interpreter, and the author is responsible for that choice and for making the probe read-only. The probe runs only to collect input, never in response to an alert. | A poll ticker. |
 
 ### 4.3 Projections without a tillr store
 
@@ -320,9 +325,9 @@ With no tillr store, state lives in one self-initializing SQLite WAL file named 
 - **Attachment locks** sit beside the file (`<state>.watch-attached/<sha256(owner)>.lock`), one
   per owner, so `status` tells a live waiter from a killed one.
 
-Under the owner's 2026-12-07 Option A ruling on [OQ-GW3](#OQ-GW3), Task `s10` moves `--store`
-watch tables to a sidecar `.tillr/watch.db` beside `.tillr/state.db` so `state.db` opens strictly
-read-only.
+Under the owner's 2026-12-07 Option A ruling on [OQ-GW3](#OQ-GW3), Task `s10` moved `--store`
+watch tables to a sidecar `.tillr/watch.db` beside `.tillr/state.db`, so `state.db` opens strictly
+read-only (`443d320f`, with drain and view readers in `6ff9ae51`).
 
 ---
 
@@ -395,7 +400,8 @@ overturn them)*:
    [the utility contracts design](./tillr-utility-contracts.md), and lets rules watch
    `gate.change`, `gate.plan`, `gate.shadow`, and `gate.verdict`.
 3. **Store reads stay inside the table contract.** `TillrStoreSource` reads `.tillr/state.db`
-   through `store.Reader` (`store.OpenRead` once [OQ-GW3](#OQ-GW3) Option A lands in `s10`).
+   through `store.Reader` / `store.OpenRead`; watch state and writes use sidecar
+   `.tillr/watch.db` as settled by [OQ-GW3](#OQ-GW3) and built in `s10`.
 4. **One exit-code table (`D-GW10`, built in `94ca672e`)** aligned with
    [`tools/tillr/record/exit.go`](../../tools/tillr/record/exit.go) in
    [`tools/tillr-watch/exitcodes.go`](../../tools/tillr-watch/exitcodes.go) for both `--state`
@@ -413,9 +419,9 @@ overturn them)*:
 
 Cutting the build into ten slices behind active drain work (`D-GW11`, `D-GW12`) and staging Slices
 2 to 10 in [`general-agent-watch-plan.md`](./general-agent-watch-plan.md) are the designer's
-decisions *(the owner may overturn them)*. Slices 1 through 7 are built on `HEAD`; Slices 8 and 10
-(`s8`, `s10`) are unblocked by the owner's 2026-12-07 rulings on [OQ-GW1](#OQ-GW1) (Option B) and
-[OQ-GW3](#OQ-GW3) (Option A), while Slice 9 (`s9`) still waits on [OQ-GW2](#OQ-GW2).
+decisions *(the owner may overturn them)*. Slices 1 through 7 and Slice 10 are built on `HEAD`;
+Slices 8 and 9 (`s8`, `s9`) are unblocked by the owner's 2026-12-07 ruling on [OQ-GW1](#OQ-GW1)
+(Option B) and the designer's 2026-12-22 Option B decision on [OQ-GW2](#OQ-GW2).
 
 | Slice | Plan task | Builds | Done when | Follows | Waits on |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -427,8 +433,8 @@ decisions *(the owner may overturn them)*. Slices 1 through 7 are built on `HEAD
 | 6 | **Built (`d80d59f4`)** ([`s6`](./general-agent-watch-plan.md#task-s6-replace-the-tillr-drain-blank-import-with-provider-pinned-event-contract-manifests)) | Provider-pinned event contract manifests in place of the `tillr-drain/drain` blank import. | `go list -deps` of `tools/tillr-watch` names no other `tillr-*` utility, and rules naming `gate.*` events load and evaluate. | Slice 1 (`bdece543`) | - |
 | 7 | **Built (`94ca672e`)** ([`s7`](./general-agent-watch-plan.md#task-s7-align-exit-codes-to-05-update-skillmd-and-document-cross-harness-wakeup-recipes)) | Exit-code alignment (`0..5`, `1` on quiet timeout), `SKILL.md` / contract sync, and harness wakeup recipes (`--follow` and one-shot). | Conformance tests assert codes `0..5`, `tillrdocs` passes on `SKILL.md`, and `--follow` + one-shot wakeup tests pass. | `s2` | - |
 | 8 | [`s8`](./general-agent-watch-plan.md#task-s8-package-the-standalone-watcher-command-and-yolo-pack) | Standalone `yolo-packs/tillr-watch` pack keeping the `tillr-watch` binary name ([OQ-GW1](#OQ-GW1) Option B). | A workspace with no `tools/` on `PATH` and no `tillr` store runs the watcher from its pack while `tillr watch --store` keeps working. | `s5`, `s7` | - |
-| 9 | [`s9`](./general-agent-watch-plan.md#task-s9-implement-or-retire-the-bounded-shell-less-command-probe-source) | The `command` source, if [OQ-GW2](#OQ-GW2) selects Option B (or cancelled on Option A). | Tests cover JSON/line output parsing, non-zero exit, `<= 30s` timeout, `<= 256 KiB` cap and static refusal of a shell. | `s2`, `s5` | [OQ-GW2](#OQ-GW2) |
-| 10 | [`s10`](./general-agent-watch-plan.md#task-s10-migrate---store-watch-tables-to-sidecar-tillrwatchdb-or-retain-tillrstatedb) | Sidecar `.tillr/watch.db` episode storage in `--store` mode ([OQ-GW3](#OQ-GW3) Option A). | `tillr watch` opens `.tillr/state.db` `SQLITE_OPEN_READONLY` and writes zero bytes to it while `tillr-drain` and `tillr-view` read `.tillr/watch.db`. | `s2`, `s5`, `s6` | - |
+| 9 | [`s9`](./general-agent-watch-plan.md#task-s9-implement-the-bounded-direct-argv-command-probe-source) | The bounded direct-`argv` `command` source ([OQ-GW2](#OQ-GW2) Option B). | Tests cover JSON/line output parsing, non-zero exit, literal `argv` forwarding, `<= 30s` timeout and `<= 256 KiB` capture. | `s2`, `s5` | - |
+| 10 | **Built (`443d320f`, `6ff9ae51`)** ([`s10`](./general-agent-watch-plan.md#task-s10-migrate---store-watch-tables-to-sidecar-tillrwatchdb)) | Sidecar `.tillr/watch.db` episode storage in `--store` mode ([OQ-GW3](#OQ-GW3) Option A), with drain and view readers. | `tillr watch` opens `.tillr/state.db` read-only and writes zero bytes to it while `tillr-drain` and `tillr-view` read `.tillr/watch.db`. | `s2`, `s5`, `s6` | - |
 
 ---
 
@@ -455,22 +461,11 @@ decisions *(the owner may overturn them)*. Slices 1 through 7 are built on `HEAD
 
 ---
 
-## Open Questions
+## Settled design question
 
-1. 💬 **OQ-GW2: May a watch rule run a configured probe command on an interval, or read passive sources only?**
+<a id="OQ-GW2"></a>**OQ-GW2: May a watch rule run a configured probe command on an interval, or read passive sources only?**
 
-   An agent wants an alert when a remote pull-request check fails or a local HTTP endpoint stops answering. The passive sources read local files, Git refs and process state without starting anything. A `command` source lets a rule poll a read-only command directly. Running a user-supplied command crosses from reading into executing, so a careless probe could change state even though alerts run no remedy ([OQ-TW2](./tillr-watch.md#OQ-TW2)). (Inside `tillr`, hosted GitHub Actions CI already chose `tillr-drain` observation in [`tillr-hosted-ci-watch.md`](./tillr-hosted-ci-watch.md) and read-face timing chose an in-loop sampler in [`tillr-read-face-timing.md`](../reference/tillr-read-face-timing.md), so neither waits on this question.) Task `s9` in [`general-agent-watch-plan.md`](./general-agent-watch-plan.md) waits on this ruling; Slices 1 through 7 are already built on `HEAD`.
-
-   - **A - Passive sources only.** The watcher never executes a user command. To watch an external check, the agent starts its own loop that appends JSON lines to a file and watches that file.
-
-   - **B - Allow a `command` source with a shell-less argument vector, a minimum interval and bounded output.** A rule polls a command directly (`argv` array, no shell, `every >= 5s`, `timeout <= 30s`, `<= 256 KiB` cap). Probes run only to read input, never in response to an alert.
-
-   <!-- vantage: question id=OQ-GW2 leaning="B (a command source with a shell-less argument vector, a minimum interval and bounded output) - watching CI checks, ports or external tools is one of the commonest reasons an agent polls in a loop, and forbidding a shell and post-alert commands keeps OQ-TW2 intact." -->
-
-   _Leaning:_ B (a `command` source with a shell-less argument vector, a minimum interval and bounded output) - watching CI checks, ports or external tools is one of the commonest reasons an agent polls in a loop, and forbidding a shell and post-alert commands keeps [OQ-TW2](./tillr-watch.md#OQ-TW2) intact.
-
-   **Answer:**
-   > _(empty - fill in when decided)_
+**Decision:** Option B, made by the designer on 2026-12-22 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); the owner may overturn it. The watcher may run an explicitly configured `argv` probe as an observation source, with `every >= 5s`, `timeout <= 30s`, and `<= 256 KiB` captured output. The enforceable execution guarantee is narrow: the watcher accepts an argument array, passes every element literally to `exec.CommandContext`, and never parses a command string or inserts a shell. It does **not** restrict `argv[0]`: an author may explicitly configure a shell, interpreter, wrapper or script as the executable, and the configured process then supplies its own semantics. The rule author, not the watcher, is accountable for choosing a probe that is read-only in the observed system. The probe may run only on its polling schedule to collect input, never when an alert fires, so it is not an automatic remedy under [OQ-TW2](./tillr-watch.md#OQ-TW2); post-alert commands and unbounded probes are refused. This choice avoids forcing every agent to build a second polling loop for common CI, HTTP and external-tool observations while preserving an execution contract that validation can enforce. Task `s9` in [`general-agent-watch-plan.md`](./general-agent-watch-plan.md) is now unblocked.
 
 ---
 
@@ -479,26 +474,27 @@ decisions *(the owner may overturn them)*. Slices 1 through 7 are built on `HEAD
 Rows `R-GW1` to `R-GW4`, [`OQ-GW1`](#OQ-GW1), and [`OQ-GW3`](#OQ-GW3) quote dated statements of the owner and are the only owner rulings. Every
 `D-GW*` row is the designer's decision, made from the filed request without the owner, and the
 owner may overturn any of them. Slices 1 through 7 (`bdece543`, `98459053`, `8cb9665e`,
-`067bb2ce`, `f4dc6cb2`, `d80d59f4`, `94ca672e`) are built on `HEAD`; Tasks `s8` and `s10` in
-[`general-agent-watch-plan.md`](./general-agent-watch-plan.md) are unblocked by [`OQ-GW1`](#OQ-GW1) and [`OQ-GW3`](#OQ-GW3), while `s9` remains held on [`OQ-GW2`](#OQ-GW2).
+`067bb2ce`, `f4dc6cb2`, `d80d59f4`, `94ca672e`) and Task `s10` (`443d320f`, `6ff9ae51`) are built
+on `HEAD`; Tasks `s8` and `s9` are unblocked by [`OQ-GW1`](#OQ-GW1) and [`OQ-GW2`](#OQ-GW2).
 
 | ID | Ruling / Decision | Date & Actor | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="R-GW1"></a>R-GW1 | **Owner ruling.** Generalize `tillr-watch` at lower priority so any agent can use it for any purpose with or without the rest of `tillr` (*"I want, you can file this as a lower priority, but I want this tiller watch command to be usable by any agent for any purpose that it wants, with or without the rest of tiller. This seems like such a useful thing to have some alerting system for agents. Let's generalize it somehow."*). | 2026-11-21, owner | [§1](#1-requirements) | Slices 1–7 built; `s8`, `s10` unblocked; `s9` held on [OQ-GW2](#OQ-GW2) |
+| <a id="R-GW1"></a>R-GW1 | **Owner ruling.** Generalize `tillr-watch` at lower priority so any agent can use it for any purpose with or without the rest of `tillr` (*"I want, you can file this as a lower priority, but I want this tiller watch command to be usable by any agent for any purpose that it wants, with or without the rest of tiller. This seems like such a useful thing to have some alerting system for agents. Let's generalize it somehow."*). | 2026-11-21, owner | [§1](#1-requirements) | Slices 1–7 and `s10` built; `s8`, `s9` unblocked |
 | <a id="R-GW2"></a>R-GW2 | **Owner ruling ([OQ-TW2](./tillr-watch.md#OQ-TW2)).** Watch rules run no automatic remedy (*"Every single one of these sounds like a fallback to cover an issue. We don't cover issues. We use this to find the issues and fix them."*). | 2026-11-21, owner | [§1](#1-requirements), [§3](#3-principles-and-standing-boundaries) | - |
 | <a id="R-GW3"></a>R-GW3 | **Owner ruling.** No silent fallbacks (*"I hate fallbacks... We need deliberate choices, not fallbacks"*, [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)); missing or malformed inputs are reported explicitly. | 2026-11-20, owner | [§1](#1-requirements), [§3](#3-principles-and-standing-boundaries), [§4.4](#44-missing-unreadable-rotated-or-truncated-sources) | - |
 | <a id="R-GW4"></a>R-GW4 | **Owner ruling.** Each `tillr` utility has a written contract of what it provides and expects, pinned by fast unit tests (*"all of the Tiller utilities should have a contract. They are separate utilities, so they need to have a defined API and what they expect from others"*, [utility contracts](./tillr-utility-contracts.md#1-the-ruling)). | 2026-11-21, owner | [§1](#1-requirements), [§8](#8-how-the-general-watcher-and-tillr-depend-on-each-other) | Built (`d80d59f4`) |
-| <a id="D-GW1"></a>D-GW1 | **Designer's decision; the owner may overturn it.** Split `tillr-watch` along the five couplings (`C1`–`C5`), keeping the six pattern machines, total expression evaluator, 8 KiB bundle, POSIX attachment lock, and `wait` / `seen` flow. **Rejected:** a second watch tool from scratch. | 2026-11-22, designer | [§2.2](#22-the-five-couplings-what-landed-and-what-still-separates), [§11](#11-alternatives-considered) | Slices 1–7 built (`bdece543`..`94ca672e`); `s8`, `s10` unblocked; `s9` held |
+| <a id="D-GW1"></a>D-GW1 | **Designer's decision; the owner may overturn it.** Split `tillr-watch` along the five couplings (`C1`–`C5`), keeping the six pattern machines, total expression evaluator, 8 KiB bundle, POSIX attachment lock, and `wait` / `seen` flow. **Rejected:** a second watch tool from scratch. | 2026-11-22, designer | [§2.2](#22-the-five-couplings-what-landed-and-what-still-separates), [§11](#11-alternatives-considered) | Slices 1–7 and `s10` built; `s8`, `s9` unblocked |
 | <a id="D-GW2"></a>D-GW2 | **Designer's decision; the owner may overturn it.** Normalize every input into `Observation{Seq, TS, Source, Kind, Fields}` records through the read-only `ObservationSource` interface (`ReadWindow`, `Project`, `WatchTargets`). **Rejected:** hard-coding source branches inside `eval.go`. | 2026-11-22, designer | [§4.1](#41-the-observation-record-and-source-contract) | Built (`bdece543`) |
-| <a id="D-GW3"></a>D-GW3 | **Designer's decision; the owner may overturn it.** Ship four passive non-`tillr` sources (`jsonl`, `log`, `git`, `process`) plus general `git_refs` and `process` projections in core (`s3`, `s4`); gate `command` probes on [OQ-GW2](#OQ-GW2) (`s9`); isolate `items`, `charter`, `workflow_selections` and `fixer_checks` in `TillrStoreSource`. **Rejected:** requiring external scripts to convert logs, Git refs or PIDs to JSONL first. | 2026-11-22, designer | [§4.2](#42-non-tillr-observation-sources), [§4.3](#43-projections-without-a-tillr-store) | Passive sources built (`bdece543`, `8cb9665e`, `067bb2ce`); `command` held (`s9`) |
+| <a id="D-GW3"></a>D-GW3 | **Designer's decision; the owner may overturn it.** Ship four passive non-`tillr` sources (`jsonl`, `log`, `git`, `process`) plus general `git_refs` and `process` projections in core (`s3`, `s4`), and a bounded direct-`argv` `command` probe (`s9`, [OQ-GW2](#OQ-GW2) Option B) with no watcher-inserted shell or executable allowlist; isolate `items`, `charter`, `workflow_selections` and `fixer_checks` in `TillrStoreSource`. **Rejected:** requiring external scripts to convert logs, Git refs or PIDs to JSONL first. | 2026-11-22, designer; amended 2026-12-22 | [§4.2](#42-non-tillr-observation-sources), [§4.3](#43-projections-without-a-tillr-store) | Passive sources built (`bdece543`, `8cb9665e`, `067bb2ce`); `command` unblocked (`s9`) |
 | <a id="D-GW4"></a>D-GW4 | **Designer's decision; the owner may overturn it.** Handle missing files (`source not ready` + parent-dir watch), rotation/truncation (`(dev, ino, byte_offset, epoch)`), partial/malformed lines (`SkippedLines`), and pid reuse (kernel start-time check) explicitly without silent fallbacks. **Rejected:** naive tailing without inode or PID start-time identity. | 2026-11-22, designer | [§4.4](#44-missing-unreadable-rotated-or-truncated-sources) | Built (`bdece543`, `8cb9665e`, `067bb2ce`) |
 | <a id="D-GW5"></a>D-GW5 | **Designer's decision; the owner may overturn it.** Extend `[[rule]]` TOML files with optional `scope` (default `"*"`), `[rule.delivery]` requiring binary `remediation = "auto-item" \| "escalate"` (since `f8a45056`, matching `D-WO2`) with `Delivery.EffectiveReceiver()` defaulting omitted `receiver` to `"triage"` (`"auto-item"`) or `"operator-session"` (`"escalate"`) while accepting and preserving explicit `"*"`, `"subscribers"`, or `<role>` handles alongside built-in receivers, and `[rule.source]` / `[source.<alias>]`; rules omitting `[rule.source]` default to `TillrStoreSource` under `--store` (preserving all embedded rules in `tools/tillr-watch/rules/`) and are refused without `--store`. **Rejected:** a second incompatible rule syntax. | 2026-11-29, designer | [§5.1](#51-standing-rule-files), [§5.3](#53-how-existing-tillr-rules-keep-their-meaning) | Built (`98459053`, `f8a45056`) |
 | <a id="D-GW6"></a>D-GW6 | **Designer's decision; the owner may overturn it.** Provide one-command ad-hoc watches (`add`, `list`, `drop`) in `agent_watches`, with `--once` retiring only on confirmed `seen` (`seen --through <seq>` or `wait --seen-through <seq>`). **Rejected:** retiring `--once` on `shown`. | 2026-11-22, designer | [§5.2](#52-one-command-ad-hoc-watches) | Built (`f4dc6cb2`) |
-| <a id="D-GW7"></a>D-GW7 | **Designer's decision; the owner may overturn it.** Persist standalone watch state (including [alert workflow](../reference/tillr-watch-alert-workflow.md) settlement outcomes, `watch_silences`, and external `alert_item_links`) in an explicit `--state <path>` SQLite WAL file with per-owner `delivery_cursors` (`"*"` and `<role>` receivers; `owner != "foreground"` already removed in `3bddc6b6`). **Rejected:** JSON state files and hidden home-directory defaults. | 2026-11-29, designer | [§6](#6-where-episodes-cursors-and-overrides-live), [§11](#11-alternatives-considered) | Built (`98459053`, `f4dc6cb2`); `--store` sidecar unblocked (`s10`) |
+| <a id="D-GW7"></a>D-GW7 | **Designer's decision; the owner may overturn it.** Persist standalone watch state (including [alert workflow](../reference/tillr-watch-alert-workflow.md) settlement outcomes, `watch_silences`, and external `alert_item_links`) in an explicit `--state <path>` SQLite WAL file with per-owner `delivery_cursors` (`"*"` and `<role>` receivers; `owner != "foreground"` already removed in `3bddc6b6`), and use the same schema in the `--store` sidecar. **Rejected:** JSON state files and hidden home-directory defaults. | 2026-11-29, designer; amended 2026-12-22 | [§6](#6-where-episodes-cursors-and-overrides-live), [§11](#11-alternatives-considered) | Built (`98459053`, `f4dc6cb2`, `443d320f`, `6ff9ae51`) |
 | <a id="D-GW8"></a>D-GW8 | **Designer's decision; the owner may overturn it.** Wake any harness through the ordinary `wait` / `wait --follow` process, `WATCH_NOTICE` header (`TILLR_WATCH_NOTICE` preserved in `--store` mode), bounded `<= 8 KiB` bundles, `re-arm:` line and explicit `seen`. **Rejected:** harness-specific wake plugins. | 2026-11-22, designer | [§7](#7-how-an-agent-in-any-harness-is-woken), [§11](#11-alternatives-considered) | Built (`98459053`, `94ca672e`) |
 | <a id="D-GW9"></a>D-GW9 | **Designer's decision; the owner may overturn it.** Keep zero `tillr` imports in the general watch engine (`bdece543`), delete the `tillr-drain/drain` blank import in `tools/tillr-watch/main.go`, and validate `tillr` event kinds (including `gate.*`) against provider-pinned contract manifests (`d80d59f4`). **Rejected:** blank-importing other utilities. | 2026-11-29, designer | [§8](#8-how-the-general-watcher-and-tillr-depend-on-each-other), [§11](#11-alternatives-considered) | Built (`bdece543`, `d80d59f4`) |
 | <a id="D-GW10"></a>D-GW10 | **Designer's decision; the owner may overturn it.** Align exit codes to `0..5` (`0` ok/notices, `1` quiet timeout or lint findings, `2` usage, `3` incompatible/store error, `4` external I/O/Git, `5` internal), updating `SKILL.md` and [the tillr-watch contract](./tillr-utility-contracts/tillr-watch.md) in the same commit (`94ca672e`). **Rejected:** keeping exit `2` on quiet timeout. | 2026-11-29, designer | [§8](#8-how-the-general-watcher-and-tillr-depend-on-each-other) | Built (`94ca672e`) |
 | <a id="D-GW11"></a>D-GW11 | **Designer's decision; the owner may overturn it.** Place this design and its build slices behind the drain's own reliability work on [the tillr roadmap](../roadmap.md) (entry 68), honoring `R-GW1`. | 2026-11-22, designer | [§1](#1-requirements), [§9](#9-the-build-in-slices-that-each-land-alone) | - |
 | <a id="OQ-GW1"></a>[`OQ-GW1`](#OQ-GW1) | **Owner ruling (Option B).** Keep one binary name `tillr-watch` and ship it in a small pack as part of a toolbox of independently useful tools branded `tillr`: *"B this won't be the last one. they're all designed to be independently useful. we're making a toolbox branded tillr."* | 2026-12-07, owner | [§8](#8-how-the-general-watcher-and-tillr-depend-on-each-other), [§9](#9-the-build-in-slices-that-each-land-alone) | No (unblocks Task `s8`) |
-| <a id="OQ-GW3"></a>[`OQ-GW3`](#OQ-GW3) | **Owner ruling (Option A, revisiting [OQ-TW5](./tillr-watch.md#OQ-TW5)).** Move `--store` watch episodes, overrides, and alert state to a sidecar `.tillr/watch.db` file beside `.tillr/state.db` so `.tillr/state.db` opens read-only: *"A (a sidecar watch file beside the store) - treating the store as a read-only source matches 'one source among others', removes writer-lock contention with the drain, and leaves one episode store to maintain."* | 2026-12-07, owner | [§6](#6-where-episodes-cursors-and-overrides-live), [§9](#9-the-build-in-slices-that-each-land-alone) | No (unblocks Task `s10`) |
-| <a id="D-GW12"></a>D-GW12 | **Designer's decision; the owner may overturn it.** Cut the build into ten independently landable slices ([§9](#9-the-build-in-slices-that-each-land-alone) and [`general-agent-watch-plan.md`](./general-agent-watch-plan.md)), with Slices 1 through 7 built (`bdece543`, `98459053`, `8cb9665e`, `067bb2ce`, `f4dc6cb2`, `d80d59f4`, `94ca672e`), Tasks `s8` and `s10` unblocked by [OQ-GW1](#OQ-GW1) and [OQ-GW3](#OQ-GW3), and Task `s9` held on [OQ-GW2](#OQ-GW2). | 2026-11-29, designer | [§9](#9-the-build-in-slices-that-each-land-alone) | Slices 1–7 built; `s8`, `s10` unblocked; `s9` held |
+| [`OQ-GW2`](#OQ-GW2) | **Designer's decision (Option B; owner may overturn).** *"Allow a configured command probe as an observation source with literal direct-argv execution, a minimum interval, a timeout, and bounded output capture; never run it in response to an alert."* The watcher adds no shell and does not restrict the configured executable. The bounds are `every >= 5s`, `timeout <= 30s`, and `<= 256 KiB`; the author is responsible for read-only external semantics. | 2026-12-22, designer | [Settled design question](#settled-design-question), [§4.2](#42-non-tillr-observation-sources), [§9](#9-the-build-in-slices-that-each-land-alone) | No (unblocks Task `s9`) |
+| <a id="OQ-GW3"></a>[`OQ-GW3`](#OQ-GW3) | **Owner ruling (Option A, revisiting [OQ-TW5](./tillr-watch.md#OQ-TW5)).** Move `--store` watch episodes, overrides, and alert state to a sidecar `.tillr/watch.db` file beside `.tillr/state.db` so `.tillr/state.db` opens read-only: *"A (a sidecar watch file beside the store) - treating the store as a read-only source matches 'one source among others', removes writer-lock contention with the drain, and leaves one episode store to maintain."* | 2026-12-07, owner | [§6](#6-where-episodes-cursors-and-overrides-live), [§9](#9-the-build-in-slices-that-each-land-alone) | Built (`443d320f`, `6ff9ae51`) |
+| <a id="D-GW12"></a>D-GW12 | **Designer's decision; the owner may overturn it.** Cut the build into ten independently landable slices ([§9](#9-the-build-in-slices-that-each-land-alone) and [`general-agent-watch-plan.md`](./general-agent-watch-plan.md)). Slices 1 through 7 and `s10` are built; `s8` is unblocked by [OQ-GW1](#OQ-GW1), and `s9` by [OQ-GW2](#OQ-GW2). | 2026-11-29, designer; amended 2026-12-22 | [§9](#9-the-build-in-slices-that-each-land-alone) | Slices 1–7 and `s10` built; `s8`, `s9` unblocked |
