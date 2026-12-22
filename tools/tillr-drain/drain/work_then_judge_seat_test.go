@@ -171,3 +171,66 @@ func TestWorkThenJudgeSeatDispatchAfterRetry(t *testing.T) {
 		})
 	}
 }
+
+// TestWorkThenJudgeSeatChangeAfterRejectionRebindsRetry refuses attempt 1 of work-then-judge on
+// build at the gate, which retains the build worker session and its workflow snapshot. The item
+// is then switched to tricky and planned again: the retained graph must rebind the work node to
+// tricky, so the planner starts a fresh session on tricky's backend, not a resumed build session.
+func TestWorkThenJudgeSeatChangeAfterRejectionRebindsRetry(t *testing.T) {
+	f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	declareWorkerResumeFixture(t, l)
+	l.cfg.Policy.Seats["tricky"] = "fixture-tricky"
+	l.cfg.Policy.Backends["fixture-tricky"] = Backend{Adapter: fixtureAdapterPath(t)}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]', body_ref='', seat='build', workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	first := mustPlan(t, l)[0]
+	if first.decision.RunRequest == nil || first.decision.RunRequest.Backend != "fixture" {
+		t.Fatalf("attempt 1 decision %+v, want work on backend fixture", first.decision.RunRequest)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	dir := l.laneDirPath(first.decision.LaneID)
+	writeForkFile(t, filepath.Join(dir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+	seedRunRecordFiles(t, f.root, dir, first.decision.RunRequest.RunID, "", base)
+	target := l.laneTarget(first.decision.LaneID)
+	writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")
+	runGit(t, target, "add", "candidate.txt")
+	runGit(t, target, "commit", "-qm", "first")
+	finishRefused(t, f, l, first, RefusalGate, "fixture refusal", "documents", "dead anchor")
+	if stop := l.abandon(context.Background(), first.decision.LaneID, first.decision.RunRequest.RunID, runGit(t, target, "rev-parse", "HEAD")); stop != "" {
+		t.Fatal(stop)
+	}
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET seat='tricky' WHERE item_id='item-a'`)
+		return err
+	})
+	retry := mustPlan(t, l)
+	if len(retry) != 1 || retry[0].decision.RunRequest == nil {
+		t.Fatalf("retry plan = %+v, want one work dispatch", retry)
+	}
+	req := retry[0].decision.RunRequest
+	if req.Seat != "tricky" || req.Backend != "fixture-tricky" {
+		t.Fatalf("retry request = %+v, want work on tricky/fixture-tricky", req)
+	}
+	if req.SessionTurn || req.Resume {
+		t.Fatalf("retry resumed the build session; want a fresh session on tricky")
+	}
+	if retry[0].decision.Returned == nil || retry[0].decision.Returned.WorkerSession == nil || retry[0].decision.Returned.WorkerSession.Workflow == nil {
+		t.Fatalf("retry lost the retained worker session workflow snapshot")
+	}
+	if got := retry[0].decision.Returned.WorkerSession.Workflow.Stages[0].Seat; got != "build" {
+		t.Fatalf("retained snapshot work seat = %s, want build (not mutated in place)", got)
+	}
+	if st := retry[0].decision.Workflow.Stages; st[0].Seat != "tricky" || st[1].Seat != "review" {
+		t.Fatalf("rebound workflow seats work=%s judge=%s, want tricky/review", st[0].Seat, st[1].Seat)
+	}
+	if req.NodeID != "work" {
+		t.Fatalf("retry node = %s, want work", req.NodeID)
+	}
+}

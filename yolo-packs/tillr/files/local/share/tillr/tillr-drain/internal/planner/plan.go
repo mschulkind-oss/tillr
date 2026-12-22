@@ -2159,11 +2159,17 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			if e != nil && e.WorkerSession != nil && policy != nil && (item.Express || !drainmodel.IsExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
 				s := e.WorkerSession
 				if s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
-					stage := s.Workflow.Stages[s.NodeIndex]
-					backend := policy.FirstBackend(item.ItemID, stage.Seat)
-					if !p.Shut[backend] && workerSessionReason(s, policy.Request(item.ItemID, s.LaneID, drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID)), backend)) == "resumed-worker" {
-						w, resumeNode, loadErr = s.Workflow, s.NodeIndex, nil
-						retainedGraph = true
+					// The item's seat wins over the seat the retained graph was first dispatched on.
+					rw, rErr := rebindWorkThenJudgeSeat(s.Workflow, item.Seat, policy)
+					if rErr != nil {
+						loadErr, retainedGraph = rErr, true
+					} else {
+						stage := rw.Stages[s.NodeIndex]
+						backend := policy.FirstBackend(item.ItemID, stage.Seat)
+						if !p.Shut[backend] && workerSessionReason(s, policy.Request(item.ItemID, s.LaneID, drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID)), backend)) == "resumed-worker" {
+							w, resumeNode, loadErr = rw, s.NodeIndex, nil
+							retainedGraph = true
+						}
 					}
 				} else if s.Workflow == nil && source == "implicit" && w != nil && loadErr == nil && len(w.Stages) > 0 {
 					backend := policy.FirstBackend(item.ItemID, w.Stages[0].Seat)
@@ -2314,6 +2320,14 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							useSplitDonor = true
 						}
 					}
+				}
+			}
+			if w != nil && loadErr == nil {
+				// A retained snapshot keeps the seat it was first dispatched on; the item's seat wins.
+				if rw, rErr := rebindWorkThenJudgeSeat(w, item.Seat, policy); rErr != nil {
+					loadErr = rErr
+				} else {
+					w = rw
 				}
 			}
 			if e != nil && e.Cause == runhistory.RefusalVerifyNotDone && e.Replan {
