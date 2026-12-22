@@ -3,8 +3,8 @@ title: "Eight rules that let the drain run unattended"
 status: accepted
 stage: DECIDED
 tags: [tillr, drain, gate, landing, lanes, design]
-summary: "Eight structural gaps stop the drain from running a night alone. Each gets one rule, a mechanism that enforces it, and a permanent scenario that fails if the gap returns."
-next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built on main (with t4 reconciled and cancelled under pre_gate_budget_ms, t5 cancelled as already built in 95833c6a and f17092df, and t8 cancelled as already built in 0994e270)."
+summary: "Eight structural gaps stop the drain from running a night alone. Each gets one rule, a mechanism that enforces it, and a permanent scenario that fails if the gap returns; a post-merge regression is repaired forward, never auto-reverted."
+next: "Run and verify the unattended night of Section 8; the companion plan (unattended-drain-plan.md) tasks are built or cancelled on main (including t1, which is superseded by the 2026-12-22 fix-forward ruling)."
 depends-on:
   - landing-principles.md
   - ../reference/gate.md
@@ -21,14 +21,15 @@ Audited against `main` on 2026-12-16: all eight rules' core mechanisms are built
 2026-12-03 `pre_gate_budget_ms` dividing-line ruling in
 [Operating rulings Section 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)
 and 2026-12-09 [Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony)),
-Rule 2 (`D-UD1`), Rule 3's `outside_inputs`/`tier: live` schema and fork-package scoping
+Rule 2's fix-forward repair policy (`D-UD1`, amended 2026-12-22 by
+[landing principle 17](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking)), Rule 3's `outside_inputs`/`tier: live` schema and fork-package scoping
 ([`D-UD2`](#D-UD2), [`D-UD3`](#D-UD3); see ledger), Rule 4's `--max-agents` (`--lanes` alias)
 running-agent limit with `ItemWorktrees: true` and disk-only worktree budgeting
 ([`OQ-UD2`](#OQ-UD2)), Rule 5 (`D-UD4`), Rule 6's incident-class scenario suite and
 scenario-admitted binary rolling (`D-UD5`, `D-UD6`), Rule 7 ([`OQ-UD4`](#OQ-UD4), `D-UD7`,
 `D-UD9`, `D-UD11`), and Rule 8's seven alert rows and three producers ([`D-UD10`](#D-UD10)).
 `stage: DECIDED` is retained while [`unattended-drain-plan.md`](./unattended-drain-plan.md)
-cancels `t4`, `t5`, and `t8` and until the unattended night of [Section 8](#8-what-done-looks-like)
+cancels `t4`, `t5`, and `t8`, records `t1` as superseded by the fix-forward ruling, and until the unattended night of [Section 8](#8-what-done-looks-like)
 is verified.
 
 > **In short.** An unattended drain fails in eight ways, not in dozens. It lets a change to its own
@@ -101,7 +102,7 @@ Each term is used below in exactly this sense.
 | Measure | Target |
 | :--- | :--- |
 | First-red landings whose failing check sits in a module the landing changed | 0 |
-| Time from a first-red verdict to a landed revert or a started fixer | one revert's duration |
+| Time from a finished red proof to one filed, deduplicated repair item | one drain settlement |
 | Free worker slots while a ready item waits | 0 for longer than 2 minutes |
 | Loop exits not asked for by the operator | 0 |
 | Items held on the operator for longer than one check-in | 0 |
@@ -147,8 +148,8 @@ is only a log line wakes nobody.
 1. **The drain's own code lands before its own tests run.** The lane gate is built to finish in
    seconds, so Go test suites run after landing. That is right for a configuration change and wrong
    for the drain's package.
-2. **Repairing the trunk has conditions that a red trunk breaks.** A revert is abandoned when the
-   trunk moves, and the trunk always moves. A fixer's gate reads checks the fixer cannot affect.
+2. **A red trunk loses its repair in the hand-off.** A later landing or an already-running proof
+   can make the repair disappear, and a fixer's gate reads checks the fixer cannot affect.
 3. **Checks whose answer comes from outside the tree can refuse a candidate.**
 4. **A lane is scarce and an item can keep one while nothing runs.**
 5. **One item's fault can stop the loop or every other item.**
@@ -219,23 +220,29 @@ and 2026-12-09 ruling
 ([Section 3.7](../reference/operating-rulings.md#37-direct-execution-parity-zero-unnecessary-ceremony))
 set `pre_gate_budget_ms` as the pre-merge / post-merge dividing line.
 
-### 6.2 Rule 2: a red trunk is repaired by a step that cannot be outrun
+### 6.2 Rule 2: a red trunk is repaired by a fix-forward item that cannot be forgotten
 
-1. **The revert is a landing.** When the proof names a first red landing, the loop builds its
-   revert and replays the one failing check on it. If the trunk moves meanwhile, the revert is
-   applied onto the new tip and landed without a second check, as
-   [principle 3](./landing-principles.md#3-gate-what-will-be-the-tip-once) treats any candidate.
-   A moved trunk is never a reason to abandon a revert.
-2. **A revert that conflicts files a fixer**, because a later landing built on the red one. The
-   fixer is gated as [the gate reference](../reference/gate.md#the-trunk-fixers-gate) states.
-3. **Every finished red verdict produces a repair**, whatever lands after it.
-4. **A log line that says a fixer was filed names the item**; when no item was created, the reason
-   is written instead.
-5. **Every first-red landing records which gate tier held the failing check.** That record is the
-   measurement rule 1 is judged by.
+The 2026-12-22 amendment to
+[landing principle 17](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking)
+removed automatic post-gate reverts. A change-caused post-merge regression or an unquarantined
+proof failure is repaired forward from the current trunk; historical `drain.revert` events remain
+readable only for compatibility with old stores.
 
-- **Concurrency.** One revert or fixer per failing check at a time.
-- **Evidence.** Time from a first-red verdict to a landed revert or a started fixer.
+1. **The proof files a scoped repair.** A finished red verdict produces one deduplicated
+   `fixer-main-*` item for its failure scope, or links an already-open item that covers the same
+   check. The repair starts from current trunk, carries the failing evidence, and is gated as
+   [the gate reference](../reference/gate.md#the-trunk-fixers-gate) states.
+2. **A later landing does not discard the verdict.** Watermarks and repair-item deduplication settle
+   the red proof once; a later trunk move cannot erase its obligation.
+3. **A log line that says a fixer was filed names the item**; when no item was created because a
+   repair is linked, cleared, or judged as something other than a red tree, the record names that
+   reason instead.
+4. **Every completed proof records the failing check and the repair state.** That record is the
+   measurement Rule 1 is judged by and the input Rule 8 observes.
+
+- **Concurrency.** One open repair item per failure scope, with checks shared across matching open
+  items rather than duplicated fixers.
+- **Evidence.** Time from a finished red verdict to the filed or linked repair item.
 
 ### 6.3 Rule 3: only the candidate's tree can refuse a candidate
 
@@ -414,8 +421,8 @@ delivery.
 
 | Rule | Fires when | Default |
 | :--- | :--- | :--- |
-| Trunk red, no repair in flight | The proof is red and no revert or fixer for that check is running | 10 minutes |
-| Repair refused | A revert or fixer for the same check is refused a second time | 2 refusals |
+| Trunk red, no resolution | The proof is red and neither a green proof nor a verified legacy drop has followed; merely filing a fixer does not clear it | 10 minutes |
+| Repair refused | A fixer for the same check is refused a second time | 2 refusals |
 | Slot idle with work ready | A worker slot is free while a ready item waits | 2 minutes |
 | Held on a person | An item's mover is the operator or the owner | immediately (designer's refinement of `D-UD10`, which the owner may overturn; existing `drain-operator-hold.toml` and `drain-obstacle-hold.toml` already alert immediately) |
 | Loop exit | The loop ends without an operator stop | immediately |
@@ -426,10 +433,12 @@ delivery.
 producer-backed rules, which the owner may overturn; all seven rows and all three producers are now
 built on `main`)*:
 
-- **Trunk red, no repair in flight:**
+- **Trunk red, no resolution:**
   [`tools/tillr-watch/rules/trunk-red-no-repair.toml`](../../tools/tillr-watch/rules/trunk-red-no-repair.toml)
-  (`0994e270`), observing red `drain.heavy-progress` without a subsequent `drain.revert`,
-  `fixer-main-*` `item.add`, or green `drain.heavy-progress`.
+  (introduced in `0994e270`, changed to the current resolution semantics in `5542435b`), observing
+  red `drain.heavy-progress` until a green proof or a successful historical revert/drop clears it.
+  A `fixer-main-*` filing is not resolution by itself: the item may still be
+  queued, refused, or held.
 - **Held on a person:**
   [`tools/tillr-watch/rules/drain-operator-hold.toml`](../../tools/tillr-watch/rules/drain-operator-hold.toml)
   and
@@ -442,9 +451,13 @@ built on `main`)*:
 - **Backend closed:**
   [`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml).
 - **Repair refused (per check):** `attachRepairedChecks` in
-  [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) and `appendRevert`
-  in [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)
-  record `repaired_checks` on fixer and revert refusals (`c4106486`) without altering
+  [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) records
+  `repaired_checks` on fixer refusals. The legacy `appendRevert` path in
+  [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)
+  preserves that field when recording compatibility events; `verdictsLeftByReverts` in
+  [`tools/tillr-drain/drain/revert_withdraw.go`](../../tools/tillr-drain/drain/revert_withdraw.go)
+  and `droppedRevertFor` in `heavy_revert.go` are the readers that decode historical
+  revert payloads (`c4106486`), without altering
   `drain-repeated-refusal.toml`'s cross-item cause grouping, observed by
   [`tools/tillr-watch/rules/drain-repair-refused.toml`](../../tools/tillr-watch/rules/drain-repair-refused.toml)
   (`df42aea9`, refined in `d93b819c`).
@@ -483,7 +496,7 @@ for the operator. The ruling is revisited after the unattended night of
 | A drain change lands red | 1 | structure | The lane gate plan includes every within-budget (`cpu_budget_ms <= pre_gate_budget_ms`) `lane_gate_selects` module suite for changed `tools/tillr*` / `tools/gate/` modules and defers over-budget whole-module suites to post-merge (`TestModuleSuiteSelectionInLaneGatePlan`, `TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate`) |
 | A repair refused for checks it cannot affect | 2, 3 | structure | A fixer lands its repair while a fork check is red |
 | A red verdict discarded by a later landing | 2 | structure | A landing arrives after a red verdict; the repair is still filed |
-| A revert abandoned because the trunk moved | 2 | structure | The trunk moves during a revert's check; the revert lands |
+| A later landing discards the repair obligation | 2 | structure | A red proof is followed by another landing; the same failure scope still has one linked or filed fixer |
 | A held item keeps a lane | 4 | structure | Four items wait on a closed backend; a fifth, needing another backend, starts |
 | One failure stops every start | 5 | structure | One staging failure; a second ready item starts in the same pass |
 | A roll holds starts | 6 | structure | A roll is pending; a ready item starts |
@@ -502,7 +515,7 @@ for the operator. The ruling is revisited after the unattended night of
 One night, checked the next morning from the store and the log:
 
 - Eight hours with no operator action and no owner action.
-- The trunk never red for longer than one revert takes, and green at the end.
+- The trunk has one deduplicated repair item for every unresolved red and is green at the end.
 - No free worker slot while a ready item waited for longer than 2 minutes.
 - No item held on the operator.
 - No loop exit.
@@ -523,7 +536,7 @@ Until that night has happened, the claim "the drain repairs itself" is not made 
 | :--- | :--- |
 | Change the drain by hand until it is stable | Rejected. It removes the only repeated test the landing path gets |
 | Run the whole check program before every landing | Rejected. It gives up the short gate for every change to cure a problem that drain changes cause |
-| Keep landing first and make the revert faster | Rejected as the only measure. It is rule 2, and it is needed, but each red landing still costs a proof, a revert and every item that built on it |
+| Keep landing first and revert every regression | Rejected. The current rule is fix-forward after post-merge proof; an automatic revert erases landed work and is forbidden by [landing principle 17](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking). |
 | A second, always-on operator session | Rejected. It doubles the party doing by hand what rule 7 says the drain should do |
 | Fix each incident as filed and add no rule | Rejected. It removes one cause at a time and leaves the class |
 
@@ -532,14 +545,14 @@ Until that night has happened, the claim "the drain repairs itself" is not made 
 | Risk | Mitigation |
 | :--- | :--- |
 | Rule 1 slows drain changes so much that repairs queue up | Suites run outside the landing lock; a repair for a red trunk is a fixer and keeps the fixer's gate |
-| The scenario suite becomes slow or flaky and blocks every roll | Scenarios may not sleep or read the clock; a red scenario is a trunk failure with a first-red search like any other |
+| The scenario suite becomes slow or flaky and blocks every roll | Scenarios may not sleep or read the clock; a red scenario is a trunk failure that files or links a deduplicated fix-forward repair like any other |
 | Unlimited worktrees fill the disk | A reported count, a disk check before each new worktree, removal on land, close or preserve |
 | With no fence a worker wanders outside its item | The deny-list refuses a committed change to shared state before the gate ([`D-VO14`](./tillr-vocabulary.md#D-VO14)), and the judge names any changed path the item's words do not account for |
 | Alert rules fire constantly during the build-out | Thresholds are data the operator tunes, as [`tillr-watch.md`](./tillr-watch.md) designs |
 
 ## 12. Order of work
 
-1. **Rule 2, the revert that cannot be outrun**, and **rule 5, fault injection**: a trunk that stays
+1. **Rule 2, the fix-forward repair that cannot be forgotten**, and **rule 5, fault injection**: a trunk that stays
    red and a loop that stops are the two ways a night is lost.
 2. **Rule 7's fence retirement.**
 3. **Rule 1**, drain changes prove their own suites before landing.
@@ -566,7 +579,7 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | <a id="OQ-UD2"></a>[OQ-UD2](#OQ-UD2) | Owner ruling: the number the owner sets limits running workers; worktrees are not counted | 2026-11-21 | [Rule 4](#64-rule-4-workers-are-limited-worktrees-are-not) | Yes: `--max-agents` (with `--lanes` alias), deprecated/ignored `--worktree-count`, `ItemWorktrees: true`, and disk-only worktree budget (`66f173c0`, `a75a50b6`, `7e5a0c4a`) in `tools/tillr-drain` |
 | <a id="OQ-UD3"></a>[OQ-UD3](#OQ-UD3) | Owner ruling: for now, accept that the operator and designers stop when the subscription runs out | 2026-11-21 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Accepted for now: no out-of-session delivery built |
 | <a id="OQ-UD4"></a>[OQ-UD4](#OQ-UD4) | Withdrawn: the owner retired the fence on 2026-11-19, so nothing was left to rule. What is owed is that ruling's build | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: active item path fences retired in favor of the shared-state deny-list (`5b84629d`, `dbccfb24`) in `tools/tillr-drain` |
-| D-UD1 | A revert is a landing and is never abandoned because the trunk moved | 2026-11-21 | [Rule 2](#62-rule-2-a-red-trunk-is-repaired-by-a-step-that-cannot-be-outrun) | Yes: moved-trunk revert replay, gate-tier recording on first-red landings, and guaranteed repair for finished red verdicts (`334f8f12`, `4e08b1eb`, `e5e0bfec`) in `tools/tillr/heavy` and `tools/tillr-drain` |
+| D-UD1 | A finished red proof gets one deduplicated fix-forward repair regardless of later trunk movement; automatic post-gate revert is removed by the 2026-12-22 amendment to landing principle 17. Designer's decision, amended by that standing principle | 2026-11-21 (amended 2026-12-22) | [Rule 2](#62-rule-2-a-red-trunk-is-repaired-by-a-fix-forward-item-that-cannot-be-forgotten) | Yes: red-proof repair filing, scoped deduplication, and open-item linking in `tools/tillr-drain`; automatic revert code remains only for historical event compatibility |
 | <a id="D-UD2"></a>[D-UD2](#D-UD2) | A check with an input outside the tree reports and files work; it does not refuse a candidate | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Partial: `outside_inputs` and `tier: live` schema and non-refusing runtime reporting built (`95833c6a`, `f17092df`) in `tools/tillr-gate`; `rg -n '"outside_inputs"\|"tier":\s*"live"' tools/gate/checks/ --glob '*.json'` currently finds 0 declarations on `main` |
 | <a id="D-UD3"></a>[D-UD3](#D-UD3) | The fork gate tests the packages that differ between the upstream base and the fork head | 2026-11-21 | [Rule 3](#63-rule-3-only-the-candidates-tree-can-refuse-a-candidate) | Yes: `--upstream-base` fork-package scoping and `isLiveCredentialEnv` credential stripping built in `tools/tillr-gate` (`f17092df`, `TestForkGateAndRebasePackageSelection`, `TestForkGateRunsWithoutLiveCredentials`); the repository's fork-delivery subsystem was later removed in `bd2ffa38` |
 | D-UD4 | The loop ends only on an operator stop or an unreadable store; fault injection at every effectful step enforces it | 2026-11-21 | [Rule 5](#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) | Yes: `effectfulPassSteps` and `TestEffectfulStepFaultInjection` (`a7e6391d`, `ac8649a5`) in `tools/tillr-drain/drain/` |
@@ -574,6 +587,6 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | Yes: deterministic incident-class scenario suite (`3bff258f`) in `tools/tillr/scenario/incident_scenarios_test.go` |
 | D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: `ReservedDecisionProblems` and `TestOperatorMovedRulesDeclareReservedDecision` (`5b84629d`) in `tools/tillr-drain/holdrules/` |
 | D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | Yes: report-only refusal handling and `TestReportOnlyFindingCannotRefuseCandidate` (`d48f7785`) in `tools/tillr-drain/drain/` |
-| <a id="D-UD10"></a>[D-UD10](#D-UD10) | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Section 6.8 rows (covered by `trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
+| <a id="D-UD10"></a>[D-UD10](#D-UD10) | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, with watch-only and producer-backed rules split for implementation. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Yes: all seven Section 6.8 rows (covered by `trunk-red-no-repair`, `drain-repair-refused`, `drain-slot-idle`, `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-loop-no-pass`, `drain-backend-closed`, `drain-same-class-twice`) and all three producers (`0994e270`, `5542435b`, `c4106486`, `df42aea9`) in `tools/tillr-watch`, `tools/tillr-drain`, and `tools/tillr-item` |
 | D-UD11 | Map a rewritten trunk landing to its unique patch-identical commit on `main` at pass start; with no unique match, hold `blocker-landing-not-on-trunk` on the owner and let `tillr drain accept-rewrite` map it. Designer's decision; the owner may overturn it | 2026-11-21 | [Rewritten blocker landings](#rewritten-blocker-landings) | Yes: `drain.trunk-rewrite-absorbed` and the hold rule in `tools/tillr-drain` |
 | <a id="D-UD12"></a>[D-UD12](#D-UD12) | Retire `LoopConfig.ItemWorktrees`, `Pass.ItemWorktrees`, and all `ItemWorktrees = false` branches in three trunk-green phases (each its own item and commit: Phase 1 on the amended request, Phases 2, 3, and remaining unnamed cleanup as deferred follow-ups) - (1) `internal/planner/` tests and dedicated pool-lane drain test paths, (2) remaining `drain/` legacy tests including `refusalLoopFixture.loop`, and (3) deleting the toggle, all 63 non-test sites across 23 files (plus `FreeLane`), and remaining fixtures - keeping `go-test-tillr-drain` and `just pack-sync` green at every step. Designer's decision; the owner may overturn it | 2026-12-17 | [Retiring the `ItemWorktrees` toggle](#retiring-the-itemworktrees-toggle) | - |
