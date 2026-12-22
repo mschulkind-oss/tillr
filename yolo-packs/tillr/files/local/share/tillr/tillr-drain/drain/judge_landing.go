@@ -669,6 +669,9 @@ func (l *Loop) executeLandCandidate(ctx context.Context, d Decision, work *pendi
 // runCandidateLandOnly executes Step 5 (tillr-land) for a claimed gated candidate.
 func (l *Loop) runCandidateLandOnly(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
+	if err := l.attachWorkflowCandidateWriters(ctx, work.Decision, &c); err != nil {
+		return laneOutcome{err: err}
+	}
 	c.TickID = timing.TickID
 	if IsTrunkFixer(c.ItemID) {
 		if resolved, err := l.resolveKeptProvedFixer(ctx, c.ItemID); err != nil {

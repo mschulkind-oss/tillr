@@ -14,6 +14,9 @@ import (
 
 func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
+	if err := l.attachWorkflowCandidateWriters(ctx, work.Decision, &c); err != nil {
+		return laneOutcome{err: err}
+	}
 	c.TickID = timing.TickID
 	c.ReplayRelease = &replayLaneRelease{
 		Release: func(rctx context.Context, cur Candidate) (bool, error) {
@@ -934,6 +937,9 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 // without abandoning the lane or marking the work examined.
 func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
+	if err := l.attachWorkflowCandidateWriters(ctx, work.Decision, &c); err != nil {
+		return laneOutcome{err: err}
+	}
 	c.TickID = timing.TickID
 	c.ReplayRelease = &replayLaneRelease{
 		Release: func(rctx context.Context, cur Candidate) (bool, error) {

@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -484,6 +485,15 @@ func TestGitLeanCharterEndToEndSingleWorker(t *testing.T) {
 type gitLeanWorkJudgeSteps struct {
 	*gitLeanSteps
 	judgeObjects bool
+	parkWorkCall bool
+}
+
+func (s *gitLeanWorkJudgeSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	out, err := s.gitLeanSteps.Land(ctx, c)
+	if s.parkWorkCall && err == nil && out.Result == LandLanded && out.TrunkAfter == "" {
+		out.TrunkAfter = runGit(s.t, s.f.root, "rev-parse", TrunkRef)
+	}
+	return out, err
 }
 
 func (s *gitLeanWorkJudgeSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -504,6 +514,24 @@ func (s *gitLeanWorkJudgeSteps) Run(ctx context.Context, req run.Request) (run.R
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "built\n")
 		runGit(s.t, target, "add", ".")
 		runGit(s.t, target, "commit", "-qm", "build")
+		if s.parkWorkCall {
+			head := runGit(s.t, target, "rev-parse", "HEAD")
+			runDir := RunDir(s.f.root, req.RunID)
+			if err := os.MkdirAll(runDir, 0o755); err != nil {
+				return run.Record{}, "", err
+			}
+			if err := os.WriteFile(filepath.Join(runDir, "ending-capability"), []byte(run.EndingCallBlocks), 0o644); err != nil {
+				return run.Record{}, "", err
+			}
+			if err := writeLandingArtifact(run.DurableDir(filepath.Join(s.f.laneRoot, req.LaneID), req.RunID), landingOfferFile, landingOffer{
+				CallID: "call-" + req.RunID,
+				Tool:   "land",
+				Base:   s.firstHead,
+				Commit: head,
+			}); err != nil {
+				return run.Record{}, "", err
+			}
+		}
 	case "judge":
 		result, err := os.ReadFile(filepath.Join(target, "tools/item-a/result.txt"))
 		if err != nil {
@@ -515,6 +543,8 @@ func (s *gitLeanWorkJudgeSteps) Run(ctx context.Context, req run.Request) (run.R
 		if s.judgeObjects {
 			report = "Object: tools/item-a/result.txt does not meet the criteria.\nRESULT: failed\n"
 			code = 1
+		} else if s.parkWorkCall {
+			report = "Verdict: APPROVE\nRESULT: done\n"
 		}
 	default:
 		return run.Record{}, "", fmt.Errorf("unexpected node %q in work-then-judge", req.NodeID)
@@ -535,6 +565,64 @@ func (s *gitLeanWorkJudgeSteps) Run(ctx context.Context, req run.Request) (run.R
 
 // gitLeanWorkThenJudgeFixture loads the git-lean work-then-judge workflow for item-a and wires
 // the work-then-judge steps into the loop. DisableFilingRead stays at its default.
+func TestGitLeanParkedWorkCallApprovedJudgeLandsWithoutNewWork(t *testing.T) {
+	f, l, steps := gitLeanWorkThenJudgeFixture(t, false)
+	steps.parkWorkCall = true
+	result := &LoopResult{}
+	for i := 0; i < 12 && result.Landed == 0; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("landed = %d, want 1 (runs=%v, result=%+v)", result.Landed, steps.runs, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("runs = %+v, want one work run and one judge run", steps.runs)
+	}
+	judgeReport, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", "report-"+steps.runs[1].RunID+".md"))
+	if err != nil || !strings.Contains(string(judgeReport), "Verdict: APPROVE") {
+		t.Fatalf("original judge report was not preserved: err=%v report=%q", err, judgeReport)
+	}
+	callID := "call-" + steps.runs[0].RunID
+	settlementPath := filepath.Join(run.DurableDir(filepath.Join(f.laneRoot, "lane-1"), steps.runs[0].RunID), landingSettledFile)
+	var settlement landingSettlement
+	rawSettlement, err := os.ReadFile(settlementPath)
+	if err != nil {
+		t.Fatalf("parked call answer missing at %s: %v", settlementPath, err)
+	}
+	if err := json.Unmarshal(rawSettlement, &settlement); err != nil {
+		t.Fatalf("decode parked call answer: %v", err)
+	}
+	if settlement.CallID != callID {
+		t.Fatalf("settlement call = %q, want %q", settlement.CallID, callID)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var offered, answered, landed int
+		if err := r.QueryRow(`SELECT
+			COUNT(*) FILTER (WHERE kind=?),
+			COUNT(*) FILTER (WHERE kind=?),
+			COUNT(*) FILTER (WHERE kind=? AND json_extract(payload,'$.commit') IS NOT NULL)
+			FROM events WHERE object_type='call' AND object_id=?`, callOffered, callAnswered, callLanded, callID).Scan(&offered, &answered, &landed); err != nil {
+			return err
+		}
+		if offered != 1 || answered != 0 || landed != 1 {
+			t.Fatalf("call events offered=%d answered=%d landed=%d, want 1/0/1", offered, answered, landed)
+		}
+		return nil
+	})
+	for i := 0; i < 3; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if result.Landed != 1 || len(steps.runs) != 2 {
+		t.Fatalf("repeated passes relanded or reran work: landed=%d runs=%v", result.Landed, steps.runs)
+	}
+}
+
 func gitLeanWorkThenJudgeFixture(t *testing.T, judgeObjects bool) (refusalLoopFixture, *Loop, *gitLeanWorkJudgeSteps) {
 	t.Helper()
 	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")

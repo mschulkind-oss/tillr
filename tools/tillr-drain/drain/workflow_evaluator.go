@@ -37,6 +37,9 @@ func judgeWriterRun(c Candidate) string {
 	if len(writers) > 0 {
 		return writers[len(writers)-1].RunID
 	}
+	if c.WorkerSession != nil && c.WorkerSession.RunID != "" {
+		return c.WorkerSession.RunID
+	}
 	if c.SplitDonorRunID != "" {
 		return c.SplitDonorRunID
 	}
@@ -220,6 +223,74 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 		c.EvaluatedDigest = fmt.Sprintf("sha256:%x", sum)
 	}
 	return c, nil
+}
+
+// attachWorkflowCandidateWriters reconstructs the writer identities from the durable
+// workflow run rows. A completed workflow evaluator can legitimately be carried by
+// its report/ending without a judge.json receipt (notably compatibility workflows),
+// but its candidate still has to answer the landing call offered by the original
+// writer. Reconstruct this at every gate/land handoff so candidates recorded before
+// an upgrade are repaired too.
+func (l *Loop) attachWorkflowCandidateWriters(ctx context.Context, d Decision, c *Candidate) error {
+	if c == nil || d.Workflow == nil || d.ItemID == "" || (len(c.Writers) > 0 && len(c.Producers) > 0) {
+		return nil
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.ReadTx(ctx, func(r *store.Reader) error {
+		_, history, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		rows, err := effectiveNodeRuns(r, d.ItemID, d.Attempt)
+		if err != nil {
+			return err
+		}
+		producerRuns := make(map[string]bool, len(c.Producers))
+		writerRuns := make(map[string]bool, len(c.Writers))
+		for _, producer := range c.Producers {
+			producerRuns[producer.RunID] = true
+		}
+		for _, writer := range c.Writers {
+			writerRuns[writer.RunID] = true
+		}
+		for _, n := range rows {
+			if n.Outcome != "passed" && n.Outcome != "handled-fail" {
+				continue
+			}
+			var stage *WorkflowStage
+			for i := range d.Workflow.Stages {
+				if d.Workflow.Stages[i].ID == n.NodeID {
+					stage = &d.Workflow.Stages[i]
+					break
+				}
+			}
+			if stage == nil || stage.Kind != "agent" || stage.ID == evaluatorSlot(d.Workflow) {
+				continue
+			}
+			w := history[n.RunID]
+			if w == nil || w.Decision.RunRequest == nil {
+				continue
+			}
+			req := w.Decision.RunRequest
+			identity := JudgeWriter{NodeID: n.NodeID, RunID: n.RunID, Backend: req.Backend, Route: req.Route()}
+			if raw, readErr := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, n.RunID), SessionIDFile)); readErr == nil {
+				identity.SessionID = strings.TrimSpace(string(raw))
+			}
+			if !producerRuns[n.RunID] {
+				c.Producers = append(c.Producers, identity)
+				producerRuns[n.RunID] = true
+			}
+			if stage.Access == "write" && !writerRuns[n.RunID] {
+				c.Writers = append(c.Writers, identity)
+				writerRuns[n.RunID] = true
+			}
+		}
+		return nil
+	})
 }
 
 func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, base string, result *LoopResult) (bool, error) {
