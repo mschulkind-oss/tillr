@@ -453,21 +453,28 @@ func preparePiSession(sessionID, workDir string, resume bool) (string, string) {
 	}
 	sessDir := filepath.Join(agentDir, "sessions")
 	_ = os.MkdirAll(sessDir, 0o755)
-	sessPath := filepath.Join(sessDir, sessionID+".jsonl")
+	// Pi keeps transcripts under sessions/--<cwd>--/<timestamp>_<id>.jsonl; run-pi looks for
+	// exactly that layout when it resumes, so the fake must write it too.
+	hereDir := filepath.Join(sessDir, "--"+strings.ReplaceAll(strings.TrimPrefix(workDir, "/"), "/", "-")+"--")
 	if resume {
-		if raw, err := os.ReadFile(sessPath); err == nil {
-			var lastID string
-			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-				var m map[string]any
-				if json.Unmarshal([]byte(line), &m) == nil {
-					if id, ok := m["id"].(string); ok && id != "" {
-						lastID = id
+		if matches, _ := filepath.Glob(filepath.Join(sessDir, "*", "*_"+sessionID+".jsonl")); len(matches) > 0 {
+			sessPath := matches[0]
+			if raw, err := os.ReadFile(sessPath); err == nil {
+				var lastID string
+				for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					var m map[string]any
+					if json.Unmarshal([]byte(line), &m) == nil {
+						if id, ok := m["id"].(string); ok && id != "" {
+							lastID = id
+						}
 					}
 				}
+				return sessPath, lastID
 			}
-			return sessPath, lastID
 		}
 	}
+	_ = os.MkdirAll(hereDir, 0o755)
+	sessPath := filepath.Join(hereDir, time.Now().UTC().Format("2006-01-02T15-04-05.000Z")+"_"+sessionID+".jsonl")
 	hdr, _ := json.Marshal(map[string]any{
 		"type":      "session",
 		"version":   3,
