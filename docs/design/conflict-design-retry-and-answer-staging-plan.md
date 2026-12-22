@@ -45,6 +45,8 @@ On acceptance, append `drain.obstacle-hold-cleared` with an `obstacles.ClearPayl
 
 Write the regressions first in the existing desk and drain test files. One end-to-end test must use the fixture/report from `TestADesignAnswerNamingToolingObstacleIsHeldNotRedispatched`: settle `OBSTACLE: tooling`, assert the resulting conflict is `awaiting` on `design` and names that design run, call `tillr drain retry` through the normal authorization path, assert the active obstacle hold is gone, and assert the next planner pass returns a `BlockConflict` design dispatch. Add the second state-table case with a `raised` conflict and the same hold. Keep the existing ordinary-wait and stale-run refusal assertions green, and add mismatched hold-run and non-operator mover controls.
 
+Make the precedence explicit in the state table: under the new operator-hold branch, a `raised` conflict accepts only with the matching run's operator hold; an `awaiting` conflict accepts the new case only when `DesignRunID`, the hold run, and the requested run are all equal. An `awaiting` conflict naming a different run remains eligible only for an existing branch (for example, `clearableFault`), never for the new operator-hold branch. The tests must distinguish `accepted by an existing branch` from `accepted by the obstacle-hold branch` so a broad refactor cannot erase that run match later.
+
 This task implements [`D-CDHR1`](./conflict-design-retry-and-answer-staging.md#D-CDHR1), including its deliberate rejection of changing tooling settlement to `raised`.
 
 - **After:** none
