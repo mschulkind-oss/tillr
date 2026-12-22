@@ -4,16 +4,23 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -56,7 +63,19 @@ fi
 		}
 		defer st.Close()
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE items SET workflow='evaluate@v1' WHERE item_id='item_041'`)
+			if _, err := tx.Exec(`UPDATE items SET workflow='evaluate@v1' WHERE item_id='item_041'`); err != nil {
+				return err
+			}
+			id := "item_041"
+			payload, err := json.Marshal(readystephold.EventPayload{
+				ItemID: id, Node: "evaluate", Seat: "review", Reason: drain.ReasonNoLane, PassID: "before-launch",
+			})
+			if err != nil {
+				return err
+			}
+			_, err = tx.Append(event.Event{
+				Kind: storelog.ReadyStepHeldKind, ObjectType: "item", ObjectID: &id, Payload: payload, At: time.Now(),
+			})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -154,8 +173,17 @@ fi
 		}
 	}
 	before := eventsOf(t, s.f.store)
-	s.assertLiveWorkerWhy(t, id, resume, false)
-	s.assertAcrossReplacements(t, id, resume)
+	s.assertLiveEvaluatorWhy(t, id, resume, false)
+	assertMovingWorkerView(t, s, id)
+	for _, build := range []string{"\n# first report replacement\n", "\n# second report replacement\n"} {
+		s.replaceBinaryWith(t, build)
+		if answer := s.restart(t); !strings.Contains(answer, "restarted") {
+			t.Fatalf("restart: %s", answer)
+		}
+		s.waitForSuccessorPass(t)
+		s.assertLiveEvaluatorWhy(t, id, resume, true)
+		assertWorkerView(t, s, id)
+	}
 	assertWhyAcrossProcessDomains(t, s, id, resume)
 	if !alive(pid) || len(lines(t, s.pids)) != segments {
 		t.Errorf("successor ended or duplicated the evaluator: %v", lines(t, s.pids))
@@ -176,22 +204,106 @@ func assertWhyAcrossProcessDomains(t *testing.T, s *rollScenario, id string, res
 	foreign.f.store = filepath.Join(t.TempDir(), "foreign.sqlite3")
 	snapshotForeignWorker(t, s.f.store, foreign.f.store, id)
 	const unobservable = "worker process is not observable here"
-	foreign.assertLiveWorkerWhy(t, id, resumed, true, unobservable)
+	const ownerWait = "next dispatch waits on owner: await approval"
+	foreign.assertLiveEvaluatorWhy(t, id, resumed, true, unobservable)
 	assertWorkerView(t, &foreign, id, unobservable)
-	foreign.assertWhyWithIndependentWait(t, id, resumed, unobservable)
-	assertWorkerView(t, &foreign, id, unobservable, "next dispatch waits on owner: await approval")
-	s.assertWhyWithIndependentWait(t, id, resumed)
-	assertWorkerView(t, s, id, "the worker continues executing; the replacement loop does not take over that execution")
+	blockNextEvaluatorDispatch(t, foreign.f.store)
+	foreign.assertLiveEvaluatorWhy(t, id, resumed, true, unobservable, ownerWait)
+	assertWorkerView(t, &foreign, id, unobservable, ownerWait)
+	blockNextEvaluatorDispatch(t, s.f.store)
+	s.assertLiveEvaluatorWhy(t, id, resumed, true, ownerWait)
+	assertWorkerView(t, s, id, ownerWait, "the worker continues executing; the replacement loop does not take over that execution")
+}
+
+func blockNextEvaluatorDispatch(t *testing.T, storePath string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, "item_041", drain.StateBlocked, time.Now(), item.WaitingOn{Waiter: "owner", Reason: "await approval"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *rollScenario) assertLiveEvaluatorWhy(t *testing.T, id string, resumed, survived bool, details ...string) {
+	t.Helper()
+	policy := filepath.Join(scratch(t, "evaluator-why"), "policy.json")
+	raw, err := json.Marshal(s.f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, policy, string(raw))
+	args := []string{"--root", s.f.root, "--store", s.f.store, "--policy", policy, "--lanes", "1"}
+	code, out := invoke(t, append([]string{"why", "--json"}, args...)...)
+	var answer drain.WhyAnswer
+	if err := json.Unmarshal(out, &answer); code != 0 || err != nil || len(answer.Rows) != 1 {
+		t.Fatalf("why JSON: %d %v\n%s", code, err, out)
+	}
+	if answer.Summary.LanesWorkers != 1 || answer.Summary.LanesExamining != 0 {
+		t.Errorf("why counts a live evaluator as an examination: %+v", answer.Summary)
+	}
+	code, out = invoke(t, append([]string{"why", "item_041", "--json"}, args...)...)
+	var itemRow drain.WhyRow
+	if err := json.Unmarshal(out, &itemRow); code != 0 || err != nil {
+		t.Fatalf("why item_041 JSON: %d %v\n%s", code, err, out)
+	}
+	for _, row := range []drain.WhyRow{answer.Rows[0], itemRow} {
+		if row.ItemID != "item_041" || row.Position != "running" || row.Reason != drain.ReasonRunLive || row.Decision.RunRequest == nil || row.Decision.RunRequest.RunID != id || row.Decision.LaneID != "item_041" || !strings.HasPrefix(row.Mover, "worker "+id+" on item_041") {
+			t.Errorf("why does not identify the live evaluator: %+v", row)
+		}
+		if row.ReadyStepHold != nil || len(row.WaitingOn) != 0 || row.Decision.Reason == drain.ReasonNoLane {
+			t.Errorf("why reports a current lane hold for the live evaluator: %+v", row)
+		}
+		if strings.Contains(row.Why, "(resumed)") != resumed {
+			t.Errorf("resumed=%t: %s", resumed, row.Why)
+		}
+		if !slices.ContainsFunc(row.ReadyStepTransitions, func(tr readystephold.Transition) bool {
+			return tr.Node == "evaluate" && tr.Reason == drain.ReasonNoLane && tr.PassID == "before-launch"
+		}) {
+			t.Errorf("why is missing the pre-launch evaluator pass-over: %+v", row.ReadyStepTransitions)
+		}
+	}
+	code, text := invoke(t, append([]string{"why"}, args...)...)
+	if code != 0 || !strings.Contains(string(text), "item_041") || !strings.Contains(string(text), "running") || !strings.Contains(string(text), id) {
+		t.Errorf("why text does not show the live evaluator: %d\n%s", code, text)
+	}
+	foreign := slices.Contains(details, "worker process is not observable here")
+	for _, report := range []string{string(text), answer.Rows[0].Why, itemRow.Why} {
+		if strings.Contains(report, drain.ReasonNoLane) || strings.Contains(report, "waiting for a lane") || strings.Contains(report, "lane kept") {
+			t.Errorf("why mixes historical pass-overs into the live evaluator status: %s", report)
+		}
+		if strings.Contains(report, "waits for its recorded finish") != survived ||
+			strings.Contains(report, "timing does not establish takeover") != (survived && foreign) ||
+			strings.Contains(report, "the worker continues executing; the replacement loop does not take over that execution") != (survived && !foreign) {
+			t.Errorf("why misreports the evaluator segment (resumed=%t survived=%t foreign=%t): %s", resumed, survived, foreign, report)
+		}
+		for _, want := range details {
+			if !strings.Contains(report, want) {
+				t.Errorf("why misses %q: %s", want, report)
+			}
+		}
+	}
 }
 
 func assertWorkerView(t *testing.T, s *rollScenario, id string, details ...string) {
+	t.Helper()
+	assertMovingWorkerView(t, s, id, append(details, "waits for its recorded finish")...)
+}
+
+func assertMovingWorkerView(t *testing.T, s *rollScenario, id string, details ...string) {
 	t.Helper()
 	raw, err := exec.Command(sibling(t, "view"), "waiting", "--store", s.f.store, "--root", s.f.root).CombinedOutput()
 	out := string(raw)
 	if err != nil || strings.Contains(out, "no-lane") {
 		t.Errorf("view waiting: %v\n%s", err, out)
 	}
-	for _, want := range append(details, "moving (running)", "worker "+id+" on item_041", "waits for its recorded finish") {
+	for _, want := range append(details, "moving (running)", "worker "+id+" on item_041") {
 		if !strings.Contains(out, want) {
 			t.Errorf("view waiting misses %q:\n%s", want, out)
 		}

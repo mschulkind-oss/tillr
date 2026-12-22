@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,5 +213,159 @@ func TestSchedulerStepKeepsCurrentProofAndRollSeparate(t *testing.T) {
 	got = step()
 	if got.Decision != Complete || got.Payload.ProofState != "running" {
 		t.Fatalf("matching installation should clear the failed roll, without relabeling the proof: %+v", got)
+	}
+}
+
+func dutyCommitGraph(t *testing.T, root string) (failed, replacement, unrelated string) {
+	t.Helper()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Stdin = strings.NewReader("")
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
+			"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	tree := git("mktree")
+	failed = git("commit-tree", tree, "-m", "failed roll")
+	replacement = git("commit-tree", tree, "-p", failed, "-m", "replacement roll")
+	unrelated = git("commit-tree", tree, "-m", "unrelated roll")
+	return failed, replacement, unrelated
+}
+
+func TestSchedulerStepSupersededRollYieldsToProofThenStarvedAdmission(t *testing.T) {
+	ctx := context.Background()
+	s, sched, _ := dutyFixture(t, "trunk-roll", "drain-health", "ticket-triage")
+	failed, replacement, _ := dutyCommitGraph(t, sched.Root)
+	const proof = "914d569a65a367d6b16c91c1d8fecc4ab44a465d"
+	now := time.Date(2026, 12, 22, 4, 45, 0, 0, time.UTC)
+	sched.Now = func() time.Time { return now }
+	stalledAt := now.Add(-time.Hour)
+	dutySQL(t, s, `INSERT INTO items(item_id,title,rank,state,updated_at) VALUES ('held','Fixture','01','in-queue',?)`, stalledAt.UnixMilli())
+	dutySQL(t, s, `INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES ('hold','held','hold','retry-circuit-breaker',?)`, stalledAt.UnixMilli())
+	dutySQL(t, s, `INSERT INTO drain_runtime_config VALUES ('release_cutoff','{"target":"r-00080","rank":"r-00080"}','operator','','fixture')`)
+	tel, err := sql.Open("sqlite", filepath.Join(sched.Root, "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Close()
+	if _, err := tel.Exec(`CREATE TABLE telemetry_samples(id INTEGER PRIMARY KEY, ts_ms INTEGER, kind TEXT, payload TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tel.Exec(`INSERT INTO telemetry_samples VALUES (1,?,'drain.cutoff-stalled','{"cutoff":"r-00080","loop_ready":0,"loop_running":0,"stuck_held_ids":["held"]}')`, stalledAt.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Replay the four recorded events with a local Git graph for the failed
+	// and replacement revisions so the test does not depend on checkout history.
+	replay := func(seq, ts int64, kind, objectType, id, body string) {
+		t.Helper()
+		dutySQL(t, s, `INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES (?,?,?,?,?,?)`, seq, ts, kind, objectType, id, body)
+	}
+	replay(341748, 1797911198392, "drain.roll-failed", "commit", failed,
+		fmt.Sprintf(`{"commit":%q,"detail":"scenario timeout: 5m","step":"scenario suite"}`, failed))
+	replay(342816, 1797912857901, "drain.heavy-progress", "trunk", "main",
+		`{"tip_sha":"`+proof+`","phase":"ended","outcome":"red","failing_checks":"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestWhyAfterRestartOverLiveEvaluator"}`)
+	const admissionDigest = "50189ebaa583f421c045ad650e08c9df5c4d5d3d6758ce796c85f3e77be4c97b"
+	replay(343207, 1797913172918, "drain.scenario-admitted", "build", admissionDigest,
+		fmt.Sprintf(`{"commit":%q,"digest":%q,"scenario_run":"scenario-afa64dd1aecf-50189ebaa583"}`, replacement, admissionDigest))
+
+	dutySQL(t, s, `UPDATE foreground_delivery SET waiting_since=NULL`)
+	var delivered []Output
+	sched.Deliver = func(_ context.Context, out Output) error { delivered = append(delivered, out); return nil }
+	step := func(sched Scheduler) StepResult {
+		t.Helper()
+		res, err := sched.Step(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if detached := step(sched); detached.Next == nil || !detached.Next.Payload.Unattended ||
+		detached.Next.Payload.Blocker != failed || len(delivered) != 0 {
+		t.Fatalf("admission alone while detached: next=%+v deliveries=%+v", detached.Next, delivered)
+	}
+
+	// The scenario and installed-executable digests are different in this replay.
+	replay(343260, 1797913214729, "drain.build-started", "build", "drain-2855228",
+		fmt.Sprintf(`{"role":"drain","revision":%q,"modified":false,"digest":"4a94ba342813486fa23523e3bd49b1feb9c7b60397c230ec179c08e19246fc9f","restart_request":"restart-drain-1797913214544-a821970e"}`, replacement))
+	seedTicketDuty(t, s, now.Add(-20*time.Minute))
+	dutySQL(t, s, `UPDATE foreground_delivery SET waiting_since=?`, now.UnixMilli())
+	restarted := Scheduler{Root: sched.Root, StorePath: sched.StorePath, Now: sched.Now, Deliver: sched.Deliver}
+	first := step(restarted)
+	if first.Next == nil || first.Next.Decision != Escalate || first.Next.Payload.Responsibility != "trunk-roll" ||
+		first.Next.Payload.Blocker != proof || first.Next.Payload.Count != 1 ||
+		first.Next.Payload.ProofTip != proof || first.Next.Payload.ProofState != "red" ||
+		first.Next.Payload.BlockerAge != now.Sub(time.UnixMilli(1797912857901)) ||
+		first.Next.Payload.ActionableAge != first.Next.Payload.BlockerAge ||
+		len(delivered) != 1 || delivered[0].Payload.Blocker != proof {
+		t.Fatalf("first attached handoff: next=%+v deliveries=%+v", first.Next, delivered)
+	}
+	if ticket := dutyOutput(t, first, "ticket-triage"); ticket.Decision != Escalate || ticket.Payload.Count != 1 {
+		t.Fatalf("ticket should remain due without taking the foreground: %+v", ticket)
+	}
+	dutySQL(t, s, `UPDATE foreground_delivery SET waiting_since=NULL`)
+	step(restarted)
+	dutySQL(t, s, `UPDATE foreground_delivery SET waiting_since=?`, now.UnixMilli())
+	step(restarted)
+	if len(delivered) != 1 {
+		t.Fatalf("reattach repeated a handoff: %+v", delivered)
+	}
+
+	dutyEvent(t, s, now, "drain.heavy-progress", "main", fmt.Sprintf(`{"tip_sha":%q,"phase":"ended","outcome":"green"}`, replacement))
+	next := step(restarted)
+	trunk := dutyOutput(t, next, "trunk-roll")
+	if next.Next == nil || next.Next.Decision != Escalate || next.Next.Payload.Responsibility != "drain-health" ||
+		next.Next.Payload.Blocker != "held" || next.Next.Payload.BlockerAge != time.Hour ||
+		trunk.Decision != Complete || trunk.Payload.ProofState != "green" ||
+		len(delivered) != 2 || delivered[1].Payload.Blocker != "held" {
+		t.Fatalf("after proof repair: next=%+v trunk=%+v deliveries=%+v", next.Next, trunk, delivered)
+	}
+	step(restarted)
+	if len(delivered) != 2 {
+		t.Fatalf("repeated admission handoff: %+v", delivered)
+	}
+}
+
+func TestSchedulerStepKeepsFailedRollWithoutAdmittedCleanDescendant(t *testing.T) {
+	for _, tc := range []struct {
+		name, admitted, running, role string
+		modified, admitAfterBuild     bool
+	}{
+		{name: "different-admitted-revision", admitted: "unrelated", running: "descendant", role: "drain"},
+		{name: "unrelated-admitted-build", admitted: "unrelated", running: "unrelated", role: "drain"},
+		{name: "modified-descendant", admitted: "descendant", running: "descendant", role: "drain", modified: true},
+		{name: "modified-exact-revision", admitted: "failed", running: "failed", role: "drain", modified: true},
+		{name: "build-before-admission", admitted: "descendant", running: "descendant", role: "drain", admitAfterBuild: true},
+		{name: "other-role", admitted: "descendant", running: "descendant", role: "view"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, sched, now := dutyFixture(t, "trunk-roll")
+			failed, replacement, unrelated := dutyCommitGraph(t, sched.Root)
+			revisions := map[string]string{"failed": failed, "descendant": replacement, "unrelated": unrelated}
+			dutyEvent(t, s, now.Add(-time.Hour), "drain.roll-failed", failed, fmt.Sprintf(`{"commit":%q}`, failed))
+			admit := func() {
+				dutyEvent(t, s, now, "drain.scenario-admitted", "scenario-digest", fmt.Sprintf(`{"commit":%q,"digest":"scenario-digest","scenario_run":"scenario-run"}`, revisions[tc.admitted]))
+			}
+			if !tc.admitAfterBuild {
+				admit()
+			}
+			dutyEvent(t, s, now, "drain.build-started", "build", fmt.Sprintf(`{"role":%q,"revision":%q,"modified":%t}`, tc.role, revisions[tc.running], tc.modified))
+			if tc.admitAfterBuild {
+				admit()
+			}
+			res, err := sched.Step(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Next == nil || res.Next.Decision != Escalate || res.Next.Payload.Blocker != failed || res.Next.Payload.BlockerAge != time.Hour {
+				t.Fatalf("failed roll no longer actionable: %+v", res.Next)
+			}
+		})
 	}
 }

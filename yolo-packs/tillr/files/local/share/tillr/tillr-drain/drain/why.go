@@ -2609,6 +2609,10 @@ func decorateReadyStepHolds(answer *WhyAnswer, holds map[string]readystephold.Ho
 		}
 		hold, ok := holds[row.ItemID]
 		if !ok {
+			// Keep pass-overs in structured history, not in the live worker's status.
+			if row.Reason == ReasonRunLive {
+				continue
+			}
 			if summary := formatReadyStepTransitionsSummary(row.ReadyStepTransitions); summary != "" {
 				note := "recent pass-overs: " + summary
 				if row.Why != "" {

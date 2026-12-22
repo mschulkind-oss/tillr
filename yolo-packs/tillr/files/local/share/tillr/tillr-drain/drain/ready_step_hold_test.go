@@ -389,4 +389,7 @@ func TestWhyReadyStepHoldAndTransitions(t *testing.T) {
 	if degradedRow == nil || degradedRow.ReadyStepHold != nil || len(degradedRow.ReadyStepTransitions) != 2 {
 		t.Fatalf("degradedRow = %+v", degradedRow)
 	}
+	if got := degradedRow.TableReason(); !strings.Contains(got, "recent pass-overs: backend-window(fixture) -> shared-path-held(item-holder)") {
+		t.Fatalf("non-running row lost its historical pass-overs: %q", got)
+	}
 }
