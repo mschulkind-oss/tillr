@@ -206,7 +206,11 @@ func TestOpenForWritingSeesAWriterAndNoReader(t *testing.T) {
 	if state, err := openForWriting(path); err != nil || state != streamAbsent {
 		t.Fatalf("absent file: %v %v", state, err)
 	}
-	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+	if err := func() error {
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		return os.WriteFile(path, []byte("x"), 0o644)
+	}(); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := os.Open(path)
@@ -217,14 +221,20 @@ func TestOpenForWritingSeesAWriterAndNoReader(t *testing.T) {
 	if state, err := openForWriting(path); err != nil || state != streamUnwritten {
 		t.Fatalf("file with only a reader: %v %v", state, err)
 	}
-	writer, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state, err := openForWriting(path); err != nil || state != streamWritten {
-		t.Fatalf("file with a writer: %v %v", state, err)
-	}
-	writer.Close()
+	func() {
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		writer, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, err := openForWriting(path); err != nil || state != streamWritten {
+			t.Fatalf("file with a writer: %v %v", state, err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("closing writer: %v", err)
+		}
+	}()
 	if state, err := openForWriting(path); err != nil || state != streamUnwritten {
 		t.Fatalf("file after its writer closed: %v %v", state, err)
 	}
