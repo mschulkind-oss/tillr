@@ -107,6 +107,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			return nil, err
 		}
 	}
+	operatorCleared := false
 	circuitHeld := false
 	if c.Status == "raised" || c.Status == "answered" {
 		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{req.ItemID})
@@ -155,6 +156,16 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 					NoRetryCommand(fmt.Sprintf("the loop releases the wait on its next pass, or use tillr item state --item %s --state in-queue", req.ItemID)))
 			}
 		}
+		// No existing branch accepted: an operator obstacle hold on the named design run is the
+		// one fallback. It is read only here, so the branches above never consult it.
+		held, err := operatorHoldOnDesignRun(r, req, c)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			operatorCleared = true
+			break
+		}
 		waits := "the design seat's next dispatch"
 		if c.Status == "awaiting" {
 			waits = "the settlement of design run " + c.DesignRunID
@@ -171,6 +182,16 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	if clearableFault {
 		if err := runhistory.ClearItemFaultByTx(tx, fault, at, req.By); err != nil {
 			return nil, drainmodel.Internalf("clearing %s fault for %q: %v", fault.Reason, req.ItemID, err)
+		}
+	}
+	if operatorCleared {
+		body, err := json.Marshal(obstacles.ClearPayload{ItemID: req.ItemID, RunID: req.RunID, Reason: "design-retry"})
+		if err != nil {
+			return nil, drainmodel.Internalf("encoding the obstacle hold clear for %q: %v", req.ItemID, err)
+		}
+		id := req.ItemID
+		if _, err := tx.Append(event.Event{Kind: obstacles.ClearedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at}); err != nil {
+			return nil, drainmodel.Internalf("clearing the obstacle hold for %q: %v", req.ItemID, err)
 		}
 	}
 	if nodeFailed {
@@ -210,6 +231,24 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, drainmodel.Internalf("recording the design retry for %q: %v", req.ItemID, err)
 	}
 	return &retry, nil
+}
+
+// operatorHoldOnDesignRun answers whether the item's active obstacle hold is an operator hold on
+// the design run the retry names, for a conflict waiting on the design seat. An awaiting
+// conflict must name that run as its DesignRunID; a raised one needs no run match.
+func operatorHoldOnDesignRun(r *store.Reader, req runhistory.RetryRequest, c item.Conflict) (bool, error) {
+	if c.WaitingOn != "design" {
+		return false, nil
+	}
+	if c.Status == "awaiting" && c.DesignRunID != req.RunID {
+		return false, nil
+	}
+	holds, _, err := obstacles.ReadForItems(r, []string{req.ItemID}, nil)
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	hold, ok := holds[req.ItemID]
+	return ok && hold.Mover == "operator" && hold.RunID == req.RunID, nil
 }
 
 // isDesignNodeFailedHold answers whether the item's hold is a node hold on runID: a node-failed

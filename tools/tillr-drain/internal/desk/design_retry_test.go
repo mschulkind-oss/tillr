@@ -2,6 +2,7 @@ package desk
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -180,6 +182,139 @@ func TestAuthorizeDesignRetryNodeFailedHold(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), NoRetryCommand("the loop moves")) {
 				t.Fatalf("%s unheld retry = %v, want NoRetryCommand(the loop moves)", status, err)
 			}
+		}
+	})
+}
+
+// A tooling settlement leaves the conflict awaiting on design, naming its design run, under an
+// operator obstacle hold that names the same run as its mover. The retry clears that hold and raises
+// the conflict for a fresh design dispatch; the raised state takes the same path.
+func TestAuthorizeDesignRetryClearsOperatorObstacleHold(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	noHold := func(_ *store.Reader, _ string) (string, error) { return "", nil }
+
+	seed := func(t *testing.T, status, designRunID string, hold *obstacles.Hold) *store.Store {
+		t.Helper()
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(storelog.RollingDDL); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO items(item_id, kind, title, state, body_ref, updated_at) VALUES('item-a', '', 'item-a', 'in-queue', 'briefs/item-a.md', ?)`, now.Unix()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, end_cause) VALUES('run-item-a-a1-n1', 'item-a', 'lane-1', 'pi', 'exited', ?, ?, 'normal-exit')`, now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'answer', 'run-item-a-a1-n1', 'passed')`); err != nil {
+				return err
+			}
+			// The settlement's awaiting transition names the design run, so DesignRunsOf finds it.
+			if err := item.RecordConflict(tx, item.Conflict{
+				ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a0",
+				BodyRef: "briefs/item-a.md", Text: "needs design clarification",
+				Status: "awaiting", WaitingOn: "design", DesignRunID: "run-item-a-a1-n1",
+				BlockedCriteria: []string{"c1"},
+			}, now); err != nil {
+				return err
+			}
+			if hold != nil {
+				body, err := json.Marshal(hold)
+				if err != nil {
+					return err
+				}
+				id := "item-a"
+				if _, err := tx.Append(event.Event{Kind: obstacles.HeldKind, ObjectType: "item", ObjectID: &id, Payload: body, At: now}); err != nil {
+					return err
+				}
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a0",
+				BodyRef: "briefs/item-a.md", Text: "needs design clarification",
+				Status: status, WaitingOn: "design", DesignRunID: designRunID,
+				BlockedCriteria: []string{"c1"},
+			}, now.Add(time.Second))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	operatorHold := func(runID, mover string) *obstacles.Hold {
+		h := obstacles.NewHold("item-a", runID, "tooling", map[string]string{"COMMAND": "go test", "EVIDENCE": "hangs"}, nil, "", nil)
+		h.Mover = mover
+		return &h
+	}
+	retry := func(s *store.Store, runID string) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := AuthorizeDesignRetry(ctx, tx, runhistory.RetryRequest{
+				ItemID: "item-a", RunID: runID, By: "operator", Why: "tooling repaired",
+			}, now.Add(2*time.Second), nil, noHold, "drain.workflow-released")
+			return err
+		})
+	}
+	readState := func(t *testing.T, s *store.Store) (item.Conflict, map[string]obstacles.Hold) {
+		t.Helper()
+		var c item.Conflict
+		var holds map[string]obstacles.Hold
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			conflicts, err := item.ReadConflicts(r)
+			if err != nil {
+				return err
+			}
+			c = conflicts["item-a"]
+			holds, _, err = obstacles.ReadForItems(r, []string{"item-a"}, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return c, holds
+	}
+
+	for _, status := range []string{"awaiting", "raised"} {
+		t.Run(status+" conflict with operator hold on the design run", func(t *testing.T) {
+			designRunID := "run-item-a-a1-n1"
+			if status == "raised" {
+				designRunID = ""
+			}
+			s := seed(t, status, designRunID, operatorHold("run-item-a-a1-n1", "operator"))
+			if err := retry(s, "run-item-a-a1-n1"); err != nil {
+				t.Fatalf("design retry refused: %v", err)
+			}
+			c, holds := readState(t, s)
+			if _, ok := holds["item-a"]; ok {
+				t.Fatalf("operator obstacle hold survived the retry: %+v", holds["item-a"])
+			}
+			if c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+				t.Fatalf("conflict after retry = %+v, want raised/design with empty DesignRunID", c)
+			}
+		})
+	}
+
+	t.Run("controls stay refused", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			status   string
+			runID    string
+			designID string
+			hold     *obstacles.Hold
+		}{
+			{name: "ordinary awaiting wait, no hold", status: "awaiting", runID: "run-item-a-a1-n1", designID: "run-item-a-a1-n1"},
+			{name: "hold names another run", status: "awaiting", runID: "run-item-a-a1-n1", designID: "run-item-a-a1-n1", hold: operatorHold("run-item-a-a1-n9", "operator")},
+			{name: "non-operator mover", status: "awaiting", runID: "run-item-a-a1-n1", designID: "run-item-a-a1-n1", hold: operatorHold("run-item-a-a1-n1", "drain")},
+			{name: "owner mover", status: "raised", runID: "run-item-a-a1-n1", designID: "", hold: operatorHold("run-item-a-a1-n1", "owner")},
+			{name: "awaiting on a different design run", status: "awaiting", runID: "run-item-a-a1-n1", designID: "run-item-a-a1-n7", hold: operatorHold("run-item-a-a1-n1", "operator")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := seed(t, tc.status, tc.designID, tc.hold)
+				if err := retry(s, tc.runID); err == nil || !strings.Contains(err.Error(), NoRetryCommand("the loop moves")) {
+					t.Fatalf("retry = %v, want NoRetryCommand(the loop moves)", err)
+				}
+			})
 		}
 	})
 }
