@@ -846,3 +846,186 @@ func TestStaleItemBaseNonCleanLaneIsPreservedAndHeldOnce(t *testing.T) {
 		})
 	}
 }
+
+// staleItemBaseLane sets up lane-1 whose recorded item_base_sha is a trunk commit the lane
+// HEAD (the earlier trunk tip) does not contain, with an earlier candidate pinned at
+// refs/tillr/items/item-a. mutate, when set, dirties the lane worktree.
+func staleItemBaseLane(t *testing.T, mutate func(worktree string)) (refusalLoopFixture, *Loop, string, string) {
+	t.Helper()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), oldBase+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), oldBase+"\n")
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "trunk advances")
+	trunkTip := runGit(t, f.root, "rev-parse", TrunkRef)
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), trunkTip+"\n")
+	if mutate != nil {
+		mutate(l.laneTarget("lane-1"))
+	}
+	runGit(t, f.root, "update-ref", "refs/tillr/items/item-a", oldBase)
+	writeForkFile(t, filepath.Join(laneDir, FenceFile), "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-stale-base','item-a','lane-1','run-item-a-a1','dispatch','ready',1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-item-a-a1','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	})
+	return f, l, oldBase, trunkTip
+}
+
+// staleItemBaseSettleDetail is the pre-fix settle-failed detail for a stale item_base_sha.
+func staleItemBaseSettleDetail(trunkTip string) string {
+	return fmt.Sprintf("settle: item_base_sha %s is not an ancestor of HEAD", trunkTip)
+}
+
+// countStaleItemBaseClears counts marked stale-item-base clears recorded for the item.
+func countStaleItemBaseClears(t *testing.T, f refusalLoopFixture, itemID string) int {
+	t.Helper()
+	var n int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ? AND json_extract(payload, '$.auto_clear') = ?`,
+			itemFaultClearedKind, itemID, staleItemBaseAutoClearKind).Scan(&n)
+	})
+	return n
+}
+
+// TestStaleItemBaseSettleFaultRecoversCleanLaneKeepingEarlierCandidate: a pre-fix
+// item_base_sha settle-failed hold on a clean no-candidate lane is released once, the lane
+// settles onto trunk, and the earlier candidate keeps its ref. A second hold for the same
+// run is not released again, so no settle-failed loop repeats.
+func TestStaleItemBaseSettleFaultRecoversCleanLaneKeepingEarlierCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	runID := "run-item-a-a1"
+	detail := staleItemBaseSettleDetail(trunkTip)
+	hold := func() {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+	}
+
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("pre-fix stale item_base_sha hold still active: %+v", fault)
+		}
+		return nil
+	})
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+	}
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errStaleItemBaseRecovered) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+	}
+	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
+		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
+	}
+	if ref := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); ref != oldBase {
+		t.Fatalf("earlier candidate ref = %s, want %s", ref, oldBase)
+	}
+
+	// The same run's fault returning is refused: no second automatic clear.
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("second releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonSettleFailed {
+			t.Fatalf("returning fault for the same run = (%v, %+v), want held %s", held, fault, ReasonSettleFailed)
+		}
+		return nil
+	})
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears after return = %d, want 1", got)
+	}
+}
+
+// TestStaleItemBaseSettleFaultDirtyLaneTransitionsOnceToStaleBase: on a dirty lane the
+// pre-fix hold is released once, then the lane's work is preserved and it becomes one
+// actionable ReasonStaleBase hold. Later releases leave that hold alone, and the lane is
+// not reset.
+func TestStaleItemBaseSettleFaultDirtyLaneTransitionsOnceToStaleBase(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		writeForkFile(t, filepath.Join(worktree, "scratch.txt"), "work\n")
+	})
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	runID := "run-item-a-a1"
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, staleItemBaseSettleDetail(trunkTip)); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+	}
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("dirty lane HEAD moved to %s, want %s", got, head)
+	}
+	if _, statErr := os.Stat(filepath.Join(worktree, "scratch.txt")); statErr != nil {
+		t.Fatalf("dirty work was removed: %v", statErr)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != oldBase {
+		t.Fatalf("earlier candidate ref moved to %s, want %s", got, oldBase)
+	}
+	for range 2 {
+		if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+			t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("item-a fault = (%v, %+v), want one actionable %s hold", held, fault, ReasonStaleBase)
+		}
+		return nil
+	})
+}
+
+// TestStaleItemBaseSettleFaultRefusesSecondClearForSameRun: when the run's effective ID is
+// empty, a second marked clear for the same lane is refused too (D-OD15 rule 5).
+func TestStaleItemBaseSettleFaultRefusesSecondClearForSameRun(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, trunkTip := staleItemBaseLane(t, nil)
+	hold := func() {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", LaneID: "lane-1"}, ReasonSettleFailed, staleItemBaseSettleDetail(trunkTip)); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+	}
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("first release: %v", err)
+	}
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("second release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)["item-a"]; !held {
+			t.Fatalf("returning run-less fault on the same lane was cleared again")
+		}
+		return nil
+	})
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+	}
+}

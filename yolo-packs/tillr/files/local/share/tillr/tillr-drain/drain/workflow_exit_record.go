@@ -567,6 +567,8 @@ func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
 // VerifyAndSettleRebasedBase check that refused an off-trunk staged_base_sha
 // (a refused lane commit whose item_base_sha sits below both staged_base_sha
 // and effective_base_sha), so those items re-settle without operator action.
+// It also releases a pre-fix item_base_sha hold (D-OD15 rule 5): each such clear is
+// marked, releases the inactive run's examination, and happens once per effective run.
 func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
@@ -578,7 +580,7 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	var toClear []ItemFault
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
 		var err error
-		toClear, err = rebasedBaseStagedAncestorFaults(tx)
+		toClear, _, err = rebasedBaseReleaseFaults(tx)
 		return err
 	})
 	r.Close()
@@ -593,12 +595,35 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	at := l.cfg.Now().UTC()
 	var cleared []ItemFault
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		current, err := rebasedBaseStagedAncestorFaults(tx.Reader())
+		current, works, err := rebasedBaseReleaseFaults(tx.Reader())
 		if err != nil {
 			return err
 		}
 		for _, f := range current {
-			if err := clearItemFault(tx, f, at); err != nil {
+			if !isStaleItemBaseSettleFault(f) {
+				if err := clearItemFault(tx, f, at); err != nil {
+					return err
+				}
+				cleared = append(cleared, f)
+				continue
+			}
+			runID, laneID := autoClearEffective(f, works[f.ItemID])
+			again, err := autoClearRecorded(tx.Reader(), staleItemBaseAutoClearKind, f.ItemID, runID, laneID)
+			if err != nil {
+				return err
+			}
+			if again {
+				// D-OD15 rule 5: a second marked clear for the same effective run stays held.
+				continue
+			}
+			if err := clearItemFaultWith(tx, f, at, "drain", map[string]any{
+				autoClearField:      staleItemBaseAutoClearKind,
+				"effective_run_id":  runID,
+				"effective_lane_id": laneID,
+			}); err != nil {
+				return err
+			}
+			if err := l.releaseInactiveExaminationTx(tx, works[f.ItemID], at); err != nil {
 				return err
 			}
 			cleared = append(cleared, f)
@@ -607,10 +632,50 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	})
 	if err == nil {
 		for _, f := range cleared {
+			if isStaleItemBaseSettleFault(f) {
+				l.reportf("loop: cleared %s hold on %s: item_base_sha is off HEAD on a lane that settles from current trunk\n", f.Reason, f.ItemID)
+				continue
+			}
 			l.reportf("loop: cleared %s hold on %s: rebased-base.json off-trunk staged_base_sha now settles via item_base_sha lineage\n", f.Reason, f.ItemID)
 		}
 	}
 	return err
+}
+
+// isStaleItemBaseSettleFault reports whether a settle-failed fault is the pre-fix refusal of
+// a lane whose recorded item_base_sha is not an ancestor of HEAD (D-OD15 rule 5). A detail
+// that the staged-ancestor release already selects is not counted here.
+func isStaleItemBaseSettleFault(f ItemFault) bool {
+	return f.Reason == ReasonSettleFailed &&
+		strings.Contains(f.Detail, "item_base_sha ") &&
+		strings.Contains(f.Detail, " is not an ancestor of HEAD") &&
+		!rebasedBaseStagedAncestorDetail(f.Detail)
+}
+
+// rebasedBaseReleaseFaults selects the settle-failed faults releaseRebasedBaseSettleFaults
+// clears, with the pending work by item when a stale-item-base fault needs its run.
+func rebasedBaseReleaseFaults(r *store.Reader) ([]ItemFault, map[string]*pendingWork, error) {
+	out, err := rebasedBaseStagedAncestorFaults(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	var works map[string]*pendingWork
+	for _, f := range faults {
+		if !isStaleItemBaseSettleFault(f) {
+			continue
+		}
+		if works == nil {
+			if works, err = readPending(r); err != nil {
+				return nil, nil, err
+			}
+		}
+		out = append(out, f)
+	}
+	return out, works, nil
 }
 
 // releaseDeliveryRecordedSettleFaults clears settle-failed holds written by the earlier

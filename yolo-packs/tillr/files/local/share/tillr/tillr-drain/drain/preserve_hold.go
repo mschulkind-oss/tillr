@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
@@ -365,8 +366,8 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 			return err
 		}
 		for _, f := range current {
-			runID, laneID := missingWorktreeEffective(f, works[f.ItemID])
-			again, err := missingWorktreeClearRecorded(tx.Reader(), f.ItemID, runID, laneID)
+			runID, laneID := autoClearEffective(f, works[f.ItemID])
+			again, err := autoClearRecorded(tx.Reader(), missingWorktreeAutoClearKind, f.ItemID, runID, laneID)
 			if err != nil {
 				return err
 			}
@@ -375,26 +376,14 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 				continue
 			}
 			if err := clearItemFaultWith(tx, f, at, "drain", map[string]any{
-				missingWorktreeAutoClearField: missingWorktreeAutoClearKind,
-				"effective_run_id":            runID,
-				"effective_lane_id":           laneID,
+				autoClearField:      missingWorktreeAutoClearKind,
+				"effective_run_id":  runID,
+				"effective_lane_id": laneID,
 			}); err != nil {
 				return err
 			}
-			if w := works[f.ItemID]; w != nil && !w.Done && w.Decision.RunRequest != nil {
-				runID := w.Decision.RunRequest.RunID
-				if !l.isRunActive(runID) {
-					if w.Examiner != nil {
-						if err := appendEffect(tx, examinationOwnerKind, runID, (*LoopOwner)(nil), at); err != nil {
-							return err
-						}
-					}
-					if w.Examining {
-						if err := appendEffect(tx, examinationReleasedKind, runID, struct{}{}, at); err != nil {
-							return err
-						}
-					}
-				}
+			if err := l.releaseInactiveExaminationTx(tx, works[f.ItemID], at); err != nil {
+				return err
 			}
 			cleared = append(cleared, f)
 		}
@@ -410,13 +399,37 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 }
 
 const (
-	missingWorktreeAutoClearField = "auto_clear"
-	missingWorktreeAutoClearKind  = "missing-worktree-preserve"
+	autoClearField               = "auto_clear"
+	missingWorktreeAutoClearKind = "missing-worktree-preserve"
+	staleItemBaseAutoClearKind   = "stale-item-base-settle"
 )
 
-// missingWorktreeEffective names the run and lane a missing-worktree clear acts on: the
+// releaseInactiveExaminationTx releases the examination owner and lease of a pending work
+// whose run is no longer active, so the planner can examine the item again.
+func (l *Loop) releaseInactiveExaminationTx(tx *store.Tx, w *pendingWork, at time.Time) error {
+	if w == nil || w.Done || w.Decision.RunRequest == nil {
+		return nil
+	}
+	runID := w.Decision.RunRequest.RunID
+	if l.isRunActive(runID) {
+		return nil
+	}
+	if w.Examiner != nil {
+		if err := appendEffect(tx, examinationOwnerKind, runID, (*LoopOwner)(nil), at); err != nil {
+			return err
+		}
+	}
+	if w.Examining {
+		if err := appendEffect(tx, examinationReleasedKind, runID, struct{}{}, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// autoClearEffective names the run and lane an automatic clear acts on: the
 // fault's own IDs, or the pending work's when the fault names none (D-OD14 rule 2).
-func missingWorktreeEffective(f ItemFault, w *pendingWork) (runID, laneID string) {
+func autoClearEffective(f ItemFault, w *pendingWork) (runID, laneID string) {
 	runID, laneID = f.RunID, f.LaneID
 	if w == nil {
 		return runID, laneID
@@ -430,9 +443,10 @@ func missingWorktreeEffective(f ItemFault, w *pendingWork) (runID, laneID string
 	return runID, laneID
 }
 
-// missingWorktreeClearRecorded reports whether an earlier marked missing-worktree clear
-// of the item already covers this run, so a returning fault stays held (D-OD14 rule 3).
-func missingWorktreeClearRecorded(r *store.Reader, itemID, runID, laneID string) (bool, error) {
+// autoClearRecorded reports whether an earlier clear marked with kind already covers this
+// run (or, for a run-less fault, this lane), so a returning fault stays held (D-OD14 rule 3,
+// D-OD15 rule 5).
+func autoClearRecorded(r *store.Reader, kind, itemID, runID, laneID string) (bool, error) {
 	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq`, itemFaultClearedKind, itemID)
 	if err != nil {
 		return false, err
@@ -449,7 +463,7 @@ func missingWorktreeClearRecorded(r *store.Reader, itemID, runID, laneID string)
 			return false, err
 		}
 		str := func(k string) string { s, _ := p[k].(string); return s }
-		if str(missingWorktreeAutoClearField) == missingWorktreeAutoClearKind {
+		if str(autoClearField) == kind {
 			if runID != "" && str("effective_run_id") == runID {
 				return true, nil
 			}
