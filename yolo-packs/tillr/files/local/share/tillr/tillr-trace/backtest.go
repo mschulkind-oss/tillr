@@ -804,10 +804,13 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
+	gateOn := strings.EqualFold(strings.TrimSpace(o.Gate), "tillr-gate")
+	progressFile := filepath.Join(filepath.Dir(scratch), "progress.txt")
+	jobEnv := append(append([]string(nil), homeEnv...), backtestBuildSeatEnv(c.Seat, progressFile)...)
 	cell.Artifact = artifact
 	cell.Outcome = runner.RunCase(ctx, BacktestJob{
 		Case: c, Candidate: cand, Worktree: work, PromptFile: promptFile, ArtifactFile: artifact,
-		HomeDir: runHome, Env: homeEnv,
+		HomeDir: runHome, Env: jobEnv,
 	})
 	if acctProvider, err := resolveAccountingProvider(o.AccountingMode, nil); err == nil {
 		tel, telErr := acctProvider.SummarizeRun(ctx, accountingRequest{
@@ -834,7 +837,12 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 		cell.Error = err.Error()
 	}
 	cell.Committed, cell.GitDiff, cell.GitDiffFile = committed, diff, diffPath
-	if strings.EqualFold(strings.TrimSpace(o.Gate), "tillr-gate") {
+	if gateOn && backtestCleanBuildCommit(c.Seat, cell.Outcome.Status, committed, work, c.BaseSHA, cell.Error) {
+		cell.Outcome.Status = "ok"
+		cell.Outcome.Verdict = "PASS"
+		cell.Outcome.VerdictNote = "clean commit ahead of base_sha without RESULT footer; scored by --gate"
+	}
+	if gateOn {
 		gateRes, gateErr := runBacktestTillrGate(ctx, BacktestGateRequest{
 			WorktreeDir: work,
 			BaseSHA:     c.BaseSHA,
@@ -850,6 +858,35 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	raw, _ := os.ReadFile(artifact)
 	cell.CheckOutputs = parseBacktestChecks(raw)
 	return cell
+}
+
+// backtestCleanBuildCommit reports whether a build cell that ended without a
+// footer still left a clean commit ahead of base_sha: no uncommitted files and no
+// stream error. Such a cell is a scorable candidate for --gate, not a no-footer discard.
+func backtestCleanBuildCommit(seat, status string, committed bool, work, baseSHA, cellErr string) bool {
+	if !strings.EqualFold(seat, "build") || status != "no-footer" || !committed || cellErr != "" {
+		return false
+	}
+	if !backtestHeadAheadOfBase(work, baseSHA) {
+		return false
+	}
+	paths, err := listWorktreeChangedPaths(work)
+	return err == nil && len(paths) == 0
+}
+
+// backtestHeadAheadOfBase reports whether HEAD is a strict descendant of baseSHA:
+// HEAD is not the base itself and the base is an ancestor of HEAD. A checkout that
+// merely sits at a different or older commit is not a candidate.
+func backtestHeadAheadOfBase(work, baseSHA string) bool {
+	if strings.TrimSpace(baseSHA) == "" {
+		return false
+	}
+	headOut, err := backtestGit(work, "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(string(headOut)) == strings.TrimSpace(baseSHA) {
+		return false
+	}
+	_, err = backtestGit(work, "merge-base", "--is-ancestor", baseSHA, "HEAD")
+	return err == nil
 }
 
 // runBacktestCells runs every (case, candidate) pair with at most Concurrency

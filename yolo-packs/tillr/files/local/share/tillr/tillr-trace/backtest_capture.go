@@ -37,6 +37,32 @@ const backtestReviewProtocolNote = "Benchmark protocol: end with `RESULT: done` 
 // carry build-seat report shapes, so the read-only contract is restated last.
 const backtestPlanSeatNote = "## Benchmark plan-seat reminder\n\nThis is a read-only `plan` seat. Do NOT edit or commit repository code. Inspect the tree, write the concise plan or report a real `OBSTACLE: definition` or `OBSTACLE: trunk`, and end with `RESULT: done` or `RESULT: blocked`."
 
+// backtestBuildSeatNote is appended to a replayed build brief. The benchmark omits
+// the land and obstacle tools, so the builder must commit and end with a footer.
+const backtestBuildSeatNote = "## Benchmark build-seat ending\n\nThe `land` and `obstacle` tools are NOT available in this benchmark. Make one clean commit on this branch with your change, leave no uncommitted files, then end your final message with `RESULT: done`. If you cannot finish, write an `OBSTACLE: <kind>` line and end with `RESULT: blocked`."
+
+// backtestBenchmarkIdentity is the git author and committer a benchmark build
+// cell commits under, so a missing identity is not a builder obstacle.
+const (
+	backtestBenchmarkName  = "tillr-trace benchmark"
+	backtestBenchmarkEmail = "tillr-trace-benchmark@example.invalid"
+)
+
+// backtestBuildSeatEnv is the extra environment for a build-seat cell: a git
+// identity for author and committer, and the progress file path. Other seats get nil.
+func backtestBuildSeatEnv(seat, progressFile string) []string {
+	if !strings.EqualFold(seat, "build") {
+		return nil
+	}
+	return []string{
+		"GIT_AUTHOR_NAME=" + backtestBenchmarkName,
+		"GIT_AUTHOR_EMAIL=" + backtestBenchmarkEmail,
+		"GIT_COMMITTER_NAME=" + backtestBenchmarkName,
+		"GIT_COMMITTER_EMAIL=" + backtestBenchmarkEmail,
+		"TILLR_PROGRESS_FILE=" + progressFile,
+	}
+}
+
 // backtestReadOnlyTools is the pi --tools allowlist for read-only seats: no edit or write.
 const backtestReadOnlyTools = "read,grep,find,ls,bash"
 
@@ -80,6 +106,9 @@ func frameBacktestBrief(c BacktestCase, worktree, scratch string) string {
 	}
 	if strings.EqualFold(c.Seat, "plan") {
 		brief += "\n\n" + backtestPlanSeatNote + "\n"
+	}
+	if strings.EqualFold(c.Seat, "build") {
+		brief += "\n\n" + backtestBuildSeatNote + "\n"
 	}
 	return brief
 }

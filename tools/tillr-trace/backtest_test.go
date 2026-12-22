@@ -865,7 +865,7 @@ func TestBacktestBriefRedirectsLoopArtifactsToScratch(t *testing.T) {
 	brief := "mkdir -p /workspace/.tillr/loop/run-7/artifacts and write /workspace/.tillr/loop/run-7/artifacts/review.md; lane /srv/repo/.tillr/lanes/lane-1/worktree/main.go"
 	c := BacktestCase{Seat: "build", Prompt: brief}
 	got := frameBacktestBrief(c, "/isolated", "/scratch/cell/artifacts")
-	want := "mkdir -p /scratch/cell/artifacts and write /scratch/cell/artifacts/review.md; lane /isolated/main.go"
+	want := "mkdir -p /scratch/cell/artifacts and write /scratch/cell/artifacts/review.md; lane /isolated/main.go" + "\n\n" + backtestBuildSeatNote + "\n"
 	if got != want {
 		t.Fatalf("framed brief = %q, want %q", got, want)
 	}
@@ -886,8 +886,8 @@ func TestBacktestReviewBriefCarriesVerdictProtocol(t *testing.T) {
 		}
 	}
 	build := frameBacktestBrief(BacktestCase{Seat: "build", Prompt: "build it"}, "/w", "/s")
-	if build != "build it" {
-		t.Fatalf("build brief = %q, want unchanged", build)
+	if build != "build it\n\n"+backtestBuildSeatNote+"\n" {
+		t.Fatalf("build brief = %q, want the build ending note appended", build)
 	}
 }
 
@@ -1022,7 +1022,7 @@ func TestBacktestPlanBriefCarriesReadOnlyReminder(t *testing.T) {
 		}
 	}
 	build := frameBacktestBrief(BacktestCase{Seat: "build", Prompt: "build it"}, "/w", "/s")
-	if build != "build it" {
-		t.Fatalf("build brief = %q, want unchanged", build)
+	if build != "build it\n\n"+backtestBuildSeatNote+"\n" {
+		t.Fatalf("build brief = %q, want the build ending note appended", build)
 	}
 }
