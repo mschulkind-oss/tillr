@@ -2,7 +2,7 @@
 title: "Session Recording - Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
-updated: 2026-12-03
+updated: 2026-12-22
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-02
@@ -10,7 +10,7 @@ tags: [design, tillr, observability, recording, provenance, plan]
 depends-on:
   - session-recording.md
 planning-actions: none
-summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4): sr1 (D-SR2, 59aed743) and sr2 (D-SR3, 313e3e84) are built on main, and remaining tasks sr3 (shim environment wiring in run-agy and run-muse, D-SR4) and sr4 (retirement of slot-waits.jsonl readers and docs, D-SR5) wait on zero open questions."
+summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4): sr1 (D-SR2, 59aed743) and sr2 (D-SR3, 313e3e84, retired from active dispatch under D-SR7) are built on main, and remaining tasks sr3 (shim environment wiring in run-agy and run-muse, D-SR4) and sr4 (retirement of slot-waits.jsonl readers and docs, D-SR5) wait on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -20,8 +20,9 @@ vantage:
 **Design:** [`session-recording.md`](./session-recording.md) | **Design stamped at:** `54a08348452f1d2cad7608c479418d4ed16f0777`
 **Tree surveyed at:** `7fbd6b84` (2026-12-03)
 
-Tasks `sr1` (`59aed743`, `D-SR2`) and `sr2` (`313e3e84`, `D-SR3`) are built on `main`. Remaining
-tasks `sr3` (`D-SR4`) and `sr4` (`D-SR5`) wait on zero open questions (`Waits on questions: none`).
+Tasks `sr1` (`59aed743`, `D-SR2`) and `sr2` (`313e3e84`, `D-SR3`; retired from active dispatch under
+[`D-SR7`](./session-recording.md#D-SR7)) are built on `main`. Remaining tasks `sr3` (`D-SR4`) and
+`sr4` (`D-SR5`) wait on zero open questions (`Waits on questions: none`).
 
 ## Tasks
 
@@ -42,18 +43,19 @@ Implement Slice 1 (`D-SR2` in the [Decision Ledger](./session-recording.md#122-d
 
 ### Task sr2: Guarantee every `proc-exec.jsonl` line written by `bash-shim.sh` is valid JSON (`D-SR3`)
 
-Implement Slice 2 (`D-SR3` in the [Decision Ledger](./session-recording.md#122-decision-ledger); [Section 7.1](./session-recording.md#71-four-mechanical-fail-open-guarantees), [Section 7.2](./session-recording.md#72-overhead), and [Section 10.2](./session-recording.md#102-what-is-not-built)) across [`tools/tillr-trace/bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) and [`tools/tillr-trace/shim_test.go`](../../tools/tillr-trace/shim_test.go). Ensure every string field emitted by `__tillr_proc_flush` (`cmd`, `cwd`, `rel`, `TILLR_RUN_ID`, `TILLR_LANE_ID`) escapes or strips every JSON-forbidden control character (`0x00`–`0x1f`, plus `\` and `"`) using shell builtins only within the 1.5 ms per-command overhead budget, and enforce the 512-byte cap on `cmd` so truncation never splits an escape sequence (no trailing lone backslash before the closing quote).
+Implemented Slice 2 (`D-SR3` in the [Decision Ledger](./session-recording.md#122-decision-ledger); [Section 7.1](./session-recording.md#71-four-mechanical-fail-open-guarantees), [Section 7.2](./session-recording.md#72-overhead), and [Section 10.2](./session-recording.md#102-what-is-not-built)) across [`tools/tillr-trace/bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) and [`tools/tillr-trace/shim_test.go`](../../tools/tillr-trace/shim_test.go) in `313e3e84` (with `TestShimEscapesControlCharsAndCapsAt512Bytes` adjusted for builtin filtering in `27b5b429`), retiring this task from active dispatch under [`D-SR7`](./session-recording.md#D-SR7) (designer's reconciliation answering `conflict-run-item-session-recording-sr2-a1-n2`, 2026-12-22; the owner may overturn it - the heading stays unchanged to preserve the task's identity and `body_ref` anchor).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
+- **Cancelled by ruling:** `docs/design/session-recording.md#D-SR7` — designer's reconciliation on 2026-12-22 (not an owner ruling; the owner may overturn it): `D-SR3` already landed on trunk in `313e3e84` (with `TestShimEscapesControlCharsAndCapsAt512Bytes` adjusted for builtin filtering in `27b5b429`), and `D-SR7` reconciles `c2`/`c3` to the shipped `__tillr_proc_cap=512` bash substring cap (512 characters in the active locale — 512 bytes for ASCII, without pinning a byte-counting locale — and ASCII boundary test fixtures), leaving no remaining repository diff for this task (answering `conflict-run-item-session-recording-sr2-a1-n2`).
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-trace test . -run 'TestBashShim|TestShim' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** `__tillr_proc_flush` in `tools/tillr-trace/bash-shim.sh` escapes or replaces every character JSON forbids inside string fields using shell builtins only (no external process forks).
-  - **c2:** Capping `cmd` at 512 bytes never produces malformed JSON (for example, slicing between a backslash and its escaped character at the 512-byte boundary).
-  - **c3:** Tests in `tools/tillr-trace/shim_test.go` execute commands containing a tab, a newline, a carriage return, an ANSI escape character (`0x1b`), quotes, backslashes, and a boundary-length escape sequence, and verify that every emitted `proc-exec.jsonl` line parses as valid JSON with `parseProcExec` reporting `ok` (not `corrupt`).
-  - **c4:** `just format` and `just pack-sync` pass and existing fail-open and exit-code preservation tests remain green.
+  - **c1:** Satisfied on trunk (`313e3e84`): `__tillr_proc_json_str` and `__tillr_proc_flush` in [`tools/tillr-trace/bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) escape `\`, `"`, `\n`, `\t`, `\r`, `\b`, and `\f` and strip remaining control characters `0x01`–`0x1f` across `cmd`, `cwd`, `rel`, `TILLR_RUN_ID`, and `TILLR_LANE_ID` using shell parameter expansion only (no external process forks).
+  - **c2:** Satisfied on trunk (`313e3e84`, reconciled under [`D-SR7`](./session-recording.md#D-SR7)): `__tillr_proc_flush` caps escaped `cmd` via bash substring expansion at `__tillr_proc_cap=512` (`cmd=${__tillr_proc_escaped:0:$__tillr_proc_cap}` — 512 characters in the shell's active locale, i.e. 512 bytes for ASCII and character-counted in multibyte locales without pinning a byte-counting locale or splitting multibyte characters) and, when the trailing backslash run has odd length, removes one trailing backslash (`cmd=${cmd%\\}`) while preserving any preceding escaped `\\` pairs so truncation never splits an escape sequence.
+  - **c3:** Satisfied on trunk (`313e3e84`, adjusted for builtin filtering in `27b5b429`, reconciled under [`D-SR7`](./session-recording.md#D-SR7)): `TestShimEscapesControlCharsAndCapsAt512Bytes` in [`tools/tillr-trace/shim_test.go`](../../tools/tillr-trace/shim_test.go) executes commands containing a tab, a newline, a carriage return, an ANSI escape character (`0x1b`), backspace, form feed, quotes, backslashes, and ASCII 512-character boundary escape sequences (plus special characters in `run_id`, `lane_id`, and `cwd`), asserting `json.Valid` for every emitted `proc-exec.jsonl` line and `parseProcExec` state `ok`.
+  - **c4:** Satisfied on trunk (`313e3e84`): `just format` and `just pack-sync` pass cleanly and existing fail-open and exit-code preservation tests remain green.
 
 ### Task sr3: Wire `TILLR_TRACE_DIR`, `BASH_ENV`, and git trace2 unset into `run-agy` and `run-muse` (`D-SR4`)
 
