@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -113,6 +114,9 @@ type StageSpec struct {
 	Returned          *ReturnedEnding
 	RetryCandidate    *RetryCandidate
 	preservedConflict *preservedConflict
+	// PinVerdict is the stale-donor proof's verdict on refs/tillr/items/<item_id> (D-ISD3).
+	// The zero value is no verdict: the stager reads the pin itself after the scope gate.
+	PinVerdict PinVerdict
 	// CarriedPreserved is the preserved donor an operator retry carries forward (D-ORPD2).
 	// Its replay is applied before staging; the brief names it after the ref listing.
 	CarriedPreserved *PreservedWork
@@ -328,6 +332,12 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 		}
 	}
+	pinVerdict, pvErr := s.effectivePinVerdict(ctx, spec)
+	if pvErr != nil {
+		endRead()
+		return pvErr
+	}
+	spec.PinVerdict = pinVerdict
 	target, targetKind := primaryWorktree, "lane worktree"
 	if spec.RestartResetTo != "" {
 		if _, err := s.git(ctx, target, "reset", "--hard", spec.RestartResetTo); err != nil {
@@ -357,10 +367,18 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				// whose conversation continues on the latest trunk, is never restored from
 				// the item pin: the run records the trunk tip as its base, and a lane at the
 				// stale pin would not descend from it.
-				if pinned, pErr := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}"); pErr == nil {
-					if sha := strings.TrimSpace(pinned); sha != "" {
-						worktreeSpec.BaseSHA = sha
-						restoredFromPin = sha
+				switch spec.PinVerdict.Kind {
+				case PinVerdictAbsent, PinVerdictDropped:
+					// Proved absent or stale: nothing is restored from the pin.
+				case PinVerdictKeep:
+					worktreeSpec.BaseSHA = spec.PinVerdict.SHA
+					restoredFromPin = spec.PinVerdict.SHA
+				default:
+					if pinned, pErr := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}"); pErr == nil {
+						if sha := strings.TrimSpace(pinned); sha != "" {
+							worktreeSpec.BaseSHA = sha
+							restoredFromPin = sha
+						}
 					}
 				}
 			}
@@ -1381,11 +1399,14 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	pinned, err := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}")
+	pinnedSHA, err := s.restoreSourcePin(ctx, spec)
 	if err != nil {
-		return fmt.Errorf("missing item branch pin %s: %w", itemPinRef(spec.ItemID), err)
+		return err
 	}
-	pinnedSHA := strings.TrimSpace(pinned)
+	if pinnedSHA == "" {
+		// Proved dropped: the worktree is created at the spec's base.
+		return nil
+	}
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return err
 	}
@@ -2385,4 +2406,156 @@ func offerDirsFor(laneDir string, spec StageSpec, durableDir string) []string {
 		dirs = append(dirs, run.DurableDir(laneDir, spec.PreviousRunID))
 	}
 	return dirs
+}
+
+// PinVerdictKind says what the build-attempt stale-donor proof decided about the item pin
+// refs/tillr/items/<item_id> (docs/design/invalidate-stale-donor-on-trunk-update.md, D-ISD3).
+type PinVerdictKind int
+
+const (
+	// PinVerdictUnset is the zero value: no verdict was handed in, so the stager reads the
+	// pin itself, after the build-attempt scope gate and the two-probe inspection.
+	PinVerdictUnset PinVerdictKind = iota
+	// PinVerdictAbsent: the pin was proved not to exist; nothing is restored from it.
+	PinVerdictAbsent
+	// PinVerdictDropped: the pin was proved stale and deleted; the lane starts at the base.
+	PinVerdictDropped
+	// PinVerdictKeep: the pin holds the proved commit P, which is restored by SHA.
+	PinVerdictKeep
+	// PinVerdictExempt: the decision is outside the stale-donor scope; the stager keeps its
+	// existing itemPinRef resolution and runs no staleness probe.
+	PinVerdictExempt
+)
+
+// PinVerdict is the pin verdict a StageSpec carries. Only PinVerdictKeep uses SHA, the proved
+// commit P.
+type PinVerdict struct {
+	Kind PinVerdictKind
+	SHA  string
+}
+
+// inScope reports whether the verdict is one the phase-1 proof decided: such a verdict is
+// acted on as handed in and never re-probes the pin ref.
+func (v PinVerdict) inScope() bool {
+	return v.Kind == PinVerdictAbsent || v.Kind == PinVerdictDropped || v.Kind == PinVerdictKeep
+}
+
+// errItemPinAbsent is the cause of a missing item pin under an absent verdict.
+var errItemPinAbsent = errors.New("no item pin ref recorded")
+
+// outsideBuildAttemptScope is the build-attempt scope gate shared by the Decision and the
+// StageSpec forms: a dispatch that is a raised conflict's design work, a continued design
+// session, a split, rewrite or filing-read call, a left_undone candidate, or an available
+// operator retry runs no stale-donor proof (D-ISD1, D-JL38).
+func outsideBuildAttemptScope(blockConflict, designContinuation, splitCall, rewriteCall, filingRead, leftUndone bool, retry *RetryCandidate) bool {
+	return blockConflict || designContinuation || splitCall || rewriteCall || filingRead || leftUndone || retryOperatorAvailable(retry)
+}
+
+// retryOperatorAvailable reports an available candidate an explicit operator retry asked for.
+func retryOperatorAvailable(c *RetryCandidate) bool {
+	return c != nil && c.Available && c.Origin == internalplanner.RetryOriginOperator
+}
+
+// StageSpecOutOfScope applies the build-attempt scope gate to a staged dispatch's own fields.
+func StageSpecOutOfScope(spec StageSpec) bool {
+	return outsideBuildAttemptScope(spec.BlockConflict != nil, spec.DesignContinuationHead != "", spec.SplitCall != nil,
+		spec.RewriteCall != nil, spec.FilingRead, len(spec.LeftUndone) > 0, spec.RetryCandidate)
+}
+
+// DecisionOutOfScope applies the same build-attempt scope gate to a planner decision.
+func DecisionOutOfScope(d Decision) bool {
+	return outsideBuildAttemptScope(d.BlockConflict != nil, d.DesignContinuationFrom != "", d.SplitCall != nil,
+		d.RewriteCall != nil, d.FilingRead, len(d.LeftUndone) > 0 || d.LeftUndoneCandidate != nil, d.RetryCandidate)
+}
+
+// checkRetryOrigin refuses an available retry candidate that no call site classified. The
+// planner stamps every candidate it builds, so an empty Origin is a defect, never a default.
+func checkRetryOrigin(c *RetryCandidate) error {
+	if c != nil && c.Available && c.Origin == "" {
+		return Usagef("retry candidate for run %s is available but has no origin: it must be %q or %q", c.RunID, internalplanner.RetryOriginOperator, internalplanner.RetryOriginAutomatic)
+	}
+	return nil
+}
+
+// itemPinInspection is the two-probe reading of refs/tillr/items/<item_id>. Existence is an
+// exact ref-name match from git for-each-ref; resolution is a separate ^{commit} probe.
+// A pin that exists but does not resolve to a commit is an error, never an absent pin.
+func (s *LaneStager) itemPinInspection(ctx context.Context, itemID string) (exists bool, sha string, err error) {
+	ref := itemPinRef(itemID)
+	out, err := s.git(ctx, s.Root, "for-each-ref", "--format=%(refname)%00%(objectname)", ref)
+	if err != nil {
+		return false, "", fmt.Errorf("reading item pin %s: %w", ref, err)
+	}
+	object := ""
+	for _, line := range strings.Split(out, "\n") {
+		name, oid, ok := strings.Cut(strings.TrimRight(line, "\r"), "\x00")
+		if ok && name == ref {
+			object = strings.TrimSpace(oid)
+			break
+		}
+	}
+	if object == "" {
+		return false, "", nil
+	}
+	commit, err := s.git(ctx, s.Root, "rev-parse", "--verify", "--quiet", object+"^{commit}")
+	if err != nil {
+		return true, "", fmt.Errorf("item pin %s at %s does not resolve to a commit: %w", ref, object, err)
+	}
+	sha = strings.TrimSpace(commit)
+	if sha == "" {
+		return true, "", fmt.Errorf("item pin %s at %s does not resolve to a commit", ref, object)
+	}
+	return true, sha, nil
+}
+
+// effectivePinVerdict normalizes the spec's pin verdict before any change. An unset verdict
+// outside the scope gate becomes exempt. An unset verdict inside it has its pin read now, so
+// an unreadable pin is returned before the stager creates or moves anything. Returned errors
+// are wrapped, and nothing is mutated on this path.
+func (s *LaneStager) effectivePinVerdict(ctx context.Context, spec StageSpec) (PinVerdict, error) {
+	if err := checkRetryOrigin(spec.RetryCandidate); err != nil {
+		return PinVerdict{}, err
+	}
+	v := spec.PinVerdict
+	switch v.Kind {
+	case PinVerdictKeep:
+		if v.SHA == "" {
+			return PinVerdict{}, Usagef("keep pin verdict for %s names no commit", spec.ItemID)
+		}
+		return v, nil
+	case PinVerdictAbsent, PinVerdictDropped, PinVerdictExempt:
+		return v, nil
+	}
+	if StageSpecOutOfScope(spec) {
+		return PinVerdict{Kind: PinVerdictExempt}, nil
+	}
+	if _, _, err := s.itemPinInspection(ctx, spec.ItemID); err != nil {
+		return PinVerdict{}, fmt.Errorf("checking item pin for %s before staging: %w", spec.ItemID, err)
+	}
+	return v, nil
+}
+
+// restoreSourcePin is the commit a collected non-pool lane is rebuilt from under the spec's
+// verdict. An in-scope verdict is acted on as handed in and never re-probes the pin ref:
+// absent is the missing-pin error, dropped restores nothing (""), and keep restores P. An
+// exempt or unset verdict keeps the existing itemPinRef resolution (rev-parse) unchanged.
+func (s *LaneStager) restoreSourcePin(ctx context.Context, spec StageSpec) (string, error) {
+	ref := itemPinRef(spec.ItemID)
+	switch spec.PinVerdict.Kind {
+	case PinVerdictAbsent:
+		return "", fmt.Errorf("missing item branch pin %s: %w", ref, errItemPinAbsent)
+	case PinVerdictDropped:
+		return "", nil
+	case PinVerdictKeep:
+		return spec.PinVerdict.SHA, nil
+	}
+	pinned, err := s.git(ctx, s.Root, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("missing item branch pin %s: %w", ref, err)
+	}
+	sha := strings.TrimSpace(pinned)
+	if sha == "" {
+		return "", fmt.Errorf("missing item branch pin %s: resolves to no commit", ref)
+	}
+	return sha, nil
 }
