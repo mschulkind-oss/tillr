@@ -2,7 +2,7 @@
 title: "Replaying the drain's recorded tasks against several models"
 status: in-review
 stage: DESIGN
-next: "Build the no-model shortlist freeze and replay-root gate dry-run tools from model-benchmarks-from-drain-records-plan.md (Tasks s1–s2); replay-round execution, overspend stopping, and packet rendering wait on OQ-MB1, OQ-MB10, and OQ-MB5 (blocked-on owner-ready-to-run-a-round)."
+next: "Task s1 (tillr-bench shortlist/freeze, fc166838) is landed and retired under D-MB2; tillr-bench dry-run (80199e2b) is also landed; replay-round execution, overspend stopping, and packet rendering (Tasks s3–s4) wait on OQ-MB1, OQ-MB10, and OQ-MB5 (blocked-on owner-ready-to-run-a-round)."
 tags: [tillr, models, benchmarks, design]
 summary: "A finished drain run keeps its starting commit, brief, allowed paths, report, change, spend and session log. It does not keep the environment it ran in, so a replay is compared with other replays made together, never with history. The design proposes an isolated place to replay, a rule for shortlisting tasks, and what the owner reads. It computes no score."
 ---
@@ -10,11 +10,15 @@ summary: "A finished drain run keeps its starting commit, brief, allowed paths, 
 # Can a finished drain run be started again for another model?
 
 **Status:** A proposal with a [companion build plan](./model-benchmarks-from-drain-records-plan.md).
-Nothing is built yet: no record is frozen, no task has been replayed and no model has been run for
-comparison (`rg -n -i 'replay root|task record|reading packet' tools -g '!*.md'` prints nothing).
-Every open question is blocked until the owner is ready to run a round; the shortlist freeze and
-replay-root gate dry run ([Section 8](#8-what-would-happen-in-order) Steps 1–2) run no model and
-wait on none of those questions.
+The no-model preparation tools from [Section 8](#8-what-would-happen-in-order) Steps 1–2 are landed
+on trunk in [`tools/tillr/bench/`](../../tools/tillr/bench/) and
+[`tools/tillr/cmd/tillr-bench/`](../../tools/tillr/cmd/tillr-bench/) (`tillr-bench shortlist` and
+`tillr-bench freeze` in `fc166838`, with companion-plan Task `s1` retired from active dispatch
+under [`D-MB2`](#D-MB2); `tillr-bench dry-run` in `80199e2b`). Neither `tillr-bench round` nor
+`tillr-bench packet` is built yet (`rg -n 'case "round":|case "packet":' tools/tillr/cmd/tillr-bench/main.go`
+prints nothing), no live record is frozen, and no model has been run for comparison. Every open
+question is blocked until the owner is ready to run a round; Steps 1–2 run no model and wait on
+none of those questions.
 
 **Origin (owner request, 2026-11-17, commit `0dbc35b6`):** *"we now have lots of very bounded tasks
 where there's completely known inputs: Git tree, machine state, task, whatever, parameterized
@@ -52,16 +56,18 @@ packet follow from what it can and cannot hold fixed.
 
 **Needs your ruling:** Three open questions are blocked until you are ready to run a round -
 [OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether you read the results blind)
-and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) - and six designer's decisions in
+and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) - and seven designer's decisions in
 the [Decision Ledger](#decision-ledger) ([OQ-MB3](#OQ-MB3), [OQ-MB6](#OQ-MB6), [OQ-MB7](#OQ-MB7),
-[OQ-MB8](#OQ-MB8), [OQ-MB9](#OQ-MB9) and [D-MB1](#D-MB1)) await owner review and may be overturned.
+[OQ-MB8](#OQ-MB8), [OQ-MB9](#OQ-MB9), [D-MB1](#D-MB1) and [D-MB2](#D-MB2)) await owner review and
+may be overturned.
 
 **Reads with:**
 
 - [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md):
-  companion build plan splitting the unblocked no-model preparation (`freeze` and `dry-run`,
-  `Waits on questions: none`) from round execution, overspend stopping, and packet rendering held on
-  [OQ-MB1](#OQ-MB1), [OQ-MB10](#OQ-MB10) and [OQ-MB5](#OQ-MB5).
+  companion build plan splitting the unblocked no-model preparation (`freeze`, retired as landed in
+  `fc166838` under [D-MB2](#D-MB2), and `dry-run`, `Waits on questions: none`) from round
+  execution, overspend stopping, and packet rendering held on [OQ-MB1](#OQ-MB1), [OQ-MB10](#OQ-MB10)
+  and [OQ-MB5](#OQ-MB5).
 - [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md): which model
   does which kind of work, and the other way to compare them
   ([Section 6](#6-how-this-relates-to-planning-and-model-tiering)).
@@ -488,10 +494,11 @@ row says where its question went.
 | OQ-MB3 | **Designer's decision; the owner may overturn this.** Every task has one control arm: the original's own model run again in the round. **Evidence:** the surroundings are not recorded, so a replay read against the recorded original cannot put a difference down to the model. **Rejected:** no control, which saves the control's cost and makes the comparison unreadable; two controls everywhere, kept as a paid extra on cheap coding tasks | 2026-11-18 | [Section 3.3](#33-varying-the-model-and-nothing-else) | - |
 | OQ-MB4 | **Merged.** The round's spending limit is part of [OQ-MB1](#OQ-MB1). Its second half, stopping one run at three times its original's cost, is asked on its own as [OQ-MB10](#OQ-MB10) | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | - |
 | OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command; the no-model gate dry run needs no separate jail because no model runs or reads `brief.md`. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | - |
-| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | - |
+| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | Partly (`fc166838`, `80199e2b`; no live shortlist frozen yet) |
 | OQ-MB8 | **Designer's decision; the owner may overturn this.** This stays a separate document from planning and model tiering, each linking the other. **Evidence:** that design changes how the loop runs and this one only reads what it has done; side-by-side reading of design documents has nothing to do with routing. **Rejected:** folding this in as that design's measuring stage | 2026-11-18 | [Section 6](#6-how-this-relates-to-planning-and-model-tiering) | ✅ |
 | OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.5](#55-where-packets-and-notes-are-kept) | - |
-| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | - |
+| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | Partly (`fc166838`, `80199e2b`; `round` and `packet` pending [OQ-MB1](#OQ-MB1), [OQ-MB10](#OQ-MB10), [OQ-MB5](#OQ-MB5)) |
+| <a id="D-MB2"></a>D-MB2 | **Designer's decision; the owner may overturn this.** Retire companion-plan task `s1` (`item-model-benchmarks-from-drain-records-s1`) from active dispatch in [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md#task-s1-shortlist-finished-drain-runs-and-freeze-task-records-tillr-bench-freeze) via `- **Cancelled by ruling:**` because all four criteria (`c1`–`c4`) already landed on trunk in `fc166838` (with subsequent test/edge updates in `82a8a26e`, `84ec39d2`, and `982fb043`): `Shortlist` (`tools/tillr/bench/shortlist.go`), `Freeze` (`tools/tillr/bench/freeze.go`), shared store/verdict/request/Git helpers (`tools/tillr/bench/bench.go`), the `shortlist` and `freeze` subcommands (`tools/tillr/cmd/tillr-bench/main.go`), unit and CLI coverage (`tools/tillr/bench/shortlist_test.go`, `tools/tillr/bench/freeze_test.go`, `tools/tillr/cmd/tillr-bench/main_test.go`, `tools/tillr/bench/benchfixture/benchfixture.go`), and the synced pack mirror under `yolo-packs/tillr/files/local/share/tillr/tillr/bench/` and `yolo-packs/tillr/files/local/share/tillr/tillr/cmd/tillr-bench/`, leaving no remaining repository diff and answering `conflict-run-item-model-benchmarks-from-drain-records-s1-a2-n1` (identical repeat `no-op` refusals on `run-item-model-benchmarks-from-drain-records-s1-a1-n1` and `run-item-model-benchmarks-from-drain-records-s1-a2-n1`). Note that `changePatch` in `tools/tillr/bench/freeze.go` exports `base_sha..head_sha` or reconstructs `trunk_before..trunk_after` verified against `landings.gated_tree` directly from the read-only store and Git objects without reading `<git-common-dir>/tillr/runs/<run>/commits.txt`. **Rejected:** leaving `s1` uncancelled under `## Tasks`, which re-queues a no-op build whenever the store syncs fresh; or deleting the `### Task s1` heading, which drops the task's identity and `body_ref` anchor from the plan | 2026-12-22 | [Section 3.1](#31-freezing-a-task), [Section 4](#4-which-runs-are-shortlisted) | Built (`fc166838`) |
 
 ## Open Questions
 
