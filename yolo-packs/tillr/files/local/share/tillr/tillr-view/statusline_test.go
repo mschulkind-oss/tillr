@@ -1184,3 +1184,64 @@ func TestStatuslineStarvationUsesPlannerCountsAboveCutoff(t *testing.T) {
 		})
 	}
 }
+
+func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		payload statuslinePayload
+		loop    bool
+		want    string
+	}{
+		{
+			name:    "ordinary only",
+			payload: statuslinePayload{RunningLanes: 2, TargetLanes: 4},
+			loop:    true,
+			want:    "tillr 2/4 lanes",
+		},
+		{
+			name:    "express only",
+			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
+			loop:    true,
+			want:    "tillr 0/4 lanes · 2/2 express",
+		},
+		{
+			name:    "mixed ordinary and express",
+			payload: statuslinePayload{RunningLanes: 3, TargetLanes: 4, ExpressRunningLanes: 1, ExpressTargetLanes: 2},
+			loop:    true,
+			want:    "tillr 3/4 lanes · 1/2 express",
+		},
+		{
+			name:    "express active without configured limit",
+			payload: statuslinePayload{RunningLanes: 1, TargetLanes: 4, ExpressRunningLanes: 1},
+			loop:    true,
+			want:    "tillr 1/4 lanes · 1 express",
+		},
+		{
+			name:    "express only while loop stopped stays out of the stopped branch",
+			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
+			loop:    false,
+			want:    "tillr 0/4 lanes · 2/2 express",
+		},
+		{
+			name:    "express configured while loop stopped with nothing running",
+			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressTargetLanes: 2},
+			loop:    false,
+			want:    "tillr stopped · 0/2 express",
+		},
+		{
+			name:    "nothing running and no express configured",
+			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4},
+			loop:    true,
+			want:    "tillr 0/4 lanes",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatStatuslineText(tc.payload, tc.loop, "", false, now)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Fatalf("formatStatuslineText = %q, want prefix %q", got, tc.want)
+			}
+		})
+	}
+}

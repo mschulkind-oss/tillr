@@ -56,25 +56,27 @@ type statuslineLane struct {
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
-	Text               string                `json:"text"`
-	Charter            string                `json:"charter,omitempty"`
-	RunningLanes       int                   `json:"running_lanes"`
-	TargetLanes        int                   `json:"target_lanes"`
-	Queued             int                   `json:"queued"`
-	AdmittedQueued     *int                  `json:"admitted_queued,omitempty"`
-	Blocked            int                   `json:"blocked"`
-	Starvation         *statuslineStarvation `json:"starvation,omitempty"`
-	Trunk              *statuslineTrunk      `json:"trunk,omitempty"`
-	Alarms             int                   `json:"alarms"`
-	CongestionState    string                `json:"congestion_state"`
-	CacheHitPct        float64               `json:"cache_hit_pct"`
-	TimeGoodputPct     float64               `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64                 `json:"gate_queue_wait_p50_ms"`
-	CPUBusyPct         *float64              `json:"cpu_busy_pct,omitempty"`
-	IdleGapPct         *float64              `json:"idle_gap_pct,omitempty"`
-	Profile            *profileSummary       `json:"profile,omitempty"`
-	GatePolicy         *gatePolicySummary    `json:"gate_policy,omitempty"`
-	Lanes              []statuslineLane      `json:"lanes"`
+	Text                string                `json:"text"`
+	Charter             string                `json:"charter,omitempty"`
+	RunningLanes        int                   `json:"running_lanes"`
+	TargetLanes         int                   `json:"target_lanes"`
+	ExpressRunningLanes int                   `json:"express_running_lanes"`
+	ExpressTargetLanes  int                   `json:"express_target_lanes"`
+	Queued              int                   `json:"queued"`
+	AdmittedQueued      *int                  `json:"admitted_queued,omitempty"`
+	Blocked             int                   `json:"blocked"`
+	Starvation          *statuslineStarvation `json:"starvation,omitempty"`
+	Trunk               *statuslineTrunk      `json:"trunk,omitempty"`
+	Alarms              int                   `json:"alarms"`
+	CongestionState     string                `json:"congestion_state"`
+	CacheHitPct         float64               `json:"cache_hit_pct"`
+	TimeGoodputPct      float64               `json:"time_goodput_pct"`
+	GateQueueWaitP50MS  int64                 `json:"gate_queue_wait_p50_ms"`
+	CPUBusyPct          *float64              `json:"cpu_busy_pct,omitempty"`
+	IdleGapPct          *float64              `json:"idle_gap_pct,omitempty"`
+	Profile             *profileSummary       `json:"profile,omitempty"`
+	GatePolicy          *gatePolicySummary    `json:"gate_policy,omitempty"`
+	Lanes               []statuslineLane      `json:"lanes"`
 }
 
 type statuslineStarvation struct {
@@ -304,6 +306,9 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		// The statusline target is the ordinary worker limit. Examinations and
 		// separately configured roles must not inflate or exhaust that count.
 		out.RunningLanes = running.Lanes.Ordinary.Leased
+		// Express lanes run outside the ordinary limit: they get their own counts.
+		out.ExpressRunningLanes = running.Lanes.Express.Leased
+		out.ExpressTargetLanes = running.Lanes.Express.Total
 		if maxLanes > 0 && len(running.Active) > 0 {
 			n := len(running.Active)
 			if n > maxLanes {
@@ -702,16 +707,31 @@ func statuslineQueuedCount(p statuslinePayload) string {
 	return fmt.Sprintf("%d queued", p.Queued)
 }
 
+// formatStatuslineExpress is the express-lane segment, empty when no express lane is active or
+// configured. It sits beside the ordinary count and never adds to it.
+func formatStatuslineExpress(running, target int) string {
+	switch {
+	case target > 0:
+		return fmt.Sprintf("%d/%d express", running, target)
+	case running > 0:
+		return fmt.Sprintf("%d express", running)
+	}
+	return ""
+}
+
 func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, hasThru bool, now time.Time) string {
 	var parts []string
 
-	if !loopActive && p.RunningLanes == 0 {
+	if !loopActive && p.RunningLanes == 0 && p.ExpressRunningLanes == 0 {
 		if strings.HasPrefix(stopReason, "keeper dead") {
 			parts = append(parts, stopReason)
 		} else if stopReason == "paused" {
 			parts = append(parts, "tillr paused")
 		} else {
 			parts = append(parts, "tillr stopped")
+		}
+		if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
+			parts = append(parts, seg)
 		}
 		if p.Charter != "" {
 			parts = append(parts, "charter: "+p.Charter)
@@ -741,6 +761,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
 	} else {
 		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+	}
+	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
+		parts = append(parts, seg)
 	}
 	if p.Charter != "" {
 		parts = append(parts, "charter: "+p.Charter)
