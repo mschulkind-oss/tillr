@@ -13,8 +13,8 @@ tags:
   - fakes
   - scenarios
   - plan
-summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-scripted-fakes.md: sf1 to sf4 (DialectContract validators, model.script + loopback fake provider + TILLR_BEDROCK_MOCK_URL, tillr-fake-harness + TILLR_CLAUDE_QUOTA_URL, and hermetic throwaway world + internal tillr-scenario + planned-build-happy) are built, with sf3 retired from active dispatch via designer reconciliation (D-SF8) and sf4 c3 superseded under D-SF9 to replace the nonexistent pack-sync command spelling, and all remaining tasks sf5 to sf9 are unblocked (Waits on questions: none) after OQ-SF1 (Option A) and OQ-SF2 (Option A) were pruned under the open-question gate."
-next: "sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built (sf3 retired via Cancelled by ruling under D-SF8; sf4 c3 superseded under D-SF9 to return sf4 to the queue); dispatch remaining unblocked tasks in After: order (all Waits on questions: none after OQ-SF1 and OQ-SF2 were pruned as Option A designer's decisions)."
+summary: "Stages nine ordered build tasks implementing tillr-scripted-fakes.md. At 3537bed9b836, sf1-sf8 are built, including all ten lifecycle scenario bundles, attended fixture capture, and the internal tillr-scenario entry point; only sf9, the path-triggered agy/muse lifecycle matrix policy, remains unbuilt and unblocked by OQ-SF2 Option A."
+next: "Build only sf9 (Waits on questions: none): add the matrix policy and targeted tests from OQ-SF2 Option A. Slices sf1-sf8 are present on trunk, and sf6 follows the no-revert trunk-proof behavior recorded in D-SF10."
 depends-on:
   - ./tillr-scripted-fakes.md
   - ../reference/tillr-design-to-planning-transition.md
@@ -27,11 +27,11 @@ vantage:
 
 # Implementation plan: driving all of tillr with any backend through scripted fakes
 
-**Tree verified at:** `316e7ca87421` (2026-12-22; `sf3` verified at `ad67c2bb768d`; originally verified at `fc53aecaf904` on 2026-12-03)
+**Tree reconciled at:** `3537bed9b836` (2026-12-22; `sf3` verified at `ad67c2bb768d`; `sf4` c3 superseded at `316e7ca87421`)
 
-**Status:** 2026-12-22. Staged companion plan for [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md) ([`D-SF7`](./tillr-scripted-fakes.md#D-SF7), [`D-SF8`](./tillr-scripted-fakes.md#D-SF8), [`D-SF9`](./tillr-scripted-fakes.md#D-SF9), designer's decisions; the owner may overturn any of them). Tasks `sf1` through `sf4` are built (`47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`), with `sf3` retired from active dispatch under [`D-SF8`](./tillr-scripted-fakes.md#D-SF8) so it does not re-queue a no-op build and `sf4` `c3` (along with the matching `pack-sync` spellings in `sf1`, `sf8`, and `sf9`) superseded under [`D-SF9`](./tillr-scripted-fakes.md#D-SF9); all remaining tasks `sf5` through `sf9` declare `Waits on questions: none` and dispatch in `After:` order after [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) (Option A) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) (Option A) were pruned on 2026-12-02 as designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
+**Status:** Reconciled 2026-12-22. Tasks `sf1` through `sf8` are built (`47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`, `8af192b7`, `f07b991d`, `25916b83`, `c5ca0823`, `c4f46ddb`, `35636cfe`). Task `sf3` remains retired under [`D-SF8`](./tillr-scripted-fakes.md#D-SF8), and `sf4` c3 is superseded under [`D-SF9`](./tillr-scripted-fakes.md#D-SF9). Only `sf9` remains unbuilt; its `Waits on questions: none` after [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) Option A. The current after-merge proof semantics for `sf6` are settled in [`D-SF10`](./tillr-scripted-fakes.md#D-SF10).
 
-> **In short.** Nine tasks (`sf1`–`sf9`) implement [§8 of `tillr-scripted-fakes.md`](./tillr-scripted-fakes.md#8-build-slices) 1-to-1 while keeping each candidate comfortably within repository file and line limits and serializing edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and `yolo-packs/tillr/`. Tasks `sf1`–`sf4` are built; `sf5`–`sf9` are all unblocked under Option A of [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2).
+> **In short.** Nine tasks (`sf1`–`sf9`) implement [§8 of `tillr-scripted-fakes.md`](./tillr-scripted-fakes.md#8-build-slices) 1-to-1. Tasks `sf1`–`sf8` are built; only `sf9` remains unblocked under Option A of [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2).
 
 - **Start at:** [Tasks](#tasks) for the nine build slices (`sf1`–`sf9`) and [Reconciliation after the owner rules](#reconciliation-after-the-owner-rules) for how [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) Option A apply to `sf8` and `sf9`.
 - **Awaits your review:** pruned open-question decisions [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) (Option A) in the parent design; the owner may overturn either.
@@ -98,7 +98,7 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
 - **After:** sf3
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement `tools/tillr/scenario/` (`world.go`, `profile.go`, `isolation.go`, `runner.go`, `assert.go`) and `tools/tillr/cmd/tillr-scenario` (`run`, `stage`, `check`, `list`) creating the throwaway world of [`tillr-scripted-fakes.md` §3.1](./tillr-scripted-fakes.md#31-layout-of-a-throwaway-world) and [§7.1](./tillr-scripted-fakes.md#71-four-mechanical-guards-ensuring-zero-live-credentials-network-or-quota) with real `tillr store init`, `tillr-loop` hooks, `config/tillr/gate-policy.json`, valid `.tillr.toml`, global-only test Git identity, `env.sh`, secret scrubbing, empty `pi-builds/`, synthetic loopback credentials, fail-closed `HTTP_PROXY`/`HTTPS_PROXY` (plus optional `CLONE_NEWNET` `lo`-only containment on Linux), `apply`/`request`/`roadmap` item intake, and `expect.events_in_order` validation against [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json).
+  - **c1:** Implement `tools/tillr/scenario/` (`world.go`, `profile.go`, `isolation.go`, `runner.go`, `assert.go`) and `tools/tillr/cmd/tillr-scenario` (`run`, `stage`, `check`, `list`) creating the throwaway world of [`tillr-scripted-fakes.md` §3.1](./tillr-scripted-fakes.md#31-layout-of-a-throwaway-world) and [§7.1](./tillr-scripted-fakes.md#71-four-mechanical-guards-ensuring-zero-live-credentials-network-or-quota) with real `tillr store init`, `tillr-loop` hooks, `config/tillr/gate-policy.json`, valid `.tillr.toml`, global-only test Git identity, `env.sh`, secret scrubbing, Pi fake resolution through `PI_HARNESS_BIN` or the leading `<dir>/bin` `PATH` entry, synthetic loopback credentials, fail-closed `HTTP_PROXY`/`HTTPS_PROXY` (plus optional `CLONE_NEWNET` `lo`-only containment on Linux), `apply`/`request`/`roadmap` item intake, and `expect.events_in_order` validation against [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json).
   - **c2:** Author `tools/tillr/scenario/testdata/planned-build-happy/` (plus `plan-do-it-now` variant) and `tools/tillr/scenario/scenario_test.go` (`TestPlannedBuildHappy`, `TestHermeticIsolation`, `TestReadFacesOnThrowawayWorld`), running unchanged across `native`, `native-bedrock`, `pi`, `claude`, `agy`, `muse`, and `mixed` and proving that ordinary `tillr` read faces (`item`, `store`, `drain`, `run`, `view`, `watch`, `trace`) inspect `<dir>/repo` via `env.sh` while the outer repository checkout stays byte-identical.
   - **c3:** Register `"github.com/mschulkind-oss/tillr/scenario"` in `DeferredProofPackages` ([`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)) so multi-binary scenario runs execute in heavy `go-test-tillr` without exceeding pre-merge `gate-budget`, declare all `builds`/`build_tests` and `reads`/`read_tests` in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and matching filesystem `reads` paths (such as `tools/tillr/`) in [`tools/gate/checks/go-test-tillr.json`](../../tools/gate/checks/go-test-tillr.json), clean up shared binary scratch directories via `os.Exit(runTests(m))` in `TestMain`, and sync the pack mirror with `just pack-sync` (`go run -C tools/tillr ./cmd/pack-mirror --sync .`) verified by `go run -C tools/tillr ./cmd/pack-sync-check` (superseding the nonexistent `"go run -C tools/tillr ./cmd/pack-sync"` command spelling per [`D-SF9`](./tillr-scripted-fakes.md#D-SF9)).
 - **Verify:**
@@ -108,6 +108,8 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
   - `go run -C tools/tillr ./cmd/pack-sync-check`
 
 ### Task sf5: Add planned-build-pieces, gate-refusal-and-repair, and item-split scenario bundles
+
+Built on trunk in `8af192b7`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -125,6 +127,8 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
 
 ### Task sf6: Add trunk-proof-revert-and-reland, trunk-fixer-and-inherited-pass, and conflict-repair scenario bundles
 
+Built on trunk in `f07b991d`; the legacy first scenario now asserts current no-revert proof semantics under [`D-SF10`](./tillr-scripted-fakes.md#D-SF10).
+
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** sf5
@@ -132,7 +136,7 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
 - **Creates:** `tools/tillr/scenario/testdata/trunk-proof-revert-and-reland/`, `tools/tillr/scenario/testdata/trunk-fixer-and-inherited-pass/`, `tools/tillr/scenario/testdata/conflict-repair/`, `tools/tillr/scenario/landing_lifecycle_test.go`
 - **Criteria:**
   - **c1:** Author `tools/tillr/scenario/testdata/trunk-proof-revert-and-reland/`, `tools/tillr/scenario/testdata/trunk-fixer-and-inherited-pass/`, and `tools/tillr/scenario/testdata/conflict-repair/` per [`tillr-scripted-fakes.md` §5](./tillr-scripted-fakes.md#5-what-scenarios-cover-beyond-a-single-run) (scenarios 4, 5, and 9) using barrier files under `<dir>/fake-state/barriers/` and zero `time.Sleep` or elapsed-time assertions.
-  - **c2:** Add `TestScenarioTrunkProofRevert`, `TestScenarioTrunkFixer`, and `TestScenarioConflictRepair` in `tools/tillr/scenario/landing_lifecycle_test.go`, proving `SuperviseHeavyProof` culprit bisection + `revert-main-<sha12>` + repair re-land, `pass-inherited` + `fixer-gate --only` + `trunk-already-red` unblock, and two-lane `squash-conflict` rebase/merge repair across active adapters (`native`, `pi`, `claude`, `mixed`).
+  - **c2:** Add `TestScenarioTrunkProofRevert`, `TestScenarioTrunkFixer`, and `TestScenarioConflictRepair` in `tools/tillr/scenario/landing_lifecycle_test.go`, proving one recorded after-merge red proof with unchanged landed item and no auto-revert under [`D-SF10`](./tillr-scripted-fakes.md#D-SF10), `pass-inherited` + `fixer-gate --only` + `trunk-already-red` unblock, and two-lane `squash-conflict` rebase/merge repair across active adapters (`native`, `pi`, `claude`, `mixed`).
   - **c3:** Update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) `build_tests`/`read_tests` for the new `TestScenario*` functions and sync `yolo-packs/tillr/`.
 - **Verify:**
   - `go test -C tools/tillr ./scenario -run '^TestScenario(TrunkProofRevert|TrunkFixer|ConflictRepair)$'`
@@ -140,6 +144,8 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
   - `go run -C tools/tillr ./cmd/pack-sync-check`
 
 ### Task sf7: Add restart and quota scenario bundles and attended capture-backend-fixture utility
+
+Built on trunk in `25916b83`, `c5ca0823`, and `c4f46ddb`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -157,6 +163,8 @@ Already implemented and verified on trunk at `ad67c2bb768d` (landed in `9f691de9
   - `go run -C tools/tillr ./cmd/pack-sync-check`
 
 ### Task sf8: Wire operator entry point for the throwaway scenario runner
+
+Built on trunk in `35636cfe`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
