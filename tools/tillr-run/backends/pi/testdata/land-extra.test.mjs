@@ -93,6 +93,9 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   put('brace-literals', '0\n');
   put('ending-capability', 'footer\n');
   put('pi', '#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "STDIN:"\ncat\n', { mode: 0o700 });
+  const sessionDirName = `--${dir.slice(1).replaceAll('/', '-')}--`;
+  mkdirSync(join(dir, 'sessions', sessionDirName), { recursive: true });
+  put(`sessions/${sessionDirName}/timestamp_id.jsonl`, JSON.stringify({ type: 'session', id: 'id', cwd: dir }) + '\n');
   const run = (resumePrompt = join(dir, 'brief.md')) => {
     const r = spawnSync(join(adapter, 'run-pi'), ['--backend', 'pi', '--effort', 'low', '--model', 'model', '--brief', 'brief.md', '--session-id', 'id'], {
       cwd: dir, encoding: 'utf8', env: { ...process.env, TILLR_PI_FEATURES: 'parked-tool-calls', PATH: `${dir}:${process.env.PATH}`, PI_CODING_AGENT_DIR: dir,
