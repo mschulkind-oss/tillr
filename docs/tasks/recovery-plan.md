@@ -6,7 +6,7 @@ tags: [tillr, recovery-plan]
 
 # Recovery Plan: restore unattended consumer delivery
 
-**2026-12-22 UTC, `afa64dd1`. [Batch 6 After missed](#batch-6-verification). Batch 7 HELD.** The coordinator can assign [Batch 6b](#batch-6b-correct-the-remaining-failures-and-prove-movement). Keep every hold. Three of five contract checks pass.
+**2026-12-22 UTC, `35ad9d4e`. [Batch 6b and Batch 6 After missed](#batch-6b-verification). Batch 7 HELD.** The coordinator can assign [Batch 6c](#batch-6c-let-the-foreground-test-read-its-config). One parent settled. Keep every remaining hold. Three of five contract checks pass.
 
 Give every scout, worker and verifier `docs/tasks/recovery-plan.md` at the saved revision, their role and task number. Follow the [Recovery Plan skill](../../.agents/skills/recovery-plan/SKILL.md). This record does not authorize a restart, a retry or a change to queue policy.
 
@@ -730,6 +730,40 @@ On each private store, start `periodic-checkin` after receipt, record a new `wat
 
 For `item-request-a20fd3ff98`, read `items`, `runs`, `retries` and the latest split events by ID. Both parts named in 280092 were landed. The parent was still blocked on `source=split`, rank `1bs1bs0o`, revision two. Hold 201411 names the operator and `closing-item-request-a20fd3ff98-1`, exited with zero superseding retries. `TestAuthorizeRetryOfHeldSplitClosingCheckKeepsSplitWait` passed: one fixture retry releases only the named closing hold and preserves the split wait. This is a candidate for a separate decision, not a release.
 
+### Batch 6b verification
+
+**2026-12-22 UTC, `35ad9d4e`. The three repairs worked and one parent settled. Heavy proof still failed.** Batch 6b and Batch 6 After remain open. The assisted disposition earns no delivery credit.
+
+**Task 85, integrated replay.** `git rev-parse HEAD` returned `35ad9d4e`. `just pack-sync-test` matched 13 modules and 5,222 files. Repeat the [Batch 6 commands](#batch-6-verification) with the rolled binaries first on `PATH`, without the pack launcher. Use `git archive HEAD` for isolated Landlock comparisons.
+
+| Case | Result on the integrated tree |
+| --- | --- |
+| 82, `d1d2e534` | Raw Go and uncached Landlock passed both seeded `TestWhyAfterRestartOverLiveEvaluator` segments, `TestWhyAfterRestartOverLiveResumedRun` and `TestWhyReadyStepHoldAndTransitions`. The prior pass-over stayed out of live status. The current hold remained visible. |
+| 83, `6f95a567` | `TestExecLeavesConcurrentForeignRunChildAlive` passed all four children on both paths. Both notification orders returned `alive`. Worker exit before the FIFO and foreign child exit before ping failed promptly inside the controls. |
+| 84, `b71bf7ca` | Both paths passed `TestSchedulerStepSupersededRollYieldsToProofThenStarvedAdmission` and `TestSchedulerStepKeepsFailedRollWithoutAdmittedCleanDescendant`. Red proof came before the ticket, then held work after green. All six negative controls kept the failed roll. |
+| 33 to 35 | All 15 splitclosing tests passed. Drain passed 40 tests with `-run '^Test(WhyAfterRestartOverLive\|WhyReadyStepHoldAndTransitions\|ReadyStepHold\|SplitClosing\|LandingCall\|AuthorizeRetryOfHeldSplitClosingCheck)'`, including restart, changed revision, missing output, offer refusal and the named retry. Apply the four-file delta from 304867 to the archive: all eight split-brief children passed under Landlock. Replay 307760 with `ValidateLeftUndoneEntries` and the six criteria in a private store: `c1` through `c4` refused as standard, `c5` and `c6` accepted, `c99` unknown. Omit `left_undone` for satisfied work. |
+| 36 to 39 | Raw Go passed 14 dutysched, 13 watch, two statusline, 36 loops and two hook adapter tests, including false-health refusal. On the unchanged tree the foreground actor passed in raw Go and failed under Landlock. |
+
+**Attached comparison.** Repeat the [detached and attached overlay](#batch-6-verification) with the rolled `tillr-watch wait` and the same four historical events. The alert alone produced one urgent notice through fixture sequence 3. With the ticket and five rank `000` holds, the first notice through 13 now escalated **red proof `914d569a`**, not the old roll. Use `in-queue` inserts followed by `blocked` transitions: direct blocked inserts violated the store constraint, and dispatch holds alone showed five ready. The corrected snapshot showed five held, zero ready or running and the first three held IDs. On both stores `VerifyCycle` accepted the degraded report with the duty outstanding and `CloseCycle` refused `checkin-duty-outstanding`.
+
+**Roll and priority.** Read `events` by sequence with the [read-only connection](#batch-6-baseline-and-deployment). After pack sync `ef77fb03`, scenario admission 344321, restart 344368, clean drain build 344369 (digest prefix `71a53fe6d9e0`) and `already-current` answer 344374 preceded the disposition. At 344380 the foreground received the red proof `914d569a` instead of the superseded roll `d77b64a1`. The next pressure level at 344826 named the same proof. `foreground_delivery` showed seen and shown through 345302.
+
+After landing, scenario 345172 and the replacement drain at 345194 and 345195 matched `35ad9d4e` and digest prefix `93ca94822707`. `ps -p 3124824,3124844 -o pid,ppid,comm` confirmed keeper and loop. `sha256sum /proc/3124844/exe` matched the full scenario digest. Both `drain_sessions` rows had four lanes. **The replacement reported `modified=true`.** This verifies the running executable, not a clean build of the new tip.
+
+**Two different proof outcomes.** Read `events` for `drain.heavy-progress` and `drain.heavy-fault` by tip. Compare `heavy.json` in the common Git directory's `tillr-gate` with each tip's `00-go-test-tillr-drain.log` in the rolling logs.
+
+- `ef77fb03` started at 344628. Restart request 345189 preceded a shard failure at 345191. The in-place replacement at 04:52:04 coincided with **fault** 345198. At 345201 `RunOwnedHeavy` reported `cleanup not acknowledged` for `heavy.cleanup-pending.eb90d07bec3e67a0`. It retains the checkout when it cannot confirm that the guard is absent after supervisor exit. This is not a completed red verdict.
+- `35ad9d4e` started at 345207 and ended **red** at 345852 (05:05:05, 4,669,069 CPU ms). Filter `heavy.json` with `jq '.checks[] | select(.result != "pass")'`: only `TestWhaleDutyActorAddressesForegroundHandoff` failed (345638). Both tips' shard 53 logs show `open ../../../config/tillr/loops/watch-alert-response.json: permission denied` before the actor starts. `git rev-parse refs/tillr/green` returned `f5b2a49a`. `jq '.disabled | length' tools/gate/disabled-tests.json` returned 49. `git diff --exit-code afa64dd1 HEAD -- .tillr.toml tools/gate/disabled-tests.json` returned zero.
+
+**Task 86, one authorized retry, 04:39:42 to 04:50:37.** Join `retries`, `runs`, `events`, `dispatches`, `landings` and `items` by item and run. The parent was `item-request-a20fd3ff98`.
+
+1. Hold 201411 named `closing-item-request-a20fd3ff98-1`, verdict revision zero versus two. The `waiting_on` field at 280092 recorded `source=split`. Both parts in 280092 had final landings (109677 and 201334). `SELECT * FROM retries WHERE item_id='item-request-a20fd3ff98'` returned one row naming `whale`, that exact superseded run, fix `30990269`, its replay and one fresh check. **The reason reads `spend limit <= ;` with no amount.** The first fresh check recorded $0.119848 in `runs.usage_cost_usd`. Actual cost cannot prove a prior limit.
+2. The named triage reset 344558 preceded `drain.split-closing-started` 344569 and worker start 344572 for `closing-item-request-a20fd3ff98-3`, with the same statement hash as 201411 and revision two. After finish 344637 the drain accepted findings on `c1` and `c6` (344639): the conflict fence missed dependencies named only in frontmatter. Extension `closing-extend-item-request-a20fd3ff98-5` (344653 to 344758) added the required lineage part (344760 to 344762).
+3. For `item-part-229643b829d40199057f057a513908948d8571e932b28da40f2d199ea3b1c458`, the normal classify and build allocations (344766, 344812) led to offer 344917, judge dispatch, passing gate 345013 and final landing 345043 from `ef77fb03` to `35ad9d4e`. Gated and landed trees both matched `git rev-parse 35ad9d4e^{tree}`. Six part verdicts were `done` (345081 to 345086).
+4. On the extended statement, `closing-item-request-a20fd3ff98-6` started at 345093 and 345096 and finished at 345133. All six parent verdicts were `done` (345135 to 345140). Graph completion 345141 listed three landed parts and `landed:false` for the graph itself. Update 345142 and `items.state` show the parent **landed**. This was automatic settlement, not a second authorized retry or a second landing.
+
+**Scope check.** Compare 280092, 344762 and 345142: parent rank `1bs1bs0o`, edit revision two throughout. `drain_runtime_config.release_cutoff` remained Milestone 2 at `r-00450`, set on 2026-12-21. The new part ranked `19sd9scnm`. Group `events` by kind and item from 344558 through 345142: only this parent and part had item writes. There were zero scope, cutoff, rank-change or hold-release events. Filter `dispatches.dispatched_at` between those event times: all five rows concerned the part. `holds.updated_at` predates the retry for every row, seven active. All five [rank `000` fixers](#batch-6-baseline-and-deployment) remained blocked. Duty observations 344556 and 345149 used different sample revisions but showed the same count of five, the same leader and zero ready or live. These records show unchanged admission for unrelated work, not a frozen workload. After restart, `json_extract(payload,'$.decisions')` at 345214 and 345215 showed all 95 backend reevaluations still held.
+
 ### Batch 5 hold and delivery audit
 
 **2026-12-21 UTC.** Task 31's unrestricted `tillr-drain why --json` at 322417 used `c4cc13d4`. Joined its 645 rows by `item_id` to read-only `items` at 322771. Applying the [same admission rule](#why-there-is-no-ready-pair) gives 62 queued and 35 blocked by rank, minus the goal monitor, plus eight heavy and seven slow exemptions. `slow-check-go-edges` has an empty rank and is already counted. The 111 primary reasons match the [item inventory](#hold-inventory-at-event-322019): 42 breakers, 23 whale conflicts, 26 blocked and 20 other. Use the decision and reason, not the raw `ready` bucket on a breaker. `SELECT kind,count(*) FROM events WHERE seq>322019 AND seq<=322771 AND (kind LIKE 'item.%' OR kind LIKE 'run.%' OR kind LIKE '%landed%') GROUP BY kind` returned no rows. This checks the frozen cohort, not a fresh dispatch authorization.
@@ -871,7 +905,13 @@ These three mechanisms describe the pre-Batch 6 build. For the corrected paths a
 - Attempt four tests which channel reports first, not whether the FIFO write succeeded. Delaying the notification alone reproduced the false failure.
 - `readRoll` checks installation of the exact failed revision. A successful replacement at a newer revision did not displace the older failure. The [attached replay](#batch-6-verification) reproduced the live choice even with a newer red proof.
 
+### Verified on the Batch 6b replay, 2026-12-22
+
+`TestWhaleDutyActorAddressesForegroundHandoff` reads the shipped watch config before opening the fixture store. `rg 'watch-alert-response|WhaleDutyActor' tools/gate/go-test-edges.json` returned no match. Run `go -C tools/tillr-drain test -count=1 -timeout 3m -run '^TestWhaleDutyActorAddressesForegroundHandoff$' ./drain`: pass. On the archive, `tillr-gate go-affected --root . --landlock --replay-pkg github.com/mschulkind-oss/tillr-drain/drain:TestWhaleDutyActorAddressesForegroundHandoff` reproduced the [shard denial](#batch-6b-verification). Add only the exact file to that package's `reads` and map it to that test in `read_tests`: pass, zero cached. The missing input caused the failure before any delivery assertion.
+
 ### Suspected, with a way to disprove each claim
+
+- **Cleanup on `ef77fb03`, 2026-12-22 UTC.** Restart overlapped the fault, but timing does not identify the cause. `superviseHeavy` removes the guard after `FinishHeavyTree`. On `CleanupLost`, `judgeHeavy` and `JudgeHeavyGo` return before reporting the captured stderr. `ls` in the common Git directory's `tillr-gate` found no pending guard after 345852. Counting `drain.heavy-cleanup-recovered` from 345189 through 345852 gave zero. The next proof proceeded, so the guard did not persist as a blocker. In `./drain` and `./heavyrun`, `go test -count=1 -timeout 3m -run '^TestHeavy(ProofSurvivesOwnerExecInPlace|CleanupGuardRecoversDeadSupervisorAndHoldsLiveSupervisor|LoopSelfHealsDeadSupervisorCleanupMarker|PriorRunGuardIsReconciledBeforeNextProof|LiveRunGuardIsNeverOverwritten)$'` passed all five. These controls did not reproduce the fault. No cleanup change assigned. On recurrence, capture supervisor exit status, stderr and guard identity before recovery. Compare with and without in-place exec. A failure without exec rules out restart as necessary. Never remove a live guard.
 
 - A non-test loop's startup or periodic sweep could have removed task 69's idle bundle. The JSON stream identifies the missing path, not the deleting process. Trace bundle identity and cleanup through the next run. Loss with the owner descriptor still visible to the sweeper, or a recorded earlier cleanup, would contradict this explanation. Do not infer a 40-minute expiry or blame low space alone.
 
@@ -1016,7 +1056,7 @@ Tasks 75 through 80 own tests only. Use the [file key](#earlier-batch-assignment
 
 ### Batch 6: Recover held work and enforce priority at check-in
 
-**Integrated at `afa64dd1`, 2026-12-22 UTC.** Do not redispatch these assignments. Keep all holds and the delivery trial closed.
+**Integrated at `afa64dd1`, 2026-12-22 UTC.** Do not redispatch these assignments. Keep remaining holds and the delivery trial closed.
 
 - [x] **Before, 2026-12-22 UTC:** [Combined revision `914d569a`](#batch-6-baseline-and-deployment): recorded each failed transition, current proof, top ranks and responder. Replayed the [ignored alarms](#heavy-proof-and-ignored-alarms) with ticket arrival, detach and restart. One rule notice reached the operator, but none of seven recorded duty deliveries did.
 
@@ -1030,13 +1070,13 @@ Tasks 75 through 80 own tests only. Use the [file key](#earlier-batch-assignment
 | 38. Keep the stall visible. | `tillr-watch/rules/trunk-red-no-repair.toml`, `tillr-watch/trunk_red_no_repair_rule_test.go`, `tillr-watch/rules/drain-cutoff-stalled.toml`, `tillr-watch/drain_cutoff_stalled_rule_test.go`, `tillr-view/statusline.go`, `statusline_test.go` | A filed but blocked fixer is not a moving repair. Preserve or renew escalation on non-progress. Distinguish stale fault, last completed proof and current run after more than ten progress events. Show starvation with zero ready and actionable holds; intentional pauses and an empty queue are controls. |
 | 39. Refuse a false healthy check-in. | `root/config/tillr/loops/periodic-checkin.json`, `tillr/loops/verifier.go`, `verifier_test.go`, `builtin_loops_test.go`, `root/yolo-packs/tillr/skills/whale/checkin-playbook.md` | Require a current watermark, proof state, top held IDs, role and readiness counts, unsettled alerts, named action and evidence of change or escalation. Verify against store facts. Refuse zero-audit, stale, unrelated or healthy claims on a red or starved snapshot. Permit an honest degraded report without closing the outstanding duty. |
 
-- [ ] **After, missed 2026-12-22 UTC:** [Integrated replay](#batch-6-verification) proved foreground delivery and verifier refusal, not correct live priority. The seeded evaluator history and completion-first child case failed. The roll passed, but the last heavy proof was red on an older tip, green still lagged and only triage started. Require all cases, a completed green proof and matching ref, plus one authorized item moving under unchanged priority with unrelated holds intact. Keep Batch 7 held.
+- [ ] **After, missed 2026-12-22 UTC:** [Integrated replay](#batch-6-verification) proved foreground delivery and verifier refusal, not correct live priority. The seeded evaluator history and completion-first child case failed. The roll passed, but the last heavy proof was red on an older tip, green still lagged and only triage started. Require all cases, a completed green proof and matching ref, plus one authorized item moving under unchanged priority with unrelated holds intact. **Reassessed on `35ad9d4e`, 2026-12-22 UTC:** [Both controlled cases passed, priority recovered and one parent settled](#batch-6b-verification). Proof was red and the green ref still lagged. Keep Batch 7 held.
 
 ### Batch 6b: Correct the remaining failures and prove movement
 
 - [x] **Before, 2026-12-22 UTC:** [Verified on `afa64dd1`](#batch-6-verification): two controlled failures, one obsolete recommendation, 49 unchanged exclusions, no tip proof and no movement from the named hold.
 
-The coordinator can assign 82 through 84 in parallel. Use the [file key](#earlier-batch-assignments-and-results). Prepare 85 and 86 independently. Neither the repairs nor the checks authorize a live retry.
+**Integrated at `ef77fb03`, verified on `35ad9d4e`.** The whale issued the one retry described below. Do not redispatch tasks 82 through 86 or retry the parent.
 
 | Task | Exclusive files | Finish condition |
 | --- | --- | --- |
@@ -1046,9 +1086,20 @@ The coordinator can assign 82 through 84 in parallel. Use the [file key](#earlie
 | 85. Verify the integrated build. | Read only: files in 82 through 84, `gate/disabled-tests.json`, store and proof records | After serialized integration and pack sync, independently repeat 33 through 39, both seeded failures and the attached verifier comparison. Confirm scenario admission, roll, restart and matching build. Record completed heavy green and `git rev-parse refs/tillr/green` at the same integrated tip. Compare all selectors to the 49 at `afa64dd1`. No new exclusion may hide a failure. |
 | 86. Verify one disposition. | Read only: `D/retries.go`, `split_closing_retry_test.go`, `tillr-drain/internal/splitclosing/split_closing.go`, store | Verify the decision below against live facts. Compare before and after ranks, cutoff, admission and holds. Require the exact superseded run, one new normal closing dispatch and its start or settlement event. A retry row alone fails. |
 
-**Disposition: retain every hold.** Only the whale may separately authorize one fresh closing check for `item-request-a20fd3ff98` against `closing-item-request-a20fd3ff98-1`. First confirm current admission, unchanged split and revision, landed parts, the same hold and no competing wait. Record the task 33 fix and replay, actor, reason, spend limit and one-check boundary. Without that record, stop. If authorized, the whale uses the supported named retry, not a state edit. Stop on refusal or another hold. No breaker reset, part retry, bulk release or priority change. This check cannot count as trial output.
+**Disposition before task 86: retain every hold.** Only the whale may separately authorize one fresh closing check for `item-request-a20fd3ff98` against `closing-item-request-a20fd3ff98-1`. First confirm current admission, unchanged split and revision, landed parts, the same hold and no competing wait. Record the task 33 fix and replay, actor, reason, spend limit and one-check boundary. Without that record, stop. If authorized, the whale uses the supported named retry, not a state edit. Stop on refusal or another hold. No breaker reset, part retry, bulk release or priority change. This check cannot count as trial output.
 
-- [ ] **After:** A cold investigator records all three passing repairs, task 85 proof and task 86 movement with unrelated holds intact on the corrected build. Reassess Batch 6 After before opening Batch 7. A running proof, an isolated gate pass or a delivery cursor alone does not qualify.
+- [ ] **After, missed 2026-12-22 UTC:** [Tasks 85 and 86](#batch-6b-verification) verified all three targeted fixes and one parent moving to settlement with unrelated holds intact. The recorded retry lacks a numeric spend limit. The new executable reported a modified build, proof 345852 was red and the green ref lagged. Keep Batch 7 held. Do not repeat the disposition.
+
+### Batch 6c: Let the foreground test read its config
+
+- [x] **Before, 2026-12-22 UTC:** On `35ad9d4e`, [shard 53](#batch-6b-verification) and the [isolated comparison](#verified-on-the-batch-6b-replay-2026-12-22) failed on the same file. Raw Go passed. Adding just that file for that test in an archive passed. Green stayed at `f5b2a49a`, with 49 exclusions.
+
+| Task | Exclusive files | Finish condition |
+| --- | --- | --- |
+| 87. Declare the missing input. | `gate/go-test-edges.json` | Add `config/tillr/loops/watch-alert-response.json` to `reads` for `github.com/mschulkind-oss/tillr-drain/drain` and narrow it in `read_tests` to `TestWhaleDutyActorAddressesForegroundHandoff`. Pass the unchanged test locally and in uncached Landlock replay. Withhold the edge in an archive and reproduce the denial. Pass `TestEdgesFileHonestAndEnvRead`. No directory grant, fixture substitute or exclusion. |
+| 88. Verify after integration. | Read only: task 87 file, `D/post_landing_test.go`, `gate/disabled-tests.json`, store, logs and Git refs | Repeat task 85, including the attached comparison and the 49-selector diff. Confirm the coordinator's scenario admission, clean installed build and matching executable. Require completed heavy green and `git rev-parse refs/tillr/green` at the same integrated tip. Recheck task 86 from records only. Ask the whale for contemporaneous spend evidence, not a retroactive limit. |
+
+- [ ] **After:** Record the dated comparison and reassess Batch 6 After here before opening Batch 7. A new red check, another cleanup fault, a modified build, a lagging ref or missing authorization evidence stops release. Preserve supervisor diagnostics if the fault recurs. Do not clear guards, change holds or start another trial to obtain evidence.
 
 ### Batch 7: Measure unattended delivery and checkpoint load
 
