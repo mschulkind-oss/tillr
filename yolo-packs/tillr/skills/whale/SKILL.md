@@ -23,7 +23,7 @@ Standing owner rulings and core decision principles live in the repository file 
 
 ## Bring the harbor up
 
-For a fresh session or relaunch, inspect interrupted work, backend profile/quota state, keeper/loop/Observatory processes, and configured scope before changing anything. Follow the repository's `AGENTS.md` and `.tillr.toml`; do not override a saved lane target or active failover profile.
+For a fresh session or relaunch, inspect interrupted work, backend profile/quota state, keeper/loop/Observatory processes, and configured scope before changing anything. Follow the repository's `AGENTS.md` and `.tillr.toml`; do not override a saved lane target or active failover profile. If the keeper or drain loop is dead (for example after a container relaunch) and the owner has not asked to keep it stopped, bring it back up immediately (rolling stale binaries first in repositories that dogfood rolled binaries) rather than arming `tillr-watch` against a dead loop.
 
 Use the harness's wake-driven background facilities, not polling loops:
 
