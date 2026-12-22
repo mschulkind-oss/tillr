@@ -1,30 +1,30 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a red trunk
-# proof goes 10m without a drain.revert, a fixer-main-* item.add, or a green
-# drain.heavy-progress.
+# proof goes 10m without a successful revert, verified drop, or completed green proof.
+# Filing a fixer does not show that it was admitted, started, or repaired trunk.
 [[rule]]
 id = "trunk-red-no-repair"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-progress", "drain.revert", "item.add"]
+events = ["drain.heavy-progress", "drain.revert"]
 
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
 after = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
-match = 'event.kind == "drain.revert" or (event.kind == "item.add" and event.item_id matches "^fixer-main-") or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green")'
+match = '(event.kind == "drain.revert" and event.result in ["reverted", "dropped"]) or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green")'
 threshold_duration = "10m"
 window = "24h"
 
 [rule.guidance]
-summary = "Trunk proof on {{event.tip_sha}} ended red ({{event.failing_checks}}) and no revert, fixer-main-* item, or green proof arrived for {{elapsed}}."
+summary = "Trunk proof on {{event.tip_sha}} ended red ({{event.failing_checks}}), with no successful revert, verified drop, or green proof for {{elapsed}}."
 check = [
   "Inspect the latest drain.heavy-progress ended/red event on {{event.tip_sha}}, .git/tillr-gate/heavy.json, and tillr drain why.",
-  "Check whether a drain.revert or fixer-main-* item was filed or why repair did not start.",
+  "Check whether a fixer-main-* repair is running or parked; filing one is not evidence that the repair is moving.",
 ]
 do = [
-  "Diagnose why no revert or fixer-main-* repair started for the red trunk proof and clear the blocker.",
+  "If no repair is moving, identify the highest-priority fixer's blocker, who can clear it, and the next action. Follow through to a green proof.",
 ]
 
 [rule.delivery]

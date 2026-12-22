@@ -7,8 +7,8 @@
 # count or the stuck item set above the cutoff changes while the stall persists, so the alert
 # names the current count and the items that block the cutoff now. Each such update is recorded
 # at the stall's original start time, so blocker churn does not restart the ten-minute wait. It
-# emits drain.cutoff-stalled-cleared when the cutoff is reached or cleared. The top stuck item IDs
-# are named in the alert.
+# emits drain.cutoff-stalled-cleared when the stall ends. A new session or an unrelated item
+# does not clear it. Older samples can omit the loop-wide counts.
 [[rule]]
 id = "drain-cutoff-stalled"
 scope = "core"
@@ -20,7 +20,7 @@ events = ["drain.cutoff-stalled", "drain.cutoff-stalled-cleared"]
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.cutoff-stalled"'
+after = 'event.kind == "drain.cutoff-stalled" and event.stuck_held > 0 and not (event.loop_running > 0 or event.loop_ready > 0)'
 match = 'event.kind == "drain.cutoff-stalled-cleared"'
 threshold_duration = "10m"
 window = "24h"

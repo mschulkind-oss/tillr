@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
@@ -935,7 +936,7 @@ func TestStatuslineFastPathSkipsDiscoverySchemaAndLeavesStoreUnchanged(t *testin
 
 func TestStatuslineKeeperDeadWithRunningLanesAndLivenessCases(t *testing.T) {
 	// Direct formatStatuslineText check when RunningLanes > 0 and !loopActive.
-	got := formatStatuslineText(statuslinePayload{RunningLanes: 1, TargetLanes: 2}, false, "keeper dead (pid 1234)", statuslineTrunk{}, false, time.Now())
+	got := formatStatuslineText(statuslinePayload{RunningLanes: 1, TargetLanes: 2}, false, "keeper dead (pid 1234)", false, time.Now())
 	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 lanes") {
 		t.Fatalf("formatStatuslineText with RunningLanes>0 = %q, want both lane count and keeper dead", got)
 	}
@@ -1021,6 +1022,164 @@ func TestStatuslineKeeperDeadWithRunningLanesAndLivenessCases(t *testing.T) {
 			}
 			if !tc.wantDead && strings.Contains(text, "keeper dead") {
 				t.Fatalf("statusline = %q, did not want keeper dead", text)
+			}
+		})
+	}
+}
+
+func TestStatuslineTrunkSeparatesLastProofStaleFaultAndCurrentRun(t *testing.T) {
+	storePath := newEmptyStatuslineStore(t)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	s, err := store.Open(t.Context(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at) VALUES ('sess-1', ?, ?, ?)`,
+			now.Add(-time.Hour).UnixMilli(), now.UnixMilli(), now.Add(time.Minute).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendFact := func(kind, tip, phase, outcome string, at time.Time) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"tip_sha": tip, "phase": phase, "outcome": outcome})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events (kind, object_type, object_id, ts, payload) VALUES (?, 'commit', ?, ?, ?)`, kind, tip, at.UnixMilli(), string(payload))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendFact("drain.heavy-fault", "aaaaaaa", "", "", now.Add(-24*time.Hour))
+	appendFact("drain.heavy-progress", "bbbbbbb", "ended", "green", now.Add(-time.Hour))
+	appendFact("drain.heavy-progress", "ccccccc", "started", "", now.Add(-25*time.Minute))
+	for i := 0; i < 20; i++ {
+		appendFact("drain.heavy-progress", "ccccccc", "progress", "running", now.Add(time.Duration(i-24)*time.Minute))
+	}
+	read := func() statuslinePayload {
+		t.Helper()
+		got, err := readStatusline(t.Context(), storePath, "", "", "", now, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read()
+	if got.Trunk == nil || got.Trunk.LastProof == nil || got.Trunk.LastProof.Outcome != "green" || got.Trunk.LastProof.TipSHA != "bbbbbbb" ||
+		got.Trunk.CurrentRun == nil || got.Trunk.CurrentRun.SinceMS != now.Add(-25*time.Minute).UnixMilli() || got.Trunk.CurrentRun.TipSHA != "ccccccc" ||
+		got.Trunk.Fault == nil || !got.Trunk.Fault.Stale || got.Trunk.Fault.TipSHA != "aaaaaaa" {
+		t.Fatalf("trunk fields do not distinguish proof, run and fault: %+v", got.Trunk)
+	}
+	for _, want := range []string{"last proof bbbbbbb", "green 1h", "proof running ccccccc 25m", "stale heavy fault aaaaaaa 1d"} {
+		if !strings.Contains(got.Text, want) {
+			t.Errorf("statusline %q does not distinguish %q", got.Text, want)
+		}
+	}
+	appendFact("drain.heavy-progress", "ccccccc", "ended", "cancelled", now.Add(-2*time.Minute))
+	if got := read(); strings.Contains(got.Text, "proof running") || !strings.Contains(got.Text, "last proof bbbbbbb") {
+		t.Fatalf("cancelled run replaced the last completed proof or still looks active: %q", got.Text)
+	}
+	appendFact("drain.heavy-fault", "ddddddd", "", "", now.Add(-time.Minute))
+	if got := read(); strings.Contains(got.Text, "stale heavy fault") || !strings.Contains(got.Text, "heavy fault ddddddd") || !strings.Contains(got.Text, "last proof bbbbbbb") {
+		t.Fatalf("new fault obscured the last proof or was marked stale: %q", got.Text)
+	}
+	appendFact("drain.heavy-progress", "eeeeeee", "ended", "red", now)
+	if got := read(); !strings.Contains(got.Text, "last proof eeeeeee") || !strings.Contains(got.Text, "stale heavy fault ddddddd") {
+		t.Fatalf("old fault obscured the new red proof: %q", got.Text)
+	}
+}
+
+func TestStatuslineStarvationUsesPlannerCountsAboveCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		cutoff, paused, cleared  bool
+		queued, blocked, starved bool
+	}{
+		{name: "cutoff holds despite queued rows", cutoff: true, queued: true, starved: true},
+		{name: "cutoff stall cleared", cutoff: true, queued: true, cleared: true},
+		{name: "intentional pause", cutoff: true, queued: true, paused: true},
+		{name: "empty queue", cutoff: true},
+		{name: "no cutoff blocked only", blocked: true, starved: true},
+		{name: "no cutoff with queued work", queued: true, blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			storePath := newEmptyStatuslineStore(t)
+			now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+			loopDir := t.TempDir()
+			s, err := store.Open(ctx, storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if !tc.paused {
+					if _, err := tx.Exec(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at) VALUES ('sess-1', ?, ?, ?)`,
+						now.Add(-time.Hour).UnixMilli(), now.UnixMilli(), now.Add(time.Minute).UnixMilli()); err != nil {
+						return err
+					}
+				}
+				if tc.cutoff {
+					if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
+						('release_cutoff', '{"target":"v0.9","kind":"item","rank":"b","item_id":"item-a"}', 'operator', '', 'owner')`); err != nil {
+						return err
+					}
+				}
+				if tc.queued {
+					if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, rank) VALUES ('item-a','Mechanical hold','in-queue',1,'a')`); err != nil {
+						return err
+					}
+				}
+				if tc.blocked {
+					_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, rank) VALUES ('fixer-main-a','Blocked repair','blocked',1,'b')`)
+					return err
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.paused {
+				if err := os.WriteFile(filepath.Join(loopDir, "drain-1-1.json"), []byte(`{"record_version":1,"kind":"drain.loop","id":"pause","producer":{"system":"tillr","utility":"drain","version":"0.1.0"},"created_at":"2026-12-22T11:55:00Z","payload":{"stop":"paused"}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.cutoff {
+				db, err := telemetry.Open(ctx, telemetryDBPath(storePath))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				appendSample := func(kind, payload string, at time.Time) {
+					t.Helper()
+					if _, err := db.Exec(`INSERT INTO telemetry_samples (kind, subject_key, ts_ms, value, payload, ts, object_type, object_id, seq) VALUES (?, 'sess-1', ?, 0, ?, ?, 'session', 'sess-1', (SELECT COALESCE(MAX(seq), 0) + 1 FROM telemetry_samples))`,
+						kind, at.UnixMilli(), payload, at.UnixMilli()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				start := now.Add(-20 * time.Minute)
+				appendSample("drain.cutoff-stalled", `{"cutoff":"v0.9","loop_ready":0,"loop_running":0,"stuck_held":1,"stuck_held_ids":["old-blocker"]}`, start)
+				appendSample("drain.cutoff-stalled", `{"cutoff":"v0.9","loop_ready":0,"loop_running":0,"stuck_held":1,"stuck_held_ids":["item-a"]}`, start)
+				if tc.cleared {
+					appendSample("drain.cutoff-stalled-cleared", `{"cutoff":"v0.9"}`, now.Add(-time.Minute))
+				}
+			}
+			got, err := readStatusline(ctx, storePath, loopDir, "", "", now, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.paused && !strings.Contains(got.Text, "tillr paused") {
+				t.Fatalf("pause fixture did not produce the paused statusline: %q", got.Text)
+			}
+			if (got.Starvation != nil) != tc.starved || strings.Contains(got.Text, "starved: 0 ready") != tc.starved {
+				t.Fatalf("statusline = %q, starvation = %+v, want starvation=%v", got.Text, got.Starvation, tc.starved)
+			}
+			if tc.starved && tc.cutoff && (!strings.Contains(got.Text, "item-a") || strings.Contains(got.Text, "old-blocker")) {
+				t.Fatalf("statusline did not name the current held item: %q", got.Text)
 			}
 		})
 	}
