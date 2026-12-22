@@ -1,16 +1,16 @@
 ---
 title: "Declare tools/tillr-roll/ in read_tests for drain-listing tests under Landlock"
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-22
 tags:
   - tillr
   - gate
   - landlock
   - caching
   - design
-summary: "Adds tools/tillr-roll/ to read_tests for TestSelectionRules, TestOverBudgetPackageRunsTargetedTestsPreMerge (tillr-gate/goaffected), and TestDrainNameParity (tillr-gate/shards) in tools/gate/go-test-edges.json so narrowed go-affected --landlock runs grant read access to tools/tillr-drain's local replace target ../tillr-roll."
+summary: "Declares tools/tillr-roll/ in read_tests for TestSelectionRules, TestOverBudgetPackageRunsTargetedTestsPreMerge (tillr-gate/goaffected), and TestDrainNameParity (tillr-gate/shards) in tools/gate/go-test-edges.json so narrowed go-affected --landlock runs grant read access to tools/tillr-drain's local replace target ../tillr-roll."
 depends-on:
   - ../reference/gate-test-caching.md
   - ../reference/operating-rulings.md
@@ -21,7 +21,7 @@ vantage:
 
 # Declare `tools/tillr-roll/` in `read_tests` for drain-listing tests under Landlock
 
-**Status:** 2026-12-08. Decided; implementation has not started. [`D-LDLE1`](#D-LDLE1) through [`D-LDLE3`](#D-LDLE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing Landlock edge declarations in [`gate-test-caching.md`](../reference/gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The single implementation task `ldle1` lives in [`landlock-drain-listing-edges-plan.md`](./landlock-drain-listing-edges-plan.md).
+**Status:** 2026-12-08. Built by commit `ec8728fb55af06457030abbe051cc3e7d5c34e7b`: the three scoped `read_tests` entries and their narrowed-policy regression cases are present on trunk. [`D-LDLE1`](#D-LDLE1) through [`D-LDLE3`](#D-LDLE3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request and standing Landlock edge declarations in [`gate-test-caching.md`](../reference/gate-test-caching.md)), not owner rulings; the owner may overturn any of them. The single implementation task `ldle1` was completed from [`landlock-drain-listing-edges-plan.md`](./landlock-drain-listing-edges-plan.md).
 
 > **In short.** When `go-affected --landlock` runs narrowed tests that invoke `go list -json ./...` in `tools/tillr-drain`, Linux Landlock grants a `reads` entry only when the selected test appears in `read_tests` for that path. Adding `tools/tillr-roll/` to `read_tests` for `TestSelectionRules`, `TestOverBudgetPackageRunsTargetedTestsPreMerge`, and `TestDrainNameParity` closes the missing edge without weakening Landlock isolation.
 
