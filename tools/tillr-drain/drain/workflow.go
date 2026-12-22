@@ -1906,29 +1906,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) && lastWriterBeforeEvaluator(d) {
 		// Pre-verify: an unjudged candidate over the S1 limit, or an item at the attempt limit, goes to design, not verify.
-		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
-			RefusalDetail: preVerifySizeLimitDetail}
-		if s1Base, err := l.fenceDiffBase(ctx, cand); err == nil && s1Base != "" {
-			cand.BaseSHA = s1Base
-		}
-		size, sizeErr := l.measureCandidateSize(ctx, cand)
-		if _, held := splitSignalFor(size, attemptFromRunID(cand.ItemID, cand.RunID)); sizeErr == nil && held {
-			call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
-			if err != nil {
-				return true, err
-			}
-			if call != nil {
-				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
-					return true, err
-				}
-				if err := l.refuse(ctx, cand, result, RefusalVerifyNotDone); err != nil {
-					return true, err
-				}
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, cand.RefusalDetail); stop != "" {
-					return true, retainedAfter(d.LaneID, stop)
-				}
-				return true, l.markExamined(ctx, d)
-			}
+		if handled, err := l.preVerifySizeGate(ctx, d, rec.RunID, target, base, head, result); handled || err != nil {
+			return true, err
 		}
 	}
 	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
@@ -2443,6 +2422,12 @@ func (l *Loop) settleJoinStage(ctx context.Context, d Decision, rec run.Record, 
 	if err != nil {
 		return true, err
 	}
+	if slot := evaluatorSlot(d.Workflow); next >= 0 && slot != "" && d.Workflow.Stages[next].ID == slot && head != "" && head != base {
+		// The joined candidate is an unjudged candidate headed to verify: apply the S1 gate too.
+		if handled, err := l.preVerifySizeGate(ctx, d, rec.RunID, primaryWT, base, head, result); handled || err != nil {
+			return true, err
+		}
+	}
 	if next >= 0 && d.Workflow != nil && d.Workflow.Stages[next].Access == "read_only" && head != "" && head != base {
 		if handled, err := l.settleBoundaryCandidate(ctx, d, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: primaryWT, BaseSHA: base, HeadSHA: head, Seat: d.Seat}, result); handled || err != nil {
 			return true, err
@@ -2835,6 +2820,42 @@ func (l *Loop) checkPlainWriteTarget(ctx context.Context, runID, targetDir strin
 		return "", err
 	}
 	return CheckPlainWriteScope(before, after, targetDir, writeScope, l.cfg.Root)
+}
+
+// preVerifySizeGate measures an unjudged candidate headed to verify (a write node's
+// head or a joined head) against S1. When the signal holds and no no-split answer
+// covers it, the donor is pinned, the lane is released, and the refusal routes to
+// design before verify. It reports handled=true when the candidate was refused.
+func (l *Loop) preVerifySizeGate(ctx context.Context, d Decision, runID, worktree, base, head string, result *LoopResult) (bool, error) {
+	cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: runID, Worktree: worktree, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
+		RefusalDetail: preVerifySizeLimitDetail}
+	if s1Base, err := l.fenceDiffBase(ctx, cand); err == nil && s1Base != "" {
+		cand.BaseSHA = s1Base
+	}
+	size, sizeErr := l.measureCandidateSize(ctx, cand)
+	if sizeErr != nil {
+		return false, nil
+	}
+	if _, held := splitSignalFor(size, attemptFromRunID(cand.ItemID, cand.RunID)); !held {
+		return false, nil
+	}
+	call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
+	if err != nil {
+		return true, err
+	}
+	if call == nil {
+		return false, nil
+	}
+	if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+		return true, err
+	}
+	if err := l.refuse(ctx, cand, result, RefusalVerifyNotDone); err != nil {
+		return true, err
+	}
+	if stop := l.abandon(ctx, d.LaneID, runID, head, cand.RefusalDetail); stop != "" {
+		return true, retainedAfter(d.LaneID, stop)
+	}
+	return true, l.markExamined(ctx, d)
 }
 
 const preVerifySizeLimitDetail = "candidate is over the size limit before verify"
