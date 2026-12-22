@@ -1024,8 +1024,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
 	silenceTimeout := opts.SilenceTimeout
-	if opts.MaxIdleTimeout > 0 && bufferedEnvelope {
-		silenceTimeout = opts.MaxIdleTimeout
+	if bufferedEnvelope {
+		// A buffered-envelope dialect writes nothing to run.log until the run ends, so
+		// byte-stream silence says nothing about liveness. Its wall timeout bounds it;
+		// only the explicit agy idle heartbeat (MaxIdleTimeout) may end it earlier.
+		silenceTimeout = -1
+		if opts.MaxIdleTimeout > 0 {
+			silenceTimeout = opts.MaxIdleTimeout
+		}
 	}
 	monitor.silence = newSilenceWatchdog(silenceTimeout, opts.SilenceAfter, 0)
 	if req.Backend != "command" {

@@ -657,3 +657,46 @@ func TestSilenceDialectBufferedEnvelopeLiveness(t *testing.T) {
 		t.Fatalf("buffered-envelope active run killed prematurely: state=%q end_cause=%q", rec.State, rec.EndCause)
 	}
 }
+
+// A buffered-envelope adapter writes nothing to run.log while it works. Byte-stream
+// silence must not end it; the wall timeout is what bounds it.
+func TestSilenceBufferedEnvelopeSilentRunIsNotStreamSilence(t *testing.T) {
+	dir := scratch(t)
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	adapter := filepath.Join(dir, "run-agy")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	req := run.Request{
+		RunID:      "run-buffered-silent",
+		LaneID:     "lane-buffered-silent",
+		Backend:    "agy",
+		Command:    []string{adapter},
+		WorkingDir: ".",
+		TimeoutMS:  10000,
+	}
+	opts := run.ExecOptions{
+		LaneRoot:       filepath.Join(dir, "lanes"),
+		Now:            time.Now().UTC(),
+		SilenceTimeout: 100 * time.Millisecond,
+		PausePoll:      20 * time.Millisecond,
+	}
+	env, err := run.Exec(ctx, s, req, opts)
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.EndCause == run.EndStreamSilence {
+		t.Fatalf("silent buffered-envelope run killed by stream-silence: state=%q", rec.State)
+	}
+}
