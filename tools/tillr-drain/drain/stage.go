@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
@@ -58,9 +59,12 @@ type StageSpec struct {
 	PreviousReportText     string
 	BlockConflict          *item.Conflict
 	ObstacleAmendmentFacts string
-	SplitCall              *item.SplitCall
-	SplitCallWords         string
-	SplitCallFindings      string
+	// PromotedRequestJudge marks the judge of a Principle-Zero-promoted request: its brief
+	// carries the promoted task and the fixed request criteria, as the landing review does.
+	PromotedRequestJudge bool
+	SplitCall            *item.SplitCall
+	SplitCallWords       string
+	SplitCallFindings    string
 	// SplitCallProposal is a mechanic split call's cause-to-part map, rendered for the brief.
 	SplitCallProposal    string
 	SplitCallAmendments  []item.Amendment
@@ -453,6 +457,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	recorded.FiledRequest = requestWords != nil
 	spec.DocumentBlockItem = requestWords == nil
+	if judgeWorkflowNode(spec) && requestWords != nil {
+		itemText, _, err := docintake.RequestLandingContext(ctx, s.Root, s.Store, spec.ItemID, recorded.Seat)
+		if err != nil {
+			return err
+		}
+		spec.PromotedRequestJudge = itemText != ""
+	}
 	if spec.SplitCall != nil {
 		if spec.SplitCallWords == "" && requestWords != nil {
 			spec.SplitCallWords = string(requestWords)
@@ -664,7 +675,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	if requestWords != nil && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil {
 		for i := range values {
 			if values[i].Placeholder == "TASK" {
-				values[i].Text = requestTask(s.Root, recorded, stagedSeat(recorded, spec))
+				values[i].Text = requestTask(s.Root, recorded, requestTaskSeat(recorded, spec))
 			}
 		}
 	}
@@ -1994,6 +2005,16 @@ func repeatedUnfixedApplies(spec StageSpec) bool {
 	return spec.RepeatedUnfixed != nil && (spec.Node == nil || spec.Node.Seat == "design")
 }
 
+// requestTaskSeat answers the seat that picks a filed request's task text. The judge of a
+// promoted request reads the item's own seat, as the landing review does, so its brief
+// carries the same promoted task as the design turn rather than the unpromoted request.
+func requestTaskSeat(recorded stagedItem, spec StageSpec) string {
+	if spec.PromotedRequestJudge && recorded.Seat != "" {
+		return recorded.Seat
+	}
+	return stagedSeat(recorded, spec)
+}
+
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
 	if spec.FilingRead {
 		return item.SeatScout
@@ -2049,11 +2070,32 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	// with four criteria renders four numbered lines and one with one renders one. The ID is
 	// the exact slug `left_undone` and $TILLR_PROGRESS_FILE accept.
 	criteria := "None stored: the request needs criteria before it can be built."
-	if len(recorded.Criteria) > 0 {
-		criteria = fmt.Sprintf("[%s] %s", recorded.Criteria[0].CriterionID, recorded.Criteria[0].Text)
-		for i, c := range recorded.Criteria[1:] {
+	judged := recorded.Criteria
+	var deferredNote string
+	if spec.PromotedRequestJudge && len(judged) > 0 {
+		// The promoted judge is scoped like the landing review: c5+ apply to the follow-on
+		// slices, so they are named as deferred rather than judged on this design turn.
+		kept := judged[:0:0]
+		var deferred []docintake.Criterion
+		for _, c := range judged {
+			active, out := docintake.ScopePromotedRequestCriteria([]docintake.Criterion{{CriterionID: c.CriterionID, Text: c.Text}})
+			if len(active) > 0 {
+				kept = append(kept, c)
+			} else {
+				deferred = append(deferred, out...)
+			}
+		}
+		if len(kept) > 0 {
+			judged = kept
+			deferredNote = docintake.FormatDeferredRequestCriteria(deferred)
+		}
+	}
+	if len(judged) > 0 {
+		criteria = fmt.Sprintf("[%s] %s", judged[0].CriterionID, judged[0].Text)
+		for i, c := range judged[1:] {
 			criteria += fmt.Sprintf("\n%d. [%s] %s", i+2, c.CriterionID, c.Text)
 		}
+		criteria += deferredNote
 	}
 	requestCriteria := criteria
 	task := taskSection(recorded)
