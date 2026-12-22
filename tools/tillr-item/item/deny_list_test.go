@@ -287,10 +287,11 @@ func TestFileRequestRejectsDenyListBoilerplate(t *testing.T) {
 	}
 
 	rejected := []struct {
-		name     string
-		words    string
-		criteria []string
-		wantSub  string
+		name       string
+		words      string
+		criteria   []string
+		checklists []item.Checklist
+		wantSub    string
 	}{
 		{
 			name:    "watch-investigate-without-store",
@@ -301,6 +302,12 @@ func TestFileRequestRejectsDenyListBoilerplate(t *testing.T) {
 			name:    "watch-investigate-with-denied-store-path",
 			words:   "Run `tillr watch investigate alrt-1 --store .tillr/state.db --by me --cause c --evidence e`.\n",
 			wantSub: ".tillr",
+		},
+		{
+			name:       "checklist-step-watch-investigate-without-store",
+			words:      "Investigate alert.\n",
+			checklists: []item.Checklist{{Checklist: "denied-step", Version: 1, Steps: []item.ChecklistStep{{Text: "Runs `tillr watch investigate alrt-1 --by me`."}}}},
+			wantSub:    "--store",
 		},
 		{
 			name:     "criterion-watch-investigate-without-store",
@@ -323,6 +330,7 @@ func TestFileRequestRejectsDenyListBoilerplate(t *testing.T) {
 					Words:       []byte(tc.words),
 					Title:       "Boilerplate test",
 					Criteria:    tc.criteria,
+					Checklists:  tc.checklists,
 					DenyList:    denyList,
 					Destination: item.Destination{To: "last"},
 					At:          triageAt,
