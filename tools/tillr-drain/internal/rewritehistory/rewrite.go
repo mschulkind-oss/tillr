@@ -127,6 +127,18 @@ type pendingCandidateInfo struct {
 	CandidateRaw  map[string]any
 }
 
+// isScratchWorktree reports whether path is a scratch sub-worktree under
+// .tillr/items/<item>/scratch/, which rewrite-history must never reset.
+func isScratchWorktree(path string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for i := 0; i+3 < len(parts); i++ {
+		if parts[i] == ".tillr" && parts[i+1] == "items" && parts[i+3] == "scratch" {
+			return true
+		}
+	}
+	return false
+}
+
 // RewriteHistory carries the store, waiting candidates, worktrees, and refs across a
 // trunk history rewrite using `--commit-map` and Option A scrub-safe ref hygiene.
 func RewriteHistory(ctx context.Context, req Request) (Result, error) {
@@ -724,6 +736,18 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	handledBranches := map[string]bool{}
 	for _, wt := range worktrees {
 		if filepath.Clean(wt.Path) == filepath.Clean(req.Root) {
+			continue
+		}
+		if isScratchWorktree(wt.Path) {
+			fmt.Fprintf(os.Stderr, "warning: rewrite-history skipping scratch worktree %s\n", wt.Path)
+			continue
+		}
+		if wt.Prunable {
+			fmt.Fprintf(os.Stderr, "warning: rewrite-history skipping prunable worktree %s\n", wt.Path)
+			continue
+		}
+		if _, err := os.Stat(wt.Path); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: rewrite-history skipping missing worktree %s: %v\n", wt.Path, err)
 			continue
 		}
 		isTillrWT := strings.HasPrefix(wt.Branch, tillrBranchPrefix) || strings.HasPrefix(filepath.Clean(wt.Path), filepath.Clean(req.LaneRoot)+string(filepath.Separator))

@@ -25,9 +25,10 @@ type Ref struct {
 
 // Worktree is one registered Git worktree from `git worktree list --porcelain`.
 type Worktree struct {
-	Path   string
-	HEAD   string
-	Branch string
+	Path     string
+	HEAD     string
+	Branch   string
+	Prunable bool
 }
 
 type gitResult struct {
@@ -172,6 +173,8 @@ func (r Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
 			cur.HEAD = strings.TrimPrefix(line, "HEAD ")
 		case strings.HasPrefix(line, "branch "):
 			cur.Branch = strings.TrimPrefix(line, "branch ")
+		case strings.HasPrefix(line, "prunable"):
+			cur.Prunable = true
 		}
 	}
 	if cur != nil {
