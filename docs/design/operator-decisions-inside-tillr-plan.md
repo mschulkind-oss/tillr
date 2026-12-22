@@ -1,28 +1,28 @@
 ---
 title: "Operator decisions inside tillr - implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-23
 planning-actions: none
 depends-on:
   - operator-decisions-inside-tillr.md
-summary: "Reconciled at commit df35b7da94ec: s1, s2, s4, s5, s6, s7, s9, s10, s11 (initial detection and unconditional filing), s12, no_change close, and OBSTACLE: access (D-OD13) are landed on trunk; rework task s11b (after s11, no open question waits) delivers the 2026-12-01 D-OD8 invariant routing amendment; four tasks (s3, s8, s13, s14) were gated on OQ-OD3, OQ-OD1, or OQ-OD2, which the owner ruled on 2026-12-02 (Option A), so none still waits on an open question."
+summary: "Completion audit at 3537bed9: all original operator-decisions slices and the later D-OD14/D-OD15 extensions are represented on trunk. Later owner rulings retire direct operator/owner holds, so the original all-no-fact-to-design route is implemented through executable drain, repair-item, designer, outside-condition, and whale handlers."
 ---
 
 # Operator decisions inside tillr - implementation plan
 
 **Design:** [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)
-**Design stamped at:** `ea4bc5736bd4cf15712b3286d4ad840f8fb1c761`
-**Tree surveyed at:** `df35b7da94ec` (2026-12-02)
+**Design stamped at:** completion reconciliation on 2026-12-22
+**Tree surveyed at:** `bfd78005b12e4915321a012b5041b47ba2263b4e` (2026-12-23)
 
-The task cuts, internal package boundaries, and store/event details below are engineering choices made for [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (`D-OD1` to `D-OD16`, designer's decisions; `D-OD8` amended 2026-12-01, `D-OD13` added 2026-11-30, `D-OD14` added 2026-12-20 from operator requests and reconciled 2026-12-22 with `5408ffad`, `D-OD15` added 2026-12-22 from an operator request, and `D-OD16` added 2026-12-23 from an operator request, with `D-OD14`, `D-OD15`, and `D-OD16` each built by its filed request rather than a task here); the owner may overturn any of them, and open questions [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) were ruled by the owner on 2026-12-02 (Option A), as recorded in the owning design's Decision Ledger.
+The task cuts, internal package boundaries, and store/event details below are engineering choices made for [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (`D-OD1` to `D-OD16`, designer's decisions; `D-OD8` amended 2026-12-01, `D-OD13` added 2026-11-30, `D-OD14` added 2026-12-20 from operator requests and reconciled 2026-12-22 with `5408ffad`, `D-OD15` added 2026-12-22 from an operator request, and `D-OD16` added 2026-12-23 from an operator request, with `D-OD14` and `D-OD15` built by filed requests and `D-OD16` tracked by a separate filed request rather than a task here); the owner may overturn any of them, and open questions [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) were ruled by the owner on 2026-12-02 (Option A), as recorded in the owning design's Decision Ledger.
 
-## Ground truth on HEAD
+## Completion ground truth on HEAD
 
-- **Already built - `no_change` investigation close (`D-OD2`, `D-OD6` / [`D-JL34`](../reference/tillr-judge-and-lifecycle.md#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34)):** `settleSingleWorkerNoChange` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) and the `planned-build@v1` evaluator exit path in [`tools/tillr-drain/drain/workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go) verify a worker's `no_change` finding through read-only `verify`, store `finding` on the item, and close it with `closed_by` naming the judge run.
-- **Already built - `OBSTACLE: access` (`D-OD13`, landed in `17b6d34e`):** `reportedBlock` / `recordObstacleHold` (`tools/tillr-drain/drain/obstacle_hold.go`) holds `access` obstacles directly for `owner` (`obstacle-access`, `waiting_on.waiter = "owner"`) in the same pass with no `design` run, refusing in-repository paths and gate check IDs via `invalidAccessObstacle`. No build task is needed.
-- **Already built - Slices 1, 2, 4, 5, 6, 7, 9, 10, 12:** `s1` (`788d16ac`, `tools/tillr/handaction/handaction.go`), `s2` (`c45a66e1`, deduplicated `OBSTACLE: tooling` defect filing), `s4` (`e3b6bede`, `tools/tillr-drain/internal/dispatchorder/`), `s5` (`865d3034`, `tools/tillr-drain/holdrules/clearing.go` and `tools/tillr-view/item_fault_view.go`), `s6` (`6ea24f55`, `tools/tillr-drain/drain/fault_clear_by_check_test.go`), `s7` (`5be4244a`, `tools/tillr-drain/drain/fault_cleared_by_item_test.go`), Slice 9 (`resolveProvedFixers` in `tools/tillr-drain/drain/fixer_resolve.go`), `s10` (`6e9a67fd`, read-only closing check for already-on-trunk claims), and `s12` (`f2020033`, `tools/tillr-watch/rules/operator-hand-action-item.toml` and `operator-hand-action-fault.toml`) have all landed on trunk.
-- **Gap on HEAD requiring rework task `s11b` (`D-OD8` amended 2026-12-01 in `37d9c25b`):** `s11` landed in `1681b6f6` before `37d9c25b` amended `D-OD8`, and `tillr-item sync` never reopens a landed task. On HEAD, `tools/tillr-drain/internal/invariants/file.go` and `tools/tillr-drain/keep/closedstore.go` still unconditionally file `defect-*` items for every invariant violation, and neither `drain.invariant-alert` nor `tools/tillr-watch/rules/drain-invariant-alert.toml` exists yet (`rg -n 'drain\.invariant-alert' tools/` returns nothing). Rework task `s11b` (`After: s11`) delivers the 1-pass transient suppression, consumer-repository guard, `drain.invariant-alert` / `drain.invariant-alert-cleared` events, and `tools/tillr-watch/rules/drain-invariant-alert.toml`.
+- **All thirteen slices are delivered.** Recording and watch slices (`788d16ac`, `f2020033`), deduplicated tooling repair (`c45a66e1`, narrowed by `4b8e467e`), filed-request design routing (including tested `seat` routing in `3ec96100`), blocker promotion (`e3b6bede`), declared/automatic fault clears (`865d3034`, `6ea24f55`, `5be4244a`), executable no-fact handlers (`c9a7d811`), proved-fixer and already-on-trunk closing checks (`resolveProvedFixers`, `6e9a67fd`), invariant detection and D-OD8 routing (`1681b6f6`, `be519c6c`), startup dead-lock repair, and empty-queue reporting (`d11a9cb7`) are present at the audited tree.
+- **`D-OD13` protocol is built and its direct owner hold is retired.** `OBSTACLE: access` still requires `MISSING` and `EVIDENCE`, and invalid in-repository claims return to the worker, but [Operating rulings §3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds) supersedes `waiting_on: owner`: external state uses drain/outside-condition/whale handling and genuine policy questions use `OQ-*` plus `question-open`.
+- **`D-OD14` and `D-OD15` are built as bounded recovery follow-ups.** `releaseMissingWorktreePreserveFaults` and stale-`item_base_sha` settlement recovery mark one clear per effective run, preserve live work, and leave returning faults on executable handlers. `D-OD16` remains a separately filed `SQLITE_BUSY` extension and does not reopen the original plan.
+- **The companion plan is historical, not a queue source for remaining work.** The task sections below document the landing contract and are retained only until design graduation removes the plan.
 
 ## Map and traps
 
@@ -30,10 +30,9 @@ The task cuts, internal package boundaries, and store/event details below are en
 - **Pack mirror and formatting:** Every task touching `tools/tillr*` or `config/tillr/*` must stage new files first, run `just format`, and run `just pack-sync` in the same commit so `yolo-packs/tillr/files/local/share/tillr/` stays identical.
 - **No subprocess `uvx` under `go test`:** Any new `tillr-item` or `tillr-drain` test exercising sync or question state must inject a stub `QuestionsCmd` or `vantage.ParseIndex` rather than invoking real `uvx`.
 - **Settled owner rulings ([`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3)), all three ruled by the owner on 2026-12-02 (Option A); no task waits on an open question:**
-  - Tasks `s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, `s11b`, and `s12` depend on none of the three rulings (`s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s10`, `s11`, and `s12` have landed; `s11b` dispatches immediately).
-  - Tasks `s3` and `s8` implement Option A of [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3): technical obstacle judgments on filed requests and unrecorded/returning fault diagnoses run on the existing `design` seat.
-  - Task `s13` implements Option A of [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1): a tillr program repairs provably dead-holder stuck states it owns on startup after recording the finding and filing the defect task.
-  - Task `s14` implements Option A of [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2): when all four ready-work sources of [Section 5.7](./operator-decisions-inside-tillr.md#57-ready-work-filed-when-no-item-waited-for-a-lane) are empty, the drain stays idle and reports what rulings it is waiting on.
+  - `s1`, `s2`, `s4`, `s5`, `s6`, `s7`, `s9`, `s10`, `s11`, `s11b`, and `s12` are built.
+  - `s3` implements [OQ-OD3](./operator-decisions-inside-tillr.md#OQ-OD3) for request definition/seat decisions; `s8` is represented by executable design, repair-item, drain, and whale fault handlers rather than one universal design bounce.
+  - `s13` implements [OQ-OD1](./operator-decisions-inside-tillr.md#OQ-OD1) for provably dead drain-owned registrations; `s14` implements [OQ-OD2](./operator-decisions-inside-tillr.md#OQ-OD2) idle/report behavior.
 
 ## Tasks
 
