@@ -376,6 +376,14 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		intake = landingOfferSubmitted
 		return appendLandingCallEvent(tx, callOffered, offer.CallID, validated, l.cfg.Now().UTC())
 	})
+	var noChangeMismatch *noChangeWorktreeMismatchError
+	if errors.As(err, &noChangeMismatch) {
+		// An upgrade may retry an infrastructure fault, but it cannot reconcile a
+		// different checkout with this offer. Leave the offer and worktree intact.
+		return landingOfferAbsent, l.candidateFault(ctx, Candidate{
+			ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, HeadSHA: noChangeMismatch.head,
+		}, noChangeMismatch.Error())
+	}
 	return intake, err
 }
 
@@ -386,6 +394,12 @@ type landingOfferMismatchError struct{ RunID string }
 func (e *landingOfferMismatchError) Error() string {
 	return fmt.Sprintf("landing offer for %s does not name a call, its staged base, and new HEAD", e.RunID)
 }
+
+type noChangeWorktreeMismatchError struct {
+	head, detail string
+}
+
+func (e *noChangeWorktreeMismatchError) Error() string { return e.detail }
 
 func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Record, mainSHA string, offer landingOffer) (landingCall, error) {
 	laneDir := l.laneDirPath(d.LaneID)
@@ -429,18 +443,35 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		if !l.allowsNoChangeDecision(d) {
 			return landingCall{}, Externalf("no_change call for %s is not allowed on this workflow node", rec.RunID)
 		}
-		if offer.Commit != "" || offer.Base != base || head != base {
-			return landingCall{}, Externalf("no_change call for %s does not match its staged base at HEAD", rec.RunID)
+		if offer.Commit != "" {
+			return landingCall{}, Externalf("no_change call for %s must not name a commit", rec.RunID)
 		}
 		if offer.Finding == nil || strings.TrimSpace(offer.Finding.Cause) == "" || strings.TrimSpace(offer.Finding.Evidence) == "" || strings.TrimSpace(offer.Finding.WhyNoChange) == "" {
 			return landingCall{}, Externalf("no_change call for %s is missing required finding fields", rec.RunID)
+		}
+		// Rebase settlement updates both pins after it verifies the receipt. An
+		// offer and HEAD that agree cannot by themselves replace the run's pin.
+		runBase, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, rec.RunID), BaseSHAFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return landingCall{}, err
+		}
+		stagedBase := strings.TrimSpace(string(runBase))
+		if stagedBase == "" {
+			stagedBase = base
+		}
+		if offer.Base != stagedBase || base != stagedBase || head != stagedBase {
+			return landingCall{}, &noChangeWorktreeMismatchError{head: head, detail: fmt.Sprintf(
+				"no_change call %q for run %s offered base %s; staged base %s, lane base %s, HEAD %s in %s. The whale must reconcile the original offer and worktree before clearing this hold.",
+				offer.CallID, rec.RunID, offer.Base, stagedBase, base, head, target)}
 		}
 		dirty, err := l.git(ctx, target, "status", "--porcelain", "--untracked-files=all")
 		if err != nil {
 			return landingCall{}, err
 		}
 		if strings.TrimSpace(dirty) != "" {
-			return landingCall{}, Externalf("no_change call for %s requires a clean worktree", rec.RunID)
+			return landingCall{}, &noChangeWorktreeMismatchError{head: head, detail: fmt.Sprintf(
+				"no_change call %q for run %s requires a clean worktree at %s; %s has uncommitted changes. The whale must inspect and preserve the edits before clearing this hold.",
+				offer.CallID, rec.RunID, stagedBase, target)}
 		}
 	case "surface_work":
 		if offer.Commit != "" {

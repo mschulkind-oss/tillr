@@ -686,7 +686,7 @@ func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
 }
 
 func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
-	t.Run("malformed extension refused atomically and repeated refusal holds on design", func(t *testing.T) {
+	assertRefusalHold := func(t *testing.T, extension, reason string) {
 		f, l, steps, parent, parts := splitClosingFixture(t)
 		ctx := context.Background()
 
@@ -710,8 +710,7 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		var designBriefs []string
 		steps.onDesign = func(_ run.Request, brief, extOut string) error {
 			designBriefs = append(designBriefs, brief)
-			// Malformed: unknown field "extra_bad_field"
-			return os.WriteFile(extOut, []byte(`{"parts":[{"label":"third","title":"Third","share":"Wire","required":true,"extra_bad_field":1}]}`), 0o644)
+			return os.WriteFile(extOut, []byte(extension), 0o644)
 		}
 
 		// Closing check produces finding.
@@ -744,7 +743,7 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 
 		beforeItems, beforeEdges, beforeSplits, beforeStmt := snapshotCounts()
 
-		// First design run: malformed extension is refused atomically.
+		// First design run: invalid extension is refused atomically.
 		if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
 			t.Fatalf("first design pass: worked=%v err=%v", worked, err)
 		}
@@ -754,7 +753,7 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		}
 
 		whyRefused := parentWhyRow(t, ctx, l, f.storePath, parent)
-		if whyRefused.Class != "waits on work" || !strings.HasPrefix(whyRefused.Mover, "design") || !strings.Contains(whyRefused.Why, "prior extension refused:") || !strings.Contains(whyRefused.Why, "unknown field") {
+		if whyRefused.Class != "waits on work" || !strings.HasPrefix(whyRefused.Mover, "design") || !strings.Contains(whyRefused.Why, "prior extension refused:") || !strings.Contains(whyRefused.Why, reason) {
 			t.Fatalf("parent why after first refusal: %+v", whyRefused)
 		}
 
@@ -762,12 +761,12 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
 			t.Fatalf("second design pass: worked=%v err=%v", worked, err)
 		}
-		if len(designBriefs) != 2 || !strings.Contains(designBriefs[1], "## Prior Extension Refusal") || !strings.Contains(designBriefs[1], "unknown field") {
+		if len(designBriefs) != 2 || !strings.Contains(designBriefs[1], "## Prior Extension Refusal") || !strings.Contains(designBriefs[1], reason) {
 			t.Fatalf("second design brief missing prior refusal:\n%v", designBriefs)
 		}
 
 		whyHeld := parentWhyRow(t, ctx, l, f.storePath, parent)
-		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "drain;") {
+		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "drain;") || !strings.Contains(whyHeld.Why, reason) {
 			t.Fatalf("parent why after repeated refusal: %+v", whyHeld)
 		}
 
@@ -778,9 +777,16 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		if len(designBriefs) != 2 {
 			t.Fatalf("expected no further design runs after hold, got %d", len(designBriefs))
 		}
+	}
+	t.Run("malformed extension refused atomically and repeated refusal holds on design", func(t *testing.T) {
+		assertRefusalHold(t, `{"parts":[{"label":"third","title":"Third","share":"Wire","required":true,"extra_bad_field":1}]}`, "unknown field")
+	})
+	t.Run("item-request-61ed1486be invalid coverage holds", func(t *testing.T) {
+		assertRefusalHold(t, `{"parts":[{"label":"third","title":"Third","share":"Wire","criteria":["Fix the seam"],"required":true}],"coverage":{"c5":[{"part":"third","clause":"A works；"}]}}`,
+			"coverage for c5 must name one owner for the whole criterion or quote and assign every clause in order")
 	})
 
-	t.Run("missing design output holds on design seat", func(t *testing.T) {
+	t.Run("item-request-121ded3e24 missing design output holds", func(t *testing.T) {
 		f, l, steps, parent, parts := splitClosingFixture(t)
 		ctx := context.Background()
 
@@ -1488,15 +1494,38 @@ func TestSplitClosingCheckSurvivesLoopRestart(t *testing.T) {
 		}
 	})
 
-	t.Run("finished during restart gap is settled without starting a second check", func(t *testing.T) {
+	type judgmentCase struct {
+		name          string
+		amendment     int
+		revision      int
+		nextAmendment int
+		nextRevision  int
+		findings      []string
+		stale         string
+	}
+	checkAfterRestart := func(t *testing.T, tc judgmentCase) {
 		f, l1, steps1, parent, parts := splitClosingFixture(t)
-		ctx1, cancel1 := context.WithCancel(context.Background())
+		ctx1, cancel1 := context.WithCancel(t.Context())
 		defer cancel1()
 
 		landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
 		landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
 		trunkBefore := runGit(t, f.root, "rev-parse", TrunkRef)
 		treeBefore := runGit(t, f.root, "rev-parse", trunkBefore+"^{tree}")
+
+		setJudgmentContext := func(amendment int, revision int) {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if amendment != 0 {
+					id := fmt.Sprintf("amend-%s-%d", parent, amendment)
+					if _, err := tx.Exec(`INSERT INTO request_amendments VALUES(?,?,?,'design','[]','{}',?,'')`, id, parent, amendment, id); err != nil {
+						return err
+					}
+				}
+				_, err := tx.Exec(`UPDATE items SET edit_revision=? WHERE item_id=?`, revision, parent)
+				return err
+			})
+		}
+		setJudgmentContext(tc.amendment, tc.revision)
 
 		started := make(chan struct{ runID, evalOut string }, 1)
 		steps1.onClosingCtx = func(runCtx context.Context, req run.Request, _ string, evalOut string) (run.Record, string, error) {
@@ -1512,7 +1541,20 @@ func TestSplitClosingCheckSurvivesLoopRestart(t *testing.T) {
 		cancel1()
 
 		// Run finishes while no loop is running.
-		writeClosingEvalOutput(t, f, parent, info.evalOut, trunkBefore, treeBefore, "pass", nil)
+		outcome := "pass"
+		overrides := make(map[string]item.JudgeEntry, len(tc.findings))
+		for _, id := range tc.findings {
+			outcome = "fail"
+			overrides[id] = item.JudgeEntry{
+				Verdict: item.VerdictNotDone, Reason: "missing verification",
+				Evidence: []string{"cmd:closing-check"},
+				Findings: item.VerdictFindings{{Kind: "gap", Case: "verification missing", Paths: []string{"file:a.txt"}}},
+			}
+		}
+		writeClosingEvalOutput(t, f, parent, info.evalOut, trunkBefore, treeBefore, outcome, overrides)
+		if tc.nextAmendment != 0 || tc.nextRevision != 0 {
+			setJudgmentContext(tc.nextAmendment, tc.revision+tc.nextRevision)
+		}
 		now := l1.cfg.Now().UTC().Format(time.RFC3339)
 		code := 0
 		fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -1542,22 +1584,56 @@ func TestSplitClosingCheckSurvivesLoopRestart(t *testing.T) {
 		if len(steps2.runs) != 0 {
 			t.Fatalf("loop 2 started a second check: %+v", steps2.runs)
 		}
-		var parentState string
-		s, err := store.OpenRead(context.Background(), f.storePath)
+		s, err := store.OpenRead(t.Context(), f.storePath)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-			return r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&parentState)
+		defer s.Close()
+		if err := s.ReadTx(t.Context(), func(r *store.Reader) error {
+			st, err := splitclosing.ReadState(r, parent)
+			if err != nil {
+				return err
+			}
+			var parentState, c5State string
+			if err := r.QueryRow(`SELECT i.state, c.state FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='c5'`, parent).Scan(&parentState, &c5State); err != nil {
+				return err
+			}
+			switch {
+			case tc.stale != "":
+				if parentState != StateBlocked || st.Held == nil || !strings.Contains(st.Held.Reason, tc.stale) || st.Finding != nil || c5State == "done" {
+					t.Fatalf("stale judgment: parent=%q c5=%q hold=%+v finding=%+v, want %q hold only", parentState, c5State, st.Held, st.Finding, tc.stale)
+				}
+			case len(tc.findings) > 0:
+				var ids []string
+				if st.Finding != nil {
+					for _, finding := range st.Finding.Findings {
+						ids = append(ids, finding.CriterionID)
+					}
+				}
+				if parentState != StateBlocked || st.Held != nil || !slices.Equal(ids, tc.findings) {
+					t.Fatalf("valid negative judgment: parent=%q hold=%+v findings=%v, want findings for %v", parentState, st.Held, ids, tc.findings)
+				}
+			default:
+				if parentState != StateLanded || c5State != "done" {
+					t.Fatalf("valid judgment: parent=%q c5=%q hold=%+v, want landed and c5 done", parentState, c5State, st.Held)
+				}
+			}
+			return nil
 		}); err != nil {
-			s.Close()
 			t.Fatal(err)
 		}
-		s.Close()
-		if parentState != StateLanded {
-			t.Fatalf("parent state = %q, want %q", parentState, StateLanded)
-		}
-	})
+	}
+	for _, tc := range []judgmentCase{
+		{name: "finished during restart gap without amendment or edit"},
+		{name: "item-request-3f468ef455", amendment: 1, findings: []string{"c1", "c5"}},
+		{name: "item-request-e51def143f", amendment: 1, findings: []string{"c1", "c5"}},
+		{name: "item-request-a20fd3ff98", revision: 2, findings: []string{"c1", "c6"}},
+		{name: "pass with both bindings", amendment: 1, revision: 2},
+		{name: "intervening amendment", amendment: 1, revision: 2, nextAmendment: 2, stale: "was judged under amendment \"amend-"},
+		{name: "intervening edit", amendment: 1, revision: 2, nextRevision: 1, findings: []string{"c5"}, stale: "was judged under edit_revision 2, but the item's current edit_revision is 3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkAfterRestart(t, tc) })
+	}
 
 	t.Run("failed closing check holds without retry", func(t *testing.T) {
 		f, l, steps, parent, parts := splitClosingFixture(t)

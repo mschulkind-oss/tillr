@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 const defaultStatuslineMaxLanes = 12
@@ -55,28 +56,50 @@ type statuslineLane struct {
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 type statuslinePayload struct {
-	Text               string             `json:"text"`
-	Charter            string             `json:"charter,omitempty"`
-	RunningLanes       int                `json:"running_lanes"`
-	TargetLanes        int                `json:"target_lanes"`
-	Queued             int                `json:"queued"`
-	AdmittedQueued     *int               `json:"admitted_queued,omitempty"`
-	Blocked            int                `json:"blocked"`
-	Alarms             int                `json:"alarms"`
-	CongestionState    string             `json:"congestion_state"`
-	CacheHitPct        float64            `json:"cache_hit_pct"`
-	TimeGoodputPct     float64            `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64              `json:"gate_queue_wait_p50_ms"`
-	CPUBusyPct         *float64           `json:"cpu_busy_pct,omitempty"`
-	IdleGapPct         *float64           `json:"idle_gap_pct,omitempty"`
-	Profile            *profileSummary    `json:"profile,omitempty"`
-	GatePolicy         *gatePolicySummary `json:"gate_policy,omitempty"`
-	Lanes              []statuslineLane   `json:"lanes"`
+	Text               string                `json:"text"`
+	Charter            string                `json:"charter,omitempty"`
+	RunningLanes       int                   `json:"running_lanes"`
+	TargetLanes        int                   `json:"target_lanes"`
+	Queued             int                   `json:"queued"`
+	AdmittedQueued     *int                  `json:"admitted_queued,omitempty"`
+	Blocked            int                   `json:"blocked"`
+	Starvation         *statuslineStarvation `json:"starvation,omitempty"`
+	Trunk              *statuslineTrunk      `json:"trunk,omitempty"`
+	Alarms             int                   `json:"alarms"`
+	CongestionState    string                `json:"congestion_state"`
+	CacheHitPct        float64               `json:"cache_hit_pct"`
+	TimeGoodputPct     float64               `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64                 `json:"gate_queue_wait_p50_ms"`
+	CPUBusyPct         *float64              `json:"cpu_busy_pct,omitempty"`
+	IdleGapPct         *float64              `json:"idle_gap_pct,omitempty"`
+	Profile            *profileSummary       `json:"profile,omitempty"`
+	GatePolicy         *gatePolicySummary    `json:"gate_policy,omitempty"`
+	Lanes              []statuslineLane      `json:"lanes"`
+}
+
+type statuslineStarvation struct {
+	LoopReady    int      `json:"loop_ready"`
+	StuckHeld    int      `json:"stuck_held"`
+	StuckHeldIDs []string `json:"stuck_held_ids,omitempty"`
+	Cutoff       string   `json:"cutoff,omitempty"`
 }
 
 type statuslineTrunk struct {
-	State   string // "green", "red", or ""
-	SinceMS int64
+	LastProof  *statuslineProof      `json:"last_proof,omitempty"`
+	CurrentRun *statuslineProof      `json:"current_run,omitempty"`
+	Fault      *statuslineHeavyFault `json:"fault,omitempty"`
+}
+
+type statuslineProof struct {
+	TipSHA  string `json:"tip_sha,omitempty"`
+	SinceMS int64  `json:"since_ms"`
+	Outcome string `json:"outcome,omitempty"`
+}
+
+type statuslineHeavyFault struct {
+	TipSHA  string `json:"tip_sha,omitempty"`
+	SinceMS int64  `json:"since_ms"`
+	Stale   bool   `json:"stale"`
 }
 
 // statuslineFace is the `tillr-view statusline` CLI face.
@@ -212,8 +235,8 @@ func resolveStatuslineStore(storeFlag, cwdFlag string) (storePath, policyRoot st
 	return "", "", fmt.Errorf("statusline needs --store <path> (no .tillr/state.db found from %s)", absDir)
 }
 
-// readStatusline gathers all statusline metrics in a single read-only transaction using
-// only bounded indexed queries from running_store.go, running_throughput.go, and alarms.
+// readStatusline gathers state in one read-only store transaction and reads
+// optional observations from the sibling telemetry database separately.
 func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoot string, now time.Time, maxLanes int) (statuslinePayload, error) {
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
@@ -228,7 +251,8 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		out        = statuslinePayload{Lanes: []statuslineLane{}}
 		loopActive bool
 		stopReason string
-		trunk      statuslineTrunk
+		cutoff     *heavy.MilestoneCutoff
+		noLiveWork bool
 		hasThru    bool
 		activeRuns []runningRun
 		runStates  map[string]string
@@ -309,11 +333,13 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 				activeItems[run.ItemID] = true
 			}
 		}
-		var cutoff heavy.CutoffState
-		if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+		noLiveWork = len(running.Active) == 0 && running.Lanes.Leased == 0
+		var cutoffState heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
 			return err
 		}
-		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoff.Cutoff)
+		cutoff = cutoffState.Cutoff
+		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoff)
 		if err != nil {
 			return err
 		}
@@ -339,7 +365,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			out.GateQueueWaitP50MS = throughput.GateQueueWaitP50MS
 		}
 
-		trunk, err = readStatuslineTrunk(r)
+		out.Trunk, err = readStatuslineTrunk(r, now)
 		if err != nil {
 			return err
 		}
@@ -347,6 +373,18 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	})
 	if err != nil {
 		return statuslinePayload{}, err
+	}
+
+	if loopActive && noLiveWork && out.Queued+out.Blocked > 0 {
+		if cutoff != nil {
+			// Use the planner's counts, not the queue bucket: a queued row
+			// can be mechanically held or parked behind the cutoff.
+			if starvation, err := readStatuslineCutoffStarvation(ctx, storePath, cutoff.Target, now); err == nil {
+				out.Starvation = starvation
+			}
+		} else if out.Queued == 0 {
+			out.Starvation = &statuslineStarvation{StuckHeld: out.Blocked}
+		}
 	}
 
 	if prof, _, err := readProfileStateForStatusline(loopDir, policyRoot); err == nil && prof != nil {
@@ -405,7 +443,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		}
 	}
 
-	out.Text = formatStatuslineText(out, loopActive, stopReason, trunk, hasThru, now)
+	out.Text = formatStatuslineText(out, loopActive, stopReason, hasThru, now)
 	return out, nil
 }
 
@@ -561,61 +599,94 @@ func readBlockedInQueueItems(r *store.Reader, itemIDs []string) (map[string]bool
 	return out, nil
 }
 
-// readStatuslineTrunk determines the latest trunk health (green/red) and its timestamp
-// using bounded ORDER BY seq DESC LIMIT queries on the events(kind, seq) index.
-func readStatuslineTrunk(r *store.Reader) (statuslineTrunk, error) {
-	var faultSeq, faultTS int64
-	if err := r.QueryRow(`SELECT seq, ts FROM events WHERE kind = 'drain.heavy-fault' ORDER BY seq DESC LIMIT 1`).Scan(&faultSeq, &faultTS); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
-		return statuslineTrunk{}, err
+// readStatuslineCutoffStarvation reads the planner's latest transition. Blocker updates
+// retain the first sample's timestamp, so sequence breaks ties between those updates.
+func readStatuslineCutoffStarvation(ctx context.Context, storePath, cutoff string, now time.Time) (*statuslineStarvation, error) {
+	db, ok, err := telemetry.OpenReadOnly(ctx, telemetryDBPath(storePath))
+	if err != nil || !ok {
+		return nil, err
 	}
+	defer db.Close()
+	var kind, raw string
+	err = db.QueryRowContext(ctx, `SELECT kind, payload FROM telemetry_samples
+		WHERE kind IN ('drain.cutoff-stalled', 'drain.cutoff-stalled-cleared') AND ts <= ?
+		ORDER BY ts DESC, seq DESC LIMIT 1`, now.UnixMilli()).Scan(&kind, &raw)
+	if errors.Is(err, sql.ErrNoRows) || isMissingTable(err) {
+		return nil, nil
+	}
+	if err != nil || kind != "drain.cutoff-stalled" {
+		return nil, err
+	}
+	var sample struct {
+		statuslineStarvation
+		LoopRunning int `json:"loop_running"`
+	}
+	if err := json.Unmarshal([]byte(raw), &sample); err != nil {
+		return nil, err
+	}
+	if sample.Cutoff != cutoff || sample.LoopRunning != 0 || sample.LoopReady != 0 || sample.StuckHeld <= 0 {
+		return nil, nil
+	}
+	return &sample.statuslineStarvation, nil
+}
 
-	var clearedSeq, clearedTS int64
-	if err := r.QueryRow(`SELECT seq, ts FROM events WHERE kind = 'drain.heavy-fault-cleared' ORDER BY seq DESC LIMIT 1`).Scan(&clearedSeq, &clearedTS); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
-		return statuslineTrunk{}, err
-	}
-
-	var progressSeq, progressTS int64
-	var progressOutcome string
-	rows, err := r.Query(`SELECT seq, ts, payload FROM events WHERE kind = 'drain.heavy-progress' ORDER BY seq DESC LIMIT 10`)
-	if err != nil && !isMissingTable(err) {
-		return statuslineTrunk{}, err
-	}
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var seq, ts int64
-			var raw string
-			if err := rows.Scan(&seq, &ts, &raw); err != nil {
-				return statuslineTrunk{}, err
-			}
-			var p struct {
-				Phase   string `json:"phase"`
-				Outcome string `json:"outcome"`
-			}
-			if json.Unmarshal([]byte(raw), &p) == nil && p.Phase == "ended" && (p.Outcome == "green" || p.Outcome == "red") {
-				progressSeq, progressTS, progressOutcome = seq, ts, p.Outcome
-				break
-			}
+// readStatuslineTrunk keeps proof results, run boundaries and infrastructure
+// faults separate. Filter for lifecycle events before LIMIT so check progress
+// cannot push a proof or a run's start out of the result.
+func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, error) {
+	const progress = `SELECT seq, ts, COALESCE(json_extract(payload, '$.tip_sha'), ''),
+		json_extract(payload, '$.phase'), COALESCE(json_extract(payload, '$.outcome'), '')
+		FROM events WHERE kind = 'drain.heavy-progress' AND ts <= ? AND `
+	const phase = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$.phase') END`
+	const latest = ` ORDER BY seq DESC LIMIT 1`
+	isAbsent := func(err error) bool { return errors.Is(err, sql.ErrNoRows) || isMissingTable(err) }
+	readProgress := func(filter string) (int64, string, *statuslineProof, error) {
+		var seq int64
+		var phase string
+		var proof statuslineProof
+		err := r.QueryRow(progress+filter+latest, now.UnixMilli()).Scan(&seq, &proof.SinceMS, &proof.TipSHA, &phase, &proof.Outcome)
+		if isAbsent(err) {
+			return 0, "", nil, nil
 		}
-		if err := rows.Err(); err != nil {
-			return statuslineTrunk{}, err
-		}
+		return seq, phase, &proof, err
 	}
 
-	// Determine whether trunk is currently red or green from the newest terminal signal.
-	if faultSeq > 0 && faultSeq > clearedSeq && (progressOutcome != "green" || faultSeq > progressSeq) {
-		return statuslineTrunk{State: "red", SinceMS: faultTS}, nil
+	proofSeq, _, lastProof, err := readProgress(phase + ` = 'ended' AND
+		CASE WHEN json_valid(payload) THEN json_extract(payload, '$.outcome') END IN ('red', 'green')`)
+	if err != nil {
+		return nil, err
 	}
-	if progressOutcome == "red" && progressSeq > clearedSeq {
-		return statuslineTrunk{State: "red", SinceMS: progressTS}, nil
+	_, boundary, currentRun, err := readProgress(phase + ` IN ('started', 'ended')`)
+	if err != nil {
+		return nil, err
 	}
-	if progressOutcome == "green" && progressSeq >= clearedSeq {
-		return statuslineTrunk{State: "green", SinceMS: progressTS}, nil
+	if boundary != "started" {
+		currentRun = nil
 	}
-	if clearedSeq > 0 {
-		return statuslineTrunk{State: "green", SinceMS: clearedTS}, nil
+
+	var faultSeq int64
+	var fault statuslineHeavyFault
+	err = r.QueryRow(`SELECT seq, ts, COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.tip_sha') END, object_id, '')
+		FROM events WHERE kind = 'drain.heavy-fault' AND ts <= ?`+latest, now.UnixMilli()).Scan(&faultSeq, &fault.SinceMS, &fault.TipSHA)
+	if err != nil && !isAbsent(err) {
+		return nil, err
 	}
-	return statuslineTrunk{}, nil
+	var lastFault *statuslineHeavyFault
+	if faultSeq > 0 {
+		var clearedSeq int64
+		err := r.QueryRow(`SELECT seq FROM events WHERE kind = 'drain.heavy-fault-cleared' AND ts <= ?`+latest, now.UnixMilli()).Scan(&clearedSeq)
+		if err != nil && !isAbsent(err) {
+			return nil, err
+		}
+		if faultSeq > clearedSeq {
+			fault.Stale = proofSeq > faultSeq
+			lastFault = &fault
+		}
+	}
+	if lastProof == nil && currentRun == nil && lastFault == nil {
+		return nil, nil
+	}
+	return &statuslineTrunk{LastProof: lastProof, CurrentRun: currentRun, Fault: lastFault}, nil
 }
 
 func statuslineQueuedCount(p statuslinePayload) string {
@@ -631,7 +702,7 @@ func statuslineQueuedCount(p statuslinePayload) string {
 	return fmt.Sprintf("%d queued", p.Queued)
 }
 
-func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, trunk statuslineTrunk, hasThru bool, now time.Time) string {
+func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, hasThru bool, now time.Time) string {
 	var parts []string
 
 	if !loopActive && p.RunningLanes == 0 {
@@ -683,12 +754,30 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	if p.Blocked > 0 {
 		parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
 	}
-	if trunk.State != "" {
-		if trunk.SinceMS > 0 {
-			age := now.Sub(time.UnixMilli(trunk.SinceMS))
-			parts = append(parts, fmt.Sprintf("%s %s", trunk.State, formatCompactAge(age)))
-		} else {
-			parts = append(parts, trunk.State)
+	if p.Starvation != nil {
+		starved := fmt.Sprintf("starved: %d ready, %d held", p.Starvation.LoopReady, p.Starvation.StuckHeld)
+		if p.Starvation.Cutoff != "" {
+			starved += " above " + p.Starvation.Cutoff
+		}
+		if len(p.Starvation.StuckHeldIDs) > 0 {
+			starved += " (" + strings.Join(p.Starvation.StuckHeldIDs, ", ") + ")"
+		}
+		parts = append(parts, starved)
+	}
+	if p.Trunk != nil {
+		age := func(ms int64) string { return formatCompactAge(now.Sub(time.UnixMilli(ms))) }
+		if proof := p.Trunk.LastProof; proof != nil {
+			parts = append(parts, fmt.Sprintf("%s %s (last proof%s)", proof.Outcome, age(proof.SinceMS), statuslineProofTip(proof.TipSHA)))
+		}
+		if run := p.Trunk.CurrentRun; run != nil {
+			parts = append(parts, fmt.Sprintf("proof running%s %s", statuslineProofTip(run.TipSHA), age(run.SinceMS)))
+		}
+		if fault := p.Trunk.Fault; fault != nil {
+			label := "heavy fault"
+			if fault.Stale {
+				label = "stale heavy fault"
+			}
+			parts = append(parts, fmt.Sprintf("%s%s %s", label, statuslineProofTip(fault.TipSHA), age(fault.SinceMS)))
 		}
 	}
 	if hasThru {
@@ -712,6 +801,13 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, formatAlarmBadge(p.Alarms))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func statuslineProofTip(sha string) string {
+	if sha == "" {
+		return ""
+	}
+	return " " + sha[:min(len(sha), 8)]
 }
 
 func formatStatuslineSystemCPU(busyPct, idleGapPct *float64) string {
@@ -784,11 +880,11 @@ func styleStatuslineText(text string) string {
 	segs := strings.Split(text, " · ")
 	for i, seg := range segs {
 		switch {
-		case seg == "red" || strings.HasPrefix(seg, "red "):
+		case seg == "red" || strings.HasPrefix(seg, "red ") || strings.HasPrefix(seg, "heavy fault "):
 			segs[i] = ansiPaint(ansiRed, seg)
 		case seg == "green" || strings.HasPrefix(seg, "green "):
 			segs[i] = ansiPaint(ansiGreen, seg)
-		case seg == "tillr paused" || strings.HasPrefix(seg, "fallback: "):
+		case seg == "tillr paused" || strings.HasPrefix(seg, "fallback: ") || strings.HasPrefix(seg, "starved: "):
 			segs[i] = ansiPaint(ansiYellow, seg)
 		case strings.HasPrefix(seg, "⚠ "):
 			segs[i] = ansiPaint(ansiYellow, seg)

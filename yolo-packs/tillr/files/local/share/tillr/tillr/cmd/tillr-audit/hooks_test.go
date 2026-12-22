@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/loops"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 type hookBlockPayload struct {
@@ -70,7 +72,19 @@ func TestClaudeCodeHookAdapter(t *testing.T) {
 		t.Fatalf("claude hook with no active cycle failed: %v\n%s", err, string(out))
 	}
 
-	// 2. Start a periodic-checkin cycle with unmet checkpoints -> hook must exit 2 with structured block JSON.
+	// 2. Seed a green trunk proof and start a periodic-checkin cycle with unmet checkpoints -> hook must exit 2 with structured block JSON.
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES (1,1,'drain.heavy-progress','trunk','main','{"phase":"ended","outcome":"green","tip_sha":"tip-green"}')`)
+		return err
+	}); err != nil {
+		t.Fatalf("seeding green proof: %v", err)
+	}
+	_ = s.Close()
+
 	startedRaw := mustRunAudit(t, auditBin, "start", "--store", storePath, "--loop", "periodic-checkin", "--loops-dir", loopsDir, "--json")
 	var cycle loops.Cycle
 	if err := json.Unmarshal([]byte(startedRaw), &cycle); err != nil {
@@ -86,7 +100,7 @@ func TestClaudeCodeHookAdapter(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		t.Fatalf("expected claude hook to refuse unmet periodic-checkin cycle, got exit 0")
 	}
@@ -108,7 +122,7 @@ func TestClaudeCodeHookAdapter(t *testing.T) {
 	mustRunAudit(t, auditBin, "record", "--store", storePath, "--cycle", cycle.CycleID, "--kind", "stratified_cpu_metrics",
 		"--payload", `{"code_p50_ms":10000,"code_p90_ms":20000,"doc_p50_ms":1500,"over_budget_rate":0.02,"goodput":0.95}`)
 	mustRunAudit(t, auditBin, "record", "--store", storePath, "--cycle", cycle.CycleID, "--kind", "priority_cork_audit",
-		"--payload", `{"top_items_checked":5,"corks_found":0,"actions_taken":[]}`)
+		"--payload", `{"snapshot":{"watermark":1,"watch_watermark":0,"proof_state":"green","proof_tip":"tip-green","top_held_ids":[],"ordinary":{"target":-1,"running":0,"ready":0,"held":0,"blocked":0,"top_ready_id":""},"express":{"target":-1,"running":0,"ready":0,"held":0,"blocked":0,"top_ready_id":""},"unsettled_alerts":[]},"verdict":"healthy","findings":{},"action":{"kind":"audit","subject":"drain-health","name":"audited proof and idle queue"}}`)
 	mustRunAudit(t, auditBin, "record", "--store", storePath, "--cycle", cycle.CycleID, "--kind", "timer_rearmed",
 		"--payload", `{"timer_name":"attended-drain-checkin-30m","next_due_at":"2099-01-01T00:00:00Z"}`)
 

@@ -71,14 +71,14 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 		"over_budget_rate": 0.05,
 		"goodput": 0.91
 	}`)
-	validCorks := json.RawMessage(`{
-		"top_items_checked": 6,
-		"corks_found": 1,
-		"actions_taken": ["retried false waiting_on=owner on item-abc"]
-	}`)
+	validCorks := func(t *testing.T, s *store.Store) json.RawMessage {
+		t.Helper()
+		return checkinReport(t, s, "healthy", map[string]string{}, checkinAction{Kind: "audit", Subject: "drain-health", Name: "audited proof and idle queue"})
+	}
 	t.Run("passes when all mechanical checkpoints are satisfied", func(t *testing.T) {
 		t.Parallel()
 		s := openTestStore(t)
+		seedCheckinSQL(t, s, `INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(1,'drain.heavy-progress','trunk','main','{"phase":"ended","outcome":"green","tip_sha":"tip-a"}')`)
 		cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{"coordinator_session_id":"whale-coord-1"}`), now)
 		if err != nil {
 			t.Fatalf("StartCycle: %v", err)
@@ -86,7 +86,7 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 		for kind, payload := range map[string]json.RawMessage{
 			"subagent_run":           validSubagent,
 			"stratified_cpu_metrics": validCPU,
-			"priority_cork_audit":    validCorks,
+			"priority_cork_audit":    validCorks(t, s),
 		} {
 			if _, err := RecordEvidence(ctx, s, cycle.CycleID, kind, payload, now.Add(time.Minute)); err != nil {
 				t.Fatalf("RecordEvidence(%s): %v", kind, err)
@@ -170,17 +170,6 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 			omitKind:    "priority_cork_audit",
 			wantFailure: "evidence.priority_cork_audit",
 		},
-		{
-			name: "priority_cork_audit found corks with empty actions_taken",
-			override: map[string]json.RawMessage{
-				"priority_cork_audit": json.RawMessage(`{
-					"top_items_checked": 5,
-					"corks_found": 2,
-					"actions_taken": []
-				}`),
-			},
-			wantFailure: "corks-audited",
-		},
 	}
 
 	for _, tc := range refusalCases {
@@ -188,6 +177,7 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := openTestStore(t)
+			seedCheckinSQL(t, s, `INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(1,'drain.heavy-progress','trunk','main','{"phase":"ended","outcome":"green","tip_sha":"tip-a"}')`)
 			cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{"coordinator_session_id":"whale-coord-1"}`), now)
 			if err != nil {
 				t.Fatalf("StartCycle: %v", err)
@@ -195,7 +185,7 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 			evidence := map[string]json.RawMessage{
 				"subagent_run":           validSubagent,
 				"stratified_cpu_metrics": validCPU,
-				"priority_cork_audit":    validCorks,
+				"priority_cork_audit":    validCorks(t, s),
 			}
 			if tc.omitKind != "" {
 				delete(evidence, tc.omitKind)
@@ -408,15 +398,9 @@ func TestWatchAlertResponseConfigAndCheckpoints(t *testing.T) {
 		s := openTestStore(t)
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`
-				CREATE TABLE IF NOT EXISTS alert_episodes (
-					alert_id TEXT PRIMARY KEY,
-					rule_id TEXT NOT NULL,
-					state TEXT NOT NULL,
-					settlement_state TEXT,
-					tracking_item_id TEXT
-				);
-				INSERT INTO alert_episodes(alert_id, rule_id, state, settlement_state, tracking_item_id)
-				VALUES ('alert-db-1', 'drain-item-fault', 'open', 'uninvestigated', NULL);
+                INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity,
+                    condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json)
+                VALUES ('alert-db-1', 'drain-item-fault', 'item-db-1', 1, 'open', 'warning', 'fault', 1, 1, 1, 1, '{}');
 			`)
 			return err
 		}); err != nil {

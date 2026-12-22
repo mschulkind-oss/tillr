@@ -85,3 +85,24 @@ func TestPlanDutyRestart(t *testing.T) {
 		t.Fatalf("replay mismatch: %s != %s", aj, bj)
 	}
 }
+
+func TestPlanKeepsOlderBacklogPressureWhenRankedBlockerAdvances(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	advance := now.Add(-time.Minute)
+	in := Input{
+		Definition: Definition{Responsibility: "drain-health", Responder: "operator-session", Cadence: 5 * time.Minute},
+		Now:        now, ResponderAttached: true, LastProgress: now,
+		Facts: []Fact{
+			{Subject: "top", Rank: "01", ActionableAt: now.Add(-10 * time.Minute), LastAdvance: advance, priority: starvedAdmission},
+			{Subject: "oldest", Rank: "02", ActionableAt: now.Add(-30 * time.Minute), priority: starvedAdmission},
+		},
+	}
+	got, err := Plan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Decision != Escalate || got.Payload.ActionableAge != 30*time.Minute || got.Payload.OldestSubject != "oldest" ||
+		got.Payload.Blocker != "top" || got.Payload.BlockerAge != time.Minute || got.Payload.LastAdvance == nil || !got.Payload.LastAdvance.Equal(advance) {
+		t.Fatalf("coalesced pressure: %+v", got)
+	}
+}

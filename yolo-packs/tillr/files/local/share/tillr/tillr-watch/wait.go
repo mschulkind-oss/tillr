@@ -24,6 +24,7 @@ import (
 )
 
 const (
+	dutyDeliveredKind = "whale.duty.delivered"
 	busyRetryDelay    = 50 * time.Millisecond
 	maxBusyRetryDelay = 500 * time.Millisecond
 	// waitStoreErrorCode is the exit code when tillr watch wait stops on a
@@ -188,6 +189,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	tick := false
 	checkedDelivery := false
 	var lastNotices []watch.Notice
+	var lastDuties []dutyHandoff
 	for {
 		if bw.stale() {
 			return 0, &reexecBuildError{installedPath: bw.installedPath}
@@ -247,18 +249,35 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				lastStamp = currentStamp
 			}
 		}
-		notices := lastNotices
+		notices, duties := lastNotices, lastDuties
 		if changed || !checkedDelivery {
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 				var err error
+				var through int64
+				if e.Store != nil {
+					duties, through, err = pendingDutyHandoffs(ctx, e.Store, opts.owner)
+					if err != nil {
+						return err
+					}
+				}
 				notices, err = e.Pending(ctx, opts.owner)
+				// The shared cursor must not confirm an alert read after the
+				// duty snapshot: a duty committed in between may be unseen.
+				if e.Store != nil {
+					for i, n := range notices {
+						if n.Seq > through {
+							notices = notices[:i]
+							break
+						}
+					}
+				}
 				return err
 			}); timedOut {
 				return timeoutWait(out, opts)
 			} else if err != nil {
 				return waitStoreFailure(ctx, err)
 			}
-			lastNotices = notices
+			lastNotices, lastDuties = notices, duties
 		}
 		var reminders []watch.UnsettledReminder
 		if !opts.noReminders && (changed || !checkedDelivery || (tick && opts.unsettledRemindAfter > 0)) {
@@ -273,7 +292,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			}
 		}
 		checkedDelivery = true
-		current := make(map[int64]bool, len(notices))
+		current := make(map[int64]bool, len(notices)+len(duties))
 		newNotice := false
 		for _, n := range notices {
 			current[n.Seq] = true
@@ -281,10 +300,22 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				newNotice = true
 			}
 		}
-		if len(notices) > 0 || len(reminders) > 0 {
+		var newDuties []dutyHandoff
+		for _, d := range duties {
+			current[d.Seq] = true
+			if !opts.follow || !printed[d.Seq] {
+				newDuties = append(newDuties, d)
+				newNotice = true
+			}
+		}
+		pending := len(notices) + len(duties)
+		if pending > 0 || len(reminders) > 0 {
 			var through int64
 			if len(notices) > 0 {
 				through = notices[len(notices)-1].Seq
+			}
+			if len(duties) > 0 {
+				through = max(through, duties[len(duties)-1].Seq)
 			}
 			if !opts.follow || newNotice || len(reminders) > 0 {
 				rearmThrough := through
@@ -304,10 +335,10 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				// Record only complete output. If a follow-mode confirmation races
 				// this commit, the notice stays pending and the next marker prompts
 				// another confirmation.
-				if err := printNoticesAndReminders(out, opts, notices, reminders, through, rearmThrough); err != nil {
+				if err := printNoticesAndReminders(out, opts, notices, newDuties, reminders, through, rearmThrough); err != nil {
 					return record.ExitExternal, err
 				}
-				if len(notices) > 0 {
+				if through > 0 {
 					if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 						return e.Shown(ctx, opts.owner, through)
 					}); timedOut {
@@ -333,8 +364,8 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				if !opts.follow {
 					return 0, nil
 				}
-			} else if tick && len(notices) > 0 {
-				if _, err := fmt.Fprintf(out, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through); err != nil {
+			} else if tick && pending > 0 {
+				if _, err := fmt.Fprintf(out, "%s %d pending, through_seq %d\n", opts.noticeHeader(), pending, through); err != nil {
 					return record.ExitExternal, err
 				}
 			}
@@ -410,7 +441,7 @@ func collectWatchedKinds(rules []watch.Rule) map[string]bool {
 }
 
 func isRelevantEventKind(kind string, watchedKinds map[string]bool) bool {
-	if watchedKinds[kind] {
+	if kind == dutyDeliveredKind || watchedKinds[kind] {
 		return true
 	}
 	return strings.HasPrefix(kind, "watch.") ||
@@ -900,10 +931,54 @@ func printEscalationHeader(buf *bytes.Buffer, esc *watch.EscalationPayload) {
 	}
 }
 
-func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
+type dutyHandoff struct {
+	Seq        int64  `json:"-"`
+	Decision   string `json:"decision"`
+	Completion string `json:"completion"`
+	Payload    struct {
+		Responsibility string `json:"responsibility"`
+		OldestSubject  string `json:"oldest_subject"`
+		Count          int    `json:"count"`
+		NextAction     string `json:"next_action"`
+	} `json:"payload"`
+}
+
+func pendingDutyHandoffs(ctx context.Context, s *store.Store, owner string) ([]dutyHandoff, int64, error) {
+	var handoffs []dutyHandoff
+	var through int64
+	err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		through, err = rd.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		rows, err := rd.Query(`SELECT seq,payload FROM events WHERE kind=?
+			AND seq > COALESCE((SELECT seen_seq FROM foreground_delivery WHERE owner_handle=?),0)
+			AND json_extract(payload,'$.recipient')=? ORDER BY seq`, dutyDeliveredKind, owner, owner)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d dutyHandoff
+			var raw []byte
+			if err := rows.Scan(&d.Seq, &raw); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &d); err != nil {
+				return err
+			}
+			handoffs = append(handoffs, d)
+		}
+		return rows.Err()
+	})
+	return handoffs, through, err
+}
+
+func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, duties []dutyHandoff, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
 	var buf bytes.Buffer
-	if len(notices) > 0 {
-		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through)
+	if pending := len(notices) + len(duties); pending > 0 {
+		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), pending, through)
 		for _, n := range notices {
 			b := n.Bundle
 			fmt.Fprintf(&buf, "[alert %s %s %s, %s] %s\n", n.AlertID, b.RuleID, b.Subject, b.Severity, b.Guidance.Summary)
@@ -912,6 +987,13 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 			printBundleGuidance(&buf, b)
 			printAlertActions(&buf, opts, n.AlertID)
 		}
+	}
+	for _, d := range duties {
+		fmt.Fprintf(&buf, "[duty %s %s] subject=%q outstanding=%d\n", d.Payload.Responsibility, d.Decision, d.Payload.OldestSubject, d.Payload.Count)
+		if d.Payload.NextAction != "" {
+			fmt.Fprintf(&buf, "  next action: %s\n", d.Payload.NextAction)
+		}
+		fmt.Fprintf(&buf, "  brief: %s\n  completion: %s\n", watch.BriefPointerCommand, d.Completion)
 	}
 	if len(reminders) > 0 {
 		fmt.Fprintf(&buf, "%s %d unsettled reminder(s)\n", opts.unsettledHeader(), len(reminders))
