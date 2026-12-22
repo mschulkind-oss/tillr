@@ -149,19 +149,67 @@ type desiredFile struct {
 	perm fs.FileMode
 }
 
-func listLiveFiles(root, sourceRel string, skip func(rel string) bool) ([]liveEntry, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", sourceRel)
+// syncFileIndex is the repository file list of the Sync run in progress. Each module mirror
+// filters it by prefix instead of spawning its own git ls-files, which dominated pack-sync's
+// wall time. It is nil outside Sync, so direct callers keep listing per source directory.
+var syncFileIndex *fileIndex
+
+type fileIndex struct {
+	root   string
+	loaded bool
+	files  []string
+}
+
+func gitListFiles(root, pathspec string) ([]string, error) {
+	args := []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}
+	if pathspec != "" {
+		args = append(args, "--", pathspec)
+	}
+	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	var live []liveEntry
+	var files []string
 	for _, raw := range bytes.Split(out, []byte{0}) {
-		if len(raw) == 0 {
-			continue
+		if len(raw) > 0 {
+			files = append(files, string(raw))
 		}
-		p := string(raw)
+	}
+	return files, nil
+}
+
+// listedUnder returns the indexed paths equal to sourceRel or inside it.
+func listedUnder(files []string, sourceRel string) []string {
+	var under []string
+	for _, p := range files {
+		if p == sourceRel || strings.HasPrefix(p, sourceRel+"/") {
+			under = append(under, p)
+		}
+	}
+	return under
+}
+
+func listLiveFiles(root, sourceRel string, skip func(rel string) bool) ([]liveEntry, error) {
+	var names []string
+	if idx := syncFileIndex; idx != nil && idx.root == root {
+		if !idx.loaded {
+			all, err := gitListFiles(root, "")
+			if err != nil {
+				return nil, err
+			}
+			idx.files, idx.loaded = all, true
+		}
+		names = listedUnder(idx.files, sourceRel)
+	} else {
+		var err error
+		if names, err = gitListFiles(root, sourceRel); err != nil {
+			return nil, err
+		}
+	}
+	var live []liveEntry
+	for _, p := range names {
 		if skip != nil && skip(p) {
 			continue
 		}
@@ -1056,6 +1104,8 @@ func Sync(root string, modules []string, stdout, stderr io.Writer) int {
 	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
 		absRoot = resolved
 	}
+	syncFileIndex = &fileIndex{root: absRoot}
+	defer func() { syncFileIndex = nil }()
 
 	if len(modules) == 0 {
 		modules = append(append([]string(nil), Shipped...), LoopModule, WorkflowsMount, StatemapModule)
