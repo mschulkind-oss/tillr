@@ -3,22 +3,23 @@ title: "Who made the decisions recorded in the tillr designs, and which of them 
 status: in-review
 stage: DESIGN
 tags: [tillr, review, provenance, decisions, design]
-summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the two questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
-next: "The owner answers the two remaining open questions (OQ-PR10 and OQ-PR19); OQ-PR11, OQ-PR15, OQ-PR16, and OQ-PR18 were settled on 2026-12-09 (and OQ-PR6, OQ-PR7, and OQ-PR9 on 2026-12-07). All prior settled work owned by this document - including the Section 6 provenance gate check (D-PR3, built in 6564b02d and migrated to sh/awk in fb8301ab and 91d695b5) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) - is built; OQ-PR16 requires removing unruled Observatory write modifications."
+summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the one question of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
+next: "The owner answers OQ-PR10, the one remaining question. OQ-PR19 was settled on 2026-12-19: a repeat-retry circuit breaker goes to the whale, not the owner. The ledger tracks the still-unbuilt consequences of settled rulings OQ-PR9, OQ-PR15, OQ-PR16, OQ-PR18, and OQ-PR19."
 depends-on:
   - ../design/tillr-queue-mirrors-designs.md
 ---
 
 # Who made the decisions recorded in the tillr designs, and which of them the owner should now rule on
 
-**Status:** Awaiting the owner's rulings on two open questions. Twenty are settled in
-[the ledger](#decision-ledger), whose Built column says what each ruling still owes. All
-prior settled work owned by this document is built: the [Section 6](#6-how-this-stops-happening)
-provenance check (`D-PR3`) runs in [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh)
-and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) (`fb8301ab`, `91d695b5`,
-migrated from [`tools/gate/provenance.go`](../../tools/gate/provenance.go) in `6564b02d`, which
-remains intact as the `repo-gate provenance` Go subcommand), and `[prose] rewrite = true` is
-removed from `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`).
+**Status:** Awaiting the owner's ruling on one open question, [OQ-PR10](#OQ-PR10).
+Twenty-one owner rulings are settled in [the ledger](#decision-ledger), whose Built column says
+what each ruling still owes. The [Section 6](#6-how-this-stops-happening) provenance check
+(`D-PR3`) runs in [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and
+[`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) (`fb8301ab`, `91d695b5`, migrated
+from [`tools/gate/provenance.go`](../../tools/gate/provenance.go) in `6564b02d`, which remains
+intact as the `repo-gate provenance` Go subcommand), and `[prose] rewrite = true` is removed from
+`.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`). Several later settled rulings still have
+explicit work owed.
 
 > **In short.** A review of 380 recorded decisions in the tillr designs found 303 that carry
 > no words of the owner's, 64 of them of high significance. This page puts the ones that
@@ -28,17 +29,19 @@ removed from `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`).
 **Why it matters.** A decision that changes the owner's documents, repository, spend, models
 or what the owner sees is the owner's to make. Several were made by agents and built on.
 
-**The shape.** [Two open questions](#2-questions-for-the-owner), hardest to undo first;
-then [the rule from here on](#6-how-this-stops-happening).
+**The shape.** [One open question](#2-questions-for-the-owner), then the
+[settled repeat-stall ruling](#OQ-PR19) and [the rule from here on](#6-how-this-stops-happening).
 
 **Cost.** Reading time. An answer that keeps today's behavior costs nothing more; one that
 changes it becomes work.
 
 **Start at:** [OQ-PR10](#OQ-PR10).
 
-**Needs your ruling:** [OQ-PR10](#OQ-PR10), [OQ-PR19](#OQ-PR19) (plus the
-designer's decisions `D-PR1` to `D-PR4` in [the ledger](#decision-ledger), which the owner may
-overturn). ([OQ-PR6](#OQ-PR6), [OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled on 2026-12-07; [OQ-PR11](#OQ-PR11), [OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), and [OQ-PR18](#OQ-PR18) were settled on 2026-12-09.)
+**Needs your ruling:** [OQ-PR10](#OQ-PR10) (plus the designer's decisions `D-PR1` to
+`D-PR4` in [the ledger](#decision-ledger), which the owner may overturn). [OQ-PR6](#OQ-PR6),
+[OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled on 2026-12-07; [OQ-PR11](#OQ-PR11),
+[OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), and [OQ-PR18](#OQ-PR18) on 2026-12-09; and
+[OQ-PR19](#OQ-PR19) on 2026-12-19.
 
 **Reads with:** [the queue mirrors the roadmap's designs](../design/tillr-queue-mirrors-designs.md),
 whose [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1) settles the hidden item
@@ -76,9 +79,9 @@ another agent wrote, or the fact that the code already did it.
 ## 2. Questions for the owner
 
 Each question states one situation: what you do, what tillr does today, and the choice that
-leaves. They are ordered by how much is built on each and how hard it is to undo, hardest
-first. Under [OQ-PR22](#OQ-PR22), a question that a dated quotation of yours answers is
-closed on that quote, and any other stays open.
+leaves. Under [OQ-PR22](#OQ-PR22), a question that a dated quotation of yours answers is closed
+on that quote, and any other stays open. The open question is listed first; the settled
+second-stall question remains as the provenance record that releases its dependent work.
 
 **Asked elsewhere, so not asked here:** the hidden item comment in documents
 ([OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1)), and the pack's second copy of
@@ -104,27 +107,27 @@ every tillr program ([OQ-SH2](../design/tillr-selfhosted-build.md#OQ-SH2)).
 
    > _(empty - fill in when decided)_
 
-2. 💬 **OQ-PR19: When a check hangs a second time, should the work be handed to you?**
+2. <a id="OQ-PR19"></a>**OQ-PR19: A second check stall goes to the whale, not the owner. (settled 2026-12-19)**
 
-   You ruled that a time budget is a target and only a stall ends a check: "target budgets,
-   watch for stalls, but don't let 'load is high' cause failures that would otherwise finish
-   just fine" (2026-11-17). That did not say what happens after a stall. An agent chose it:
-   the check runs once more, and a second stall on the same work hands the work to you
-   ("second stall on head tree" in
-   [`gate_stall.go`](../../tools/tillr-drain/drain/gate_stall.go)).
+   The owner had ruled that a time budget is a target and only a stall ends a check. The
+   earlier loop behavior ran the check once more and handed a second stall to the owner. The
+   owner's later circuit-breaker ruling settles the missing policy: the repeat-stall boundary
+   may trigger an intervention, but that intervention must resolve the operational fault
+   without waiting for the owner.
 
-   - **A - Restarted, never counted.** A stalled check is restarted while its cause is
-     diagnosed and fixed, and reaches you only when an agent raises an objection that names
-     you. A check that keeps stalling keeps spending until the cause is fixed.
-   - **B - Twice, then you.** As today.
+   **Owner ruling (2026-12-19):**
 
-   <!-- vantage: question id=OQ-PR19 leaning="A: a second hang is a tool or check fault for an agent to diagnose rather than a stop count for you, while the stall threshold stays as engineering detail." -->
+   > "Not sure what decisions you're asking me before, but in general, yes, circuit breakers
+   > for unmitigated spend are a great thing, but it doesn't have to go back to me, the
+   > owner, to figure out how to proceed. Like, it should be obvious. Either the judge is
+   > being crazy and we need to overrule something, we need to land. And manually, we need to
+   > retry, or we need to split and retry. One of those is gonna get through it, and I want
+   > you to do that without waiting for me. I never add anything useful to these situations."
 
-   _Leaning:_ A: a second hang is a tool or check fault for an agent to diagnose rather than a stop count for you, while the stall threshold stays as engineering detail.
-
-   **Answer:**
-
-   > _(empty - fill in when decided)_
+   This rejects Option B's owner handoff. It refines Option A: diagnosis and repair are bounded
+   by the circuit breaker; the whale, not an indefinite retry loop or the owner, chooses how
+   to overrule, land, retry, or split. The stall threshold remains engineering detail. The
+   standing form of this ruling is [Operating Rulings Section 1.9](../reference/operating-rulings.md#19-spend-circuit-breakers-route-to-the-whale-not-the-owner).
 
 ## 6. How this stops happening
 
@@ -173,8 +176,8 @@ guarded by [`tools/gate/provenance_test.go`](../../tools/gate/provenance_test.go
 turning off `[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`), and the sync
 and planner rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
 ([per-step question holds](../reference/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
-`d1d56756`, `99bdb8cb`). Nothing else in this document waits to be built until the owner
-answers one of the remaining open questions (beyond syncing
+`d1d56756`, `99bdb8cb`). The Built column still names the settled work that is not yet
+complete; only [OQ-PR10](#OQ-PR10) waits for a new owner ruling (beyond syncing
 [`docs/reference/gate-check-rules.md`](../reference/gate-check-rules.md) to name the `sh`/`awk`
 check files alongside `tools/gate/provenance.go`).
 
@@ -201,6 +204,7 @@ check files alongside `tools/gate/provenance.go`).
 | <a id="OQ-PR16"></a>[OQ-PR16](#OQ-PR16) | **Owner ruling:** Keep the Observatory web page read-only for now and remove unruled write modifications that snuck in: *"let's keep it readonly for now. rwemove any modifications that snuck in."* | 2026-12-09 | [Section 2](#2-questions-for-the-owner) | No (remove unruled `--write` / queue-mutation endpoints from `tools/tillr-view`) |
 | OQ-PR17 | **Owner ruling:** An agent judges as the judging step of the work's flow, with that step's instructions and references; no permission is issued to it and nothing about it expires: *"It's not a temporary grant. It's not a thing that will change on a whim. It's encoded for a purpose. ... here is the flow. There is a judge at this point, and they judge based on this."* | 2026-11-20 | [The judge design](../reference/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow) | Yes for intake: a verdict that cites a grant is rejected as `grant-retired` in [`verdict.go`](../../tools/tillr-item/item/verdict.go) |
 | <a id="OQ-PR18"></a>[OQ-PR18](#OQ-PR18) | **Owner ruling:** No hard default run time limit; pair unbounded runs with alarms and check-ins: *"no limit, but alarms and checkins"* | 2026-12-09 | [Run wall ruling](../reference/run-wall-ruling.md) | Partly (confirm alarms and check-ins cover long-running sessions without hard kills) |
+| [OQ-PR19](#OQ-PR19) | **Owner ruling (closed on the 2026-12-19 circuit-breaker ruling in [Operating Rulings Section 1.9](../reference/operating-rulings.md#19-spend-circuit-breakers-route-to-the-whale-not-the-owner)):** A second/repeated check stall is a repeat-retry circuit breaker, so it routes to the whale rather than the owner; the whale resolves it without waiting by overruling, landing, retrying, or splitting and retrying: *"Not sure what decisions you're asking me before, but in general, yes, circuit breakers for unmitigated spend are a great thing, but it doesn't have to go back to me, the owner, to figure out how to proceed. Like, it should be obvious. Either the judge is being crazy and we need to overrule something, we need to land. And manually, we need to retry, or we need to split and retry. One of those is gonna get through it, and I want you to do that without waiting for me. I never add anything useful to these situations."* | 2026-12-19 | [Section 2](#2-questions-for-the-owner) | No (replace the current second-stall owner handoff with the whale circuit-breaker route; tracked in the [`tillr-fallback-inventory`](../design/tillr-fallback-inventory.md) task for `D7`) |
 | OQ-PR20 | **Owner ruling (closed under [OQ-PR22](#OQ-PR22) on the owner's ruling of [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)):** There is no cap on landings while a check is failing on the trunk; work that does not touch what the failing check reads keeps landing, and work that touches it waits for the repair. The owner asked *"why does a red check hold a queue?"* and took the stated leaning: *"C, weakly: it lets through exactly the items that cannot have made the red worse, so nothing is hidden and no 20-landing stop is needed; it is weak because a red on one of the eight whole-tree checks still holds the queue, and only B moves it then."* | 2026-11-18 | [Graph is the path](../design/tillr-graph-is-the-path.md#OQ-GP7) | Yes, as a drain rule (`pass-inherited`, `trunk-already-red`; see [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)) |
 | <a id="OQ-PR21"></a>[OQ-PR21](#OQ-PR21) | **Owner ruling:** A decision that touches the owner's documents, repository, money, models or what the owner sees is put to the owner as a question, and nothing is built on that design until the owner answers; engineering detail is marked as the agent's and may be built on. The owner took option A, the stated leaning: *"A: it matches what you said on 2026-11-18, that you decide product direction and trade-offs and the agent decides engineering detail."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes: per-step question holds in sync and planner ([OQ-PR8](#OQ-PR8)) and provenance brief rules in `node_brief.go` |
 | <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5`) |

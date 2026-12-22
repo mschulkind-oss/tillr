@@ -11,8 +11,9 @@ tags:
   - gate
   - fallbacks
   - plan
-summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md. Eleven of the twelve original remove slices have landed on HEAD (ending-protocol-pinning was reverted in 6a805440 and remains owed; gate-watchdog-unavailable-error is retired from active dispatch under D-FB7 and pi-agent-dir-and-roots is retired under D-FB8 after 9a49b279 and 1b393999), OQ-FB1 to OQ-FB8 and OQ-JL5 are settled and their nine tasks released, and only heavy-second-stall-policy still waits on OQ-PR19."
-next: "Build ending-protocol-pinning (reverted in 6a805440) and the nine newly unblocked tasks (declared-fresh-sessions, side-duty-failure-policy, broader-verification-policy, cli-documented-defaults, gate-stall-detector-config, pi-settled-idle-policy, pi-harness-series-build, orphan-same-session-continuation, escalation-target-missing-hold); release heavy-second-stall-policy once OQ-PR19 is answered."
+summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md. Eleven of the twelve original remove slices have landed on HEAD (ending-protocol-pinning was reverted in 6a805440 and remains owed; gate-watchdog-unavailable-error is retired from active dispatch under D-FB7 and pi-agent-dir-and-roots is retired under D-FB8 after 9a49b279 and 1b393999), OQ-FB1 to OQ-FB8, OQ-JL5, and OQ-PR19 are settled, and their implementation tasks are released."
+next: "Build ending-protocol-pinning (reverted in 6a805440) and the released tasks, including heavy-second-stall-policy under OQ-PR19."
+
 depends-on:
   - ./tillr-fallback-inventory.md
   - ../reference/tillr-judge-and-lifecycle.md
@@ -24,7 +25,7 @@ depends-on:
 
 **Design stamped at:** a1452c42a44793b2a85a88c28a10705c1c0cc415
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB8`](./tillr-fallback-inventory.md#D-FB8)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` - eleven of the original twelve remove slices have already landed on `HEAD` (`gate-watchdog-unavailable-error` is retired from active dispatch via `Cancelled by ruling` under [`D-FB7`](./tillr-fallback-inventory.md#D-FB7), and `pi-agent-dir-and-roots` is retired under [`D-FB8`](./tillr-fallback-inventory.md#D-FB8) after `9a49b279` and `1b393999`), `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria - while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB8`](./tillr-fallback-inventory.md#D-FB8)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-two tasks carry `Waits on questions: none` - eleven of the original twelve remove slices have already landed on `HEAD` (`gate-watchdog-unavailable-error` is retired from active dispatch via `Cancelled by ruling` under [`D-FB7`](./tillr-fallback-inventory.md#D-FB7), and `pi-agent-dir-and-roots` is retired under [`D-FB8`](./tillr-fallback-inventory.md#D-FB8) after `9a49b279` and `1b393999`), `ending-protocol-pinning` was reverted in `6a805440` and remains owed, the nine newly settled tasks are released with concrete criteria, and the 2026-12-19 [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) ruling also releases `heavy-second-stall-policy`: a repeated stall routes to the whale, not the owner. The task remains unbuilt.
 
 ## Already built or owned elsewhere on `HEAD`
 
@@ -335,14 +336,13 @@ Implements row `B6` under settled [`OQ-JL5`](../reference/tillr-judge-and-lifecy
 
 ### Task heavy-second-stall-policy: Apply owner ruling on stalled heavy-check retries
 
-Implements row `D7` once [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) is answered. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements row `D7` under the settled [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) ruling. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** gate-and-heavy-unavailable-red
 - **Scope:** `tools/tillr-drain/heavyrun/heavy.go`, `tools/tillr-drain/alarms/`
-- **Waits on questions:**
-  - [`docs/tillr/decision-provenance-review.md#OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) - whether a stalled check routes to agent diagnosis/repair without counting a blind retry pass or hands a second hang to the owner
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) in `HeavyRunner.judgeTip` (`D7`) so an undiagnosed stall is never hidden behind a silent retry pass, routing either to agent diagnosis/repair (Option A) or to an owner/operator stop on a second hang (Option B).
+  - **c1:** Implement the owner's settled [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) ruling in `HeavyRunner.judgeTip` (`D7`): an undiagnosed stall is never hidden behind a silent retry pass, and a repeated stall routes through the whale's circuit breaker for diagnosis, overrule, landing, retry, or splitting rather than handing the work to the owner.
   - **c2:** Update row `D7` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `HeavyRunner.judgeTip` stall handling with unit tests in `tools/tillr-drain/heavyrun` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./heavyrun . -run 'TestArchitecture|Test.*Stall|Test.*JudgeTip'`
