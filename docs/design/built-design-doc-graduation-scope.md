@@ -8,31 +8,26 @@ tags:
   - tillr
   - design
   - graduation
-summary: "Draft design recording the verified stage: BUILT inventory on 9fd8ea1f (two eligible zero-OQ topics plus tillr-separable-parts.md barred by R-NOQ1), the design-vs-build seat split, and D-BDG1 holding graduation scope on OQ-BDG1 in graduation-criterion-roadmap-path.md because the store-only exclusion list from amend-item-request-dca94f556f-1 is absent from git."
-next: "Answer OQ-BDG1 (graduation-criterion-roadmap-path.md), then graduate and physically delete the authorized stage: BUILT design docs."
+summary: "Draft design recording the verified stage: BUILT inventory on 9fd8ea1f (two eligible zero-OQ topics plus tillr-separable-parts.md barred by R-NOQ1), the design-vs-build seat split, and D-BDG1 holding graduation scope on local OQ-BDG1 because the store-only exclusion list from amend-item-request-dca94f556f-1 is absent from git."
+next: "Answer local OQ-BDG1, then graduate and physically delete the authorized stage: BUILT design docs."
 depends-on:
-  - ./graduation-criterion-roadmap-path.md#OQ-BDG1
   - ./no-open-questions-in-references.md
   - ../reference/operating-rulings.md
   - ../tillr/design-status.md
   - ../roadmap.md
 vantage:
   status-chip: true
-design-audit:
-  content-sha256: "7c47f1b7d48f28a45a2f30aa2613313ddb77bd894041eae517161072d400228c"
-  open-oqs:
-    - docs/design/graduation-criterion-roadmap-path.md#OQ-BDG1
 ---
 
 # Scope and deletion policy for remaining `stage: BUILT` design-doc graduations
 
-**Status:** Draft (`stage: DESIGN`), opened 2026-12-20 to settle the unresolved scope of the catch-all `stage: BUILT` design-doc cleanup request on base `9fd8ea1f`. Waiting on [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) in the owning routed graduation design [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md#5-remaining-stage-built-graduation-scope).
+**Status:** Draft (`stage: DESIGN`), opened 2026-12-20 to settle the unresolved scope of the catch-all `stage: BUILT` design-doc cleanup request on base `9fd8ea1f`. Waiting on local [`OQ-BDG1`](#OQ-BDG1).
 
-> **In short.** A filed catch-all request asks to graduate and delete "any unnamed remaining `stage: BUILT` design-doc cleanup not already covered by the 13 topic follow-ups and `remaining-built-design-docs` filed by `amend-item-request-dca94f556f-1`." Because those prior filings exist only in the lane-denied runtime store and never appear in git history, no lane can tell from the tree which of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` fall outside the excluded set. This draft records the verified tree inventory, the standing seat and open-question boundaries, and points to [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) in [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md#53-open-questions) so the owner can name the exact graduation set before any `docs/design/` file is graduated or deleted.
+> **In short.** A filed catch-all request asks to graduate and delete "any unnamed remaining `stage: BUILT` design-doc cleanup not already covered by the 13 topic follow-ups and `remaining-built-design-docs` filed by `amend-item-request-dca94f556f-1`." Because those prior filings exist only in the lane-denied runtime store and never appear in git history, no lane can tell from the tree which of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` fall outside the excluded set. This draft records the verified tree inventory, the standing seat and open-question boundaries, and owns [`OQ-BDG1`](#OQ-BDG1) so the owner can name the exact graduation set before any `docs/design/` file is graduated or deleted.
 
-**Needs your ruling:** [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) - which (if any) of the two eligible `stage: BUILT` design topics on `9fd8ea1f` this catch-all cleanup should graduate into `docs/reference/` and physically delete from `docs/design/`.
+**Needs your ruling:** [`OQ-BDG1`](#OQ-BDG1) - which (if any) of the two eligible `stage: BUILT` design topics on `9fd8ea1f` this catch-all cleanup should graduate into `docs/reference/` and physically delete from `docs/design/`.
 
-**Reads with:** [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md#5-remaining-stage-built-graduation-scope) (owning routed design hosting [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) and [`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1)), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../roadmap.md).
+**Reads with:** [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md) (now-built mechanics for generated graduation items), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../roadmap.md).
 
 ---
 
@@ -50,7 +45,7 @@ Checked on 2026-12-20 against base `9fd8ea1f` with `git grep -l '^stage: BUILT' 
 
 ## 2. Why a lane cannot resolve the exclusion clause or seat split on its own (`D-BDG1`)
 
-*Designer's decision ([`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1)); the owner may overturn it.*
+*Designer's decision ([`D-BDG1`](#D-BDG1)); the owner may overturn it.*
 
 1. **The excluded filings do not exist in git.** Checked on 2026-12-20 on `9fd8ea1f` with `git log --all --grep="dca94f556f"`, `git log --all --grep="remaining-built-design-docs"`, and `git log --all --grep="delete-skip-gate-on-objection-ending-design"` across all refs: every search returns zero commits. Those filings live solely in the runtime store, which lanes are forbidden to inspect. The fact that `9fd8ea1f` just graduated `tillr-watch/cgroup-pids-high.md` shows other filings are actively draining the remaining `stage: BUILT` docs. Graduating either remaining eligible topic without establishing that it falls outside the 13 topic follow-ups and `remaining-built-design-docs` guesses past the request's explicit exclusion clause (violating standard criteria `c1` and `c4`).
 2. **Design-seat deletion vs. build-seat verification.** `DesignDocumentRule` in [`tools/tillr-drain/internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go) forbids the `build` seat from editing or deleting files under `docs/design/`, matching `planDesignGraduations` in [`tools/tillr-item/item/sync_design.go`](../../tools/tillr-item/item/sync_design.go) (`Seat: "design"`). When graduation proceeds, the `design` seat must write the `docs/reference/` pages, rewrite inbound `docs/` links (including [`design-status.md`](../tillr/design-status.md) and [`roadmap.md`](../roadmap.md)), and physically delete (`git rm`) the superseded `docs/design/` files rather than leaving `stage: GRADUATED` stubs behind. Any remaining non-`docs/` link update ([`tools/tillr-run/shims/README.md`](../../tools/tillr-run/shims/README.md) and its pack mirror via `just pack-sync`) and verification (`uvx vantage-check` per [`tools/gate/checks/documents.json`](../../tools/gate/checks/documents.json), plus `go run -C tools/tillr ./cmd/tillr-docs-check` per [`tools/gate/checks/tillr-docs.json`](../../tools/gate/checks/tillr-docs.json)) belong on the `build` seat.
@@ -58,9 +53,18 @@ Checked on 2026-12-20 against base `9fd8ea1f` with `git grep -l '^stage: BUILT' 
 
 ---
 
-## 3. Routed owner question and Decision Ledger reference
+## 3. Decision and open question
 
-The contextualized Vantage open question and designer decision row live in the owning roadmap-routed graduation design [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md):
+<a id="D-BDG1"></a>`D-BDG1` is a designer's decision, open to owner overturn: hold catch-all graduation scope on [`OQ-BDG1`](#OQ-BDG1) rather than guessing past store-only filing exclusions. Require physical `git rm` deletion for every authorized topic, keep [`tillr-separable-parts.md`](./tillr-separable-parts.md) in `docs/design/` while its two questions remain open, and keep non-`docs/` link updates and verification on the build seat.
 
-- **Open question:** [`OQ-BDG1`](./graduation-criterion-roadmap-path.md#OQ-BDG1) in [`graduation-criterion-roadmap-path.md` §5.3](./graduation-criterion-roadmap-path.md#53-open-questions) - Options A (graduate and `git rm` both remaining eligible `stage: BUILT` topics now), B (graduate and `git rm` only one owner-named topic), and C (close this catch-all item as redundant).
-- **Decision ledger:** [`D-BDG1`](./graduation-criterion-roadmap-path.md#D-BDG1) (`[designer]`, overturnable by owner) in [`graduation-criterion-roadmap-path.md` §4](./graduation-criterion-roadmap-path.md#4-decision-ledger).
+1. <a id="OQ-BDG1"></a>💬 **OQ-BDG1: Which of the two eligible `stage: BUILT` design topics remaining on `9fd8ea1f` should the filed catch-all cleanup graduate into `docs/reference/` and delete from `docs/design/`?**
+
+   The options are to graduate both eligible topics (`statemap-liveness` and `tillr-shared-install-paths`), graduate only one owner-named topic, or close the catch-all as redundant. The store-only exclusion clause cannot be resolved from this checkout.
+
+   <!-- vantage: question id=OQ-BDG1 leaning="Option A: both eligible zero-question topics remain ungraduated on the verified base." -->
+
+   _Leaning:_ Option A. Both remaining eligible topics have zero open questions and are still in `docs/design/` on the verified base.
+
+   **Answer:**
+
+   > _(empty - fill in when decided)_

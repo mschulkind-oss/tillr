@@ -1284,14 +1284,15 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   questions.
 
 - **Derive design graduation criterion roadmap target from configured roadmaps**
-  ([design](design/graduation-criterion-roadmap-path.md),
-  [build plan](design/graduation-criterion-roadmap-path-plan.md)). Replaces hardcoded
-  `docs/roadmap.md` in generated `item-graduate-design-<slug>` graduation criteria with
-  configured roadmap resolution (`SyncInput.Roadmaps` and `.tillr.toml` `[sync] roadmaps`), naming
-  the single configured path when one is configured and `the repository roadmap` when multiple or
-  none are configured ([`D-GCR1`](design/graduation-criterion-roadmap-path.md#D-GCR1) and
-  [`D-GCR2`](design/graduation-criterion-roadmap-path.md#D-GCR2), designer's decisions from an
-  operator ticket that the owner may overturn). Build slice `gcr1` waits on zero open questions.
+  ([built design](design/graduation-criterion-roadmap-path.md),
+  [completed plan](design/graduation-criterion-roadmap-path-plan.md)). Generated
+  `item-graduate-design-<slug>` graduation criteria now resolve configured `SyncInput.Roadmaps`
+  and `.tillr.toml` `[sync] roadmaps`, naming one configured path and otherwise using
+  `the repository roadmap`; existing open graduation items remain unchanged
+  ([`D-GCR1`](design/graduation-criterion-roadmap-path.md#D-GCR1) and
+  [`D-GCR2`](design/graduation-criterion-roadmap-path.md#D-GCR2)). Implemented in `fd76c28b` with
+  zero implementation work remaining. The unrelated catch-all owner question now lives in
+  [the graduation-scope design](design/built-design-doc-graduation-scope.md).
 
 - **Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources`**
   ([design](design/local-sync-overlay-and-no-sync-intake.md),
