@@ -423,13 +423,6 @@
         "TestTheFixtureRegistryLoads",
         "TestThePlanFaceIsConformant"
       ],
-      "mise.toml": [
-        "TestNeitherCPUSourceDisablesDetection",
-        "TestProcessAccountingFallbackProgress",
-        "TestProcessAccountingGuardedSessionProgress",
-        "TestProcessAccountingLifecycle",
-        "TestProcessAccountingPreservesExecFailure"
-      ],
       "tools/gate/": [
         "TestBudgetDeclarationsPlanAndRunTheirOwnDirectory",
         "TestTheTierCapIsTheAdmissionTestsLimit"
@@ -2727,6 +2720,21 @@
       "tools/tillr-view/",
       "tools/tillr/definition/",
       "tools/tillr/eventcontract/"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/stallwatch": {
+    "builds": [],
+    "read_tests": {
+      "mise.toml": [
+        "TestNeitherCPUSourceDisablesDetection",
+        "TestProcessAccountingFallbackProgress",
+        "TestProcessAccountingGuardedSessionProgress",
+        "TestProcessAccountingLifecycle",
+        "TestProcessAccountingPreservesExecFailure"
+      ]
+    },
+    "reads": [
+      "mise.toml"
     ]
   },
   "github.com/mschulkind-oss/tillr/statemachine": {
