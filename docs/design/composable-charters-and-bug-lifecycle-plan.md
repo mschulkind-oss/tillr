@@ -2,7 +2,7 @@
 title: "Composable charters and post-landing bug lifecycle - implementation plan"
 author: "Agent"
 date: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-22
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -11,6 +11,7 @@ depends-on:
   - tillr-core-and-git-landing.md
   - declarative-domain-policy.md
   - portable-domain-packs.md
+  - tillr-charter-kinds-moves-and-owner-handoff.md
   - ../reference/statemap.md
   - ../reference/composable-audit-loops.md
 tags:
@@ -20,7 +21,7 @@ tags:
   - bug-lifecycle
   - statemap
   - retrospectives
-summary: "Surveyed at commit 083b3e65ef80 (2026-12-08): per-kind Definition.Kinds, tools/statemap, tools/tillr/pack, tools/tillr/domainpolicy, and tools/tillr/loops/bugclass.go are built on HEAD, zero open questions remain, and six sequential tasks (cb1–cb6) stage composable charter core, generic schema-driven mechanical filing, the builtin://bug-lifecycle .sm-backed fragment composed into git-landing, mandatory statemap post-mortem enforcement, inline retrospective bug-cluster feedback, and the Observatory Bugs & Clusters panel."
+summary: "Re-surveyed on 2026-12-22: per-kind Definition.Kinds, tools/statemap, tools/tillr/pack, tools/tillr/domainpolicy, and tools/tillr/loops/bugclass.go are built, git-lean is the sole Git landing charter, zero open questions remain, and six sequential tasks (cb1–cb6) stage composable charter core, generic schema-driven mechanical filing, the builtin://bug-lifecycle .sm-backed fragment composed into git-lean, mandatory statemap post-mortem enforcement, inline retrospective bug-cluster feedback, and the Observatory Bugs & Clusters panel."
 vantage:
   status-chip: true
 ---
@@ -28,13 +29,13 @@ vantage:
 # Composable charters and post-landing bug lifecycle - implementation plan
 
 **Design:** [`composable-charters-and-bug-lifecycle.md`](./composable-charters-and-bug-lifecycle.md)
-**Tree surveyed at:** `083b3e65ef80` (2026-12-08)
+**Tree re-surveyed:** 2026-12-22 (the 2026-12-17 owner ruling makes `git-lean` the sole Git landing charter)
 
-The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all eight designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB8`](./composable-charters-and-bug-lifecycle.md#D-CB8)) are settled with zero open questions. This plan stages six independent, verifiable implementation slices (`cb1`–`cb6`) that keep `tillr` core completely free of software-bug assumptions while composing a `statemap`-backed `bug-lifecycle` fragment into `git-landing`.
+The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all eight designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB8`](./composable-charters-and-bug-lifecycle.md#D-CB8)) are settled with zero open questions. The 2026-12-17 owner ruling later retired `git-landing`; this plan therefore composes the `statemap`-backed `bug-lifecycle` fragment into the sole `git-lean` charter without reviving any retired fallback. The six sequential slices (`cb1`–`cb6`) keep `tillr` core free of software-bug assumptions.
 
-## Ground truth on HEAD (`083b3e65ef80`)
+## Ground truth on the 2026-12-22 tree
 
-- **Per-kind lifecycles exist in `definition`:** [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go) already defines `Lifecycle`, `Definition.Kinds`, `Definition.DefaultKind`, `LifecycleFor`, `AllStates`, `AllFinished`, and `IntakeSources`, and [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json) is the embedded `git-landing` charter. `Definition` has no `fragment`, `composes`, `companion_loops`, or `companion_watch_rules` fields yet, and `Lifecycle` has no per-kind `prerequisites`, `state_machine`, `intake_schema`, or `transition_guards`.
+- **Per-kind lifecycles exist in `definition`:** [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go) already defines `Lifecycle`, `Definition.Kinds`, `Definition.DefaultKind`, `LifecycleFor`, `AllStates`, and `AllFinished`; [`tools/tillr/definition/builtin/git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json) is the sole embedded Git landing charter. `Definition` has no `fragment`, `composes`, `companion_loops`, or `companion_watch_rules` fields yet, and `Lifecycle` has no per-kind `prerequisites`, `state_machine`, `intake_schema`, or `transition_guards`.
 - **Domain policy & packs exist:** [`tools/tillr/domainpolicy/`](../../tools/tillr/domainpolicy/) (`compile.go`, `types.go`, `validators.go`, `boundary_test.go`) and [`tools/tillr/pack/`](../../tools/tillr/pack/) (`resolve.go`, `types.go`, `validate.go`) are built on `HEAD`, with `tools/tillr/domainpolicy/builtin/default/` holding the embedded default pack and `TestBoundaryCorePackages` enforcing the core-vs.-domain boundary.
 - **`statemap` CLI & library exist:** [`tools/statemap/`](../../tools/statemap/) implements `check` (`SM001`–`SM005`), `export`, `gen`, and `verify` with zero external dependencies.
 - **Bug-class clusterer exists:** [`tools/tillr/loops/bugclass.go`](../../tools/tillr/loops/bugclass.go) (`ClusterIncidents`, `ScanStoreIncidents`) and [`tools/tillr/loops/brief.go`](../../tools/tillr/loops/brief.go) are built on `HEAD` alongside [`config/tillr/loops/bug-class-audit.json`](../../config/tillr/loops/bug-class-audit.json).
@@ -42,7 +43,7 @@ The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecy
 
 ## Map and traps
 
-- **Core-vs.-domain boundary ([`D-CB2`](./composable-charters-and-bug-lifecycle.md#D-CB2)):** Never hardcode `"bug"`, `"bug-lifecycle"`, `"state-machine"`, `"statemap_postmortem"`, or `"git-landing"` in `tools/tillr/definition`, `tools/tillr/domainpolicy`, `tools/tillr/pack`, `tools/tillr-item`, or `tools/tillr-drain`. All bug-domain literals belong strictly inside `builtin://bug-lifecycle` assets and its generated router package.
+- **Core-vs.-domain boundary ([`D-CB2`](./composable-charters-and-bug-lifecycle.md#D-CB2)):** Never hardcode bug-domain literals `"bug"`, `"bug-lifecycle"`, `"state-machine"`, or `"statemap_postmortem"` in production files under `tools/tillr/definition`, `tools/tillr/domainpolicy`, `tools/tillr/pack`, `tools/tillr-item`, or `tools/tillr-drain`. Generic charter resolution and the retired `git-landing` compatibility alias are outside that vocabulary ban. All bug-domain literals belong inside `builtin://bug-lifecycle` assets and its generated router package.
 - **Drain architecture rules (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Add no new domain `.go` files to `tools/tillr-drain/drain/`; place new drain-side lifecycle/cluster helpers under `tools/tillr-drain/internal/<pkg>/` with a valid `// tillr-arch: layer=<N> imports=<csv>` header in `doc.go`, and keep `struct Loop` within its field and mutex ceilings. Run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before committing any drain change.
 - **Repository-wide guard tests:** Whenever Go code changes, run `go -C tools/tillr test ./definition -run '^TestNameOnlyInOneConstantAndOnlyLifecycleConsumers$'`, `go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$'`, and `go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$'`.
 - **Format and pack mirror:** After `git add` on every task touching `tools/tillr*`, run `just format` and `just pack-sync`, committing the derived `yolo-packs/tillr/` mirror updates in the same commit.
@@ -63,7 +64,7 @@ Extend [`tools/tillr/definition/`](../../tools/tillr/definition/) with additive 
 - **Criteria:**
   - **c1:** `definition.Compose` resolves empty `composes` as a zero-cost no-op, merges `kinds` / `intake_sources` / `companion_loops` / `companion_watch_rules` deterministically, honors `as` aliasing and explicit `override_kinds`, and fails fast with exact diagnostics on kind collisions, cross-kind role conflicts, root-field overrides, cycles, and duplicate refs.
   - **c2:** When `Lifecycle.state_machine` is set, `definition.Compose` and `tillr policy check` verify `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` file and `Lifecycle`, rejecting drift with exit `2`.
-  - **c3:** Existing `version: 1` charters (`landing.json` and single-file test fixtures) decode unchanged; `TestBoundaryCorePackages` fails if core packages reference `"bug"`, `"bug-lifecycle"`, `"state-machine"`, `"statemap_postmortem"`, or `"git-landing"`.
+  - **c3:** Existing `version: 1` charters ([`git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json) and single-file test fixtures) decode unchanged; `TestBoundaryCorePackages` fails if production core packages reference bug-domain literals `"bug"`, `"bug-lifecycle"`, `"state-machine"`, or `"statemap_postmortem"`.
 
 ### Task cb2: Add generic schema-driven `tillr item file` and `tillr item fields set` with transactional deduplication
 
@@ -80,20 +81,20 @@ Add the `item_fields` table and unique partial deduplication index to the item s
   - **c2:** Concurrent or repeated `tillr item file` calls sharing `(kind, dedupe_key)` while an unfinished item exists serialize in one SQLite write transaction, append an `item.sighting` event, and return `{"item_id": "<existing>", "deduplicated": true, "sightings": N}` with exit `0`.
   - **c3:** `tillr item fields set` updates mutable stage fields with schema validation and emits `item.fields.set`; drain planner honors per-kind `Lifecycle.Prerequisites` (so a kind declaring `"prerequisites": []` is never held on `design-document`).
 
-### Task cb3: Author `builtin://bug-lifecycle` fragment and `bug-lifecycle.sm` and compose into `git-landing`
+### Task cb3: Author `builtin://bug-lifecycle` fragment and `bug-lifecycle.sm` and compose into `git-lean`
 
-Author the standalone reusable `builtin://bug-lifecycle` charter fragment (`tools/tillr/domainpolicy/builtin/bug-lifecycle/charter/bug-lifecycle.json`, `tools/tillr/domainpolicy/builtin/bug-lifecycle/statemachines/bug-lifecycle.sm`, generated Go router via `statemap gen --go`, intake schema with closed `bug_type` enum, and companion workflow specs), compose `builtin://bug-lifecycle` into `git-landing`, and prove with an end-to-end fixture that a non-software `chart` charter omitting `bug-lifecycle` loads zero bug kinds/rules and refuses `tillr item file --kind bug` ([Section 3.2](./composable-charters-and-bug-lifecycle.md#32-bug-lifecycle-intake-schema-kind-bug), [Section 4.1](./composable-charters-and-bug-lifecycle.md#41-the-bug-lifecyclesm-state-machine-d-cb5-d-cb6), [`D-CB5`](./composable-charters-and-bug-lifecycle.md#D-CB5), [`D-CB6`](./composable-charters-and-bug-lifecycle.md#D-CB6)). Run `just format` and `just pack-sync`.
+Author the standalone reusable `builtin://bug-lifecycle` charter fragment (`tools/tillr/domainpolicy/builtin/bug-lifecycle/charter/bug-lifecycle.json`, `tools/tillr/domainpolicy/builtin/bug-lifecycle/statemachines/bug-lifecycle.sm`, generated Go router via `statemap gen --go`, intake schema with closed `bug_type` enum, and companion workflow specs), compose `builtin://bug-lifecycle` into `git-lean`, and prove with an end-to-end fixture that a non-software `chart` charter omitting `bug-lifecycle` loads zero bug kinds/rules and refuses `tillr item file --kind bug` ([Section 3.2](./composable-charters-and-bug-lifecycle.md#32-bug-lifecycle-intake-schema-kind-bug), [Section 4.1](./composable-charters-and-bug-lifecycle.md#41-the-bug-lifecyclesm-state-machine-d-cb5-d-cb6), [`D-CB5`](./composable-charters-and-bug-lifecycle.md#D-CB5), [`D-CB6`](./composable-charters-and-bug-lifecycle.md#D-CB6)). Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** cb2
 - **Creates:** `tools/tillr/domainpolicy/builtin/bug-lifecycle/`, `tools/tillr/buglifecycle/`
-- **Touches:** `tools/tillr/definition/landing.json`, `tools/tillr/domainpolicy/builtin/default/pack.toml`
+- **Touches:** `tools/tillr/definition/builtin/git-lean/definition.json`, `config/tillr/charters/git-lean/definition.json`, `tools/tillr/domainpolicy/builtin/default/pack.toml`
 - **Waits on questions:** none
 - **Verify:** `go -C tools/statemap run ./cmd/statemap check ../tillr/domainpolicy/builtin/bug-lifecycle/statemachines/bug-lifecycle.sm && go -C tools/tillr test -v ./buglifecycle/... ./domainpolicy/...`
 - **Criteria:**
   - **c1:** `bug-lifecycle.sm` passes `statemap check` (`SM001`–`SM005`), `statemap gen --go --check`, and `statemap export --md --check` with zero warnings, and its generated Go router enforces terminal monotonicity on `resolved` and `closed` (`recurs_from` links new regressions).
-  - **c2:** `git-landing` composes `builtin://bug-lifecycle` cleanly (`tillr policy check --json` reports `ComposedFrom: ["builtin://bug-lifecycle"]` and `.sm` parity green), accepting `tillr item file --kind bug` with `landed_ref`, `symptom`, `repro_command`, and `discovered_by`, and rejecting `bug_type=other` without `bug_type_rationale`.
+  - **c2:** `git-lean` composes `builtin://bug-lifecycle` cleanly (`tillr policy check --json` reports `ComposedFrom: ["builtin://bug-lifecycle"]` and `.sm` parity green), accepting `tillr item file --kind bug` with `landed_ref`, `symptom`, `repro_command`, and `discovered_by`, and rejecting `bug_type=other` without `bug_type_rationale`.
   - **c3:** A non-software `chart` fixture pack that does not compose `builtin://bug-lifecycle` passes `tillr policy check --json` with zero bug kinds/watch rules and exits `2` (`kind-unknown`) on `tillr item file --kind bug`.
 
 ### Task cb4: Enforce mandatory `statemap_postmortem` routing and diagnosis contract for `state-machine` bugs
