@@ -49,6 +49,8 @@ type StartedPayload struct {
 	StatementHash  string                       `json:"statement_hash"`
 	TrunkSHA       string                       `json:"trunk_sha,omitempty"`
 	TrunkTree      string                       `json:"trunk_tree,omitempty"`
+	AmendmentID    string                       `json:"amendment_id,omitempty"`
+	EditRevision   int                          `json:"edit_revision,omitempty"`
 	LaneID         string                       `json:"lane_id"`
 	OutputPath     string                       `json:"output_path"`
 	Route          string                       `json:"route"`
@@ -1119,9 +1121,8 @@ func currentRun(tx *store.Tx, started StartedPayload) (bool, error) {
 }
 
 // appendSettlement deduplicates by active run, not by parent. ReadState retires
-// the start when it sees a finding, refusal or hold for that run. If supplied,
-// validate checks the allocated sequence before commit; an error rolls it back.
-func appendSettlement(ctx context.Context, s *store.Store, started StartedPayload, kind string, payload any, at time.Time, validate func(int64) error) (bool, error) {
+// the start when it sees a finding, refusal or hold for that run.
+func appendSettlement(ctx context.Context, s *store.Store, started StartedPayload, kind string, payload any, at time.Time, validate func(*store.Reader) error) (bool, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return false, err
@@ -1133,10 +1134,12 @@ func appendSettlement(ctx context.Context, s *store.Store, started StartedPayloa
 		if err != nil || !current {
 			return err
 		}
-		seq, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
-		if err == nil && validate != nil {
-			err = validate(seq)
+		if validate != nil {
+			if err := validate(tx.Reader()); err != nil {
+				return err
+			}
 		}
+		_, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: at})
 		appended = err == nil
 		return err
 	})
@@ -1174,10 +1177,21 @@ func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, s
 	var criteria []Criterion
 	var statement *item.SplitStatement
 	var landings []item.SplitPartLanding
+	var amendmentID string
+	var editRevision int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var readErr error
-		words, criteria, statement, landings, readErr = readInputs(r, parent)
-		return readErr
+		// Bind the judgment to the same snapshot used to build the brief.
+		var err error
+		words, criteria, statement, landings, err = readInputs(r, parent)
+		if err != nil {
+			return err
+		}
+		amendmentID, err = item.LatestAmendmentID(r, parent)
+		if err != nil {
+			return err
+		}
+		editRevision, err = item.CurrentEditRevision(r, parent)
+		return err
 	}); err != nil {
 		return false, err
 	}
@@ -1200,6 +1214,8 @@ func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, s
 		StatementHash: stmtHash,
 		TrunkSHA:      mainSHA,
 		TrunkTree:     trunkTree,
+		AmendmentID:   amendmentID,
+		EditRevision:  editRevision,
 		LaneID:        laneID,
 		OutputPath:    evalOut,
 		Route:         req.Route(),
@@ -1272,6 +1288,9 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		return checkHold(candland.SettleSplitCheckInput{MissingOutput: true}, fmt.Sprintf("closing check %s missing eval.output: %v", runID, err), "")
 	}
 
+	invalidVerdict := func(err error) (bool, error) {
+		return checkHold(candland.SettleSplitCheckInput{InvalidVerdict: true}, fmt.Sprintf("closing check %s invalid verdict: %v", runID, err), "")
+	}
 	var checked item.JudgeResult
 	var judgeOpts item.JudgeOptions
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -1287,11 +1306,13 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 			Actor:            "run=" + runID + ";route=" + started.Route,
 			JudgedActor:      "split-parts:" + parent,
 			At:               env.Now().UTC(),
+			AmendmentID:      started.AmendmentID,
+			EditRevision:     started.EditRevision,
 		}
 		checked, err = item.CheckJudge(ctx, r, rawEval, judgeOpts)
 		return err
 	}); err != nil {
-		return checkHold(candland.SettleSplitCheckInput{InvalidVerdict: true}, fmt.Sprintf("closing check %s invalid verdict: %v", runID, err), "")
+		return invalidVerdict(err)
 	}
 
 	checkRes, stepErr := candland.Step(ctx, candland.StateSplitChecking, candland.EventSettleSplitCheck, candland.SettleSplitCheckInput{
@@ -1313,9 +1334,6 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 			Landed:    false,
 			Parts:     landings,
 		}
-		if err := WriteAtomicJSON(recordPath, recordBody); err != nil {
-			return false, err
-		}
 		ws, err := store.Open(ctx, env.Store, true)
 		if err != nil {
 			return false, err
@@ -1332,6 +1350,9 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 			if _, err := item.RecordJudge(ctx, tx, rawEval, judgeOpts); err != nil {
 				return err
 			}
+			if err := WriteAtomicJSON(recordPath, recordBody); err != nil {
+				return err
+			}
 			return runhistory.AppendEffect(tx, "drain.graph-completed", runID, map[string]any{
 				"item_id":   parent,
 				"landed":    false,
@@ -1341,6 +1362,9 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 				"record":    recordPath,
 			}, env.Now().UTC())
 		}); err != nil {
+			if _, ok := item.RejectionOf(err); ok {
+				return invalidVerdict(err)
+			}
 			return false, err
 		}
 		if err := env.SetItemState(ctx, parent, runID, drainmodel.StateLanded); err != nil {
@@ -1361,14 +1385,22 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 				reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
 			}
 		}
-		return appendSettlement(ctx, s, started, FindingKind, FindingPayload{
+		settled, err := appendSettlement(ctx, s, started, FindingKind, FindingPayload{
 			ItemID:        parent,
 			RunID:         runID,
 			StatementHash: stmtHash,
 			TrunkSHA:      mainSHA,
 			Findings:      entries,
 			Reasons:       reasons,
-		}, env.Now().UTC(), nil)
+		}, env.Now().UTC(), func(r *store.Reader) error {
+			// Like RecordJudge on a pass, validate under the settlement write lock.
+			_, err := item.CheckJudge(ctx, r, rawEval, judgeOpts)
+			return err
+		})
+		if _, ok := item.RejectionOf(err); ok {
+			return invalidVerdict(err)
+		}
+		return settled, err
 
 	default:
 		out, _ := checkRes.Output.(candland.SettleSplitCheckOutput)

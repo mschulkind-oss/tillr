@@ -349,3 +349,76 @@ func TestClosingCheckVerdictCarriesCommandResultsInReason(t *testing.T) {
 		t.Fatalf("top-level verification key was not refused as unknown: %v", err)
 	}
 }
+
+func TestSettleCheckRejectsEditBetweenValidationAndFindingWrite(t *testing.T) {
+	ctx := t.Context()
+	for _, kind := range []string{StartedKind, FindingKind, HeldKind} {
+		if err := event.Register(kind, "tillr-drain"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store.db")
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const statement = `{"parts":[{"label":"old","title":"Old","share":"old","required":true}]}`
+	const criterion = "Work joins before teardown."
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := item.SeedItems(tx, item.SeedItem{
+			ItemID: "parent", State: "blocked", WaitingOn: &item.WaitingOn{Source: item.SplitWaitSource},
+			Criteria: []item.SeedCriterion{{CriterionID: "c5", Text: criterion, ClaimClass: item.ClaimVerification}},
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO item_splits VALUES('parent',?)`, statement)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started := StartedPayload{
+		ItemID: "parent", RunID: "closing-parent-1", Kind: RunKindCheck, StatementHash: item.CriterionHash(statement),
+		TrunkSHA: strings.Repeat("a", 40), TrunkTree: strings.Repeat("b", 40), OutputPath: filepath.Join(dir, "eval.output"), Route: "reviewer",
+	}
+	if err := WriteAtomicJSON(started.OutputPath, item.JudgeOutput{
+		EvaluatedHead: started.TrunkSHA, EvaluatedTree: started.TrunkTree, Outcome: "fail",
+		Verdicts: []item.JudgeEntry{{
+			CriterionID: "c5", CriterionHash: item.CriterionHash(criterion), ClaimClass: item.ClaimVerification,
+			Verdict: item.VerdictNotDone, Reason: "work remains at teardown", Evidence: []string{"cmd:closing-check"},
+			Findings: item.VerdictFindings{{Kind: "gap", Case: "work remains", Paths: []string{"file:join_test.go"}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	if err := appendStarted(ctx, storePath, started.ItemID, started, at); err != nil {
+		t.Fatal(err)
+	}
+	clockCalls := 0
+	env := Env{Now: func() time.Time {
+		clockCalls++
+		if clockCalls == 2 { // The finding timestamp is taken after CheckJudge's read transaction.
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET edit_revision=1 WHERE item_id='parent'`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return at
+	}}
+	if settled, err := settleCheck(ctx, env, s, started.ItemID, started, RunResult{}); err != nil || !settled {
+		t.Fatalf("settled=%v err=%v", settled, err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		st, err := ReadState(r, started.ItemID)
+		if err == nil && (st.Finding != nil || st.Held == nil || !strings.Contains(st.Held.Reason, "current edit_revision is 1")) {
+			t.Fatalf("finding=%+v hold=%+v, want stale hold and no finding", st.Finding, st.Held)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
