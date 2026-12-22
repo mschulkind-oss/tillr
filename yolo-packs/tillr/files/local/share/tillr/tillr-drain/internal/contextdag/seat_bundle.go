@@ -106,6 +106,13 @@ func resolvePlannedBundle(ctx context.Context, seat string, input RouteInput, cf
 			warnings = append(warnings, fmt.Sprintf("skipped node %s: %v", pn.NodeID, err))
 			continue
 		}
+		if pn.Kind == NodeKindLLMDigest && (res.Mode == ResolveMiss || res.Mode == ResolveAsyncCompacting) {
+			// Durable and non-blocking: the seat launches with the prior snapshot or none, and
+			// the compaction worker drains the request later.
+			if _, qErr := resolver.store.EnqueueCompaction(compactionRequestForPlan(pn, headSHA, res.Mode)); qErr != nil {
+				warnings = append(warnings, fmt.Sprintf("could not queue compaction for node %s: %v", pn.NodeID, qErr))
+			}
+		}
 		if pn.Kind == NodeKindDeterministic && res.Mode != ResolveMiss {
 			leafSnaps[pn.NodeID] = res.Snapshot
 		}

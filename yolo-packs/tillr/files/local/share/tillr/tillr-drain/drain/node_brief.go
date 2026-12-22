@@ -9,12 +9,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundedoutput"
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -697,3 +699,126 @@ func (l *Loop) checkCompetitionJudgeOverlap(ctx context.Context, d Decision, jud
 	}
 	return l.cfg.Policy.CheckCompetitionJudgeOverlap(judgeBackend, entrantBackends)
 }
+
+// compactionScoutSlotPrefix names the lane slot a read-only topic-overview scout stages under.
+const compactionScoutSlotPrefix = "compaction-scout-"
+
+// compactionScoutRunner is the production contextdag.ScoutRunner. It stages one read-only
+// run under the lane root, runs it through the loop's Steps, and returns the extracted report
+// body. A failed, unextracted, or empty run returns an error so the worker keeps the prior
+// snapshot.
+type compactionScoutRunner struct {
+	loop    *Loop
+	policy  *Policy
+	backend string
+	seq     int
+}
+
+// RunScout implements contextdag.ScoutRunner.
+func (r *compactionScoutRunner) RunScout(ctx context.Context, sr contextdag.ScoutRequest) (string, error) {
+	if r.loop == nil || r.loop.cfg.Steps == nil || r.loop.cfg.LaneRoot == "" {
+		return "", fmt.Errorf("compaction scout: no steps or lane root")
+	}
+	r.seq++
+	slot := fmt.Sprintf("%s%d", compactionScoutSlotPrefix, r.seq)
+	runID := fmt.Sprintf("compaction-%d-%d", r.loop.cfg.Now().UnixMilli(), r.seq)
+	laneDir := filepath.Join(r.loop.cfg.LaneRoot, slot)
+	workDir := filepath.Join(laneDir, "work")
+	durableDir := run.DurableDir(laneDir, runID)
+	for _, dir := range []string{workDir, durableDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("compaction scout: create %s: %w", dir, err)
+		}
+	}
+	brief := sr.Brief
+	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(brief), 0o644); err != nil {
+		return "", fmt.Errorf("compaction scout: write brief: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, braceLiteralsFile), []byte(strconv.Itoa(braceLiteralCount(brief))+"\n"), 0o644); err != nil {
+		return "", fmt.Errorf("compaction scout: write brace-literals: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, endingCapabilityFile), []byte(run.EndingFooter+"\n"), 0o644); err != nil {
+		return "", fmt.Errorf("compaction scout: write ending-capability: %w", err)
+	}
+	req := *r.policy.Request("", slot, runID, r.backend)
+	req.Seat = item.SeatScout
+	req.Access = run.AccessReadOnly
+	req.WorkingDir = "work"
+	req.ReadOnlyGroup = ""
+	rec, _, err := r.loop.cfg.Steps.Run(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("compaction scout run: %w", err)
+	}
+	if rec.ExitCode == nil || *rec.ExitCode != 0 {
+		return "", fmt.Errorf("compaction scout run exited non-zero")
+	}
+	body := scoutReportBody(r.loop.readRunReport(rec))
+	if body == "" {
+		return "", fmt.Errorf("compaction scout produced no report body")
+	}
+	if sr.MaxOutputBytes > 0 && len(body) > sr.MaxOutputBytes {
+		return "", fmt.Errorf("compaction scout output %d bytes exceeds %d", len(body), sr.MaxOutputBytes)
+	}
+	return body, nil
+}
+
+// scoutReportBody unwraps an extracted "# run report" into the assistant body after the first
+// "\n---\n" separator and strips trailing RESULT:/VERIFIED: footer lines.
+func scoutReportBody(report string) string {
+	s := strings.TrimSpace(report)
+	if strings.HasPrefix(s, "# run report\n") {
+		if i := strings.Index(s, "\n---\n"); i >= 0 {
+			s = s[i+len("\n---\n"):]
+		}
+	}
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for len(lines) > 0 {
+		last := strings.TrimSpace(lines[len(lines)-1])
+		if strings.HasPrefix(last, "RESULT:") || strings.HasPrefix(last, "VERIFIED:") || last == "" {
+			lines = lines[:len(lines)-1]
+			continue
+		}
+		break
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// drainCompactionRequests runs one bounded compaction pass for queued requests when the scout
+// seat is mapped. It never fails the pass: missing configuration skips cleanly.
+func (l *Loop) drainCompactionRequests(ctx context.Context) {
+	if l.cfg.Root == "" || l.cfg.Policy == nil {
+		return
+	}
+	if l.cfg.CompactionScout == nil && (l.cfg.Steps == nil || l.cfg.LaneRoot == "") {
+		return
+	}
+	policy := l.currentPolicy()
+	seats := policy.SeatList(item.SeatScout)
+	if len(seats) == 0 {
+		return
+	}
+	var runner contextdag.ScoutRunner = &compactionScoutRunner{loop: l, policy: policy, backend: seats[0]}
+	if l.cfg.CompactionScout != nil {
+		runner = l.cfg.CompactionScout
+	}
+	_, _ = contextdag.NewStore(l.cfg.Root).DrainCompactions(ctx, contextdag.CompactionDrainOptions{
+		RepoRoot: l.cfg.Root,
+		Scout:    runner,
+		Limit:    compactionPassLimit,
+	})
+}
+
+// startCompactionStep runs one compaction drain in the background, single-flight, so a pass
+// never waits on a scout run.
+func (l *Loop) startCompactionStep(ctx context.Context) {
+	if !l.actors.CompactionActive.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer l.actors.CompactionActive.Store(false)
+		l.drainCompactionRequests(ctx)
+	}()
+}
+
+// compactionPassLimit bounds the requests one drain pass compacts so compaction never starves dispatch.
+const compactionPassLimit = 2

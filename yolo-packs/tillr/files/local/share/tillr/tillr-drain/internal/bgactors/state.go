@@ -91,6 +91,9 @@ type State struct {
 	refreshing   bool
 	refreshSince time.Time
 
+	// CompactionActive is the single-flight guard for the background compaction drain step.
+	CompactionActive atomic.Bool
+
 	// PassSignals counts facts that land while a pass plans (an examination ending), so a pass can tell that a fact it did not plan
 	// against arrived while it planned (an examination finished and raised a conflict).
 	PassSignals atomic.Int64

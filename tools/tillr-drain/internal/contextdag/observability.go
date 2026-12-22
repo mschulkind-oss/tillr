@@ -27,10 +27,12 @@ func (e *NodeNotCachedError) Unwrap() error { return ErrNodeNotCached }
 
 // NodeMetrics is the persistent, best-effort activity count for one cached node.
 type NodeMetrics struct {
-	HitCount         int64     `json:"hit_count"`
-	PassThroughCount int64     `json:"pass_through_count"`
-	CompactionCount  int64     `json:"compaction_count"`
-	LastCompaction   time.Time `json:"last_compaction,omitempty"`
+	HitCount         int64 `json:"hit_count"`
+	PassThroughCount int64 `json:"pass_through_count"`
+	CompactionCount  int64 `json:"compaction_count"`
+	// CompactionFailures counts worker attempts that kept the prior snapshot.
+	CompactionFailures int64     `json:"compaction_failures,omitempty"`
+	LastCompaction     time.Time `json:"last_compaction,omitempty"`
 }
 
 // StatusNode is the operator-facing state of one cached context node.
@@ -300,45 +302,32 @@ func sortedKeys(m map[string]string) []string {
 	return out
 }
 
-// QueueCompaction records an explicit durable request for the cache worker.
+// QueueCompaction records an explicit durable request for the cache worker. A cached node
+// queues from its snapshot; an uncached node queues only when config defines a compaction spec.
 func (s *Store) QueueCompaction(nodeID string, params map[string]string, headSHA string) (CompactResult, error) {
 	nodeID = strings.TrimSpace(nodeID)
 	paramsHash := ""
 	if len(params) > 0 {
 		paramsHash = hashParams(params)
 	}
-	snap, found, err := s.Get(nodeID, paramsHash)
+	if strings.TrimSpace(headSHA) == "" {
+		return CompactResult{}, errors.New("HEAD is required to enqueue context compaction")
+	}
+	_, found, err := s.Get(nodeID, paramsHash)
 	if err != nil {
 		return CompactResult{}, err
 	}
 	if !found {
-		return CompactResult{}, &NodeNotCachedError{NodeID: nodeID}
+		cfg, _ := contextConfig(s.repoRoot)
+		if _, ok, _ := planQueryNode(RouteInput{RepoRoot: s.repoRoot, CacheRoot: s.cacheDir}, cfg, nodeID, params); !ok {
+			return CompactResult{}, &NodeNotCachedError{NodeID: nodeID}
+		}
 	}
-	if strings.TrimSpace(headSHA) == "" {
-		return CompactResult{}, errors.New("HEAD is required to enqueue context compaction")
-	}
-	return s.queueCompactionSnapshot(snap, paramsHash, headSHA)
-}
-
-func (s *Store) queueCompactionSnapshot(snap Snapshot, paramsHash, headSHA string) (CompactResult, error) {
-	if strings.TrimSpace(headSHA) == "" {
-		return CompactResult{}, errors.New("HEAD is required to enqueue context compaction")
-	}
-	nodeID := snap.NodeID
-	params := snap.Params
-	key := sha256Hex([]byte(nodeID + "\x00" + paramsHash + "\x00" + headSHA))
-	requestPath := filepath.Join(s.cacheDir, "compaction-requests", key+".json")
-	raw, err := json.MarshalIndent(map[string]any{
-		"node_id": nodeID, "params": params, "params_hash": paramsHash, "head_sha": headSHA,
-		"base_sha": snap.BaseSHA, "requested_at": time.Now().UTC(),
-	}, "", "  ")
+	req, err := s.EnqueueCompaction(CompactionRequest{NodeID: nodeID, Params: params, ParamsHash: paramsHash, HeadSHA: headSHA, Reason: "explicit"})
 	if err != nil {
 		return CompactResult{}, err
 	}
-	if err := atomicWriteFile(requestPath, append(raw, '\n'), 0o644); err != nil {
-		return CompactResult{}, err
-	}
-	return CompactResult{NodeID: nodeID, Params: params, ParamsHash: paramsHash, HeadSHA: headSHA, Queued: true, Request: requestPath}, nil
+	return CompactResult{NodeID: nodeID, Params: params, ParamsHash: paramsHash, HeadSHA: headSHA, Queued: true, Request: req.Path}, nil
 }
 
 // QueueAllCompaction queues every currently cached node.
@@ -349,7 +338,7 @@ func (s *Store) QueueAllCompaction(headSHA string) ([]CompactResult, error) {
 	}
 	out := make([]CompactResult, 0, len(snaps))
 	for _, snap := range snaps {
-		result, err := s.queueCompactionSnapshot(snap, snap.ParamsHash, headSHA)
+		result, err := s.QueueCompaction(snap.NodeID, snap.Params, headSHA)
 		if err != nil {
 			return nil, err
 		}

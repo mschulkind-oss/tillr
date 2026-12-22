@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/completionq"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
@@ -374,6 +375,8 @@ type LoopConfig struct {
 	ExitOnStalled bool
 	// Steps is what the loop drives.
 	Steps Steps
+	// CompactionScout overrides the production topic-overview scout runner; tests supply a stub.
+	CompactionScout contextdag.ScoutRunner
 	// Stage prepares each dispatch's lane directory before it runs: the worktree, the
 	// brief, the fence and the base sha. It is required, because a tick that dispatches
 	// without it launches an adapter with no brief — which is what the live canary did, and
@@ -1472,6 +1475,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 			result.Detail = "the loop was asked to stop"
 			return nil
 		}
+		l.startCompactionStep(ctx)
 		if err, stopped := l.maybeStageFaultBackoff(ctx, 0, 0, result); err != nil {
 			return err
 		} else if stopped {
