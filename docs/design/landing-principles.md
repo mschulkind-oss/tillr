@@ -441,8 +441,11 @@ inspecting the failing test against the change at hand to determine that the cha
 reasonably be responsible, just as a human would - across **pre-gate, post-gate, and implementation
 workers** (who may raise a flake claim with evidence), under a bounded blast-radius cap (`<= 3`
 failing tests per proof run) and global quarantine cap, and (3) change-caused or multi-test
-regressions refuse the candidate pre-gate or **auto-revert** the culprit landing post-gate instead
-of disabling tests, with fixers deduplicated by culprit commit.
+regressions refuse the candidate pre-gate, and post-gate regressions route to deduplicated
+fix-forward repair items rather than disabling tests or auto-reverting. *(Amended 2026-12-22:
+automatic post-gate trunk revert is removed; route post-merge failures exclusively to targeted
+fix-forward repairs or flake quarantine, preserving read-only decoding of historical `drain.revert`
+events for existing stores.)*
 
 The listed test itself is still excluded from the pass, remembered and fail counts and reported
 apart as `disabled`, never `pass`. Its repair removes the entry from the tracked list and lands

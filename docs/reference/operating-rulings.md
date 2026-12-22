@@ -256,8 +256,12 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   both **pre-gate** and **post-gate**, and **implementation workers** may raise a flake claim with
   evidence when an unrelated test fails during their run. Quarantine remains bounded by a
   blast-radius and global cap (e.g., at most 3 failing tests per proof run); multi-test or
-  change-caused regressions refuse the candidate pre-gate or auto-revert the culprit landing
-  post-gate, with fixers deduplicated by culprit commit.
+  change-caused regressions refuse the candidate pre-gate, and post-gate regressions route to
+  deduplicated targeted fix-forward repair items (`heavy-repair` / `fixer-main-*`) rather than
+  automatic trunk revert. *(Amended 2026-12-22: automatic post-gate trunk revert is removed; with
+  per-check targeted green and fast fix-forward repairs, auto-revert created false-positive revert
+  storms and stranded waiters without net reliability benefit. Keep read-only decoding of historical
+  `drain.revert` events for store compatibility.)*
 
 - **Heavy tests run on a schedule/commit threshold and stay out of trunk red/green:** Explicitly
   `post-merge` heavy suites run on a repo-configured schedule or commit-count threshold (here:
