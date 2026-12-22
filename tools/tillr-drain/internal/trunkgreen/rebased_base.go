@@ -96,6 +96,19 @@ func (rb RebasedBase) effectiveNodeBase() string {
 // <laneDir>/trunk-green.json, refs/heads/main, and HEAD, then updates base_sha
 // and item_base_sha in laneDir (and runDir if present) when advancing.
 func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableDir, runDir, mainSHA string) (RebasedBaseSettlement, error) {
+	return verifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA, false)
+}
+
+// SettleRebasedBaseIgnoringStaleResult is VerifyAndSettleRebasedBase for automatic
+// recovery. A rebased_to_head that is no longer an ancestor of HEAD is an obsolete
+// result of an earlier rebase; the receipt's effective base is still verified and
+// settled, and the stale result head is not required to be on HEAD. Landing-offer
+// validation keeps the strict check through VerifyAndSettleRebasedBase.
+func SettleRebasedBaseIgnoringStaleResult(ctx context.Context, worktree, laneDir, durableDir, runDir, mainSHA string) (RebasedBaseSettlement, error) {
+	return verifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA, true)
+}
+
+func verifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableDir, runDir, mainSHA string, ignoreStaleResult bool) (RebasedBaseSettlement, error) {
 	rb, ok, err := ReadRebasedBase(durableDir)
 	if err != nil || !ok {
 		return RebasedBaseSettlement{}, err
@@ -170,7 +183,7 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		if !gitObjectExists(ctx, worktree, to+"^{commit}") {
 			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_to_head %s is not a valid commit", RebasedBaseFile, to)
 		}
-		if !isAncestor(ctx, worktree, to, "HEAD") {
+		if !ignoreStaleResult && !isAncestor(ctx, worktree, to, "HEAD") {
 			return RebasedBaseSettlement{}, fmt.Errorf("%s rebased_to_head %s is not an ancestor of HEAD", RebasedBaseFile, to)
 		}
 	}

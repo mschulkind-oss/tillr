@@ -606,6 +606,18 @@ func (l *Loop) isCommitAncestor(ctx context.Context, dir, ancestor, descendant s
 // unrelated staged or effective bases is removed instead of failing settlement
 // with settle-failed across clear-fault.
 func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
+	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, false)
+}
+
+// settleRebasedBaseForRecovery settles a receipt on the drain's automatic recovery path.
+// A receipt whose rebased_to_head is off HEAD but whose effective base is still valid
+// is an obsolete result of an earlier rebase: its base is settled, and the receipt is
+// removed so the later candidate at HEAD is not blocked by it.
+func (l *Loop) settleRebasedBaseForRecovery(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
+	return l.settleRebasedBaseReceipt(ctx, lane, itemID, runID, mainSHA, at, true)
+}
+
+func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
 	}
@@ -616,6 +628,8 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 	if l.cfg.Root != "" {
 		runDir = RunDir(l.cfg.Root, runID)
 	}
+	staleResult := false
+	resultHead := ""
 	if rb, ok, err := trunkgreen.ReadRebasedBase(durableDir); err == nil && ok {
 		if _, statErr := os.Stat(worktree); statErr == nil {
 			staged := strings.TrimSpace(rb.StagedBaseSHA)
@@ -625,6 +639,8 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 				!rb.MatchesStagedBase(ctx, worktree, l.laneFile(lane, BaseSHAFile), l.laneFile(lane, ItemBaseSHAFile))
 			staleEff := eff != "" && !l.isCommitAncestor(ctx, worktree, eff, "HEAD")
 			staleNodeEff := nodeEff != "" && !l.isCommitAncestor(ctx, worktree, nodeEff, "HEAD")
+			resultHead = strings.TrimSpace(rb.RebasedToHead)
+			staleResult = recovering && resultHead != "" && !l.isCommitAncestor(ctx, worktree, resultHead, "HEAD")
 			// An orphaned effective base or an internally inconsistent staged/from pair
 			// means this run must be retried on a fresh base, not repeatedly settled as a
 			// hard fault. Keep the receipt until fresh staging clears this attempt's state.
@@ -650,12 +666,23 @@ func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainS
 			}
 		}
 	}
-	res, err := trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+	var res trunkgreen.RebasedBaseSettlement
+	var err error
+	if staleResult {
+		res, err = trunkgreen.SettleRebasedBaseIgnoringStaleResult(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+	} else {
+		res, err = trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+	}
 	if err != nil {
 		return "", err
 	}
 	if !res.Present {
 		return "", nil
+	}
+	if staleResult {
+		_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
+		l.reportf("loop: settled effective base of stale %s for %s (run %s, lane %s): rebased_to_head %s is no longer on HEAD; the later candidate is preserved\n",
+			trunkgreen.RebasedBaseFile, itemID, runID, lane, resultHead)
 	}
 	if res.Advanced && l.cfg.Store != "" {
 		payload, err := json.Marshal(baseAdvancedEvent{

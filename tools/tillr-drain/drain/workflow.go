@@ -887,7 +887,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if !l.nonLanding && d.LaneID != "" && d.RunRequest != nil && !strings.HasPrefix(d.RunRequest.WorkingDir, "nodes/") {
 		if rb, ok, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID)); ok && rb.EffectiveBaseSHA != "" {
 			mainSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-			if _, err := l.settleRebasedBase(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC()); err != nil {
+			if _, err := l.settleRebasedBaseForRecovery(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC()); err != nil {
 				return true, err
 			}
 		}

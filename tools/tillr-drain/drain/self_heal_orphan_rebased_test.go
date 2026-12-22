@@ -621,3 +621,61 @@ func TestSelfHealClearsPreUpgradeInfraSettleFailedOnBuildHashChange(t *testing.T
 		return nil
 	})
 }
+
+// TestSettleRebasedBaseRecoveryPreservesCandidateAcrossStaleResultHead verifies that a
+// receipt whose rebased_to_head is no longer on HEAD, while its effective base is still
+// valid, is settled and removed on automatic recovery instead of hard-faulting. The strict
+// landing-offer path keeps refusing the same receipt.
+func TestSettleRebasedBaseRecoveryPreservesCandidateAcrossStaleResultHead(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+
+	runGit(t, f.root, "checkout", "-q", "-b", "side-result", base)
+	writeForkFile(t, filepath.Join(f.root, "result.txt"), "result\n")
+	runGit(t, f.root, "add", "result.txt")
+	runGit(t, f.root, "commit", "-qm", "obsolete rebase result")
+	staleResultSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+
+	runID := "run-item-a-a6"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: base,
+		RebasedFromHead:  base,
+		RebasedToHead:    staleResultSHA,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC()); err == nil ||
+		!strings.Contains(err.Error(), "rebased_to_head "+staleResultSHA+" is not an ancestor of HEAD") {
+		t.Fatalf("strict settle err = %v, want off-HEAD refusal for landing offers", err)
+	}
+
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBaseForRecovery returned error on stale result head with valid effective base: %v", err)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected stale %s removed after recovery, stat err = %v", rbPath, statErr)
+	}
+	if gotBase := l.laneFile("lane-1", BaseSHAFile); gotBase != base {
+		t.Fatalf("base_sha = %q, want %q", gotBase, base)
+	}
+}
