@@ -4,6 +4,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1107,7 +1108,7 @@ func (l *Loop) startWhaleDutyActor(ctx context.Context, _ *LoopResult) func() {
 			return
 		}
 		audit := auditsched.New(l.cfg.Root, l.cfg.Store, l.cfg.Now)
-		duties := dutysched.Scheduler{Root: l.cfg.Root, StorePath: l.cfg.Store, Now: l.cfg.Now, Deliver: func(context.Context, dutysched.Output) error { return nil }}
+		duties := dutysched.Scheduler{Root: l.cfg.Root, StorePath: l.cfg.Store, Now: l.cfg.Now, Deliver: dutysched.DeliverForeground}
 		runStep := func() time.Duration {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return 0
@@ -1119,6 +1120,9 @@ func (l *Loop) startWhaleDutyActor(ctx context.Context, _ *LoopResult) func() {
 				l.reportActorError(actorCtx, "bug-class-audit", err)
 			} else if res.NextDelay > 0 {
 				nextDelay = res.NextDelay
+			}
+			if err := l.recordResolvedWatchDuty(actorCtx); err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "whale-duty-progress", err)
 			}
 			dutyRes, err := duties.Step(actorCtx)
 			if err != nil && actorCtx.Err() == nil {
@@ -1160,6 +1164,36 @@ func (l *Loop) startWhaleDutyActor(ctx context.Context, _ *LoopResult) func() {
 		cancel()
 		<-done
 	}
+}
+
+// Only a resolution of the duty's tracked alert advances watch completion.
+// Seeing, acknowledging, or temporarily losing the alert is not progress.
+func (l *Loop) recordResolvedWatchDuty(ctx context.Context) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	const responsibility = "watch-alerts"
+	var subject string
+	var resolvedAt int64
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_episodes')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		err := r.QueryRow(`SELECT a.alert_id,a.resolved_at FROM whale_duties d
+			JOIN alert_episodes a ON a.alert_id=d.oldest_actionable_subject
+			WHERE d.responsibility=? AND a.state='resolved'
+			  AND a.resolved_reason IN ('condition-cleared','item-landed','item-resolved-elsewhere') AND a.resolved_at > 0`, responsibility).Scan(&subject, &resolvedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}); err != nil || subject == "" {
+		return err
+	}
+	return dutysched.RecordProgress(ctx, s, responsibility, subject, time.UnixMilli(resolvedAt), true)
 }
 
 func (l *Loop) recordActionWhat(ctx context.Context, action, what, tip string, failure error) {

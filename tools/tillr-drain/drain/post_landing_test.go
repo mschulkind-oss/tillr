@@ -715,3 +715,70 @@ func TestPostLandingRollWaitsForBusyStoreOnViewRestartRequest(t *testing.T) {
 		t.Fatalf("post-landing roll detail = %q, want empty", actionDetail)
 	}
 }
+
+func TestWhaleDutyActorAddressesForegroundHandoff(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "config", "tillr", "loops")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const configName = "watch-alert-response.json"
+	config, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "loops", configName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, configName), config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, filepath.Join(root, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	l := &Loop{cfg: LoopConfig{Root: root, Store: s.Path(), Now: func() time.Time { return now }, Report: &syncBuffer{}}}
+	write := func(query string, args ...any) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(query, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`INSERT INTO alert_episodes (alert_id,rule_id,subject_key,episode_num,state,severity,condition_fingerprint,opened_seq,opened_at,last_observed_seq,last_observed_at,bundle_json)
+		VALUES ('alrt-blocker','test-rule','blocker',1,'open','warning','fp',1,?,1,?,'{}')`, now.Add(-time.Hour).UnixMilli(), now.UnixMilli())
+	run := func() {
+		t.Helper()
+		stepped := make(chan struct{}, 1)
+		l.actors.BugClassAudit.Timer = func(time.Duration) (<-chan time.Time, func()) {
+			stepped <- struct{}{}
+			return nil, func() {}
+		}
+		stop := l.startWhaleDutyActor(ctx, &LoopResult{})
+		defer stop()
+		select {
+		case <-stepped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("duty actor did not finish its pass")
+		}
+	}
+	count := func(query string, want int) {
+		t.Helper()
+		var got int
+		if err := s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(query).Scan(&got) }); err != nil || got != want {
+			t.Fatalf("%s: got %d, want %d (err=%v)", query, got, want, err)
+		}
+	}
+	run()
+	count(`SELECT count(*) FROM events WHERE kind='whale.duty.delivered'`, 0)
+	write(`INSERT INTO foreground_delivery (owner_handle,waiting_since) VALUES ('foreground',?)`, now.UnixMilli())
+	run()
+	count(`SELECT count(*) FROM events WHERE kind='whale.duty.delivered' AND json_extract(payload,'$.recipient')='foreground' AND json_extract(payload,'$.payload.oldest_subject')='alrt-blocker'`, 1)
+	write(`UPDATE alert_episodes SET state='acknowledged',acked_at=? WHERE alert_id='alrt-blocker'`, now.UnixMilli())
+	run()
+	count(`SELECT count(*) FROM events WHERE kind='whale.duty.delivered'`, 1)
+	count(`SELECT count(*) FROM whale_duty_progress`, 0)
+	write(`UPDATE alert_episodes SET state='resolved',resolved_reason='condition-cleared',resolved_at=? WHERE alert_id='alrt-blocker'`, now.UnixMilli())
+	run()
+	run()
+	count(`SELECT count(*) FROM whale_duty_progress WHERE responsibility='watch-alerts' AND fact_subject='alrt-blocker' AND advances_completion=1`, 1)
+}
