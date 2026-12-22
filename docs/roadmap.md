@@ -70,6 +70,7 @@ Admit this wave only after Milestone 1 is verified. Consolidate the remaining re
 21. **Prevent `heavy-repair-*` trunk repairs from starving behind ordinary queue items.** Schedule trunk heavy-repair items ahead of normal queue work so red-trunk repairs do not wait at the back of the queue.
 22. **Stop `sync-design` from re-queuing in-review `stage: DESIGN` documents with open questions.** Avoid withdrawing verdicts and re-queuing in-review design documents that still have open questions on every trunk landing.
 23. **Warn in `tillr doctor` and drain startup on empty `tier: heavy` gates and unconditional pre-commit `go test ./...`.** Fail fast or warn before launching lanes when `after-merge` heavy proof is configured with zero `tier: heavy` checks, or when `.git/hooks/pre-commit` runs `go test ./...` unconditionally in lane workers.
+24. **Retain per-test, build, and candidate-range evidence in affected-test slowness profiles** ([design](design/affected-test-cpu-profile-evidence.md), [build plan](design/affected-test-cpu-profile-evidence-plan.md)). Propagate per-check slowness profiles through `tillr-gate run --gate` → `change-gate` → `checks` → `go-affected`, record accurate build/compile counts, attach the originating candidate range from `gate.change.json`, and stage reproducible changed-package evidence into generated `slow-check-*` repair lanes without changing test selection, correctness checks, CPU budgets, or shared caches.
 
 ## Milestone 3: Dead-Code and Carrying-Cost Strip-Down
 
