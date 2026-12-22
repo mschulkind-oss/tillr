@@ -387,31 +387,39 @@ func WithSupervisorStarted(ctx context.Context, fn func(pid int)) context.Contex
 	return context.WithValue(ctx, heavySupervisorStartedKey{}, fn)
 }
 
-// TerminateHeavySupervisorGroup sends SIGTERM to a live supervisor process group,
-// waits up to grace for it to exit, and escalates to SIGKILL if it is still running.
-func TerminateHeavySupervisorGroup(pid int, startTicks string, grace time.Duration) {
+// TerminateHeavySupervisorGroup sends SIGTERM to a live supervisor process group and
+// reports whether it has exited within grace. It never SIGKILLs the supervisor: the
+// supervisor owns its descendants' cleanup, and killing it strands them and leaves a
+// cleanup guard that no live process will acknowledge. An inspection error is not an
+// exit, so it reports false. Callers that must wait for the lock repeat the call.
+func TerminateHeavySupervisorGroup(pid int, startTicks string, grace time.Duration) bool {
 	if pid <= 0 || startTicks == "" {
-		return
+		return true
 	}
 	running, err := HeavySupervisorRunning(pid, startTicks)
-	if err != nil || !running {
-		return
+	if err != nil {
+		return false
+	}
+	if !running {
+		return true
 	}
 	_ = procgroup.Signal(pid, syscall.SIGTERM)
 	if grace <= 0 {
 		grace = CheckGroupGrace
 	}
 	deadline := time.Now().Add(grace)
-	for time.Now().Before(deadline) {
+	for {
 		running, err = HeavySupervisorRunning(pid, startTicks)
-		if err != nil || !running {
-			return
+		if err != nil {
+			return false
+		}
+		if !running {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-	running, err = HeavySupervisorRunning(pid, startTicks)
-	if err == nil && running {
-		_ = procgroup.Signal(pid, syscall.SIGKILL)
 	}
 }
 
