@@ -493,6 +493,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			qpRows.Close()
 
+			if _, err := protectUnfinishedAttemptRunsIn(r, l, declaredDef, works, byRun, activeRunIDs, itemScratchByLane, inUse); err != nil {
+				return err
+			}
 			for _, ps := range poolScratchToCheck {
 				if perErr := func() error {
 					collectable, orphaned, itemID, runState, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
@@ -1105,6 +1108,14 @@ func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID
 			return err
 		}
 		itemTerminal := errors.Is(itemErr, sql.ErrNoRows) || isTerminalItemState(declared.Parsed, kind, state)
+		protected, err := protectUnfinishedAttemptRunsIn(r, l, declared.Parsed, works, byRun, activeRunIDs, map[string][]poolScratchEntry{laneID: l.scanItemScratchEntries(laneID)}, nil)
+		if err != nil {
+			return err
+		}
+		if protected[itemID] {
+			inUse = true
+			return nil
+		}
 		if !itemTerminal {
 			if collecting != nil && (collecting.terminal || (state == StateInQueue &&
 				(collecting.waitReason == "lru-bound" || l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed) == ""))) {
@@ -2819,4 +2830,177 @@ func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error
 		}
 		return nil
 	})
+}
+
+// unfinishedAttempt collects one non-terminal item's current unfinished attempt (D-WBE6): its
+// attempt number, the run IDs that anchor it, and the lanes that may hold its scratch.
+type unfinishedAttempt struct {
+	attempt int
+	seeds   []string
+	lanes   []string
+}
+
+// protectUnfinishedAttemptRunsIn implements D-WBE6. For every non-terminal item whose current
+// attempt is unfinished (an unfinished pending work, a live or interrupted node run, an active or
+// leased run, or an unsettled drain.candidate), it adds that attempt's runs to activeRunIDs: the
+// anchoring runs and their transitive parent or answer ancestors, every node run of the attempt,
+// and lane scratch whose run belongs to the attempt. Ended scratch of earlier attempts is not
+// touched. It returns the protected item IDs and, when inUse is non-nil, marks them in inUse.
+func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definition.Definition, works, byRun map[string]*pendingWork, activeRunIDs map[string]bool, scratch map[string][]poolScratchEntry, inUse map[string]bool) (map[string]bool, error) {
+	attempts := map[string]*unfinishedAttempt{}
+	note := func(itemID, runID string, attempt int) {
+		if itemID == "" {
+			return
+		}
+		a := attempts[itemID]
+		if a == nil {
+			a = &unfinishedAttempt{}
+			attempts[itemID] = a
+		}
+		if attempt > a.attempt {
+			a.attempt = attempt
+		}
+		if runID != "" {
+			a.seeds = append(a.seeds, runID)
+		}
+	}
+	for _, w := range works {
+		if w.Done || w.Decision.ItemID == "" {
+			continue
+		}
+		itemID := w.Decision.ItemID
+		note(itemID, w.ParentRunID, w.Decision.Attempt)
+		note(itemID, w.Decision.AnswerRunID, 0)
+		if w.Decision.RunRequest != nil {
+			note(itemID, w.Decision.RunRequest.RunID, 0)
+		}
+		if a := attempts[itemID]; a != nil && w.Decision.LaneID != "" {
+			a.lanes = append(a.lanes, w.Decision.LaneID)
+		}
+	}
+
+	rows, err := l.queryEndedLaneRows(r, `SELECT item_id, attempt, run_id FROM node_runs WHERE outcome IN ('', 'running', 'interrupted')`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var itemID, runID string
+		var attempt int
+		if err := rows.Scan(&itemID, &attempt, &runID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		note(itemID, runID, attempt)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	for runID := range activeRunIDs {
+		var itemID string
+		if err := l.queryEndedLaneRow(r, `SELECT COALESCE(item_id, '') FROM runs WHERE run_id = ?`, runID).Scan(&itemID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return nil, err
+		}
+		if itemID != "" {
+			note(itemID, runID, drainmodel.AttemptFromRunID(itemID, runID))
+		}
+	}
+
+	// A candidate is unsettled when its ready event is not followed by a prepared, retired, or
+	// carried event. Unsettled candidates keep their item's attempt protected until judged.
+	readySeqs, err := gateland.ReadCandidateReadySeqs(r, candidateReadyKind)
+	if err != nil {
+		return nil, err
+	}
+	settledSeqs, err := gateland.ReadCandidateReadySeqs(r, candidatePreparedKind, candidateRetirementKind, candidateCarriedKind)
+	if err != nil {
+		return nil, err
+	}
+	for runID, readySeq := range readySeqs {
+		if settled, ok := settledSeqs[runID]; ok && settled > readySeq {
+			continue
+		}
+		var itemID string
+		if err := l.queryEndedLaneRow(r, `SELECT COALESCE(item_id, '') FROM runs WHERE run_id = ?`, runID).Scan(&itemID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return nil, err
+		}
+		note(itemID, runID, drainmodel.AttemptFromRunID(itemID, runID))
+	}
+
+	protected := map[string]bool{}
+	for itemID, a := range attempts {
+		state, kind, err := readItemStateAndKind(r, itemID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if isTerminalItemState(declared, kind, state) {
+			continue
+		}
+		attempt := a.attempt
+		if attempt <= 0 {
+			for _, id := range a.seeds {
+				attempt = max(attempt, drainmodel.AttemptFromRunID(itemID, id))
+			}
+		}
+		// Close over predecessor links: parent and answer runs of the same attempt.
+		visit := append([]string(nil), a.seeds...)
+		seen := map[string]bool{}
+		for len(visit) > 0 {
+			id := visit[len(visit)-1]
+			visit = visit[:len(visit)-1]
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			activeRunIDs[id] = true
+			if w := byRun[id]; w != nil {
+				visit = append(visit, w.ParentRunID)
+				if w.Decision.AnswerRunID != "" {
+					visit = append(visit, w.Decision.AnswerRunID)
+				}
+			}
+		}
+		if attempt > 0 {
+			nodeRows, err := l.queryEndedLaneRows(r, `SELECT run_id FROM node_runs WHERE item_id = ? AND attempt = ?`, itemID, attempt)
+			if err != nil {
+				return nil, err
+			}
+			for nodeRows.Next() {
+				var runID string
+				if err := nodeRows.Scan(&runID); err != nil {
+					nodeRows.Close()
+					return nil, err
+				}
+				activeRunIDs[runID] = true
+			}
+			if err := nodeRows.Err(); err != nil {
+				nodeRows.Close()
+				return nil, err
+			}
+			nodeRows.Close()
+			for _, lane := range append([]string{itemID}, a.lanes...) {
+				for _, ps := range scratch[lane] {
+					if drainmodel.AttemptFromRunID(itemID, ps.runID) == attempt {
+						activeRunIDs[ps.runID] = true
+					}
+				}
+			}
+		}
+		protected[itemID] = true
+		if inUse != nil {
+			inUse[itemID] = true
+		}
+	}
+	return protected, nil
 }

@@ -1475,3 +1475,59 @@ func TestPeriodicDirGCReportsIncompleteProcessProbeOnce(t *testing.T) {
 		})
 	}
 }
+
+// TestWorktreeCollectKeepsUnfinishedAttemptScratchUnderLRUBound reproduces TILLR-452: a design
+// seat's n1 (conflict-answer) run finishes and its scratch holds the split and amendment
+// statements, then the lane is over the disk bound before n2 (check) is dispatched and lands. The
+// lru-bound collector must keep the unfinished attempt's predecessor scratch (D-WBE6).
+func TestWorktreeCollectKeepsUnfinishedAttemptScratchUnderLRUBound(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1 // always over the disk bound, so LRU collection runs
+
+	const item = "item-tillr-452-n2-pending"
+	_, _, scN1, durableN1, _ := stageFixtureItemDir(t, f, item, "run-cn-a2-n1")
+	writeCollectFile(t, filepath.Join(durableN1, splitStatementFile), "{\"split\":true}\n")
+	writeCollectFile(t, filepath.Join(scN1, splitStatementFile), "{\"split\":true}\n")
+
+	wf := &Workflow{Name: "conflict-answer", Version: 1, Stages: []WorkflowStage{
+		{ID: "answer", Seat: "design", Kind: "agent", Access: "write"},
+		{ID: "check", Seat: "check", Kind: "agent", Access: "read-only"},
+	}}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='not-started' WHERE item_id=?`, item); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-cn-a2-n1'`, time.Now().UnixMilli()-30000); err != nil {
+			return err
+		}
+		d := Decision{
+			ItemID:      item,
+			LaneID:      item,
+			Attempt:     2,
+			Workflow:    wf,
+			NodeIndex:   1,
+			AnswerRunID: "run-cn-a2-n1",
+			RunRequest:  &run.Request{ItemID: item, LaneID: item, RunID: "run-cn-a2-n2"},
+		}
+		return appendEffect(tx, nodeAdvancedKind, "run-cn-a2-n2", pendingWork{Decision: d, ParentRunID: "run-cn-a2-n1", Ready: true}, time.Now().UTC())
+	})
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(scN1); err != nil {
+		t.Fatalf("n1 scratch of the unfinished attempt was collected under lru-bound: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(scN1, splitStatementFile)); err != nil {
+		t.Fatalf("split-statement.json was lost with the n1 scratch: %v", err)
+	}
+	inUse, err := l.isItemLaneInUseNow(ctx, item, item)
+	if err != nil {
+		t.Fatalf("isItemLaneInUseNow: %v", err)
+	}
+	if !inUse {
+		t.Errorf("item with an unfinished attempt awaiting n2 must be in use under lru-bound")
+	}
+}
