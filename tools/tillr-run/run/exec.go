@@ -1065,7 +1065,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		payload.EndCause = EndRestart
 		notice := "Continue the same attempt after the restart, from where you stopped.\n"
 		if interrupted {
-			notice = "The session was interrupted by a restart. Preserve existing work and continue the same attempt.\n"
+			notice = InterruptedRestartNotice
 			if pauseKind == PauseAtGap {
 				notice += "The command was interrupted by a restart and may be run again.\n"
 			}

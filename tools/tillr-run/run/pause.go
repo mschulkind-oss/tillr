@@ -29,6 +29,9 @@ const (
 	PauseRequestKind   = "run.pause-request"
 )
 
+// InterruptedRestartNotice is the runner-authored line separating interrupted log segments.
+const InterruptedRestartNotice = "The session was interrupted by a restart. Preserve existing work and continue the same attempt.\n"
+
 // ReadPauseKind reads the declaration beside the adapter, never from policy.
 func ReadPauseKind(backendsDir, adapter string) (string, error) {
 	extractor := extractorFor(backendsDir, adapter)

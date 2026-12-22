@@ -92,10 +92,43 @@ func TestAgyDialectAccountsForMultiEnvelopeResumeStreams(t *testing.T) {
 	}
 }
 
+const agyRestartNotice = "\nThe session was interrupted by a restart. Preserve existing work and continue the same attempt.\n"
+
+func TestAgyDialectReadsEnvelopesAcrossRestartNotice(t *testing.T) {
+	const resumed = `{
+  "status": "SUCCESS",
+  "response": "Completed after pause.\nRESULT: done\n",
+  "conversation_id": "resumed-session",
+  "usage": {"input_tokens": 4, "output_tokens": 3, "thinking_tokens": 0, "cache_read_tokens": 0}
+}`
+	for _, tc := range []struct {
+		name   string
+		prior  string
+		events int
+		tokens int64
+	}{
+		{name: "interrupted before first envelope", events: 1, tokens: 7},
+		{name: "interrupted after an envelope", prior: `{"response":"Earlier output","usage":{"input_tokens":2}}` + "\n", events: 2, tokens: 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := tc.prior + agyRestartNotice + resumed + "\n"
+			got := extract.AgyDialect(stream, &bytes.Buffer{})
+			if got.Unparseable != 0 || got.Events != tc.events || got.Text != "Completed after pause.\nRESULT: done\n" || got.Session != "resumed-session" {
+				t.Fatalf("AgyDialect = %+v, want the resumed response and session across %d envelope(s)", got, tc.events)
+			}
+			if got.Tokens == nil || *got.Tokens != tc.tokens || got.PartialTokens {
+				t.Fatalf("AgyDialect = %+v, want %d tokens with complete counters", got, tc.tokens)
+			}
+		})
+	}
+}
+
 func TestAgyDialectRejectsMalformedMultiLineResumedEnvelope(t *testing.T) {
 	for _, stream := range []string{
 		`{"response":"valid"}` + "\n" + `{"response":`,
 		`{"response":"valid"}` + "\nwarning",
+		"{" + agyRestartNotice + `"response":"invalid"}`,
+		`{"response":"stale"}` + agyRestartNotice,
 	} {
 		got := extract.AgyDialect(stream, &bytes.Buffer{})
 		if got.Unparseable == 0 || got.Events != 0 {
