@@ -251,6 +251,7 @@ receiver = "foreground"
 
 func TestItemTerminalUnloadedAndDisabledRulesAndCustomCharter(t *testing.T) {
 	ctx := context.Background()
+	register(t, "watch-test.fact")
 	now := time.Date(2026, 11, 22, 13, 0, 0, 0, time.UTC)
 	s := watchStore(t)
 	seedWatchItemsTable(t, s)
