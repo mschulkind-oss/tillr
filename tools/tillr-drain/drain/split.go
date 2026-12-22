@@ -1135,6 +1135,44 @@ func (l *Loop) recordRewriteRejection(ctx context.Context, itemID, callID, desig
 	})
 }
 
+// captureDesignStatements copies a design run's non-empty amendment and split statements from its
+// scratch durable directory into nodeOutputsDir (D-WBE7), which the scratch collectors never sweep,
+// so n2 can still audit and execute them after n1's scratch is collected.
+func (l *Loop) captureDesignStatements(lane, runID string) error {
+	if l.cfg.Root == "" || runID == "" {
+		return nil
+	}
+	durable := run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)
+	outDir := nodeOutputsDir(l.cfg.Root, runID)
+	for _, name := range []string{amendmentStatementFile, rewriteSplitFile} {
+		b, err := os.ReadFile(filepath.Join(durable, name))
+		if err != nil || len(strings.TrimSpace(string(b))) == 0 {
+			continue
+		}
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(outDir, name+".tmp-*")
+		if err != nil {
+			return err
+		}
+		if _, err := tmp.Write(b); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+		if err := os.Rename(tmp.Name(), filepath.Join(outDir, name)); err != nil {
+			_ = os.Remove(tmp.Name())
+			return err
+		}
+	}
+	return nil
+}
+
 func (l *Loop) readRewriteAnswerFiles(lane, runID string) (amendRaw, splitRaw []byte) {
 	dirs := []string{run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)}
 	if l.cfg.Root != "" {

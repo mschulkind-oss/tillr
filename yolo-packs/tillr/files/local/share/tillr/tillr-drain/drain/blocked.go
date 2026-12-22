@@ -947,18 +947,28 @@ func (l *Loop) recordBlockAnswer(ctx context.Context, candidate Candidate) error
 // same transaction (a held answer's fault is cleared with its answer).
 func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, then func(*store.Tx) error) error {
 	c := *candidate.BlockConflict
-	var amendRaw []byte
+	var amendRaw, splitRaw []byte
 	if c.QuestionRef == "" && c.TriageVersion == "" && c.BodyRef == "" && candidate.LaneID != "" && candidate.RunID != "" {
-		amendRaw, _ = l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
+		amendRaw, splitRaw = l.readRewriteAnswerFiles(candidate.LaneID, statementRunID(candidate))
 	}
-	return l.recordBlockAnswerWith(ctx, candidate, amendRaw, then)
+	return l.recordBlockAnswerWith(ctx, candidate, amendRaw, splitRaw, then)
+}
+
+// statementRunID is the design run whose statement files a candidate answers with: the
+// conflict-answer n1 run for a conflict-answer check (n2), else the candidate's own run (D-WBE7).
+func statementRunID(candidate Candidate) string {
+	if candidate.AnswerRunID != "" {
+		return candidate.AnswerRunID
+	}
+	return candidate.RunID
 }
 
 // recordBlockAnswerWith is recordBlockAnswerThen with a filed request's amendment bytes passed
 // in, so a caller that already read and validated them records those bytes and no second read
 // can swap them for an empty answer.
-func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, amendRaw []byte, then func(*store.Tx) error) error {
+func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, amendRaw, splitRaw []byte, then func(*store.Tx) error) error {
 	c := *candidate.BlockConflict
+	stmtRun := statementRunID(candidate)
 	blockID := c.ItemID
 	if original := item.ProseRewriteOriginal(c.ItemID); original != "" {
 		blockID = original
@@ -1030,9 +1040,22 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
 				return err
 			}
+		} else if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
+			statement, err := parseSplitStatement(ans.Raw)
+			if err != nil {
+				return err
+			}
+			if _, err := item.FileSplit(ctx, tx, c.ItemID, statement, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+			c.Status, c.WaitingOn, c.Mover = "closed", "build", ""
+			c.DesignRunID, c.AnswerHead, c.AnswerDetail = stmtRun, candidate.HeadSHA, "Split statement filed"
+			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
 		} else if len(amendRaw) > 0 {
 			c.AnswerHead = candidate.HeadSHA
-			if _, updated, err := recordObstacleAmendment(ctx, tx, c, candidate.RunID, amendRaw, l.cfg.Now().UTC()); err != nil {
+			if _, updated, err := recordObstacleAmendment(ctx, tx, c, stmtRun, amendRaw, l.cfg.Now().UTC()); err != nil {
 				return err
 			} else {
 				c = updated
@@ -1935,7 +1958,7 @@ func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConfli
 		}
 	}
 	candidate := Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID, BaseSHA: o.receipt.baseSHA, HeadSHA: o.receipt.headSHA, BlockConflict: &c, ConflictAnswerOnTrunk: true}
-	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, func(tx *store.Tx) error {
+	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, nil, func(tx *store.Tx) error {
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
 	})
 	var held *answerDefinitionError

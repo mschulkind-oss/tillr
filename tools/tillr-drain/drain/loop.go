@@ -4813,6 +4813,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
 		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
 		Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(decision), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
+		AnswerRunID: decision.AnswerRunID,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {
 		return laneOutcome{err: err}
@@ -5520,11 +5521,19 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			triage := candidate.BlockConflict.TriageVersion != ""
 			if !triage && candidate.BlockConflict.BodyRef == "" {
-				amendRaw, splitRaw := l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
-				if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
+				stmtRun := statementRunID(candidate)
+				amendRaw, splitRaw := l.readRewriteAnswerFiles(candidate.LaneID, stmtRun)
+				if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
+					if _, splitErr := parseSplitStatement(ans.Raw); splitErr != nil {
+						if refErr := l.refuseObstacleAmendment(ctx, *candidate.BlockConflict, candidate.RunID, "split statement", splitErr.Error()); refErr != nil {
+							return "", false, refErr
+						}
+						return "", false, nil
+					}
+				} else if ans.Kind == amendmentSettleAmended {
 					if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
 						ItemID:      candidate.ItemID,
-						DesignRunID: candidate.RunID,
+						DesignRunID: stmtRun,
 						Statement:   ans.Raw,
 						At:          l.cfg.Now().UTC(),
 					}); valErr != nil {

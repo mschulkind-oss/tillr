@@ -50,9 +50,16 @@ func (s *LaneStager) conflictCheckInputs(ctx context.Context, spec StageSpec, re
 		// The answer's amendment (or split statement) is the criterion the docs/ diff is judged against;
 		// without it the check rejects a valid answer as a ledger-or-conflict mismatch.
 		durable := run.DurableDir(filepath.Join(s.LaneRoot, spec.LaneID), spec.AnswerRunID)
+		dirs := []string{durable}
+		if s.Root != "" {
+			dirs = append(dirs, nodeOutputsDir(s.Root, spec.AnswerRunID))
+		}
 		for _, name := range []string{amendmentStatementFile, splitStatementFile} {
-			if b, err := os.ReadFile(filepath.Join(durable, name)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-				inputs = append(inputs, [2]string{name, string(b)})
+			for _, dir := range dirs {
+				if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+					inputs = append(inputs, [2]string{name, string(b)})
+					break
+				}
 			}
 		}
 	}

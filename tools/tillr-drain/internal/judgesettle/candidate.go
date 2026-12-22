@@ -68,7 +68,10 @@ type Candidate struct {
 	Kind                  string            `json:"kind,omitempty"`
 	LaneID                string            `json:"lane_id"`
 	RunID                 string            `json:"run_id"`
-	TickID                string            `json:"tick_id,omitempty"`
+	// AnswerRunID is the conflict-answer design run (n1) whose statement files a conflict-answer
+	// check (n2) lands; empty for every other candidate (D-WBE7).
+	AnswerRunID string `json:"answer_run_id,omitempty"`
+	TickID      string `json:"tick_id,omitempty"`
 	// Worktree is the checkout the candidate's change lives in. For an ordinary lane it
 	// is the lane worktree; for a fork-series item it is the fork checkout the item's
 	// fence names, because that is where the run committed and where the gate's own

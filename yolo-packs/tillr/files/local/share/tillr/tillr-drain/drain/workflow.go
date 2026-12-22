@@ -2593,6 +2593,9 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 	triage := d.BlockConflict.TriageVersion != ""
 	if !triage && d.BlockConflict.BodyRef == "" {
 		amendRaw, splitRaw := l.readRewriteAnswerFiles(d.LaneID, rec.RunID)
+		if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
+			return true, err
+		}
 		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
 			if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
 				ItemID:      d.ItemID,
@@ -2607,6 +2610,20 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 					return true, refErr
 				}
 				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, valErr.Error()); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+		}
+		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
+			if _, parseErr := parseSplitStatement(ans.Raw); parseErr != nil {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "split statement", parseErr.Error()); refErr != nil {
+					return true, refErr
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, parseErr.Error()); stop != "" {
 					return true, retainedAfter(d.LaneID, stop)
 				}
 				return true, l.markExamined(ctx, d)
