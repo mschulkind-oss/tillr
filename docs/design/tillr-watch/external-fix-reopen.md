@@ -24,6 +24,10 @@ depends-on:
   - ./decision-record-files.md#D-TW-DR1
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "f1f9c70fb7a06c676b718db90b2fe8ac4ba6aa796d153e881a415ccd7b3fc717"
+  open-oqs:
+    - OQ-TWEFR1
 ---
 
 # Should `external-fix` settlements suppress new-instance reopens or autonomous triage re-dispatch?
