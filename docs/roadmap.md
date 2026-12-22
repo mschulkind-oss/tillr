@@ -318,7 +318,7 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 
 5. **P3: Deliver open consumer feature requests and remaining Stage-1 Efficiency Wave items.**
    - Complete the remaining ~10 Stage-1 Efficiency Wave items (express fast-path straight to build, selective reader re-run after objections, pre-stage quota check, and AIMD gate-burst decoupling).
-   - Complete the remaining consumer feature tasks: [Tiered scratch placement](design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles](design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), [External ticket bridge Flapboard adapter (`etb6`)](design/external-ticket-bridge.md) ([plan](design/external-ticket-bridge-plan.md)), [External origin-commit lifecycles and cross-machine landing reconciliation](design/external-origin-commit-lifecycles.md) (reconcile commits pulled from `origin/main` against open items and fire post-land external-ticket feedback hooks; `D-EOC1`–`D-EOC6` settled, ready for planning), [Headless event-driven roadmap-sync mode](design/headless-roadmap-sync.md) ([plan seed](design/headless-roadmap-sync-plan.md); pluggable `[[origin.watch]]` starting with conditional-ETag `tillr-origin-watch-gh`, piloted on `tillr` and `yolo-jail`), first-class ad-hoc read-only scout command following the active `scout` seat profile, and [Goldfish CLI Anti-Rot](design/goldfish-cli-anti-rot.md) (Level-2 anti-rot gate; all 13 binaries already have Goldfish L1 `--help` and L2 `__schema`/`docs` landed).
+   - Complete the remaining consumer feature tasks: [Tiered scratch placement](design/tiered-scratch-placement-and-worktree-gc.md) (1 remaining build task), [Drain `[scope] owns` and `[tools.<name>]` profiles](design/scope-owns-tool-profiles-and-cooperative-locks.md) (2 remaining build tasks), [External ticket bridge Flapboard adapter (`etb6`)](design/external-ticket-bridge.md) ([plan](design/external-ticket-bridge-plan.md)), [External origin-commit lifecycles and cross-machine landing reconciliation](design/external-origin-commit-lifecycles.md) (reconcile commits pulled from `origin/main` against open items and fire post-land external-ticket feedback hooks; `D-EOC1`–`D-EOC6` settled, ready for planning), [Headless event-driven roadmap-sync mode](design/headless-roadmap-sync.md) ([plan seed](design/headless-roadmap-sync-plan.md); pluggable `[[origin.watch]]` starting with conditional-ETag `tillr-origin-watch-gh`, piloted on `tillr` and `yolo-jail`), and a first-class ad-hoc read-only scout command following the active `scout` seat profile.
    - **[Seat skills, judge blinding, and the Git landing flow](design/seat-skills-and-landing-flow.md) ([plan seed](design/seat-skills-and-landing-flow-plan.md)):** Configurable required skills per seat injected into the static briefing prefix, un-fenced user skills across backends, and visible judge-round reporting.
 
 ### Wave 3 Consumer Features & Ergonomics Index
@@ -961,15 +961,15 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   `JudgeReceipt`s carry over across clean loop rebases via worktree-free `RebasePreservesTree`
   verification so only the gate runs on the rebased candidate.
 
-- [Goldfish CLI Anti-Rot: starter `goldfish.json` probes, Level-2 verification tests, and gate wiring](design/goldfish-cli-anti-rot.md)
-  ([build plan](design/goldfish-cli-anti-rot-plan.md)): adds a repository-root `goldfish.json`
-  probe manifest covering `statemap` (`goldfish_level: 2`) and all 14 `tillr*` CLI binaries
-  (read-only verbs and refusal paths), a fast untagged manifest validator (`TestGoldfishManifestValid`),
-  a build-tagged two-layer Go anti-rot test (`TestGoldfishCLIAntiRot` running unconditional
-  zero-side-effects, no-ANSI, exit-code, and valid-JSON/schema-v1 assertions plus
-  `goldfish check --level N` when `goldfish` is on `PATH`), and a dedicated heavy gate check
-  `tools/gate/checks/goldfish-cli.json` (`gar1`, zero open-question waits under designer's
-  decisions [`D-GAR1`](design/goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](design/goldfish-cli-anti-rot.md#D-GAR6)).
+- [Goldfish CLI anti-rot probes and gate check](reference/goldfish-cli-anti-rot.md):
+  built on `main` (`d3f83f99`, `a98f77bc` under designer's decisions
+  [`D-GAR1`](reference/goldfish-cli-anti-rot.md#D-GAR1)–[`D-GAR6`](reference/goldfish-cli-anti-rot.md#D-GAR6),
+  which the owner may overturn) and graduated to `CURRENT`. Repository-root `goldfish.json`
+  covers `statemap` and all 14 `tillr*` binaries (13 at Level 2, `tillr-roll` and `tillr-bridge`
+  at Level 0) with read-only and refusal probes, validated by fast `TestGoldfishManifestValid`,
+  enforced by build-tagged `TestGoldfishCLIAntiRot` (unconditional Layer A pure-Go probes plus
+  optional Layer B `goldfish check --level N`), and wired into the heavy `goldfish-cli` gate
+  check (`tools/gate/checks/goldfish-cli.json`).
 
 ## 4. A drain that runs unattended
 

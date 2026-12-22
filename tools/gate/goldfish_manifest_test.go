@@ -1,3 +1,4 @@
+// Architecture and invariants: docs/reference/goldfish-cli-anti-rot.md
 package main
 
 import (
