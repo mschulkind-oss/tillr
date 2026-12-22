@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -364,7 +365,20 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 			return err
 		}
 		for _, f := range current {
-			if err := clearItemFault(tx, f, at); err != nil {
+			runID, laneID := missingWorktreeEffective(f, works[f.ItemID])
+			again, err := missingWorktreeClearRecorded(tx.Reader(), f.ItemID, runID, laneID)
+			if err != nil {
+				return err
+			}
+			if again {
+				// D-OD14 rule 3: a second marked clear for the same run stays held.
+				continue
+			}
+			if err := clearItemFaultWith(tx, f, at, "drain", map[string]any{
+				missingWorktreeAutoClearField: missingWorktreeAutoClearKind,
+				"effective_run_id":            runID,
+				"effective_lane_id":           laneID,
+			}); err != nil {
 				return err
 			}
 			if w := works[f.ItemID]; w != nil && !w.Done && w.Decision.RunRequest != nil {
@@ -393,6 +407,65 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+const (
+	missingWorktreeAutoClearField = "auto_clear"
+	missingWorktreeAutoClearKind  = "missing-worktree-preserve"
+)
+
+// missingWorktreeEffective names the run and lane a missing-worktree clear acts on: the
+// fault's own IDs, or the pending work's when the fault names none (D-OD14 rule 2).
+func missingWorktreeEffective(f ItemFault, w *pendingWork) (runID, laneID string) {
+	runID, laneID = f.RunID, f.LaneID
+	if w == nil {
+		return runID, laneID
+	}
+	if runID == "" && w.Decision.RunRequest != nil {
+		runID = w.Decision.RunRequest.RunID
+	}
+	if laneID == "" {
+		laneID = w.Decision.LaneID
+	}
+	return runID, laneID
+}
+
+// missingWorktreeClearRecorded reports whether an earlier marked missing-worktree clear
+// of the item already covers this run, so a returning fault stays held (D-OD14 rule 3).
+func missingWorktreeClearRecorded(r *store.Reader, itemID, runID, laneID string) (bool, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq`, itemFaultClearedKind, itemID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	matched := false
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var p map[string]any
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			return false, err
+		}
+		str := func(k string) string { s, _ := p[k].(string); return s }
+		if str(missingWorktreeAutoClearField) == missingWorktreeAutoClearKind {
+			if runID != "" && str("effective_run_id") == runID {
+				return true, nil
+			}
+			if runID == "" && str("effective_run_id") == "" && str("effective_lane_id") == laneID {
+				matched = true
+			}
+			continue
+		}
+		if by := str("by"); (by != "" && by != "drain") || str("effective_run_id") != "" || str("run_id") != "" {
+			matched = false
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return runID == "" && matched, nil
 }
 
 func isPreserveUntrackedStageFault(f ItemFault) bool {

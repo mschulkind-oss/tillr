@@ -786,3 +786,54 @@ func TestMissingWorktreeBoundaryBeforeSettleFaultClearsWithRecordedCandidate(t *
 		return err
 	})
 }
+
+// TestMissingWorktreeBoundaryFaultAutoClearsOncePerRun covers D-OD14: a boundary-before
+// hold on a missing lane worktree clears automatically once for a run, carrying the
+// marker fields, and a fault that returns for the same run stays active.
+func TestMissingWorktreeBoundaryFaultAutoClearsOncePerRun(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	plan := mustPlan(t, l)[0]
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("apply: %v / %v", ok, err)
+	}
+	d := plan.decision
+	wt := l.laneTarget(d.LaneID)
+	_ = os.RemoveAll(wt)
+	detail := "run: run boundary before: resolving " + wt + ": lstat " + wt + ": no such file or directory: a boundary snapshot cannot be taken"
+	hold := func() {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}, ReasonSettleFailed, detail); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+	}
+	hold()
+	if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+		t.Fatalf("first release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)[d.ItemID]; held {
+			t.Fatalf("first boundary-before fault still active")
+		}
+		return nil
+	})
+	hold()
+	if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+		t.Fatalf("second release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)[d.ItemID]; !held {
+			t.Fatalf("returning fault for the same run was cleared again")
+		}
+		return nil
+	})
+}
+
+func readFaultsForTest(t *testing.T, r *store.Reader) map[string]ItemFault {
+	t.Helper()
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		t.Fatalf("ReadItemFaults: %v", err)
+	}
+	return faults
+}
