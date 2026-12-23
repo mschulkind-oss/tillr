@@ -2,7 +2,7 @@
 title: "Unify disabled tests and known-red trunk checks into one adapter-driven Known-Red ledger"
 status: draft
 stage: DESIGN
-updated: 2026-12-22
+updated: 2026-12-23
 tags:
   - tillr
   - tillr-gate
@@ -25,6 +25,11 @@ related:
   - ./per-check-targeted-green.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "5f06aebf0c01ee3fb5c2d741c305d4be2126b9d039b1212a50631521d0ff5c5b"
+  open-oqs:
+    - OQ-KR1
+    - OQ-KR2
 ---
 
 # Unify disabled tests and known-red trunk checks into one adapter-driven Known-Red ledger
@@ -310,7 +315,7 @@ An operator and implementing agent can verify the completed system against six o
 
 ---
 
-## 7. Decision Ledger
+## Decision Ledger
 
 Every `D-KR*` row below is a **designer's decision (from saved idea [`item-idea-fa0dbd654c.txt`](../ideas/item-idea-fa0dbd654c.txt)); the owner may overturn any of them.** Owner decisions [`OQ-KR1`](#OQ-KR1) and [`OQ-KR2`](#OQ-KR2) remain open above.
 
@@ -325,11 +330,11 @@ Every `D-KR*` row below is a **designer's decision (from saved idea [`item-idea-
 
 ---
 
-## 8. Closing item: settle questions and cut build slices
+## Closing item: settle questions and cut build slices
 
 ### Add build slices after settling known-red ledger questions
 
-Today the gate and the drain track broken trunk tests in two disconnected places: a quarantined skip list that hides failing tests everywhere, and a base-replay pipeline that runs known-red tests on every candidate branch anyway and can stall unrelated landings when a leaf test lacks a narrow scope. Before engineers can replace both paths with one unified Known-Red ledger on top of the generic test-runner adapter contract, two product choices need the owner's ruling — where the authoritative ledger lives so local tests and CI stay consistent, and whether a repository may opt into shipping overlapping work past a still-failing regression. Once those rulings are recorded, this design must be compacted into its decided form and cut into small, ordered build slices so each change lands cleanly behind the adapter substrate.
+Today the gate and the drain track broken trunk tests in two disconnected places: a quarantined skip list that hides failing tests everywhere, and a base-replay pipeline that runs known-red tests on every candidate branch anyway and can stall unrelated landings when a leaf test lacks a narrow scope. Before engineers can replace both paths with one unified Known-Red ledger on top of the generic test-runner adapter contract, two product choices need the owner's ruling — where the authoritative ledger lives so local tests and CI stay consistent ([`OQ-KR1`](#OQ-KR1)), and whether a repository may opt into shipping overlapping work past a still-failing regression ([`OQ-KR2`](#OQ-KR2)). Neither question may be answered or removed without dated verbatim owner rulings ([`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22), `D-PR3`); this closing item waits on the owner until both rulings are recorded, after which this design must be compacted into its decided form and cut into small, ordered build slices so each change lands cleanly behind the adapter substrate.
 
 **Outcomes:**
 
@@ -339,13 +344,14 @@ Today the gate and the drain track broken trunk tests in two disconnected places
 
 **Agent Details:**
 
+- **Waits on owner rulings:** [`OQ-KR1`](#OQ-KR1) and [`OQ-KR2`](#OQ-KR2) (must carry dated verbatim owner quotes before closing per [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22) and `D-PR3`).
 - **Ref:** [`OQ-KR1`](#OQ-KR1), [`OQ-KR2`](#OQ-KR2), [§4.2](#42-sequencing-with-test-runner-adaptersmd-d-kr6), and [`docs/design/known-red-ledger-plan.md`](./known-red-ledger-plan.md).
 - **Where:** [`docs/design/known-red-ledger.md`](./known-red-ledger.md), [`docs/design/known-red-ledger-plan.md`](./known-red-ledger-plan.md), and [`docs/roadmap.md`](../roadmap.md).
 - **Verify:** Run `uvx vantage-check docs/design/known-red-ledger.md docs/design/known-red-ledger-plan.md docs/roadmap.md` and `uvx vantage-check index` to confirm zero errors, zero open questions remaining in [`docs/design/known-red-ledger.md`](./known-red-ledger.md), and every build slice in [`docs/design/known-red-ledger-plan.md`](./known-red-ledger-plan.md) carries testable criteria and explicit `blocked_by` ordering against `tra1`–`tra4`.
 
 <!-- tillr: item id="item-design-known-red-ledger-slices" seat="design" paths="docs/design/known-red-ledger.md,docs/design/known-red-ledger-plan.md,docs/roadmap.md" from="item-idea-fa0dbd654c" prose="2" -->
 
-- **c1:** [`OQ-KR1`](#OQ-KR1) and [`OQ-KR2`](#OQ-KR2) in [`docs/design/known-red-ledger.md`](./known-red-ledger.md) are answered and compacted into the normative body and [Decision Ledger](#7-decision-ledger), frontmatter is updated to `status: accepted` and `stage: DECIDED`, and `uvx vantage-check` reports zero errors.
+- **c1:** [`OQ-KR1`](#OQ-KR1) and [`OQ-KR2`](#OQ-KR2) in [`docs/design/known-red-ledger.md`](./known-red-ledger.md) are answered and compacted into the normative body and [Decision Ledger](#decision-ledger), frontmatter is updated to `status: accepted` and `stage: DECIDED`, and `uvx vantage-check` reports zero errors.
 - **c2:** [`docs/design/known-red-ledger-plan.md`](./known-red-ledger-plan.md) is promoted from a draft seed to an accepted implementation plan (`status: accepted`, `stage: DECIDED`) with small, single-fence build tasks covering the unified Known-Red ledger schema and storage, adapter-driven `--include`/`--exclude` red-first candidate gating, migration of [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json), retirement of redundant base-replay acquittal and regex/prose fixer matching, and `tillr-view`/statusline/Observatory/watch visibility.
 - **c3:** The first build task proves the smallest end-to-end vertical slice of Known-Red ledger exclusion and red-first inclusion through `gate.adapter.*` without Go-only log scraping or silent fallbacks (`R-TW-DR2`), and every task declares its explicit prerequisites against [`test-runner-adapters-plan.md`](./test-runner-adapters-plan.md) (`tra1`–`tra4`).
 - **c4:** [`docs/roadmap.md`](../roadmap.md) removes [`OQ-KR1`](#OQ-KR1) and [`OQ-KR2`](#OQ-KR2) from its open blocking decisions table and reflects the settled build order.
