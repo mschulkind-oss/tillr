@@ -1649,6 +1649,31 @@ func printWaiting(w io.Writer, rows []waitingRow) error {
 	return printWaitingWithQuiet(w, rows, waitingQuietState{})
 }
 
+// maxTableCellRunes bounds one human-table detail cell so a single long obstacle
+// or conflict string cannot make tabwriter pad every row to its width. JSON output
+// is not bounded; it keeps the full detail.
+const maxTableCellRunes = 160
+
+// maxTableMoverRunes bounds the mover column. Mover text carries the next action,
+// often a command with a store path, so it gets a wider cap than free-text detail.
+const maxTableMoverRunes = 512
+
+// escapeTableCell quotes control characters so one item stays one row.
+func escapeTableCell(cell string) string {
+	return strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
+}
+
+// boundTableCell quotes control characters, then truncates the cell to limit
+// runes, marking the cut with an ellipsis.
+func boundTableCell(cell string, limit int) string {
+	cell = escapeTableCell(cell)
+	runes := []rune(cell)
+	if len(runes) <= limit {
+		return cell
+	}
+	return string(runes[:limit-1]) + "…"
+}
+
 func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietState) error {
 	var mainRows, owedRows []waitingRow
 	for _, row := range rows {
@@ -1799,9 +1824,9 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if class == "moving" && row.Position == "running" {
 				class += " (running)"
 			}
-			cells := []string{place, identity, class, row.Where, why, row.Mover, row.Since}
+			cells := []string{place, boundTableCell(identity, maxTableCellRunes), class, row.Where, boundTableCell(why, maxTableCellRunes), boundTableCell(row.Mover, maxTableMoverRunes), row.Since}
 			for i, cell := range cells {
-				cells[i] = strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
+				cells[i] = escapeTableCell(cell)
 			}
 			if _, err := fmt.Fprintln(table, strings.Join(cells, "\t")); err != nil {
 				return err
@@ -1837,9 +1862,9 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if waited == "" {
 				waited = "-"
 			}
-			cells := []string{row.ItemID, landed, op.CriterionID, check, "live", row.Class, op.Mover, waited}
+			cells := []string{row.ItemID, landed, op.CriterionID, check, "live", row.Class, boundTableCell(op.Mover, maxTableMoverRunes), waited}
 			for i, cell := range cells {
-				cells[i] = strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
+				cells[i] = escapeTableCell(cell)
 			}
 			if _, err := fmt.Fprintln(owedTable, strings.Join(cells, "\t")); err != nil {
 				return err
