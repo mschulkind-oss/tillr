@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -374,6 +375,8 @@ type RunOptions struct {
 	UncachedEvents   *[]TestEvent
 	// Disabled lists the tests the tracked disabled list excludes from this run; nil excludes none.
 	Disabled *DisabledSet
+	// ExcludePackages omits these import paths and their subpackages from discovery.
+	ExcludePackages []string
 	// Parallel marks the package of one job as t.Parallel()-enabled: the job then runs with Go's
 	// native parallelism (no -parallel 1, no GOMAXPROCS=1). The zero value keeps serial execution.
 	Parallel bool
@@ -876,6 +879,20 @@ func Run(module string, count int, durations map[string]map[string]float64, scra
 	return RunUncached(module, count, durations, scratch, timeout, opts)
 }
 
+func excludePackages(packages []goListPkg, prefixes []string) []goListPkg {
+	if len(prefixes) == 0 {
+		return packages
+	}
+	return slices.DeleteFunc(packages, func(pkg goListPkg) bool {
+		for _, prefix := range prefixes {
+			if pkg.ImportPath == prefix || strings.HasPrefix(pkg.ImportPath, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 type evidencePackage struct {
 	ImportPath   string `json:"import_path"`
 	TestCache    string `json:"test_cache"`
@@ -925,6 +942,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	if listErr == nil && parseErr != nil {
 		return nil, parseErr
 	}
+	packages = excludePackages(packages, opts.ExcludePackages)
 
 	if opts.EvidenceOut != "" {
 		inventory := make([]evidencePackage, 0, len(packages))

@@ -437,6 +437,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	if listErr == nil && parseErr != nil {
 		return nil, parseErr
 	}
+	packages = excludePackages(packages, opts.ExcludePackages)
 
 	initialInventory := make([]evidencePackage, 0, len(packages))
 	for _, p := range packages {

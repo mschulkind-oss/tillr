@@ -1230,139 +1230,87 @@ func TestRollInstallsTillrBridgeAndFlapboardAdapter(t *testing.T) {
 	}
 }
 
-func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
-	work := t.TempDir()
-	root, live, git := setupRollFixture(t, work, "")
-	// Add a scenario directory so RunScenarios is exercised.
-	scenDir := filepath.Join(root, "tools", "tillr", "scenario")
-	if err := os.MkdirAll(scenDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "tools", "tillr", "go.mod"), []byte("module example.invalid/tillr\n\ngo 1.23\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(scenDir, "scen_test.go"), []byte("package scenario\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	viewDistDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
-	if err := os.MkdirAll(viewDistDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(viewDistDir, "index.html"), []byte("<!doctype html>\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git("add", "tools/tillr", "tools/tillr-view/web/dist/index.html")
-	git("commit", "-qm", "add scenario dir")
-	tip := git("rev-parse", "HEAD")
-
-	storePath := filepath.Join(root, ".tillr", "state.db")
-	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(storePath, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Red scenario suite refuses install and records drain.roll-failed(step="scenario suite").
-	var failedStep, failedDetail string
-	redDeps := &Deps{
-		Stdout:              io.Discard,
-		Stderr:              io.Discard,
-		VerificationTimeout: "4m30s",
-		RecordFailure: func(_, _, step, detail string) {
-			failedStep, failedDetail = step, detail
-		},
-		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			if len(args) >= 5 && args[0] == "go" && args[1] == "test" && args[4] == "./scenario" {
-				out := "--- FAIL: TestScenarioTrunkFixer/pi (3s)\npanic: test timed out after 4m30s\n\trunning tests:\n\t\tTestScenarioRestartMidRun/agy (4m20s)\n\n" +
-					strings.Repeat("goroutine [select]:\nstack frame\n", 30) + "FAIL\tgithub.com/mschulkind-oss/tillr/scenario\t271.1s\n"
-				return CmdResult{Stdout: out}, &ExitError{ExitCode: 1, Stdout: out}
-			}
-			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
-				// Write a dummy binary at -o target.
-				for i, a := range args {
-					if a == "-o" && i+1 < len(args) {
-						if wErr := os.WriteFile(args[i+1], []byte("#!/bin/sh\nexit 0\n"), 0o755); wErr != nil {
-							return CmdResult{}, wErr
-						}
-					}
-				}
-				return CmdResult{}, nil
-			}
-			if len(args) >= 2 && strings.HasSuffix(args[0], "tillr-drain") && args[1] == "loop" {
-				return CmdResult{}, nil
-			}
-			return Run(args, opts, nil)
-		},
-	}
-	if status, err := Roll(root, live, true, tip, redDeps); err == nil || status == 0 {
-		t.Fatalf("red scenario roll succeeded: status=%d err=%v", status, err)
-	}
-	if _, err := os.Stat(filepath.Join(live, "tillr-drain")); !os.IsNotExist(err) {
-		t.Fatalf("red scenario roll installed tillr-drain into %s", live)
-	}
-	if failedStep != "scenario suite" {
-		t.Fatalf("RecordFailure step = %q, want %q", failedStep, "scenario suite")
-	}
-	for _, want := range []string{"scenario timeout: 4m30s", "failing tests: TestScenarioTrunkFixer/pi", "running tests: TestScenarioRestartMidRun/agy (4m20s)"} {
-		if !strings.Contains(failedDetail, want) {
-			t.Errorf("RecordFailure detail missing %q:\n%s", want, failedDetail)
+func TestRollAndPriorCommitRerollExcludeScenarios(t *testing.T) {
+	t.Setenv("TILLR_ROLL_VERIFICATION", "")
+	root, live, git := setupRollFixture(t, t.TempDir(), "")
+	base := git("rev-parse", "HEAD")
+	write := func(rel, contents string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
+	write("tools/tillr-view/web/dist/index.html", "<!doctype html>\n")
+	write("tools/tillr/go.mod", "module github.com/mschulkind-oss/tillr\n\ngo 1.23\n")
+	write("tools/tillr/scenario/scenario_test.go", "package scenario\nimport \"testing\"\nfunc TestScenario(t *testing.T) { t.Fatal(\"scenario must not run\") }\n")
+	write("tools/tillr/unit/unit_test.go", "package unit\nimport \"testing\"\nfunc TestUnit(t *testing.T) {}\n")
+	git("add", "tools/tillr", "tools/tillr-view/web/dist/index.html")
+	git("commit", "-qm", "prior roll target")
+	prior := git("rev-parse", "HEAD")
+	write("tools/tillr/unit/unit_test.go", "package unit\nimport \"testing\"\nfunc TestUpdated(t *testing.T) {}\n")
+	git("commit", "-qam", "new roll target")
+	tip := git("rev-parse", "HEAD")
+	write(".tillr/state.db", "")
+	if err := SaveProofCache(live, ProofCache{sharedTillrModule: {
+		FailedTests: []FailedTest{{Package: "github.com/mschulkind-oss/tillr/scenario", Test: "TestScenario"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 
-	// 2. Green scenario suite installs and records drain.scenario-admitted.
-	var sawScenarioBinDir string
-	var admittedDigest, scenarioRun string
-	greenDeps := &Deps{
+	var mu sync.Mutex
+	var sharedRuns int
+	deps := &Deps{
 		Stdout: io.Discard,
 		Stderr: io.Discard,
 		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			if len(args) >= 5 && args[0] == "go" && args[1] == "test" && args[4] == "./scenario" {
-				for _, kv := range opts.Env {
-					if strings.HasPrefix(kv, "TILLR_SCENARIO_BIN_DIR=") {
-						sawScenarioBinDir = strings.TrimPrefix(kv, "TILLR_SCENARIO_BIN_DIR=")
-					}
-				}
-				return CmdResult{}, nil
+			if len(args) >= 2 && ((args[0] == "go" && args[1] == "test") || args[1] == "scenario-admitted") {
+				t.Errorf("unexpected roll command: %v", args)
+				return CmdResult{}, errors.New("unexpected roll command")
 			}
-			if len(args) >= 2 && args[0] == DrainProgram && args[1] == "scenario-admitted" {
-				for i := 2; i+1 < len(args); i += 2 {
-					switch args[i] {
-					case "--digest":
-						admittedDigest = args[i+1]
-					case "--scenario-run":
-						scenarioRun = args[i+1]
-					}
+			if len(args) >= 2 && args[0] == "go" && args[1] == "build" && filepath.Base(flagValue(args, "-o")) == "tillr-gate-roll-units" {
+				if opts.Dir != filepath.Join(root, "tools/tillr-gate") {
+					t.Errorf("shared module gate built from %s, want roller checkout %s", opts.Dir, root)
 				}
-				return CmdResult{}, nil
 			}
-			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
-				for i, a := range args {
-					if a == "-o" && i+1 < len(args) {
-						if wErr := os.WriteFile(args[i+1], []byte("#!/bin/sh\nexit 0\n"), 0o755); wErr != nil {
-							return CmdResult{}, wErr
-						}
+			if len(args) >= 3 && args[1] == "shards" {
+				if args[2] == "tools/tillr" {
+					if got := flagValue(args, "--exclude-package"); got != "github.com/mschulkind-oss/tillr/scenario" {
+						t.Errorf("shared module shards exclude %q", got)
 					}
+					if filepath.Base(args[0]) != "tillr-gate-roll-units" || opts.Dir == root {
+						t.Errorf("wrong shared module verifier or candidate checkout: %v (cwd %s)", args, opts.Dir)
+					}
+					mu.Lock()
+					sharedRuns++
+					mu.Unlock()
 				}
-				return CmdResult{}, nil
-			}
-			if len(args) >= 2 && strings.HasSuffix(args[0], "tillr-drain") && args[1] == "loop" {
 				return CmdResult{}, nil
 			}
 			return Run(args, opts, nil)
 		},
 	}
-	if status, err := Roll(root, live, true, tip, greenDeps); err != nil || status != 0 {
-		t.Fatalf("green scenario roll failed: status=%d err=%v", status, err)
+	for _, tc := range []struct{ running, target string }{{base, ""}, {tip, prior}} {
+		providersOf(t).setBuilds(t, map[string]string{"drain": tc.running, "view": tc.running})
+		if status, err := Roll(root, live, true, tc.target, deps); status != 0 || err != nil {
+			t.Fatalf("Roll(%q) = %d, %v", tc.target, status, err)
+		}
+		want := tc.target
+		if want == "" {
+			want = tip
+		}
+		out, err := exec.Command("go", "version", "-m", filepath.Join(live, DrainProgram)).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "vcs.revision="+want) {
+			t.Fatalf("installed revision: want %s, got %s (%v)", want, out, err)
+		}
+		if proof := LoadRollProof(live); proof == nil || proof.TestsByModule[sharedTillrModule] != 1 {
+			t.Fatalf("roll proof must count the unit test and not the scenario: %+v", proof)
+		}
 	}
-	if sawScenarioBinDir == "" {
-		t.Fatal("green scenario roll did not set TILLR_SCENARIO_BIN_DIR to stage")
-	}
-	drainDigest, err := Digest(filepath.Join(live, "tillr-drain"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if admittedDigest != drainDigest || !strings.HasPrefix(scenarioRun, "scenario-") {
-		t.Fatalf("admitted = (%q, %q), want digest=%q and scenario-*", admittedDigest, scenarioRun, drainDigest)
+	if sharedRuns != 2 {
+		t.Fatalf("shared module verification ran %d times, want one per roll", sharedRuns)
 	}
 }

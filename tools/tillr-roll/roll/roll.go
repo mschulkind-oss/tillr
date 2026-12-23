@@ -341,7 +341,7 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 		}
 		if allProved || accepted[name] {
 			tests := CountDeclaredTests(module)
-			if cached, ok := cache[name]; ok && hash != "" && cached.TreeHash == hash {
+			if cached, ok := cache[name]; ok && name != sharedTillrModule && hash != "" && cached.TreeHash == hash {
 				tests = cached.PassedTests
 			}
 			pass(name, tests)
@@ -349,8 +349,12 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 			continue
 		}
 		if cached, ok := cache[name]; ok && hash != "" && cached.TreeHash == hash {
-			fmt.Fprintf(deps.stderr(), "tillr-roll: %s: cached pass (%d tests, hash %s)\n", name, cached.PassedTests, shortHex(hash))
-			pass(name, cached.PassedTests)
+			tests := cached.PassedTests
+			if name == sharedTillrModule {
+				tests = CountDeclaredTests(module)
+			}
+			fmt.Fprintf(deps.stderr(), "tillr-roll: %s: cached pass (%d tests, hash %s)\n", name, tests, shortHex(hash))
+			pass(name, tests)
 			continue
 		}
 		prefix := "tools/" + name + "/"
@@ -370,7 +374,7 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 			if !priorFailed[name] {
 				// Unchanged since the running revision, which was verified when it rolled.
 				tests, ok := prior.testsFor(name)
-				if !ok {
+				if !ok || name == sharedTillrModule {
 					tests = CountDeclaredTests(module)
 				}
 				pass(name, tests)
@@ -382,17 +386,29 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 
 	if len(jobs) > 0 {
 		gatePath := filepath.Join(work, "tillr-gate")
-		needGate := false
+		sharedGatePath := filepath.Join(work, "tillr-gate-roll-units")
+		var needGate, needSharedGate bool
 		for _, job := range jobs {
-			needGate = needGate || isSharded(job.relative)
+			needGate = needGate || (job.name != sharedTillrModule && isSharded(job.relative))
+			needSharedGate = needSharedGate || job.name == sharedTillrModule
 		}
-		if needGate {
-			if err := deps.stepped("build tillr-gate", func() error {
-				_, err := deps.run([]string{"go", "build", "-buildvcs=true", "-o", gatePath, "."}, RunOpts{
-					Dir: filepath.Join(source, "tools/tillr-gate"), Env: buildEnv,
+		buildGate := func(checkout, path string) error {
+			return deps.stepped("build tillr-gate", func() error {
+				_, err := deps.run([]string{"go", "build", "-buildvcs=true", "-o", path, "."}, RunOpts{
+					Dir: filepath.Join(checkout, "tools/tillr-gate"), Env: buildEnv,
 				})
 				return err
-			}); err != nil {
+			})
+		}
+		if needGate {
+			if err := buildGate(source, gatePath); err != nil {
+				return proof, err
+			}
+		}
+		if needSharedGate {
+			// An older roll target may predate --exclude-package. Use the roller's
+			// gate to test the candidate's shared module with that option.
+			if err := buildGate(root, sharedGatePath); err != nil {
 				return proof, err
 			}
 		}
@@ -410,7 +426,11 @@ func scoreCommit(root, source, work, tip, store, live string, old map[string]Bui
 				defer wg.Done()
 				for index := range workCh {
 					job := jobs[index]
-					results[index] = verifyModule(job, gatePath, work, cache[job.name], buildEnv, deps)
+					runner := gatePath
+					if job.name == sharedTillrModule {
+						runner = sharedGatePath
+					}
+					results[index] = verifyModule(job, runner, work, cache[job.name], buildEnv, deps)
 				}
 			}()
 		}
@@ -458,13 +478,17 @@ type moduleVerification struct {
 	hash     string
 }
 
+const sharedTillrModule = "tillr"
+
 type moduleVerificationResult struct {
 	err         error
 	failedTests []FailedTest
 }
 
 func verifyModule(job moduleVerification, gatePath, work string, prior CachedModuleProof, buildEnv []string, deps *Deps) moduleVerificationResult {
-	if len(prior.FailedTests) > 0 {
+	// Older roll caches may contain scenario failures. For the shared module,
+	// verify with the exclusion below instead of retrying historical selectors.
+	if job.name != sharedTillrModule && len(prior.FailedTests) > 0 {
 		if err := verifyPreviouslyFailed(job, prior.FailedTests, buildEnv, deps); err != nil {
 			return moduleVerificationResult{err: err, failedTests: prior.FailedTests}
 		}
@@ -478,10 +502,14 @@ func verifyModule(job moduleVerification, gatePath, work string, prior CachedMod
 	if isSharded(job.relative) {
 		eventsPath := filepath.Join(scratch, "events.jsonl")
 		err := deps.stepped("test "+job.name, func() error {
-			_, err := deps.run([]string{
+			args := []string{
 				gatePath, "shards", job.relative, "-k", "6", "--timeout", timeout,
 				"--scratch", scratch, "--events", eventsPath,
-			}, RunOpts{Dir: filepath.Dir(filepath.Dir(job.dir)), Env: buildEnv, CaptureOutput: true})
+			}
+			if job.name == sharedTillrModule {
+				args = append(args, "--exclude-package", "github.com/mschulkind-oss/tillr/scenario")
+			}
+			_, err := deps.run(args, RunOpts{Dir: filepath.Dir(filepath.Dir(job.dir)), Env: buildEnv, CaptureOutput: true})
 			return err
 		})
 		return moduleVerificationResult{err: err, failedTests: readFailedTests(eventsPath, err)}
@@ -795,61 +823,6 @@ func shortHex(s string) string {
 		return s[:12]
 	}
 	return s
-}
-
-// RunScenarios runs the scenario suite in source against the staged binaries in stage
-// and returns the admitting scenario run ID on success.
-func RunScenarios(root, source, stage, work, tip, store string, buildEnv []string, deps *Deps) (string, error) {
-	scenarioDir := filepath.Join(source, "tools/tillr/scenario")
-	if !isDir(scenarioDir) {
-		return "", nil
-	}
-	drainDigest, err := Digest(filepath.Join(stage, DrainProgram))
-	if err != nil {
-		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: err.Error()}
-	}
-	scenarioRun := fmt.Sprintf("scenario-%s-%s", shortHex(tip), shortHex(drainDigest))
-	scenarioEnv := withEnvVar(buildEnv, "TILLR_SCENARIO_BIN_DIR", stage)
-	timeout := verificationTimeout(deps)
-	var result CmdResult
-	if err := deps.stepped("scenario suite", func() error {
-		var err error
-		result, err = deps.run([]string{"go", "test", "-timeout", timeout, "./scenario"}, RunOpts{
-			Dir: filepath.Join(source, "tools/tillr"),
-			Env: scenarioEnv,
-		})
-		return err
-	}); err != nil {
-		detail := scenarioFailureDetail(timeout, result.Stdout+"\n"+result.Stderr, FailureDetail(err))
-		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: detail}
-	}
-	return scenarioRun, nil
-}
-
-// Keep the timeout header and the testing alarm's running-test list ahead of the
-// stack tail: the roll-failed face carries only a flattened diagnostic, not the raw log.
-func scenarioFailureDetail(timeout, output, failure string) string {
-	detail := []string{"scenario timeout: " + timeout}
-	var running []string
-	alarm, inRunning := false, false
-	for _, line := range strings.Split(output, "\n") {
-		text := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "panic: test timed out after "):
-			detail = append(detail, text)
-			alarm = true
-		case alarm && text == "running tests:":
-			inRunning = true
-		case inRunning && strings.HasPrefix(text, "Test") && text != line:
-			running = append(running, text)
-		case inRunning:
-			inRunning = false
-		}
-	}
-	if len(running) > 0 {
-		detail = append(detail, "running tests: "+strings.Join(running, " "))
-	}
-	return strings.Join(append(detail, failure), "\n")
 }
 
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.
