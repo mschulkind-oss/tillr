@@ -3197,6 +3197,14 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		// Phase 2: drop only the carried heads phase 1 proved stale. This runs after the
 		// candidate and returned-session carry-over is set and before the split donor is read.
 		dropStaleCarriedHead(&spec, &decision, proof)
+		pinVerdict, applyErr := l.applyItemPinAndLane(ctx, decision, proof)
+		if applyErr != nil {
+			if holdErr := failStage("stale item pin or lane", applyErr); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
+		}
+		spec.PinVerdict = pinVerdict
 		if decision.SplitDonor != nil && evaluatorNode(decision) {
 			spec.KeptHeadSHA = decision.SplitDonor.SHA
 			spec.KeptItemBaseSHA = decision.SplitDonor.BaseSHA

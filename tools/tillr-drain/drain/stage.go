@@ -2481,12 +2481,18 @@ func checkRetryOrigin(c *RetryCandidate) error {
 // exact ref-name match from git for-each-ref; resolution is a separate ^{commit} probe.
 // A pin that exists but does not resolve to a commit is an error, never an absent pin.
 func (s *LaneStager) itemPinInspection(ctx context.Context, itemID string) (exists bool, sha string, err error) {
+	exists, _, sha, err = inspectItemPin(ctx, s.git, s.Root, itemID)
+	return exists, sha, err
+}
+
+// inspectItemPin is itemPinInspection over any git runner. It also returns the object the pin
+// names, which a guarded deletion passes as the expected old value.
+func inspectItemPin(ctx context.Context, git func(context.Context, string, ...string) (string, error), root, itemID string) (exists bool, object, sha string, err error) {
 	ref := itemPinRef(itemID)
-	out, err := s.git(ctx, s.Root, "for-each-ref", "--format=%(refname)%00%(objectname)", ref)
+	out, err := git(ctx, root, "for-each-ref", "--format=%(refname)%00%(objectname)", ref)
 	if err != nil {
-		return false, "", fmt.Errorf("reading item pin %s: %w", ref, err)
+		return false, "", "", fmt.Errorf("reading item pin %s: %w", ref, err)
 	}
-	object := ""
 	for _, line := range strings.Split(out, "\n") {
 		name, oid, ok := strings.Cut(strings.TrimRight(line, "\r"), "\x00")
 		if ok && name == ref {
@@ -2495,17 +2501,17 @@ func (s *LaneStager) itemPinInspection(ctx context.Context, itemID string) (exis
 		}
 	}
 	if object == "" {
-		return false, "", nil
+		return false, "", "", nil
 	}
-	commit, err := s.git(ctx, s.Root, "rev-parse", "--verify", "--quiet", object+"^{commit}")
+	commit, err := git(ctx, root, "rev-parse", "--verify", "--quiet", object+"^{commit}")
 	if err != nil {
-		return true, "", fmt.Errorf("item pin %s at %s does not resolve to a commit: %w", ref, object, err)
+		return true, object, "", fmt.Errorf("item pin %s at %s does not resolve to a commit: %w", ref, object, err)
 	}
 	sha = strings.TrimSpace(commit)
 	if sha == "" {
-		return true, "", fmt.Errorf("item pin %s at %s does not resolve to a commit", ref, object)
+		return true, object, "", fmt.Errorf("item pin %s at %s does not resolve to a commit", ref, object)
 	}
-	return true, sha, nil
+	return true, object, sha, nil
 }
 
 // effectivePinVerdict normalizes the spec's pin verdict before any change. An unset verdict
@@ -2565,6 +2571,16 @@ func (s *LaneStager) restoreSourcePin(ctx context.Context, spec StageSpec) (stri
 // records only heads that lanepool.DonorPredatesTrunkUpdate proved stale, keyed by commit.
 type carriedProof struct {
 	stale map[string]bool
+	// inScope is set when phase 1 ran the proof; an out-of-scope decision is exempt.
+	inScope bool
+	// mainSHA is the trunk commit the proof was taken against.
+	mainSHA string
+	// pin is the item pin verdict: absent, dropped (stale, to be deleted) or keep P.
+	pin PinVerdict
+	// pinObject is the object the pin named when it was read, the guard for its deletion.
+	pinObject string
+	// laneStale is set when the lane worktree's HEAD is a proved stale donor (reset in phase 2).
+	laneStale bool
 }
 
 // isStale reports whether head was proved stale. An empty head is never proved.
@@ -2593,6 +2609,8 @@ func (l *Loop) proveCarriedHeads(ctx context.Context, d Decision, mainSHA string
 	if l.cfg.Root == "" || l.cfg.Store == "" || mainSHA == "" || DecisionOutOfScope(d) {
 		return proof, nil
 	}
+	proof.inScope = true
+	proof.mainSHA = mainSHA
 	var donors []carriedDonor
 	if d.ConflictID != "" && d.BlockConflict == nil {
 		conflict, ok, err := l.conflictForItem(ctx, d.ItemID)
@@ -2619,9 +2637,6 @@ func (l *Loop) proveCarriedHeads(ctx context.Context, d Decision, mainSHA string
 	if d.SplitDonor != nil && evaluatorNode(d) {
 		donors = append(donors, carriedDonor{"split donor", d.SplitDonor.BaseSHA, d.SplitDonor.SHA})
 	}
-	if len(donors) == 0 {
-		return proof, nil
-	}
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		for _, c := range donors {
 			if c.head == "" {
@@ -2635,12 +2650,88 @@ func (l *Loop) proveCarriedHeads(ctx context.Context, d Decision, mainSHA string
 				proof.stale[c.head] = true
 			}
 		}
-		return nil
+		return l.proveItemPinAndLane(ctx, r, d, mainSHA, &proof)
 	})
 	if err != nil {
 		return carriedProof{stale: map[string]bool{}}, err
 	}
 	return proof, nil
+}
+
+// proveItemPinAndLane is the lookup half of the item-pin and lane-worktree proofs. The pin is
+// absent, dropped (its commit proved stale) or keep P; the lane is stale when its HEAD is a
+// proved stale donor. Each commit is checked on its own against its merge-base with trunk.
+func (l *Loop) proveItemPinAndLane(ctx context.Context, r *store.Reader, d Decision, mainSHA string, proof *carriedProof) error {
+	exists, object, pinSHA, err := inspectItemPin(ctx, l.git, l.cfg.Root, d.ItemID)
+	if err != nil {
+		return fmt.Errorf("prove item pin of %s: %w", d.ItemID, err)
+	}
+	switch {
+	case !exists:
+		proof.pin = PinVerdict{Kind: PinVerdictAbsent}
+	default:
+		stale, e := l.staleAgainstTrunk(ctx, r, pinSHA, mainSHA, d.ItemID)
+		if e != nil {
+			return fmt.Errorf("prove item pin %s of %s on trunk %s: %w", pinSHA, d.ItemID, mainSHA, e)
+		}
+		if stale {
+			proof.pin = PinVerdict{Kind: PinVerdictDropped}
+			proof.pinObject = object
+		} else {
+			proof.pin = PinVerdict{Kind: PinVerdictKeep, SHA: pinSHA}
+		}
+	}
+	if d.LaneID == "" {
+		return nil
+	}
+	lanePath := l.lanePath(d.LaneID)
+	if _, statErr := os.Stat(filepath.Join(lanePath, ".git")); statErr != nil {
+		return nil
+	}
+	head, err := l.revParse(ctx, lanePath, "HEAD")
+	if err != nil {
+		return fmt.Errorf("prove lane %s HEAD of %s: %w", d.LaneID, d.ItemID, err)
+	}
+	stale, err := l.staleAgainstTrunk(ctx, r, head, mainSHA, d.ItemID)
+	if err != nil {
+		return fmt.Errorf("prove lane %s HEAD %s of %s on trunk %s: %w", d.LaneID, head, d.ItemID, mainSHA, err)
+	}
+	proof.laneStale = stale
+	return nil
+}
+
+// staleAgainstTrunk answers DonorPredatesTrunkUpdate for a commit whose base is its merge-base
+// with trunk. A commit that is already on trunk, or descends from it, is never stale.
+func (l *Loop) staleAgainstTrunk(ctx context.Context, r *store.Reader, head, mainSHA, itemID string) (bool, error) {
+	base, err := l.git(ctx, l.cfg.Root, "merge-base", mainSHA, head)
+	if err != nil {
+		return false, err
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return false, fmt.Errorf("no merge-base of %s with trunk %s", head, mainSHA)
+	}
+	return lanepool.DonorPredatesTrunkUpdate(ctx, r, l.cfg.Root, base, head, mainSHA, itemID)
+}
+
+// applyItemPinAndLane is phase 2 of the pin and lane proofs. It runs only after phase 1
+// returned no error: a pin proved stale is deleted with its old value as the guard, and a
+// stale lane is reset to trunk. It returns the pin verdict the stager is handed.
+func (l *Loop) applyItemPinAndLane(ctx context.Context, d Decision, proof carriedProof) (PinVerdict, error) {
+	if !proof.inScope {
+		return PinVerdict{Kind: PinVerdictExempt}, nil
+	}
+	if proof.pin.Kind == PinVerdictDropped {
+		if _, err := l.git(ctx, l.cfg.Root, "update-ref", "-d", itemPinRef(d.ItemID), proof.pinObject); err != nil {
+			return PinVerdict{}, fmt.Errorf("dropping stale item pin of %s: %w", d.ItemID, err)
+		}
+	}
+	if proof.laneStale {
+		if err := l.resetLaneTo(ctx, d.LaneID, proof.mainSHA); err != nil {
+			return PinVerdict{}, fmt.Errorf("resetting stale lane %s of %s: %w", d.LaneID, d.ItemID, err)
+		}
+	}
+	return proof.pin, nil
 }
 
 // dropStaleCarriedHead is phase 2: it drops a carried head phase 1 proved stale, and only
