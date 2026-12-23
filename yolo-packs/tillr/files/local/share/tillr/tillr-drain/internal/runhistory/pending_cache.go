@@ -57,12 +57,23 @@ func ReaderStorePath(r *store.Reader) (string, error) {
 func SamePendingAnchor(r *store.Reader, anchor event.Event) (bool, error) {
 	var ts int64
 	var kind, payload string
-	err := r.QueryRow(`SELECT ts, kind, payload FROM events WHERE seq = ?`, anchor.Seq).Scan(&ts, &kind, &payload)
+	var objectType, objectID sql.NullString
+	err := r.QueryRow(`SELECT ts, kind, object_type, object_id, payload FROM events WHERE seq = ?`, anchor.Seq).Scan(&ts, &kind, &objectType, &objectID, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return ts == anchor.At.UnixMilli() && kind == anchor.Kind && payload == string(anchor.Payload), nil
+	return ts == anchor.At.UnixMilli() && kind == anchor.Kind && payload == string(anchor.Payload) &&
+		objectType.String == anchor.ObjectType && sameOptionalID(objectID, anchor.ObjectID), nil
+}
+
+// sameOptionalID compares a stored object id with an anchor's: two nils match, a nil
+// against a value does not, and two values match when equal.
+func sameOptionalID(stored sql.NullString, anchor *string) bool {
+	if anchor == nil {
+		return !stored.Valid
+	}
+	return stored.Valid && stored.String == *anchor
 }

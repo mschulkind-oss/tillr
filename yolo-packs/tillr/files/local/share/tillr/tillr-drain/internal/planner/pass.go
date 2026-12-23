@@ -629,6 +629,11 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				work.Candidate = &c
 				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
 				work.ExaminationStartedAt = time.Time{}
+				// Pre-rewrite holds and conflict/reopen bindings described the old trunk and
+				// gate; clearing them lets the carried pair start a fresh gate/land evaluation (D-RHV2).
+				work.DirtyHold, work.RedCapHold, work.RepairHold, work.GateStall = nil, nil, nil, nil
+				work.ConflictHeadSHA, work.ConflictTrunkSHA, work.ConflictPaths = "", "", nil
+				work.ReopenedHeadSHA, work.ReopenedBaseSHA = "", ""
 			}
 		case runhistory.CandidateRewriteConflictKind:
 			// A candidate that conflicted during trunk-history rewrite replay is discarded
