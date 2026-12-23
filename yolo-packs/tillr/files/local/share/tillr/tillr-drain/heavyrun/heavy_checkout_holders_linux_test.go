@@ -48,17 +48,9 @@ func TestCheckoutHoldersCountsSurvivorThatChangedDirectory(t *testing.T) {
 func TestCheckoutHoldersCountsOwnedSurvivorWithoutCheckoutFiles(t *testing.T) {
 	checkout := t.TempDir()
 	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: checkout}
-	// sleep is exec'd directly: Start returns only once the exec has succeeded, so the
-	// environment and working directory are stable for the scan with no readiness wait.
-	cmd := exec.Command("sleep", "1000")
-	cmd.Dir = "/"
-	cmd.Env = append(os.Environ(), HeavyCleanupOwnerEnv+"="+cleanupOwnerToken(marker))
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	waited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(waited) }()
-	t.Cleanup(func() { _ = cmd.Process.Kill(); <-waited })
+	// The survivor is started through startOwnedSurvivor: it is in userspace before the scan.
+	cmd, stopSurvivor := startOwnedSurvivor(t, marker)
+	defer stopSurvivor()
 	holders, err := checkoutHolders(marker)
 	if err != nil {
 		t.Fatal(err)

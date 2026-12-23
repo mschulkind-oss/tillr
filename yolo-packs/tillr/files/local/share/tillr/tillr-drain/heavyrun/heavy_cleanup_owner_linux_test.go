@@ -5,7 +5,6 @@ package heavyrun
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,17 +28,8 @@ func TestHeavyOwnedSurvivorWithoutCheckoutFilesRetainsGuard(t *testing.T) {
 	}
 
 	// The survivor carries the supervisor's owner token, works outside the checkout, and
-	// holds no checkout descriptor.
-	// sleep is exec'd directly, so Start returns with a stable environment and working directory.
-	survivor := exec.Command("sleep", "1000")
-	survivor.Dir = "/"
-	survivor.Env = append(os.Environ(), HeavyCleanupOwnerEnv+"="+cleanupOwnerToken(marker))
-	if err := survivor.Start(); err != nil {
-		t.Fatal(err)
-	}
-	waited := make(chan struct{})
-	go func() { _ = survivor.Wait(); close(waited) }()
-	t.Cleanup(func() { _ = survivor.Process.Kill(); <-waited })
+	// holds no checkout descriptor; startOwnedSurvivor returns once it is in userspace.
+	survivor, stopSurvivor := startOwnedSurvivor(t, marker)
 
 	msg, _, err := RecoverHeavyCleanupGuardsDetailed(context.Background(), root, dir, nil)
 	if err != nil {
@@ -55,10 +45,7 @@ func TestHeavyOwnedSurvivorWithoutCheckoutFilesRetainsGuard(t *testing.T) {
 		t.Fatalf("checkout removed while an owned descendant still runs: %v", err)
 	}
 
-	if err := survivor.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	<-waited
+	stopSurvivor()
 	msg, _, err = RecoverHeavyCleanupGuardsDetailed(context.Background(), root, dir, nil)
 	if err != nil || msg != "" {
 		t.Fatalf("recovery after the owned descendant exited: msg=%q err=%v", msg, err)
