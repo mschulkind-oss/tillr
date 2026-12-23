@@ -107,3 +107,22 @@ func TestOpenCitedNeedsAnOpenQuestionOfTheDesignDocument(t *testing.T) {
 		t.Error("an unreadable index must not match")
 	}
 }
+
+func TestOnlyOpenNeedsExactlyOneOpenQuestion(t *testing.T) {
+	t.Parallel()
+	one := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{
+		{ID: "OQ-1", State: "open"}, {ID: "OQ-2", State: vantage.QuestionAnswered}}}}
+	if ref, ok := openquestions.OnlyOpen(one, "docs/d.md"); !ok || ref.Canonical() != "docs/d.md#OQ-1" {
+		t.Fatalf("one open: %+v %v", ref, ok)
+	}
+	two := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{{ID: "OQ-1", State: "open"}, {ID: "OQ-3", State: "open"}}}}
+	if _, ok := openquestions.OnlyOpen(two, "docs/d.md"); ok {
+		t.Error("two open must not match")
+	}
+	if _, ok := openquestions.OnlyOpen(fakeSource{err: errors.New("x")}, "docs/d.md"); ok {
+		t.Error("an unreadable index must not match")
+	}
+	if _, ok := openquestions.OnlyOpen(one, ""); ok {
+		t.Error("no design document must not match")
+	}
+}

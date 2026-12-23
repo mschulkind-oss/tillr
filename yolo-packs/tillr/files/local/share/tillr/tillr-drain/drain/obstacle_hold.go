@@ -341,3 +341,74 @@ func (l *Loop) holdOnCitedQuestion(ctx context.Context, d Decision, obs Obstacle
 	}
 	return err == nil, err
 }
+
+// questionsAtTrunk answers the questions index verified at the current synced trunk commit,
+// or nil when no such index can be had. A saved or last-good index read at an older commit can
+// lag an open question that is already committed on trunk, and a failed refresh leaves only
+// such a stale index, so neither is trusted: the caller then writes no wait.
+func (l *Loop) questionsAtTrunk(ctx context.Context) QuestionSource {
+	tip := l.syncedTrunkSHA()
+	if tip == "" {
+		return nil
+	}
+	if q := l.lastGoodAtTip(tip)(); q != nil {
+		return q
+	}
+	if l.readAndSaveIndex(ctx, tip) {
+		if q := l.lastGoodAtTip(tip)(); q != nil {
+			return q
+		}
+	}
+	return nil
+}
+
+// parkOnTrunkOpenQuestion settles a design seat's `OBSTACLE: owner` that commits nothing
+// when the item's design document already has an open Vantage OQ on trunk. The owner's
+// ruling is that question, so the item parks on it (a worker-obstacle wait, as
+// holdOnCitedQuestion records) instead of routing to the conflict-whale. The question is the
+// one the report cites, or else the document's only open question. It reports false,
+// writing nothing, when no such question exists.
+func (l *Loop) parkOnTrunkOpenQuestion(ctx context.Context, d Decision, obs Obstacle) (bool, error) {
+	if isDesignItemWithSource(d.Kind, d.IntakeSource, d.ItemID) {
+		return false, nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	var designDoc string
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		return tx.QueryRow(`SELECT COALESCE(design_doc, '') FROM items WHERE item_id = ?`, d.ItemID).Scan(&designDoc)
+	})
+	r.Close()
+	if err != nil {
+		return false, nil //nolint:nilerr // an unreadable item leaves the ordinary path
+	}
+	src := l.questionsAtTrunk(ctx)
+	if src == nil {
+		return false, nil
+	}
+	ref, ok := openquestions.OpenCited(src, designDoc, obs.Field("QUESTION"))
+	if !ok {
+		ref, ok = openquestions.OnlyOpen(src, designDoc)
+	}
+	if !ok {
+		return false, nil
+	}
+	reason := "design seat returned an owner request without a new commit; the open question is committed on trunk"
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
+			return err
+		}
+		return item.WriteWorkerObstacleWait(ctx, tx, d.ItemID, ref, reason, l.cfg.Now().UTC())
+	})
+	if err == nil {
+		l.reportf("loop: %s holds on %s: the design seat's owner request names an open question already on trunk\n", d.ItemID, ref.Canonical())
+	}
+	return err == nil, err
+}

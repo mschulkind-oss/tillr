@@ -114,3 +114,22 @@ func OpenCited(src Source, designDoc, question string) (ref item.QuestionRef, ok
 	}
 	return item.QuestionRef{}, false
 }
+
+// OnlyOpen answers the one open question of the item's design document when the index
+// reports exactly one unanswered question there. ok is false when none or several are
+// open, since a worker's stop then names no single question to wait on, and for an
+// unreadable index, so the ordinary owner path stays the default.
+func OnlyOpen(src Source, designDoc string) (ref item.QuestionRef, ok bool) {
+	if src == nil || designDoc == "" {
+		return item.QuestionRef{}, false
+	}
+	answer, err := src.Document(designDoc)
+	if err != nil || !answer.Present {
+		return item.QuestionRef{}, false
+	}
+	open := Open(answer.Questions)
+	if len(open) != 1 {
+		return item.QuestionRef{}, false
+	}
+	return item.QuestionRef{Key: designDoc + "#" + open[0].ID, DocPath: designDoc, QuestionID: open[0].ID}, true
+}

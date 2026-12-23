@@ -598,6 +598,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			c.Text += "\n\n" + GeneratedRepairRule
 		}
 	} else if d.Seat == "design" && (designNextActor(text) == DesignNextOwner || obstacle.Kind == ObstacleOwner) {
+		if parked, err := l.parkOnTrunkOpenQuestion(ctx, d, obstacle); err != nil || parked {
+			return err
+		}
 		c.DesignRunID = d.RunRequest.RunID
 		c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ; route it to the whale."

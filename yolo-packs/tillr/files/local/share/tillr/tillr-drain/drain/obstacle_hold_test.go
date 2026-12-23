@@ -5,16 +5,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 type obstacleRequestSteps struct {
@@ -1188,4 +1191,147 @@ func TestFiledRequestSeatObstacleDesignSeatRecordsSplit(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A no-op design continuation that emits OBSTACLE: owner names no new commit. When the item's
+// design document already has an open Vantage OQ committed on trunk, the item parks on that
+// question, even though the questions index cached at an older trunk commit does not list it.
+// Without such a question the report still routes to the conflict-whale.
+func TestNoOpDesignOwnerObstacleParksOnCommittedOpenQuestion(t *testing.T) {
+	const doc = "docs/design/item-a.md"
+	const report = "OBSTACLE: owner\nQUESTION: Should resumable runs keep the old checkpoint?\nRESULT: blocked\n"
+	cases := []struct {
+		name     string
+		question string
+		parked   bool
+	}{
+		{name: "open OQ committed on trunk", question: "1. 💬 **OQ-A1: Keep the checkpoint?**\n\n   <!-- vantage: question id=OQ-A1 -->\n", parked: true},
+		{name: "no open OQ", question: "# Design\n\nNo questions here.\n", parked: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-a")
+			l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			l.cfg.Policy = &Policy{
+				Seats:    map[string]string{"build": "fixture", "design": "fixture"},
+				Backends: map[string]Backend{"fixture": {Adapter: "fixture"}},
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET seat='design', design_doc=?, body_ref='docs/design/item-a.md#spec' WHERE item_id='item-a'`, doc)
+				return err
+			})
+			older := runGit(t, f.root, "rev-parse", "HEAD")
+			trunk := commitFilesForTest(t, f.root, map[string]string{doc: tc.question}, "docs: record open question")
+			// The cached index was read at the commit before the question landed: it lags trunk.
+			l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: vantage.Preloaded(f.root, vantage.IndexError(errors.New("index read before the question landed"))), TrunkSHA: older, ReadAt: l.cfg.Now()})
+			l.syncedSHA = trunk
+
+			d := Decision{
+				ItemID:     "item-a",
+				Seat:       "design",
+				RunRequest: &run.Request{RunID: "run-item-a-a1", ItemID: "item-a", Backend: "fixture"},
+			}
+			if err := l.reportedBlock(context.Background(), d, report); err != nil {
+				t.Fatalf("reportedBlock: %v", err)
+			}
+
+			var parkedOn []string
+			fixtureRead(t, f, func(r *store.Reader) error {
+				rows, err := r.Query(`SELECT ref_key FROM item_question_waits WHERE item_id='item-a' AND source='worker-obstacle'`)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var key string
+					if err := rows.Scan(&key); err != nil {
+						return err
+					}
+					parkedOn = append(parkedOn, key)
+				}
+				return rows.Err()
+			})
+			c, hasConflict := conflictOf(t, f, "item-a")
+			if tc.parked {
+				if len(parkedOn) != 1 || parkedOn[0] != doc+"#OQ-A1" {
+					t.Fatalf("worker-obstacle waits = %v, want [%s#OQ-A1]", parkedOn, doc)
+				}
+				if hasConflict && c.Status == "whale" {
+					t.Fatalf("conflict routed to the whale: %+v", c)
+				}
+				return
+			}
+			if len(parkedOn) != 0 {
+				t.Fatalf("parked with no open question: %v", parkedOn)
+			}
+			if !hasConflict || c.Status != "whale" || c.WaitingOn != "whale" {
+				t.Fatalf("conflict = %+v (ok=%v), want status=whale", c, hasConflict)
+			}
+		})
+	}
+}
+
+// When the trunk refresh of the questions index fails, the only index left is the cached one,
+// read at an older commit. That cache still lists an open question which trunk has since
+// removed, so the no-op design owner obstacle must not park on it: the item routes to the
+// conflict-whale as it does without any open question.
+func TestNoOpDesignOwnerObstacleDoesNotParkOnStaleCacheAfterFailedRefresh(t *testing.T) {
+	const doc = "docs/design/item-a.md"
+	const report = "OBSTACLE: owner\nQUESTION: Should resumable runs keep the old checkpoint?\nRESULT: blocked\n"
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Policy = &Policy{
+		Seats:    map[string]string{"build": "fixture", "design": "fixture"},
+		Backends: map[string]Backend{"fixture": {Adapter: "fixture"}},
+	}
+	l.cfg.QuestionsCmd = []string{"false"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET seat='design', design_doc=?, body_ref='docs/design/item-a.md#spec' WHERE item_id='item-a'`, doc)
+		return err
+	})
+	older := runGit(t, f.root, "rev-parse", "HEAD")
+	trunk := commitFilesForTest(t, f.root, map[string]string{doc: "# Design\n\nNo questions here.\n"}, "docs: answer the question")
+	raw := `{"index": {"documents": [{"path": "` + doc + `", "stage": "DESIGN", "questions": [{"id": "OQ-OLD", "state": "open", "title": "Old question", "blockedOn": []}]}]}}`
+	idx := vantage.ParseIndex([]byte(raw), "test-index")
+	if err := idx.Err(); err != nil {
+		t.Fatal(err)
+	}
+	l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: vantage.Preloaded(f.root, idx), TrunkSHA: older, ReadAt: l.cfg.Now()})
+	// The pass's own question source still lists the obsolete question too: the fallback must
+	// not answer from it either.
+	l.questions = vantage.Preloaded(f.root, idx)
+	l.syncedSHA = trunk
+
+	d := Decision{
+		ItemID:     "item-a",
+		Seat:       "design",
+		RunRequest: &run.Request{RunID: "run-item-a-a1", ItemID: "item-a", Backend: "fixture"},
+	}
+	if err := l.reportedBlock(context.Background(), d, report); err != nil {
+		t.Fatalf("reportedBlock: %v", err)
+	}
+
+	var parkedOn []string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT ref_key FROM item_question_waits WHERE item_id='item-a' AND source='worker-obstacle'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return err
+			}
+			parkedOn = append(parkedOn, key)
+		}
+		return rows.Err()
+	})
+	if len(parkedOn) != 0 {
+		t.Fatalf("parked on a stale cached question: %v", parkedOn)
+	}
+	c, hasConflict := conflictOf(t, f, "item-a")
+	if !hasConflict || c.Status != "whale" || c.WaitingOn != "whale" {
+		t.Fatalf("conflict = %+v (ok=%v), want status=whale", c, hasConflict)
+	}
 }
