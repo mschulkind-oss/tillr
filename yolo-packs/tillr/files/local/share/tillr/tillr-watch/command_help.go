@@ -126,12 +126,25 @@ Subcommands:
   --no-shipped-rules`,
 }
 
+// commandHelpNotes adds guidance after a command's example.
+var commandHelpNotes = map[string]string{
+	"wait": `Notes:
+  Omitting --timeout blocks indefinitely until a notice arrives. That is the
+  default for a persistent watcher: start it once and re-arm with the printed
+  re-arm: command. The re-arm: line never carries --timeout.
+  Use --timeout only for a bounded probe (exit 1 means quiet, nothing pending).
+  --follow stays attached and never exits on its own; it cannot be combined with --timeout.
+
+`,
+}
+
 func printCommandHelp(out io.Writer, face string) bool {
 	for _, cmd := range tillrWatchSchema().Commands {
 		if cmd.Name != face {
 			continue
 		}
 		fmt.Fprintf(out, "Usage:\n  %s\n\n%s\n\nOptions:\n%s\n\nExample:\n  %s\n\n", cmd.Usage, cmd.Short, commandHelpOptions[face], cmd.Example)
+		fmt.Fprint(out, commandHelpNotes[face])
 		fmt.Fprint(out, help)
 		return true
 	}

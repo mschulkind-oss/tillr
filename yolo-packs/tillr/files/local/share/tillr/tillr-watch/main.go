@@ -36,8 +36,11 @@ Daily commands, in task order:
 
 Examples:
   tillr-watch status --store .tillr/state.db --unsettled
-  tillr-watch wait --store .tillr/state.db --timeout 10m
+  tillr-watch wait --store .tillr/state.db
   tillr-watch ack ALERT_ID --store .tillr/state.db --by whale --note "looking"
+
+Omitting --timeout blocks indefinitely on wait until a notice arrives; that is the
+persistent watcher. Use --timeout only for a bounded probe (exit 1 means quiet).
 
 Run tillr-watch <command> --help for one command's flags; see tools/tillr-watch/README.md
 for recipes.
@@ -191,7 +194,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.StringVar(&recentStr, "recent", "", "list episodes opened, triaged, and resolved within this window")
 	case "wait":
 		f.StringVar(&owner, "owner", "", "delivery owner (foreground with --store, default with --state)")
-		f.DurationVar(&timeout, "timeout", 0, "time to wait for a notice")
+		f.DurationVar(&timeout, "timeout", 0, "bounded probe only: exit 1 if no notice within this time (omit to block until a notice)")
 		f.BoolVar(&follow, "follow", false, "remain attached after notices")
 		f.DurationVar(&fallbackPoll, "fallback-poll", defaultFallbackPoll, "fallback poll interval")
 		f.DurationVar(&unsettledRemindAfter, "unsettled-remind-after", watch.DefaultUnsettledRemindAfter, "re-emit unsettled alerts after this interval")

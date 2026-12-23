@@ -1051,9 +1051,8 @@ func (o waitOptions) rearm(through int64) string {
 	if o.owner != o.defaultOwner() {
 		cmd += " --owner " + shellWord(o.owner)
 	}
-	if o.timeout > 0 {
-		cmd += " --timeout " + o.timeout.String()
-	}
+	// --timeout is never echoed: a one-off bounded probe must not turn into
+	// a bounded re-arm. The re-arm line always waits indefinitely.
 	if o.follow {
 		cmd += " --follow"
 	}

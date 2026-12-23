@@ -20,7 +20,7 @@ Every face answers with the record exit codes. `wait` uses them as follows:
 | Exit | Meaning for `wait` |
 | :--- | :--- |
 | `0` | Notices were printed. |
-| `1` | `--timeout` elapsed with nothing pending (quiet). |
+| `1` | `--timeout` elapsed with nothing pending (quiet). Only a bounded `--timeout` probe exits `1`. |
 | `2` | Usage error. |
 | `3` | Incompatible schema, store failure, or running build older than the installed one (prints `re-arm:` to attach again). |
 | `4` | Rules or paths unreadable, or other external I/O failed. |
@@ -70,41 +70,44 @@ shown notices and does not repeat a batch while it is unconfirmed. After a wake,
 the log, re-register the output watch, then confirm with `tillr watch seen`.
 
 For a one-shot wait, start the task with `completionPolicy: "wake"` so its exit wakes
-the session, and give `wait` a bounded `--timeout`:
+the session. Omit `--timeout`: the task blocks until a notice is pending.
 
 ```text
-command:          tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 30m
+command:          tillr watch wait --state /path/to/watch.db --rules /path/to/rules
 completionPolicy: "wake"
 ```
 
-On wake, branch on the exit code as in the shell recipe, then start the printed
-`re-arm:` command the same way.
+On wake, read the notices, then start the printed `re-arm:` command the same way. Do
+not add `--timeout` to it: the `re-arm:` line never carries `--timeout`, so a watcher
+stays indefinite across re-arms. Omitting `--timeout` blocks indefinitely; use
+`--timeout` only for a bounded probe.
 
 ## Claude Code
 
-Start a background Bash call (the harness reports its exit as a wake):
+Start one persistent streaming watcher with `mcp__watchers__watcher_start` (never a raw Bash
+`run_in_background` call) and no `--timeout`. It blocks until a notice is pending and stays
+attached:
 
 ```text
-command:            tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 110m
-run_in_background:  true
-timeout:            7200000
+mode:               line
+restart_policy:     always
+command:            tillr watch wait --state /path/to/watch.db --rules /path/to/rules --follow
 ```
 
-Set the harness timeout above the `--timeout` value. On exit `0`, read the notices,
-then start the printed `re-arm:` command as another background call with the same
-harness timeout. On exit `1`, nothing happened: re-arm the same way. On exit `2`
-through `5`, investigate before re-arming.
+Read each notice batch as it arrives. There is no re-arm step for this streaming watcher.
+Omitting `--timeout` blocks indefinitely; use `--timeout` only for a bounded probe, and exit
+`1` only comes from such a probe. On exit `2` through `5`, investigate before restarting.
 
 ## POSIX shell
 
 ```sh
-cmd='tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 30m'
+cmd='tillr watch wait --state /path/to/watch.db --rules /path/to/rules'
 while :; do
   out=$($cmd); code=$?
   case $code in
     0) printf '%s\n' "$out"                      # notices: hand them to a reader
        cmd=${out##*re-arm: } ;;                  # the last line is the next command
-    1) : ;;                                      # quiet timeout: wait again
+    1) : ;;                                      # bounded probe only: wait again
     *) printf 'watch failed with exit %s\n' "$code" >&2; exit "$code" ;;
   esac
 done

@@ -136,7 +136,7 @@ func TestClaudeRearmDelivery(t *testing.T) {
 	line := text[strings.LastIndex(text, "re-arm: ")+len("re-arm: "):]
 	line = strings.TrimSpace(line)
 	const prefix = "tillr watch "
-	if !strings.HasPrefix(line, prefix) || !strings.Contains(line, fmt.Sprintf("--seen-through %d", seq)) || !strings.Contains(line, "--timeout 1h50m0s") {
+	if !strings.HasPrefix(line, prefix) || !strings.Contains(line, fmt.Sprintf("--seen-through %d", seq)) || strings.Contains(line, "--timeout") {
 		t.Fatalf("re-arm: %q", line)
 	}
 	// Parse the printed shell words exactly as the foreground Bash call would.
@@ -145,12 +145,9 @@ func TestClaudeRearmDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(string(parsed), "\x00"), "\x00")
-	// Shorten only the timeout to exercise quiet re-arm without waiting 110 minutes.
-	for i := range args {
-		if args[i] == "--timeout" {
-			args[i+1] = "30ms"
-		}
-	}
+	// The re-arm line waits indefinitely; bound it only in this test so the quiet
+	// re-arm returns without waiting for a real timeout.
+	args = append(args, "--timeout", "30ms")
 	var rearmed, rearmErr bytes.Buffer
 	if code := run(ctx, args, &rearmed, &rearmErr); code != record.ExitNegative || strings.Contains(rearmed.String(), "TILLR_WATCH_NOTICE") || !strings.Contains(rearmed.String(), "re-arm:") {
 		t.Fatalf("confirmed re-arm: %d %q %q", code, rearmed.String(), rearmErr.String())

@@ -26,21 +26,23 @@ or handoff. Shipped rules load automatically, and an optional `<root>/config/til
 directory layers on top when present. Reuse a live session watcher rather than starting a
 duplicate after compaction.
 
-**Claude Code:** start a background Bash tool call with the following command, replacing
-`<root>` with the absolute working-tree root (quote paths as shell words):
+**Claude Code:** start one persistent watcher with `mcp__watchers__watcher_start` in streaming
+`mode: "line"` with `restart_policy: "always"`, replacing `<root>` with the absolute working-tree
+root (quote paths as shell words). Do not add `--timeout`: omitting it blocks indefinitely until a
+notice arrives, so the watcher stays attached without a time limit. Never use a raw Bash
+`run_in_background` call for this watcher:
 
 ```text
-command:            tillr watch wait --store '<root>/.tillr/state.db' --root '<root>' --owner operator-session --timeout 110m
-run_in_background:  true
-timeout:            7200000
+mode:               line
+restart_policy:     always
+command:            tillr watch wait --store '<root>/.tillr/state.db' --root '<root>' --owner operator-session --follow
 ```
 
-An exit wakes the agent. On exit `0`, read the labeled notices and the recorded-data
-bundles, then start another background Bash call with the printed `re-arm:` command,
-including its `--seen-through` confirmation, and the same harness timeout. On quiet
-exit `1` (the timeout elapsed with nothing pending), re-arm with the printed command and
-the same harness timeout. Re-arm before long work. On exit `2` through `5`, investigate
-rather than blindly re-arming; the codes are in "Exit codes, once".
+The streaming watcher is one long-lived connection: read each labeled notice batch as it
+arrives, and do not re-arm it. On exits `2` through `5`, investigate rather than blindly
+restarting; the codes are in "Exit codes, once". The retired recipe was a `--timeout 110m`
+background Bash call: it expired every two hours and left the session in empty wake loops.
+Do not use it.
 
 **Pi:** start one `background_task` with no timeout. Its command is
 `tillr watch wait --store '<root>/.tillr/state.db' --root '<root>' --owner operator-session --follow`.

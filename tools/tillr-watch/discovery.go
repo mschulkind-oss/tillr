@@ -32,7 +32,7 @@ func tillrWatchSchema() discovery.Schema {
 				Group:   "Subscribe",
 				Short:   "Block until a notice arrives, then print it",
 				Usage:   "tillr-watch wait (--store PATH | --state PATH) [--timeout DUR | --follow] [--owner ID]",
-				Example: "tillr-watch wait --store .tillr/state.db --timeout 10m",
+				Example: "tillr-watch wait --store .tillr/state.db",
 			},
 			{
 				Name:    "daemon",
