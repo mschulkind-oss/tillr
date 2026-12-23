@@ -24,7 +24,9 @@ import (
 var watchStageRe = regexp.MustCompile(`^` + regexp.QuoteMeta(SchemaStage) + `[a-f0-9]{64}$`)
 
 const (
-	DefaultVerificationTimeout = "5m"
+	// A timeout covers a whole package shard, not one test. Leave room for
+	// progressing suites under load; shard progress monitoring detects stalls.
+	DefaultVerificationTimeout = "20m"
 	DefaultVerificationJobs    = 3
 )
 

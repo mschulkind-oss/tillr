@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+func TestVerificationTimeoutAllowsWholeShardProgress(t *testing.T) {
+	if got := verificationTimeout(nil); got != "20m" {
+		t.Fatalf("default whole-shard timeout = %q, want 20m", got)
+	}
+	if got := verificationTimeout(&Deps{VerificationTimeout: "30m"}); got != "30m" {
+		t.Fatalf("explicit whole-shard timeout = %q, want 30m", got)
+	}
+}
+
 func TestVerificationPrebuildsGateAndRunsModulesConcurrently(t *testing.T) {
 	work := t.TempDir()
 	root, _, git := setupRollFixture(t, work, "")

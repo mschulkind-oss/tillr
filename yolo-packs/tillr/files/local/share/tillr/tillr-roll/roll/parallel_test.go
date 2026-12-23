@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+func TestVerificationTimeoutAllowsWholeShardProgress(t *testing.T) {
+	if got := verificationTimeout(nil); got != "20m" {
+		t.Fatalf("default whole-shard timeout = %q, want 20m", got)
+	}
+	if got := verificationTimeout(&Deps{VerificationTimeout: "30m"}); got != "30m" {
+		t.Fatalf("explicit whole-shard timeout = %q, want 30m", got)
+	}
+}
+
 func TestVerificationPrebuildsGateAndRunsModulesConcurrently(t *testing.T) {
 	work := t.TempDir()
 	root, _, git := setupRollFixture(t, work, "")
@@ -34,7 +43,7 @@ func TestVerificationPrebuildsGateAndRunsModulesConcurrently(t *testing.T) {
 				gateBuilds.Add(1)
 				return CmdResult{}, nil
 			}
-			if len(args) >= 2 && filepath.Base(args[0]) == "tillr-gate" && args[1] == "shards" {
+			if len(args) >= 2 && args[1] == "shards" {
 				mu.Lock()
 				commands = append(commands, append([]string(nil), args...))
 				for i := 0; i+1 < len(args); i++ {
@@ -64,8 +73,8 @@ func TestVerificationPrebuildsGateAndRunsModulesConcurrently(t *testing.T) {
 	if err := TestCommit(root, root, filepath.Join(work, "roll"), tip, filepath.Join(root, ".tillr", "state.db"), map[string]BuildFact{}, nil, deps); err != nil {
 		t.Fatal(err)
 	}
-	if gateBuilds.Load() != 1 {
-		t.Fatalf("tillr-gate builds = %d, want 1", gateBuilds.Load())
+	if gateBuilds.Load() != 2 {
+		t.Fatalf("tillr-gate builds = %d, want one per verification checkout", gateBuilds.Load())
 	}
 	if maximum.Load() < 3 {
 		t.Fatalf("maximum concurrent modules = %d, want at least 3", maximum.Load())
@@ -108,7 +117,7 @@ func TestPreviouslyFailedTestsFailFastBeforeFullModuleSuite(t *testing.T) {
 			if args[0] == "go" && args[1] == "test" && flagValue(args, "-run") != "" {
 				return CmdResult{Stdout: `{"Action":"fail","Package":"example.invalid/drain","Test":"TestBroken"}`}, &ExitError{ExitCode: 1, Stdout: `{"Action":"fail","Package":"example.invalid/drain","Test":"TestBroken"}`}
 			}
-			if len(args) > 2 && filepath.Base(args[0]) == "tillr-gate" && args[1] == "shards" {
+			if len(args) > 2 && args[1] == "shards" {
 				if args[2] == "tools/tillr-drain" {
 					fullDrain.Store(true)
 				}
