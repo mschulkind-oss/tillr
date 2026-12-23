@@ -213,6 +213,7 @@ func Run(args []string) int {
 	var graph *Graph
 	var selection *Selection
 	var changedPaths []string
+	var commentOnly map[string]bool
 	if len(replayPkgs) > 0 {
 		var err error
 		if graph == nil {
@@ -237,13 +238,18 @@ func Run(args []string) int {
 				fmt.Fprintf(os.Stderr, "go-affected: git diff failed: %v\n", err)
 				return 1
 			}
+			commentOnly = CommentOnlyGoChanges(root, base, head, changedPaths)
 		} else {
 			fmt.Fprintln(os.Stderr, "go-affected: either --base or --changed is required")
 			return 2
 		}
 
 		var err error
-		selection, err = SelectAffectedPackages(root, changedPaths, dropModules, graph, nil)
+		selection, err = SelectAffectedPackagesWithOptions(root, changedPaths, SelectOptions{
+			DropModules: dropModules,
+			Graph:       graph,
+			CommentOnly: commentOnly,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "go-affected: selection failed: %v\n", err)
 			return 1

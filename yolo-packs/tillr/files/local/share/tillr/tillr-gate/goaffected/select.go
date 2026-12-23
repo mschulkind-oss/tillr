@@ -127,6 +127,10 @@ type SelectOptions struct {
 	Graph        *Graph
 	Edges        map[string]EdgeSpec
 	EdgeCache    *EdgeDigestCache
+	// CommentOnly marks changed Go files whose base and tip differ only in ordinary comments
+	// (see CommentOnlyGoChanges). Such files do not select their package's tests or the tests of
+	// importing packages, unless a declared test edge reads them.
+	CommentOnly map[string]bool
 }
 
 // SelectAffectedPackagesWithDrop computes which Go test packages are affected by changed paths.
@@ -163,6 +167,19 @@ func normalizeChangedPaths(changed []string) []string {
 
 func isNonGoDocPath(p string) bool {
 	return strings.HasSuffix(strings.ToLower(p), ".md")
+}
+
+// readByAnyEdge reports whether a declared test edge reads p, in which case a comment-only edit
+// still counts as an input change.
+func readByAnyEdge(p string, edges map[string]EdgeSpec) bool {
+	for _, e := range edges {
+		for _, r := range e.Reads {
+			if PathMatchesRead(p, r) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func relevantChangedPaths(modules []string, edges map[string]EdgeSpec, dropPkgSet map[string]bool, normChanged []string) []string {
@@ -230,6 +247,7 @@ func SelectAffectedPackagesWithOptions(
 	dropPackages := opts.DropPackages
 	graph := opts.Graph
 	edges := opts.Edges
+	commentOnly := opts.CommentOnly
 	started := time.Now()
 	resolvedRoot := resolvePath(root)
 
@@ -348,6 +366,9 @@ func SelectAffectedPackagesWithOptions(
 		if placed == "" {
 			floorTriggers[ownerMod] = true
 		} else {
+			if commentOnly[p] && !readByAnyEdge(p, edges) {
+				continue
+			}
 			if !strings.HasSuffix(p, "_test.go") {
 				changedPkgs[placed] = true
 			}
