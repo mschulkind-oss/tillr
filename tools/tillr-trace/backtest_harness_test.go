@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -43,7 +44,8 @@ func TestMultiHarnessRunnerDispatch(t *testing.T) {
 		}
 		return p
 	}
-	claudeBin := writeFakeBin("claude", `echo '{"type":"result","result":"RESULT: done","total_cost_usd":0.02,"usage":{"input_tokens":10,"output_tokens":5}}'`)
+	claudeBin := writeFakeBin("claude", `printf '%s\n' "$@" > claude.argv
+echo '{"type":"result","result":"RESULT: done","total_cost_usd":0.02,"usage":{"input_tokens":10,"output_tokens":5}}'`)
 	codexBin := writeFakeBin("codex", `echo '{"type":"item.completed","item":{"type":"agent_message","text":"RESULT: failed"}}'
 echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}'`)
 	agyBin := writeFakeBin("agy", `echo '{"type":"result","result":"RESULT: done","cost_usd":0.03,"usage":{"input_tokens":30,"output_tokens":10}}'`)
@@ -80,6 +82,17 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}'`)
 		})
 		if out.Status != "ok" || out.Verdict != tc.verdict || out.Tokens != tc.tokens {
 			t.Fatalf("%s: got %+v", tc.harness, out)
+		}
+		if tc.harness == "claude" {
+			raw, err := os.ReadFile(filepath.Join(workDir, "claude.argv"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			format := slices.Index(args, "--output-format")
+			if format < 0 || format+1 >= len(args) || args[format+1] != "stream-json" || !slices.Contains(args, "--verbose") {
+				t.Fatalf("Claude argv must include --output-format stream-json and --verbose; got %q", args)
+			}
 		}
 		if tc.harness == "agy" && !strings.Contains("ok", out.Status) {
 			t.Fatalf("agy unexpected status: %+v", out)

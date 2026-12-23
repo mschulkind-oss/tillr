@@ -51,7 +51,8 @@ func (r MultiHarnessRunner) runClaude(ctx context.Context, job BacktestJob) Back
 	if err != nil {
 		return BacktestOutcome{Status: "failed", Error: err.Error()}
 	}
-	args := []string{"-p", "--output-format", "stream-json"}
+	// Claude Code requires --verbose for stream-json in print mode.
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	if job.Candidate.Model != "" {
 		args = append(args, "--model", job.Candidate.Model)
 	}
