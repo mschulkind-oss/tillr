@@ -587,3 +587,61 @@ func TestExecRequestEnsuresTrimpath(t *testing.T) {
 		})
 	}
 }
+
+func TestOutputsAndInputsFollowRepoRootWhenStoreAndLaneRootAreIsolated(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	repoRoot := filepath.Join(base, "workspace")
+	isolatedDir := filepath.Join(base, ".tillr-research")
+	laneRoot := filepath.Join(isolatedDir, "lanes")
+	if err := os.MkdirAll(filepath.Join(laneRoot, "lane-a", "worktree"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(isolatedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, filepath.Join(isolatedDir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	runID := "run-isolated-outputs"
+	wantOutputs := filepath.Join(repoRoot, ".tillr", "loop", runID, "artifacts")
+	wantInputs := filepath.Join(repoRoot, ".tillr", "loop", runID, "inputs.json")
+	if err := os.MkdirAll(filepath.Dir(wantInputs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wantInputs, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TILLR_REPO_ROOT", repoRoot)
+	req := run.Request{
+		ItemID:     "item-a",
+		RunID:      runID,
+		LaneID:     "lane-a",
+		WorkingDir: "worktree",
+		Backend:    "native",
+		Command:    []string{"/bin/sh", "-c", "env"},
+	}
+	if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(laneRoot, req.LaneID, req.RunID+".log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(body), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			env[k] = v
+		}
+	}
+	if env["TILLR_OUTPUTS_DIR"] != wantOutputs {
+		t.Fatalf("TILLR_OUTPUTS_DIR = %q, want %q", env["TILLR_OUTPUTS_DIR"], wantOutputs)
+	}
+	if env["TILLR_INPUTS_FILE"] != wantInputs {
+		t.Fatalf("TILLR_INPUTS_FILE = %q, want %q", env["TILLR_INPUTS_FILE"], wantInputs)
+	}
+}

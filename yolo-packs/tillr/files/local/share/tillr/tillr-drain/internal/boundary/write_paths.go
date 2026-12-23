@@ -50,20 +50,24 @@ func NormalizeWritePaths(root string, paths []string) ([]string, error) {
 	return out, nil
 }
 
-// PrincipleZeroWritePaths widens a promoted design run beyond the classifier's
-// implementation claim. The design and plan live under docs/design/ and an
-// attached roadmap milestone must be writable too. Ordinary build deliveries
-// are not widened by this helper.
+// PrincipleZeroRoadmaps returns the roadmaps configured under [sync] roadmaps, as a
+// defensive copy. It returns nil for an empty root, failed or absent settings, or an
+// empty configured list: a repository without configured roadmaps has none to write.
 func PrincipleZeroRoadmaps(root string) []string {
 	if root == "" {
-		return []string{"docs/tillr/roadmap.md"}
+		return nil
 	}
 	cfg, err := settings.Read(root)
 	if err != nil || len(cfg.Sync.Roadmaps) == 0 {
-		return []string{"docs/tillr/roadmap.md"}
+		return nil
 	}
 	return append([]string(nil), cfg.Sync.Roadmaps...)
 }
+
+// PrincipleZeroWritePaths widens a promoted design run beyond the classifier's
+// implementation claim. The design and plan live under docs/design/ and any
+// configured roadmap must be writable too. Ordinary build deliveries are not
+// widened by this helper.
 
 func PrincipleZeroWritePaths(paths, roadmaps []string) []string {
 	out := make([]string, 0, len(paths)+len(roadmaps)+1)
@@ -91,12 +95,8 @@ func PrincipleZeroWritePaths(paths, roadmaps []string) []string {
 		add(p)
 	}
 	add("docs/design/")
-	if len(roadmaps) == 0 {
-		add("docs/tillr/roadmap.md")
-	} else {
-		for _, p := range roadmaps {
-			add(p)
-		}
+	for _, p := range roadmaps {
+		add(p)
 	}
 	return out
 }

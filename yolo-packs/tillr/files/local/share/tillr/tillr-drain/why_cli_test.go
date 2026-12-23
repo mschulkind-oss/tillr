@@ -69,3 +69,54 @@ func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
 		t.Fatalf("missing store was created: %v", err)
 	}
 }
+
+func TestWhyCharterAndWorkflowsDirFlags(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,workflow,updated_at) VALUES('item-custom-wf','Custom workflow item','in-queue','custom-wf@v1',1)`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	wfDir := filepath.Join(scratch(t, "custom-workflows"), "workflows")
+	if err := os.MkdirAll(wfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wfJSON := `{
+  "name": "custom-wf",
+  "version": 1,
+  "stages": [
+    {"id": "work", "kind": "agent", "seat": "build", "access": "write", "prompt": "do it"}
+  ],
+  "edges": []
+}`
+	if err := os.WriteFile(filepath.Join(wfDir, "custom-wf@v1.json"), []byte(wfJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without --workflows-dir, custom-wf@v1 is unknown.
+	code, out := invoke(t, "why", "--store", path, "item-custom-wf")
+	if code != 0 {
+		t.Fatalf("why without --workflows-dir failed: %d %s", code, out)
+	}
+	if !strings.Contains(string(out), "workflow-invalid") {
+		t.Fatalf("expected workflow-invalid without --workflows-dir, got:\n%s", out)
+	}
+
+	// With --workflows-dir, why resolves custom-wf@v1 cleanly.
+	code, out = invoke(t, "why", "--store", path, "--workflows-dir", wfDir, "item-custom-wf")
+	if code != 0 {
+		t.Fatalf("why with --workflows-dir failed: %d %s", code, out)
+	}
+	if strings.Contains(string(out), "workflow-invalid") {
+		t.Fatalf("why with --workflows-dir still hit workflow-invalid:\n%s", out)
+	}
+}

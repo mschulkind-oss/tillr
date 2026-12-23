@@ -162,6 +162,7 @@ func TestValidateRequestSkipsRoadmapForBlockConflictDesignStep(t *testing.T) {
 	runGit(t, target, "add", "docs/design/example.md")
 	runGit(t, target, "commit", "-qm", "docs: answer definition obstacle")
 	head := runGit(t, target, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[sync]\nroadmaps = [\"docs/tillr/roadmap.md\"]\n")
 
 	// A non-conflict design candidate on a Principle-Zero-eligible feature request requires a roadmap touch.
 	detail, err := l.validateRequest(ctx, Candidate{

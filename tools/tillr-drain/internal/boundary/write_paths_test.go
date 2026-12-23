@@ -35,8 +35,22 @@ func TestPrincipleZeroRoadmaps(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("configured roadmaps = %v, want %v", got, want)
 	}
-	if gotDefault := PrincipleZeroRoadmaps(t.TempDir()); !slices.Equal(gotDefault, []string{"docs/tillr/roadmap.md"}) {
-		t.Fatalf("default roadmap = %v", gotDefault)
+	if gotDefault := PrincipleZeroRoadmaps(t.TempDir()); gotDefault != nil {
+		t.Fatalf("unconfigured roadmaps = %v, want nil", gotDefault)
+	}
+	if gotEmpty := PrincipleZeroRoadmaps(""); gotEmpty != nil {
+		t.Fatalf("empty root roadmaps = %v, want nil", gotEmpty)
+	}
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, ".tillr.toml"), []byte("[sync]\nroadmaps = []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if gotEmpty := PrincipleZeroRoadmaps(empty); gotEmpty != nil {
+		t.Fatalf("empty configured roadmaps = %v, want nil", gotEmpty)
+	}
+	got[0] = "mutated"
+	if again := PrincipleZeroRoadmaps(root); !slices.Equal(again, want) {
+		t.Fatalf("configured roadmaps shared storage: %v, want %v", again, want)
 	}
 }
 
@@ -49,7 +63,7 @@ func TestPrincipleZeroWritePaths(t *testing.T) {
 	}
 
 	gotDefault := PrincipleZeroWritePaths(nil, nil)
-	wantDefault := []string{"docs/design/", "docs/tillr/roadmap.md"}
+	wantDefault := []string{"docs/design/"}
 	if !slices.Equal(gotDefault, wantDefault) {
 		t.Fatalf("default promoted write paths = %v, want %v", gotDefault, wantDefault)
 	}

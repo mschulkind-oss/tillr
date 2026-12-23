@@ -37,6 +37,9 @@ func TestRequestTaskForStagedAndValidateRoadmapAttachment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "docs/tillr"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"docs/tillr/roadmap.md\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "docs/tillr/roadmap.md"), []byte("# Roadmap\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +328,9 @@ func TestValidateRequestRoadmapMatchesExistingMilestone(t *testing.T) {
 			runGit(t, dir, "config", "user.name", "Test User")
 			runGit(t, dir, "config", "user.email", "test@example.com")
 			if err := os.MkdirAll(filepath.Join(dir, "docs/tillr"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"docs/tillr/roadmap.md\"]\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(dir, "docs/tillr/roadmap.md"), []byte(tc.roadmapBody), 0o644); err != nil {

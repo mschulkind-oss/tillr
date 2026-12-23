@@ -65,21 +65,30 @@ Do not add, edit or remove a ` + "`<!-- tillr: item … -->`" + ` comment in any
 }
 
 // PromotedFeatureRequestTask is the statement of work for a filed request that was
-// promoted by Principle Zero onto the roadmap-backed design path.
+// promoted by Principle Zero onto the design path. Roadmap placement is asked for only
+// when roadmaps are configured; without them the design turn is the design document and
+// its companion plan alone.
 func PromotedFeatureRequestTask(title string, roadmaps []string) string {
-	roadmapList := "docs/tillr/roadmap.md"
+	var steps []string
 	if len(roadmaps) > 0 {
-		roadmapList = strings.Join(roadmaps, ", ")
+		steps = append(steps, "Place this work onto the repository roadmap ("+strings.Join(roadmaps, ", ")+") under an appropriate milestone heading (or create one if warranted) rather than leaving it as an unmilestoned orphan.")
+		steps = append(steps, "Create or link a design document (`docs/design/<slug>.md` with YAML frontmatter) and a companion build plan (`docs/design/<slug>-plan.md`) routed from that roadmap milestone, so that clearing `.tillr/state.db` and running `tillr-item sync` recovers the active implementation work and its `items.roadmap_milestone` cleanly.")
+	} else {
+		steps = append(steps, "Create or link a design document (`docs/design/<slug>.md` with YAML frontmatter) and a companion build plan (`docs/design/<slug>-plan.md`) that record the requested work.")
+	}
+	steps = append(steps, "Do not add, edit or remove any `<!-- tillr: item … -->` comment in any document: this item finishes without a document block.")
+	steps = append(steps, "Where the words leave a decision only the owner can make, do not guess: file it as an open question in the design document or end blocked naming the owner with the question and its options.")
+	var b strings.Builder
+	for i, step := range steps {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, step)
 	}
 	return title + `
 
-This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the roadmap-backed design path. Do NOT implement the feature code directly in this run.
+This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the design path. Do NOT implement the feature code directly in this run.
 
 Your job on this design turn:
-1. Place this work onto the repository roadmap (` + roadmapList + `) under an appropriate milestone heading (or create one if warranted) rather than leaving it as an unmilestoned orphan.
-2. Create or link a design document (` + "`docs/design/<slug>.md`" + ` with YAML frontmatter) and a companion build plan (` + "`docs/design/<slug>-plan.md`" + `) routed from that roadmap milestone, so that clearing ` + "`.tillr/state.db`" + ` and running ` + "`tillr-item sync`" + ` recovers the active implementation work and its ` + "`items.roadmap_milestone`" + ` cleanly.
-3. Do not add, edit or remove any ` + "`<!-- tillr: item … -->`" + ` comment in any document: this item finishes without a document block, and ` + "`tillr-item sync`" + ` reads frontmatter-bearing design docs and companion plans from the roadmap.
-4. Where the words leave a decision only the owner can make, do not guess: file it as an open question in the design document or end blocked naming the owner with the question and its options.`
+` + b.String() + `
+`
 }
 
 // RequestTaskForStaged returns PromotedFeatureRequestTask when the staged request
@@ -110,13 +119,19 @@ func RequestTaskForStaged(root, itemID, title, category, seat, workflow, intakeS
 
 // PromotedRequestLandingContext explains the Principle-Zero promotion contract to the
 // post-gate landing reviewer so the candidate is judged against the promoted design-turn
-// deliverable (roadmap placement, design doc, and companion plan) rather than direct
-// feature/config implementation.
+// deliverable (design doc and companion plan, plus roadmap placement when roadmaps are
+// configured) rather than direct feature/config implementation.
 func PromotedRequestLandingContext(roadmaps []string) string {
-	roadmapList := "docs/tillr/roadmap.md"
-	if len(roadmaps) > 0 {
-		roadmapList = strings.Join(roadmaps, ", ")
+	if len(roadmaps) == 0 {
+		return `This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the design path (` + "`design`" + ` seat). The worker was instructed NOT to implement the feature code directly in this run. No roadmap is configured for this repository, so no roadmap edit is required.
+
+Expected deliverable for this design turn:
+1. Create or link a design document (` + "`docs/design/<slug>.md`" + ` with YAML frontmatter) and a companion build plan (` + "`docs/design/<slug>-plan.md`" + `) for the requested work.
+2. Do not add, edit or remove any ` + "`<!-- tillr: item … -->`" + ` comment in any document.
+
+Judge ` + "`c1`" + ` and the diff against this promoted design-turn deliverable (design doc and companion plan for the requested work) rather than expecting direct implementation of the requested code or config change in this run.`
 	}
+	roadmapList := strings.Join(roadmaps, ", ")
 	return `This item entered as an unmilestoned implementation/feature request and was promoted by Principle Zero onto the roadmap-backed design path (` + "`design`" + ` seat). The worker was instructed NOT to implement the feature code directly in this run, and ` + "`ValidateRequestForCandidate`" + ` requires modifying a roadmap file (` + roadmapList + `).
 
 Expected deliverable for this design turn:
@@ -302,10 +317,7 @@ func ValidateRequestWithRoadmaps(ctx context.Context, storePath, itemID, worktre
 			}
 		}
 	}
-	if requireRoadmap && baseSHA != headSHA {
-		if len(roadmaps) == 0 {
-			roadmaps = []string{"docs/tillr/roadmap.md"}
-		}
+	if requireRoadmap && baseSHA != headSHA && len(roadmaps) > 0 {
 		touchedRoadmap := false
 		for _, rm := range roadmaps {
 			if changedFiles[rm] {
