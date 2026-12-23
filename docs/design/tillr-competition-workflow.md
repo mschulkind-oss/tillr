@@ -18,6 +18,11 @@ depends-on:
   - observatory-mockups/index.md
 vantage:
   status-chip: true
+design-audit:
+  content-sha256: "85608d482c6d87c383187516ab723de07104cee4bf7fe56beef4ce878dd6649c"
+  open-oqs:
+    - OQ-CW3
+    - OQ-CW5
 ---
 
 # Multi-agent competition workflows: parallel entries, independent 1–5 star judging, and round-by-round variation
@@ -251,8 +256,8 @@ Following `DocTriage` in [`tools/tillr-item/item/doc_triage.go`](../../tools/til
 | `--criteria` / `criteria` | Optional strings or `@json` | *(agent `rubric` node)* | Pre-written rubric criteria; when complete JSON is supplied, `rubric` becomes a zero-LLM `command` lock step. |
 | `--directions` / `directions` | Optional list (`≤ E`) | *(none)* | Optional per-entrant creative briefs (e.g., `"dense tabular"`, `"timeline-first"`) appended to individual entrant pieces. |
 | `--mode` / `mode` | `bundle` \| `worktree` | `bundle` | Read-only artifact bundle competition ([§3.1](#31-per-node-bundle-directories-for-artifact-competitions-d-cw2)) vs. isolated code worktrees ([§3.2](#32-isolated-per-node-worktrees-for-code-competitions-d-cw2)). |
-| `--between-rounds` / `between_rounds` | `judge` \| `owner` | `judge` | Automatic top-`K` advancement vs. pausing for an owner pick between rounds ([§5.2](#52-where-the-owner-comes-in-end-only-default-vs-between-round-picks), [OQ-CW3](#OQ-CW3)). |
-| `--deliverable` / `deliverable` | `both` \| `observatory` \| `winner` | *(per [OQ-CW5](#OQ-CW5))* | Whether completion lands a Markdown index alongside the Observatory view, stays in Observatory only (`no_commit`), or pauses to promote a winning entry. |
+| `--between-rounds` / `between_rounds` | `judge` \| `owner` | *(per [OQ-CW3](#OQ-CW3); designer leans `judge`)* | Automatic top-`K` advancement vs. pausing for an owner pick between rounds ([§5.2](#52-where-the-owner-comes-in-end-only-default-vs-between-round-picks), [OQ-CW3](#OQ-CW3)). |
+| `--deliverable` / `deliverable` | `both` \| `observatory` \| `winner` | *(per [OQ-CW5](#OQ-CW5); designer leans `both`)* | Whether completion lands a Markdown index alongside the Observatory view, stays in Observatory only (`no_commit`), or pauses to promote a winning entry. |
 
 **Different models per entrant ([`D-CW8`](#D-CW8) and [OQ-CW4](#OQ-CW4)).** Under `D-IG13` in [the item-graphs ledger](../reference/tillr-item-graphs.md#why-its-this-way) / [`OQ-PR3`](../tillr/decision-provenance-review.md#OQ-PR3), stages name policy **seats** rather than model strings. Because `Policy` in [`tools/tillr-drain/internal/policy/policy.go`](../../tools/tillr-drain/internal/policy/policy.go) accepts an open set of lowercase-hyphenated seat names (`design-claude`, `design-agy`, `design-muse`, `design-pi`) as well as multi-backend `Policy.SeatLists` (dispatched through [`tools/tillr-drain/internal/policy/seat_shares.go`](../../tools/tillr-drain/internal/policy/seat_shares.go)), two mechanisms stay strictly inside `D-IG13`:
 
@@ -384,6 +389,8 @@ Tasks `cw1` (`21a6e3df`) and `cw2` (`19fdec1a`, `47949032`, `800a75a4`) are buil
 ---
 
 ## Open Questions
+
+Both [`OQ-CW3`](#OQ-CW3) and [`OQ-CW5`](#OQ-CW5) were retained when `650205b2` pruned [`OQ-CW1`](#OQ-CW1), [`OQ-CW2`](#OQ-CW2), [`OQ-CW4`](#OQ-CW4), and [`OQ-CW6`](#OQ-CW6) under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and neither is decided by standing rulings: [`OQ-CW3`](#OQ-CW3) chooses whether between-round owner checkpoints (`cw6`) ship and whether Round `2..R` variation spend runs unattended or pauses for owner picks, while [`OQ-CW5`](#OQ-CW5) chooses whether finished competitions automatically land Markdown indexes under `docs/competitions/` on `main` and whether the Observatory gallery (`cw5`) ships. Foundation tasks `cw1` and `cw2` are already built and retired in [`tillr-competition-workflow-plan.md`](./tillr-competition-workflow-plan.md); remaining tasks `cw3`–`cw6` wait on these two owner rulings (with `cw7` waiting on `cw3`), and the `design-audit` frontmatter stamp keeps the design mirror held on open questions ([`OQ-CW3`](#OQ-CW3), [`OQ-CW5`](#OQ-CW5)) rather than re-dispatching `seat: design`.
 
 1. 💬 **OQ-CW3: Where should you enter a competition by default - only at the end, or also between rounds?**
 
