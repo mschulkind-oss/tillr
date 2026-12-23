@@ -1393,6 +1393,14 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				row.Why += sep + "lane " + d.LaneID + " is draining: above the loop's lane count, it finishes " + it.ItemID + " and takes nothing new"
 			}
 		case d.Reason == ReasonNoLane:
+			if tick.ItemWorktrees {
+				if excluded := refusedLaneWaits([]string{it.ItemID}, it.Express, refused); len(excluded) != 0 {
+					row.SetTableReason("waiting for its worktree (out of rotation)")
+					row.WaitingOn = excluded
+					row.Why = row.TableReason() + ": " + excluded[0]
+					break
+				}
+			}
 			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
 				row.SetTableReason("waiting for lane capacity (lanes out of rotation)")
 				row.WaitingOn = append(laneWaitHolders(offered, it.Express, busy, works, leases, assigned, details.WorkerLanes), excluded...)
