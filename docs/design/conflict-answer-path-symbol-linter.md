@@ -14,7 +14,7 @@ summary: "Adds a high-precision, language-agnostic deterministic path and symbol
 depends-on:
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/operating-rulings.md
-  - ./conflict-answer-write-scope-base.md
+  - ../reference/conflict-answer-write-scope-base.md
 vantage:
   status-chip: true
 ---
@@ -35,7 +35,7 @@ vantage:
 
 **Needs your ruling:** None. Under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), standing owner rulings ([language-agnostic core and markup-light design docs](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light), [no tillr leakage into tracked documents](../reference/operating-rulings.md#39-no-tillr-leakage-into-repository-documents)) and the settled [`conflict-answer@v1`](../reference/tillr-conflict-answer-check.md) contract prune every incompatible option and settle all design boundaries; designer's decisions [`D-CAPSL1`](#D-CAPSL1)–[`D-CAPSL5`](#D-CAPSL5) remain open to owner review and overturn.
 
-**Reads with:** [Conflict-answer check (`conflict-answer@v1`)](../reference/tillr-conflict-answer-check.md), [Operating rulings](../reference/operating-rulings.md), and [Prevent `conflict-answer` `write_scope` from diffing a sibling objector head](./conflict-answer-write-scope-base.md).
+**Reads with:** [Conflict-answer check (`conflict-answer@v1`)](../reference/tillr-conflict-answer-check.md), [Operating rulings](../reference/operating-rulings.md), and [Conflict-answer `write_scope` base](../reference/conflict-answer-write-scope-base.md).
 
 ---
 
@@ -49,7 +49,7 @@ Verified against [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain
    - item-block preservation (`designBlockRemoved`); and
    - fast document checks (`(*Loop).runStepsGate`).
 3. **Fourth mechanical stage (new):** Directly after `(*Loop).runStepsGate` passes inside `(*Loop).settleConflictAnswerMechanical`, run the deterministic path and symbol pre-check over `candBase..head` against `target`:
-   - Reuse the ancestor-safe `candBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)` already computed in `settleConflictAnswerMechanical` ([`D-CAW3`](./conflict-answer-write-scope-base.md#D-CAW3)), so a stale sibling `objector_head_sha` never leaks unrelated commits into the linted diff.
+   - Reuse the ancestor-safe `candBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)` already computed in `settleConflictAnswerMechanical` ([`D-CAW3`](../reference/conflict-answer-write-scope-base.md#D-CAW3)), so a stale sibling `objector_head_sha` never leaks unrelated commits into the linted diff.
    - Skip linting when `candBase == "" || head == "" || candBase == head` (empty diff).
    - Run `git diff <candBase>..<head>` on `target` and pass the diff text into the new `conflictcheck.LintAnswerDiff` function.
 4. **Fail-open to `check` on pass:** When `LintAnswerDiff` returns zero contradictions, `settleConflictAnswerMechanical` returns `(false, nil)` and `settleNodeFormat` advances to the LLM `check` stage unchanged. The deterministic pre-check never bypasses `check` on pass, preserving full five-category semantic auditing ([`D-CA1`](../reference/tillr-conflict-answer-check.md#D-CA1), [`D-CA3`](../reference/tillr-conflict-answer-check.md#D-CA3)) and post-gate review deduplication via `conflictAnswerArtifacts` in [`tools/tillr-drain/drain/judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go).

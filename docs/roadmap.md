@@ -1146,13 +1146,16 @@ person who did not need to be asked.
   or `proctest`. Built on `main` in `97f4e5b9`; the intended `rk1` and `rk2` outcomes landed
   atomically, and the design and plan are now `stage: BUILT`.
 
-- [Prevent `conflict-answer` `write_scope` from diffing a sibling objector head](design/conflict-answer-write-scope-base.md)
-  ([build plan](design/conflict-answer-write-scope-base-plan.md)): binds `conflict-answer@v1`
+- [Conflict-answer `write_scope` node-base binding and ancestor-safe settlement](reference/conflict-answer-write-scope-base.md):
+  built on `main` (`022152fb` under designer's decisions
+  [`D-CAW1`](reference/conflict-answer-write-scope-base.md#D-CAW1)–[`D-CAW4`](reference/conflict-answer-write-scope-base.md#D-CAW4),
+  which the owner may overturn) and graduated to `CURRENT`. Binds `conflict-answer@v1`
   `worker_session.node_base_sha` to the commit actually checked out in the node worktree
   (`base_sha` when starting on `base_sha`, `objector_head_sha` only when starting on
-  `objector_head_sha`) and guards `fenceDiffBase`, `settleNodeFormat`,
-  `settleConflictAnswerMechanical`, and `settle` so a non-ancestor `nodeBase` cannot trigger false
-  `boundary-scope-escape` refusals (`caw1`, zero open-question waits).
+  `objector_head_sha`) and guards `fenceDiffBase`, `conflictAnswerDiffBase`,
+  `conflictAnswerSettlementBase`, `settleNodeFormat`, `settleConflictAnswerMechanical`, `check`
+  verdict base selection, and owner-question settlement so a non-ancestor or stale pre-merge
+  `nodeBase` cannot trigger false `boundary-scope-escape` refusals.
 
 - [Route non-build seat worker obstacles through `routeObstacle`](design/non-build-seat-obstacle-routing.md)
   ([build plan](design/non-build-seat-obstacle-routing-plan.md)): removes the build-only seat
