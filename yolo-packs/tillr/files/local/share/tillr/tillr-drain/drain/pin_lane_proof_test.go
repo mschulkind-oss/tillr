@@ -78,3 +78,22 @@ func TestExemptProofRunsNoPhaseTwo(t *testing.T) {
 		t.Fatalf("exempt phase 2 = %+v, %v; want exempt, nil", verdict, err)
 	}
 }
+
+// A pin phase 1 proved stale that is already gone when phase 2 runs (removed between the
+// two reads) is dropped already: phase 2 succeeds and the stager is handed the dropped verdict
+// without a pin to delete. A pin that still exists under another value keeps the guard's refusal.
+func TestDroppedItemPinAlreadyRemovedIsNotAnError(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	trunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))
+
+	d := Decision{ItemID: "item-a"}
+	proof := carriedProof{inScope: true, mainSHA: trunk, pin: PinVerdict{Kind: PinVerdictDropped}, pinObject: trunk}
+	verdict, err := l.applyItemPinAndLane(ctx, d, proof)
+	if err != nil || verdict.Kind != PinVerdictDropped {
+		t.Fatalf("applyItemPinAndLane with pin already removed = %+v, %v; want dropped, nil", verdict, err)
+	}
+	if out := runGit(t, f.root, "for-each-ref", itemPinRef("item-a")); strings.TrimSpace(out) != "" {
+		t.Fatalf("item pin reappeared: %q", out)
+	}
+}

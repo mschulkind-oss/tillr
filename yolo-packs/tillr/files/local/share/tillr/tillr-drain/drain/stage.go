@@ -2809,7 +2809,15 @@ func (l *Loop) applyItemPinAndLane(ctx context.Context, d Decision, proof carrie
 	}
 	if proof.pin.Kind == PinVerdictDropped {
 		if _, err := l.git(ctx, l.cfg.Root, "update-ref", "-d", itemPinRef(d.ItemID), proof.pinObject); err != nil {
-			return PinVerdict{}, fmt.Errorf("dropping stale item pin of %s: %w", d.ItemID, err)
+			// The guarded delete fails when the pin is already gone (removed after phase 1
+			// read it): the drop has happened, so only a pin still present is an error.
+			exists, _, _, inspectErr := inspectItemPin(ctx, l.git, l.cfg.Root, d.ItemID)
+			if inspectErr != nil {
+				return PinVerdict{}, fmt.Errorf("dropping stale item pin of %s: %w", d.ItemID, err)
+			}
+			if exists {
+				return PinVerdict{}, fmt.Errorf("dropping stale item pin of %s: %w", d.ItemID, err)
+			}
 		}
 	}
 	if proof.laneStale {
