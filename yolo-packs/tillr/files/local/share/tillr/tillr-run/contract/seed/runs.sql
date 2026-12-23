@@ -5,7 +5,8 @@ CREATE TABLE lanes (
   retention_state TEXT NOT NULL DEFAULT 'free',
   lease_epoch     INTEGER NOT NULL DEFAULT 0,
   run_id          TEXT,
-  leased_until    INTEGER
+  leased_until    INTEGER,
+  lifecycle       TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'draining', 'retired'))
 );
 CREATE TABLE runs (
   run_id        TEXT PRIMARY KEY,

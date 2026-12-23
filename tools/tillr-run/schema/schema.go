@@ -97,6 +97,9 @@ func init() {
 	for _, col := range []struct{ table, name, decl string }{
 		{"lanes", "retention_state", "TEXT NOT NULL DEFAULT 'free'"},
 		{"lanes", "lease_epoch", "INTEGER NOT NULL DEFAULT 0"},
+		// lifecycle joined lanes after it shipped. A store written before it reads every
+		// existing row as active, and a retired row is kept for history, never deleted.
+		{"lanes", "lifecycle", "TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'draining', 'retired'))"},
 		{"runs", "machine_state", "TEXT NOT NULL DEFAULT 'staged'"},
 		{"runs", "generation", "INTEGER NOT NULL DEFAULT 0"},
 		{"runs", "lease_epoch", "INTEGER NOT NULL DEFAULT 0"},

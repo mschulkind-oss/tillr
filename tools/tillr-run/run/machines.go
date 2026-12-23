@@ -282,14 +282,38 @@ func ExpireLaneLease(tx *store.Tx, laneID, runID string, at time.Time) (bool, er
 	return n > 0, err
 }
 
+// LaneLifecycleRetired is the lanes.lifecycle value of a row kept for history. Reclaim
+// never deletes such a row: its worktree stays on disk and its row stays in lanes.
+const LaneLifecycleRetired = "retired"
+
+// ReadLaneLifecycle returns a lane row's lifecycle, or "" when the row is absent.
+func ReadLaneLifecycle(r *store.Reader, laneID string) (string, error) {
+	var lifecycle string
+	err := r.QueryRow(`SELECT lifecycle FROM lanes WHERE lane_id = ?`, laneID).Scan(&lifecycle)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", readFailure(err)
+	}
+	return lifecycle, nil
+}
+
 // ReclaimIdleLane transitions an idle ended-item lane row through
-// free -> reclaiming -> free before deleting it (D-VO18).
+// free -> reclaiming -> free before deleting it (D-VO18). A retired row is kept.
 func ReclaimIdleLane(tx *store.Tx, laneID string, at time.Time) (bool, error) {
 	retState, epoch, _, _, found, err := ReadLaneEpoch(tx.Reader(), laneID)
 	if err != nil {
 		return false, err
 	}
 	if !found || retState != LaneRetentionFree {
+		return false, nil
+	}
+	lifecycle, err := ReadLaneLifecycle(tx.Reader(), laneID)
+	if err != nil {
+		return false, err
+	}
+	if lifecycle == LaneLifecycleRetired {
 		return false, nil
 	}
 	epoch, err = TransitionLane(tx, laneID, LaneRetentionFree, LaneRetentionReclaiming, epoch, nil, nil, at)
@@ -300,7 +324,7 @@ func ReclaimIdleLane(tx *store.Tx, laneID string, at time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	res, err := tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND retention_state = ? AND lease_epoch = ?`, laneID, LaneRetentionFree, epoch)
+	res, err := tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND retention_state = ? AND lease_epoch = ? AND lifecycle <> 'retired'`, laneID, LaneRetentionFree, epoch)
 	if err != nil {
 		return false, err
 	}

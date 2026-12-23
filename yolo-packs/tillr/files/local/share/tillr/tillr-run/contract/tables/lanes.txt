@@ -1,6 +1,7 @@
 lane_id
 lease_epoch
 leased_until
+lifecycle
 retention_state
 run_id
 state

@@ -18,6 +18,7 @@ type TxHandlers struct {
 	CurRunID             *string
 	LeasedUntil          *int64
 	Found                bool
+	Lifecycle            string
 	RequireLeased        bool
 	OnAcquireExamination func(tx *store.Tx, runID string, at time.Time) error
 	OnReleaseExamination func(tx *store.Tx, runID string, at time.Time) error
@@ -32,6 +33,10 @@ func ReadTxSnapshot(tx *store.Tx, laneID, groupID string) (State, *TxHandlers, e
 	if err != nil {
 		return "", nil, err
 	}
+	lifecycle, err := run.ReadLaneLifecycle(tx.Reader(), laneID)
+	if err != nil {
+		return "", nil, err
+	}
 	h := &TxHandlers{
 		Tx:          tx,
 		RetState:    retState,
@@ -39,6 +44,7 @@ func ReadTxSnapshot(tx *store.Tx, laneID, groupID string) (State, *TxHandlers, e
 		CurRunID:    curRunID,
 		LeasedUntil: leasedUntil,
 		Found:       found,
+		Lifecycle:   lifecycle,
 	}
 	if !found {
 		return "", h, nil
@@ -205,7 +211,7 @@ func (h *TxHandlers) LaneEligibleForReclaim(_ context.Context, in BeginReclaimIn
 	if in.LeaseEpoch <= h.Epoch {
 		return false, nil
 	}
-	return h.Found && h.RetState == run.LaneRetentionFree && in.LaneID != "", nil
+	return h.Found && h.RetState == run.LaneRetentionFree && h.Lifecycle != run.LaneLifecycleRetired && in.LaneID != "", nil
 }
 
 func (h *TxHandlers) MarkLaneReclaiming(_ context.Context, in BeginReclaimInput) (BeginReclaimOutput, error) {
@@ -225,7 +231,7 @@ func (h *TxHandlers) DeleteReclaimedLane(_ context.Context, in CompleteReclaimIn
 	if err != nil {
 		return CompleteReclaimOutput{}, err
 	}
-	res, err := h.Tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND retention_state = ? AND lease_epoch = ?`, in.LaneID, run.LaneRetentionFree, epoch)
+	res, err := h.Tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND retention_state = ? AND lease_epoch = ? AND lifecycle <> 'retired'`, in.LaneID, run.LaneRetentionFree, epoch)
 	if err != nil {
 		return CompleteReclaimOutput{}, err
 	}
