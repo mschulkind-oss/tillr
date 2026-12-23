@@ -14,12 +14,13 @@ import (
 )
 
 // efficiencyFace is the `tillr-view efficiency` face (D-EF6). It prints a compact text report
-// by default and one view.efficiency record with --json. Exit 0 on success and --help, 2 on
-// invalid flags, ranges, a bucket count above the cap, or a missing store path, and 3 when the
-// store cannot be read.
+// by default and one view.efficiency record with --json. An omitted --store takes the
+// repository's .tillr/state.db (storepath). Exit 0 on success and --help, 2 on invalid flags,
+// ranges, a bucket count above the cap, or a missing store (including a missing repository
+// store, named in the refusal), and 3 when the store cannot be read.
 func efficiencyFace(args []string, out io.Writer) int {
 	fs := newFlagSet("efficiency")
-	storeFlag := fs.String("store", "", "the store to read (required)")
+	storeFlag := fs.String("store", "", "the store to read (default <repo-root>/.tillr/state.db)")
 	window := fs.String("window", "", "rolling window, e.g. 24h, 7d, 2d12h (default 24h)")
 	since := fs.String("since", "", "window start, RFC 3339 (half-open [since, until))")
 	until := fs.String("until", "", "window end, RFC 3339 (default now; needs --since)")
@@ -27,14 +28,11 @@ func efficiencyFace(args []string, out io.Writer) int {
 	top := fs.Int("top", efficiencyDefaultTop, "how many non-landed leak rows to list (1..50)")
 	nowFlag := fs.String("now", "", "the observation clock, RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print the view.efficiency record instead of text")
-	if code := parseFlags(fs, args); code != record.ExitOK {
+	if code := parseStoreFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
 		}
 		return code
-	}
-	if *storeFlag == "" {
-		return usagef("efficiency needs --store PATH")
 	}
 	now := time.Now().UTC()
 	if *nowFlag != "" {

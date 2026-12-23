@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,6 +82,11 @@ func TestEfficiencyFaceExitCodes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			if c.name == "missing store flag" {
+				// Outside any repository, so the checkout's own store cannot answer the omitted flag.
+				t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(t.TempDir()))
+				t.Chdir(t.TempDir())
+			}
 			var out bytes.Buffer
 			if got := efficiencyFace(c.args, &out); got != c.want {
 				t.Fatalf("exit = %d, want %d (stdout %q)", got, c.want, out.String())
@@ -365,4 +371,137 @@ func TestEfficiencyFaceIncompatibleSchemaExits3(t *testing.T) {
 	if !strings.Contains(out.String(), `"kind":"view.efficiency"`) {
 		t.Fatalf("json refusal missing the view.efficiency kind: %s", out.String())
 	}
+}
+
+// effRepoStore makes a git repository under a temp dir with the main fixture's store moved to
+// <repo>/.tillr/state.db, and answers the repository root.
+func effRepoStore(t *testing.T) (root, store string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	root = filepath.Join(base, "repo")
+	if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", base)
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	path, db := effMainFixture(t)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = filepath.Join(root, ".tillr", "state.db")
+	if err := os.Rename(path, store); err != nil {
+		t.Fatal(err)
+	}
+	return root, store
+}
+
+// effWindowArgs is the main fixture's [10h, 20h) window at 20h, without a --store.
+func effWindowArgs() []string {
+	return []string{"--since", "2026-01-01T10:00:00Z", "--until", "2026-01-01T20:00:00Z", "--now", "2026-01-01T20:00:00Z"}
+}
+
+// An explicit --store is authoritative: a missing explicit path refuses with exit 2 and does
+// not fall back to the repository store that discovery would otherwise find.
+func TestEfficiencyDefaultStoreExplicitIsAuthoritative(t *testing.T) {
+	root, _ := effRepoStore(t)
+	t.Chdir(root)
+	absent := filepath.Join(t.TempDir(), "absent.db")
+	var out bytes.Buffer
+	if code := efficiencyFace(append([]string{"--store", absent}, effWindowArgs()...), &out); code != 2 {
+		t.Fatalf("explicit missing --store exited %d, want usage 2", code)
+	}
+	p := effJSON(t, append(effPath(filepath.Join(root, ".tillr", "state.db")), "--bucket", "6h")...)
+	if _, ok := p["buckets"]; !ok {
+		t.Fatalf("explicit --store payload missing buckets")
+	}
+}
+
+func TestEfficiencyDefaultStoreRepoRootDiscovery(t *testing.T) {
+	root, _ := effRepoStore(t)
+	t.Chdir(root)
+	p := effJSON(t, effWindowArgs()...)
+	if _, ok := p["summary"]; !ok {
+		t.Fatalf("repo-root discovery payload missing summary")
+	}
+}
+
+func TestEfficiencyDefaultStoreSubdirectoryDiscovery(t *testing.T) {
+	root, _ := effRepoStore(t)
+	sub := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	p := effJSON(t, effWindowArgs()...)
+	if _, ok := p["summary"]; !ok {
+		t.Fatalf("subdirectory discovery payload missing summary")
+	}
+}
+
+func TestEfficiencyDefaultStoreMissingRepoStoreNamesExpectedPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", base)
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	t.Chdir(root)
+	stderr := captureStderr(t, func() {
+		var out bytes.Buffer
+		if code := efficiencyFace(effWindowArgs(), &out); code != 2 {
+			t.Fatalf("exit = %d, want usage 2", code)
+		}
+	})
+	want := filepath.Join(root, ".tillr", "state.db")
+	if !strings.Contains(stderr, want) {
+		t.Fatalf("refusal does not name %q: %q", want, stderr)
+	}
+}
+
+func TestEfficiencyDefaultStoreOutsideRepoRefuses(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	t.Chdir(outside)
+	stderr := captureStderr(t, func() {
+		var out bytes.Buffer
+		if code := efficiencyFace(effWindowArgs(), &out); code != 2 {
+			t.Fatalf("exit = %d, want usage 2", code)
+		}
+	})
+	if !strings.Contains(stderr, "not inside a git repository") {
+		t.Fatalf("outside-repo refusal unclear: %q", stderr)
+	}
+}
+
+// captureStderr runs fn and answers what it wrote to stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = saved }()
+	fn()
+	w.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(r); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
 }
