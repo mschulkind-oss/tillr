@@ -149,6 +149,11 @@ func requestFace(args []string) (record.Envelope, int) {
 		blockedBy = append(blockedBy, id)
 		return nil
 	})
+	var externalRefs []string
+	fs.Func("external-ref", "an external ticket <bridge>:<id> to link the item to as an inbound link; repeat for each", func(ref string) error {
+		externalRefs = append(externalRefs, ref)
+		return nil
+	})
 	independent := fs.Bool("independent", false, "do not default --blocked-by to TILLR_ITEM_ID when filed from inside a running lane")
 	var waitConditions []string
 	fs.Func("wait-condition", "an outside condition name this request waits on from filing; repeat for each", func(c string) error {
@@ -260,6 +265,10 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
+	refs, err := item.ParseExternalRefs(externalRefs)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
 	blockedBy = blockedByWithEnvDefault(blockedBy, *independent)
 	topics, err = item.NormalizeTopics(topics)
 	if err != nil {
@@ -335,7 +344,14 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
 		result, err = item.FileRequest(ctx, tx, filing)
-		return err
+		if err != nil {
+			return err
+		}
+		itemID, err := item.ItemIDOf(result)
+		if err != nil {
+			return err
+		}
+		return item.LinkExternalRefs(tx, itemID, refs, at)
 	}); err != nil {
 		if store.IsBusy(err) {
 			return rejectionOrFailure(item.Rejectionf("store-busy", "", "the store's writer lock did not become available; no request was filed"), at)

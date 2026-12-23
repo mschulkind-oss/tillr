@@ -44,6 +44,11 @@ func ideaFace(args []string) (record.Envelope, int) {
 	by := fs.String("by", "owner", "actor saving the idea")
 	via := fs.String("via", "cli", "face saving the idea")
 	now := fs.String("now", "", "injected RFC 3339 clock")
+	var externalRefs []string
+	fs.Func("external-ref", "an external ticket <bridge>:<id> to link the idea to as an inbound link; repeat for each", func(ref string) error {
+		externalRefs = append(externalRefs, ref)
+		return nil
+	})
 	var topics []string
 	fs.Func("topic", "a topic tag stored with the idea; repeat for each", func(t string) error {
 		topics = append(topics, t)
@@ -64,7 +69,11 @@ func ideaFace(args []string) (record.Envelope, int) {
 			return record.Envelope{}, fail(item.Usagef("invalid --now: %v", err))
 		}
 	}
-	topics, err := item.NormalizeTopics(topics)
+	refs, err := item.ParseExternalRefs(externalRefs)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	topics, err = item.NormalizeTopics(topics)
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
@@ -115,6 +124,13 @@ func ideaFace(args []string) (record.Envelope, int) {
 		var err error
 		result, err = item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config.Intake, denyList, dest, at, *by, *via)
 		if err != nil {
+			return err
+		}
+		itemID, err := item.ItemIDOf(result)
+		if err != nil {
+			return err
+		}
+		if err := item.LinkExternalRefs(tx, itemID, refs, at); err != nil {
 			return err
 		}
 		if len(topics) == 0 {

@@ -7,6 +7,8 @@ This playbook is executed by a fresh **alert-triage subagent** spawned by the wh
 - Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` - never open SQLite directly.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Never ignore a repeated-attempt (`drain-item-fifth-attempt`), `item.conflict`, `drain.refusal`, or `drain.item-fault` alert without reading the item's actual run reports and intervening if it is spinning or falsely held.
+- Never post internal IDs (`item-*`, `fixer-main-*`, `rewrite-item-*`) on Flapboard or any external tracker; use readable titles and short SHAs there.
+- When the alert's work answers an external ticket, file it with `tillr-item request --external-ref <bridge>:<id>` (or `idea --external-ref`) so the link is recorded at filing; never write SQLite directly.
 - Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every alert, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.
 
 ## Mandatory 3-Step Alert Triage

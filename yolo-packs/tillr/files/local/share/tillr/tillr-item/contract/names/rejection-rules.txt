@@ -85,6 +85,7 @@ evaluator-binding
 evaluator-class
 evaluator-selection
 evidence-required
+external-ref-conflict
 fence-wildcard
 finding-category
 finding-field
