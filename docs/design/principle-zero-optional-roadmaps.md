@@ -46,7 +46,7 @@ Verified on `3537bed9` on 2026-12-22:
    - `TestPrincipleZeroRoadmaps` and `TestPrincipleZeroWritePaths` in [`tools/tillr-drain/internal/boundary/write_paths_test.go`](../../tools/tillr-drain/internal/boundary/write_paths_test.go) assert the `"docs/tillr/roadmap.md"` default.
    - `TestRequestTaskForStagedAndValidateRoadmapAttachment` and `TestValidateRequestRoadmapMatchesExistingMilestone` in [`tools/tillr-drain/internal/docintake/principle_zero_test.go`](../../tools/tillr-drain/internal/docintake/principle_zero_test.go) create `docs/tillr/roadmap.md` without writing `.tillr.toml`.
    - `TestValidateRequestSkipsRoadmapForBlockConflictDesignStep` in [`tools/tillr-drain/drain/principle_zero_advance_test.go`](../../tools/tillr-drain/drain/principle_zero_advance_test.go) relies on `generatedFixture` ([`tools/tillr-drain/drain/generated_routing_test.go`](../../tools/tillr-drain/drain/generated_routing_test.go)), which writes no `.tillr.toml` `[sync] roadmaps` entry.
-4. **No prior design decision covered the unconfigured Principle-Zero case.** `git grep -E 'PrincipleZeroRoadmaps|PrincipleZeroWritePaths' 3537bed9 -- docs` returns nothing. [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md) settles only human-readable graduation criterion text in `tools/tillr-item/item/sync_design.go`.
+4. **No prior design decision covered the unconfigured Principle-Zero case.** `git grep -E 'PrincipleZeroRoadmaps|PrincipleZeroWritePaths' 3537bed9 -- docs` returns nothing. [`docs/reference/graduation-criterion-roadmap-path.md`](../reference/graduation-criterion-roadmap-path.md) settles only human-readable graduation criterion text in `tools/tillr-item/item/sync_design.go`.
 
 ---
 
@@ -67,7 +67,7 @@ Update [`tools/tillr-drain/internal/boundary/write_paths.go`](../../tools/tillr-
 
 **Rejected:** keeping `"docs/tillr/roadmap.md"` as a default path. It hardcodes a retired `tillr`-specific layout that does not exist in consumer repositories (or in this repository) and contradicts [Operating Rulings Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light) and [Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional).
 
-**Rejected:** substituting a prose string such as `"the repository roadmap"` (the fallback used by `graduationRoadmapTarget` in [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md)). `PrincipleZeroRoadmaps` and `PrincipleZeroWritePaths` populate `WorkflowStage.WriteScope.Paths`, which enforces repository-relative file paths rather than prose descriptions.
+**Rejected:** substituting a prose string such as `"the repository roadmap"` (the fallback used by `graduationRoadmapTarget` in [`docs/reference/graduation-criterion-roadmap-path.md`](../reference/graduation-criterion-roadmap-path.md)). `PrincipleZeroRoadmaps` and `PrincipleZeroWritePaths` populate `WorkflowStage.WriteScope.Paths`, which enforces repository-relative file paths rather than prose descriptions.
 
 ### 2.2 Paired docintake prompts and candidate validation (`D-PZOR2`)
 

@@ -27,7 +27,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-BDG1`](#OQ-BDG1) - which (if any) of the two eligible `stage: BUILT` design topics on `9fd8ea1f` this catch-all cleanup should graduate into `docs/reference/` and physically delete from `docs/design/`.
 
-**Reads with:** [`graduation-criterion-roadmap-path.md`](./graduation-criterion-roadmap-path.md) (now-built mechanics for generated graduation items), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../roadmap.md).
+**Reads with:** [`docs/reference/graduation-criterion-roadmap-path.md`](../reference/graduation-criterion-roadmap-path.md) (graduated reference for generated graduation item roadmap target resolution), [`no-open-questions-in-references.md`](./no-open-questions-in-references.md) (`R-NOQ1`), [`operating-rulings.md`](../reference/operating-rulings.md), [`design-status.md`](../tillr/design-status.md), and [`roadmap.md`](../roadmap.md).
 
 ---
 
