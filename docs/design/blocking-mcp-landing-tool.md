@@ -12,11 +12,8 @@ depends-on:
 vantage:
   status-chip: true
 design-audit:
-  content-sha256: "ac039c0eecbe19c52ced4d47c6e6fa8d77e85fe6e0923de16eb840bcc9dae651"
+  content-sha256: "5303d406ad8a8ef8913fd847722ddfa9a8fe531f0645d69ee3fb3dd4aab0cca6"
   open-oqs:
-    - OQ-BMLT1
-    - OQ-BMLT2
-    - OQ-BMLT3
     - OQ-BMLT4
     - OQ-BMLT5
     - OQ-EMS1
@@ -24,7 +21,7 @@ design-audit:
 
 # A blocking MCP call can replace harness-specific landing suspension
 
-**Status:** 2026-12-22. Opt-in `call-blocks` implementation (all 6 slices) has landed on `main` (verified against `91e69daa`). Default activation, startup capability probing ([`D-BMLT8`](#D-BMLT8)), derived MCP timeouts ([`D-BMLT7`](#D-BMLT7)), Pi fork retirement, and worker ending-call metadata ingestion remain unsettled pending [`OQ-EMS1`](#OQ-EMS1), [`OQ-BMLT4`](#OQ-BMLT4), and [`OQ-BMLT5`](#OQ-BMLT5). [`D-BMLT1`](#D-BMLT1)–[`D-BMLT8`](#D-BMLT8) in [the Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn; zero owner rulings are settled in this document.
+**Status:** 2026-12-22. Opt-in `call-blocks` implementation (all 6 slices) has landed on `main` (verified against `c6e80200`). Default activation, startup capability probing ([`D-BMLT8`](#D-BMLT8)), derived MCP timeouts ([`D-BMLT7`](#D-BMLT7)), Pi fork retirement, and worker ending-call metadata ingestion remain unsettled pending [`OQ-EMS1`](#OQ-EMS1), [`OQ-BMLT4`](#OQ-BMLT4), and [`OQ-BMLT5`](#OQ-BMLT5). [`D-BMLT1`](#D-BMLT1)–[`D-BMLT8`](#D-BMLT8) in [the Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn; zero owner rulings are settled in this document.
 
 > **In short.** Let a normal MCP ending tool stay blocked while `tillr-drain` gates, judges, and lands the committed offer. A refusal becomes the call's error result in the same live session; a success becomes a short acknowledgement followed by a stock harness hook, so no harness fork or promptless resume is needed.
 
@@ -44,7 +41,7 @@ design-audit:
 
 ## Implementation status
 
-Verified 2026-12-22 against `91e69daa`; each SHA below is an ancestor of `HEAD` (`git merge-base --is-ancestor <sha> HEAD`). All 6 of 6 opt-in implementation slices have landed on `main`, alongside follow-on MCP tests and timer/trunk updates:
+Verified 2026-12-22 against `c6e80200`; each SHA below is an ancestor of `HEAD` (`git merge-base --is-ancestor <sha> HEAD`). All 6 of 6 opt-in implementation slices have landed on `main`, alongside follow-on MCP tests and timer/trunk updates:
 
 | Slice | Commit | Landed change |
 | :--- | :--- | :--- |
@@ -54,9 +51,9 @@ Verified 2026-12-22 against `91e69daa`; each SHA below is an ancestor of `HEAD` 
 | 4 | `ba95a38e` | `tillr-drain` `EndingCallBlocks` settlement and post-commit `landing-answer.json`. |
 | 5 | `56256cf5`, `5abd4804` | Pi adapter blocking mode, `preflight.sh`, and `keep-going.ts` endings. |
 | 6 | `3fe7bef3`, `28189d21` | Claude launcher opts into `call-blocks`, and `call-blocks` lanes refuse promptless resume. |
-| Follow-on | `055e61e9`, `1b393999`, `cad62056` | Blocking MCP JSON-RPC round-trip tests (`obstacle`, `no_change`, mismatched `call_id`), environment-owned Pi resolution removing `RollPi*` and `pi-build-agent-dir`, and removal of heavy-proof auto-revert (2026-12-22 ruling `99bc99fb`). |
+| Follow-on | `055e61e9`, `1b393999`, `cad62056` | Blocking MCP JSON-RPC round-trip tests (`obstacle`, `no_change`, mismatched `call_id`), environment-owned Pi resolution removing `RollPi*` and `pi-build-agent-dir`, and removal of heavy-proof bisection and auto-revert (2026-12-22 rulings `99bc99fb`, `b1172a41`). |
 
-**Still opt-in or unbuilt on `91e69daa`:**
+**Still opt-in or unbuilt on `c6e80200`:**
 
 - No checked-in `ending-capability` file declares `call-blocks` by default (`claude` and `native` declare `call-suspends`; `pi`, `agy`, and `muse` declare `footer`); selection remains opt-in through `TILLR_CALL_BLOCKS=1` or a staged `ending-capability=call-blocks`.
 - `recordEndingCapabilities` ([`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)) has no local `call-blocks` startup probe ([`D-BMLT8`](#D-BMLT8)) yet, and `probePiEndingCapability` still returns only `call-suspends` or `footer`.
@@ -186,11 +183,11 @@ On synchronous gate, judge, fence, conflict, or design refusal (or `surface_work
 
 Because the call never completed before this result, the harness attaches the response to the original live tool call. The model receives the result on its next turn without process restart, session lookup, transcript replay, or branch relocation. Prompt-cache state remains attached to the live process and provider session for its normal lifetime.
 
-A single live `run_id` may therefore publish sequential offers `C1 -> C2` without exiting: the worker fixes and commits a new candidate and calls the tool again, with the MCP server minting a fresh `call_id` (unless the harness supplies a new tool-call ID) for `C2`. The same `call_id` can be redelivered after an MCP transport glitch, but the drain records one immutable answer and the server must return identical text for that call. Under the 2026-12-22 owner ruling removing automatic post-gate trunk revert ([Landing principles](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking) and [Section 3.1 of the operating rulings](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable), `99bc99fb`, implemented in `cad62056`), post-merge regressions route to deduplicated fix-forward repair items rather than reopening a `landed` worker's call; if a manual or historical post-settlement answer is ever staged after `landing-settled.json` has exited the live harness, it uses [Section 4.2](#42-harness-or-container-relaunch-during-gate)'s normal-prompt recovery path.
+A single live `run_id` may therefore publish sequential offers `C1 -> C2` without exiting: the worker fixes and commits a new candidate and calls the tool again, with the MCP server minting a fresh `call_id` (unless the harness supplies a new tool-call ID) for `C2`. The same `call_id` can be redelivered after an MCP transport glitch, but the drain records one immutable answer and the server must return identical text for that call. Under the 2026-12-22 owner rulings removing automatic post-gate trunk revert and inline historical bisection ([Landing principles](./landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking) and [Section 3.1 of the operating rulings](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable), `99bc99fb`, `b1172a41`, implemented in `cad62056`), post-merge regressions route to targeted fix-forward repair items at `HEAD` or flake quarantine rather than reopening a `landed` worker's call; if an explicit operator/mechanic-gated or historical post-settlement answer is ever staged after `landing-settled.json` has exited the live harness, it uses [Section 4.2](#42-harness-or-container-relaunch-during-gate)'s normal-prompt recovery path.
 
 ### 3.6 Success settlement and clean exit
 
-After the drain has accepted the landing path at `landed` (when the fast-gate merge lands on trunk) or closed `no_change` (or `surface_work(mode="block")`), it atomically writes `landing-settled.json` with `call_id` and `text: "Landing settled."` (`landingSettlement` / `writeLandingSettlement` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)); authoritative outcome and settled commit identity remain in the drain store (`call.landed`, `call.closed`, and `landings` events) and Git, not in the handoff file. Writing `landing-settled.json` at `landed` lets the live harness exit immediately without waiting for asynchronous heavy trunk proof (`proven`); under the 2026-12-22 ruling removing automatic post-gate trunk revert (`99bc99fb`), post-merge regressions route to deduplicated fix-forward repair items rather than waking the settled worker session. The waiting MCP server returns the fixed `"Landing settled."` acknowledgement with `isError: false`.
+After the drain has accepted the landing path at `landed` (when the fast-gate merge lands on trunk) or closed `no_change` (or `surface_work(mode="block")`), it atomically writes `landing-settled.json` with `call_id` and `text: "Landing settled."` (`landingSettlement` / `writeLandingSettlement` in [`tools/tillr-drain/drain/landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)); authoritative outcome and settled commit identity remain in the drain store (`call.landed`, `call.closed`, and `landings` events) and Git, not in the handoff file. Writing `landing-settled.json` at `landed` lets the live harness exit immediately without waiting for asynchronous heavy trunk proof (`proven`); under the 2026-12-22 rulings removing automatic post-gate trunk revert and inline bisection (`99bc99fb`, `b1172a41`), post-merge regressions route to targeted fix-forward repair items at `HEAD` or flake quarantine rather than waking the settled worker session. The waiting MCP server returns the fixed `"Landing settled."` acknowledgement with `isError: false`.
 
 A stock harness post-tool hook watches for the matching settlement. Once the acknowledgement is present, it exits or stops the session before the harness requests another model turn. A `Stop` hook is the portable fallback for harnesses that invoke model-turn hooks only after the stop decision. The hook itself does no gate work and does not decide that a landing passed; it observes the drain-owned record.
 
@@ -252,7 +249,7 @@ Commit state survives separately from process state. Recovery is therefore keyed
 
 1. If the container or harness dies after `landing-offer.json` but before settlement, the drain continues using the committed tree and pinned branch.
 2. If the gate lands the commit (`landed`) or closes `no_change`, the drain writes or preserves `landing-settled.json`; no worker session is kept open waiting for asynchronous heavy trunk proof (`proven`).
-3. If the gate, judge, review, or conflict refuses synchronously, the drain records `landing-answer.json`. A still-live MCP request receives it as the call result. A dead session is relaunched with a normal prompt containing that answer and the branch state. Automatic post-gate trunk revert was removed on 2026-12-22 (`99bc99fb`, `cad62056`: post-merge regressions now route to deduplicated fix-forward repair items instead of waking the settled worker), and any manual or historical post-settlement answer still uses this normal-prompt recovery path with the answer and branch state.
+3. If the gate, judge, review, or conflict refuses synchronously, the drain records `landing-answer.json`. A still-live MCP request receives it as the call result. A dead session is relaunched with a normal prompt containing that answer and the branch state. Automatic post-gate trunk revert and inline historical bisection were removed on 2026-12-22 (`99bc99fb`, `b1172a41`, `cad62056`: post-merge regressions now route to targeted fix-forward repair items at `HEAD` or flake quarantine instead of waking the settled worker), and any explicit operator/mechanic-gated or historical post-settlement answer still uses this normal-prompt recovery path with the answer and branch state.
 4. Reconciliation refuses to launch a promptless replay. It either joins the still-live call or starts the documented normal-prompt fallback; it never searches another slot's transcript for an unanswered call.
 5. A later process must not recreate `landing-offer.json` for an already-answered call. It reconciles the existing call first.
 
