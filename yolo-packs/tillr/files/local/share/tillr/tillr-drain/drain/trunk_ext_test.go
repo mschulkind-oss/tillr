@@ -311,7 +311,6 @@ func TestGateRefusalCheckRemovedAtTip(t *testing.T) {
 exit 0
 `
 	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
-		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
@@ -461,7 +460,6 @@ fi
 	})
 
 	t.Run("doubt_unreadable_tip_dir_keeps_ordinary_refusal", func(t *testing.T) {
-		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
@@ -503,7 +501,6 @@ fi
 	})
 
 	t.Run("doubt_unmatched_failing_id_keeps_ordinary_refusal", func(t *testing.T) {
-		t.Parallel()
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt
@@ -546,7 +543,6 @@ printf 'RESULT: done\n'
 	})
 
 	t.Run("doubt_tip_equal_to_base_keeps_ordinary_refusal", func(t *testing.T) {
-		t.Parallel()
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt
