@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -815,5 +816,43 @@ func TestSyncPreservesRuntimeDepAddedBlockedBy(t *testing.T) {
 	}
 	if got := column(t, s, `SELECT group_concat(blocked_by, ',') FROM (SELECT blocked_by FROM item_edges WHERE item_id = 'item-build-thing' ORDER BY blocked_by)`); got != "heavy-repair-check-go-test-tillr-drain,item-doc-runtime" {
 		t.Fatalf("edges after edited sync = %q, want heavy-repair-check-go-test-tillr-drain,item-doc-runtime", got)
+	}
+}
+
+func TestReadSyncDocumentsIncludesRootRoadmap(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "sync@example.test"},
+		{"config", "user.name", "Sync Test"},
+	} {
+		if out, err := osexec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"roadmap.md\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "roadmap.md"), []byte("# Roadmap\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := osexec.Command("git", "-C", root, "add", ".tillr.toml", "roadmap.md").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v: %s", err, out)
+	}
+	if out, err := osexec.Command("git", "-C", root, "commit", "-q", "-m", "seed root roadmap").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	docs, err := item.ReadSyncDocuments(root)
+	if err != nil {
+		t.Fatalf("ReadSyncDocuments: %v", err)
+	}
+	var found bool
+	for _, doc := range docs {
+		if doc.Path == "roadmap.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ReadSyncDocuments(%q) omitted root roadmap.md: got %v", root, docs)
 	}
 }

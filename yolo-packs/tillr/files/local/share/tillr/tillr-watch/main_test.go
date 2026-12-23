@@ -549,3 +549,52 @@ func TestWatchWaitStatusAndLintWithUnregisteredEventKind(t *testing.T) {
 		t.Fatalf("lint exit=%d out=%q err=%q", code, lintOut.String(), lintErr.String())
 	}
 }
+
+func TestWaitDerivesRootFromDotTillrStore(t *testing.T) {
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "watch@example.test"},
+		{"config", "user.name", "Watch Test"},
+		{"commit", "--allow-empty", "-q", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(t.Context(), filepath.Join(tillrDir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	rules := filepath.Join(t.TempDir(), "rules")
+	if err := os.MkdirAll(rules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ruleBody := strings.Replace(testRule, "[rule.when]", "projections=['git_refs:refs/heads/missing']\n[rule.when]", 1)
+	if err := os.WriteFile(filepath.Join(rules, "refusals.toml"), []byte("[[rule]]\n"+strings.TrimPrefix(ruleBody, "[[rule]]\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"eval", "--once"}, 0},
+		{[]string{"wait", "--timeout", "20ms"}, record.ExitNegative},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			args := append(tc.args, "--store", s.Path(), "--rules", rules, "--no-shipped-rules")
+			code := run(t.Context(), args, &out, &stderr)
+			if code != tc.code || strings.Contains(stderr.String(), "requires --root") {
+				t.Fatalf("code=%d (want %d), stderr=%q", code, tc.code, stderr.String())
+			}
+		})
+	}
+}

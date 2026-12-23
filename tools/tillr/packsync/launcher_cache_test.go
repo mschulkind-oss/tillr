@@ -22,6 +22,7 @@ func launcherTestEnv(home, cacheDir, fakeBin string) []string {
 			strings.HasPrefix(kv, "XDG_CACHE_HOME=") ||
 			strings.HasPrefix(kv, "TILLR_SOURCE_ROOT=") ||
 			strings.HasPrefix(kv, "TILLR_INSTALL_ROOT=") ||
+			strings.HasPrefix(kv, "GIT_CEILING_DIRECTORIES=") ||
 			strings.HasPrefix(kv, "PATH=") {
 			continue
 		}
@@ -29,6 +30,8 @@ func launcherTestEnv(home, cacheDir, fakeBin string) []string {
 	}
 	env = append(env,
 		"HOME="+home,
+		// Installed-pack fixtures must not discover a checkout above their scratch root.
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(home),
 		"XDG_CACHE_HOME="+cacheDir,
 		"PATH="+fakeBin+":"+os.Getenv("PATH"),
 	)

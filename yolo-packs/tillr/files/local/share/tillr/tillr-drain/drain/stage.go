@@ -1646,10 +1646,16 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	var addErr error
 	err = withWorktreeRegistryLock(ctx, s.Root, func() error {
 		endAdd := timeHandoffPhase(ctx, "worktree_add")
-		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, spec.BaseSHA)
+		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--no-checkout", "--force", "-B", branch, worktree, spec.BaseSHA)
 		endAdd()
 		return addErr
 	})
+	if err == nil {
+		endCheckout := timeHandoffPhase(ctx, "worktree_checkout")
+		_, addErr = s.git(ctx, worktree, "checkout", "--force", "HEAD")
+		endCheckout()
+		err = addErr
+	}
 	if err != nil {
 		if addErr != nil {
 			return s.clearFailedAdd(ctx, worktree, addErr)

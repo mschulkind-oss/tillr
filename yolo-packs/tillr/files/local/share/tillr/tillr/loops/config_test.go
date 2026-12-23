@@ -171,3 +171,14 @@ func TestLoadDirAndCharterFilter(t *testing.T) {
 		t.Fatalf("matched = %+v, want [alpha, beta]", matched)
 	}
 }
+
+func TestLoadDirMissingReturnsEmpty(t *testing.T) {
+	t.Parallel()
+	configs, err := LoadDir(filepath.Join(t.TempDir(), "does-not-exist"))
+	if err != nil {
+		t.Fatalf("LoadDir(missing): unexpected error: %v", err)
+	}
+	if len(configs) != 0 {
+		t.Fatalf("LoadDir(missing): got %d configs, want 0", len(configs))
+	}
+}

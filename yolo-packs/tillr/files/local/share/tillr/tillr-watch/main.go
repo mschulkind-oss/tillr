@@ -217,6 +217,14 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	}
 	stateMode := tgt.isState()
 	dbPath := tgt.path()
+	if !stateMode && !set["root"] && root == "" && dbPath != "" {
+		if absStore, err := filepath.Abs(dbPath); err == nil && filepath.Base(filepath.Dir(absStore)) == ".tillr" {
+			candidate := filepath.Dir(filepath.Dir(absStore))
+			if _, statErr := os.Stat(filepath.Join(candidate, ".git")); statErr == nil {
+				root = candidate
+			}
+		}
+	}
 	if !set["owner"] {
 		owner = defaultStoreOwner
 		if stateMode {

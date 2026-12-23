@@ -740,6 +740,9 @@ func (r *compactionScoutRunner) RunScout(ctx context.Context, sr contextdag.Scou
 	if err := os.WriteFile(filepath.Join(laneDir, endingCapabilityFile), []byte(run.EndingFooter+"\n"), 0o644); err != nil {
 		return "", fmt.Errorf("compaction scout: write ending-capability: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, "brief-kind"), []byte("bespoke\n"), 0o644); err != nil {
+		return "", fmt.Errorf("compaction scout: write brief-kind: %w", err)
+	}
 	req := *r.policy.Request("", slot, runID, r.backend)
 	req.Seat = item.SeatScout
 	req.Access = run.AccessReadOnly

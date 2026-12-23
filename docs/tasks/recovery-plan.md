@@ -153,6 +153,23 @@ capacity repair now carries this fresh evidence; no worker was signaled.
      12-hour red trunk and three alarms. Emergency disk recovery is not full drain
      recovery. Independent review and the earlier batches remain open.
 
+6. Repair the remaining trunk-proof checks and deploy successor trunk.
+   - [x] Before: heavy proof on `2c2514a8` failed the busy-pass telemetry
+     assertion, `pack-sync-test`, and `tillr-docs`; all other checks passed.
+   - [x] Local diagnosis on 2026-12-23 EST: compiled baseline pack/docs tests
+     reproduce both failures with `GOTMPDIR` inside this checkout. Launcher
+     fixtures discover the enclosing checkout rather than their installed pack;
+     the explicit-store Git preflight omits its prepared ceiling environment.
+     Bound fixture Git discovery and give the preflight the same environment as
+     the recipe. Synchronize the pack mirror before checking and committing.
+   - [x] The busy-pass retry and drained assertions passed in the failed proof;
+     only its telemetry wait failed after 300.41 seconds. The focused test passed
+     once and in two 20-count replays on successor trunk. Its unverified
+     load-sensitive telemetry cause is tracked by `item-request-c8e120464f`,
+     filed with `tillr-item request --to first` before the normal roll.
+   - [ ] After: all three checks pass, normal roll and restart adopt current
+     HEAD, and the two trunk/loop alert episodes have evidence-backed outcomes.
+
 ## Evaluation Protocol & Stop Rules
 
 Use only tillr CLIs for store access. Compare actual PIDs with recorded workers.

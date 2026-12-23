@@ -257,6 +257,9 @@ func LoadConfigBytes(raw []byte) (Config, error) {
 func LoadDir(dir string) ([]Config, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("loops: reading directory %s: %w", dir, err)
 	}
 	var configs []Config

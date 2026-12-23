@@ -64,7 +64,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 				return e
 			}
 			archive := filepath.Join(tmp, "tree.tar")
-			if _, e := l.git(ctx, l.cfg.Root, "archive", "--format=tar", "--output="+archive, sha); e != nil {
+			if _, e := l.git(ctx, l.cfg.Root, "archive", "--format=tar", "--output="+archive, sha, "--", "*.md"); e != nil {
 				return e
 			}
 			if out, e := exec.CommandContext(ctx, "tar", "-xf", archive, "-C", root).CombinedOutput(); e != nil {
