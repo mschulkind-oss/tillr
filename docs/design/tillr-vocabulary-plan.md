@@ -6,8 +6,8 @@ updated: 2026-12-23
 planning-actions: none
 depends-on:
   - tillr-vocabulary.md
-summary: "Reconciles the five Section 9 resource-and-view slices against the tree: the running-agent limit, item-owned worktrees, worktree bounds, Running work view, and parallel-writer joins are built, so v1 through v5 are retired by reconciliation. The remaining work is the OQ-VO6 derived proven mark, the later stored proven lifecycle, and the OQ-VO4 charter terminology cutover."
-next: "Build v6 to derive proven from the green pointer and landing evidence without changing stored item state, then v7 to add the stored proven state, and v8 to make charter canonical while retaining definition aliases."
+summary: "Reconciles the five Section 9 resource-and-view slices against the tree: the running-agent limit, item-owned worktrees, worktree bounds, Running work view, and parallel-writer joins are built, so v1 through v5 are retired by reconciliation. The remaining work is the OQ-VO6 derived proven mark, the later stored proven lifecycle, the OQ-VO4 charter terminology cutover in code and non-design docs, and post-landing design-doc reconciliation."
+next: "Build v6 to derive proven from the green pointer and landing evidence without changing stored item state, then v7 to add the stored proven state, v8 to make charter canonical in code and non-design docs while retaining definition aliases, and v9 on the design seat to reconcile docs/design/ once v8 lands."
 ---
 
 # One word per thing: the vocabulary of tillr's items, nodes, runs, sessions and worktrees - implementation plan
@@ -138,7 +138,7 @@ After v6 has proved the read semantics, add `proven` to the Git-landing lifecycl
 
 ### Task v8: Make charter the canonical public word while retaining definition aliases
 
-Finish [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) without rewriting stores in place. Add the preferred charter-facing command/record/event vocabulary, keep `--definition`, `store.definition`, `store.definition.set`, the `definition` package, and existing JSON files readable as compatibility aliases, and reserve **definition** for an item's title/reason/criteria/dependencies in owner-facing prose. Do not rename a stored table or event by destructive migration; old stores and old command lines must continue to work.
+Finish the code and non-design documentation half of [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) without rewriting stores in place. Add the preferred charter-facing command/record/event vocabulary, keep `--definition`, `store.definition`, `store.definition.set`, the `definition` package, and existing JSON files readable as compatibility aliases, and reserve **definition** for an item's title/reason/criteria/dependencies in owner-facing prose. Do not rename a stored table or event by destructive migration; old stores and old command lines must continue to work. Per [`D-VO22`](./tillr-vocabulary.md#D-VO22) (designer's decision answering the `v8` seat conflict; the owner may overturn it), this `tricky`-seat task must not edit `docs/design/` — post-landing design-document and utility-contract reconciliation is split into [Task v9](#task-v9-reconcile-design-documents-and-utility-contracts-to-charter-vocabulary).
 
 - **Seat:** `tricky`
 - **Workflow:** `single-worker@v1`
@@ -149,4 +149,19 @@ Finish [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) without rewriting stores in plac
 - **Criteria:**
   - **c1:** [`tools/tillr-store/`](../../tools/tillr-store/) exposes charter as the preferred face and continues to accept the shipped `--definition` initialization/update spelling and the `definition` face as aliases, with the same validation and transactional behavior.
   - **c2:** [`tools/tillr/definition/`](../../tools/tillr/definition/) and store readers emit or accept a canonical charter record/key/event while resolving existing `store.definition` rows and `store.definition.set` events without a data rewrite; event-contract and compatibility tests pin both spellings.
-  - **c3:** Current utility READMEs, CLI help, design/reference prose, and packed examples use "charter" for the file selecting a use and "item definition" for an item's deliverable, while explicitly labeling retained storage and CLI terms as aliases; no flag-table or pack-mirror check regresses.
+  - **c3:** Current utility READMEs, CLI help, non-design guides and reference prose (such as `docs/guide/`, `docs/reference/`, and `config/tillr/charters/*/README.md`), packed examples, and `yolo-packs/tillr/` skills and mirrors use "charter" for the file selecting a use and "item definition" for an item's deliverable, while explicitly labeling retained storage (`store.definition`, `store.definition.set`, `definition.json`, package `definition`) and CLI (`--definition`, `definition` face) terms as aliases; `docs/design/` is intentionally excluded from this `tricky`-seat task (split to `v9` per [`D-VO22`](./tillr-vocabulary.md#D-VO22)), and no flag-table, docs, or pack-mirror check regresses.
+
+### Task v9: Reconcile design documents and utility contracts to charter vocabulary
+
+Complete the `docs/design/` half of [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) on the `design` seat once [Task v8](#task-v8-make-charter-the-canonical-public-word-while-retaining-definition-aliases) has landed on trunk ([`D-VO22`](./tillr-vocabulary.md#D-VO22), designer's decision; the owner may overturn it). Reconcile active design documents and utility-contract tables with the landed `charter` face, `--charter` flag, `store.charter` record/key, and `store.charter.set` event while keeping retained `definition` spellings explicitly documented as compatibility aliases and leaving verbatim dated owner rulings unchanged.
+
+- **Seat:** `design`
+- **Workflow:** `scouted-design@v1`
+- **After:** v8
+- **Creates:** none
+- **Waits on questions:** none
+- **Verify:** `tools/gate/repo-gate scratch && sh tools/gate/provenance.sh HEAD~1 HEAD && tools/gate/repo-gate citations HEAD~1 HEAD && tools/gate/repo-gate documents HEAD~1 HEAD && go -C tools/tillr-item run . sync --root ../.. --check-plan docs/design/tillr-vocabulary-plan.md`
+- **Criteria:**
+  - **c1:** After confirming `v8` has landed on `HEAD`, update [`docs/design/tillr-vocabulary.md`](./tillr-vocabulary.md) (header status, [Section 5.1](./tillr-vocabulary.md#51-the-work-and-its-statement), [Section 6](./tillr-vocabulary.md#6-renames), and [`OQ-VO4`](./tillr-vocabulary.md#OQ-VO4) / [`D-VO22`](./tillr-vocabulary.md#D-VO22) ledger rows) and [`docs/design/tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (terminology note, active prose, and [Section 8.2](./tillr-core-and-git-landing.md#82-what-is-built-and-what-is-not) built status, without altering verbatim dated owner rulings) so canonical "charter" surfaces (`--charter`, `charter` face, `store.charter`, `store.charter.set`) are described as built and retained `definition` spellings are labeled as compatibility aliases.
+  - **c2:** Update [`docs/design/tillr-utility-contracts/tillr-store.md`](./tillr-utility-contracts/tillr-store.md), [`docs/design/tillr-utility-contracts/tillr.md`](./tillr-utility-contracts/tillr.md), and any sibling contract files under `docs/design/tillr-utility-contracts/` whose face, flag, record, event, or `meta`-key tables still list `definition` as sole canonical spelling so they reflect the landed `charter` face, `--charter` flag, `store.charter` record/key, and `store.charter.set` event alongside the retained `definition` aliases.
+  - **c3:** `tools/gate/repo-gate scratch`, `sh tools/gate/provenance.sh`, `tools/gate/repo-gate citations`, `tools/gate/repo-gate documents`, and `tillr-item sync --check-plan` all exit `0`, with no unlanded commits or scratch paths cited and no `tillr: item` directive comments edited or removed.
