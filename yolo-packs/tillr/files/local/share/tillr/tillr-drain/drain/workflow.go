@@ -2597,9 +2597,6 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 	triage := d.BlockConflict.TriageVersion != ""
 	if !triage && d.BlockConflict.BodyRef == "" {
 		amendRaw, splitRaw := l.readRewriteAnswerFiles(d.LaneID, rec.RunID)
-		if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
-			return true, err
-		}
 		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
 			if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
 				ItemID:      d.ItemID,
@@ -2632,6 +2629,9 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 				}
 				return true, l.markExamined(ctx, d)
 			}
+		}
+		if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
+			return true, err
 		}
 	}
 	ref, err := l.blockReference(ctx, d.ItemID)

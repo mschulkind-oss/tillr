@@ -12,29 +12,36 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestDesignStatementsSurviveLRUGCBetweenN1AndN2 reproduces TILLR-452 end to end: the
-// conflict-answer (n1) design run's split statement is captured to nodeOutputsDir during n1
-// settlement, lru-bound disk-budget GC then runs before the check (n2) is staged and lands, and
-// with n1's scratch copy gone the n2 staging and landing still read the durable statement and
-// execute it: child part items are filed and the conflict is closed.
-func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
-	ctx := context.Background()
-	const n1 = "run-cn-gc-n1"
-	const n2 = "run-cn-gc-n2"
+// n1Settlement files a request, stages the n1 conflict-answer design run with its durable
+// statement, and queues n2 so settlement runs exactly as the drain runs it.
+type n1Settlement struct {
+	f         refusalLoopFixture
+	l         *Loop
+	itemID    string
+	n1, n2    string
+	scN1      string
+	n1Durable string
+	head      string
+	conflict  item.Conflict
+	d         Decision
+	rec       run.Record
+}
+
+func newN1Settlement(t *testing.T, words, statementFile string, statement []byte) n1Settlement {
+	t.Helper()
+	const n1, n2 = "run-cn-gc-n1", "run-cn-gc-n2"
 	f := newRefusalLoopFixture(t)
 	l, _ := newWorktreeCollectTestLoop(t, f)
 	l.cfg.WorktreeDiskBudgetOverride = 1
-	itemID := fileFixtureRequestWith(t, f, "Split feature X and feature Y.\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	itemID := fileFixtureRequestWith(t, f, words, "build", item.SingleWorkerWorkflow, requestFence, false)
 
 	_, _, scN1, _, head := stageFixtureItemDir(t, f, itemID, n1)
-	split := []byte(`{"parts":[{"label":"a","title":"A","share":"Implement A.","required":true,"criteria":["A works"]},` +
-		`{"label":"b","title":"B","share":"Implement B.","required":true,"criteria":["B works"]}],"coverage":{}}` + "\n")
 	n1Durable := run.DurableDir(filepath.Join(l.cfg.LaneRoot, itemID), n1)
-	writeCollectFile(t, filepath.Join(n1Durable, rewriteSplitFile), string(split))
+	writeCollectFile(t, filepath.Join(n1Durable, statementFile), string(statement))
 
 	conflict := item.Conflict{
 		ConflictID: "conflict-" + itemID, ItemID: itemID, RunID: "run-" + itemID + "-a1",
-		Text: "Split the filed request.", WaitingOn: "design", Status: "awaiting",
+		Text: "Settle the filed request.", WaitingOn: "design", Status: "awaiting",
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET state='not-started' WHERE item_id=?`, itemID); err != nil {
@@ -50,31 +57,59 @@ func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
 			RunRequest: &run.Request{ItemID: itemID, LaneID: itemID, RunID: n2}}
 		return appendEffect(tx, nodeAdvancedKind, n2, pendingWork{Decision: d, ParentRunID: n1, Ready: true}, time.Now().UTC())
 	})
+	c := conflict
+	return n1Settlement{
+		f: f, l: l, itemID: itemID, n1: n1, n2: n2, scN1: scN1, n1Durable: n1Durable, head: head, conflict: c,
+		d:   Decision{ItemID: itemID, LaneID: itemID, Attempt: 2, NodeIndex: 1, AnswerRunID: n1, BlockConflict: &c, RunRequest: &run.Request{ItemID: itemID, LaneID: itemID, RunID: n2}},
+		rec: run.Record{RunID: n1, State: run.StateExited, ExitCode: intPtr(0)},
+	}
+}
 
-	// n1 settlement captures the statement into the run's durable nodeOutputsDir.
-	if err := l.captureDesignStatements(itemID, n1); err != nil {
-		t.Fatalf("captureDesignStatements: %v", err)
+// settle runs n1 settlement (settleConflictAnswerMechanical) on the durable statement.
+func (s n1Settlement) settle(t *testing.T) (bool, error) {
+	t.Helper()
+	return s.l.settleConflictAnswerMechanical(context.Background(), s.d, s.rec, s.scN1, s.head, s.head, &LoopResult{})
+}
+
+// TestDesignStatementsSurviveLRUGCBetweenN1AndN2 reproduces TILLR-452 end to end: n1 settlement
+// captures the split statement to nodeOutputsDir, lru-bound disk-budget GC then runs before the
+// check (n2) is staged and lands, and with n1's scratch copy gone the n2 staging and landing still
+// read the durable statement and execute it.
+func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
+	ctx := context.Background()
+	split := []byte(`{"parts":[{"label":"a","title":"A","share":"Implement A.","required":true,"criteria":["A works"]},` +
+		`{"label":"b","title":"B","share":"Implement B.","required":true,"criteria":["B works"]}],"coverage":{}}` + "\n")
+	s := newN1Settlement(t, "Split feature X and feature Y.\n", rewriteSplitFile, split)
+	f, l, itemID, n1 := s.f, s.l, s.itemID, s.n1
+
+	handled, err := s.settle(t)
+	if err != nil || handled {
+		t.Fatalf("settleConflictAnswerMechanical = (%v, %v), want (false, nil)", handled, err)
+	}
+	if _, err := os.Stat(filepath.Join(nodeOutputsDir(l.cfg.Root, n1), rewriteSplitFile)); err != nil {
+		t.Fatalf("n1 settlement did not capture the split statement: %v", err)
 	}
 
 	// lru-bound GC runs between n1 settlement and n2 dispatch; n1's scratch is protected.
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
 		t.Fatalf("collectIdleWorktrees: %v", err)
 	}
-	if _, err := os.Stat(scN1); err != nil {
+	if _, err := os.Stat(s.scN1); err != nil {
 		t.Fatalf("n1 scratch collected under lru-bound: %v", err)
 	}
 
 	// The scratch copy is gone before n2 stages and lands.
-	if err := os.RemoveAll(scN1); err != nil {
+	if err := os.RemoveAll(s.scN1); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(n1Durable); err != nil {
+	if err := os.RemoveAll(s.n1Durable); err != nil {
 		t.Fatal(err)
 	}
 
 	// n2 staging reads the statement from the durable artifact.
-	s := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot}
-	inputs, err := s.conflictCheckInputs(ctx, StageSpec{ItemID: itemID, LaneID: itemID, AnswerRunID: n1, BlockConflict: &conflict}, stagedItem{}, nil)
+	st := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot}
+	conflict := s.conflict
+	inputs, err := st.conflictCheckInputs(ctx, StageSpec{ItemID: itemID, LaneID: itemID, AnswerRunID: n1, BlockConflict: &conflict}, stagedItem{}, nil)
 	if err != nil {
 		t.Fatalf("conflictCheckInputs: %v", err)
 	}
@@ -90,8 +125,8 @@ func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
 
 	// n2 landing executes the split from the durable artifact and closes the conflict.
 	c := conflict
-	c.ObjectorHeadSHA = head
-	cand := Candidate{ItemID: itemID, LaneID: itemID, RunID: n2, AnswerRunID: n1, BaseSHA: head, HeadSHA: head, BlockConflict: &c, ConflictAnswerOnTrunk: true}
+	c.ObjectorHeadSHA = s.head
+	cand := Candidate{ItemID: itemID, LaneID: itemID, RunID: s.n2, AnswerRunID: n1, BaseSHA: s.head, HeadSHA: s.head, BlockConflict: &c, ConflictAnswerOnTrunk: true}
 	if err := l.recordBlockAnswer(ctx, cand); err != nil {
 		t.Fatalf("recordBlockAnswer: %v", err)
 	}
@@ -116,4 +151,71 @@ func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
 	if !ok || got.Status != "closed" || got.DesignRunID != n1 {
 		t.Fatalf("conflict = %+v (ok=%v), want closed by the n1 split", got, ok)
 	}
+}
+
+// TestMalformedN1SplitIsRefusedWithoutDurableCopy pins that a split statement n1 settlement cannot
+// parse is refused and is never copied into nodeOutputsDir.
+func TestMalformedN1SplitIsRefusedWithoutDurableCopy(t *testing.T) {
+	s := newN1Settlement(t, "Split feature X and feature Y.\n", rewriteSplitFile, []byte(`{"parts":[`))
+	if _, err := s.settle(t); err != nil {
+		t.Fatalf("settleConflictAnswerMechanical: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nodeOutputsDir(s.l.cfg.Root, s.n1), rewriteSplitFile)); !os.IsNotExist(err) {
+		t.Fatalf("malformed split persisted to nodeOutputsDir (stat err = %v)", err)
+	}
+}
+
+// TestAmendmentStatementSurvivesScratchLossThroughN2 pins that amendment-statement.json, captured
+// by n1 settlement, survives scratch loss: n2 staging stages it and n2 landing records the amendment.
+func TestAmendmentStatementSurvivesScratchLossThroughN2(t *testing.T) {
+	ctx := context.Background()
+	stmt := []byte(`{"reasons":[{"flaw":"F2","evidence":"scope changed"}],"scope":["Deliver only what the tree establishes."]}`)
+	s := newN1Settlement(t, "Implement the filed request.\n", amendmentStatementFile, stmt)
+	f, l, itemID, n1 := s.f, s.l, s.itemID, s.n1
+
+	if _, err := s.settle(t); err != nil {
+		t.Fatalf("settleConflictAnswerMechanical: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nodeOutputsDir(l.cfg.Root, n1), amendmentStatementFile)); err != nil {
+		t.Fatalf("n1 settlement did not capture the amendment statement: %v", err)
+	}
+	if err := os.RemoveAll(s.scN1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(s.n1Durable); err != nil {
+		t.Fatal(err)
+	}
+
+	st := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot}
+	conflict := s.conflict
+	inputs, err := st.conflictCheckInputs(ctx, StageSpec{ItemID: itemID, LaneID: itemID, AnswerRunID: n1, BlockConflict: &conflict}, stagedItem{}, nil)
+	if err != nil {
+		t.Fatalf("conflictCheckInputs: %v", err)
+	}
+	staged := false
+	for _, in := range inputs {
+		if in[0] == amendmentStatementFile && in[1] == string(stmt) {
+			staged = true
+		}
+	}
+	if !staged {
+		t.Fatalf("n2 staged inputs %v lack the durable amendment statement", inputs)
+	}
+
+	c := conflict
+	c.ObjectorHeadSHA = s.head
+	cand := Candidate{ItemID: itemID, LaneID: itemID, RunID: s.n2, AnswerRunID: n1, BaseSHA: s.head, HeadSHA: s.head, BlockConflict: &c, ConflictAnswerOnTrunk: true}
+	if err := l.recordBlockAnswer(ctx, cand); err != nil {
+		t.Fatalf("recordBlockAnswer: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		ams, err := item.Amendments(r, itemID)
+		if err != nil {
+			return err
+		}
+		if len(ams) != 1 || ams[0].DesignRunID != n1 {
+			t.Fatalf("amendments = %+v, want one recorded by %s", ams, n1)
+		}
+		return nil
+	})
 }
