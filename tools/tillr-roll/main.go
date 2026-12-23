@@ -18,7 +18,7 @@ func main() {
 func runMain(args []string, deps *roll.Deps) int {
 	fs := flag.NewFlagSet("tillr-roll", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Test and install the committed tillr tools.\n\nUsage: tillr-roll [flags]\n\n")
+		fmt.Fprintf(fs.Output(), "Build, smoke-check, and install the committed tillr tools. Module verification is opt-in.\n\nUsage: tillr-roll [flags]\n\n")
 		fs.PrintDefaults()
 	}
 	noRequest := fs.Bool("no-request", false, "install without requesting restarts; the drain will request them")
@@ -26,6 +26,7 @@ func runMain(args []string, deps *roll.Deps) int {
 	timeout := fs.String("timeout", roll.DefaultVerificationTimeout, "maximum duration for each module test/shard invocation")
 	jobs := fs.Int("jobs", roll.DefaultVerificationJobs, "maximum concurrent module verifications")
 	fs.IntVar(jobs, "j", roll.DefaultVerificationJobs, "maximum concurrent module verifications")
+	verifyModules := fs.Bool("verify-modules", false, "verify modules before building (also TILLR_ROLL_VERIFICATION=full)")
 	skipTests := fs.Bool("skip-tests", false, "skip module test verification")
 	_ = fs.Parse(args)
 	parsedTimeout, err := time.ParseDuration(*timeout)
@@ -42,6 +43,7 @@ func runMain(args []string, deps *roll.Deps) int {
 	}
 	deps.VerificationTimeout = *timeout
 	deps.Jobs = *jobs
+	deps.VerifyModules = *verifyModules
 	deps.SkipTests = *skipTests
 	status, err := execute(*noRequest, *commit, deps)
 	if err != nil {

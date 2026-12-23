@@ -12,11 +12,12 @@ import (
 func TestSkipTestsStillBuildsSmokesAndInstalls(t *testing.T) {
 	_, root, live, store, tip := setupLifecycleFixture(t, false)
 	var stderr bytes.Buffer
-	var tested, smoked, built bool
+	var tested, smoked, built, checked bool
 	deps := &Deps{
-		Stdout:    io.Discard,
-		Stderr:    &stderr,
-		SkipTests: true,
+		Stdout:        io.Discard,
+		Stderr:        &stderr,
+		VerifyModules: true,
+		SkipTests:     true,
 		Builds: func(string) (map[string]BuildFact, error) {
 			return map[string]BuildFact{}, nil
 		},
@@ -42,6 +43,9 @@ func TestSkipTestsStillBuildsSmokesAndInstalls(t *testing.T) {
 			if len(args) == 2 && args[1] == "--help" {
 				smoked = true
 			}
+			if len(args) >= 3 && args[1] == "loop" && args[2] == "--check" {
+				checked = true
+			}
 			return CmdResult{}, nil
 		},
 	}
@@ -59,8 +63,8 @@ func TestSkipTestsStillBuildsSmokesAndInstalls(t *testing.T) {
 	if tested {
 		t.Fatal("module verification ran with --skip-tests")
 	}
-	if !built || !smoked {
-		t.Fatalf("built=%v smoked=%v; both must still run", built, smoked)
+	if !built || !smoked || !checked {
+		t.Fatalf("built=%v smoked=%v loop checked=%v; all must still run", built, smoked, checked)
 	}
 	if StampedCommit(live) != tip {
 		t.Fatalf("installed commit = %q, want %q", StampedCommit(live), tip)

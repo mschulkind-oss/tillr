@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const hangGuard = 5 * time.Minute
@@ -656,6 +658,7 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 }
 
 func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testing.T) {
+	t.Setenv("TILLR_ROLL_VERIFICATION", "full")
 	work := t.TempDir()
 	root, live, git := setupRollFixture(t, work, "")
 	distDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
@@ -874,6 +877,39 @@ func TestRequestsDuringARollYieldOneFurtherRollOfTheNewestTip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rolled, []string{first, newest}) {
 		t.Fatalf("rolled = %v, want [%s %s]", rolled, first, newest)
+	}
+}
+
+func TestRollWithModuleVerificationDoesNotCoalesceWithWaitingRoll(t *testing.T) {
+	work, root, live, _, tip := setupLifecycleFixture(t, false)
+	lock, err := os.OpenFile(filepath.Join(work, "tillr-roll.lock"), os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	var rolled bool
+	deps := &Deps{
+		VerifyModules: true,
+		Stdout:        io.Discard,
+		Git:           func(string, ...string) (string, error) { return tip, nil },
+		OnWait: func() {
+			if err := os.WriteFile(filepath.Join(work, Rolled), []byte(tip+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
+				t.Fatal(err)
+			}
+		},
+		RollCommit: func(_, _, _ string, _ bool, _ string) (int, error) {
+			rolled = true
+			return 0, nil
+		},
+	}
+	if status, err := Roll(root, live, true, "", deps); status != 0 || err != nil || !rolled {
+		t.Fatalf("Roll = (%d, %v), rolled=%v; want a roll with module verification", status, err, rolled)
 	}
 }
 
@@ -1231,7 +1267,7 @@ func TestRollInstallsTillrBridgeAndFlapboardAdapter(t *testing.T) {
 }
 
 func TestRollAndPriorCommitRerollExcludeScenarios(t *testing.T) {
-	t.Setenv("TILLR_ROLL_VERIFICATION", "")
+	t.Setenv("TILLR_ROLL_VERIFICATION", "full")
 	root, live, git := setupRollFixture(t, t.TempDir(), "")
 	base := git("rev-parse", "HEAD")
 	write := func(rel, contents string) {

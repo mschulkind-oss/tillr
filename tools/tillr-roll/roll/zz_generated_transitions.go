@@ -105,12 +105,12 @@ type CheckoutOutput struct {
 }
 
 type VerifyInput struct {
-	Root       string
-	SourceDir  string
-	WorkDir    string
-	Tip        string
-	Store      string
-	AfterMerge bool
+	Root          string
+	SourceDir     string
+	WorkDir       string
+	Tip           string
+	Store         string
+	VerifyModules bool
 }
 
 type VerifyOutput struct {

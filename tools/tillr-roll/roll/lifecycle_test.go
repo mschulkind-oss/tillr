@@ -59,6 +59,7 @@ func transitionPath(transitions []TransitionResult) []string {
 }
 
 func TestLifecycleStandardRestartPath(t *testing.T) {
+	t.Setenv("TILLR_ROLL_VERIFICATION", "")
 	_, root, live, store, tip := setupLifecycleFixture(t, false)
 	if err := os.WriteFile(filepath.Join(live, "tillr-watch"), []byte("old-watch"), 0o755); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func TestLifecycleStandardRestartPath(t *testing.T) {
 			return copyDir(root, dest)
 		},
 		TestCommit: func(_, _, _, _, _ string, _ map[string]BuildFact, _ []string) error {
+			t.Fatal("default roll ran module verification")
 			return nil
 		},
 		Run: func(args []string, _ RunOpts) (CmdResult, error) {
@@ -325,6 +327,7 @@ func TestLifecycleSchemaRollSequentialRestartAndRefusal(t *testing.T) {
 }
 
 func TestLifecycleFailureTransitionPreservesStep(t *testing.T) {
+	t.Setenv("TILLR_ROLL_VERIFICATION", "verify-modules")
 	_, root, live, store, tip := setupLifecycleFixture(t, true)
 	deps := &Deps{
 		Stdout: io.Discard,

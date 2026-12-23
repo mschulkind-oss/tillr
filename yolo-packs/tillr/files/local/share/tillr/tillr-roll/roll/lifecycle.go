@@ -20,13 +20,13 @@ type rollSession struct {
 	retirement *WatchRetirement
 	deps       *Deps
 
-	afterMerge bool
-	baseEnv    []string
-	buildEnv   []string
-	marker     string
-	work       string
-	source     string
-	stage      string
+	verifyModules bool
+	baseEnv       []string
+	buildEnv      []string
+	marker        string
+	work          string
+	source        string
+	stage         string
 
 	old          map[string]BuildFact
 	programs     []string
@@ -58,20 +58,20 @@ func newRollSession(root, live, tip string, noRequest bool, store string, retire
 		fmt.Fprintln(deps.stderr(), "tillr-roll: --skip-tests set; skipping module verification")
 	}
 	return &rollSession{
-		root:       root,
-		live:       live,
-		tip:        tip,
-		store:      store,
-		noRequest:  noRequest,
-		retirement: retirement,
-		deps:       deps,
-		afterMerge: skipTests || (noRequest && deps.getenv("TILLR_ROLL_VERIFICATION") == "after-merge"),
-		baseEnv:    baseEnv,
-		buildEnv:   buildEnv,
-		marker:     filepath.Join(filepath.Dir(live), WatchRetire),
-		work:       work,
-		source:     filepath.Join(work, "source"),
-		stage:      filepath.Join(work, "stage"),
+		root:          root,
+		live:          live,
+		tip:           tip,
+		store:         store,
+		noRequest:     noRequest,
+		retirement:    retirement,
+		deps:          deps,
+		verifyModules: deps.shouldVerifyModules(),
+		baseEnv:       baseEnv,
+		buildEnv:      buildEnv,
+		marker:        filepath.Join(filepath.Dir(live), WatchRetire),
+		work:          work,
+		source:        filepath.Join(work, "source"),
+		stage:         filepath.Join(work, "stage"),
 	}, nil
 }
 
@@ -114,12 +114,12 @@ func (s *rollSession) run(ctx context.Context) (int, error) {
 			}, s)
 		case StateCheckedOut:
 			res, err = Step(ctx, state, EventVerify, VerifyInput{
-				Root:       s.root,
-				SourceDir:  s.source,
-				WorkDir:    s.work,
-				Tip:        s.tip,
-				Store:      s.store,
-				AfterMerge: s.afterMerge,
+				Root:          s.root,
+				SourceDir:     s.source,
+				WorkDir:       s.work,
+				Tip:           s.tip,
+				Store:         s.store,
+				VerifyModules: s.verifyModules,
 			}, s)
 		case StateVerified:
 			res, err = Step(ctx, state, EventBuild, BuildInput{
@@ -199,11 +199,11 @@ func (s *rollSession) run(ctx context.Context) (int, error) {
 }
 
 func (s *rollSession) SkipVerification(_ context.Context, in VerifyInput) (bool, error) {
-	return in.AfterMerge, nil
+	return !in.VerifyModules, nil
 }
 
 func (s *rollSession) ShouldVerify(_ context.Context, in VerifyInput) (bool, error) {
-	return !in.AfterMerge, nil
+	return in.VerifyModules, nil
 }
 
 func (s *rollSession) NeedsSchemaRoll(_ context.Context, in ApplyInstallInput) (bool, error) {

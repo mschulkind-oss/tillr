@@ -810,7 +810,7 @@ func RollCommit(root, live, tip string, noRequest bool, store string, deps *Deps
 	return status, nil
 }
 
-// InstallCommit performs the checkout, test, build, smoke, loop check, install, and restart sequence.
+// InstallCommit performs the checkout, optional module verification, build, smoke, loop check, install, and restart sequence.
 func InstallCommit(root, live, tip string, noRequest bool, store string, retirement *WatchRetirement, deps *Deps) (int, error) {
 	session, err := newRollSession(root, live, tip, noRequest, store, retirement, deps)
 	if err != nil {
@@ -864,7 +864,8 @@ func Roll(root, live string, noRequest bool, commit string, deps *Deps) (int, er
 		return 1, err
 	}
 	rolled := filepath.Join(filepath.Dir(live), Rolled)
-	if waited && commit == "" {
+	// A completed default roll does not guarantee module verification ran.
+	if waited && commit == "" && !deps.shouldVerifyModules() {
 		if b, err := os.ReadFile(rolled); err == nil && strings.TrimSpace(string(b)) == tip {
 			short := tip
 			if len(short) > 12 {

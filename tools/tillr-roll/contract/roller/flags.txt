@@ -4,3 +4,4 @@ jobs
 no-request
 skip-tests
 timeout
+verify-modules

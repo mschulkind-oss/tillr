@@ -149,8 +149,27 @@ type Deps struct {
 	VerificationTimeout string
 	// Jobs bounds concurrent uncached module verification. Zero uses DefaultVerificationJobs.
 	Jobs int
-	// SkipTests omits module verification while preserving checkout, build, smoke, and install.
+	// VerifyModules opts into module verification before building.
+	VerifyModules bool
+	// SkipTests overrides module verification and preserves checkout, build, smoke, and install.
 	SkipTests bool
+}
+
+func (d *Deps) shouldVerifyModules() bool {
+	if d != nil {
+		if d.SkipTests {
+			return false
+		}
+		if d.VerifyModules {
+			return true
+		}
+	}
+	switch d.getenv("TILLR_ROLL_VERIFICATION") {
+	case "full", "verify-modules":
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *Deps) getenv(key string) string {

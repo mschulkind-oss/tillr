@@ -42,7 +42,7 @@ func checkRollContractFile(t *testing.T, rel string, want []byte) {
 
 var flagLine = regexp.MustCompile(`(?m)^\s+-([a-z-]+)\b`)
 
-// The drain runs the roller by these four flags; a fifth or a renamed one is a contract change.
+// Adding or renaming a roller flag changes the CLI contract.
 func TestContractRollerFlags(t *testing.T) {
 	cmd := exec.Command("go", "run", ".", "-h")
 	out, err := cmd.CombinedOutput()
