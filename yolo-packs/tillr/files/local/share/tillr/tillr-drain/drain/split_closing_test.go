@@ -1157,6 +1157,13 @@ func TestSplitClosingCheckNonBlockingLetsSecondItemLand(t *testing.T) {
 		return nil
 	})
 
+	// The fake stager records the new base without moving the checkouts.
+	// Start the independent worker on trunk after the required parts landed.
+	for _, lane := range l.cfg.Lanes {
+		if err := l.resetLane(ctx, lane); err != nil {
+			t.Fatal(err)
+		}
+	}
 	trunkAtStart := runGit(t, f.root, "rev-parse", TrunkRef)
 	treeAtStart := runGit(t, f.root, "rev-parse", trunkAtStart+"^{tree}")
 
