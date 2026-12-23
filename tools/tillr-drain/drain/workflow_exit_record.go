@@ -728,52 +728,60 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
 	}
-	st, err := store.Open(ctx, l.cfg.Store, true)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
 	at := l.cfg.Now().UTC()
+	facts := newGitFacts()
 	var cleared []ItemFault
-	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		faults, err := ReadItemFaults(tx.Reader())
-		if err != nil {
-			return err
-		}
-		var candidates []ItemFault
-		for _, f := range faults {
-			if f.Reason == ReasonSettleFailed && strings.HasPrefix(f.Detail, examinationReleasedDetailPrefix) {
-				candidates = append(candidates, f)
-			}
-		}
-		if len(candidates) == 0 {
-			return nil
-		}
-		works, err := readPending(tx.Reader())
-		if err != nil {
-			return err
-		}
-		for _, f := range candidates {
-			w := works[f.ItemID]
-			runID := strings.Fields(strings.TrimPrefix(f.Detail, examinationReleasedDetailPrefix))
-			if w == nil || w.Decision.RunRequest == nil || len(runID) == 0 || w.Decision.RunRequest.RunID != runID[0] {
-				continue
-			}
-			rec, err := terminalRecord(tx.Reader(), runID[0])
+	// The bare-retry answer is git state. It is gathered from a read of the same candidates
+	// before the write lock is taken; the write re-reads the stored decision and uses an answer
+	// only when its key matches, otherwise it retries the gather.
+	err := runWithGitFacts(facts, func() (bool, error) {
+		var due bool
+		err := l.readStore(ctx, func(r *store.Reader) error {
+			cands, err := examinationReleaseCandidates(r)
 			if err != nil {
 				return err
 			}
-			// A run settles now when it wrote no report, or when it is the pre-fix retry
-			// shape that settlement refuses: a checkout lacking the item's kept work.
-			if rec == nil || !(agentReportMissing(*rec) || (rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision))) {
-				continue
+			due = len(cands) > 0
+			for _, c := range cands {
+				if c.rec == nil || !needsBareRetry(c.rec) {
+					continue
+				}
+				key := bareRetryKey(c.runID, c.d)
+				facts.gather(key, func() bool { return l.bareRetryNow(ctx, c.d) })
 			}
-			if err := clearItemFault(tx, f, at); err != nil {
+			return nil
+		})
+		if err == nil {
+			err = ctx.Err()
+		}
+		return due, err
+	}, func() error {
+		st, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		cleared = cleared[:0]
+		return st.WriteTx(ctx, func(tx *store.Tx) error {
+			cands, err := examinationReleaseCandidates(tx.Reader())
+			if err != nil {
 				return err
 			}
-			cleared = append(cleared, f)
-		}
-		return nil
+			for _, c := range cands {
+				settles := c.rec == nil || agentReportMissing(*c.rec)
+				if !settles && needsBareRetry(c.rec) {
+					settles = facts.answer(bareRetryKey(c.runID, c.d))
+				}
+				if !settles {
+					continue
+				}
+				if err := clearItemFault(tx, c.f, at); err != nil {
+					return err
+				}
+				cleared = append(cleared, c.f)
+			}
+			return facts.missedErr()
+		})
 	})
 	if err == nil {
 		for _, f := range cleared {
@@ -781,6 +789,63 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// examinationRelease is one held examination fault whose released run may now settle: the
+// fault, the decision the item waits on, and the run's terminal record when it has one.
+type examinationRelease struct {
+	f     ItemFault
+	d     Decision
+	runID string
+	rec   *run.Record
+}
+
+// examinationReleaseCandidates reads each active examination-release fault that names the
+// run the item still waits on, with that run's terminal record. It writes nothing.
+func examinationReleaseCandidates(r *store.Reader) ([]examinationRelease, error) {
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []ItemFault
+	for _, f := range faults {
+		if f.Reason == ReasonSettleFailed && strings.HasPrefix(f.Detail, examinationReleasedDetailPrefix) {
+			candidates = append(candidates, f)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	works, err := readPending(r)
+	if err != nil {
+		return nil, err
+	}
+	var out []examinationRelease
+	for _, f := range candidates {
+		w := works[f.ItemID]
+		runID := strings.Fields(strings.TrimPrefix(f.Detail, examinationReleasedDetailPrefix))
+		if w == nil || w.Decision.RunRequest == nil || len(runID) == 0 || w.Decision.RunRequest.RunID != runID[0] {
+			continue
+		}
+		rec, err := terminalRecord(r, runID[0])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, examinationRelease{f: f, d: w.Decision, runID: runID[0], rec: rec})
+	}
+	return out, nil
+}
+
+// needsBareRetry reports whether a run that exited 0 and wrote no missing report is the
+// pre-fix bare retry shape, the case that needs the git answer bareRetryNow gives.
+func needsBareRetry(rec *run.Record) bool {
+	return !agentReportMissing(*rec) && rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0
+}
+
+// bareRetryKey names the decision fields bareRetryNow reads, so an answer gathered for one
+// decision is used only for that decision.
+func bareRetryKey(runID string, d Decision) string {
+	return fmt.Sprintf("bare\x00%s\x00%s\x00%d\x00%s", runID, d.LaneID, d.NodeIndex, d.NodeBaseSHA)
 }
 
 // releaseUndeclaredSucceededSettleFaults clears settle-failed holds that a second finish of

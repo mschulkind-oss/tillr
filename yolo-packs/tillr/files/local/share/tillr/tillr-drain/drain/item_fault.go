@@ -277,36 +277,57 @@ func routineHoldCauseSuffix(detail string) string {
 	return ":" + hex.EncodeToString(sum[:6])
 }
 
-// clearLandedItemFaults clears each fault whose item clearing fact has landed.
+// clearLandedItemFaults clears each fault whose item clearing fact has landed. The git
+// ancestry it needs is gathered before the write lock is taken; the write re-reads the stored
+// faults and blockers inside its transaction.
 func (l *Loop) clearLandedItemFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
 	}
-	var due bool
-	if err := l.readStore(ctx, func(r *store.Reader) (err error) {
-		due, err = itemfaultclear.AnyDue(r, l.commitContains)
-		return err
-	}); err != nil || !due {
+	facts := newGitFacts()
+	contains := func(descendant, ancestor string) bool {
+		return facts.gather(ancestorKey(ancestor, descendant), func() bool {
+			return l.commitContains(ctx, descendant, ancestor)
+		})
+	}
+	sweep := func(tx *store.Tx) error {
+		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC(), func(descendant, ancestor string) bool {
+			return facts.answer(ancestorKey(ancestor, descendant))
+		})
 		return err
 	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC(), l.commitContains)
-		return err
+	return runWithGitFacts(facts, func() (bool, error) {
+		var due bool
+		err := l.readStore(ctx, func(r *store.Reader) (err error) {
+			due, err = itemfaultclear.AnyDue(r, contains)
+			return err
+		})
+		if err == nil {
+			err = ctx.Err()
+		}
+		return due, err
+	}, func() error {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := sweep(tx); err != nil {
+				return err
+			}
+			return facts.missedErr()
+		})
 	})
 }
 
 // commitContains reports whether descendant is ancestor or a commit after it in this
-// checkout's history. A commit git cannot resolve is not contained.
-func (l *Loop) commitContains(descendant, ancestor string) bool {
+// checkout's history. A commit git cannot resolve is not contained. ctx cancels the git run.
+func (l *Loop) commitContains(ctx context.Context, descendant, ancestor string) bool {
 	if len(descendant) < 7 || len(ancestor) < 7 {
 		return false
 	}
-	return exec.Command("git", "-C", l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant).Run() == nil
+	return exec.CommandContext(ctx, "git", "-C", l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant).Run() == nil
 }
 
 // observeRunningWithoutRun records the drain.running-without-run events behind the shipped
@@ -1090,6 +1111,84 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 		})
 		s.Close()
 		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// gitFacts holds git answers gathered before a write transaction opens. A write reads these
+// answers instead of running git while it holds the store's write lock. A write that needs an
+// answer nobody gathered rolls back, because the stored state changed after the gather, and
+// the step gathers again (runWithGitFacts).
+type gitFacts struct {
+	known  map[string]bool
+	missed bool
+}
+
+// errGitFactMissed is returned by a write that read an answer the gather did not cover.
+var errGitFactMissed = errors.New("drain: a git fact was not gathered before the write")
+
+// maxGitFactAttempts bounds how often a step gathers again after its write missed a fact.
+const maxGitFactAttempts = 3
+
+// gitFactObserve, when set, runs before each git answer is computed outside a write. It is a
+// package seam that only tests set, so a test can hold one git call open while a competing
+// writer runs; production leaves it nil.
+var gitFactObserve func()
+
+func newGitFacts() *gitFacts {
+	return &gitFacts{known: map[string]bool{}}
+}
+
+// gather returns the answer for key, computing it with check on first use. Call it only
+// outside any write transaction.
+func (g *gitFacts) gather(key string, check func() bool) bool {
+	if v, ok := g.known[key]; ok {
+		return v
+	}
+	if gitFactObserve != nil {
+		gitFactObserve()
+	}
+	v := check()
+	g.known[key] = v
+	return v
+}
+
+// answer returns the gathered answer for key inside a write. A key nobody gathered is a miss:
+// the answer is false and the write must be discarded.
+func (g *gitFacts) answer(key string) bool {
+	v, ok := g.known[key]
+	if !ok {
+		g.missed = true
+	}
+	return v
+}
+
+// missedErr is errGitFactMissed when a write read an answer nobody gathered, else nil.
+func (g *gitFacts) missedErr() error {
+	if g.missed {
+		return errGitFactMissed
+	}
+	return nil
+}
+
+// ancestorKey names the fact "ancestor is an ancestor of descendant" (or the commit itself).
+func ancestorKey(ancestor, descendant string) string {
+	return "ancestor\x00" + ancestor + "\x00" + descendant
+}
+
+// runWithGitFacts runs gather, then write, and runs both again when write missed a fact. gather
+// reports whether write has work to do; when it does not, write is skipped. After
+// maxGitFactAttempts it stops quietly: the next pass repeats the whole step.
+func runWithGitFacts(g *gitFacts, gather func() (bool, error), write func() error) error {
+	for attempt := 0; attempt < maxGitFactAttempts; attempt++ {
+		due, err := gather()
+		if err != nil || !due {
+			return err
+		}
+		g.missed = false
+		if err := write(); !errors.Is(err, errGitFactMissed) {
 			return err
 		}
 	}

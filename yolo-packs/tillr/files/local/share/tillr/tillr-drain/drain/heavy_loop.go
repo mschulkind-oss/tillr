@@ -1807,28 +1807,65 @@ func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) 
 	if l.cfg.Store == "" || tipSHA == "" {
 		return
 	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
-	if err != nil {
-		return
-	}
-	defer s.Close()
 	at := l.nowTimeUTC()
-	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if err := trunkproof.RecordState(tx, tipSHA, state, at); err != nil {
-			return err
+	facts := newGitFacts()
+	// A proved tip clears the trunk-red holds it contains. Those holds' ancestry is gathered
+	// before the write lock is taken; the write re-reads the holds and records the state inside
+	// its transaction, and a hold the gather did not cover makes the write retry.
+	_ = runWithGitFacts(facts, func() (bool, error) {
+		if state != trunkproof.StateProved {
+			return true, nil
 		}
-		if state == trunkproof.StateProved {
-			_, err := item.ClearTrunkRedHolds(tx, tipSHA, func(ancestor, descendant string) (bool, error) {
-				_, err := heavy.GitOutput(ctx, l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant)
-				return err == nil, nil
-			}, at)
-			return err
+		var tips []string
+		err := l.readStore(ctx, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT release_tip_sha FROM holds WHERE cause = ? AND state = ?`, item.HoldCauseTrunkRed, item.HoldStateActive)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var tip string
+				if err := rows.Scan(&tip); err != nil {
+					return err
+				}
+				tips = append(tips, tip)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			return false, err
 		}
-		return nil
+		for _, tip := range tips {
+			if tip == "" || tip == tipSHA {
+				continue
+			}
+			facts.gather(ancestorKey(tip, tipSHA), func() bool {
+				_, err := heavy.GitOutput(ctx, l.cfg.Root, "merge-base", "--is-ancestor", tip, tipSHA)
+				return err == nil
+			})
+		}
+		return true, ctx.Err()
+	}, func() error {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return nil
+		}
+		defer s.Close()
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := trunkproof.RecordState(tx, tipSHA, state, at); err != nil {
+				return err
+			}
+			if state == trunkproof.StateProved {
+				_, err := item.ClearTrunkRedHolds(tx, tipSHA, func(ancestor, descendant string) (bool, error) {
+					return facts.answer(ancestorKey(ancestor, descendant)), nil
+				}, at)
+				if err != nil {
+					return err
+				}
+			}
+			return facts.missedErr()
+		})
 	})
-	if state == trunkproof.StateProved {
-		l.checkActiveGatesOnTrunkMove(ctx, tipSHA)
-	}
 }
 
 func (l *Loop) acknowledgeDependencyNotices(ctx context.Context, d Decision, runID string, at time.Time) error {

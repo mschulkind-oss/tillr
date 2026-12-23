@@ -84,7 +84,9 @@ HoldCauseConflictDesign
 HoldCauseConflictOwner
 HoldCauseGateStall
 HoldCauseItemFault
+HoldCauseTrunkRed
 HoldRecord
+HoldStateActive
 InOrder
 IntakeSourceAlertTriage
 IntakeSourceGenerated
