@@ -46,9 +46,11 @@ func checkoutHoldersIn(procDir string, marker HeavyCleanupMarker) ([]int, error)
 		}
 		base := filepath.Join(procDir, e.Name())
 		state, pgrp, statErr := procStat(base)
-		if errors.Is(statErr, os.ErrNotExist) {
-			continue // exited during the scan
+		if errors.Is(statErr, os.ErrNotExist) && !pidDirPresent(base) {
+			continue // the process exited during the scan and its directory is gone
 		}
+		// A still-visible directory with a missing stat file is not a vanished process: its
+		// other channels are evaluated below, so positive attribution is never masked.
 		if statErr == nil && (state == "Z" || state == "X") {
 			continue // exited; its descriptors and mappings are already closed
 		}
@@ -64,6 +66,13 @@ func checkoutHoldersIn(procDir string, marker HeavyCleanupMarker) ([]int, error)
 		}
 	}
 	return holders, nil
+}
+
+// pidDirPresent reports whether the /proc/<pid> directory itself is still visible. Only a
+// vanished directory proves the process exited; a missing stat file alone does not.
+func pidDirPresent(base string) bool {
+	_, err := os.Stat(base)
+	return err == nil || !errors.Is(err, os.ErrNotExist)
 }
 
 // procStat returns the scheduler state and process group from /proc/<pid>/stat. The

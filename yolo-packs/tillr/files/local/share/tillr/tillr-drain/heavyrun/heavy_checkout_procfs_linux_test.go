@@ -183,3 +183,90 @@ func TestHeavyCleanupRetainedWhenProcessTableUnreadable(t *testing.T) {
 		t.Fatalf("guard not reconciled after the table became readable: %v", err)
 	}
 }
+
+// A still-visible /proc/<pid> with no stat file (ENOENT) is attributed by its owner token.
+func TestCheckoutHoldersMissingStatStillVisibleAttributedByOwnerToken(t *testing.T) {
+	procDir := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: t.TempDir()}
+	base := fakeProcEntry(t, procDir, "4242", "")
+	if err := os.WriteFile(filepath.Join(base, "environ"), []byte(HeavyCleanupOwnerEnv+"="+cleanupOwnerToken(marker)+"\x00"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 1 || holders[0] != 4242 {
+		t.Fatalf("holders=%v, want 4242 attributed by its owner token despite a missing stat", holders)
+	}
+}
+
+// A still-visible /proc/<pid> with no stat file (ENOENT) is attributed by its cwd.
+func TestCheckoutHoldersMissingStatStillVisibleAttributedByCwd(t *testing.T) {
+	procDir := t.TempDir()
+	checkout := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: checkout}
+	base := fakeProcEntry(t, procDir, "4242", "")
+	if err := os.Symlink(checkout, filepath.Join(base, "cwd")); err != nil {
+		t.Fatal(err)
+	}
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 1 || holders[0] != 4242 {
+		t.Fatalf("holders=%v, want 4242 attributed by its cwd despite a missing stat", holders)
+	}
+}
+
+// A still-visible /proc/<pid> with no stat file (ENOENT) is attributed by an open checkout fd.
+func TestCheckoutHoldersMissingStatStillVisibleAttributedByOpenFd(t *testing.T) {
+	procDir := t.TempDir()
+	checkout := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: checkout}
+	file := filepath.Join(checkout, "held")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := fakeProcEntry(t, procDir, "4242", "")
+	if err := os.Symlink(file, filepath.Join(base, "fd", "3")); err != nil {
+		t.Fatal(err)
+	}
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 1 || holders[0] != 4242 {
+		t.Fatalf("holders=%v, want 4242 attributed by its open fd despite a missing stat", holders)
+	}
+}
+
+// An unrelated still-visible PID with a missing stat and no positive attribution does not block.
+func TestCheckoutHoldersMissingStatUnrelatedDoesNotBlock(t *testing.T) {
+	procDir := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: t.TempDir()}
+	fakeProcEntry(t, procDir, "4242", "")
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 0 {
+		t.Fatalf("holders=%v, want none: an unrelated PID with no attribution", holders)
+	}
+}
+
+// A vanished /proc/<pid> directory is skipped cleanly; a dangling entry stands for it.
+func TestCheckoutHoldersVanishedPidDirectorySkipped(t *testing.T) {
+	procDir := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: t.TempDir()}
+	if err := os.Symlink(filepath.Join(procDir, "missing-target"), filepath.Join(procDir, "4242")); err != nil {
+		t.Fatal(err)
+	}
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 0 {
+		t.Fatalf("holders=%v, want none: the PID directory has vanished", holders)
+	}
+}
