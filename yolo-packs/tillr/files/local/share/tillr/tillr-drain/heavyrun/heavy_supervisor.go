@@ -31,6 +31,8 @@ const HeavyStepTmpEnv = "TILLR_HEAVY_STEP_TMPDIR"
 const heavyStepLockFDEnv = "TILLR_HEAVY_STEP_LOCK_FD"
 const HeavyStepArtifactsEnv = "TILLR_HEAVY_STEP_ARTIFACTS_DIR"
 const MaxHeavyArtifactsBytes int64 = 16 << 20
+const heavyCleanupDiagnosticFD = 5
+const heavyCleanupStderrBytes = 512
 
 // PreserveTmpArtifacts copies bounded diagnostic logs and artifacts from a
 // failing check's private /tmp directory onto disk before /tmp/th-* teardown.
@@ -198,8 +200,11 @@ func superviseHeavy(args []string) int {
 	}
 	lock := os.NewFile(3, "heavy ownership lock")
 	owner := os.NewFile(4, "heavy owner pipe")
+	syscall.CloseOnExec(heavyCleanupDiagnosticFD)
+	diagnostic := os.NewFile(heavyCleanupDiagnosticFD, "heavy cleanup diagnostic pipe")
 	defer lock.Close()
 	defer owner.Close()
+	defer diagnostic.Close()
 	if stepLock := inheritedHeavyStepLock(); stepLock != nil {
 		defer stepLock.Close()
 	}
@@ -249,17 +254,17 @@ func superviseHeavy(args []string) int {
 	}
 	guard, err := os.OpenFile(args[1], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "heavy cleanup guard:", err)
+		reportHeavyCleanupFailure(diagnostic, "heavy cleanup guard:", err)
 		return 4
 	}
 	marker := HeavyCleanupMarker{PID: pid, StartTicks: startTicks, Checkout: cwd}
 	if _, err = guard.WriteString(marker.Format()); err != nil {
 		guard.Close()
-		fmt.Fprintln(os.Stderr, err)
+		reportHeavyCleanupFailure(diagnostic, "heavy cleanup guard write:", err)
 		return 4
 	}
 	if err = guard.Close(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		reportHeavyCleanupFailure(diagnostic, "heavy cleanup guard close:", err)
 		return 4
 	}
 	cmd := exec.CommandContext(ctx, args[2], args[3:]...)
@@ -286,16 +291,16 @@ func superviseHeavy(args []string) int {
 	stopReaping()
 	if cmd.Process == nil && err != nil {
 		if reportErr := os.WriteFile(args[1]+".start-error", []byte(err.Error()), 0600); reportErr != nil {
-			fmt.Fprintln(os.Stderr, "heavy startup diagnostic:", reportErr)
+			reportHeavyCleanupFailure(diagnostic, "heavy startup diagnostic:", reportErr)
 			return 4
 		}
 	}
 	if cleanupErr := FinishHeavyTree(); cleanupErr != nil {
-		fmt.Fprintln(os.Stderr, "heavy cleanup unconfirmed:", cleanupErr)
+		reportHeavyCleanupFailure(diagnostic, "heavy cleanup unconfirmed:", cleanupErr)
 		return 4
 	}
 	if cleanupErr := os.Remove(args[1]); cleanupErr != nil {
-		fmt.Fprintln(os.Stderr, "heavy cleanup acknowledgement:", cleanupErr)
+		reportHeavyCleanupFailure(diagnostic, "heavy cleanup acknowledgement:", cleanupErr)
 		return 4
 	}
 	if err == nil {
@@ -307,6 +312,15 @@ func superviseHeavy(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, "heavy supervisor:", err)
 	return 4
+}
+
+// Each failure writes once, below pipe capacity, so the owner can read after exit.
+// This pipe is not inherited by the judge: a surviving descendant cannot hold it open.
+func reportHeavyCleanupFailure(diagnostic *os.File, prefix string, err error) {
+	message := fmt.Sprintln(prefix, err)
+	tail := message[max(0, len(message)-heavyCleanupStderrBytes):]
+	_, _ = io.WriteString(diagnostic, tail)
+	_, _ = io.WriteString(os.Stderr, message)
 }
 
 func superviseStep(args []string) int {
@@ -510,16 +524,35 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string, stepLocks ..
 	if err := os.Remove(startError); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	diagnostic, diagnosticWriter, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer diagnostic.Close()
 	argv := append([]string{"--tillr-heavy-supervisor", mode, ownership.Guard}, cmd.Args...)
 	// Keep the original command's streams, environment and checkout, replacing only
-	// its execution with the lifetime supervisor. The pipe has no writer in children.
+	// its execution with the lifetime supervisor. The owner pipe has no writer in children.
 	cmd.Path = self
 	cmd.Args = append([]string{self}, argv...)
-	cmd.ExtraFiles = append(cmd.ExtraFiles, ownership.Lock, ownership.Owner)
+	cmd.ExtraFiles = append(cmd.ExtraFiles, ownership.Lock, ownership.Owner, diagnosticWriter)
 	passHeavyStepLock(cmd, stepLock)
 	err = runHeavySupervisorGroupContext(ctx, cmd)
+	_ = diagnosticWriter.Close()
 	if _, observeErr := os.Stat(ownership.Guard); observeErr == nil || !os.IsNotExist(observeErr) {
-		return &heavyCleanupUnconfirmed{detail: fmt.Sprintf("cleanup not acknowledged; checkout retained; independently recover descendants named by %s before clearing that guard", ownership.Guard)}
+		markerState := "marker still exists"
+		if observeErr != nil {
+			markerState = fmt.Sprintf("marker stat error: %q", observeErr)
+		}
+		exitStatus := "exit status 0"
+		if err != nil {
+			exitStatus = err.Error()
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(diagnostic, heavyCleanupStderrBytes))
+		stderr := strings.Join(strings.Fields(string(raw)), " ")
+		if readErr != nil {
+			stderr = fmt.Sprintf("could not read cleanup stderr: %v", readErr)
+		}
+		return &heavyCleanupUnconfirmed{detail: fmt.Sprintf("cleanup not acknowledged; checkout retained; %s; supervisor: %q; cleanup stderr tail: %q; independently recover descendants named by %q before clearing that guard", markerState, exitStatus, stderr, ownership.Guard)}
 	}
 	if raw, readErr := os.ReadFile(startError); readErr == nil {
 		return &HeavyCommandNotStarted{detail: string(raw)}
