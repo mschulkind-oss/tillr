@@ -38,6 +38,7 @@ func TestPlanHoldsWhenAllSeatWindowsAreShut(t *testing.T) {
 }
 
 func TestLoopHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
+	t.Parallel()
 	refused := stub(t, "spent", counting+"exit 1\n")
 	fallback := stub(t, "fallback", committingAdapter)
 	f := newLoopFixture(t, refused)
@@ -78,15 +79,20 @@ func TestLoopHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	if err := os.WriteFile(refused, []byte("#!/bin/sh\n"+committingAdapter), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The reopened backend's report states its footer, which the graph executor reads.
+	spendBackends(t, refused, "# run report\ntokens: 0\ncost usd: 0\n---\nRESULT: done\n")
 	fixtureAt(t, f.store, itemRecordSeated("item_054", "in-queue", "build"))
 	result := runLoop()
-	if result.Landed != 4 {
-		t.Fatalf("reopened backend did not land all four queued items: %+v", result)
+	if result.Landed != 4 || result.Rejected != 0 {
+		t.Fatalf("reopened backend did not land all four queued items cleanly: %+v", result)
+	}
+	if got := runsForItem(t, f.store, "item_051"); len(got) != 2 {
+		t.Errorf("item_051: expected 2 runs total, got %+v", got)
 	}
 	for _, id := range []string{"item_052", "item_053", "item_054"} {
 		runs := runsForItem(t, f.store, id)
 		if len(runs) != 1 || runs[0].Backend != "fixture" {
-			t.Errorf("%s: expected one run on the reopened backend, got %+v", id, runs)
+			t.Errorf("%s: expected exactly one run on the reopened backend, got %+v", id, runs)
 		}
 	}
 }
