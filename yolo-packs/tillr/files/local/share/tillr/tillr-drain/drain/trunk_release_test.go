@@ -1539,3 +1539,59 @@ func TestItemWaiterUnblocksWhenResolvedElsewhereChainLandsLater(t *testing.T) {
 		return nil
 	})
 }
+
+func TestReleaseTrunkAcquittalsRechecksLeafGoCheckScope(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+	red := ownerCommit(t, f.root, "red.txt")
+	const check = "go-test:tools/tillr-drain:./drain:TestRed"
+	fixer, err := l.fileTrunkFixer(ctx, red, []string{check}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/red_test.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, recorded, allowed string
+		release                 bool
+	}{
+		{name: "disjoint recorded paths", recorded: "docs/guide.md, tools/tillr-item/item/item.go", allowed: `["."]`, release: true},
+		{name: "intersecting recorded paths", recorded: "tools/tillr-drain/drain/red_test.go", allowed: `["docs/guide.md"]`},
+		{name: "disjoint allowed paths", allowed: `["docs/"]`, release: true},
+		{name: "ancestor fence", allowed: `["tools/"]`},
+		{name: "unrestricted fence", allowed: `["."]`},
+		{name: "unknown paths", allowed: `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fileFixtureRequestWith(t, f, tc.name+"\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+			reason := RefusalTrunkAlreadyRed + ": " + check
+			if tc.recorded != "" {
+				reason += " (fixer " + fixer + "; paths: " + tc.recorded + ")"
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, tc.allowed, id); err != nil {
+					return err
+				}
+				_, err := item.SetState(ctx, tx, id, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: "item:" + fixer, Reason: reason})
+				return err
+			})
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state string
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+					return err
+				}
+				wait, _, err := item.ReadWaitingOn(r, id)
+				if err != nil {
+					return err
+				}
+				if tc.release && (state != StateInQueue || wait != nil) || !tc.release && (state != StateBlocked || wait == nil || wait.Waiter != "item:"+fixer) {
+					t.Fatalf("release=%v: state=%s, wait=%+v", tc.release, state, wait)
+				}
+				return nil
+			})
+		})
+	}
+}

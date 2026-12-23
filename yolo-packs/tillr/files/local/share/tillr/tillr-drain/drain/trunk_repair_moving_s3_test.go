@@ -374,3 +374,27 @@ func TestGatePassedTwoPhaseLandsAsFixAndResolvesFixer(t *testing.T) {
 		t.Fatalf("fixer %s state = %q, want %q", fixerID, fixerState, StateResolvedElsewhere)
 	}
 }
+
+func TestSettleGatePassedRedHeavySkipsDisjointLeafGoCheck(t *testing.T) {
+	ctx := context.Background()
+	f, l := oqgp7Fixture(t, "item-disjoint")
+	red := ownerCommit(t, f.root, "red.txt")
+	const check = "go-test:tools/tillr-drain:./drain:TestRed"
+	if _, err := l.fileTrunkFixer(ctx, red, []string{check}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/red_test.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	steps := &s3RedHeavySteps{
+		oqgp7ReplaySteps: &oqgp7ReplaySteps{recordingSteps: &recordingSteps{}, storePath: f.storePath},
+		judgeRequiredFn: func(context.Context, string, string, string) (HeavyCheck, error) {
+			t.Fatal("disjoint candidate reached the focused rerun")
+			return HeavyCheck{}, nil
+		},
+	}
+	l.cfg.Steps = steps
+	candidate := Candidate{ItemID: "item-disjoint"}
+	gate := GateOutcome{Outcome: GatePassed, CandidateChangedPaths: []string{"docs/guide.md", "tools/tillr-item/item/item.go"}}
+	held, refused, err := l.settleGatePassedRedHeavy(ctx, &candidate, &gate, &LoopResult{})
+	if err != nil || held || refused || candidate.TrunkFixer != nil || gate.Outcome != GatePassedInherited {
+		t.Fatalf("settlement: held=%v refused=%v err=%v fixer=%+v outcome=%s", held, refused, err, candidate.TrunkFixer, gate.Outcome)
+	}
+}

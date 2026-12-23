@@ -2858,9 +2858,22 @@ func (l *Loop) activeRedHeavyChecks(ctx context.Context, gate GateOutcome) (acti
 		}
 		if watches := gate.CheckWatches[id]; len(watches) > 0 {
 			state.checkReads[id] = append([]string(nil), watches...)
+			continue
 		}
+		state.checkReads[id] = goTestSelectorReads(id)
 	}
 	return state, nil
+}
+
+// goTestSelectorReads matches trunkland.IntersectingRedPaths for undeclared selectors.
+func goTestSelectorReads(id string) []string {
+	if selector, ok := strings.CutPrefix(id, "go-test:"); ok {
+		module, _, hasScope := strings.Cut(selector, ":")
+		if hasScope && filepath.IsLocal(module) && filepath.Clean(module) != "." {
+			return []string{module}
+		}
+	}
+	return nil
 }
 
 func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidate, gate *GateOutcome, result *LoopResult) (bool, bool, error) {
@@ -2982,7 +2995,7 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 			}
 		}
 	}
-	if len(failedTouched) > 0 {
+	if intersecting := intersectingRedPaths(failedTouched, redState.checkReads, changedPaths); len(intersecting) > 0 {
 		gate.CandidateChangedPaths = changedPaths
 		if len(candidate.CandidateChangedPaths) == 0 {
 			candidate.CandidateChangedPaths = append([]string(nil), changedPaths...)
@@ -2990,7 +3003,6 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 		if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
 			candidate.ReplayCheckLogs = gate.CheckLogs
 		}
-		intersecting := intersectingRedPaths(failedTouched, redState.checkReads, changedPaths)
 		held, err := l.acquitRedWithPaths(ctx, candidate, *gate, redState.redSHA, failedTouched, intersecting, result)
 		if err != nil {
 			return false, false, err

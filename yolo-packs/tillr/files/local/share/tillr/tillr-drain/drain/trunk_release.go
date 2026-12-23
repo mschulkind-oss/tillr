@@ -23,31 +23,29 @@ import (
 var closedFixCommitRe = regexp.MustCompile(`\b[0-9a-fA-F]{7,40}\b`)
 
 // releasableItemWait returns the next state for a fulfilled named item wait.
-// Generated repair holds keep their stronger rules: closing the repair can release
-// the hold, and a repair landing newer than the selected staging base does not.
-func (l *Loop) releasableItemWait(ctx context.Context, r *store.Reader, id string) (string, error) {
-	var state string
+// A disjoint release is not evidence that the repair landed or trunk went green.
+func (l *Loop) releasableItemWait(ctx context.Context, r *store.Reader, id string, work *pendingWork) (state string, disjoint bool, err error) {
 	if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if state != StateBlocked {
-		return "", nil
+		return "", false, nil
 	}
 	waiting, underlying, err := item.ReadWaitingOn(r, id)
 	if err != nil || waiting == nil {
-		return "", err
+		return "", false, err
 	}
 	fixer, ok := strings.CutPrefix(waiting.Waiter, "item:")
 	if !ok || fixer == "" {
-		return "", nil
+		return "", false, nil
 	}
 	declared, err := definition.ForReader(r)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	effectiveFixer, err := resolveBlockerReplacement(r, declared.Parsed, fixer)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	trunk := IsTrunkFixer(fixer)
 	// A tooling obstacle's wait is released by the same rule: its defect item landed in
@@ -60,23 +58,119 @@ func (l *Loop) releasableItemWait(ctx context.Context, r *store.Reader, id strin
 		// retry command rather than faulting SetState.
 		blocker, err := item.LandedBlocker(r, &item.WaitingOn{Waiter: "item:" + effectiveFixer})
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if blocker == "" {
 			_, ok, err := l.closedBlockerLandedFix(ctx, r, effectiveFixer)
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
 			if !ok {
-				return "", nil
+				return "", false, nil
 			}
 		}
 		if underlying == "not-started" {
-			return underlying, nil // Restore a draft without admitting it to dispatch.
+			return underlying, false, nil // Restore a draft without admitting it to dispatch.
 		}
-		return StateInQueue, nil
+		return StateInQueue, false, nil
 	}
-	return l.repairedTrunkWaiter(ctx, r, id, effectiveFixer, underlying, defect)
+	if trunk && (underlying == StateInQueue || underlying == "not-started") && strings.HasPrefix(waiting.Reason, RefusalTrunkAlreadyRed+":") {
+		disjoint, err := l.disjointTrunkWait(ctx, r, id, effectiveFixer, waiting.Reason, work)
+		if err != nil {
+			return "", false, err
+		}
+		if disjoint {
+			return underlying, true, nil
+		}
+	}
+	state, err = l.repairedTrunkWaiter(ctx, r, id, effectiveFixer, underlying, defect)
+	return state, false, err
+}
+
+// disjointTrunkWait rechecks the old hold without treating a scope mismatch as proof of repair.
+func (l *Loop) disjointTrunkWait(ctx context.Context, r *store.Reader, id, fixerID, reason string, work *pendingWork) (bool, error) {
+	var paths []string
+	fence := false
+	if _, recorded, ok := strings.Cut(reason, "; paths: "); ok {
+		list, ok := strings.CutSuffix(recorded, ")")
+		if !ok {
+			return false, nil
+		}
+		paths = strings.Split(list, ", ")
+	} else {
+		if work != nil && !work.Done && work.Candidate != nil {
+			c := work.Candidate
+			paths = c.CandidateChangedPaths
+			if len(paths) == 0 && c.BaseSHA != "" && c.HeadSHA != "" && c.Worktree != "" {
+				if raw, err := l.git(ctx, c.Worktree, "diff", "--name-only", "--no-renames", "-z", c.BaseSHA, c.HeadSHA, "--"); err == nil && raw != "" {
+					paths = strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+				}
+			}
+		}
+		if len(paths) == 0 {
+			var raw string
+			if err := r.QueryRow(`SELECT COALESCE(allowed_paths, '[]') FROM items WHERE item_id=?`, id).Scan(&raw); err != nil {
+				return false, err
+			}
+			if json.Unmarshal([]byte(raw), &paths) != nil {
+				return false, nil
+			}
+			fence = true
+		}
+	}
+	if len(paths) == 0 {
+		return false, nil
+	}
+	for _, path := range paths {
+		if strings.TrimSpace(path) == "" || !filepath.IsLocal(path) || filepath.Clean(path) == "." ||
+			(fence && strings.ContainsAny(path, "*?[]")) {
+			return false, nil
+		}
+	}
+
+	var criterion string
+	err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&criterion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	checks := fixer.FixerChecks(criterion)
+	if len(checks) == 0 {
+		return false, nil
+	}
+	redSHA := TrunkFixerSHA(fixerID)
+	reads := make(map[string][]string, len(checks))
+	for _, check := range checks {
+		data, err := gather(ctx, gitKey("trunk-wait-reads", l.cfg.Root, []string{redSHA, check}), func(ctx context.Context) (string, error) {
+			scope, _ := fixer.ReadCheckReadsAtCommit(ctx, l.cfg.Root, redSHA, check)
+			encoded, err := json.Marshal(scope)
+			return string(encoded), err
+		})
+		if err != nil {
+			return false, err
+		}
+		var scope []string
+		if err := json.Unmarshal([]byte(data), &scope); err != nil {
+			return false, err
+		}
+		if len(scope) == 0 {
+			scope = goTestSelectorReads(check)
+		}
+		if len(scope) > 0 {
+			reads[check] = scope
+		}
+		if fence {
+			// Allowed paths are prefixes, so a fence containing a red scope is not disjoint.
+			for _, read := range scope {
+				if readsCoverPath(paths, read) {
+					return false, nil
+				}
+			}
+		}
+	}
+	return len(intersectingRedPaths(checks, reads, paths)) == 0, nil
 }
 
 func resolveBlockerReplacement(r *store.Reader, def definition.Definition, blockerID string) (string, error) {
@@ -588,6 +682,10 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
 		rowState := make(map[string]string, len(rows))
 		for _, row := range rows {
 			rowState[row.ItemID] = row.State
@@ -604,17 +702,13 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if claimed != "" {
 				continue
 			}
-			state, err := l.releasableItemWait(gctx, r, row.ItemID)
+			state, _, err := l.releasableItemWait(gctx, r, row.ItemID, works[row.ItemID])
 			if err != nil {
 				return err
 			}
 			if state != "" {
 				ready = append(ready, row.ItemID)
 			}
-		}
-		works, err := readPending(r)
-		if err != nil {
-			return err
 		}
 		for _, id := range ready {
 			w := works[id]
@@ -698,13 +792,9 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			releaseTrunkBeforeWrite()
 		}
 		err = writeGatheredFrom(ctx, s, facts, func(ctx context.Context, tx *store.Tx) error {
-			var curWorks map[string]*pendingWork
-			if len(missing) > 0 {
-				var werr error
-				curWorks, werr = readPending(tx.Reader())
-				if werr != nil {
-					return werr
-				}
+			curWorks, err := readPending(tx.Reader())
+			if err != nil {
+				return err
 			}
 			at := l.cfg.Now().UTC()
 			handledMissing := map[string]bool{}
@@ -716,7 +806,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 				if claimed {
 					continue
 				}
-				state, err := l.releasableItemWait(ctx, tx.Reader(), id)
+				state, disjoint, err := l.releasableItemWait(ctx, tx.Reader(), id, curWorks[id])
 				if err != nil {
 					return err
 				}
@@ -745,7 +835,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 							if !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
 								receipt.WaitReleasedBlocker = effectiveBlocker
 							}
-						} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
+						} else if !disjoint && (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
 							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker})
 						}
 						if trunkAcquittedWait(*wait) && receipt.WaitReleasedBlocker == "" {
