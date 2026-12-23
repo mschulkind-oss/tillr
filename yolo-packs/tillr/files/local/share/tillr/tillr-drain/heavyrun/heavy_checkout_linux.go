@@ -36,12 +36,11 @@ func checkoutHoldersIn(procDir string, marker HeavyCleanupMarker) ([]int, error)
 	if err != nil {
 		return nil, err
 	}
-	self := os.Getpid()
 	token := HeavyCleanupOwnerEnv + "=" + cleanupOwnerToken(marker)
 	var holders []int
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid <= 0 || pid == self {
+		if err != nil || pid <= 0 {
 			continue
 		}
 		base := filepath.Join(procDir, e.Name())

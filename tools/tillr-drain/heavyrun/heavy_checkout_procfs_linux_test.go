@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -268,5 +269,70 @@ func TestCheckoutHoldersVanishedPidDirectorySkipped(t *testing.T) {
 	}
 	if len(holders) != 0 {
 		t.Fatalf("holders=%v, want none: the PID directory has vanished", holders)
+	}
+}
+
+// The scanning process's own fake /proc entry is attributed on each positive channel.
+func TestCheckoutHoldersAttributesScannerPIDOnPositiveAttribution(t *testing.T) {
+	self := strconv.Itoa(os.Getpid())
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: t.TempDir()}
+	file := filepath.Join(marker.Checkout, "held")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(t *testing.T, base string){
+		"open checkout fd": func(t *testing.T, base string) {
+			if err := os.Symlink(file, filepath.Join(base, "fd", "3")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"owner token": func(t *testing.T, base string) {
+			if err := os.WriteFile(filepath.Join(base, "environ"), []byte(HeavyCleanupOwnerEnv+"="+cleanupOwnerToken(marker)+"\x00"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"supervisor process group": func(t *testing.T, base string) {
+			if err := os.WriteFile(filepath.Join(base, "stat"), []byte(self+" (x) S 1 2147483646 2147483646 0"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, attribute := range cases {
+		t.Run(name, func(t *testing.T) {
+			procDir := t.TempDir()
+			base := filepath.Join(procDir, self)
+			if err := os.MkdirAll(filepath.Join(base, "fd"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "stat"), []byte(fakeUnrelatedStat), 0644); err != nil {
+				t.Fatal(err)
+			}
+			attribute(t, base)
+			holders, err := checkoutHoldersIn(procDir, marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(holders) != 1 || strconv.Itoa(holders[0]) != self {
+				t.Fatalf("holders=%v, want scanner %s attributed by %s", holders, self, name)
+			}
+		})
+	}
+}
+
+// The scanning process without positive attribution is unrelated and blocks nothing.
+func TestCheckoutHoldersUnattributedScannerPIDDoesNotBlock(t *testing.T) {
+	self := strconv.Itoa(os.Getpid())
+	procDir := t.TempDir()
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "77", Checkout: t.TempDir()}
+	base := fakeProcEntry(t, procDir, self, fakeUnrelatedStat)
+	if err := os.WriteFile(filepath.Join(base, "environ"), []byte("PATH=/bin\x00"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	holders, err := checkoutHoldersIn(procDir, marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(holders) != 0 {
+		t.Fatalf("holders=%v, want none for an unattributed scanner %s", holders, self)
 	}
 }

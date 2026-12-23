@@ -3,10 +3,12 @@
 package heavyrun
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -117,4 +119,79 @@ func containsPid(pids []int, pid int) bool {
 		}
 	}
 	return false
+}
+
+// The scanning process is not exempt from attribution: when the test process itself holds
+// an open descriptor inside the checkout, the scan reports os.Getpid(), the guard is
+// retained naming it, and once the descriptor closes the guard reconciles without an operator.
+func TestCheckoutHoldersIncludesScannerHoldingCheckoutDescriptor(t *testing.T) {
+	root, _ := heavyRepo(t)
+	guard, checkout := deadSupervisorGuard(t, root, HeavyCleanupGuard+".self")
+	dir := filepath.Dir(guard)
+	raw, err := os.ReadFile(guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, err := parseHeavyCleanupMarker(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := os.Getpid()
+	file := filepath.Join(checkout, "held")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = fd.Close()
+		}
+	})
+
+	holders, err := checkoutHolders(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsPid(holders, self) {
+		t.Fatalf("holders=%v, want the scanning process %d holding a checkout descriptor", holders, self)
+	}
+	msg, recovered, err := RecoverHeavyCleanupGuardsDetailed(context.Background(), root, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "processes [") || !strings.Contains(msg, strconv.Itoa(self)) || len(recovered) != 0 {
+		t.Fatalf("msg=%q recovered=%v, want the guard retained naming scanner %d", msg, recovered, self)
+	}
+	if _, err := os.Stat(guard); err != nil {
+		t.Fatalf("guard removed while the scanner holds the checkout: %v", err)
+	}
+	if _, err := os.Stat(checkout); err != nil {
+		t.Fatalf("checkout removed while the scanner holds it: %v", err)
+	}
+
+	closed = true
+	if err := fd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	holders, err = checkoutHolders(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsPid(holders, self) {
+		t.Fatalf("holders=%v after the scanner closed its checkout descriptor", holders)
+	}
+	msg, recovered, err = RecoverHeavyCleanupGuardsDetailed(context.Background(), root, dir, nil)
+	if err != nil || msg != "" || len(recovered) != 1 {
+		t.Fatalf("msg=%q recovered=%v err=%v, want the guard reconciled after the descriptor closed", msg, recovered, err)
+	}
+	if _, err := os.Stat(guard); !os.IsNotExist(err) {
+		t.Fatalf("guard not reconciled after the scanner closed its descriptor: %v", err)
+	}
+	if _, err := os.Stat(checkout); !os.IsNotExist(err) {
+		t.Fatalf("checkout not reconciled after the scanner closed its descriptor: %v", err)
+	}
 }
