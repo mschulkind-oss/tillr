@@ -384,6 +384,9 @@ func TestPurePassSlotRefillAndNoNotifyParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReadTx: %v", err)
 		}
+		if want := []string{"item-a:landed", "item-b:landed"}; !slices.Equal(states, want) {
+			t.Fatalf("recorded item states = %v, want %v", states, want)
+		}
 		for i, want := range []string{"item-a", "item-b"} {
 			got := landed[i]
 			if got.ItemID != want {
@@ -412,7 +415,9 @@ func TestPurePassSlotRefillAndNoNotifyParity(t *testing.T) {
 	t.Run("no-notify-fallback", func(t *testing.T) {
 		pollStates = runCase(t, true, 50*time.Millisecond)
 	})
-	if !slices.Equal(notifyStates, pollStates) {
+	// A targeted -run may select only one mode; each mode also checks the
+	// exact expected states above. Compare parity when both modes ran.
+	if notifyStates != nil && pollStates != nil && !slices.Equal(notifyStates, pollStates) {
 		t.Fatalf("recorded item state parity mismatch: notify=%v, no-notify=%v", notifyStates, pollStates)
 	}
 }
