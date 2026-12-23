@@ -23,7 +23,7 @@ const (
 
 var dstScheduleSeeds = [][]byte{
 	{0, 0}, {1, 0}, {2, 0, 1}, {2, 1, 0}, {3, 0, 1},
-	{3, 1, 0},
+	{3, 1, 0}, {4, 0, 1}, {4, 1, 0, 1}, {5, 1, 0},
 }
 
 type scheduleFixture struct {
@@ -33,7 +33,7 @@ type scheduleFixture struct {
 }
 
 func scheduleFixtures(kind byte) []scheduleFixture {
-	switch int(kind) % 4 {
+	switch int(kind) % 6 {
 	case 0:
 		return []scheduleFixture{{name: "receipt-ordinary", caseFn: func() dst.Case { return receiptCase("ordinary") }}}
 	case 1:
@@ -52,6 +52,15 @@ func scheduleFixtures(kind byte) []scheduleFixture {
 			out = append(out, scheduleFixture{name: "owner-" + name, fault: !strings.HasPrefix(name, "unblocked"), caseFn: func() dst.Case { return ownerCase(name) }})
 		}
 		return out
+	case 4:
+		var out []scheduleFixture
+		for _, name := range []string{"scan-before-wake", "wake-before-scan", "fallback", "duplicate-resume", "stale-resume"} {
+			name := name
+			out = append(out, scheduleFixture{name: "delivery-" + name, fault: name == "fallback" || name == "duplicate-resume" || name == "stale-resume", caseFn: func() dst.Case { return deliveryCase(name) }})
+		}
+		return out
+	case 5:
+		return []scheduleFixture{{name: "claim-other-run-successor", fault: true, caseFn: func() dst.Case { return deliveryCase("other-run-successor") }}}
 	default:
 		panic("unreachable schedule category")
 	}
@@ -112,6 +121,12 @@ func scheduleRuntimeFor(t *testing.T, c dst.Case) scheduleRuntime {
 		return scheduleRuntime{adapter: &collectionAdapter{t: t, caseSpec: c}, enabled: collectionEnabled, check: checkCollection, project: projectCollection, close: func() {}}
 	case "owner-review-claim":
 		return scheduleRuntime{adapter: &ownerAdapter{t: t, caseSpec: c, name: c.Inputs[0]}, enabled: ownerEnabled, check: checkOwner, project: projectOwner, close: func() {}}
+	case "delivery", "lease-contender":
+		tools, runner := "", ""
+		if c.Scenario == "delivery" && (slices.Contains(c.Inputs, "duplicate-resume") || slices.Contains(c.Inputs, "stale-resume")) {
+			tools, runner = buildRecoveryLandingTools(t), continuationRunBin(t)
+		}
+		return scheduleRuntime{adapter: &deliveryAdapter{t: t, caseSpec: c, tools: tools, runner: runner}, enabled: deliveryEnabled, check: checkDelivery, project: projectDelivery, close: func() {}}
 	default:
 		t.Fatalf("unknown DST scenario %q", c.Scenario)
 		return scheduleRuntime{}
@@ -186,6 +201,8 @@ func scheduleManifest(t *testing.T, c dst.Case, input []byte) dst.Manifest {
 		m = collectionManifest(t)
 	case "owner-review-claim":
 		m = ownerManifest(t)
+	case "delivery", "lease-contender":
+		m = deliveryManifest(t)
 	default:
 		t.Fatalf("unknown DST scenario %q", c.Scenario)
 	}
@@ -341,7 +358,8 @@ func TestDSTScheduleSeedCoverage(t *testing.T) {
 	want := []string{
 		"receipt-ordinary", "receipt-resumed",
 		"collection-claim-first", "collection-remove-first",
-		"owner-left-undone", "owner-rewrite",
+		"owner-left-undone", "owner-rewrite", "delivery-scan-before-wake",
+		"delivery-wake-before-scan", "claim-other-run-successor",
 	}
 	for i, seed := range dstScheduleSeeds {
 		c, err := resolveDSTSchedule(t, seed)
@@ -355,6 +373,9 @@ func TestDSTScheduleSeedCoverage(t *testing.T) {
 		if c.Scenario == "owner-review-claim" {
 			name = "owner-" + c.Inputs[0]
 		}
+		if c.Scenario == "delivery" && c.Inputs[0] == "other-run-successor" {
+			name = "claim-" + c.Inputs[0]
+		}
 		if name != want[i] {
 			t.Fatalf("seed %x reached %s, want %s", seed, name, want[i])
 		}
@@ -362,17 +383,54 @@ func TestDSTScheduleSeedCoverage(t *testing.T) {
 }
 
 func TestDSTResolvedScheduleIgnoresChangedGeneratorOrder(t *testing.T) {
-	resolved, err := dst.ResolveCase(ownerCase("left-undone"))
+	resolved, err := dst.ResolveCase(deliveryCase("wake-before-scan"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	one := replayScheduleCase(t, resolved, []byte{3, 0})
-	two := replayScheduleCase(t, resolved, []byte{3, 1, 0})
+	one := replayScheduleCase(t, resolved, []byte{4, 0})
+	two := replayScheduleCase(t, resolved, []byte{4, 1, 0})
 	if one.Outcome != "pass" || two.Outcome != "pass" {
 		t.Fatalf("resolved replay changed with generator bytes: %s/%s", one.Outcome, two.Outcome)
 	}
 	if !reflect.DeepEqual(one.Case.Actions, two.Case.Actions) || !reflect.DeepEqual(one.Case.Actions, resolved.Actions) {
 		t.Fatal("resolved actions were regenerated from selector input")
+	}
+}
+
+func TestDSTScheduleExploresEnabledOrder(t *testing.T) {
+	for _, tc := range []struct {
+		input []byte
+		want  []string
+	}{
+		{input: []byte{4, 0, 0, 0}, want: []string{"commit", "scan", "wake"}},
+		{input: []byte{4, 0, 0, 1}, want: []string{"commit", "wake", "scan"}},
+	} {
+		c, err := resolveDSTSchedule(t, tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(c.Actions))
+		for _, action := range c.Actions {
+			got = append(got, action.Op)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("input %x resolved operations %v, want %v", tc.input, got, tc.want)
+		}
+		if r := replayScheduleCase(t, c, tc.input); r.Outcome != "pass" {
+			t.Fatalf("input %x did not replay: %s/%s: %s", tc.input, r.Outcome, r.Code, r.Reason)
+		}
+	}
+}
+
+func TestDSTScheduleSelectionRejectsNoAlternative(t *testing.T) {
+	for _, seed := range [][]byte{{5, 0}, {5, 1}} {
+		c, err := resolveDSTSchedule(t, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := "claim-" + c.Inputs[0]; got != "claim-other-run-successor" {
+			t.Fatalf("selection %x resolved %s", seed, got)
+		}
 	}
 }
 
@@ -428,6 +486,8 @@ func TestDSTReduce(t *testing.T) {
 		project = projectCollection
 	case "owner-review-claim":
 		project = projectOwner
+	case "delivery", "lease-contender":
+		project = projectDelivery
 	}
 	reduced, ok := dst.ReduceCase(original, func(c dst.Case) dst.Result {
 		return replayScheduleCase(t, c, nil)
