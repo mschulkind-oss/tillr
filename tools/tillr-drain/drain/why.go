@@ -310,12 +310,15 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 			}
 			if rErr == nil {
 				for rRows.Next() {
-					var id string
+					// A run row whose item_id is NULL belongs to no item; it attributes nothing.
+					var id sql.NullString
 					if err := rRows.Scan(&id); err != nil {
 						rRows.Close()
 						return nil, nil, 0, readFailure(err)
 					}
-					add(id)
+					if id.Valid {
+						add(id.String)
+					}
 				}
 				if err := rRows.Err(); err != nil {
 					rRows.Close()
