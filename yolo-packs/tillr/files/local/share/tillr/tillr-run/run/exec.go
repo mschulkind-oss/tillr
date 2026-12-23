@@ -974,7 +974,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	defer releaseReaper()
 	// The worker started cleanly: record the hand-off from the run that held the lane
 	// before this one, so a lane's children refusal can clear once the next node runs.
-	if err := workerRecords.append(writeCtx, WorkerStartedKind, workerStarted{RunID: req.RunID, ItemID: req.ItemID, LaneID: laneID, EndedRunID: predecessorRunID}); err != nil {
+	if err := recordWorkerStarted(writeCtx, workerRecords, workerStarted{RunID: req.RunID, ItemID: req.ItemID, LaneID: laneID, EndedRunID: predecessorRunID}); err != nil {
 		return record.Envelope{}, Internalf("recording the %s event for %q: %v", WorkerStartedKind, req.RunID, err)
 	}
 	var note string
@@ -1597,6 +1597,18 @@ func checkRequest(req Request) error {
 		return Usagef("env_refs %v cannot be resolved: the substrate config loader that resolves them is SUB-2 (tools/tillr/config) and has not landed, and resolving them from this process's environment would be a silent divergence from design §5.6", req.EnvRefs)
 	}
 	return nil
+}
+
+// recordWorkerStarted appends run.worker-started once the worker has started cleanly. It waits
+// out a busy store as the other startup and terminal writes do (waitBusy): a transient writer
+// burst must not fail a worker that already started, which would hold the item on settle-failed.
+func recordWorkerStarted(ctx context.Context, w *workerRecords, started workerStarted) error {
+	return waitBusy(ctx, func() error { return appendWorkerStarted(ctx, w, started) })
+}
+
+// appendWorkerStarted is the single write of run.worker-started; tests replace it to meet a busy store.
+var appendWorkerStarted = func(ctx context.Context, w *workerRecords, started workerStarted) error {
+	return w.append(ctx, WorkerStartedKind, started)
 }
 
 // waitBusy retries op while the store is locked (SQLITE_BUSY / SQLITE_PROTOCOL),
