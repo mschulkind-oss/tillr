@@ -52,7 +52,7 @@ stateDiagram-v2
 | `initialized` | initial | — | — | Commit roll initialized with target root, live bin directory, tip commit, and store path. |
 | `store_checked` | normal | — | — | Initial drain.build-started facts have been read from the store for the running drain and view roles. |
 | `checked_out` | normal | — | — | Clean shared git clone has been checked out at the target commit with any prebuilt web/dist copied. |
-| `verified` | normal | — | — | Unproved changed modules have passed tests, or verification was skipped because `TILLR_ROLL_VERIFICATION=after-merge` indicated tests already passed after merge. |
+| `verified` | normal | — | — | Module verification passed or was not requested. |
 | `built` | normal | — | — | All managed tillr binaries (and web assets when present) have been compiled into the staging directory. |
 | `smoked` | normal | — | — | Every staged binary has passed its --help smoke check. |
 | `loop_checked` | normal | — | — | Staged tillr-drain loop --check --json has run, fresh store build facts have been read, and schema-roll necessity is known. |
@@ -67,15 +67,14 @@ stateDiagram-v2
 ### pre_install_verification
 
 Loads baseline build facts from the store, creates a clean detached
-checkout at tip, and runs module tests unless after-merge verification
-already proved the commit.
+checkout at tip, and verifies modules only when explicitly requested.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `initialized` | `check_store(Store)` | — | — | `CheckStoreFacts` -> `{RolesLoaded}` | `store_checked` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
 | `store_checked` | `checkout(Root, Tip, WorkDir)` | — | — | `CheckoutCleanSource` -> `{SourceDir}` | `checked_out` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
-| `checked_out` | `verify(Root, SourceDir, WorkDir, Tip, Store, AfterMerge)` | `SkipVerification` | — | — | `verified` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
-| `checked_out` | `verify(Root, SourceDir, WorkDir, Tip, Store, AfterMerge)` | `ShouldVerify` | — | `VerifyCommitModules` -> `{Verified}` | `verified` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
+| `checked_out` | `verify(Root, SourceDir, WorkDir, Tip, Store, VerifyModules)` | `SkipVerification` | — | — | `verified` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
+| `checked_out` | `verify(Root, SourceDir, WorkDir, Tip, Store, VerifyModules)` | `ShouldVerify` | — | `VerifyCommitModules` -> `{Verified}` | `verified` | `roller` | `InstallCommit in tools/tillr-roll/roll/roll.go` |
 
 ### build_and_compatibility
 
