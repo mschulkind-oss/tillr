@@ -21,9 +21,9 @@ vantage:
 
 # Discover `.tillr/state.db` automatically in the Pi footer after store initialization
 
-**Status:** 2026-12-23. Nothing built. Ground truth verified on `c2a30b8eb8d91d3222e8be682e94d86eb16a42d1` (unchanged in `yolo-packs/tillr/files/extensions/tillr-status.ts` and `tests/tillr-status.test.mjs` since `2de4921b16fead7891a832f9ec3d7fe946a7e3a1`).
+**Status:** 2026-12-23. Nothing built. Ground truth was reverified on `14974739afdcc1791f84a61d6e3c4a5d3208d251`: `yolo-packs/tillr/files/extensions/tillr-status.ts` and `tests/tillr-status.test.mjs` are unchanged from `c2a30b8eb8d91d3222e8be682e94d86eb16a42d1`, and `node --test tests/tillr-status.test.mjs` passed all 23 existing tests on 2026-12-23.
 
-**Design settlement:** This pass is complete at `status: accepted`, `stage: DECIDED` with zero unanswered question directives. The [companion build plan](./pi-footer-automatic-store-discovery-plan.md) is accepted at the same stage with `planning-actions: none`, and implementation remains pending under `afd1`.
+**Design settlement:** This pass is complete at `status: accepted`, `stage: DECIDED` with zero unanswered question directives. The [companion build plan](./pi-footer-automatic-store-discovery-plan.md) is accepted at the same stage with `planning-actions: none`; `tillr-item sync --check-plan docs/design/pi-footer-automatic-store-discovery-plan.md --root . --json` validated it with zero findings on 2026-12-23. Implementation remains pending under `afd1`.
 
 > **In short.** A Pi UI session started before `.tillr/state.db` exists never discovers the store because `startPolling` in `tillr-status.ts` exits without scheduling any timer when `checkExists(storePath)` is `false`. Separating extension runtime state into three explicit modes (`inactive`, `discovering`, and `polling`) backed by a quiet, bounded exponential-backoff existence probe (`3s -> 6s -> 12s -> 15s`), handle-owned timer callbacks, and generation-scoped fetch and command-continuation isolation restores automatic same-session footer discovery without spawning `tillr-view`, reading SQLite directly, or leaking timers or stale sessions.
 

@@ -6,15 +6,17 @@ updated: 2026-12-23
 planning-actions: none
 depends-on:
   - pi-footer-automatic-store-discovery.md
-summary: "Surveyed at commit c2a30b8eb8d91d3222e8be682e94d86eb16a42d1: single-slice build plan (afd1) replacing the early absent-store return in yolo-packs/tillr/files/extensions/tillr-status.ts with a three-mode lifecycle (inactive, discovering, polling), pure decideSessionMode and nextDiscoveryDelayMs helpers (3s to 15s bounded exponential-backoff checkExists probe, unref'd setTimeout), handle-owned timer callbacks, generation-scoped inFlightGen fetch isolation, post-await current-session guards on /tillr-status refresh/inspect, prevCtx widget cleanup on session_switch, and deterministic unit tests in tests/tillr-status.test.mjs."
+summary: "Settled and plan-validated on 2026-12-23 against commit 14974739afdcc1791f84a61d6e3c4a5d3208d251: single-slice build plan (afd1) replacing the early absent-store return in yolo-packs/tillr/files/extensions/tillr-status.ts with a three-mode lifecycle (inactive, discovering, polling), pure decideSessionMode and nextDiscoveryDelayMs helpers (3s to 15s bounded exponential-backoff checkExists probe, unref'd setTimeout), handle-owned timer callbacks, generation-scoped inFlightGen fetch isolation, post-await current-session guards on /tillr-status refresh/inspect, prevCtx widget cleanup on session_switch, and deterministic unit tests in tests/tillr-status.test.mjs."
 ---
 
 # Implementation plan: discover `.tillr/state.db` automatically in the Pi footer after store initialization
 
 **Design:** [`pi-footer-automatic-store-discovery.md`](./pi-footer-automatic-store-discovery.md)
-**Tree surveyed at:** `c2a30b8eb8d91d3222e8be682e94d86eb16a42d1` (2026-12-23)
+**Tree surveyed at:** `14974739afdcc1791f84a61d6e3c4a5d3208d251` (2026-12-23)
 
-## Ground truth on HEAD (`c2a30b8eb8d91d3222e8be682e94d86eb16a42d1`)
+## Ground truth on HEAD (`14974739afdcc1791f84a61d6e3c4a5d3208d251`)
+
+`node --test tests/tillr-status.test.mjs` passed all 23 existing tests on 2026-12-23, and `tillr-item sync --check-plan docs/design/pi-footer-automatic-store-discovery-plan.md --root . --json` reported zero findings on that date. `git diff --quiet c2a30b8eb8d91d3222e8be682e94d86eb16a42d1 14974739afdcc1791f84a61d6e3c4a5d3208d251 -- yolo-packs/tillr/files/extensions/tillr-status.ts tests/tillr-status.test.mjs` exited 0, so the surveyed source and tests match the earlier diagnosis.
 
 - [`yolo-packs/tillr/files/extensions/tillr-status.ts`](../../yolo-packs/tillr/files/extensions/tillr-status.ts) (`registerTillrStatus`, `startPolling`, `refresh`, `renderWidget`, `session_switch`, `session_shutdown`, and `/tillr-status`) returns early in `startPolling` when `checkExists(storePath)` is `false` without scheduling any discovery probe, leaves `timer` installed on `session_switch` when `enabled === false`, keeps a shared boolean `inFlight` across generations, does not unmount `prevCtx` when switching to a different `ctx` or headless session, calls `publishSnapshot(ctx)` on every 3-second tick if a store disappears mid-session, and calls `ctx.ui.notify(...)` after `await refresh(ctx, true)` in `/tillr-status` without checking whether `ctx` is still the current active session.
 - [`tests/tillr-status.test.mjs`](../../tests/tillr-status.test.mjs) runs 23 passing unit tests under `node --test tests/tillr-status.test.mjs` (Node v24 native TypeScript stripping), including a static source guard forbidding any `sqlite` mention or `readFile`/`readFileSync` call and an export guard preserving `fetchStatusline` and `formatStatuslineWidget` for `agy-tillr-status.mjs`.
