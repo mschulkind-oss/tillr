@@ -685,6 +685,17 @@ type detachedGateHandle struct {
 	dir     string
 	face    detachedGateFace
 	preDone *detachedGateDone
+	// bind is the candidate the handle was started or attached for; a done record
+	// from another (RunID, BaseSHA, HeadSHA) binding is never accepted for it.
+	bind Candidate
+}
+
+// checkDoneBinding refuses a gate.done.json that binds another candidate.
+func (h detachedGateHandle) checkDoneBinding(d detachedGateDone) error {
+	if h.bind.RunID == "" || detachedGateDoneMatches(d, h.bind) {
+		return nil
+	}
+	return Externalf("gate.done.json binds run %s base %s head %s, not candidate run %s base %s head %s", d.RunID, d.BaseSHA, d.HeadSHA, h.bind.RunID, h.bind.BaseSHA, h.bind.HeadSHA)
 }
 
 func readDetachedGateReleaseFile(path string) (detachedGateRelease, bool) {
@@ -856,7 +867,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 		_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
 		face, _ := readDetachedGateFace(gateDir)
-		return detachedGateHandle{dir: gateDir, face: face, preDone: &d}, true
+		return detachedGateHandle{dir: gateDir, face: face, preDone: &d, bind: candidate}, true
 	}
 	if h, ok := consumeDone(); ok {
 		return h, nil
@@ -871,7 +882,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 					_ = writeJSONAtomic(filepath.Join(gateDir, GateFaceFile), f)
 				}
 				_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
-				return detachedGateHandle{dir: gateDir, face: f}, nil
+				return detachedGateHandle{dir: gateDir, face: f, bind: candidate}, nil
 			}
 			if h, ok := consumeDone(); ok {
 				return h, nil
@@ -885,7 +896,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	}
 	env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	if root != "" {
-		for _, name := range []string{GateSpansFile, GateFastVerdictFile, GateChecksFile, filepath.Join("change-logs", GateChecksFile)} {
+		for _, name := range []string{GateSpansFile, GateFastVerdictFile, GateChecksFile, GateVerdictRecord, GatePlanRecord, filepath.Join("change-logs", GateChecksFile)} {
 			if err := os.Remove(filepath.Join(RunDir(root, candidate.RunID), name)); err != nil && !os.IsNotExist(err) {
 				return detachedGateHandle{}, Externalf("clearing preceding gate measurements: %v", err)
 			}
@@ -1024,14 +1035,17 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	face, ok := readDetachedGateFace(gateDir)
 	if !ok {
 		if d, doneOK := readDetachedGateDone(gateDir); doneOK {
+			if !detachedGateDoneMatches(d, candidate) {
+				return detachedGateHandle{}, Externalf("gate.done.json binds run %s base %s head %s, not candidate run %s base %s head %s", d.RunID, d.BaseSHA, d.HeadSHA, candidate.RunID, candidate.BaseSHA, candidate.HeadSHA)
+			}
 			if err := s.recordGateStarted(ctx, candidate); err != nil {
 				return detachedGateHandle{}, err
 			}
-			return detachedGateHandle{dir: gateDir, preDone: &d}, nil
+			return detachedGateHandle{dir: gateDir, preDone: &d, bind: candidate}, nil
 		}
 		return detachedGateHandle{}, Externalf("gate supervisor exited before publishing live face for %s", candidate.RunID)
 	}
-	handle := detachedGateHandle{dir: gateDir, face: face}
+	handle := detachedGateHandle{dir: gateDir, face: face, bind: candidate}
 	if err := s.recordGateStarted(ctx, candidate); err != nil {
 		s.stopDetachedGate(handle)
 		return detachedGateHandle{}, err
@@ -1077,19 +1091,19 @@ func (s *ProcessSteps) awaitDetachedGate(waitCtx context.Context, loop *Loop, ha
 			s.stopDetachedGate(handle)
 			return detachedGateDone{}, waitCtx.Err()
 		}
-		return *handle.preDone, nil
+		return *handle.preDone, handle.checkDoneBinding(*handle.preDone)
 	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if d, ok := readDetachedGateDone(handle.dir); ok {
-			return d, nil
+			return d, handle.checkDoneBinding(d)
 		}
 		if handle.face.PID > 0 {
 			running, err := heavySupervisorRunning(handle.face.PID, handle.face.StartTicks)
 			if err == nil && !running {
 				if d, ok := readDetachedGateDone(handle.dir); ok {
-					return d, nil
+					return d, handle.checkDoneBinding(d)
 				}
 				return detachedGateDone{}, Externalf("gate supervisor %d exited without writing %s", handle.face.PID, GateDoneFile)
 			}
@@ -1138,6 +1152,9 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 	}()
 	for _, name := range []string{GateFaceFile, GateDoneFile, GateDetachedFile, gateSpecFile, "gate.stdin"} {
 		_ = os.Remove(filepath.Join(handle.dir, name))
+	}
+	if !detachedGateDoneMatches(done, candidate) {
+		return GateOutcome{}, Externalf("gate.done.json binds run %s base %s head %s, not candidate run %s base %s head %s", done.RunID, done.BaseSHA, done.HeadSHA, candidate.RunID, candidate.BaseSHA, candidate.HeadSHA)
 	}
 	if s.Root != "" && done.PipelineStartedAtMS > 0 {
 		obs := pipelineObservation{Step: "gate", StartedAtMS: done.PipelineStartedAtMS}
@@ -1224,7 +1241,13 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		Outcome:    GateErrored,
 		DurationMS: span.FinishedAtMS - span.StartedAtMS,
 	}
+	bindingErr := ""
+	if s.Root != "" && (classified.Outcome == checkresult.Pass || classified.Outcome == checkresult.Fail) {
+		bindingErr = gateRecordBindingConflict(candidate, RunDir(s.Root, candidate.RunID))
+	}
 	switch {
+	case bindingErr != "":
+		outcome.ErrorDetail = "gate record from another candidate binding: " + bindingErr
 	case classified.Outcome == checkresult.Pass:
 		outcome.Outcome = GatePassed
 		if s.Root != "" {
@@ -1289,6 +1312,9 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 			outcome.StartError = true
 		} else if gateNonAncestorError(span.StderrTail, triage) {
 			outcome.ErrorDetail = gateNonAncestorDetail(candidate.BaseSHA, candidate.HeadSHA, span.StderrTail, triage)
+			outcome.PreconditionError = true
+		} else if gatePreconditionError(span.StderrTail, triage) {
+			outcome.ErrorDetail = gatePreconditionDetail(candidate.BaseSHA, candidate.HeadSHA, span.StderrTail, triage)
 			outcome.PreconditionError = true
 		} else if gateCheckDeclarationError(span.StderrTail, triage) {
 			outcome.ErrorDetail = gateCheckDeclarationDetail(candidate.HeadSHA, span.StderrTail, triage)
@@ -2145,6 +2171,9 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 	watches := map[string][]string{}
 	if s.Root != "" && candidate.RunID != "" {
 		runDir := RunDir(s.Root, candidate.RunID)
+		if conflict := gateRecordBindingConflict(candidate, runDir); conflict != "" {
+			return nil, nil, nil, Externalf("gate record from another candidate binding: %s", conflict)
+		}
 		verdictPath := filepath.Join(runDir, GateVerdictRecord)
 		verdictExists := false
 		if raw, err := os.ReadFile(verdictPath); err == nil {

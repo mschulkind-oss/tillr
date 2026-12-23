@@ -215,11 +215,11 @@ func changeGateFace(args []string) int {
 
 	actual, err := exec.Command("git", "rev-parse", "HEAD").Output()
 	if err != nil {
-		return failJudge(err)
+		return failJudge(fmt.Errorf("HEAD could not be resolved: %v", err))
 	}
 	named, err := exec.Command("git", "rev-parse", *head+"^{commit}").Output()
 	if err != nil {
-		return failJudge(err)
+		return failJudge(fmt.Errorf("--head %s could not be resolved: %v", *head, err))
 	}
 	if string(actual) != string(named) {
 		return failJudge(errors.New("--head is not checked out"))

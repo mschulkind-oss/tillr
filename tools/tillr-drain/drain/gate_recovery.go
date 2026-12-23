@@ -542,7 +542,7 @@ func (s *ProcessSteps) GateWithBinary(ctx context.Context, candidate Candidate, 
 	env := append(s.forkRootEnv(), "PYTHONDONTWRITEBYTECODE=1")
 	if s.Root != "" {
 		runDir := RunDir(s.Root, candidate.RunID)
-		for _, name := range []string{GateVerdictRecord, GateSpansFile, GateFastVerdictFile, GateChecksFile, filepath.Join("change-logs", GateChecksFile)} {
+		for _, name := range []string{GateVerdictRecord, GatePlanRecord, GateSpansFile, GateFastVerdictFile, GateChecksFile, filepath.Join("change-logs", GateChecksFile)} {
 			if err := os.Remove(filepath.Join(runDir, name)); err != nil && !os.IsNotExist(err) {
 				return GateOutcome{}, Externalf("clearing preceding gate measurements: %v", err)
 			}

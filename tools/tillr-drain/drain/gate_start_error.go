@@ -33,6 +33,9 @@ func (s *ProcessSteps) gateErrorTriage(candidate Candidate) string {
 	if err != nil {
 		return ""
 	}
+	if gateRecordBindingConflict(candidate, runDir) != "" {
+		return ""
+	}
 	var parts []string
 	for _, c := range v.Checks {
 		if c.LogRef == "" {

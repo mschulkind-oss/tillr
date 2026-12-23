@@ -303,3 +303,22 @@ func gateCheckDeclarationError(stderr, triage string) bool {
 func gateCheckDeclarationDetail(headSHA, stderr, triage string) string {
 	return gatespans.GateCheckDeclarationDetail(headSHA, stderr, triage)
 }
+
+func gatePreconditionError(stderr, triage string) bool {
+	return gatespans.GatePreconditionError(stderr, triage)
+}
+func gatePreconditionDetail(baseSHA, headSHA, stderr, triage string) string {
+	return gatespans.GatePreconditionDetail(baseSHA, headSHA, stderr, triage)
+}
+
+// detachedGateDoneMatches reports whether a gate.done.json record was written for exactly
+// candidate's (RunID, BaseSHA, HeadSHA) binding. A record from another pair must never
+// supply candidate's exit code.
+func detachedGateDoneMatches(d detachedGateDone, candidate Candidate) bool {
+	return d.RunID == candidate.RunID && d.BaseSHA == candidate.BaseSHA && d.HeadSHA == candidate.HeadSHA
+}
+
+// gateRecordBindingConflict wraps gatespans.RecordBindingConflict for candidate's binding.
+func gateRecordBindingConflict(candidate Candidate, runDir string) string {
+	return gatespans.RecordBindingConflict(runDir, candidate.BaseSHA, candidate.HeadSHA, candidate.Worktree)
+}
