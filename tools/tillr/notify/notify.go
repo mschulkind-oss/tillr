@@ -48,6 +48,7 @@ const (
 // Notification topics named in Section 4.2 of the scheduling and notifications design.
 const (
 	TopicQueueChanged   = "queue.changed"
+	TopicWhaleDuty      = "whale.duty.changed"
 	TopicAgentSlotFreed = "agent.slot-freed"
 	TopicBackendChanged = "backend.changed"
 	TopicRunAssigned    = "run.assigned"

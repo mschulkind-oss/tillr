@@ -180,6 +180,14 @@ func (t *Tx) Exec(query string, args ...any) (sql.Result, error) {
 	return res, nil
 }
 
+// ExecNoWake runs one statement inside this transaction without marking the
+// transaction as a queue change. Use it only when the rows written are observed
+// through an event appended in the same transaction, or are bookkeeping no
+// wake-hint subscriber schedules work from.
+func (t *Tx) ExecNoWake(query string, args ...any) (sql.Result, error) {
+	return t.tx.ExecContext(t.ctx, query, args...)
+}
+
 // Query runs one query inside this transaction.
 func (t *Tx) Query(query string, args ...any) (*sql.Rows, error) {
 	return t.tx.QueryContext(t.ctx, query, args...)

@@ -166,6 +166,9 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				signalWake(tn.wake)
 			case notify.TopicDocsChanged:
 				l.signalSyncWake()
+			case notify.TopicWhaleDuty:
+				// Addressed foreground waiters consume this topic. The drain's own
+				// delivery records must not turn back into a scheduling pass.
 			case notify.TopicItemEnded, notify.TopicAgentSlotFreed:
 				if frame.Topic == notify.TopicItemEnded {
 					l.signalGateWake()

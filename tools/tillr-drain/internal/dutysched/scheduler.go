@@ -108,7 +108,7 @@ func Evaluate(ctx context.Context, s *store.Store, in Input, deliver Deliver) (O
 		if !in.LastProgress.IsZero() {
 			lastProgress = in.LastProgress.UnixMilli()
 		}
-		_, err = tx.Exec(`INSERT INTO whale_duties
+		_, err = tx.ExecNoWake(`INSERT INTO whale_duties
           (responsibility,responder,cadence_ms,grace_ms,completion,last_progress,last_decision,pressure,oldest_actionable_subject,updated_at)
           VALUES (?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(responsibility) DO UPDATE SET

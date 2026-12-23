@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
 	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -61,6 +62,10 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "origin"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"
+	case dutysched.EventDutyDecided, dutysched.EventDutyDelivered:
+		// Whale duty records are advisory and dispatch nothing; they must not
+		// keep an idle loop from staying idle.
+		return objectType == "whale-duty"
 	default:
 		return false
 	}

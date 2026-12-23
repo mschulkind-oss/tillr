@@ -244,6 +244,7 @@ func TestObservationEventsDoNotPublishQueueWakeHints(t *testing.T) {
 		{"drain.running-without-run-cleared", eventPayloadPeek{}},
 		{"drain.invariant-alert", eventPayloadPeek{}},
 		{"drain.invariant-alert-cleared", eventPayloadPeek{}},
+		{"whale.duty.decided", eventPayloadPeek{}},
 	}
 	for _, tc := range suppressed {
 		t.Run("suppressed/"+tc.kind, func(t *testing.T) {
@@ -259,6 +260,7 @@ func TestObservationEventsDoNotPublishQueueWakeHints(t *testing.T) {
 		topics []string
 	}{
 		{"drain.heavy-progress", eventPayloadPeek{Phase: "ended"}, []string{notify.TopicQueueChanged}},
+		{"whale.duty.delivered", eventPayloadPeek{}, []string{notify.TopicWhaleDuty}},
 		{"drain.loop-ended", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
 		{"drain.failure-observed", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},
 		{"drain.diagnosis-ticket-opened", eventPayloadPeek{}, []string{notify.TopicQueueChanged}},

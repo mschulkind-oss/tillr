@@ -188,6 +188,14 @@ func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 		// Relaying them as queue.changed makes the drain wake on its own status
 		// writes and can turn an idle held queue into a tight pass loop.
 		return nil
+	case "whale.duty.decided":
+		// Duty decisions are advisory bookkeeping and must not wake schedulers.
+		return nil
+	case "whale.duty.delivered":
+		// Foreground watch waiters consume addressed handoffs, but this topic is
+		// distinct from queue.changed so the drain cannot wake itself.
+		return []string{notify.TopicWhaleDuty}
+
 	case "drain.heavy-progress":
 		// Only the proof ending changes what exclusive items can schedule; the
 		// stalled and progress ticks are observations like the rest above.
