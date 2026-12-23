@@ -156,7 +156,7 @@ Under [`D-TPF9`](#D-TPF9), `landDisabledTests` in [`tools/tillr-drain/drain/heav
 
 - Adds each newly failed selector (sorted, skipping selectors already listed), gates the commit through the ordinary fast gate, and lands it through [`tools/tillr-land`](../../tools/tillr-land/) under the landing identity read from Git config.
 - Marks the commit with subject `chore(gate): disable tests that failed the trunk proof of <short-sha>`, a body listing each selector and its first output line, trailer `Tillr-Disabled-By: trunk-proof <full-sha>`, and `landings` row `item_id` prefix `disable-main-<sha12>` (`DisableItemPrefix` in [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go); `run_id` `run-disable-<sha12>-<tip12>`, lane `disable`).
-- `refs/tillr/green` moves to the proved commit without waiting for the list commit; the list commit is proved by a later proof like any landing.
+- `refs/tillr/green` moves to the proved commit without waiting for the list commit. Because the list commit carries `Tillr-Disabled-By: trunk-proof`, heavy proof scheduling skips it as a standalone tip ([Trunk-proof quarantine commit anti-cascade guard](./trunk-proof-quarantine-cascade.md)); it is proved once a subsequent non-quarantine landing moves trunk past it.
 
 ### 3.4 Re-enabling a test: the one-run repair gate
 
@@ -220,7 +220,7 @@ Verified at `2127d3a570d1f25943697907ca7d3230364b2ff6`.
 | `DisableItemPrefix` | `disable-main-` | [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go) | Synthetic `item_id` prefix for disabling-commit rows in `landings` |
 | `DisabledRepairPrefix` | `repair-disabled-` | [`tools/tillr-item/item/sync_disabled.go`](../../tools/tillr-item/item/sync_disabled.go) | Prefix for repair items queued by `tillr item sync` |
 | Per-test output slice cap | `40` lines / `3,000` bytes per test; `30,000` bytes per proof | [`tools/tillr-drain/internal/gatespans/heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go) | Bound on per-test failure evidence attached to a repair job |
-| Disabled-list trailer | `Tillr-Disabled-By: trunk-proof <full-sha>` | [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go) | Distinguishes proof-landed list commits from hand edits |
+| Disabled-list trailer | `Tillr-Disabled-By: trunk-proof <full-sha>` | `heavy.DisableTrailer` in [`tools/tillr-drain/heavy/heavy.go`](../../tools/tillr-drain/heavy/heavy.go), emitted by [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go) | Distinguishes proof-landed list commits from hand edits and suppresses self-triggering heavy proofs ([anti-cascade guard](./trunk-proof-quarantine-cascade.md)) |
 
 ---
 

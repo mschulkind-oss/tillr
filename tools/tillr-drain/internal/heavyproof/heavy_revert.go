@@ -1,3 +1,4 @@
+// Architecture and invariants: docs/reference/trunk-proof-quarantine-cascade.md
 package heavyproof
 
 import (

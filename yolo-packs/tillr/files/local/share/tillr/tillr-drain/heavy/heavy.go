@@ -1,3 +1,5 @@
+// Architecture and invariants: docs/reference/trunk-proof-quarantine-cascade.md
+
 // Package heavy re-exports github.com/mschulkind-oss/tillr/heavy for existing tillr-drain callers.
 package heavy
 

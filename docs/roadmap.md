@@ -1015,13 +1015,16 @@ person who did not need to be asked.
   spawning `--tillr-gate-supervisor` with `cmd.Dir = candidate.Worktree` (`dga1`, zero
   open-question waits).
 
-- [Prevent heavy trunk proof from self-triggering cascading quarantine commits](design/trunk-proof-quarantine-cascade.md)
-  ([build plan](design/trunk-proof-quarantine-cascade-plan.md)): skips trunk tips carrying the
-  `Tillr-Disabled-By: trunk-proof` trailer in heavy proof scheduling (`heavycadence.CheckDue`,
-  `heavycadence.ShouldRun`, and `HeavyRunner.RunAttempt`) and refuses cascading quarantine commits
-  or `fixer-main-*` filings in `Loop.landDisabledTests` when `run.TipSHA` already carries that
-  trailer, using a recorded commit fact with no cooldown, timer, or counter (`tpqc1`, zero
-  open-question waits).
+- [Trunk-proof quarantine commit anti-cascade guard](reference/trunk-proof-quarantine-cascade.md):
+  built on `main` (`d116175c` under designer's decisions
+  [`D-TPQC1`](reference/trunk-proof-quarantine-cascade.md#D-TPQC1)–[`D-TPQC4`](reference/trunk-proof-quarantine-cascade.md#D-TPQC4),
+  which the owner may overturn) and graduated to `CURRENT`. Reads the
+  `Tillr-Disabled-By: trunk-proof` Git commit trailer through shared
+  `heavy.IsTrunkProofDisableCommit` to skip quarantine tips in heavy proof scheduling
+  (`heavycadence.CheckDue`, `heavycadence.ShouldRun`, and `HeavyRunner.RunAttempt`) and refuse
+  cascading disable commits or `fixer-main-*` filings in `Loop.landDisabledTests` with no
+  cooldown, timer, or landing counter while continuing to prove manual edits to
+  `[gate] disabled_tests` normally.
 
 - [Restage or hold instead of looping on gate exit 4 (`--base` not ancestor of `--head`)](reference/gate-non-ancestor-precondition.md):
   built on `main` (`5f367f4d`, `29c5d590` under designer's decisions
