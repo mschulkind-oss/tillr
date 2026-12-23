@@ -2,7 +2,7 @@
 title: "External ticket bridge - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-20
+updated: 2026-12-23
 planning-actions: none
 depends-on:
   - external-ticket-bridge.md
@@ -17,7 +17,7 @@ vantage:
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`etb1` through `etb8`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-ETB1`](./external-ticket-bridge.md#D-ETB1)–[`D-ETB10`](./external-ticket-bridge.md#D-ETB10)) translating [§8 of the parent design](./external-ticket-bridge.md#8-how-this-lands); `etb7` and `etb8` translate the 2026-12-20 filed request and [§2.1](./external-ticket-bridge.md#21-machine-local-activation-in-tillrlocaltoml-d-etb10). Zero open questions block any task (`Waits on questions: none`).
 
-The four parts of [`D-ETB11`](./external-ticket-bridge.md#D-ETB11) (manual ticket linking, a harness-neutral `tillr-bridge` check, a Claude Code hook and a Pi hook) are not tasks here. Each is its own item, designed and planned on its own ([§4.5 of the parent design](./external-ticket-bridge.md#45-manual-ticket-linking-and-harness-enforcement-are-four-separate-parts-d-etb11)).
+The four parts of [`D-ETB11`](./external-ticket-bridge.md#D-ETB11) (manual ticket linking; Parts 2–4 deferred by owner ruling [`D-ETB13`](./external-ticket-bridge.md#D-ETB13)) and the [`D-ETB14`](./external-ticket-bridge.md#D-ETB14) outbound internal-ID exclusion / Flapboard guard work are not tasks here. Each executes as its own item ([§4.2](./external-ticket-bridge.md#42-outbound-lifecycle-sync-d-etb5-d-etb14) and [§4.5 of the parent design](./external-ticket-bridge.md#45-manual-ticket-linking-and-harness-enforcement-are-four-separate-parts-d-etb11)).
 
 ## Shared repository and architecture constraints
 
