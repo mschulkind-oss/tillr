@@ -38,7 +38,7 @@ changes it becomes work.
 **Start at:** [OQ-PR10](#OQ-PR10).
 
 **Needs your ruling:** [OQ-PR10](#OQ-PR10) (plus the designer's decisions `D-PR1` to
-`D-PR5` in [the ledger](#decision-ledger), which the owner may overturn). [OQ-PR6](#OQ-PR6),
+`D-PR6` in [the ledger](#decision-ledger), which the owner may overturn). [OQ-PR6](#OQ-PR6),
 [OQ-PR7](#OQ-PR7), and [OQ-PR9](#OQ-PR9) were settled on 2026-12-07; [OQ-PR11](#OQ-PR11),
 [OQ-PR15](#OQ-PR15), [OQ-PR16](#OQ-PR16), and [OQ-PR18](#OQ-PR18) on 2026-12-09; and
 [OQ-PR19](#OQ-PR19) on 2026-12-19.
@@ -177,13 +177,13 @@ turning off `[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`)
 and planner rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
 ([per-step question holds](../reference/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
 `d1d56756`, `99bdb8cb`). The Built column still names the settled work that is not yet
-complete; only [OQ-PR10](#OQ-PR10) waits for a new owner ruling (beyond syncing
-[`docs/reference/gate-check-rules.md`](../reference/gate-check-rules.md) to name the `sh`/`awk`
-check files alongside `tools/gate/provenance.go`).
+complete; only [OQ-PR10](#OQ-PR10) waits for a new owner ruling. The companion plan's provenance
+gate task is retired because [`docs/reference/gate-check-rules.md`](../reference/gate-check-rules.md)
+now names the live `sh`/`awk` check files alongside `tools/gate/provenance.go`.
 
 ## Decision Ledger
 
-`D-PR1` to `D-PR5` are designer's decisions, and the owner may overturn any of them.
+`D-PR1` to `D-PR6` are designer's decisions, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -213,3 +213,4 @@ check files alongside `tools/gate/provenance.go`).
 | D-PR3 | **Designer's decision; the owner may overturn this.** A gate check refuses an unquoted "ruled" row, a question closed without a dated quotation of the owner's words, and a false "Needs your ruling: None", on added lines only. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go) and [`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json); fast check migrated to [`tools/gate/provenance.sh`](../../tools/gate/provenance.sh) and [`tools/gate/provenance.awk`](../../tools/gate/provenance.awk) in `fb8301ab`, `91d695b5` without building `repo-gate`) |
 | D-PR4 | **Designer's decision; the owner may overturn this.** Where two audits rate a decision differently, this review uses the higher rating. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (applied in [Section 2](#2-questions-for-the-owner)) |
 | <a id="D-PR5"></a>[`D-PR5`](#D-PR5) | **Designer's decision; the owner may overturn this.** Retire companion-plan task `retire-prose-rewrite-setting` (`item-tillr-decision-provenance-review-retire-prose-rewrite-setting`) from active dispatch in [`decision-provenance-review-plan.md`](./decision-provenance-review-plan.md#task-retire-prose-rewrite-setting-turn-off-prose-rewrite-in-tillrtoml) via `- **Cancelled by ruling:**` because criterion `c1` already landed on trunk in `b21feee7` (`chore: turn off prose rewrite in .tillr.toml`, removing `[prose]` / `rewrite = true` from [`.tillr.toml`](../../.tillr.toml) so `settings.Prose` in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go), `type Prose struct{ Rewrite bool }`, defaults `Rewrite` to `false`), leaving [`tools/tillr-item/item/prose_rewrite.go`](../../tools/tillr-item/item/prose_rewrite.go), [`tools/tillr-item/item/prose_rewrite_test.go`](../../tools/tillr-item/item/prose_rewrite_test.go), and [`tools/tillr-drain/internal/docintake/prose_rewrite.go`](../../tools/tillr-drain/internal/docintake/prose_rewrite.go) intact until [`tillr-queue-mirrors-designs.md`](../design/tillr-queue-mirrors-designs.md) Slice 5 deletes legacy HTML block support. **Rejected:** leaving `retire-prose-rewrite-setting` uncancelled under `## Tasks`, which re-queues a no-op build whenever the store syncs fresh, or deleting the `### Task retire-prose-rewrite-setting` heading, which drops the task's identity from the plan. | 2026-12-22 | [OQ-PR14](#OQ-PR14), [companion plan](./decision-provenance-review-plan.md#task-retire-prose-rewrite-setting-turn-off-prose-rewrite-in-tillrtoml) | Yes (applied in [companion plan](./decision-provenance-review-plan.md#task-retire-prose-rewrite-setting-turn-off-prose-rewrite-in-tillrtoml); underlying `.tillr.toml` removal landed in `b21feee7`) |
+| <a id="D-PR6"></a>[`D-PR6`](#D-PR6) | **Designer's decision; the owner may overturn this.** Retire companion-plan task `provenance-gate-check` from active dispatch after the D-PR3 gate, fast `sh`/`awk` implementation, tests, and reference-document sync have all landed; keep the task heading and mark it `Cancelled by ruling` so sync retains its identity without re-queuing a no-op build. **Rejected:** continuing to describe `docs/reference/gate-check-rules.md` as unbuilt after it names the live check, or deleting the task heading and losing its plan identity. | 2026-12-22 | [`provenance-gate-check`](./decision-provenance-review-plan.md#task-provenance-gate-check-add-the-d-pr3-decision-provenance-change-check-to-toolsgate) | Yes (`19520522` completed the reference sync) |
