@@ -3,7 +3,7 @@ title: "Build plan: replay drain recovery at controlled boundaries"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-14
-next: "Run bounded fresh schedule exploration under a separately declared manifest."
+next: "Restore drain/dst_delivery_test.go and its schedule-selector wiring in rc1, then run bounded fresh schedule exploration under a separately declared manifest."
 depends-on:
   - ./drain-deterministic-simulation.md
 tags: [tillr, correctness]
@@ -657,13 +657,26 @@ that limitation. Never report a clean bounded run as proof for all schedules.
 
 **Commit:** `test(drain): fuzz enabled recovery turn selections`
 
-**Build state (2026-12-15 UTC):** Task 7 is integrated. The fixed schedule target selects among
-six real adapter families, retains resolved actions for direct saved-case replay, and exposes
-opt-in reduction. No confirmed defect was found in the retained seed run, so no promotion file or
-empty corpus placeholder was added. The fixed command
+**Build state (2026-12-15 UTC):** Task 7 is integrated (`a85713ed`). The fixed schedule target
+selected among six real adapter families, retained resolved actions for direct saved-case replay,
+and exposed opt-in reduction. No confirmed defect was found in the retained seed run, so no
+promotion file or empty corpus placeholder was added. The fixed command
 `go -C tools/tillr-drain test ./drain -run 'TestDST' -count=1 -parallel=1` passed, as did the
 `internal/dst` suite, `TestArchitecture`, `just pack-sync`, and `go run -C tools/tillr ./cmd/pack-sync-check`.
 Fresh bounded exploration remains separate from the fixed gate and from these fixed-seed results.
+
+**Build state update (2026-12-23):** Commit `bd2ffa38` (removing the unrelated `bin/pi-forks`
+fork-delivery subsystem) accidentally deleted `tools/tillr-drain/drain/dst_delivery_test.go`
+(originally landed in `93870586`) and stripped categories 4 (`delivery`) and 5
+(`claim-other-run-successor`) plus three seeds from `tools/tillr-drain/drain/dst_schedule_fuzz_test.go`;
+`afad3e48` and `fe5ac9ed` subsequently removed `TestDSTScheduleSelectionRejectsNoAlternative` and
+retired `TestDSTScheduleExploresEnabledOrder` in `tools/tillr-drain/retired-tests.json`. Confirmed
+at `1956ca82` by `rg -l 'replayDelivery|TestDSTDelivery' tools/tillr-drain` returning no matches,
+leaving only four schedule families and six seeds in `dst_schedule_fuzz_test.go`. Restoring
+`drain/dst_delivery_test.go` (reusing `fixtureWriteError` now located in
+`tools/tillr-drain/drain/git_helpers_test.go`) and its `dst_schedule_fuzz_test.go` wiring is
+assigned to
+[Task rc1](../tasks/reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules).
 
 ## Mutation evidence
 

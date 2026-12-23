@@ -13,7 +13,8 @@ tags: [tillr, reliability, testing]
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
 **Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at
-`3dcb4c0e459b94d0822ebb9b7b89a59430f1984e` (2026-12-22).
+`3dcb4c0e459b94d0822ebb9b7b89a59430f1984e` (2026-12-22) and
+`1956ca827d4926f795d8517e7b413c41db59412f` (2026-12-23).
 
 This plan covers work left open by the campaign. It does not repeat the repairs and fixed
 replay infrastructure that the campaign already records as landed. It also treats mechanisms
@@ -52,17 +53,58 @@ observation, uncontrolled divergence, stale fixture or abandoned reachability as
 Do not add a new driver or duplicate harness: repair the smallest shared seam or a specific
 adapter where a retained case fails.
 
+**Designer ruling (2026-12-23, answering `conflict-run-item-tasks-reliability-campaign-rc1-a4-n1`;
+subject to owner overturn):** [Task 4](../design/drain-deterministic-simulation-plan.md#task-4-control-delivery-clock-and-competing-examiners)
+(`tools/tillr-drain/drain/dst_delivery_test.go`, covering store-event wake/scan delivery,
+fallback timer fan-out, duplicate/stale `run.ResumeKind` history folding, and competing-examiner
+ownership) was landed in `93870586` under the owner-approved
+[`OQ-DST1`](../design/drain-deterministic-simulation.md#OQ-DST1) boundaries and wired
+into `tools/tillr-drain/drain/dst_schedule_fuzz_test.go` in `a85713ed`. It had no dependency on
+the `bin/pi-forks` fork-delivery subsystem, but `bd2ffa38` accidentally deleted
+`tools/tillr-drain/drain/dst_delivery_test.go` and stripped the `delivery` and
+`claim-other-run-successor` categories (and their three seeds) from `dst_schedule_fuzz_test.go`;
+`afad3e48` and `fe5ac9ed` then removed `TestDSTScheduleSelectionRejectsNoAlternative` and retired
+`TestDSTScheduleExploresEnabledOrder` in `tools/tillr-drain/retired-tests.json`. Restoring that
+previously landed adapter and its schedule-selector wiring is in scope for `rc1` and does not
+violate the no-new-driver boundary:
+
+1. Restore `tools/tillr-drain/drain/dst_delivery_test.go` from `a85713ed` per
+   [Task 4](../design/drain-deterministic-simulation-plan.md#task-4-control-delivery-clock-and-competing-examiners),
+   reusing `fixtureWriteError` from `tools/tillr-drain/drain/git_helpers_test.go` rather than
+   redeclaring it, and reconciling any current-tree behavioral drift (such as `dst.ReplayAgainst`
+   checking `ctx.Err()` after `Start`) while preserving all seven fixed cases (`scan-before-wake`,
+   `wake-before-scan`, `fallback`, `duplicate-resume`, `stale-resume`, `same-run-successor`,
+   `other-run-successor`), their safety checks, and negative controls.
+2. Restore the `delivery` (category 4) and `claim-other-run-successor` (category 5) categories,
+   the three removed seeds (`{4, 0, 1}`, `{4, 1, 0, 1}`, `{5, 1, 0}`), runtime/manifest/reducer
+   dispatch, `TestDSTScheduleExploresEnabledOrder`, and
+   `TestDSTScheduleSelectionRejectsNoAlternative` in
+   `tools/tillr-drain/drain/dst_schedule_fuzz_test.go`, and remove the mistaken
+   `TestDSTScheduleExploresEnabledOrder` entry from `tools/tillr-drain/retired-tests.json`.
+3. Run `just pack-sync tillr-drain` so the mirrored files under
+   `yolo-packs/tillr/files/local/share/tillr/tillr-drain/` stay synchronized.
+
 - **After:** none
 - **Seat:** `build`
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** The fixed receipt, hook, delivery, collection and owner cases replay from clean fixtures;
-    each adapter checks safety immediately and its bounded recovery outcome.
-  - **c2:** Every retained case names its source revision, fixture version, action schedule, real
-    dependencies and observed exclusions; no helper, timeout or malformed archive is counted
-    as a product pass.
-  - **c3:** The relevant shared-driver, adapter, architecture and pack-mirror focused checks pass, and
-    any confirmed defect is a separate retained regression before repair.
+  - **c1:** `tools/tillr-drain/drain/dst_delivery_test.go` and its `dst_schedule_fuzz_test.go`
+    categories, seeds and selection tests are restored (with the mistaken
+    `TestDSTScheduleExploresEnabledOrder` entry removed from
+    `tools/tillr-drain/retired-tests.json`); all fixed receipt, hook, delivery, collection and
+    owner cases replay from clean fixtures, and each adapter checks safety immediately and its
+    bounded recovery outcome.
+  - **c2:** Every retained case in the replay record names its own source revision, fixture
+    version, complete exact resolved action sequence (no truncated ellipses or ambiguous
+    multi-case groupings), real dependencies and observed exclusions; skipped env-gated replay
+    loaders (`TILLR_DST_CASE` / `TILLR_DST_REDUCE_CASE`), zero-match `TestDSTSavedCases` globs,
+    helpers, timeouts and malformed archives are not counted as product passes.
+  - **c3:** The relevant shared-driver (`internal/dst`), fixed adapter
+    (`TestResumeRestartAfterLandingReceipt`, `TestHookCompletionRestartAfterMove`,
+    `TestHookCompletionReplayControls`, `TestDST*`, `FuzzDSTSchedule` seeds), architecture
+    (`TestArchitecture`), sibling-build (`TestSiblingBuildInputsCoverEveryChildProgram`) and
+    pack-mirror (`pack-sync-check`) focused checks pass, and any confirmed defect is a separate
+    retained regression before repair.
 
 ### Task rc2: Run bounded fresh schedule exploration
 

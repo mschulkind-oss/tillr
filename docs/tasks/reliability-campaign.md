@@ -208,14 +208,27 @@ where applicable. Keep consumer-specific behavior distinct from Core guarantees.
 
 ### B5: Shared deterministic simulation and replay
 
-**Shared replay and fixed schedules integrated; fresh exploration remains bounded work.** The owner approved the
+**Shared replay and four fixed adapters currently in tree; delivery adapter restoration assigned to rc1; fresh exploration remains bounded work.** The owner approved the
 [controlled boundaries](../design/drain-deterministic-simulation.md#decision-ledger) on
 2026-12-14. At `30145d6f2`, [Task 1](../design/drain-deterministic-simulation-plan.md#task-1-fixed-git-receipt-replay)
 is in the tree. The [Task 2](../design/drain-deterministic-simulation-plan.md#task-2-preserve-failures-and-check-bounded-recovery)
 archive and bounded recovery checks landed in `58a637f77`. They retain the first difference
 between runs even when a repaired implementation continues past it. Tasks 3 through 6 added
-fixed hook, delivery, collection and owner schedules. Task 7 adds stable schedule selection,
-resolved-case replay, saved-case checks and opt-in reduction over those real adapters.
+fixed hook (`e1decd31`), delivery (`93870586`), collection (`9e6e427b`) and owner (`05134a09`)
+schedules. Task 7 (`a85713ed`) added stable schedule selection, resolved-case replay,
+saved-case checks and opt-in reduction over those real adapters.
+
+**Current-tree reconciliation (2026-12-23):** Commit `bd2ffa38` (removing the unrelated
+`bin/pi-forks` fork-delivery subsystem) accidentally deleted
+`tools/tillr-drain/drain/dst_delivery_test.go` and removed the `delivery` and
+`claim-other-run-successor` categories (and three seeds) from
+`tools/tillr-drain/drain/dst_schedule_fuzz_test.go`; `afad3e48` and `fe5ac9ed` then removed
+`TestDSTScheduleSelectionRejectsNoAlternative` and retired `TestDSTScheduleExploresEnabledOrder`
+in `tools/tillr-drain/retired-tests.json`. Confirmed at `1956ca82` by
+`rg -l 'replayDelivery|TestDSTDelivery|scan-before-wake|wake-before-scan|same-run-successor' tools/tillr-drain`
+returning no matches. [Task rc1](./reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules)
+restores `dst_delivery_test.go`, its schedule-selector wiring and selection tests, and clears
+the mistaken retirement entry before re-proving all five fixed adapters.
 
 On 2026-12-15 UTC, focused tests at `d6f6aca03` passed. To select the two receipt tests:
 
