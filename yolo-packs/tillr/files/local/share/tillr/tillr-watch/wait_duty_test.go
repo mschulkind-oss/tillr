@@ -14,10 +14,18 @@ import (
 )
 
 func TestWatchWaitDeliversAddressedWhaleDutyThroughForegroundCursor(t *testing.T) {
+	t.Run("relay-hint", func(t *testing.T) { checkDutyThroughForegroundCursor(t) })
+	// --no-notify means no wake hint ever arrives, so the handoff is only
+	// delivered if the foreground waiter recovers from the missed hint itself.
+	t.Run("missed-hint", func(t *testing.T) { checkDutyThroughForegroundCursor(t, "--no-notify") })
+}
+
+func checkDutyThroughForegroundCursor(t *testing.T, extra ...string) {
 	s, rules := fixture(t, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	args := []string{"wait", "--store", s.Path(), "--root", filepath.Dir(s.Path()), "--rules", rules, "--no-shipped-rules", "--no-reminders"}
+	args = append(args, extra...)
 	var out, stderr bytes.Buffer
 	call := func(want int, more ...string) {
 		t.Helper()
@@ -48,7 +56,7 @@ func TestWatchWaitDeliversAddressedWhaleDutyThroughForegroundCursor(t *testing.T
 	case <-idle:
 	case r := <-done:
 		t.Fatalf("wait failed to attach: %+v", r)
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("wait did not become idle")
 	}
 	const handoff = `{"decision":"escalate","recipient":"foreground","completion":"a named repair owns the gap","payload":{"responsibility":"trunk-roll","oldest_subject":"tip-123","count":1}}`
@@ -64,7 +72,7 @@ func TestWatchWaitDeliversAddressedWhaleDutyThroughForegroundCursor(t *testing.T
 	var received result
 	select {
 	case received = <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("wait did not wake for duty handoff")
 	}
 	cursor := strconv.FormatInt(seq, 10)

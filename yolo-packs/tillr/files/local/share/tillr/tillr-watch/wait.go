@@ -111,6 +111,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			minNotifyInterval: defaultMinNotifyInterval,
 			onCoalesce:        onCoalesce,
 			onRelayProgress:   onRelayProgress,
+			recheck:           foregroundRecheck(opts.owner),
 		})
 		if err != nil {
 			return record.ExitExternal, err
@@ -386,6 +387,15 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		}
 		printed, tick = current, reason == timerWake
 	}
+}
+
+// foregroundRecheck is the missed-hint recheck period for the foreground
+// waiter, whose addressed duty handoffs must not wait for a dropped hint.
+func foregroundRecheck(owner string) time.Duration {
+	if owner == defaultStoreOwner {
+		return missedHintRecheck
+	}
+	return 0
 }
 
 func hasTimeTriggeredRule(rules []watch.Rule) bool {

@@ -28,6 +28,9 @@ const (
 	defaultMinNotifyInterval = 500 * time.Millisecond
 	defaultMaxNotifyCooldown = 5 * time.Second
 	notifyCooldownMultiplier = 19
+	// missedHintRecheck bounds how long a foreground waiter can sleep on a
+	// wake hint the publisher dropped (publishers give up after 5 ms).
+	missedHintRecheck = time.Second
 )
 
 var (
@@ -130,6 +133,9 @@ const (
 	notifyWake
 	timerWake
 	deadlineWake
+	// recheckWake is a missed-hint recheck: it is not a timer tick, so it runs
+	// the change detection without the tick-only reminder and follow markers.
+	recheckWake
 )
 
 type notifyWakeOptions struct {
@@ -139,6 +145,9 @@ type notifyWakeOptions struct {
 	minNotifyInterval time.Duration
 	onCoalesce        func() func()
 	onRelayProgress   func(bool, notify.Frame)
+	// recheck, when positive, wakes the waiter at that period even if no hint
+	// arrived, so a dropped hint cannot strand the waiter.
+	recheck time.Duration
 }
 
 type notifyWakeSource struct {
@@ -146,6 +155,8 @@ type notifyWakeSource struct {
 	autoStart         bool
 	ticks             <-chan time.Time
 	stopTicker        func()
+	recheck           <-chan time.Time
+	stopRecheck       func()
 	wakes             chan struct{}
 	minNotifyInterval time.Duration
 	onCoalesce        func() func()
@@ -192,6 +203,11 @@ func watchNotify(ctx context.Context, storePath string, opts notifyWakeOptions) 
 		onCoalesce:        opts.onCoalesce,
 		onRelayProgress:   opts.onRelayProgress,
 		relayParentCtx:    context.WithoutCancel(ctx),
+	}
+	if opts.recheck > 0 {
+		rt := time.NewTicker(opts.recheck)
+		s.recheck = rt.C
+		s.stopRecheck = rt.Stop
 	}
 	if opts.noNotify {
 		return s, nil
@@ -427,6 +443,8 @@ func (s *notifyWakeSource) next(ctx context.Context, deadline <-chan time.Time) 
 			return deadlineWake, nil
 		case <-s.ticks:
 			return timerWake, nil
+		case <-s.recheck:
+			return recheckWake, nil
 		case <-s.wakes:
 			if s.minNotifyInterval > 0 && !s.lastNotifyWake.IsZero() {
 				if rem := time.Until(s.cooldownUntil); rem > 0 {
@@ -485,6 +503,9 @@ func (s *notifyWakeSource) close() {
 	}
 	if s.stopTicker != nil {
 		s.stopTicker()
+	}
+	if s.stopRecheck != nil {
+		s.stopRecheck()
 	}
 }
 
