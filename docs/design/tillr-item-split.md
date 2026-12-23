@@ -13,7 +13,7 @@ depends-on:
 vantage:
   status-chip: true
 design-audit:
-  content-sha256: "154ebc593dfe45aee7314ec1b14b82bd1ee7a02711686fbdec77075458ecedc5"
+  content-sha256: "429ed9ffae51af827dbeccdc54336f46ef40b35e6d7e2159ef666f83a011b038"
   open-oqs:
     - OQ-EMS3
     - OQ-SP4
