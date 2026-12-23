@@ -265,6 +265,13 @@ func TestReopenRampUpCompletionHandoffRespectsInFlightProbe(t *testing.T) {
 	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/two-step@v1.json"), `{"name":"two-step","version":1,"stages":[{"id":"first","kind":"agent","seat":"build","access":"read_only"},{"id":"second","kind":"agent","seat":"build","access":"write"}],"edges":[{"from_node":"first","to_node":"second"}]}`+"\n")
 	runGit(t, f.root, "add", "config/tillr/workflows/two-step@v1.json")
 	runGit(t, f.root, "commit", "-qm", "add two-step workflow")
+	// The fake stager does not move checkouts when the workflow commit advances
+	// trunk. Match the dispatch base before exercising the completion handoff.
+	for _, lane := range l.cfg.Lanes {
+		if err := l.resetLane(ctx, lane); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET workflow='two-step@v1', seat='build' WHERE item_id='item-a'`); err != nil {
 			return err
