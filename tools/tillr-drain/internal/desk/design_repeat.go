@@ -373,3 +373,31 @@ func ConflictAnswerDigestOf(r *store.Reader, c item.Conflict, blockRevision, sta
 		Generation:      DesignRetryGenerationOf(retries, c.ItemID, c.ConflictID, runIDs),
 	}), nil
 }
+
+// DesignDigestRepeatOf answers the earlier unanswered design run whose recorded input digest
+// the item's latest conflict run repeats. Equal non-empty digests mean the design seat was
+// given the same inputs both times. The digest carries the design-retry generation, so a retry
+// or an input change between the two runs makes the digests differ and releases the hold.
+// Marks with an empty digest (legacy records) never repeat. marks are one conflict's marks,
+// oldest first.
+func DesignDigestRepeatOf(marks []DesignUnanswered, itemID string) (string, bool) {
+	var own []DesignUnanswered
+	for _, m := range marks {
+		if m.ItemID == itemID {
+			own = append(own, m)
+		}
+	}
+	if len(own) < 2 {
+		return "", false
+	}
+	latest := own[len(own)-1]
+	if latest.InputDigest == "" {
+		return "", false
+	}
+	for i := len(own) - 2; i >= 0; i-- {
+		if own[i].RunID != latest.RunID && own[i].InputDigest == latest.InputDigest {
+			return own[i].RunID, true
+		}
+	}
+	return "", false
+}

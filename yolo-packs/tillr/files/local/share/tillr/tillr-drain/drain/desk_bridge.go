@@ -136,3 +136,9 @@ func designRunsOf(r *store.Reader, itemID string) (map[string]bool, error) {
 func triageConflictRemedy(r *store.Reader, itemID string) string {
 	return desk.TriageConflictRemedy(r, itemID)
 }
+
+// designDigestRepeatOf answers the earlier unanswered design run whose input digest the latest
+// conflict run repeats (desk.DesignDigestRepeatOf).
+func designDigestRepeatOf(marks []designUnanswered, itemID string) (string, bool) {
+	return desk.DesignDigestRepeatOf(marks, itemID)
+}

@@ -117,6 +117,12 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			d.Seat, d.DeferredBy = "design", backend
 			break
 		}
+		if move == nil {
+			if prior, repeat := designDigestRepeatHold(p, row.ItemID, c.ConflictID); repeat {
+				d.Seat, d.Reason, d.DeferredBy = "whale", ReasonConflictWhale, prior
+				break
+			}
+		}
 		origin := designContinuationWork(c, p.DesignHistory[c.DesignRunID])
 		interrupted := false
 		if origin != nil {
@@ -2100,4 +2106,19 @@ func closeStaleExaminationTx(tx *store.Tx, laneID, runID string, at time.Time) e
 		return err
 	}
 	return appendEffect(tx, laneReleasedKind, runID, laneReleased{LaneID: laneID, Cause: laneReleaseExamined}, at)
+}
+
+// designDigestRepeatHold reads the conflict's unanswered marks and answers designDigestRepeatOf
+// for it. A store that cannot be read holds nothing.
+func designDigestRepeatHold(p *planner, itemID, conflictID string) (string, bool) {
+	var marks []designUnanswered
+	_ = p.WithReader(func(r *store.Reader) error {
+		all, err := readDesignUnanswered(r)
+		if err != nil {
+			return err
+		}
+		marks = conflictDesignMarks(all[conflictID], conflictID)
+		return nil
+	})
+	return designDigestRepeatOf(marks, itemID)
 }

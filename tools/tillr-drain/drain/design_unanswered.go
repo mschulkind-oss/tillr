@@ -125,8 +125,8 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					if refusal.Detail != "" {
 						f.Feedback = "\n\n" + refusal.Detail
 					}
-					f.RepeatOf, _ = designRepeatOf(itemDesignMarks(marks, id), designUnanswered{RunID: f.RunID, Cause: f.Cause, Key: f.Key})
 				}
+				f.RepeatOf, _ = designRepeatOf(itemDesignMarks(marks, id), designUnanswered{RunID: f.RunID, Cause: f.Cause, Key: f.Key})
 				if pin, err := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+c.DesignRunID+"^{commit}"); err == nil {
 					if pin = strings.TrimSpace(pin); pin != "" && pin != f.Base {
 						f.Head = pin
