@@ -2,7 +2,7 @@
 title: "Adaptive model routing and prompt-cache preservation: implementation plan seed"
 status: draft
 stage: DESIGN
-updated: 2026-12-09
+updated: 2026-12-23
 depends-on:
   - adaptive-model-routing-and-cache-preservation.md#OQ-AMR1
   - adaptive-model-routing-and-cache-preservation.md#OQ-AMR2
@@ -18,7 +18,7 @@ vantage:
 
 **Design:** [`adaptive-model-routing-and-cache-preservation.md`](./adaptive-model-routing-and-cache-preservation.md) (the design wins on all behavior; no design decision is made here).
 
-This file is a **seed**, not a build hand-off. Five engineering defaults ([`D-AMR1`](./adaptive-model-routing-and-cache-preservation.md#D-AMR1)–[`D-AMR5`](./adaptive-model-routing-and-cache-preservation.md#D-AMR5)) are settled by the designer (overturnable by the owner). Once [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) through [`OQ-AMR3`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) are ruled and the design moves to `status: accepted` / `stage: DECIDED`, a planner should survey the live tree at that commit and replace these seed notes with ordered build slices.
+This file is a **seed**, not a build hand-off. Six engineering defaults ([`D-AMR1`](./adaptive-model-routing-and-cache-preservation.md#D-AMR1)–[`D-AMR6`](./adaptive-model-routing-and-cache-preservation.md#D-AMR6)) are settled by the designer (overturnable by the owner). Once [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) through [`OQ-AMR3`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR3) are ruled and the design moves to `status: accepted` / `stage: DECIDED`, a planner should survey the live tree at that commit and replace these seed notes with ordered build slices.
 
 ---
 
@@ -32,8 +32,8 @@ This file is a **seed**, not a build hand-off. Five engineering defaults ([`D-AM
 
 ### Attempt-based builder cascade (blocked on [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1))
 
-- **Policy schema and validation:** Inspect `Policy` in [`tools/tillr-drain/internal/policy/policy.go`](../../tools/tillr-drain/internal/policy/policy.go) and `Policy.CheckEscalate` in [`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go). If [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) approves Option A, validate optional `seat_cascades` (max `3` rungs, monotonic `from_attempt`, no duplicate backends) while keeping `OBSTACLE: seat` routed to `design`.
-- **Retry circuit breaker:** Check interaction with the per-item retry circuit breaker in [`drain-quota-burn-and-scope-controls.md`](./drain-quota-burn-and-scope-controls.md#6-control-4-per-item-retry-circuit-breaker-and-dialect-aware-liveness) before planning.
+- **Policy schema and validation:** Inspect `Policy` in [`tools/tillr-drain/internal/policy/policy.go`](../../tools/tillr-drain/internal/policy/policy.go) and `Policy.CheckEscalate` in [`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go). If [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) approves `seat_cascades` (Option A), validate optional `seat_cascades` (max `3` rungs, monotonic `from_attempt`, no duplicate backends) while keeping `OBSTACLE: seat` routed to `design` and `Policy.CheckEscalate` rejecting legacy `Policy.Escalate` lists.
+- **Retry circuit breaker and converging `build -> tricky` (`TILLR-340`, [`D-AMR6`](./adaptive-model-routing-and-cache-preservation.md#D-AMR6)):** Inspect `EvaluateCircuitBreaker` and `ReadCircuitBreakerStatesForItems` in [`tools/tillr-drain/internal/runhistory/repeated_ending.go`](../../tools/tillr-drain/internal/runhistory/repeated_ending.go), `circuitBreakerTripped` in [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go), `rebindWorkThenJudgeSeat` in [`tools/tillr-drain/internal/planner/work_seat.go`](../../tools/tillr-drain/internal/planner/work_seat.go), and `RefusalPayload` (`VerifyFeedback`, `FailingChecks`) in [`tools/tillr-drain/internal/planner/hooks.go`](../../tools/tillr-drain/internal/planner/hooks.go). If [`OQ-AMR1`](./adaptive-model-routing-and-cache-preservation.md#OQ-AMR1) approves converging `build -> tricky` promotion (Option A, B, or C), add deterministic per-attempt convergence comparison and unit tests in `tools/tillr-drain` covering converging escalation versus non-converging halt while preserving `DefaultCircuitBreakerMaxTokens` (`15_000_000`).
 
 ### Cross-family critique and mechanical-lane guardrails ([`D-AMR4`](./adaptive-model-routing-and-cache-preservation.md#D-AMR4), [`D-AMR5`](./adaptive-model-routing-and-cache-preservation.md#D-AMR5))
 
