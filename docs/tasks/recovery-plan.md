@@ -62,9 +62,9 @@ capacity repair now carries this fresh evidence; no worker was signaled.
 | Clear ten matching infrastructure-repeat faults | Two retries accepted; eight design paths returned to loop settlement | Helped |
 | Replay continuation acceptance tests | All three still fail | Failed |
 | Reconcile stale settlement receipts | Completed output still retained; two repair workers resumed | Unresolved |
-| Bound focused replays and select ephemeral scratch | Local suites pass; first normal roll failed unrelated drain fixtures, tracked by `item-request-c7eb666883` | Not deployed |
+| Bound focused replays and select ephemeral scratch | Local suites pass; initial roll failures remain tracked by `item-request-c7eb666883` | Deployed |
 | Replay normal roll on successor trunk | Exposed a new Git-worktree prerequisite in focused replays and an undeclared scratch-cleanup import | Failed |
-| Remove that prerequisite and declare the import | Standalone replay, classifier, selection, and architecture regression tests pass | Awaiting normal roll |
+| Remove that prerequisite and declare the import | Regression tests and normal roll pass; installed build matches `63d8a1f2` | Passed |
 
 ## Root Causes (Verified vs. Suspected)
 
@@ -139,10 +139,19 @@ capacity repair now carries this fresh evidence; no worker was signaled.
    - [x] Before: `/tmp` 99% used; focused replays bypassed the existing heavy-run slot.
    - [x] Local proof: regression tests fail without slot acquisition and ephemeral
      parent selection; full `gatespans`, gate root, and gate library tests pass.
-   - [ ] After: normal roll and restart adopt the fix; retired-loop scratch has
-     no process references and `/tmp` has headroom. Preserve all live worker paths.
-   - Repairs: bound focused replays before scratch allocation, honor the shared
-     ephemeral storage policy, and retain existing lifetime supervision and cleanup.
+   - [x] After: normal roll and restart adopt the fix; retired-loop scratch has
+     no process references and `/tmp` has headroom. All live worker paths preserved.
+   - At 11:59 PM EST on 2026-12-22, `just tillr-roll --no-request` and
+     `just tillr-restart` succeeded. `go version -m` reported installed drain
+     revision `63d8a1f2`, matching HEAD, with `vcs.modified=false`. Keeper and loop
+     PIDs were 539029 and 539048; Observatory GET `/` returned HTTP 200.
+   - `df -h /tmp` improved from 99% used, 122 MiB free to 7% used, 7.3 GiB free.
+     PID 3009581 was absent. A `/proc` scan of command arguments, environment,
+     memory maps, cwd, executable, root and open FDs found no references to its
+     scratch. No matching directories remained; this worker deleted none.
+   - The live statusline still showed 0/10 lanes, 161 queued, 521 blocked, a
+     12-hour red trunk and three alarms. Emergency disk recovery is not full drain
+     recovery. Independent review and the earlier batches remain open.
 
 ## Evaluation Protocol & Stop Rules
 
