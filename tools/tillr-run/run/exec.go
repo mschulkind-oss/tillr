@@ -689,7 +689,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(env, "TILLR_SEAT="+req.Seat)
 	}
 	if req.RunID != "" {
-		runLoopDir := filepath.Join(filepath.Dir(root), "loop", req.RunID)
+		runLoopBase := filepath.Dir(root)
+		if callerRepoRoot := lookupEnvValue(callerEnv, "TILLR_REPO_ROOT"); callerRepoRoot != "" {
+			if abs, err := filepath.Abs(callerRepoRoot); err == nil {
+				callerRepoRoot = abs
+			}
+			runLoopBase = filepath.Join(callerRepoRoot, ".tillr")
+		}
+		runLoopDir := filepath.Join(runLoopBase, "loop", req.RunID)
 		env = append(env, "TILLR_OUTPUTS_DIR="+filepath.Join(runLoopDir, "artifacts"))
 		if inputs := filepath.Join(runLoopDir, "inputs.json"); statIsFile(inputs) {
 			env = append(env, "TILLR_INPUTS_FILE="+inputs)
