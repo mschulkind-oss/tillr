@@ -68,8 +68,8 @@ type BoundarySpec struct {
 	// bracket straddles one of those is not convicted of it (loopPlaces.worktree). Empty names no
 	// lane root, and then nothing is excused by it.
 	LaneRoot string
-	// LanePoolRoot optionally names an explicit Tier-2 warm lane worktree pool root
-	// (e.g. from [pool] tier2_dir). When empty, TakeBoundary derives the default Tier-2
+	// LanePoolRoot optionally names an explicit Tier-2 warm lane worktree pool root.
+	// When empty, TakeBoundary derives the default Tier-2
 	// lane pool root from TILLR_SCRATCH_DIR or LaneRoot.
 	LanePoolRoot string
 }

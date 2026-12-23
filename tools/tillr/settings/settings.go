@@ -236,15 +236,12 @@ type Settings struct {
 	Storage             Storage
 }
 
-// Pool configures Tier-2 warm lane worktree pooling, selective clean exclusions,
-// and lockfile-hash-gated dependency sync ([pool] in .tillr.toml).
+// Pool configures per-item lane worktree reuse: selective clean exclusions,
+// lockfile-hash-gated dependency sync, and shared dependency links ([pool] in .tillr.toml).
 type Pool struct {
-	Enabled       bool
-	EnabledSet    bool
 	PreservePaths []string
 	Lockfiles     []string
 	DepsSyncCmd   []string
-	Tier2Dir      string
 	SharedDeps    []SharedDependency
 }
 
@@ -257,16 +254,7 @@ type SharedDependency struct {
 
 // DefaultPool returns the safe defaults used when [pool] is absent.
 func DefaultPool() Pool {
-	return Pool{Enabled: true}
-}
-
-// EffectiveEnabled reports whether warm lane worktree pooling is active.
-// A zero-value Pool (EnabledSet == false) defaults to enabled.
-func (p Pool) EffectiveEnabled() bool {
-	if !p.EnabledSet {
-		return true
-	}
-	return p.Enabled
+	return Pool{}
 }
 
 // DefaultHookTimeoutSeconds is the default per-command timeout when [hooks] timeout_seconds is unset.
@@ -1638,11 +1626,8 @@ func (s Settings) StartupLine() string {
 	if s.Hooks.Enabled() {
 		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
 	}
-	if s.Pool.EnabledSet || len(s.Pool.PreservePaths) > 0 || len(s.Pool.Lockfiles) > 0 || len(s.Pool.DepsSyncCmd) > 0 || s.Pool.Tier2Dir != "" || len(s.Pool.SharedDeps) > 0 {
-		line += fmt.Sprintf(" pool.enabled=%t pool.preserve_paths=%d pool.lockfiles=%d pool.deps_sync_cmd=%d pool.shared_deps=%d", s.Pool.Enabled, len(s.Pool.PreservePaths), len(s.Pool.Lockfiles), len(s.Pool.DepsSyncCmd), len(s.Pool.SharedDeps))
-		if s.Pool.Tier2Dir != "" {
-			line += fmt.Sprintf(" pool.tier2_dir=%s", strconv.Quote(s.Pool.Tier2Dir))
-		}
+	if len(s.Pool.PreservePaths) > 0 || len(s.Pool.Lockfiles) > 0 || len(s.Pool.DepsSyncCmd) > 0 || len(s.Pool.SharedDeps) > 0 {
+		line += fmt.Sprintf(" pool.preserve_paths=%d pool.lockfiles=%d pool.deps_sync_cmd=%d pool.shared_deps=%d", len(s.Pool.PreservePaths), len(s.Pool.Lockfiles), len(s.Pool.DepsSyncCmd), len(s.Pool.SharedDeps))
 	}
 	return line
 }
@@ -2582,13 +2567,6 @@ func parsePool(path string, values map[string]any) (Pool, error) {
 		val := values[key]
 		full := "pool." + key
 		switch key {
-		case "enabled":
-			b, ok := val.(bool)
-			if !ok {
-				return Pool{}, fmt.Errorf("%s: %s: expected a boolean", path, full)
-			}
-			p.Enabled = b
-			p.EnabledSet = true
 		case "preserve_paths":
 			paths, err := parsePoolRelPaths(path, full, val)
 			if err != nil {
@@ -2607,12 +2585,6 @@ func parsePool(path string, values map[string]any) (Pool, error) {
 				return Pool{}, err
 			}
 			p.DepsSyncCmd = cmd
-		case "tier2_dir":
-			str, ok := val.(string)
-			if !ok || strings.ContainsRune(str, '\x00') {
-				return Pool{}, fmt.Errorf("%s: %s: expected a path string without NUL bytes", path, full)
-			}
-			p.Tier2Dir = strings.TrimSpace(str)
 		case "shared_deps":
 			deps, err := parseSharedDependencies(path, full, val)
 			if err != nil {
@@ -2620,7 +2592,7 @@ func parsePool(path string, values map[string]any) (Pool, error) {
 			}
 			p.SharedDeps = deps
 		default:
-			return Pool{}, fmt.Errorf("%s: %s: expected a known pool key (enabled, preserve_paths, lockfiles, deps_sync_cmd, tier2_dir or shared_deps)", path, full)
+			return Pool{}, fmt.Errorf("%s: %s: expected a known pool key (preserve_paths, lockfiles, deps_sync_cmd or shared_deps)", path, full)
 		}
 	}
 	return p, nil

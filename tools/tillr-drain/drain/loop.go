@@ -7500,7 +7500,7 @@ func (l *Loop) snapshot(ctx context.Context, targets, watched []string, opening 
 	if l.nonLanding {
 		return l.snapshotPlain(ctx, targets, watched, opening...)
 	}
-	spec := BoundarySpec{Repo: l.cfg.Root, Targets: targets, LaneRoot: l.cfg.LaneRoot, LanePoolRoot: l.postLandingSettings().Pool.Tier2Dir}
+	spec := BoundarySpec{Repo: l.cfg.Root, Targets: targets, LaneRoot: l.cfg.LaneRoot}
 	// Only the lanes this tick is not dispatching are watched. A lane whose own run is in
 	// flight writes in its own worktree, and a sibling bracket that watched it would convict
 	// the sibling's own work as a write into it.

@@ -51,7 +51,7 @@ const (
 	FallbackScratchSubdir = ".pool-detached"
 
 	// FallbackLanePoolSubdir is the directory name under LaneRoot used for the Tier-2
-	// warm lane worktree pool when neither [pool] tier2_dir nor TILLR_SCRATCH_DIR is set.
+	// warm lane worktree pool when neither TILLR_SCRATCH_DIR is set.
 	FallbackLanePoolSubdir = ".pool-lanes"
 )
 

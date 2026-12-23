@@ -15,10 +15,10 @@ func TestPoolDefaultsWhenOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if !got.Pool.Enabled || got.Pool.EnabledSet {
-		t.Fatalf("default Pool.Enabled = %v (set=%v), want true (set=false)", got.Pool.Enabled, got.Pool.EnabledSet)
+	if !reflect.DeepEqual(got.Pool, Pool{}) {
+		t.Fatalf("default Pool = %+v, want zero Pool", got.Pool)
 	}
-	if len(got.Pool.PreservePaths) != 0 || len(got.Pool.Lockfiles) != 0 || len(got.Pool.DepsSyncCmd) != 0 || got.Pool.Tier2Dir != "" || len(got.Pool.SharedDeps) != 0 {
+	if len(got.Pool.PreservePaths) != 0 || len(got.Pool.Lockfiles) != 0 || len(got.Pool.DepsSyncCmd) != 0 || len(got.Pool.SharedDeps) != 0 {
 		t.Fatalf("unexpected non-empty defaults: %+v", got.Pool)
 	}
 }
@@ -28,11 +28,9 @@ func TestPoolParsesValidConfig(t *testing.T) {
 	dir := t.TempDir()
 	tomlBody := `
 [pool]
-enabled = true
 preserve_paths = ["node_modules/", ".venv", "target", "node_modules"]
 lockfiles = ["package-lock.json", "uv.lock"]
 deps_sync_cmd = ["npm", "ci"]
-tier2_dir = "/work/tillr-scratch"
 `
 	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
 		t.Fatal(err)
@@ -40,9 +38,6 @@ tier2_dir = "/work/tillr-scratch"
 	got, err := Read(dir)
 	if err != nil {
 		t.Fatalf("Read: %v", err)
-	}
-	if !got.Pool.Enabled || !got.Pool.EnabledSet {
-		t.Fatalf("Pool.Enabled = %v (set=%v), want true (set=true)", got.Pool.Enabled, got.Pool.EnabledSet)
 	}
 	wantPreserve := []string{"node_modules", ".venv", "target"}
 	if !reflect.DeepEqual(got.Pool.PreservePaths, wantPreserve) {
@@ -55,9 +50,6 @@ tier2_dir = "/work/tillr-scratch"
 	wantCmd := []string{"npm", "ci"}
 	if !reflect.DeepEqual(got.Pool.DepsSyncCmd, wantCmd) {
 		t.Fatalf("DepsSyncCmd = %v, want %v", got.Pool.DepsSyncCmd, wantCmd)
-	}
-	if got.Pool.Tier2Dir != "/work/tillr-scratch" {
-		t.Fatalf("Tier2Dir = %q, want /work/tillr-scratch", got.Pool.Tier2Dir)
 	}
 
 	// ReadPool returns the same config.
@@ -103,7 +95,6 @@ func TestPoolDepsSyncCmdShellString(t *testing.T) {
 	dir := t.TempDir()
 	tomlBody := `
 [pool]
-enabled = false
 deps_sync_cmd = "npm ci && uv sync"
 `
 	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
@@ -112,9 +103,6 @@ deps_sync_cmd = "npm ci && uv sync"
 	p, err := ReadPool(dir)
 	if err != nil {
 		t.Fatalf("ReadPool: %v", err)
-	}
-	if p.Enabled || !p.EnabledSet {
-		t.Fatalf("Pool.Enabled = %v (set=%v), want false (set=true)", p.Enabled, p.EnabledSet)
 	}
 	want := []string{"sh", "-c", "npm ci && uv sync"}
 	if !reflect.DeepEqual(p.DepsSyncCmd, want) {
@@ -145,9 +133,14 @@ func TestPoolRejectsInvalidConfig(t *testing.T) {
 			wantErr: "pool.preserve_paths[0]",
 		},
 		{
-			name:    "bad enabled type",
-			toml:    "[pool]\nenabled = \"yes\"\n",
+			name:    "retired enabled key",
+			toml:    "[pool]\nenabled = true\n",
 			wantErr: "pool.enabled",
+		},
+		{
+			name:    "retired tier2_dir key",
+			toml:    "[pool]\ntier2_dir = \"/work/tillr-scratch\"\n",
+			wantErr: "pool.tier2_dir",
 		},
 		{
 			name:    "bad deps_sync_cmd type",
@@ -182,4 +175,38 @@ func TestPoolRejectsInvalidConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPoolStartupLineOmitsRetiredKeys(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if line := mustRead(t, dir).StartupLine(); strings.Contains(line, "pool.") {
+		t.Fatalf("StartupLine with no [pool] mentions pool: %s", line)
+	}
+	tomlBody := `
+[pool]
+preserve_paths = ["node_modules"]
+lockfiles = ["uv.lock"]
+deps_sync_cmd = ["uv", "sync"]
+shared_deps = []
+`
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line := mustRead(t, dir).StartupLine()
+	if strings.Contains(line, "pool.enabled") || strings.Contains(line, "pool.tier2_dir") {
+		t.Fatalf("StartupLine still names retired pool keys: %s", line)
+	}
+	if !strings.Contains(line, "pool.preserve_paths=1 pool.lockfiles=1 pool.deps_sync_cmd=2 pool.shared_deps=0") {
+		t.Fatalf("StartupLine missing live pool counts: %s", line)
+	}
+}
+
+func mustRead(t *testing.T, dir string) Settings {
+	t.Helper()
+	s, err := Read(dir)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	return s
 }
