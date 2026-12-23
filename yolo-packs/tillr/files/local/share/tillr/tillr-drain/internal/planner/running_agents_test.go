@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,7 @@ func TestCollectActiveAgentPoolsReleasesIntakePausedTimedOutLandingCall(t *testi
 	const abandonedRun = "run-item-abandoned-land"
 	const handoffItem = "item-clean-handoff"
 	const handoffRun = "run-item-clean-handoff"
+	const handoffNextRun = "run-item-clean-handoff-next"
 	liveRuns := map[string]bool{}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for i := 1; i <= 4; i++ {
@@ -194,9 +196,11 @@ func TestCollectActiveAgentPoolsReleasesIntakePausedTimedOutLandingCall(t *testi
 		t.Fatalf("abandoned timed-out run %s still holds an ordinary berth", abandonedRun)
 	}
 
-	ordinary = collect(t, map[string]*PendingWork{handoffItem: workFor(handoffItem, handoffRun)})
-	if _, held := ordinary[handoffRun]; !held {
-		t.Fatalf("genuine clean-exit handoff %s lost its fifth ordinary berth", handoffRun)
+	// The clean handoff's decision names the next stage's run, which has no runs row
+	// yet. A decision that still names the exited run is a ghost and holds no berth.
+	ordinary = collect(t, map[string]*PendingWork{handoffItem: workFor(handoffItem, handoffNextRun)})
+	if _, held := ordinary[handoffNextRun]; !held {
+		t.Fatalf("genuine clean-exit handoff %s lost its fifth ordinary berth", handoffNextRun)
 	}
 	if len(ordinary) != 5 {
 		t.Fatalf("genuine clean-exit handoff changed ordinary occupancy to %d, want 5", len(ordinary))
@@ -352,4 +356,138 @@ func TestCollectActiveAgentPoolsHoldsNoBerthForUnleasedItemBehindMilestoneCutoff
 	t.Run("cutoff cleared", func(t *testing.T) {
 		check(t, map[string]bool{"item-ahead": true, "item-cutoff": true, "item-behind": true, "item-behind-leased": true})
 	})
+}
+
+// TestUnleasedPendingWorkGhostBerthsReleasedInPoolAccounting pins D-GUB1: no
+// unleased PendingWork entry holds an ordinary or express pool berth when its item
+// is held, condition-parked, paused, or its own run is terminal or has no live worker,
+// whether the entry is ready or not. A fresh unheld ready continuation whose next
+// run has no runs row yet keeps its berth.
+func TestUnleasedPendingWorkGhostBerthsReleasedInPoolAccounting(t *testing.T) {
+	prevPaused := pausedPendingWorkFn
+	RegisterPausedPendingWork(func(_ *store.Reader, w *PendingWork) (bool, error) {
+		return strings.HasSuffix(w.Decision.ItemID, "paused-ready"), nil
+	})
+	t.Cleanup(func() { pausedPendingWorkFn = prevPaused })
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	const (
+		stateNone    = ""
+		stateExited  = run.StateExited
+		stateRunning = run.StateRunning
+	)
+	cases := []struct {
+		itemID   string
+		express  bool
+		waiting  string // items.waiting_on JSON, blocked when non-empty
+		blocked  bool
+		question bool // open design question wait for the item
+		condWait bool // active outside condition wait for the item
+		ready    bool
+		runState string // stateNone means no runs row yet
+		pid      int64  // runner_pid for a running row
+		wantHold bool
+	}{
+		{itemID: "item-design-owner-exited", waiting: `{"waiter":"owner","reason":"owner answer"}`, blocked: true, runState: stateExited, wantHold: false},
+		{itemID: "item-design-design-question-ready", waiting: `{"waiter":"design","reason":"OQ-GUB1"}`, blocked: true, question: true, ready: true, wantHold: false},
+		{itemID: "item-design-design-noquestion-ready", waiting: `{"waiter":"design","reason":"no question"}`, blocked: true, ready: true, wantHold: true},
+		{itemID: "item-condition-ready", condWait: true, ready: true, wantHold: false},
+		{itemID: "item-condition-exited", condWait: true, runState: stateExited, wantHold: false},
+		{itemID: "item-terminal-ready", ready: true, runState: stateExited, wantHold: false},
+		{itemID: "item-dead-runner-ready", ready: true, runState: stateRunning, pid: 0, wantHold: false},
+		{itemID: "item-paused-ready", ready: true, wantHold: false},
+		{itemID: "item-fresh-ready", ready: true, wantHold: true},
+		{itemID: "item-express-owner-exited", express: true, waiting: `{"waiter":"owner","reason":"owner answer"}`, blocked: true, runState: stateExited, wantHold: false},
+		{itemID: "item-express-condition-ready", express: true, condWait: true, ready: true, wantHold: false},
+		{itemID: "item-express-terminal-ready", express: true, ready: true, runState: stateExited, wantHold: false},
+		{itemID: "item-express-dead-runner-ready", express: true, ready: true, runState: stateRunning, pid: 0, wantHold: false},
+		{itemID: "item-express-paused-ready", express: true, ready: true, wantHold: false},
+		{itemID: "item-express-fresh-ready", express: true, ready: true, wantHold: true},
+	}
+	runIDOf := func(itemID string) string { return "run-" + itemID + "-a1-n1" }
+	works := map[string]*PendingWork{}
+	expressByID := map[string]bool{}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, tc := range cases {
+			exp := 0
+			if tc.express {
+				exp = 1
+				expressByID[tc.itemID] = true
+			}
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES(?, ?, 'in-queue', 'build', ?, ?)`, tc.itemID, tc.itemID, exp, nowMS); err != nil {
+				return err
+			}
+			if tc.blocked {
+				if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on=? WHERE item_id=?`, tc.waiting, tc.itemID); err != nil {
+					return err
+				}
+			}
+			if tc.question {
+				if _, err := tx.Exec(`INSERT INTO item_question_waits(item_id, ref_key, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason, source) VALUES(?, 'OQ-GUB1', 'docs/design/ghost.md', 'OQ-GUB1', '', '', '', 'needs owner answer', 'state')`, tc.itemID); err != nil {
+					return err
+				}
+			}
+			if tc.condWait {
+				if _, err := tx.Exec(`INSERT INTO item_condition_waits(item_id, condition_key, reason, source, held_run_id, created_at) VALUES(?, 'cond-gub1', 'waiting', 'request', '', ?)`, tc.itemID, now.Format(time.RFC3339)); err != nil {
+					return err
+				}
+			}
+			if tc.runState != stateNone {
+				if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at, machine_state, runner_pid, runner_start) VALUES(?, ?, 'agy-build', 'build', ?, 'running', ?, 0, 'running', ?, '')`, runIDOf(tc.itemID), tc.itemID, tc.itemID, nowMS-1000, tc.pid); err != nil {
+					return err
+				}
+				if tc.runState == stateExited {
+					if _, err := tx.Exec(`UPDATE runs SET state=?, exit_code=0, end_cause=?, finished_at=? WHERE run_id=?`, stateExited, run.EndNormalExit, nowMS, runIDOf(tc.itemID)); err != nil {
+						return err
+					}
+				}
+			}
+			works[tc.itemID] = &PendingWork{Ready: tc.ready, Decision: Decision{
+				ItemID: tc.itemID, LaneID: tc.itemID, Seat: "build",
+				Workflow: &flowgraph.Workflow{
+					Name: "build-review", Version: 1,
+					Stages: []flowgraph.WorkflowStage{{ID: "build", Seat: "build", Access: "write"}, {ID: "review", Seat: "review", Access: "read"}},
+					Edges:  []flowgraph.WorkflowEdge{{From: "build", To: "review"}},
+				},
+				RunRequest: &run.Request{ItemID: tc.itemID, RunID: runIDOf(tc.itemID), Backend: "agy-build", Seat: "build"},
+			}}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var ordinary, express map[string]string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var rErr error
+		ordinary, _, rErr = CollectActiveAgentPools(r, now, works, nil, expressByID, map[string]bool{})
+		if rErr != nil {
+			return rErr
+		}
+		express, rErr = CollectActiveExpressAgents(r, now, works, nil, expressByID, map[string]bool{})
+		return rErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		pool, got := ordinary, false
+		if tc.express {
+			pool = express
+		}
+		_, got = pool[runIDOf(tc.itemID)]
+		if got != tc.wantHold {
+			name := "ordinary"
+			if tc.express {
+				name = "express"
+			}
+			t.Errorf("%s %s pool berth held = %v, want %v", tc.itemID, name, got, tc.wantHold)
+		}
+	}
 }
