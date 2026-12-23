@@ -97,6 +97,7 @@ type WhyRow struct {
 	ItemID           string               `json:"item_id"`
 	Kind             string               `json:"kind,omitempty"`
 	Title            string               `json:"title"`
+	RoadmapMilestone string               `json:"roadmap_milestone,omitempty"`
 	FiledBy          string               `json:"filed_by,omitempty"`
 	RequestWords     string               `json:"request_words,omitempty"`
 	CitedDecisions   []item.CitedDecision `json:"cited_decisions,omitempty"`

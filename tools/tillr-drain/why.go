@@ -552,7 +552,17 @@ func formatWhyProcessPriority(p *drain.ProcessPrioritySummary) string {
 	)
 }
 
+// whyRowLabel is the item's table label: its id and title, with the roadmap milestone in
+// brackets when the item carries one. The five-column table keeps its geometry (D-UC28).
 func whyRowLabel(row drain.WhyRow) string {
+	label := whyRowBaseLabel(row)
+	if milestone := strings.Join(strings.Fields(row.RoadmapMilestone), " "); milestone != "" {
+		return label + " [" + milestone + "]"
+	}
+	return label
+}
+
+func whyRowBaseLabel(row drain.WhyRow) string {
 	title := strings.Join(strings.Fields(row.Title), " ")
 	if row.SplitPart == nil {
 		if title != "" {

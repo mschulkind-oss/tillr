@@ -1060,7 +1060,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		} else if ok {
 			class, where, mover = c, w, m
 		}
-		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
+		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, RoadmapMilestone: it.RoadmapMilestone, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
 		if _, post := holdcause.Stage(d.Reason); post && d.Action == ActionHold {
 			if row.Cause = d.Cause; row.Cause == nil {
 				row.CauseNote = "no cause statement"
