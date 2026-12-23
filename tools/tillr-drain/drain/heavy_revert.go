@@ -363,17 +363,78 @@ func (l *Loop) fixerQuarantinedAtTip(ctx context.Context, r *store.Reader, fixer
 	return false, rows.Err()
 }
 
-func (l *Loop) resolveFixersDisabledByQuarantine(ctx context.Context, disableCommit string, selectors []string) error {
-	if l.cfg.Store == "" || disableCommit == "" || len(selectors) == 0 {
-		return nil
+// quarantineReasonPrefix opens the closing receipt reason that resolveFixersDisabledByQuarantine
+// writes. quarantineClosed reads it back, so a quarantine closure is told apart from a fix.
+const quarantineReasonPrefix = "quarantine at "
+
+// repairDisabledJob is an open repair-disabled-* job and its recorded criteria text.
+type repairDisabledJob struct {
+	id, text string
+}
+
+// openRepairDisabledJobs returns every open repair-disabled-* job in item order.
+func openRepairDisabledJobs(r *store.Reader, def definition.Definition) ([]repairDisabledJob, error) {
+	rows, err := r.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'repair-disabled-%' AND c.criterion_id='trunk-green' ORDER BY i.item_id`)
+	if err != nil {
+		return nil, err
 	}
-	disabled := make(map[string]bool, len(selectors))
-	for _, selector := range selectors {
-		if strings.HasPrefix(selector, goTestPrefix) {
-			disabled[selector] = true
+	defer rows.Close()
+	var out []repairDisabledJob
+	for rows.Next() {
+		var id, state, text string
+		if err := rows.Scan(&id, &state, &text); err != nil {
+			return nil, err
+		}
+		if finishedState(def, state) {
+			continue
+		}
+		out = append(out, repairDisabledJob{id: id, text: text})
+	}
+	return out, rows.Err()
+}
+
+// coveringRepairJobs names each open repair job that keeps at least one of checks under
+// repair. Together the named jobs cover the checks that a quarantine disabled across one
+// or several landings.
+func coveringRepairJobs(jobs []repairDisabledJob, checks []string) []string {
+	var ids []string
+	for _, job := range jobs {
+		recorded := fixer.FixerRecordedChecks(job.text)
+		for _, check := range checks {
+			if mechanicjob.Covers(job.text, check) || slices.Contains(recorded, check) {
+				ids = append(ids, job.id)
+				break
+			}
 		}
 	}
-	if len(disabled) == 0 {
+	return ids
+}
+
+// resolveFixersDisabledByQuarantine closes each open trunk fixer whose recorded go-test
+// checks are all disabled by the list as it stands at disableCommit, when at least one of
+// them is newly listed by this quarantine. Coverage is judged over the whole list, not only
+// the new entries, so a fixer whose checks were disabled across several quarantine commits
+// closes when the last of them lands. The receipt names every check it covers and each open
+// repair-disabled job that keeps them under repair. A quarantined
+// check is neither green nor blocking, so this records no fixer-proved event and writes no
+// trunk-repair.json; closing the fixer is what releases its waiters (repairedTrunkWaiter).
+func (l *Loop) resolveFixersDisabledByQuarantine(ctx context.Context, disableCommit string, list disabledtests.List, added []disabledtests.Entry) error {
+	if l.cfg.Store == "" || disableCommit == "" || len(added) == 0 {
+		return nil
+	}
+	disabled := make(map[string]bool, len(list.Disabled))
+	for _, entry := range list.Disabled {
+		if strings.HasPrefix(entry.Selector, goTestPrefix) {
+			disabled[entry.Selector] = true
+		}
+	}
+	newly := make(map[string]bool, len(added))
+	for _, entry := range added {
+		if strings.HasPrefix(entry.Selector, goTestPrefix) {
+			newly[entry.Selector] = true
+		}
+	}
+	if len(newly) == 0 {
 		return nil
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
@@ -387,11 +448,17 @@ func (l *Loop) resolveFixersDisabledByQuarantine(ctx context.Context, disableCom
 		if err != nil {
 			return err
 		}
+		repairs, err := openRepairDisabledJobs(tx.Reader(), declared.Parsed)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green'`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		type closing struct{ id, reason string }
+		var closings []closing
 		for rows.Next() {
 			var id, state, text string
 			if err := rows.Scan(&id, &state, &text); err != nil {
@@ -404,22 +471,33 @@ func (l *Loop) resolveFixersDisabledByQuarantine(ctx context.Context, disableCom
 			if len(checks) == 0 {
 				continue
 			}
-			allDisabled := true
+			covered, touched := true, false
 			for _, check := range checks {
 				if !strings.HasPrefix(check, goTestPrefix) || !disabled[check] {
-					allDisabled = false
+					covered = false
 					break
 				}
+				touched = touched || newly[check]
 			}
-			if !allDisabled {
+			if !covered || !touched {
 				continue
 			}
-			reason := "quarantine at " + disableCommit + " disabled every blocking test; the repair-disabled job remains open"
-			if _, err := item.SetStateWithReceipt(ctx, tx, id, StateResolvedElsewhere, at, item.MoveReceipt{Reason: reason, By: Utility, ResolvesVia: "commit:" + disableCommit}); err != nil {
+			reason := quarantineReasonPrefix + disableCommit + " disabled every check this job names (" + strings.Join(checks, ", ") + "); the job is covered by the quarantine"
+			if jobs := coveringRepairJobs(repairs, checks); len(jobs) > 0 {
+				reason += "; open repair-disabled job: " + strings.Join(jobs, ", ")
+			}
+			closings = append(closings, closing{id, reason})
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		for _, c := range closings {
+			if _, err := item.SetStateWithReceipt(ctx, tx, c.id, StateResolvedElsewhere, at, item.MoveReceipt{Reason: c.reason, By: Utility, ResolvesVia: "commit:" + disableCommit}); err != nil {
 				return err
 			}
 		}
-		return rows.Err()
+		return nil
 	})
 }
 
@@ -851,11 +929,7 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if landed.Result != LandLanded {
 		return fail("the lander answered %s", strings.TrimSpace(landed.Result+" "+landed.Reason+" "+strings.Join(landed.ConflictPaths, ", ")))
 	}
-	selectors := make([]string, 0, len(added))
-	for _, entry := range added {
-		selectors = append(selectors, entry.Selector)
-	}
-	if err := l.resolveFixersDisabledByQuarantine(ctx, landed.TrunkAfter, selectors); err != nil {
+	if err := l.resolveFixersDisabledByQuarantine(ctx, landed.TrunkAfter, next, added); err != nil {
 		return err
 	}
 	l.reportf("loop: heavy %s disabled %d failed tests and listed them in %s\n", shortSHA(run.TipSHA), len(added), shortSHA(landed.TrunkAfter))

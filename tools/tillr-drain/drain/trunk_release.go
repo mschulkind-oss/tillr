@@ -605,6 +605,21 @@ var releaseTrunkBeforeWrite func()
 // releaseTrunkHydratedRows is a test seam for the bounded blocked-row read.
 var releaseTrunkHydratedRows func(int)
 
+// quarantineClosed reports whether a finished item's closing receipt is a flake quarantine's
+// (resolveFixersDisabledByQuarantine). Such a closure releases the items waiting on it, but it
+// is not a landed fix: it records no trunk repair and no fixer-proved event.
+func quarantineClosed(r *store.Reader, itemID string) (bool, error) {
+	var reason string
+	err := r.QueryRow(`SELECT COALESCE(lifecycle_reason, '') FROM items WHERE item_id=?`, itemID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.HasPrefix(reason, quarantineReasonPrefix), nil
+}
+
 func trunkAcquittedWait(wait item.WaitingOn) bool {
 	fixer, ok := strings.CutPrefix(wait.Waiter, "item:")
 	return ok && IsTrunkFixer(fixer)
@@ -780,10 +795,16 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if blockerState == StateLanded || (!closedState(*declaredForClose, blockerState) && !finishedState(*declaredForClose, blockerState) && blockerState != "done") {
 				continue
 			}
-			if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {
-				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID, sha: fixSHA})
-			} else if strings.HasPrefix(blockerID, "defect-") || IsTrunkFixer(blockerID) {
-				preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID})
+			quarantined, qerr := quarantineClosed(r, blockerID)
+			if qerr != nil {
+				return qerr
+			}
+			if !quarantined {
+				if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(gctx, r, blockerID); cerr == nil && closedWithFix {
+					preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID, sha: fixSHA})
+				} else if strings.HasPrefix(blockerID, "defect-") || IsTrunkFixer(blockerID) {
+					preReleasedFixes = append(preReleasedFixes, landedTestFix{blockerID: blockerID})
+				}
 			}
 			if w.Candidate.RebasedFromHead != "" || l.isRunBusy(w.Decision.RunRequest.RunID) {
 				continue
@@ -852,6 +873,10 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 								effectiveBlocker = rep
 							}
 						}
+						quarantined, qerr := quarantineClosed(tx.Reader(), effectiveBlocker)
+						if qerr != nil {
+							return qerr
+						}
 						if landedID, berr := item.LandedBlocker(tx.Reader(), &item.WaitingOn{Waiter: "item:" + effectiveBlocker}); berr == nil && landedID != "" {
 							if testFixHeldWait(*wait) || defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) || pendingCandidates[id] != nil {
 								sha, _ := landedBlockerSHA(tx.Reader(), landedID)
@@ -860,12 +885,12 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 							if effectiveBlocker != blockerID && !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
 								receipt.WaitReleasedBlocker = landedID
 							}
-						} else if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(ctx, tx.Reader(), effectiveBlocker); cerr == nil && closedWithFix {
+						} else if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(ctx, tx.Reader(), effectiveBlocker); cerr == nil && closedWithFix && !quarantined {
 							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker, sha: fixSHA})
 							if !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
 								receipt.WaitReleasedBlocker = effectiveBlocker
 							}
-						} else if !disjoint && (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
+						} else if !quarantined && !disjoint && (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
 							landedFixes = append(landedFixes, landedTestFix{blockerID: effectiveBlocker})
 						}
 						if trunkAcquittedWait(*wait) && receipt.WaitReleasedBlocker == "" {
