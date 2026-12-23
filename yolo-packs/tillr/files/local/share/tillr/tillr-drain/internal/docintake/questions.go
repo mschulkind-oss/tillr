@@ -42,6 +42,9 @@ type VantageIndex = vantage.VantageIndex
 // QuestionAnswered is the one state that settles a question.
 const QuestionAnswered = vantage.QuestionAnswered
 
+// StageRoleReady is the stage role of a DECIDED (ready) design document.
+const StageRoleReady = vantage.StageRoleReady
+
 // IndexTimeout bounds the index command.
 const IndexTimeout = vantage.IndexTimeout
 
@@ -267,6 +270,17 @@ func (s *SavedVantageQuestions) Document(path string) (DocumentQuestions, error)
 		return present, err
 	}
 	return s.ensure().Document(path)
+}
+
+// StageRole reports the stage role of path from the saved index, like the live tree does.
+func (s *SavedVantageQuestions) StageRole(path string) (string, error) {
+	return s.ensure().StageRole(path)
+}
+
+// DesignUnansweredQuestions lists path's own and dependency-fragment unanswered questions
+// from the saved index.
+func (s *SavedVantageQuestions) DesignUnansweredQuestions(path string) ([]Question, error) {
+	return s.ensure().DesignUnansweredQuestions(path)
 }
 
 func (s *SavedVantageQuestions) Done(path string) (bool, error) {

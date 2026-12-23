@@ -9,6 +9,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/diagnosis"
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
@@ -147,6 +148,9 @@ type Pass struct {
 	// a freshly settled candidate plus active interactive requests that could
 	// contend for its lane) without scanning finished history or unrelated items.
 	ExamineItems map[string]bool `json:"-"`
+	// LiveQuestions, when set, answers why's question-state inspection (QuestionHoldState)
+	// from the live tree instead of a stale saved index. Not a caller-supplied pass field.
+	LiveQuestions docintake.QuestionSource `json:"-"`
 	// OwnerMigration permits only the deterministic conversion of a legacy owner report.
 	OwnerMigration bool `json:"-"`
 	// LoopHolds is the running loop's own in-memory holds (Loop.held), keyed by item, with

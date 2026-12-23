@@ -143,10 +143,19 @@ type WhyRow struct {
 	ReadyStepTransitions []readystephold.Transition `json:"ready_step_transitions,omitempty"`
 	// Cause is a post-run hold's cause statement; CauseNote says so when such a hold
 	// carries none (a hold recorded before cause statements existed).
-	Cause       *holdcause.Statement `json:"cause,omitempty"`
-	CauseNote   string               `json:"cause_note,omitempty"`
-	tableReason string
+	Cause     *holdcause.Statement `json:"cause,omitempty"`
+	CauseNote string               `json:"cause_note,omitempty"`
+	// QuestionHoldState separates a question hold whose Vantage OQs are still open from a
+	// stale hold on an already-DECIDED document whose OQs are settled. Empty for other rows.
+	QuestionHoldState string `json:"question_hold_state,omitempty"`
+	tableReason       string
 }
+
+// Question hold states for WhyRow.QuestionHoldState.
+const (
+	QuestionHoldLiveOpenOQ   = "live-open-oq"
+	QuestionHoldStaleDecided = "stale-decided-hold"
+)
 
 // CauseLine is the one-line cause of a post-run hold for the human table, or "" for a
 // row that is not one.

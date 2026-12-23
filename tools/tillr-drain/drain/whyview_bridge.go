@@ -7,6 +7,9 @@ import (
 const (
 	whyRunAwaitsRecovery = whyview.WhyRunAwaitsRecovery
 	whyDispatchDeclined  = whyview.WhyDispatchDeclined
+
+	QuestionHoldLiveOpenOQ   = whyview.QuestionHoldLiveOpenOQ
+	QuestionHoldStaleDecided = whyview.QuestionHoldStaleDecided
 )
 
 type (

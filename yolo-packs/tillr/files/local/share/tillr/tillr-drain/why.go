@@ -135,6 +135,11 @@ func whyFace(args []string) int {
 			if preloaded, savedSHA, _, ok := drain.LoadSavedQuestionsIndexAny(*root, nil, false); ok {
 				questions = preloaded
 				questionsIndexStatus = &drain.QuestionsIndexStatus{SavedTrunk: savedSHA, Trunk: sha, Stale: savedSHA != sha}
+				if savedSHA != sha {
+					// A stale saved index may still call a since-settled document open; the live
+					// tree (pure Go, no subprocess) answers hold classification instead.
+					tick.LiveQuestions = docquestions.NewTreeQuestions(*root)
+				}
 			}
 		}
 	}

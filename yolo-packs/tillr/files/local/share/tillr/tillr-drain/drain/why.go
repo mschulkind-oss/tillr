@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
@@ -1999,6 +2000,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		if err := applyQuestionHolds(r, tick.Root, questions, it, d, &row); err != nil {
 			return answer, readFailure(err)
 		}
+		applyQuestionHoldState(tick.LiveQuestions, questions, it, d, waiting, &row)
 		if it.DesignDoc != "" && len(noticesByDoc[it.DesignDoc]) > 0 {
 			row.DependencyNotices = noticesByDoc[it.DesignDoc]
 		}
@@ -3159,4 +3161,191 @@ func ConflictStateHandlers() map[string]escalation.HandlerRef {
 		"question": {Doc: "migrate the owner question onto the published question", Fn: (*Loop).migrateOwnerQuestions},
 		"answered": {Doc: "sync the answer block back onto the item", Fn: (*Loop).syncAnswerBlock},
 	}
+}
+
+// questionStateReader is the optional stage-role and unanswered-question inspection a
+// QuestionSource may offer beyond Document. The production sources offer it.
+type questionStateReader interface {
+	StageRole(path string) (string, error)
+	DesignUnansweredQuestions(path string) ([]docintake.Question, error)
+}
+
+// applyQuestionHoldState tells a question hold whose Vantage OQs are still open from a stale
+// hold on an already-DECIDED design document whose OQs are settled (D-WMS3 of the why
+// milestone and stale-hold design). It sets QuestionHoldState and the human annotations only;
+// the planner's Reason, Class, ClassSource and WaitingOn are never changed. liveSource is
+// preferred over questions when set. Icebox holds, diagnostic holds, unmarked prose waits and
+// anything it cannot read stay unclassified.
+func applyQuestionHoldState(liveSource, questions QuestionSource, it itemRow, d Decision, waiting *item.WaitingOn, row *WhyRow) {
+	if row == nil || d.Action != ActionHold {
+		return
+	}
+	switch d.Reason {
+	case ReasonIcebox, ReasonDesignDocMissing, ReasonQuestionsUnknown, ReasonQuestionRemoved:
+		return
+	}
+	if strings.HasPrefix(d.Reason, "icebox: ") || (waiting != nil && waiting.Reason == ReasonIcebox) {
+		return
+	}
+	src := liveSource
+	if src == nil {
+		src = questions
+	}
+	if src == nil {
+		return
+	}
+	switch {
+	case isQuestionHoldReason(d.Reason):
+		if !isDesignItemRow(it) && it.QuestionWaits != nil && proseOnlyQuestionRefs(d.QuestionRefs, it.QuestionWaits) {
+			return
+		}
+		decided, hasLive, ok := docDecidedZeroOQs(src, it)
+		switch {
+		case ok && decided:
+			markStaleDecided(row, d, waiting, it)
+		case (ok && hasLive) || d.QuestionID != "" || hasMarkedQuestionRef(d.QuestionRefs, it.QuestionWaits):
+			row.QuestionHoldState = QuestionHoldLiveOpenOQ
+		}
+	case d.Reason == ReasonBlocked && waiting != nil && waiting.Waiter == "owner" && waiting.Reason != ReasonIcebox && it.DesignDoc != "":
+		decided, hasLive, ok := docDecidedZeroOQs(src, it)
+		switch {
+		case ok && decided:
+			markStaleDecided(row, d, waiting, it)
+		case ok && hasLive:
+			row.QuestionHoldState = QuestionHoldLiveOpenOQ
+			row.SetTableReason(row.TableReason() + " [live open OQ]")
+		}
+	}
+}
+
+func isQuestionHoldReason(reason string) bool {
+	return reason == ReasonQuestionOpen || reason == ReasonQuestionBlocked || reason == ReasonQuestionBlockedExternal
+}
+
+// markStaleDecided annotates a stale DECIDED hold. The machine reason and class are kept; a
+// persisted owner hold gets a mover that keeps the "owner" prefix and names the release path.
+func markStaleDecided(row *WhyRow, d Decision, waiting *item.WaitingOn, it itemRow) {
+	row.QuestionHoldState = QuestionHoldStaleDecided
+	row.SetTableReason(row.TableReason() + " [stale hold: DECIDED, OQs settled]")
+	row.Why += " (stale hold: design doc is DECIDED with all OQs settled)"
+	if d.Reason == ReasonBlocked && waiting != nil {
+		if waiting.Source == item.DesignAuditWaitSource {
+			row.Mover = "owner (stale hold: run tillr-item sync to release)"
+		} else {
+			row.Mover = "owner (stale hold: doc is DECIDED with settled OQs; clear with tillr-item state " + it.ItemID + " in-queue)"
+		}
+	}
+}
+
+// docDecidedZeroOQs reads the item's design document. decided means it is DECIDED with no open
+// own or dependency-fragment OQ and no open recorded task wait. hasLive means an OQ is open.
+// ok is false when the document or any recorded ref cannot be read, so nothing is called stale.
+func docDecidedZeroOQs(src QuestionSource, it itemRow) (decided, hasLive, ok bool) {
+	if src == nil || it.DesignDoc == "" {
+		return false, false, false
+	}
+	present, err := src.Document(it.DesignDoc)
+	if err != nil || !present.Present {
+		return false, false, false
+	}
+	role := ""
+	var unanswered []docintake.Question
+	if insp, isInsp := src.(questionStateReader); isInsp {
+		if role, err = insp.StageRole(it.DesignDoc); err != nil {
+			return false, false, false
+		}
+		if unanswered, err = insp.DesignUnansweredQuestions(it.DesignDoc); err != nil {
+			return false, false, false
+		}
+	} else {
+		for _, q := range present.Questions {
+			if q.State != docintake.QuestionAnswered {
+				unanswered = append(unanswered, q)
+			}
+		}
+	}
+	recordedOpen, recordedOK := recordedOpenQuestion(src, it.QuestionWaits)
+	if !recordedOK {
+		return false, false, false
+	}
+	hasLive = len(unanswered) > 0 || recordedOpen
+	decided = role == docintake.StageRoleReady && !hasLive
+	return decided, hasLive, true
+}
+
+// recordedOpenQuestion reports whether a task's marked question refs still name an open
+// question in the document they cite. A question settled in the ledger or an anchor is closed.
+// ok is false when a ref's document cannot be read.
+func recordedOpenQuestion(src QuestionSource, waits *item.QuestionWaits) (open, ok bool) {
+	if waits == nil {
+		return false, true
+	}
+	for _, ref := range waits.Refs {
+		if ref.QuestionID == "" {
+			continue
+		}
+		present, err := src.Document(ref.DocPath)
+		if err != nil {
+			return false, false
+		}
+		if !present.Present || questionIDListed(present.LedgerIDs, ref.QuestionID) || questionIDListed(present.AnchorIDs, ref.QuestionID) {
+			continue
+		}
+		for _, q := range present.Questions {
+			if q.ID == ref.QuestionID && q.State != docintake.QuestionAnswered {
+				return true, true
+			}
+		}
+	}
+	return false, true
+}
+
+// proseOnlyQuestionRefs reports whether every planner question ref is an unmarked prose wait,
+// which OQ-PSH1 keeps active and which is never a stale Vantage OQ hold.
+func proseOnlyQuestionRefs(refs []string, waits *item.QuestionWaits) bool {
+	if waits == nil || len(refs) == 0 {
+		return false
+	}
+	byCanonical := questionRefsByCanonical(waits)
+	for _, c := range refs {
+		if w, matched := byCanonical[c]; !matched || w.QuestionID != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// hasMarkedQuestionRef reports whether a planner question ref is a marked Vantage question, or
+// one the item's recorded waits do not list as an unmarked prose section.
+func hasMarkedQuestionRef(refs []string, waits *item.QuestionWaits) bool {
+	if len(refs) == 0 {
+		return false
+	}
+	if waits == nil {
+		return true
+	}
+	byCanonical := questionRefsByCanonical(waits)
+	for _, c := range refs {
+		if w, matched := byCanonical[c]; !matched || w.QuestionID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func questionRefsByCanonical(waits *item.QuestionWaits) map[string]item.QuestionRef {
+	byCanonical := make(map[string]item.QuestionRef, len(waits.Refs))
+	for _, w := range waits.Refs {
+		byCanonical[w.Canonical()] = w
+	}
+	return byCanonical
+}
+
+func questionIDListed(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
