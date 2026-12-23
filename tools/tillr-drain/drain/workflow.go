@@ -2645,7 +2645,7 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 			if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
 				return true, err
 			}
-			if err := l.settleDesignStatement(ctx, *d.BlockConflict, rec.RunID, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
+			if err := l.settleDesignStatement(ctx, *d.BlockConflict, rec.RunID, d.NodeBaseSHA, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
 				c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
 				c.Text += "\n\nDesign run " + rec.RunID + " removed or renamed its item block " + ref + " in commit " + shortSHA(head) + " (pinned at refs/tillr/runs/" + rec.RunID + "). An answer keeps the block's directive and item id; the design seat is dispatched again."
 				l.reportf("loop: %s conflict %s is raised again for the design seat: design run %s removed its item block\n", c.ItemID, c.ConflictID, rec.RunID)
@@ -2708,6 +2708,11 @@ func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision
 		RunID:          answerRunID,
 		Contradictions: contradictions,
 	})
+	digest, err := l.conflictAnswerInputDigest(ctx, *d.BlockConflict, base, mark.Key)
+	if err != nil {
+		return err
+	}
+	mark.InputDigest = digest
 	marks, err := l.readItemDesignMarks(ctx, d.ItemID)
 	if err != nil {
 		return err

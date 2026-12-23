@@ -143,12 +143,35 @@ func (l *Loop) saveDesignEnding(ctx context.Context, c item.Conflict, mark desig
 	})
 }
 
+// conflictAnswerInputDigest answers the input digest of an answer run of c, staged on base,
+// with feedback the ending key ("" when none). It reads the store once, outside any write lock.
+func (l *Loop) conflictAnswerInputDigest(ctx context.Context, c item.Conflict, base, feedback string) (string, error) {
+	block := l.designBlockRevision(ctx, c)
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	var digest string
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		digest, err = conflictAnswerDigestOf(tx, c, block, base, feedback)
+		return err
+	})
+	return digest, err
+}
+
 // settleDesignStatement routes a design run's ending that would otherwise go back to the
 // design seat (raise): the design seat again, or the owner on an identical repeat.
-func (l *Loop) settleDesignStatement(ctx context.Context, c item.Conflict, runID, cause, outcome string, raise func(*item.Conflict)) error {
+// base is the staged base the ended run answered on.
+func (l *Loop) settleDesignStatement(ctx context.Context, c item.Conflict, runID, base, cause, outcome string, raise func(*item.Conflict)) error {
 	block := l.designBlockRevision(ctx, c)
 	mark := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: runID, Outcome: outcome, Changes: []string{}, Reraised: true}
 	mark.Cause, mark.Key = designEndingKey(designEndingFacts{Step: cause, ConflictID: c.ConflictID, Block: block, RunID: runID})
+	digest, err := l.conflictAnswerInputDigest(ctx, c, base, mark.Key)
+	if err != nil {
+		return err
+	}
+	mark.InputDigest = digest
 	marks, err := l.readItemDesignMarks(ctx, c.ItemID)
 	if err != nil {
 		return err

@@ -423,7 +423,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				// ending (design_repeat.go). The owner is reached only by an objection naming
 				// the owner, the loop's own on a repeat.
 				runID := d.RunRequest.RunID
-				return l.settleDesignStatement(ctx, c, runID, designCauseMissingActor, "named no next actor", func(c *item.Conflict) {
+				return l.settleDesignStatement(ctx, c, runID, d.NodeBaseSHA, designCauseMissingActor, "named no next actor", func(c *item.Conflict) {
 					c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 					c.Text += "\n\nDesign run " + runID + " committed nothing and named no next actor. A design run either commits its answer, or objects with a report line `" + DesignNextActorField + ": owner` (a ruling only the owner can make) or `" + DesignNextActorField + ": build` (the block stands as written and the worker builds it). The design seat is dispatched again to state it."
 					l.reportf("loop: %s conflict %s is raised again for the design seat: design run %s named no next actor\n", c.ItemID, c.ConflictID, runID)

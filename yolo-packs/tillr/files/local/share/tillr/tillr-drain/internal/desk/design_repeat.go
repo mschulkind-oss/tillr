@@ -1,6 +1,11 @@
 package desk
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -162,4 +168,208 @@ func DesignCycleCeilingQuestion(c item.Conflict, latest DesignUnanswered, cycles
 		". Last check contradictions, found in design run " + latest.RunID + ":\n\n" + conflictcheck.FormatContradictions(latest.Contradictions) +
 		"\nRule on it directly: overrule the check if its objections are minor, land the answer by hand, or split the item and retry. To dispatch the design seat once more, run `tillr drain retry --item " + c.ItemID + " --run " + latest.RunID + " --by <you> --why <what changed>`.\n" +
 		triage.DesignNextActorField + ": owner"
+}
+
+// conflictLoopParagraphs open the paragraphs the loop appends to a conflict after its
+// original obstacle report: reraise, repeat, cycle-ceiling, contradiction, obsolete-owner,
+// and drain retry boilerplate. Everything from the first such paragraph on is loop text.
+var conflictLoopParagraphs = []string{
+	"Design run ",
+	"Check run ",
+	"The conflict-answer check run ",
+	"The recorded session for design run ",
+	"Continuing the recorded designer session",
+	"Question for the owner, raised by the loop",
+	"Circuit breaker tripped by the loop",
+	"Owner escalation is obsolete",
+	"The design seat still returned",
+	"The design seat returned an owner request",
+}
+
+// NormalizeConflictText answers a conflict's statement without the loop-appended paragraphs
+// and with whitespace collapsed, so a reraise footer does not change the conflict's identity.
+func NormalizeConflictText(text string) string {
+	kept := []string{}
+	for _, para := range strings.Split(text, "\n\n") {
+		trimmed := strings.TrimSpace(para)
+		if isLoopParagraph(trimmed) {
+			break
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(strings.Fields(strings.Join(kept, " ")), " ")
+}
+
+func isLoopParagraph(para string) bool {
+	for _, prefix := range conflictLoopParagraphs {
+		if strings.HasPrefix(para, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(para, "(tillr drain retry)")
+}
+
+// ConflictAnswerInputs are everything an answer run of one conflict receives, as
+// ConflictAnswerInputDigest hashes them.
+type ConflictAnswerInputs struct {
+	// ConflictID, ObstacleKind, BlockedCriteria, BodyRef, and Text are the conflict's
+	// identity. Text is normalized by NormalizeConflictText.
+	ConflictID      string
+	ObstacleKind    string
+	BlockedCriteria []string
+	BodyRef         string
+	Text            string
+	// Statement is the item statement revision: the document block's digest, or for a
+	// filed request the words hash, edit revision, and latest amendment.
+	Statement string
+	// Staged is the effective staged base or continuation SHA.
+	Staged string
+	// Feedback is the structured check or gate feedback key ("" when none).
+	Feedback string
+	// Generation is the sequence of the latest matching drain.retry.design (0 when none).
+	Generation int64
+}
+
+type conflictAnswerDigestBody struct {
+	ConflictID      string   `json:"conflict_id"`
+	ObstacleKind    string   `json:"obstacle_kind"`
+	BlockedCriteria []string `json:"blocked_criteria"`
+	BodyRef         string   `json:"body_ref"`
+	Text            string   `json:"text"`
+	Statement       string   `json:"statement"`
+	Staged          string   `json:"staged"`
+	Feedback        string   `json:"feedback"`
+	Generation      int64    `json:"generation"`
+}
+
+// ConflictAnswerInputDigest is the canonical SHA-256 hex digest of a conflict answer's
+// inputs. It is stable across loop-appended reraise boilerplate and changes when the
+// conflict identity, statement revision, staged SHA, feedback key, or design-retry
+// generation changes.
+func ConflictAnswerInputDigest(in ConflictAnswerInputs) string {
+	criteria := append([]string{}, in.BlockedCriteria...)
+	sort.Strings(criteria)
+	body, err := json.Marshal(conflictAnswerDigestBody{
+		ConflictID:      in.ConflictID,
+		ObstacleKind:    in.ObstacleKind,
+		BlockedCriteria: criteria,
+		BodyRef:         in.BodyRef,
+		Text:            NormalizeConflictText(in.Text),
+		Statement:       in.Statement,
+		Staged:          in.Staged,
+		Feedback:        in.Feedback,
+		Generation:      in.Generation,
+	})
+	if err != nil {
+		// Every field is a string, a string slice, or an integer: Marshal cannot fail.
+		panic(err)
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// DesignRetryAt is one drain.retry.design payload with its event sequence.
+type DesignRetryAt struct {
+	Seq   int64
+	Retry runhistory.Retry
+}
+
+// DesignRetryGenerationOf answers the largest sequence among the retries that generate a
+// new design run of conflictID on itemID: a retry naming that conflict, or a retry with no
+// conflict whose superseded run is one of runIDs (the conflict's design runs). 0 when none.
+func DesignRetryGenerationOf(retries []DesignRetryAt, itemID, conflictID string, runIDs map[string]bool) int64 {
+	var latest int64
+	for _, dr := range retries {
+		if dr.Retry.ItemID != itemID {
+			continue
+		}
+		matches := dr.Retry.ReraisesConflict == conflictID ||
+			(dr.Retry.ReraisesConflict == "" && runIDs[dr.Retry.SupersedesRunID])
+		if matches && dr.Seq > latest {
+			latest = dr.Seq
+		}
+	}
+	return latest
+}
+
+// ReadDesignRetries answers every drain.retry.design record, oldest first.
+func ReadDesignRetries(r *store.Reader) ([]DesignRetryAt, error) {
+	rows, err := r.Query(`SELECT seq, payload FROM events WHERE kind = ? ORDER BY seq`, runhistory.DesignRetryKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DesignRetryAt
+	for rows.Next() {
+		var raw []byte
+		var seq int64
+		if err := rows.Scan(&seq, &raw); err != nil {
+			return nil, err
+		}
+		var dr runhistory.Retry
+		if err := json.Unmarshal(raw, &dr); err != nil {
+			return nil, err
+		}
+		out = append(out, DesignRetryAt{Seq: seq, Retry: dr})
+	}
+	return out, rows.Err()
+}
+
+// FiledStatementRevision answers a filed request's statement revision: its saved words
+// hash, its edit revision, and its latest amendment.
+func FiledStatementRevision(r *store.Reader, itemID string) (string, error) {
+	var wordsHash string
+	err := r.QueryRow(`SELECT words_hash FROM request_words WHERE item_id = ?`, itemID).Scan(&wordsHash)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var editRevision int64
+	if err := r.QueryRow(`SELECT COALESCE(edit_revision, 0) FROM items WHERE item_id = ?`, itemID).Scan(&editRevision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	amendment, err := item.LatestAmendmentID(r, itemID)
+	if err != nil {
+		return "", err
+	}
+	return wordsHash + "|" + strconv.FormatInt(editRevision, 10) + "|" + amendment, nil
+}
+
+// ConflictAnswerDigestOf answers the input digest of an answer run of c, reading the store
+// components from r. blockRevision is the document block's digest (used when c has a
+// BodyRef); staged and feedback are the staged SHA and the feedback key.
+func ConflictAnswerDigestOf(r *store.Reader, c item.Conflict, blockRevision, staged, feedback string) (string, error) {
+	statement := blockRevision
+	if c.BodyRef == "" {
+		filed, err := FiledStatementRevision(r, c.ItemID)
+		if err != nil {
+			return "", err
+		}
+		statement = filed
+	}
+	marks, err := ReadDesignUnanswered(r)
+	if err != nil {
+		return "", err
+	}
+	runIDs := map[string]bool{}
+	if c.DesignRunID != "" {
+		runIDs[c.DesignRunID] = true
+	}
+	for _, m := range ConflictDesignMarks(marks[c.ConflictID], c.ConflictID) {
+		runIDs[m.RunID] = true
+	}
+	retries, err := ReadDesignRetries(r)
+	if err != nil {
+		return "", err
+	}
+	return ConflictAnswerInputDigest(ConflictAnswerInputs{
+		ConflictID:      c.ConflictID,
+		ObstacleKind:    c.ObstacleKind,
+		BlockedCriteria: c.BlockedCriteria,
+		BodyRef:         c.BodyRef,
+		Text:            c.Text,
+		Statement:       statement,
+		Staged:          staged,
+		Feedback:        feedback,
+		Generation:      DesignRetryGenerationOf(retries, c.ItemID, c.ConflictID, runIDs),
+	}), nil
 }

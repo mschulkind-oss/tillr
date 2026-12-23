@@ -114,6 +114,11 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					facts.Block = l.designBlockRevision(ctx, c)
 				}
 				f.Cause, f.Key = designEndingKey(facts)
+				digest, derr := conflictAnswerDigestOf(r, c, l.designBlockRevision(ctx, c), f.Base, f.Key)
+				if derr != nil {
+					return derr
+				}
+				f.InputDigest = digest
 				if refusal.Step == RefusalGate {
 					f.Feedback = designGateFeedback(RunDir(l.cfg.Root, f.RunID), f.RunID, refusal)
 				} else {
@@ -161,7 +166,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "design-unanswered"); err != nil {
 				continue
 			}
-			mark := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: f.RunID, Outcome: f.Outcome, Changes: []string{}, Reraised: true, BaseSHA: f.Base, FailingChecks: f.Checks, Uncounted: f.Uncounted, Cause: f.Cause, Key: f.Key}
+			mark := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: f.RunID, Outcome: f.Outcome, Changes: []string{}, Reraised: true, BaseSHA: f.Base, FailingChecks: f.Checks, Uncounted: f.Uncounted, Cause: f.Cause, Key: f.Key, InputDigest: f.InputDigest}
 			if f.RepeatOf != "" {
 				if f.Head != "" {
 					c.Text += "\n\nDesign run " + f.RunID + "'s commit " + shortSHA(f.Head) + " is pinned at refs/tillr/runs/" + f.RunID + "."

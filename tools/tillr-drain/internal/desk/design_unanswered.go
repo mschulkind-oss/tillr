@@ -63,6 +63,9 @@ type DesignUnanswered struct {
 	Key      string `json:"key,omitempty"`
 	Repeat   bool   `json:"repeat,omitempty"`
 	RepeatOf string `json:"repeat_of,omitempty"`
+	// InputDigest is ConflictAnswerInputDigest of the answer inputs the ended run received.
+	// Records written before it existed carry "".
+	InputDigest string `json:"input_digest,omitempty"`
 	// CycleCeiling records a contradiction-cycle circuit-breaker hold. It must survive
 	// the next pass instead of being mistaken for a legacy removed-count owner hold.
 	CycleCeiling   bool                          `json:"cycle_ceiling,omitempty"`
@@ -87,6 +90,8 @@ type DesignFinding struct {
 	// run whose ending this one repeats, when it does.
 	Cause, Key, RepeatOf string
 	Feedback             string
+	// InputDigest is the ended run's ConflictAnswerInputDigest, written on its record.
+	InputDigest string
 }
 
 // DesignRefusal is the subset of a drain.refusal payload that design outcome reading uses.

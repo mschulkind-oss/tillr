@@ -93,6 +93,11 @@ func designGateFeedback(dir, runID string, refusal designRefusal) string {
 }
 
 func designEndingKey(e designEndingFacts) (string, string) { return desk.DesignEndingKey(e) }
+
+// conflictAnswerDigestOf answers the input digest of a conflict answer run (desk.ConflictAnswerDigestOf).
+func conflictAnswerDigestOf(r *store.Reader, c item.Conflict, blockRevision, staged, feedback string) (string, error) {
+	return desk.ConflictAnswerDigestOf(r, c, blockRevision, staged, feedback)
+}
 func designRepeatOf(marks []designUnanswered, latest designUnanswered) (string, bool) {
 	return desk.DesignRepeatOf(marks, latest)
 }

@@ -5569,7 +5569,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			if detail != "" {
 				l.reportf("loop: refusing %s before the gate: %s\n", candidate.ItemID, detail)
-				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, designCauseMissingActor, "triage failed: "+detail, func(c *item.Conflict) {
+				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, candidate.BaseSHA, designCauseMissingActor, "triage failed: "+detail, func(c *item.Conflict) {
 					c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 					c.Text += "\nTriage run " + candidate.RunID + ": " + detail
 				})
@@ -5627,7 +5627,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
 					return "", false, err
 				}
-				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
+				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, candidate.BaseSHA, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
 					c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 					c.Text += "\nDesign run " + candidate.RunID + " removed or renamed its item block " + ref
 				})
@@ -5641,7 +5641,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
 					return "", false, err
 				}
-				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
+				return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, candidate.BaseSHA, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
 					c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 					c.Text += "\n\nDesign run " + candidate.RunID + " removed or renamed its item block " + ref + " in commit " + shortSHA(candidate.HeadSHA) + " (pinned at refs/tillr/runs/" + candidate.RunID + "). An answer keeps the block's directive and item id; the design seat is dispatched again."
 					l.reportf("loop: %s conflict %s is raised again for the design seat: design run %s removed its item block\n", c.ItemID, c.ConflictID, candidate.RunID)
@@ -5656,7 +5656,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 		}
 		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && !changed {
-			return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, designCauseMissingActor, "did not amend the blocked item block", func(c *item.Conflict) {
+			return "", false, l.settleDesignStatement(ctx, *candidate.BlockConflict, candidate.RunID, candidate.BaseSHA, designCauseMissingActor, "did not amend the blocked item block", func(c *item.Conflict) {
 				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 				c.Text += "\nDesign run " + candidate.RunID + " did not amend the blocked item block " + ref
 			})
