@@ -1233,7 +1233,7 @@ func checkTmpParent() string {
 			}
 		}
 	}
-	return "/tmp"
+	return storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")))
 }
 
 // checkTmpLost says how a check's private TMPDIR was lost during the run: "removed"
@@ -1258,7 +1258,7 @@ func checkTmpLost(tmp string, made os.FileInfo) string {
 // TMPDIR and GOTMPDIR; it returns "" when it cannot be made. When
 // TILLR_RUN_TMPDIR is set to an existing directory, the directory is created
 // inside it so outer-host tmp sweepers do not mistake an inner-namespace PID
-// for a dead host process. Otherwise it is created under /tmp.
+// for a dead host process. Otherwise it follows the ephemeral storage policy.
 //
 // The directory is built under a staging name the sweeper does not parse, locked,
 // and only then renamed to its tc- name, so the sweeper never sees the final name

@@ -452,6 +452,19 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	for i, part := range patterns {
 		patterns[i] = "^" + regexp.QuoteMeta(part) + "$"
 	}
+	// Focused replays consume the same capacity as declaration suites. Acquire
+	// before allocating scratch so queued or cancelled replays cannot fill tmpfs.
+	rev, err := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	isRolling := ctx.Value(HeavyOwnershipKey{}) != nil || isRollingWorktree(cfg.LaneRoot, dir)
+	runCtx, releaseSlot, err := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, id, rev, isRolling)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSlot()
+	ctx = runCtx
 	// Like a proof shard, isolate the test and TestMain's scratch and global Git
 	// config. A historical fixture must not be able to change the owner's config.
 	parent := cfg.LaneRoot
@@ -471,7 +484,7 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	cmd.Dir = root
 	extraGoEnv := append([]string{"CGO_ENABLED=0", "YOLO_DURABLE_DIR=" + scratch, "GIT_CONFIG_GLOBAL=" + config}, FixerExtraEnv(ctx)...)
 	var goEnv []string
-	if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
+	if stepTmp, unlockTmp := makeHeavyStepTmp(scratch); stepTmp != "" {
 		defer func() {
 			_ = os.RemoveAll(stepTmp)
 			unlockTmp()

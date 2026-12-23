@@ -80,6 +80,14 @@ capacity repair now carries this fresh evidence; no worker was signaled.
   record captured the same unknown-option/missing-JSON-value extension fault.
   A subsequent review produced a verdict; a later rebase conflict now trips the
   item's circuit breaker. That separate hold remains, without another blind retry.
+- Emergency scratch pressure came from concurrent focused Go replays, not a missing
+  cleanup defer. On 2026-12-22 EST, `df -h /tmp` showed 99% used, 122 MiB free.
+  Inspection of `/proc/*/cmdline` found 35 lifetime supervisors owned by loop
+  PID 3009581, running focused scenario tests. Referenced `th-3009581-*`
+  directories disappeared as tests ended. `JudgeHeavyGo` bypassed the shared
+  coordinator that bounds declaration suites, so dozens of live replays each
+  held hundreds of MiB. Both scratch creators also hardcoded `/tmp`, bypassing
+  ephemeral-root selection and low-headroom spillover.
 - Settlement still rejects retained rebased-base ancestry metadata after successful
   workers. Consumer recurrence reopened the settlement ticket to in-progress.
   Preserve all original worktrees, candidates, and sessions until recovery is verified.
@@ -123,6 +131,15 @@ capacity repair now carries this fresh evidence; no worker was signaled.
    - Flapboard review found no inbox, open, needs-info, or pending attention tickets;
      132 triaged and four in-progress tickets were read, plus linked resolved or
      closed tickets. No watchers were started.
+
+5. Stop emergency scratch pressure before further recovery work.
+   - [x] Before: `/tmp` 99% used; focused replays bypassed the existing heavy-run slot.
+   - [x] Local proof: regression tests fail without slot acquisition and ephemeral
+     parent selection; full `gatespans`, gate root, and gate library tests pass.
+   - [ ] After: normal roll and restart adopt the fix; retired-loop scratch has
+     no process references and `/tmp` has headroom. Preserve all live worker paths.
+   - Repairs: bound focused replays before scratch allocation, honor the shared
+     ephemeral storage policy, and retain existing lifetime supervision and cleanup.
 
 ## Evaluation Protocol & Stop Rules
 

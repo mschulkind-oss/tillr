@@ -34,12 +34,16 @@ func heavyArtifactsDir(only string) string {
 
 var heavyStepTmpSeq atomic.Uint64
 
-func makeHeavyStepTmp() (string, func()) {
+func makeHeavyStepTmp(fallbackDir string) (string, func()) {
 	// Built under a staging name the sweeper does not parse, locked, then renamed
 	// to its th- name, so the sweeper never sees the final name without the lock.
+	parent := gate.ResolveEphemeralDir(fallbackDir)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", func() {}
+	}
 	seq := heavyStepTmpSeq.Add(1)
-	stage := fmt.Sprintf("/tmp/.stage-th-%d-%d", os.Getpid(), seq)
-	dir := fmt.Sprintf("/tmp/th-%d-%d", os.Getpid(), seq)
+	stage := filepath.Join(parent, fmt.Sprintf(".stage-th-%d-%d", os.Getpid(), seq))
+	dir := filepath.Join(parent, fmt.Sprintf("th-%d-%d", os.Getpid(), seq))
 	if err := os.Mkdir(stage, 0o700); err != nil {
 		return "", func() {}
 	}
@@ -348,7 +352,7 @@ func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd.Dir = dir
 		childEnv := cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
-		if stepTmp, unlockTmp := makeHeavyStepTmp(); stepTmp != "" {
+		if stepTmp, unlockTmp := makeHeavyStepTmp(cfg.LaneRoot); stepTmp != "" {
 			artDest := ""
 			if logs != "" {
 				artDest = filepath.Join(logs, heavyArtifactsDir(only))

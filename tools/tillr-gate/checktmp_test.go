@@ -187,12 +187,32 @@ func TestCheckPrivateTmpUsesRunTmpDirWhenSet(t *testing.T) {
 	assertCheckTmpRemoved(t, runTmp, probe)
 }
 
-func TestCheckTmpParentFallsBackToTmp(t *testing.T) {
-	for _, runTmp := range []string{"", filepath.Join(scratch(t, "checktmp"), "missing")} {
+func TestCheckTmpParentUsesEphemeralStoragePolicy(t *testing.T) {
+	ephemeral := scratch(t, "checktmp-ephemeral")
+	fallback := scratch(t, "checktmp-fallback")
+	t.Setenv("TMPDIR", ephemeral)
+	t.Setenv("TILLR_EPHEMERAL_DIR", "")
+	t.Setenv("TILLR_SCRATCH_DIR", fallback)
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "0")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+	for _, runTmp := range []string{"", filepath.Join(ephemeral, "missing")} {
 		t.Setenv("TILLR_RUN_TMPDIR", runTmp)
-		if got := checkTmpParent(); got != "/tmp" {
-			t.Fatalf("TILLR_RUN_TMPDIR=%q: checkTmpParent() = %q, want /tmp", runTmp, got)
+		if got := checkTmpParent(); got != ephemeral {
+			t.Fatalf("checkTmpParent() = %q, want os.TempDir() %q", got, ephemeral)
 		}
+	}
+	override := scratch(t, "checktmp-override")
+	t.Setenv("TILLR_EPHEMERAL_DIR", override)
+	if got := checkTmpParent(); got != override {
+		t.Fatalf("checkTmpParent() = %q, want ephemeral override %q", got, override)
+	}
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "101")
+	if got := checkTmpParent(); got != fallback {
+		t.Fatalf("checkTmpParent() = %q, want spillover %q", got, fallback)
+	}
+	t.Setenv("TILLR_RUN_TMPDIR", ephemeral)
+	if got := checkTmpParent(); got != ephemeral {
+		t.Fatalf("checkTmpParent() = %q, want run-private root %q", got, ephemeral)
 	}
 }
 

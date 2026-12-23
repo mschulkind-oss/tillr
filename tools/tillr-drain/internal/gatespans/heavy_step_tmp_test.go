@@ -12,22 +12,17 @@ import (
 	"testing"
 )
 
-// requireWritableSlashTmp skips a test that observes the step scratch the heavy
-// runner makes under /tmp when an outer sandbox (tillr-gate --landlock) grants
-// only a private scratch: there makeHeavyStepTmp cannot create /tmp/th-* and the
-// step correctly keeps its inherited TMPDIR.
-func requireWritableSlashTmp(t *testing.T) {
+func heavyStepTmpRoot(t *testing.T) string {
 	t.Helper()
-	probe, err := os.MkdirTemp("/tmp", ".th-probe-")
-	if err != nil {
-		t.Skipf("/tmp is not writable under an outer sandbox: %v", err)
-	}
-	_ = os.Remove(probe)
+	root := t.TempDir()
+	t.Setenv("TILLR_EPHEMERAL_DIR", root)
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "0")
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+	return root
 }
 
 func TestHeavyStepUsesAndCleansStepTmpOnPassFailAndCancel(t *testing.T) {
-	requireWritableSlashTmp(t)
-	t.Parallel()
+	root := heavyStepTmpRoot(t)
 	runCase := func(t *testing.T, mode string) {
 		t.Helper()
 		dir := t.TempDir()
@@ -128,8 +123,8 @@ while true; do sleep 1; done
 			t.Fatalf("seen-env = %q, want 4 lines", string(rawSeen))
 		}
 		stepTmp, gotTmp, notifyDir, nodeDisable := lines[0], lines[1], lines[2], lines[3]
-		if !strings.HasPrefix(stepTmp, "/tmp/th-") {
-			t.Fatalf("TMPDIR = %q, want /tmp/th-*", stepTmp)
+		if filepath.Dir(stepTmp) != root || !strings.HasPrefix(filepath.Base(stepTmp), "th-") {
+			t.Fatalf("TMPDIR = %q, want th-* under %q", stepTmp, root)
 		}
 		if gotTmp != stepTmp {
 			t.Fatalf("GOTMPDIR = %q, want %q", gotTmp, stepTmp)
@@ -151,8 +146,7 @@ while true; do sleep 1; done
 }
 
 func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
-	requireWritableSlashTmp(t)
-	t.Parallel()
+	heavyStepTmpRoot(t)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "tools", "gate", "checks"), 0o755); err != nil {
 		t.Fatal(err)
