@@ -260,3 +260,29 @@ func TestRestoreRevertedDocuments(t *testing.T) {
 		t.Fatal("document absent at pre-revert head must be removed")
 	}
 }
+
+func TestTakeInMergeIgnoresRecordedHeadAlreadyOffItemHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := newRepo(t)
+	write(t, repo, "work.go", "v1")
+	base := commit(t, repo, "base")
+	gitIn(t, repo, "checkout", "-q", "-b", "stale")
+	write(t, repo, "work.go", "stale")
+	stale := commit(t, repo, "stale head")
+	gitIn(t, repo, "checkout", "-q", "-b", "item", base)
+	write(t, repo, "item.go", "item")
+	commit(t, repo, "item")
+	gitIn(t, repo, "checkout", "-q", "-b", "trunk", base)
+	write(t, repo, "trunk.go", "trunk")
+	tip := commit(t, repo, "trunk moves")
+	gitIn(t, repo, "checkout", "-q", "item")
+
+	// stale is not an ancestor of item before the take-in, so no merge can make
+	// it one: the take-in must not fail on it.
+	res, err := TakeInMerge(ctx, repo, tip, []string{stale})
+	if err != nil || res.Outcome != OutcomeMerged {
+		t.Fatalf("%+v %v", res, err)
+	}
+	gitIn(t, repo, "merge-base", "--is-ancestor", tip, "HEAD")
+}

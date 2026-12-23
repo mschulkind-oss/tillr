@@ -206,8 +206,16 @@ type MergeResult struct {
 
 // TakeInMerge merges trunkTip into the item worktree with git merge (never
 // rebase). On conflict it aborts the merge, leaving every commit as it was.
-// On success every recordedHeads entry must remain an ancestor of HEAD.
+// On success every recordedHeads entry that was an ancestor of HEAD before the
+// merge must remain an ancestor of HEAD. A recorded head that was already off
+// the item's history cannot be brought onto it by a merge, so it is not checked.
 func TakeInMerge(ctx context.Context, worktree, trunkTip string, recordedHeads []string) (MergeResult, error) {
+	var onHistory []string
+	for _, h := range recordedHeads {
+		if _, err := git(ctx, worktree, nil, "merge-base", "--is-ancestor", h, "HEAD"); err == nil {
+			onHistory = append(onHistory, h)
+		}
+	}
 	_, mergeErr := git(ctx, worktree, nil, "merge", "--no-edit", trunkTip)
 	if mergeErr != nil {
 		out, err := git(ctx, worktree, nil, "diff", "--name-only", "--diff-filter=U", "-z")
@@ -236,7 +244,7 @@ func TakeInMerge(ctx context.Context, worktree, trunkTip string, recordedHeads [
 		res.Outcome = OutcomeConflict
 		return res, nil
 	}
-	for _, h := range recordedHeads {
+	for _, h := range onHistory {
 		if _, err := git(ctx, worktree, nil, "merge-base", "--is-ancestor", h, "HEAD"); err != nil {
 			return MergeResult{}, fmt.Errorf("recorded head %s is not an ancestor after take-in: %w", h, err)
 		}
