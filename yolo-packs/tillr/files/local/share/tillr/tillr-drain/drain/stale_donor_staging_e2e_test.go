@@ -21,6 +21,7 @@ func staleDonorFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, strin
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: e2eTemplate(t), Now: l.cfg.Now}
 	if err := l.stageLanes(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +125,9 @@ func TestStageDispatchesOperatorRetrySkipsProofAndPin(t *testing.T) {
 func TestStageDispatchesDesignContinuationExemptWithBlobPin(t *testing.T) {
 	ctx := context.Background()
 	f, l, d, _ := staleDonorFixture(t)
-	wt := l.laneTarget("lane-1")
-	headBefore := runGit(t, wt, "rev-parse", "HEAD")
 	d.DesignContinuationFrom = "run-design"
 	pin := e2eBlobPin(t, f)
+	coldLane(t, f, l)
 	tip := landTrunkAdvance(t, f)
 
 	if _, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{}); err != nil {
@@ -136,8 +136,8 @@ func TestStageDispatchesDesignContinuationExemptWithBlobPin(t *testing.T) {
 	if got := runGit(t, f.root, "rev-parse", "--verify", itemPinRef("item-a")); got != pin {
 		t.Fatalf("exempt staging moved the blob pin to %s, want %s", got, pin)
 	}
-	if got := runGit(t, wt, "rev-parse", "HEAD"); got != headBefore {
-		t.Fatalf("exempt staging reset the lane to %s, want untouched %s", got, headBefore)
+	if got := headOf(t, l.lanePath("lane-1")); got != tip {
+		t.Fatalf("exempt cold staging HEAD = %s, want trunk B %s", got, tip)
 	}
 }
 
@@ -394,18 +394,17 @@ func retrySession(d Decision, base, head string) *WorkerSession {
 func TestStageDispatchesBlockConflictObjectorHeadExemptWithBlobPin(t *testing.T) {
 	f, l, d, base := staleDonorFixture(t)
 	head := offTrunkCommit(t, f.root, base, "objector.txt", "objector\n")
-	wt := l.laneTarget("lane-1")
-	headBefore := headOf(t, wt)
 	d.BlockConflict = &item.Conflict{ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-x", Status: "open", ObjectorHeadSHA: head, LastTakeInSHA: base}
 	pin := e2eBlobPin(t, f)
+	coldLane(t, f, l)
 	tip := landBodySource(t, f)
 
 	stageRetryOnItemA(t, l, d, tip)
 	if got := runGit(t, f.root, "rev-parse", "--verify", itemPinRef("item-a")); got != pin {
 		t.Fatalf("exempt staging moved the blob pin to %s, want %s", got, pin)
 	}
-	if got := headOf(t, wt); got == tip && headBefore != tip {
-		t.Fatalf("exempt objector-head staging reset the lane to trunk %s", tip)
+	if got := headOf(t, l.lanePath("lane-1")); got != tip {
+		t.Fatalf("exempt objector-head cold staging HEAD = %s, want trunk B %s", got, tip)
 	}
 }
 
@@ -421,6 +420,7 @@ func TestStageDispatchesConflictAnswerWorkflowExemptWithBlobPin(t *testing.T) {
 	d.NodeBaseSHA = head
 	d.BlockConflict = &item.Conflict{ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-x", Status: "open", TriageVersion: "v1", ObjectorHeadSHA: head, LastTakeInSHA: base}
 	pin := e2eBlobPin(t, f)
+	coldLane(t, f, l)
 	tip := landBodySource(t, f)
 
 	stageRetryOnItemA(t, l, d, tip)
@@ -437,13 +437,12 @@ func TestStageDispatchesLeftUndoneExemptWithBlobPin(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			f, l, d, base := staleDonorFixture(t)
 			head := offTrunkCommit(t, f.root, base, "undone.txt", "undone\n")
-			wt := l.laneTarget("lane-1")
-			headBefore := headOf(t, wt)
 			d.LeftUndone = []item.LeftUndoneEntry{{EntryID: "lu-1", ItemID: "item-a", RunID: "run-x", HeadSHA: head, Reason: "left"}}
 			if tc == "candidate" {
 				d.LeftUndoneCandidate = &judgesettle.Candidate{BaseSHA: base, HeadSHA: head}
 			}
 			pin := e2eBlobPin(t, f)
+			coldLane(t, f, l)
 			tip := landBodySource(t, f)
 
 			if _, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{}); err != nil {
@@ -452,8 +451,12 @@ func TestStageDispatchesLeftUndoneExemptWithBlobPin(t *testing.T) {
 			if got := runGit(t, f.root, "rev-parse", "--verify", itemPinRef("item-a")); got != pin {
 				t.Fatalf("left_undone %s moved the blob pin to %s, want %s", tc, got, pin)
 			}
-			if got := headOf(t, wt); got == tip && headBefore != tip {
-				t.Fatalf("left_undone %s reset the lane to trunk %s", tc, tip)
+			want := tip
+			if tc == "candidate" {
+				want = head
+			}
+			if got := headOf(t, l.lanePath("lane-1")); got != want {
+				t.Fatalf("left_undone %s cold staging HEAD = %s, want %s", tc, got, want)
 			}
 		})
 	}
