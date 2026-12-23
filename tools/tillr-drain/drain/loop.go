@@ -7439,6 +7439,25 @@ func (l *Loop) abandonFromBase(ctx context.Context, lane, runID, headSHA, base s
 	return ""
 }
 
+// reportBuffer holds the operator report lines a WriteTx callback decides on. The
+// callback writes none of them while its transaction is open: Report can block on a
+// stalled pipe, and a blocked writer must not hold the store's write lock. The lines are
+// emitted by flushReports once the transaction has committed.
+type reportBuffer []string
+
+// addf formats one report line into the buffer.
+func (b *reportBuffer) addf(format string, args ...any) {
+	*b = append(*b, fmt.Sprintf(format, args...))
+}
+
+// flushReports emits the buffered lines. Callers invoke it only after WriteTx returns nil,
+// so an operator never reads a line for a transaction that rolled back.
+func (l *Loop) flushReports(reports reportBuffer) {
+	for _, line := range reports {
+		l.reportf("%s", line)
+	}
+}
+
 // reportf writes one line to the loop's report under the report lock, so two lanes'
 // goroutines never interleave a line and a caller need not hand in a safe writer.
 func (l *Loop) reportf(format string, args ...any) {

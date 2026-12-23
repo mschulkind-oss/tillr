@@ -958,6 +958,7 @@ func (l *Loop) resolveProvedTestFixes(ctx context.Context, proofs []checkProof) 
 	}
 	at := l.cfg.Now().UTC()
 	var closed []string
+	var reports reportBuffer
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		closed = closed[:0]
 		declared, err := definition.ForReader(tx.Reader())
@@ -988,18 +989,19 @@ func (l *Loop) resolveProvedTestFixes(ctx context.Context, proofs []checkProof) 
 			reason := "test-fix-open item's named tests passed on trunk commit " + f.commit + " (whole green proof recorded after the latest hold)"
 			if _, err := item.Close(ctx, tx, f.id, reason, Utility, at); err != nil {
 				if _, rejected := item.RejectionOf(err); rejected {
-					l.reportf("loop: %s test-fix proof close skipped: %v\n", f.id, err)
+					reports.addf("loop: %s test-fix proof close skipped: %v\n", f.id, err)
 					continue
 				}
 				return err
 			}
 			closed = append(closed, f.id)
-			l.reportf("loop: %s resolved: %s\n", f.id, reason)
+			reports.addf("loop: %s resolved: %s\n", f.id, reason)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	l.flushReports(reports)
 	for _, id := range closed {
 		l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, id, "closed", "")
 	}

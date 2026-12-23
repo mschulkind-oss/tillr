@@ -103,6 +103,7 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 		return err
 	}
 	var closedAlarms []string
+	var reports reportBuffer
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		found, alarms, err := pending(tx.Reader())
 		if err != nil {
@@ -118,18 +119,19 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 			if err := item.RecordConflict(tx, c, at); err != nil {
 				return err
 			}
-			l.reportf("loop: %s triage conflict %s closed: %s\n", c.ItemID, c.ConflictID, generatedTriageNote)
+			reports.addf("loop: %s triage conflict %s closed: %s\n", c.ItemID, c.ConflictID, generatedTriageNote)
 		}
 		for _, id := range alarms {
 			if _, err := item.Close(ctx, tx, id, gateBudgetCloseReason, "tillr-drain", at); err != nil {
 				return err
 			}
-			l.reportf("loop: closed gate-budget item %s: %s\n", id, gateBudgetCloseReason)
+			reports.addf("loop: closed gate-budget item %s: %s\n", id, gateBudgetCloseReason)
 		}
 		closedAlarms = alarms
 		return nil
 	})
 	if err == nil {
+		l.flushReports(reports)
 		for _, id := range closedAlarms {
 			l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookClose, id, "closed", "")
 		}
@@ -419,6 +421,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		return nil
 	}
 	at := l.cfg.Now().UTC()
+	var reports reportBuffer
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		lifecycle, err := definition.ForReader(tx.Reader())
 		if err != nil {
@@ -449,7 +452,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				if err := appendEffect(tx, FixerProvedKind, f.id, fixerProof{FixerItem: f.id, Green: f.proof.Commit, ProvedAt: f.proof.ProvedAt.UTC().Format("2006-01-02T15:04:05.000Z"), Checks: f.checks}, at); err != nil {
 					return err
 				}
-				l.reportf("loop: %s is %s, and its checks now pass: %s; the items acquitted behind it are released\n", f.id, state, reason)
+				reports.addf("loop: %s is %s, and its checks now pass: %s; the items acquitted behind it are released\n", f.id, state, reason)
 				continue
 			}
 			if finishedState(declared, state) {
@@ -474,7 +477,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 					if err := appendEffect(tx, FixerProvedKind, f.id, fixerProof{FixerItem: f.id, Green: f.proof.Commit, ProvedAt: f.proof.ProvedAt.UTC().Format("2006-01-02T15:04:05.000Z"), Checks: f.checks}, at); err != nil {
 						return err
 					}
-					l.reportf("loop: %s proved by rerun (%s), keeping live run to finish\n", f.id, reason)
+					reports.addf("loop: %s proved by rerun (%s), keeping live run to finish\n", f.id, reason)
 				}
 				continue
 			}
@@ -486,12 +489,13 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 					return err
 				}
 			}
-			l.reportf("loop: %s resolved: %s\n", f.id, reason)
+			reports.addf("loop: %s resolved: %s\n", f.id, reason)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	l.flushReports(reports)
 	for _, f := range covered {
 		if f.proof.Commit != "" {
 			if recErr := recordTrunkRepair(ctx, l.cfg.Root, f.proof.Commit, "trunk fixer "+f.id+" proved"); recErr != nil {
@@ -739,7 +743,8 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 	}
 	defer s.Close()
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, c := range stale {
 			var state string
 			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, c.id).Scan(&state); err != nil {
@@ -770,10 +775,14 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 			}); err != nil {
 				return err
 			}
-			l.reportf("loop: %s %s\n", c.id, c.reason)
+			reports.addf("loop: %s %s\n", c.id, c.reason)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 func (l *Loop) disabledTestsPath() string {
@@ -958,7 +967,8 @@ func (l *Loop) resolveProvedDefects(ctx context.Context, proofs []checkProof) er
 		return nil
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		lifecycle, err := definition.ForReader(tx.Reader())
 		if err != nil {
 			return err
@@ -991,10 +1001,14 @@ func (l *Loop) resolveProvedDefects(ctx context.Context, proofs []checkProof) er
 			}); err != nil {
 				return err
 			}
-			l.reportf("loop: %s resolved: %s\n", d.id, d.reason)
+			reports.addf("loop: %s resolved: %s\n", d.id, d.reason)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 // clearProvedItemFaults ends every active check-and-commit item fault whose named checks
@@ -1047,7 +1061,8 @@ func (l *Loop) clearProvedItemFaults(ctx context.Context) error {
 		return nil
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := ReadItemFaults(tx.Reader())
 		if err != nil {
 			return err
@@ -1059,10 +1074,14 @@ func (l *Loop) clearProvedItemFaults(ctx context.Context) error {
 			if err := faultclear.Clear(tx, c.hold, c.proof, c.checks, at); err != nil {
 				return err
 			}
-			l.reportf("loop: %s fault %s cleared: %s\n", c.hold.ItemID, c.hold.Reason, c.proof.Describe(c.checks))
+			reports.addf("loop: %s fault %s cleared: %s\n", c.hold.ItemID, c.hold.Reason, c.proof.Describe(c.checks))
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 func fixerProvedGreen(r *store.Reader, fixerID string) (string, error) {
@@ -1103,6 +1122,7 @@ func (l *Loop) resolveKeptProvedFixer(ctx context.Context, fixerID string) (bool
 	defer s.Close()
 	resolved := false
 	at := l.cfg.Now().UTC()
+	var reports reportBuffer
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		r := tx.Reader()
 		lifecycle, err := definition.ForReader(r)
@@ -1132,9 +1152,12 @@ func (l *Loop) resolveKeptProvedFixer(ctx context.Context, fixerID string) (bool
 			return err
 		}
 		resolved = true
-		l.reportf("loop: %s resolved: %s\n", fixerID, reason)
+		reports.addf("loop: %s resolved: %s\n", fixerID, reason)
 		return nil
 	})
+	if err == nil {
+		l.flushReports(reports)
+	}
 	return resolved, err
 }
 

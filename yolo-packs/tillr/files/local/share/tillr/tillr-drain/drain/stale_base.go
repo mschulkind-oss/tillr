@@ -66,6 +66,7 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 	at := l.cfg.Now().UTC()
 	released := false
 	var landingAnswers []*landingAnswerPublication
+	var reports reportBuffer
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
@@ -100,13 +101,14 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 			if err := recordStaleBase(tx, f.stale, at); err != nil {
 				return err
 			}
-			l.reportf("loop: %s conflict %s answered as a stale base: run %s on %s lacks %s\n", c.ItemID, c.ConflictID, f.stale.RunID, shortSHA(f.stale.BaseSHA), f.stale.Lacks)
+			reports.addf("loop: %s conflict %s answered as a stale base: run %s on %s lacks %s\n", c.ItemID, c.ConflictID, f.stale.RunID, shortSHA(f.stale.BaseSHA), f.stale.Lacks)
 			l.staleBaseChecked[c.ConflictID] = true
 			released = true
 		}
 		return nil
 	})
 	if err == nil {
+		l.flushReports(reports)
 		for _, publication := range landingAnswers {
 			if publishErr := publishLandingAnswer(publication); publishErr != nil {
 				return publishErr
@@ -204,6 +206,7 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	defer s.Close()
 	stale := false
 	var landingAnswer *landingAnswerPublication
+	var reports reportBuffer
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "stale-base"); err != nil {
 			return nil
@@ -234,10 +237,11 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 		if err := recordStaleBase(tx, finding, at); err != nil {
 			return err
 		}
-		l.reportf("loop: %s reported blocked on a stale base: run %s on %s lacks %s; restaging\n", d.ItemID, finding.RunID, shortSHA(finding.BaseSHA), finding.Lacks)
+		reports.addf("loop: %s reported blocked on a stale base: run %s on %s lacks %s; restaging\n", d.ItemID, finding.RunID, shortSHA(finding.BaseSHA), finding.Lacks)
 		return nil
 	})
 	if err == nil {
+		l.flushReports(reports)
 		if publishErr := publishLandingAnswer(landingAnswer); publishErr != nil {
 			return false, publishErr
 		}

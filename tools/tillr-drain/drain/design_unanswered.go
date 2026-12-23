@@ -146,7 +146,8 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return err
@@ -165,7 +166,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 				if f.Head != "" {
 					c.Text += "\n\nDesign run " + f.RunID + "'s commit " + shortSHA(f.Head) + " is pinned at refs/tillr/runs/" + f.RunID + "."
 				}
-				l.routeDesignRepeat(ctx, &c, &mark, f.RepeatOf)
+				l.routeDesignRepeatTo(ctx, &c, &mark, f.RepeatOf, &reports)
 			} else {
 				c.Text += "\n\n" + designReraiseText(f)
 				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
@@ -174,7 +175,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					// staging files identify the session even after lane reuse.
 					c.DesignRunID = f.RunID
 				}
-				l.reportf("loop: %s conflict %s returns to the design seat: design run %s %s\n", c.ItemID, c.ConflictID, f.RunID, designEnding(f))
+				reports.addf("loop: %s conflict %s returns to the design seat: design run %s %s\n", c.ItemID, c.ConflictID, f.RunID, designEnding(f))
 			}
 			if err := item.RecordConflict(tx, c, at); err != nil {
 				return err
@@ -186,7 +187,11 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 // designFailingChecks names the fast-gate checks that refused a design run's candidate,

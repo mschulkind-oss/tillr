@@ -143,7 +143,8 @@ func (l *Loop) settleMisreadDesignAnswers(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return err
@@ -170,8 +171,12 @@ func (l *Loop) settleMisreadDesignAnswers(ctx context.Context) error {
 			if err := appendEffect(tx, designUnansweredKind, runID, mark, at); err != nil {
 				return err
 			}
-			l.reportf("loop: %s conflict %s is raised again: design run %s was read as no answer before 2026-11-17\n", c.ItemID, c.ConflictID, runID)
+			reports.addf("loop: %s conflict %s is raised again: design run %s was read as no answer before 2026-11-17\n", c.ItemID, c.ConflictID, runID)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }

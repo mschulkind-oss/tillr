@@ -283,7 +283,8 @@ func (l *Loop) healMissingRefHolds(ctx context.Context) error {
 	}
 	defer st.Close()
 	at := l.cfg.Now().UTC()
-	return st.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := ReadItemFaults(tx.Reader())
 		if err != nil {
 			return err
@@ -296,10 +297,14 @@ func (l *Loop) healMissingRefHolds(ctx context.Context) error {
 			if err := clearItemFault(tx, cur, at); err != nil {
 				return err
 			}
-			l.reportf("loop: healed %s hold on %s after reconciling its stale missing preserved ref\n", cur.Reason, cur.ItemID)
+			reports.addf("loop: healed %s hold on %s after reconciling its stale missing preserved ref\n", cur.Reason, cur.ItemID)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {

@@ -33,6 +33,14 @@ func (l *Loop) designBlockRevision(ctx context.Context, c item.Conflict) string 
 // repeat: the conflict names the latest design run, so `tillr drain retry --run` accepts
 // it, and the mark records the repeat in place of a re-raise.
 func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *designUnanswered, earlier string) {
+	var reports reportBuffer
+	l.routeDesignRepeatTo(ctx, c, mark, earlier, &reports)
+	l.flushReports(reports)
+}
+
+// routeDesignRepeatTo routes as routeDesignRepeat does, but buffers its report line in
+// reports so a caller inside a WriteTx callback emits it only after the commit.
+func (l *Loop) routeDesignRepeatTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, earlier string, reports *reportBuffer) {
 	c.Text += "\n\n" + designRepeatQuestion(*c, *mark, earlier)
 	if err := l.routeEscalation(ctx, c, false); err != nil {
 		route := escalation.RouteEscalation(escalation.Input{})
@@ -40,7 +48,7 @@ func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *de
 	}
 	c.DesignRunID = mark.RunID
 	mark.Reraised, mark.Repeat, mark.RepeatOf = false, true, earlier
-	l.reportf("loop: %s conflict %s goes to %s: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, c.WaitingOn, mark.RunID, earlier)
+	reports.addf("loop: %s conflict %s goes to %s: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, c.WaitingOn, mark.RunID, earlier)
 }
 
 // itemSpendText answers the item's total reported spend for a circuit-breaker hold. A

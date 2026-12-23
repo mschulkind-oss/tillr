@@ -383,7 +383,8 @@ func (l *Loop) releaseUnlaunchedClaims(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		works, err := readPending(tx.Reader())
 		if err != nil {
 			return err
@@ -404,10 +405,14 @@ func (l *Loop) releaseUnlaunchedClaims(ctx context.Context) error {
 			if err := retractClaim(tx, d, at, false); err != nil {
 				return err
 			}
-			l.reportf("loop: %s run %s was claimed but never started; its claim is retracted for the next dispatch\n", d.ItemID, d.RunRequest.RunID)
+			reports.addf("loop: %s run %s was claimed but never started; its claim is retracted for the next dispatch\n", d.ItemID, d.RunRequest.RunID)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 // releaseStaleStageFailedClaims retracts the unlaunched claims a stage-failed fault still
@@ -431,7 +436,8 @@ func (l *Loop) releaseStaleStageFailedClaims(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		stale, err := staleStageFailedClaims(tx.Reader())
 		if err != nil {
 			return err
@@ -440,10 +446,14 @@ func (l *Loop) releaseStaleStageFailedClaims(ctx context.Context) error {
 			if err := retractClaim(tx, d, at, true); err != nil {
 				return err
 			}
-			l.reportf("loop: %s run %s faulted stage-failed before launch; its claim is retracted and its lane released\n", d.ItemID, d.RunRequest.RunID)
+			reports.addf("loop: %s run %s faulted stage-failed before launch; its claim is retracted and its lane released\n", d.ItemID, d.RunRequest.RunID)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
 }
 
 // staleStageFailedClaims answers the decisions of stage-failed faults whose unlaunched claim
