@@ -62,7 +62,7 @@ const worktreeRegistryLockName = "worktree-registry.lock"
 // worktreeRegistryLockWait bounds one wait on worktree-registry.lock so contention fails
 // the caller fast instead of holding it until its context ends. It is a variable so
 // tests can shorten it.
-var worktreeRegistryLockWait = 30 * time.Second
+var worktreeRegistryLockWait = 2 * time.Minute
 
 // registryLockBound names the wait for path: worktree-registry.lock is bounded, and every
 // other lock (land.lock) keeps waiting until its context ends.
