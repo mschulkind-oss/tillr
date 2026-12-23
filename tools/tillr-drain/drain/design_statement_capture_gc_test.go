@@ -219,3 +219,81 @@ func TestAmendmentStatementSurvivesScratchLossThroughN2(t *testing.T) {
 		return nil
 	})
 }
+
+// TestReconcileOrphanedConflictChecksExecutesDurableN1SplitAfterScratchLoss pins that an orphaned
+// n2 check executes a filed request's n1 split from nodeOutputsDir once n1's scratch is gone: the
+// reconcile pass resolves n1 as the check's answer, settles from the durable split, and closes the
+// conflict on n1's split. The lost candidate leaves no pending advance for n2.
+func TestReconcileOrphanedConflictChecksExecutesDurableN1SplitAfterScratchLoss(t *testing.T) {
+	const n1, n2 = "run-cn-orphan-n1", "run-cn-orphan-n2"
+	split := []byte(`{"parts":[{"label":"a","title":"A","share":"Implement A.","required":true,"criteria":["A works"]},` +
+		`{"label":"b","title":"B","share":"Implement B.","required":true,"criteria":["B works"]}],"coverage":{}}` + "\n")
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	itemID := fileFixtureRequestWith(t, f, "Split feature X and feature Y.\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	_, _, scN1, _, head := stageFixtureItemDir(t, f, itemID, n1)
+	n1Durable := run.DurableDir(filepath.Join(l.cfg.LaneRoot, itemID), n1)
+	writeCollectFile(t, filepath.Join(n1Durable, rewriteSplitFile), string(split))
+
+	// n1 settles and captures the split durably, as the drain does before n2 is staged.
+	conflict := filedRequestConflict(itemID)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id=?`, time.Now().UnixMilli()-30000, n1); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, conflict, time.Now().UTC())
+	})
+	d := Decision{ItemID: itemID, LaneID: itemID, Attempt: 2, NodeIndex: 1, AnswerRunID: n1, BlockConflict: &conflict,
+		RunRequest: &run.Request{ItemID: itemID, LaneID: itemID, RunID: n2}}
+	rec := run.Record{RunID: n1, State: run.StateExited, ExitCode: intPtr(0)}
+	if handled, err := l.settleConflictAnswerMechanical(context.Background(), d, rec, scN1, head, head, &LoopResult{}); err != nil || handled {
+		t.Fatalf("settleConflictAnswerMechanical = (%v, %v), want (false, nil)", handled, err)
+	}
+	if err := os.RemoveAll(scN1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(n1Durable); err != nil {
+		t.Fatal(err)
+	}
+
+	// n2 passed, its candidate was lost, and the conflict still awaits its verdict.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='not-started' WHERE item_id=?`, itemID); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, run.Record{RunID: n2, ItemID: itemID, LaneID: itemID, Backend: "designer",
+			State: run.StateExited, ExitCode: intPtr(0), StartedAt: "2026-12-05T01:15:00Z", FinishedAt: "2026-12-05T01:18:56Z",
+			ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+			return err
+		}
+		// n1 is the attempt-2 answer node run whose check is n2.
+		if _, err := tx.Exec(`UPDATE node_runs SET node_id='answer', attempt=2 WHERE run_id=?`, n1); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,2,'check',?,'passed')`, itemID, n2); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('land-orphan',?,?,'v','landed','base1',?,'t0','t1',1)`, itemID, n2, head); err != nil {
+			return err
+		}
+		c := conflict
+		c.DesignRunID = n2
+		return item.RecordConflict(tx, c, time.Now().UTC())
+	})
+	writeCollectFile(t, filepath.Join(nodeOutputsDir(l.cfg.Root, n2), "verdict"), orphanPassVerdict)
+
+	reconcileAcrossRestart(t, f, l)
+	if c, _ := conflictOf(t, f, itemID); c.Status != "closed" || c.DesignRunID != n1 {
+		t.Fatalf("conflict = %s, design run %s; want closed by n1 %s", c.Status, c.DesignRunID, n1)
+	}
+	if n := orphanCount(t, f, `SELECT COUNT(*) FROM item_splits WHERE parent_id = ?`, itemID); n != 1 {
+		t.Fatalf("item_splits count = %d, want 1", n)
+	}
+}
+
+// filedRequestConflict is the awaiting conflict a filed request's n1 answer settles.
+func filedRequestConflict(itemID string) item.Conflict {
+	return item.Conflict{ConflictID: "conflict-" + itemID, ItemID: itemID, RunID: "run-" + itemID + "-a1",
+		Text: "Settle the filed request.", WaitingOn: "design", Status: "awaiting"}
+}

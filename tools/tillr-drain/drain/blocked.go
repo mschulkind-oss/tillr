@@ -1940,6 +1940,7 @@ type orphanedConflictCheck struct {
 	itemID        string
 	conflict      item.Conflict
 	laneID        string
+	answerRunID   string
 	receipt       *landedReceipt
 	refusalDetail string
 	repeat        bool
@@ -2056,6 +2057,11 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 			}
 		}
 		o := orphanedConflictCheck{itemID: itemID, conflict: c, laneID: rec.LaneID}
+		answerRunID, err := orphanedAnswerRunID(r, itemID, runID, byRun[runID])
+		if err != nil {
+			return nil, err
+		}
+		o.answerRunID = answerRunID
 		var result, reason, base, head, pathsRaw string
 		switch err := r.QueryRow(`SELECT result, COALESCE(reason,''), base_sha, head_sha, COALESCE(conflict_paths,'[]') FROM landings WHERE item_id = ? AND run_id = ? AND COALESCE(kind,'final') = 'final' ORDER BY event_seq DESC LIMIT 1`, itemID, runID).Scan(&result, &reason, &base, &head, &pathsRaw); {
 		case err == nil:
@@ -2077,6 +2083,29 @@ func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCh
 		found = append(found, o)
 	}
 	return found, nil
+}
+
+// orphanedAnswerRunID is the n1 conflict-answer run whose statement files an orphaned check (n2)
+// answers with: the pending history's answer or parent run, else the same attempt's answer node
+// run, else the check run itself (D-WBE7).
+func orphanedAnswerRunID(r *store.Reader, itemID, runID string, w *pendingWork) (string, error) {
+	if w != nil {
+		if w.Decision.AnswerRunID != "" {
+			return w.Decision.AnswerRunID, nil
+		}
+		if w.ParentRunID != "" {
+			return w.ParentRunID, nil
+		}
+	}
+	var answer string
+	err := r.QueryRow(`SELECT run_id FROM node_runs WHERE item_id = ? AND node_id = 'answer' AND attempt = (SELECT attempt FROM node_runs WHERE run_id = ?)`, itemID, runID).Scan(&answer)
+	switch {
+	case err == nil:
+		return answer, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return runID, nil
+	}
+	return "", err
 }
 
 var orphanedConflictVerdictPass = func(l *Loop, runID string) bool {
@@ -2101,7 +2130,11 @@ func (l *Loop) checkVerdictIsPass(runID string) bool {
 
 func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, at time.Time) error {
 	c, runID := o.conflict, o.conflict.DesignRunID
-	cause, amendRaw := "no-receipt", []byte(nil)
+	stmtRun := o.answerRunID
+	if stmtRun == "" {
+		stmtRun = runID
+	}
+	cause, amendRaw, splitRaw := "no-receipt", []byte(nil), []byte(nil)
 	switch {
 	case o.receipt == nil && o.refusalDetail != "":
 		cause = "land-refused"
@@ -2112,10 +2145,15 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 		cause = ""
 	default:
 		cause = "no-statement"
-		raw, split := l.readRewriteAnswerFiles(o.laneID, runID)
-		if ans := parseRewriteDesignAnswer(raw, split, ""); ans.Kind == amendmentSettleAmended {
-			if err := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{ItemID: o.itemID, DesignRunID: runID, Statement: ans.Raw, At: at}); err == nil {
+		raw, split := l.readRewriteAnswerFiles(o.laneID, stmtRun)
+		switch ans := parseRewriteDesignAnswer(raw, split, ""); ans.Kind {
+		case amendmentSettleAmended:
+			if err := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{ItemID: o.itemID, DesignRunID: stmtRun, Statement: ans.Raw, At: at}); err == nil {
 				cause, amendRaw = "", ans.Raw
+			}
+		case amendmentSettleSplit:
+			if _, err := parseSplitStatement(ans.Raw); err == nil {
+				cause, splitRaw = "", ans.Raw
 			}
 		}
 	}
@@ -2127,7 +2165,7 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 	}
 	switch {
 	case cause == "":
-		return l.settleOrphanedConflictCheck(ctx, o, amendRaw, at)
+		return l.settleOrphanedConflictCheck(ctx, o, amendRaw, splitRaw, at)
 	case !o.repeat:
 		return l.raiseOrphanedConflictCheck(ctx, o, cause, at)
 	case c.TriageVersion == "":
@@ -2136,7 +2174,7 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 	return l.routeOrphanedTriageConflictCheck(ctx, o, at)
 }
 
-func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, amendRaw []byte, at time.Time) error {
+func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConflictCheck, amendRaw, splitRaw []byte, at time.Time) error {
 	c, runID := o.conflict, o.conflict.DesignRunID
 	if c.DesignAnswer == "" || c.DesignAnswerRunID != runID {
 		c.DesignAnswer, c.DesignAnswerRunID = "", ""
@@ -2144,8 +2182,8 @@ func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConfli
 			c.DesignAnswer, c.DesignAnswerRunID = answer, runID
 		}
 	}
-	candidate := Candidate{ItemID: o.itemID, RunID: runID, LaneID: o.laneID, BaseSHA: o.receipt.baseSHA, HeadSHA: o.receipt.headSHA, BlockConflict: &c, ConflictAnswerOnTrunk: true}
-	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, nil, func(tx *store.Tx) error {
+	candidate := Candidate{ItemID: o.itemID, RunID: runID, AnswerRunID: o.answerRunID, LaneID: o.laneID, BaseSHA: o.receipt.baseSHA, HeadSHA: o.receipt.headSHA, BlockConflict: &c, ConflictAnswerOnTrunk: true}
+	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, splitRaw, func(tx *store.Tx) error {
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
 	})
 	var held *answerDefinitionError
