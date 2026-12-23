@@ -186,6 +186,11 @@ func TestCommandStepRefusalHoldsItemAndNeverEndsLoop(t *testing.T) {
 		}
 
 		_, _, _ = seedParallelJoinedPiecesFixture(t, f, l, "item-a", "lane-1")
+		// Adding the parallel workflow advanced trunk after the initial reset.
+		// Cut item-b's candidate from the base its dispatch will record.
+		if err := l.resetLane(ctx, "lane-2"); err != nil {
+			t.Fatal(err)
+		}
 		var d2 Decision
 		d2.ItemID, d2.LaneID, d2.Attempt = "item-a", "lane-1", 1
 		d2.NodeIndex = 1
