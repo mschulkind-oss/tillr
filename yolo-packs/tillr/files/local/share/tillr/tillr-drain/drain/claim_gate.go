@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"time"
@@ -67,10 +68,21 @@ func (g *claimGate) begin() func() {
 	}
 }
 
+// errClaimGateAbandoned is what a wait answers when its owner is stopping (the stop channel
+// closes) before the gate has closed. It is not a fault: the abandoned writer simply does not
+// run, and the work context is left alone.
+var errClaimGateAbandoned = errors.New("claim gate wait abandoned: the loop is stopping")
+
 // wait returns once no started run is still claiming, or when ctx ends. A goroutine that
 // itself holds a store write does not wait: the claim cannot proceed while it holds the lock,
 // so waiting would only run the window out.
 func (g *claimGate) wait(ctx context.Context) error {
+	return g.waitOrStop(ctx, nil)
+}
+
+// waitOrStop is wait, and also answers errClaimGateAbandoned as soon as stop closes. A nil
+// stop never closes, so waitOrStop(ctx, nil) is wait.
+func (g *claimGate) waitOrStop(ctx context.Context, stop <-chan struct{}) error {
 	if store.HoldsWrite() {
 		return nil
 	}
@@ -86,6 +98,8 @@ func (g *claimGate) wait(ctx context.Context) error {
 		case <-idle:
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-stop:
+			return errClaimGateAbandoned
 		}
 	}
 }

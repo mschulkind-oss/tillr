@@ -263,9 +263,16 @@ func (l *Loop) newHeartbeatTicker() heartbeatTicker {
 // its own errors. Any other refresh failure -- a store this program cannot open, an
 // unrecordable presence -- is still a fault.
 func (l *Loop) beat(ctx context.Context, next time.Time) error {
+	return l.beatUnlessStopped(ctx, next, nil)
+}
+
+// beatUnlessStopped is beat whose claim-gate wait also answers errClaimGateAbandoned when
+// stop closes. An abandoned beat writes nothing, so refreshed_at keeps its last true value,
+// and ctx is not cancelled.
+func (l *Loop) beatUnlessStopped(ctx context.Context, next time.Time, stop <-chan struct{}) error {
 	// A run just started is claiming its lane with a write of its own (claim_gate.go); the
 	// heartbeat is the loop's most frequent writer, so it takes its turn after the claim.
-	if err := claimGateFor(l.cfg.Store).wait(ctx); err != nil && ctx.Err() != nil {
+	if err := claimGateFor(l.cfg.Store).waitOrStop(ctx, stop); err != nil {
 		return err
 	}
 	start := time.Now()
@@ -308,11 +315,11 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 				done <- nil
 				return
 			case <-ticker.C:
-				err := l.beat(ctx, l.cfg.Now().Add(PassInterval))
+				err := l.beatUnlessStopped(ctx, l.cfg.Now().Add(PassInterval), stop)
 				if err == nil {
 					// The checkpoint restarts the log before the process-CPU record commits, so
 					// that write never lands in the log the cycle is about to restart.
-					err = l.checkpointIfDue(ctx)
+					err = l.checkpointIfDueUnlessStopped(ctx, stop)
 					if err == nil {
 						l.recordProcessCPUSync(ctx)
 						l.checkpointTelemetryIfDue(ctx, l.cfg.Now())
@@ -323,7 +330,11 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 					}
 				}
 				if err != nil {
-					if ctx.Err() != nil {
+					// The stop closed while a claim-gate wait was pending: the beat or cycle is
+					// abandoned, the work is not cancelled, and the stop is clean.
+					if errors.Is(err, errClaimGateAbandoned) {
+						done <- nil
+					} else if ctx.Err() != nil {
 						done <- nil
 					} else {
 						done <- err

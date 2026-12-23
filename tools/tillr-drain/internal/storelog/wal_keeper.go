@@ -246,6 +246,8 @@ func RecordCheckpoint(now time.Time, c store.Checkpointed, notRestarted int, pas
 }
 
 // CheckpointParams supplies the state accessors and callbacks for CheckpointIfDue.
+// WaitClaimGate, when set, must return nil once the cycle may start; a non-nil answer (the
+// context ended, or the owner stopped waiting) ends the cycle without running it.
 type CheckpointParams struct {
 	Owner          *store.CheckpointOwner
 	FencePath      string
@@ -271,7 +273,7 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 		return nil
 	}
 	if p.WaitClaimGate != nil {
-		if err := p.WaitClaimGate(ctx); err != nil && ctx.Err() != nil {
+		if err := p.WaitClaimGate(ctx); err != nil {
 			return err
 		}
 	}

@@ -195,9 +195,18 @@ func (l *Loop) checkpointTarget() (*store.CheckpointOwner, time.Time, bool) {
 }
 
 func (l *Loop) checkpointIfDue(ctx context.Context) error {
+	return l.checkpointIfDueUnlessStopped(ctx, nil)
+}
+
+// checkpointIfDueUnlessStopped is checkpointIfDue whose claim-gate wait also answers
+// errClaimGateAbandoned when stop closes (keepSessionAlive's stop). Nothing else changes:
+// the cycle does not run, and ctx is not cancelled.
+func (l *Loop) checkpointIfDueUnlessStopped(ctx context.Context, stop <-chan struct{}) error {
 	owner, now, due := l.checkpointTarget()
+	gate := claimGateFor(l.cfg.Store)
 	return storelog.CheckpointIfDue(ctx, storelog.CheckpointParams{
-		Owner: owner, FencePath: l.cfg.Store, Due: due, Now: now, WaitClaimGate: claimGateFor(l.cfg.Store).wait,
+		Owner: owner, FencePath: l.cfg.Store, Due: due, Now: now,
+		WaitClaimGate:  func(ctx context.Context) error { return gate.waitOrStop(ctx, stop) },
 		RefreshSession: l.refreshSession, RefreshBusy: l.checkpointRefreshBusy, BeforeCheckpoint: l.beforeCheckpoint, AfterCheckpoint: l.checkpointed,
 		RecordState: l.recordCheckpointState, RecordMissed: l.recordCheckpointNotRestarted, Report: l.reportCheckpoint,
 	})
