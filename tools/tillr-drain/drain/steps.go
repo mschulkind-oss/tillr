@@ -230,6 +230,29 @@ func hasEnvKey(env []string, name string) bool {
 	return false
 }
 
+const defaultAgyMaxIdleTimeout = 15 * time.Minute
+
+// agyMaxIdleTimeout returns the idle-heartbeat watchdog duration passed to `tillr-run exec`
+// (which applies it only to agy buffered-envelope runs). Defaults to 15m; TILLR_AGY_MAX_IDLE_TIMEOUT=0
+// disables it.
+func agyMaxIdleTimeout(getenv func(string) string) time.Duration {
+	if getenv == nil {
+		return defaultAgyMaxIdleTimeout
+	}
+	raw := strings.TrimSpace(getenv("TILLR_AGY_MAX_IDLE_TIMEOUT"))
+	if raw == "" {
+		return defaultAgyMaxIdleTimeout
+	}
+	if raw == "0" {
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return defaultAgyMaxIdleTimeout
+	}
+	return d
+}
+
 func (s *ProcessSteps) childEnvValue(name string) string {
 	if s != nil {
 		for i := len(s.ChildEnv) - 1; i >= 0; i-- {
@@ -361,6 +384,9 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	}
 	args := []string{"exec",
 		"--store", s.Store, "--lane-root", s.LaneRoot, "--input", input, "--now", s.Now().UTC().Format(time.RFC3339Nano)}
+	if d := agyMaxIdleTimeout(s.childEnvValue); d > 0 {
+		args = append(args, "--max-idle-timeout", d.String())
+	}
 	// A resume is told to the face as well as carried in the request: the face's flag is the
 	// hand-driven spelling of the same execution, and `run exec` ORs the two rather than
 	// letting one silently win.
