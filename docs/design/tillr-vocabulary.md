@@ -2,15 +2,15 @@
 title: "One word per thing: the vocabulary of tillr's items, nodes, runs, sessions and worktrees"
 status: accepted
 stage: DECIDED
-updated: 2026-11-27
+updated: 2026-12-23
 tags:
   - tillr
   - vocabulary
   - glossary
   - worktrees
   - design
-summary: "Settles one meaning for each word the tillr work queue uses, so that the owner, the documents and the code say the same thing. An item is a tracked piece of work with its own deliverable. The unit of progress is the node, the whole of what happened to an item is its path, and execution data (what stored tables and flags call a run) belongs to its node. The lane is retired: an item is scheduled against a running-agent limit and acquires a worktree that is collected and restored within bounds. Every question is ruled; the deny-list that replaces per-item fences, item-owned worktrees with ended-item scratch collection, worktree count and disk bounds, and the Observatory's Running work view are built, and the running-agent limit and the proven state are not."
-next: "Build the five slices of Section 9, starting with the running-agent limit; then the derived proven mark (OQ-VO6) and the charter rename (OQ-VO4)."
+summary: "Settles one meaning for each word the tillr work queue uses, so that the owner, the documents and the code say the same thing. An item is a tracked piece of work with its own deliverable. The unit of progress is the node, the whole of what happened to an item is its path, and execution data (what stored tables and flags call a run) belongs to its node. The lane is retired: an item is scheduled against a running-agent limit and acquires a worktree that is collected and restored within bounds. Every question is ruled; all five resource-and-view slices of Section 9 are built. The derived and stored proven state, and the charter terminology cutover, remain."
+next: "Build the derived proven mark (OQ-VO6), then its stored lifecycle, and make charter canonical while retaining definition aliases (OQ-VO4)."
 depends-on:
   - tillr-graph-is-the-path.md
   - ../reference/tillr-item-graphs.md
@@ -18,7 +18,7 @@ depends-on:
 
 # One word per thing: the vocabulary of tillr's items, nodes, runs, sessions and worktrees
 
-**Status:** every question is ruled. Built: the deny-list that replaces per-item fences ([Section 5.1](#51-the-work-and-its-statement)), the `git-landing` name, item-owned worktrees and ended-item scratch collection (slice 2 of [Section 9](#9-drafted-items), with `<root>/.tillr/items` as the default lane root on fresh checkouts), worktree count/disk bounds and on-demand restoration (slice 3 of [Section 9](#9-drafted-items)), the Observatory's Running work view (slice 4 of [Section 9](#9-drafted-items)), and per-writer checkouts and joins (slice 5 of [Section 9](#9-drafted-items)). Not built: the running-agent limit and the `proven` item state. Existing checkouts that already have `<root>/.tillr/lanes` keep it until moved with `--lane-root` (`D-VO18`). Where shipped code uses a word differently, the entry says so.
+**Status:** every question is ruled. Built: the deny-list that replaces per-item fences ([Section 5.1](#51-the-work-and-its-statement)), the `git-landing` name, the running-agent limit, item-owned worktrees and ended-item scratch collection (with `<root>/.tillr/items` as the default lane root on fresh checkouts), worktree count/disk bounds and on-demand restoration, the Observatory's Running work view, and per-writer checkouts and joins ([Section 9](#9-drafted-items)). Not built: the derived and stored `proven` item marks and the canonical charter terminology cutover. Existing checkouts that already have `<root>/.tillr/lanes` keep it until moved with `--lane-root` (`D-VO18`). Where shipped code uses a word differently, the entry says so.
 
 > **In short:** Three words carried several meanings each (item, run, lane), and that is why the stages of a change could not be told in one breath. This document gives each word one meaning, retires the words that have none left, and names the stages of a change once.
 
@@ -96,7 +96,7 @@ Two owner rulings set the model:
 - **A worktree is a resource acquired by whatever needs it, and that is the item** ([`OQ-VO1`](#OQ-VO1), [`OQ-VO2`](#OQ-VO2)). The number of worktrees outstanding is bounded, because they cost disk space and performance, and the bound is met by a lifecycle and collection, not by a fixed pool that work is shuffled through.
 - <a id="R-VO4"></a>**A lane has no life of its own** ([`R-VO4`](#decision-ledger)). An item is scheduled, it runs, and its execution has a worktree.
 
-None of this section is built: the drain schedules onto `.tillr/lanes/lane-N`, and `tillr drain scale --lanes` sets how many there are. [The graph design](./tillr-graph-is-the-path.md) carries the matching rules ([Section 7](#7-what-the-graph-design-carries)).
+The resource model in this section is built: the drain schedules against the running-agent limit, acquires item-owned worktrees on demand, and retains the old lane words and paths only as compatibility aliases. [The graph design](./tillr-graph-is-the-path.md) carries the matching whole-life-graph rules ([Section 7](#7-what-the-graph-design-carries)).
 
 ### 3.1 Where the disk goes
 
@@ -129,7 +129,7 @@ Restoring puts the worktree back at the same path, because some harnesses find a
 2. **The worktree and scratch of an idle item whose wait names the owner or another item.** Always, at once: those waits are long, and restoring costs one checkout.
 3. **Other idle worktrees, least recently used first,** only while the bound of [Section 3.4](#34-the-bound-and-what-happens-at-it) is exceeded. An item between its build and its gate keeps a warm worktree unless disk is short.
 
-A landed item's worktree is idle, not ended: a revert sends the failure back to the session that wrote the change, which resumes there. It is collected for good when the landing is proven.
+A landed item's worktree is idle, not ended, while its landing awaits proof. Ordinary proof failure does not return the original item to its writer: it files or links fix-forward repair work at `HEAD` and leaves the landing provisional. A separately planned, explicitly invoked `revert-landing` ability may eventually return a named landing for repair through a gated recovery path, but that command is not shipped. The worktree is collected for good when the landing is proven.
 
 | Kept after collection | Deleted by collection |
 | :--- | :--- |
@@ -191,7 +191,7 @@ With a pool, `--lanes N` means N agents because it means N worktrees. This desig
 | 4 | **Gate** | Commands: the take-in, then the gate run | A **gate verdict** bound to the candidate as taken in | A **refusal**, with the failing checks, back to the session that wrote the change. A **conflict** at the take-in, with paths, back to the session that last wrote them |
 | 5 | **Judgment** | A judge: a read-only agent that did not write the candidate | A **criterion verdict** for each criterion | A fail with findings, back to the session that wrote the change |
 | 6 | **Landing** | A command: the lander | One commit on the trunk tip. The item is **landed** | A **conflict** with paths, or a lander **refusal** with a reason from its closed list. Both go back to the session that wrote the change |
-| 7 | **Proof** | A command: the full suite on a trunk commit | A green pointer that has moved to or past the landing | **Reverted:** the proof named this landing, an automatic revert landed, and the failing check's output goes back to the session that wrote the change. If a revert is unsafe or does not repair, the mechanic is filed instead |
+| 7 | **Proof** | A command: the full suite on a trunk commit | A green pointer that has moved to or past the landing | **Red:** the failing checks and output are recorded at the tested tip and routed to targeted fix-forward repair or flake quarantine; the original item remains provisionally landed. No historical bisection or automatic revert runs |
 | 8 | **Proven** | Nobody | The item's ending, **done**. The proven commit is pushed | None |
 
 Where the judge sits relative to the gate is the workflow's choice; both come before the landing. A gate or a suite that could not run is not a "no": it is an exception, and the same node resumes.
@@ -211,7 +211,7 @@ flowchart TD
     G -. refusal or conflict .-> W
     J -. fail .-> W
     L -. conflict or refusal .-> W
-    P -. reverted .-> W
+    P -. red: targeted repair or quarantine .-> F[Fix-forward repair]
 ```
 
 **Landed and proven are different, because the landing strategy is after-merge.** The item is finished at the second ([OQ-VO6](#OQ-VO6)).
@@ -282,7 +282,7 @@ An idea that needs the owner's answer leaves one design-seat item to cut it into
 - **The push is not withheld either.** Once `refs/tillr/green` advances, `green` publication pushes the proved tip, and `Loop.pushTipOnce` in [`remote_sync.go`](../../tools/tillr-drain/drain/remote_sync.go) no longer refuses `tip` publication when `green..tip` holds a hand-made commit. Because the request covers publishing by symptom ("nothing is published") rather than naming `pushTipOnce` directly, overturning the push guard is recorded explicitly as the designer's reading of the request's rule that a hand-made trunk commit must just work with no command from anyone.
 - **Each hand-made commit is recorded once, as information.** When the proof (`HeavyRunner.RunAttempt` / `OnUnrecorded`, including detached proof settlement via `HeavyFixPlan` in [`heavy_proof_supervisor.go`](../../tools/tillr-drain/heavyrun/heavy_proof_supervisor.go) and [`heavy_loop.go`](../../tools/tillr-drain/drain/heavy_loop.go)) or `Loop.pushTipOnce` walks `green..tip` along `--first-parent --reverse`, each commit with no `landings` record gets at most one `drain.unrecorded-trunk-commit` event (`ObjectType: "trunk"`, `ObjectID: "trunk"`, payload `{"commit": "<sha>"}`) across the store's `events` table. Later proofs or pushes write no second event for a commit SHA that already has one, and an error reading or appending that informational event is reported without failing the proof or push. The event holds no item, stops no proof, and needs no acknowledgement.
 - **No alarm is kept.** `unrecordedTrunkAlarm` in [`unrecorded_trunk.go`](../../tools/tillr-drain/alarms/unrecorded_trunk.go), the `unrecorded-trunk-commit` alarm in [`alarms.go`](../../tools/tillr-drain/alarms/alarms.go) (with its text telling the operator to reset the trunk), and `Loop.clearUnrecordedTrunkCommit` in [`heavy_loop.go`](../../tools/tillr-drain/drain/heavy_loop.go) are removed. Both `drain.unrecorded-trunk-commit` and `drain.unrecorded-trunk-cleared` stay registered with `event.Register` so a store holding earlier events still reads cleanly and opens no alarm without any command.
-- **A red trunk is a red trunk.** When checks fail at a tip that contains a hand-made commit, the proof isolates the first red commit and files the fixer as it does for any red trunk. One behavior stays as built, pinned by `TestHeavyFirstRedFindsUnrecordedCommitWithoutAutoRevert` in [`heavy_test.go`](../../tools/tillr-drain/drain/heavy_test.go): when the first red commit itself has no `landings` record, no automatic revert runs because there is no item to reopen, and the fixer repairs the trunk forward.
+- **A red trunk is a red trunk.** When checks fail at a tip that contains a hand-made commit, the proof records the failing check at that tip and files or links targeted fix-forward repair exactly as it does for any red trunk. It does not bisect history or automatically revert an earlier landing. In the compatibility case where the red commit has no `landings` record, there is no recorded item to return; the repair still moves the trunk forward.
 - **One test holds it.** `TestHandMadeTrunkCommitStillProvesGreen` in [`heavy_loop_test.go`](../../tools/tillr-drain/drain/heavy_loop_test.go) replaces `TestLoopRefusesUnrecordedTrunkCommitAndRaisesAlarm`: it commits one file on the trunk by hand, lands an item on top, runs the proof, and asserts that `refs/tillr/green` equals the tip, the trunk is pushed, one `drain.unrecorded-trunk-commit` event names the hand-made commit, no alarm is active, and a second proof writes no second event. When the build lands, it moves that enforcement in [Section 14 of the landing principles](./landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran) from *Not enforced* to *Enforced by*.
 
 What still catches the 2026-11-25 test-fixture walk-up fault is the first four rules of `D-VO17`: the Git discovery ceilings, the fixture helpers' refusal, the `.tillr` deny-list, and the `tracked-tillr` whole-tree check, which turns the proof red on any commit tracking a new path under `.tillr/`. **Rejected:** adding an accept command, a time limit, or a retry (forbidden by the request, and each makes ordinary Git use wait on tillr); keeping the push guard alone (still blocks `tip` publication on who made a commit); and keeping a self-clearing informational alarm, which the request permits (an alarm with no action to take duplicates the event that already names the commit).
@@ -355,7 +355,7 @@ What still catches the 2026-11-25 test-fixture walk-up fault is the first four r
 | **Trunk; tip** | The repository's shared branch; its newest commit | - | - | - |
 | **Green pointer** | The ref naming the newest proven trunk commit ([gate reference](../reference/gate.md)) | Not a branch | `refs/tillr/green` | - |
 | **Red** | The trunk after a proof ended in failure | Not "unproven". An unproven trunk is not red | The failing trunk commit | The red cap also holds on "unproven" |
-| **Revert** | A landing, with no model in it, that removes one proven-bad landing | Not an item, and not the mechanic | `revert-main-` and twelve hex digits. A land attempt node of the reverted item | Also an item state move out of `landed` |
+| **Revert** | A forward landing, with no model in it, that explicitly removes one selected earlier landing | Not an item, and not the mechanic; not an automatic proof response | A land attempt node of the reverted item; historical ids use `revert-main-` plus twelve hex digits | The explicit gated `revert-landing` ability is separately planned, not shipped; historical `drain.revert` events remain readable |
 | **Pin** | A git ref whose only job is to keep a commit reachable for a record | Not a model pin and not a session pin | `refs/tillr/…` | - |
 
 ### 5.5 Saying no, and waiting
@@ -368,7 +368,7 @@ What still catches the 2026-11-25 test-fixture walk-up fault is the first four r
 | **Rejection** | The store declining a command | Not about a candidate | - | `item.rejection`; READMEs also say "refusal" |
 | **Conflict** | Two changes to the same lines, found at a take-in or at a landing, with the paths | Not an objection | The paths | Also the stored record of an objection |
 | **Return** | Sending a refusal, a conflict or a revert back to the session that wrote the change, as a resume node carrying the evidence | Not a retry: nothing is counted | The resume node | Reason `returned-with-evidence` |
-| **Reverted** | The state of a landing that a proof proved bad and a revert removed | Not red | - | Reason `landing-reverted` |
+| **Reverted** | The state of a landing that a separately authorized revert removed | Not red, and not the ordinary outcome of a failed proof | - | Reason `landing-reverted`; proof failures now route to fix-forward repair |
 | **Wait** | A derived statement that nothing is added after some ending yet, with the reason and the mover (the graph design) | Not stored, and not cleared by anyone | - | A stored "hold" with a reason, the item state `blocked`, the position `held` |
 | **Mover** | The actor or fact a wait names ([landing principles](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)) | Never "someone" | - | - |
 | **Draining; needs you** | The owner's two categories of unfinished items: every item whose wait names the owner by a question is "needs you"; every other is "draining" | Not states of the store | - | The view shows more categories |
@@ -399,7 +399,7 @@ What still catches the 2026-11-25 test-fixture walk-up fault is the first four r
 | **The call** *(coined here)* | The tool call by which a worker's session says its candidate is ready and asks for it to be landed. It is the written form of the work node's `submitted` ending | Not a command the worker runs itself, and not the landing |
 | **Suspension** | The state of a session whose call has no answer yet. No process runs and no node is running; the session is an asset with an open call | Not a pause, which is an exception, and not a wait, which belongs to the policy function |
 | **The answer** | The result delivered to the call. It arrives as the first message of a resume node | Not an event the session must poll for |
-| **A refusal** (as an answer) | An answer that carries a "no" from [Section 4](#4-the-stages-of-a-change): a gate refusal, a conflict, a lander refusal or a revert. It is the only answer that makes the session work again | Not an objection, which is the worker's own ending |
+| **A refusal** (as an answer) | An answer that carries a "no" from [Section 4](#4-the-stages-of-a-change): a gate refusal, a conflict or a lander refusal. A separately invoked revert has its own recovery result, with the evidence | Not an objection, which is the worker's own ending, and not an ordinary proof-failure response |
 | **Provisional landing; proven landing** | The landed and proven of [Section 4](#4-the-stages-of-a-change), as answers | - |
 
 Which of the two landings ends the suspension is that design's question, not this one's.
@@ -484,9 +484,9 @@ The phrase "running-agent limit" there is this document's (`D-VO6`).
 
 ## 9. Drafted items
 
-The work this design surfaced is five slices, one behavior each, in an order where each builds on the one before. Slices 2, 3, 4 and 5 are built; slice 1 is not.
+The work this design surfaced is five slices, one behavior each, in an order where each builds on the one before. All five slices are built; the companion [implementation plan](./tillr-vocabulary-plan.md) keeps cancelled task reconciliations so they are not queued again.
 
-1. **Replace the fixed lane pool with the running-agent limit** (`D-VO6`). Scheduling stops reading a pool of free lanes and reads one integer limit, set by `--max-agents` with `--lanes` kept as an alias (`D-VO9`). A node at the limit waits on `agent-limit`, naming the running nodes, and work the owner is waiting on bypasses the limit without reserved slots.
+1. **Replace the fixed lane pool with the running-agent limit** (`D-VO6`) - **Built.** Scheduling stops reading a pool of free lanes and reads one integer limit, set by `--max-agents` with `--lanes` kept as an alias (`D-VO9`). A node at the limit waits on `agent-limit`, naming the running nodes, and work the owner is waiting on bypasses the limit without reserved slots.
 2. **Move worktree and scratch ownership from lanes onto items** (`D-VO5`, [`R-VO4`](#R-VO4)) - **Built.** An item acquires `.tillr/items/<item-id>/worktree` and its scratch across its sequential nodes, the store pins the item branch, and an ended item's worktree and scratch are deleted while its logs and pinned refs remain. `--lane-root` and `TILLR_LANE_ID` stay as aliases.
 3. **Bound idle worktrees and scratch by count and by disk** ([`OQ-VO2`](#OQ-VO2), `D-VO10`) - **Built.** Idle worktrees are collected in the order of [Section 3.3](#33-the-life-of-a-worktree) when either bound is reached, a collected worktree is restored on demand from the pinned branch, and a node waits, naming a running node as mover, when every worktree at the bound is in use.
 4. **Replace the Observatory's lane surfaces** ([`D-VO3`](#D-VO3), `D-VO12`, [`D-VO16`](#D-VO16)) - **Built.** The header and Home show running work against the limit with disk totals, execution data is shown on the nodes of the item's graph, and the glossary says run, session, node and path as this document does.
@@ -504,7 +504,7 @@ Two kinds of row, kept apart on purpose.
 
 | ID | Ruling | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| OQ-VO1 | The lane, as a slot in a fixed pool that work is shuffled through, goes. A worktree is a resource acquired by the entity that needs it, the item, with a lifecycle and collection in place of a hard cap. How far the rename reaches is the designer's `D-VO9`. | 2026-11-18 | [Section 3](#3-what-a-lane-was-and-the-worktree-as-a-resource) | - |
+| OQ-VO1 | The lane, as a slot in a fixed pool that work is shuffled through, goes. A worktree is a resource acquired by the entity that needs it, the item, with a lifecycle and collection in place of a hard cap. How far the rename reaches is the designer's `D-VO9`. | 2026-11-18 | [Section 3](#3-what-a-lane-was-and-the-worktree-as-a-resource) | ✅ |
 | OQ-VO2 | Outstanding worktrees are bounded, because they cost disk space and performance, and the bound is met by a lifecycle and collection, not by a cap. The ruling names no numbers; which measures start collection, and their defaults, are the designer's `D-VO10`. | 2026-11-18 | [Section 3.4](#34-the-bound-and-what-happens-at-it) | ✅ |
 | OQ-VO4 | The file that turns tillr into one use is a **charter**: it states the purpose of one use, and its rules (item states, allowed moves, prerequisites, the completion rule) follow from that purpose. The shipped flag `--definition` and the stored key keep working as aliases. "Definition" means only an item's. | 2026-11-18 | [Section 5.1](#51-the-work-and-its-statement) | - (the code says "definition") |
 | OQ-VO5 | tillr's first use, landing changes in a Git repository, is called **`git-landing`**: it is the shipped name and it says what the use does. With [OQ-VO4](#OQ-VO4) this reads "the `git-landing` charter". | 2026-11-18 | [Section 5.1](#51-the-work-and-its-statement) | ✅ |
@@ -525,7 +525,7 @@ Each row below is an engineering decision the designer made from the evidence na
 | `D-VO2` | What acts on another item's deliverable is a node, not an item: rewrites, reverts, triage and design answers. **Rejected:** an item per act, which gives one change several ids and several endings. | 2026-11-18 | [Section 1](#1-what-an-item-is) | - |
 | `D-VO4` | "Resume" is a node; carrying on the same node after an exception is "recovery". **Rejected:** one word for both, which is the code's usage. | 2026-11-18 | [Section 5.2](#52-the-graph-and-what-executes) | - |
 | `D-VO5` | A primary worktree and its scratch belong to an item; parallel writers acquire per-node checkouts and scratch that are deleted as soon as they join. Idle worktrees and scratch are collected at three moments and on no timer, in the order ended items, then items waiting on the owner or another item, then least recently used. A landed item's worktree is idle, not ended; a collected primary worktree is restored on demand at the same path; the bound never fails work. **Evidence:** scratch is 99 percent of the bytes ([Section 3.1](#31-where-the-disk-goes)). **Rejected:** a fixed pool that any node may take, which is the shuffling the owner ruled out; and a lifecycle for worktrees alone. | 2026-11-18, amended 2026-11-23 | [Section 3](#3-what-a-lane-was-and-the-worktree-as-a-resource) | ✅ |
-| `D-VO6` | How many agents run at once is a setting of its own, the running-agent limit (`--max-agents`, stored as `running_agents`, with `--lanes` as an alias), defaulting to the `--lanes` default. It replaces the numbered pool, the express slot reservation and the `no-lane` hold, with `agent-limit` naming running agent nodes as mover. **Rejected:** deriving concurrency from the worktree bound or from directories set aside in advance. | 2026-11-18, amended 2026-11-23 | [Section 3.5](#35-what-limits-how-many-agents-run-at-once) | - |
+| `D-VO6` | How many agents run at once is a setting of its own, the running-agent limit (`--max-agents`, stored as `running_agents`, with `--lanes` as an alias), defaulting to the `--lanes` default. It replaces the numbered pool, the express slot reservation and the `no-lane` hold, with `agent-limit` naming running agent nodes as mover. **Rejected:** deriving concurrency from the worktree bound or from directories set aside in advance. | 2026-11-18, amended 2026-11-23 | [Section 3.5](#35-what-limits-how-many-agents-run-at-once) | ✅ |
 | `D-VO7` | **Not a decision.** "Landed is provisional and proven is final" changes what the owner reads as finished, so it was asked as [OQ-VO6](#OQ-VO6) and ruled there. The id is kept so that no later decision reuses it. | 2026-11-18 | [Section 4](#4-the-stages-of-a-change) | - |
 | `D-VO8` | "Stage" names the eight stages of a change, and a workflow's unit is a "step". "Conflict" means a merge conflict, and the worker's "no" is an objection. "Verdict", "policy" and "plan" are never used bare. | 2026-11-18 | [Section 5](#5-the-words) | - |
 | `D-VO9` | The word "lane" leaves documents, the view and every new flag, record and event. Existing flags, stored rows, paths and events keep it as documented aliases, and so do the three names of the stable surface (`--lane-root`, `TILLR_LANE_ID`, `tillr run lanes`). **Evidence:** a count of the word found 4,439 non-test Go lines in the drain alone and 4,196 lines across 271 documents, so a rename everywhere is weeks of churn for no change in behavior. **Rejected:** keeping the word for "a running agent's use of its item's worktree", which gives every stored record a second reading; and renaming stored data, which breaks a consumer. | 2026-11-18 | [Section 6](#6-renames) | - |
