@@ -3,9 +3,12 @@ package drain
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 // stubCompactionScout is a read-only ScoutRunner double for drain-level compaction tests.
@@ -65,5 +68,43 @@ func TestCompactionStepIsSingleFlight(t *testing.T) {
 	l.startCompactionStep(context.Background())
 	if !l.actors.CompactionActive.Load() {
 		t.Fatal("startCompactionStep cleared an in-flight guard")
+	}
+}
+
+type compactionRunnerSteps struct{ stubSteps }
+
+func (compactionRunnerSteps) Run(_ context.Context, req run.Request) (run.Record, string, error) {
+	zero := 0
+	return run.Record{RunID: req.RunID, LaneID: req.LaneID, ExitCode: &zero}, "", nil
+}
+
+func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
+	laneRoot := t.TempDir()
+	l := &Loop{cfg: LoopConfig{
+		LaneRoot: laneRoot,
+		Steps:    compactionRunnerSteps{},
+	}}
+	pol := &Policy{
+		Backends: map[string]Backend{
+			"agy-scout": {Adapter: "run-agy", Model: "gemini-4-hydrogen-medium"},
+		},
+	}
+	runner := &compactionScoutRunner{loop: l, policy: pol, backend: "agy-scout"}
+	_, _ = runner.RunScout(context.Background(), contextdag.ScoutRequest{
+		Brief: "# Compaction\n\nSummarize.\n",
+	})
+
+	slotDir := filepath.Join(laneRoot, "compaction-scout-1")
+	gotKind, err := os.ReadFile(filepath.Join(slotDir, "brief-kind"))
+	if err != nil {
+		t.Fatalf("read brief-kind: %v", err)
+	}
+	if string(gotKind) != "bespoke\n" {
+		t.Fatalf("brief-kind = %q, want %q", string(gotKind), "bespoke\\n")
+	}
+	for _, name := range []string{"brief.md", braceLiteralsFile, endingCapabilityFile} {
+		if _, err := os.Stat(filepath.Join(slotDir, name)); err != nil {
+			t.Fatalf("expected %s to exist: %v", name, err)
+		}
 	}
 }
