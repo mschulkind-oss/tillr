@@ -44,6 +44,12 @@ func TestGoShimWholeSuite(t *testing.T) {
 		"cd tools/mod/big && go test",
 		"cd tools/mod && go test -skip TestCase1 -timeout 5m ./...",
 		"cd tools/mod && TILLR_SHIM_BYPASS_GO_WHOLE_SUITE='the whole module is needed here' go test ./...",
+		// Fuzz-only runs need an explicit empty -run plus a non-empty -fuzz; anything else stays refused.
+		"cd tools/mod && go test -fuzz='^FuzzX$' ./big",
+		"cd tools/mod && go test -run . -fuzz='^FuzzX$' ./big",
+		"cd tools/mod && go test -run='^$' -fuzz= ./big",
+		"cd tools/mod && go test -run '^$' -run . -fuzz '^FuzzX$' ./big",
+		"cd tools/mod && go test -run TestCase3 -run . ./big",
 	}
 	passed := []string{
 		"cd tools/mod && go build ./...",
@@ -54,6 +60,8 @@ func TestGoShimWholeSuite(t *testing.T) {
 		"cd tools/mod && go test -exec true ./...",
 		"cd tools/mod && go test ./big -run '^TestCase3$'",
 		"cd tools/mod && go test -run=TestCase3 ./...",
+		"cd tools/mod && go test -run='^$' -fuzz='^FuzzX$' -fuzztime=2s ./big",
+		"cd tools/mod && go test -run '^$' -fuzz '^FuzzX$' -fuzztime 2s ./big",
 		"cd tools/mod && go test ./small",
 		"cd tools/mod && go test -list . ./...",
 		"cd " + fx + " && go test ./...",

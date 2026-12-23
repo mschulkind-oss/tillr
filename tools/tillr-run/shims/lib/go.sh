@@ -346,7 +346,7 @@ shim__go_judge() {
     fi
     [ "${1:-}" = test ] || return 0
     shift
-    __gj_run= __gj_pkgs= __gj_pass=0
+    __gj_run= __gj_pkgs= __gj_pass=0 __gj_runpat= __gj_fuzz=
     while [ $# -gt 0 ]; do
         __gj_a=$1
         shift
@@ -359,11 +359,18 @@ shim__go_judge() {
                 ;;
             -exec=true | --exec=true) __gj_pass=1 ;;
             -run | --run)
-                if shim__go_narrow "${1:-}"; then __gj_run=1; fi
+                __gj_runpat=${1:-}
                 [ $# -gt 0 ] && shift
                 ;;
             -run=* | --run=*)
-                if shim__go_narrow "${__gj_a#*=}"; then __gj_run=1; fi
+                __gj_runpat=${__gj_a#*=}
+                ;;
+            -fuzz | --fuzz)
+                __gj_fuzz=${1:-}
+                [ $# -gt 0 ] && shift
+                ;;
+            -fuzz=* | --fuzz=*)
+                __gj_fuzz=${__gj_a#*=}
                 ;;
             -*=*) ;;
             -*)
@@ -379,7 +386,11 @@ shim__go_judge() {
         esac
     done
     [ "$__gj_pass" = 1 ] && return 0
+    # Go takes the last -run, so only the final pattern decides whether the run is narrowed.
+    if [ -n "$__gj_runpat" ] && shim__go_narrow "$__gj_runpat"; then __gj_run=1; fi
     [ "$__gj_run" = 1 ] && return 0
+    # A fuzz-only run: an explicit empty -run ('^$') selects no unit tests, and -fuzz names the target.
+    [ "$__gj_runpat" = '^$' ] && [ -n "$__gj_fuzz" ] && return 0
     __gj_mod=$(shim__go_module "$__gj_dir") || return 0
     __gj_mod=$(shim_phys "$__gj_mod" 1)
     __ge_rel=$(shim__go_repo_module "$__gj_mod") || return 0
