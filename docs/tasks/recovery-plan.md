@@ -167,8 +167,24 @@ capacity repair now carries this fresh evidence; no worker was signaled.
      once and in two 20-count replays on successor trunk. Its unverified
      load-sensitive telemetry cause is tracked by `item-request-c8e120464f`,
      filed with `tillr-item request --to first` before the normal roll.
-   - [ ] After: all three checks pass, normal roll and restart adopt current
-     HEAD, and the two trunk/loop alert episodes have evidence-backed outcomes.
+   - [x] All three target checks pass on the repaired sources; `just format`
+     and the synchronized pack checker pass. Fix landed as `145e79b2`.
+   - [ ] After: normal roll and restart adopt current HEAD.
+   - Two normal, no-skip rolls failed on unrelated tests. The first roll's eight
+     cases passed focused replay and are tracked by `item-request-277ebbfa9e`
+     and `item-request-de193e3bb4`. The second roll, on successor `650af4d7`,
+     exposed unclassified `worktree_checkout`, a missing non-landing brief
+     prohibition, and conflict/design/resume/zero-OQ regressions. Their exact
+     cases are filed first in `item-request-4f89c3a41a`. Deployment stopped on
+     supervisor direction; neither failed roll installed a build or restarted.
+   - The trunk-red-no-repair episode was investigated and silenced for two hours
+     against that targeted repair (no fingerprint permits until-change). The
+     historical loop-no-pass episode was resolved and settled no-change.
+     Live keeper/loop PIDs 2807825/2807843 and Observatory HTTP 200 were observed;
+     the installed revision was `460787bb` with modified sources, not current
+     HEAD. Statusline showed 1/10 ordinary lanes, 1 express, 254 queued,
+     405 blocked, red trunk and five alarms. `df -h /tmp` showed 24% used,
+     6.1 GiB free. Recovery remains incomplete.
 
 ## Evaluation Protocol & Stop Rules
 
