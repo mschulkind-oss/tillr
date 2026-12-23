@@ -372,7 +372,7 @@ printf 'RESULT: done\n'
 		t.Fatalf("decoding planner profile: %v\n%s", err, profileRaw)
 	}
 	if profile.WallNS <= 0 || profile.Counters.Decisions == 0 || len(profile.Seams) == 0 {
-		t.Fatalf("planner profile lacks attribution: %+v", profile)
+		t.Fatalf("planner profile lacks attribution: %+v", &profile)
 	}
 	planRaw, err := os.ReadFile(planOut)
 	if err != nil {

@@ -53,6 +53,7 @@ PendingCheckoutLanes
 PlainBoundary
 PlainBoundarySpec
 Plan
+PlanProfile
 Policy
 PopulateWhyDocPrereqs
 ProbeBackendDerived
