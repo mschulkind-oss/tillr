@@ -247,8 +247,8 @@ func PreferReplayCheckLogs(base, replay map[string]string) map[string]string {
 }
 
 // IntersectingRedPaths returns the sorted unique candidate paths that intersect any red
-// check's declared `reads`. Where a check declares no `reads` (empty slice or absent),
-// checkfiles.go defaults it to ["."] (whole-tree), so every candidate path intersects.
+// check's declared reads. Go test selectors without an exact entry use their module
+// scope, not the broader reads of the suite. Other undeclared reads default to ["."].
 func IntersectingRedPaths(redChecks []string, checkReads map[string][]string, changedPaths []string) []string {
 	if len(changedPaths) == 0 {
 		return nil
@@ -256,9 +256,14 @@ func IntersectingRedPaths(redChecks []string, checkReads map[string][]string, ch
 	seen := map[string]bool{}
 	var out []string
 	for _, checkID := range redChecks {
-		var reads []string
-		if checkReads != nil {
-			reads = checkReads[checkID]
+		reads, declared := checkReads[checkID]
+		if !declared {
+			if selector, ok := strings.CutPrefix(checkID, "go-test:"); ok {
+				module, _, hasScope := strings.Cut(selector, ":")
+				if hasScope && filepath.IsLocal(module) && filepath.Clean(module) != "." {
+					reads = []string{module}
+				}
+			}
 		}
 		if len(reads) == 0 {
 			// Undeclared reads default to ["."] (whole-tree), matching checkfiles.go.
