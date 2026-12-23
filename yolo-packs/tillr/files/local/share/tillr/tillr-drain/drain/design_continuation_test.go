@@ -38,7 +38,9 @@ func (s *designRepairSteps) Gate(ctx context.Context, c Candidate) (GateOutcome,
 	s.gates++
 	dir := RunDir(s.root, c.RunID)
 	log := filepath.Join(dir, "documents.log")
-	if err := os.WriteFile(log, []byte("document lint: invalid heading\n"+s.output), 0600); err != nil {
+	// Each refusal is a different failure: the resumed design turn changed the document before
+	// the gate ran again. An identical log would be a repeated ending, which the loop holds.
+	if err := os.WriteFile(log, []byte(fmt.Sprintf("document lint: invalid heading\nattempt %d\n%s", s.gates, s.output)), 0600); err != nil {
 		return GateOutcome{}, err
 	}
 	verdict := fmt.Sprintf(`{"payload":{"checks":[{"check_id":"documents","result":"fail","log_ref":%q}]}}`, log)

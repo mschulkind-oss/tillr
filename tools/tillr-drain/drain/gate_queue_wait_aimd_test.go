@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -323,12 +324,19 @@ func TestLoopAIMDClampsToLiveOrdinaryLaneFloor(t *testing.T) {
 	ctx := context.Background()
 	path := gateTimingStore(t, t.TempDir())
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	// The live scale refresh stages and prunes lane worktrees under Root and LaneRoot. This case
+	// is about the ordinary floor, so its Root and LaneRoot are scratch paths (not the package
+	// directory, where an empty Root would make git act) and item worktrees stand in for staging.
+	root := t.TempDir()
 	l := &Loop{cfg: LoopConfig{
-		Lanes:     []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "express-1"},
-		Store:     path,
-		LiveScale: true,
-		Now:       func() time.Time { return now },
-		Report:    &bytes.Buffer{},
+		Root:          root,
+		LaneRoot:      filepath.Join(root, "lanes"),
+		ItemWorktrees: true,
+		Lanes:         []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "express-1"},
+		Store:         path,
+		LiveScale:     true,
+		Now:           func() time.Time { return now },
+		Report:        &bytes.Buffer{},
 	}}
 	l.scale.aimdReadPSI = func() aimd.PSIReadings {
 		return aimd.PSIReadings{Available: true, CPUAvg60: 99, MemAvg60: 99, IOAvg60: 99}

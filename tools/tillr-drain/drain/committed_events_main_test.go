@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // The loop process reads its store with the narrow selected-event cache on (loopFace), so
@@ -36,6 +37,16 @@ func TestMain(m *testing.M) {
 				_ = os.Setenv(proctest.OwnerEnv, spec.ProctestOwner)
 			}
 		}
+	}
+	if os.Getenv(scrubMarkerEnv) == "" {
+		set, unset := ambientWorkerDelta(subprocenv.FromHost().Build())
+		for _, k := range unset {
+			_ = os.Unsetenv(k)
+		}
+		for k, v := range set {
+			_ = os.Setenv(k, v)
+		}
+		_ = os.Setenv(scrubMarkerEnv, "1")
 	}
 	code := func() int {
 		// Tests that exercise in-place restart must not inherit a live launcher from
