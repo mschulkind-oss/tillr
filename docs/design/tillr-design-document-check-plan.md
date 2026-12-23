@@ -12,7 +12,7 @@ summary: "Three remaining companion-plan tasks complete the design's explicit co
 # Implementation plan: the compliance officer
 
 **Design:** [`tillr-design-document-check.md`](./tillr-design-document-check.md)
-**Tree surveyed at:** `3537bed9b836829a43a22f16795490721fc858ee`
+**Tree surveyed at:** `476ebc730660d724560ac7a639e4db9f0f052c74` (2026-12-23)
 
 The owner rulings are `D-DP1`, `D-DP2`, `D-DP13`, and [`OQ-DP1`](./tillr-design-document-check.md#decision-ledger) through [`OQ-DP5`](./tillr-design-document-check.md#decision-ledger), recorded in the design's [Decision Ledger](./tillr-design-document-check.md#decision-ledger). The graph shape, record shape, task boundaries, seats, file placement, and verification in this plan are designer decisions that the owner may overturn. Every task waits on no unsettled question.
 
