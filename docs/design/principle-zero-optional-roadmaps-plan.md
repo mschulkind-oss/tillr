@@ -20,7 +20,9 @@ vantage:
 # Implementation plan: remove hardcoded Principle-Zero roadmap fallback
 
 **Design:** [`principle-zero-optional-roadmaps.md`](./principle-zero-optional-roadmaps.md)
-**Tree surveyed at:** `1dcd7a99d028f0b8c12302f1cc2e4d5bfbb3aa54` (2026-12-23)
+**Tree surveyed at:** `1dcd7a99d028f0b8c12302f1cc2e4d5bfbb3aa54` (2026-12-23), rechecked on `70b56cf34223318ae94fe0cbd1fbd506d821879c`
+
+**Delivery boundary:** This plan-only item authors and accepts the companion plan; it does not implement the build task below. The implementation is a separate delivery that must satisfy the task's criteria and produce its own commit.
 
 The design is decided and has no open questions. This plan implements
 [`D-PZOR1`](./principle-zero-optional-roadmaps.md#D-PZOR1) and
