@@ -6,11 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // deadSupervisorGuard writes a prior run's guard whose supervisor has exited and
-// returns the guard path and the checkout it names.
+// returns the guard path and the checkout it names. Its owner token is unique to this
+// call, because survivors from sibling test processes run in parallel and a shared token
+// would attribute their processes to this checkout.
 func deadSupervisorGuard(t *testing.T, root, name string) (string, string) {
 	t.Helper()
 	dir := filepath.Join(root, ".git", "tillr-gate")
@@ -21,7 +25,7 @@ func deadSupervisorGuard(t *testing.T, root, name string) (string, string) {
 	if err := os.MkdirAll(checkout, 0755); err != nil {
 		t.Fatal(err)
 	}
-	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: "1", Checkout: checkout}
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: strconv.FormatInt(time.Now().UnixNano(), 10), Checkout: checkout}
 	guard := filepath.Join(dir, name)
 	if err := os.WriteFile(guard, []byte(marker.Format()), 0600); err != nil {
 		t.Fatal(err)
@@ -158,5 +162,27 @@ func TestHeavyTwoPriorRunGuardsAreEachReconciledBeforeNextProof(t *testing.T) {
 	}
 	if green := heavyGit(t, root, "rev-parse", GreenRef); green != tip {
 		t.Fatalf("green=%s, want %s", green, tip)
+	}
+}
+
+// Two dead-supervisor guards must never share an owner token: a survivor of one test
+// process carries its token, and a shared token would attribute it to another checkout.
+func TestDeadSupervisorGuardOwnerTokensAreUnique(t *testing.T) {
+	root, _ := heavyRepo(t)
+	first, _ := deadSupervisorGuard(t, root, HeavyCleanupGuard+".unique-a")
+	second, _ := deadSupervisorGuard(t, root, HeavyCleanupGuard+".unique-b")
+	markerOf := func(guard string) HeavyCleanupMarker {
+		raw, err := os.ReadFile(guard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := parseHeavyCleanupMarker(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if a, b := cleanupOwnerToken(markerOf(first)), cleanupOwnerToken(markerOf(second)); a == b {
+		t.Fatalf("two dead supervisors share owner token %q", a)
 	}
 }
