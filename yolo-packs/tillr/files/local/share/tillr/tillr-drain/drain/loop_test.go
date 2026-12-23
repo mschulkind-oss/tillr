@@ -2819,17 +2819,17 @@ exec "`+sibling(t, "item")+`" "$@"
 		steps := f.steps(t, gate, land, verdict)
 		steps.ItemBin = item
 
-		// This case advances the clock between passes; identity_test.go also covers
-		// recovery with a fixed clock, where attempt identities retire the authorization.
+		// The clock is set per pass, not per call. A loop reads the clock many times in one
+		// pass, so a per-call step let the whale-bound promotion (30 minutes of store silence,
+		// PromoteWhaleBound) fire or not depending on scheduling. Each pass sees one instant;
+		// the clock moves one minute between the passes, which stays under that bound.
 		start := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
 		var mu sync.Mutex
-		elapsed := 0
+		clock := start
 		now := func() time.Time {
 			mu.Lock()
 			defer mu.Unlock()
-			at := start.Add(time.Duration(elapsed) * time.Second)
-			elapsed++
-			return at
+			return clock
 		}
 
 		first := f.newLoopAt(t, 4, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
@@ -2870,6 +2870,9 @@ exec "`+sibling(t, "item")+`" "$@"
 		if err := os.Remove(calls); err != nil && !os.IsNotExist(err) {
 			t.Fatalf("clearing the item calls failed: %v", err)
 		}
+		mu.Lock()
+		clock = start.Add(time.Minute)
+		mu.Unlock()
 		recoveryAt := now().UTC().Format(time.RFC3339)
 		for _, id := range []string{"item_041", "item_042", "item_043"} {
 			itemPath := filepath.Join(scratch(t, "recover-"+id), id+".json")
