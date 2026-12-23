@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // TestComputeEfficiencyBucketsAlignAndSum checks the 6h grid over the [10h, 20h) fixture window:
@@ -73,6 +76,7 @@ func TestEfficiencyFaceExitCodes(t *testing.T) {
 		{"bucket cap exceeded", []string{"--store", path, "--window", "100d", "--bucket", "1h"}, 2},
 		{"missing store path", []string{"--store", filepath.Join(t.TempDir(), "absent.db")}, 2},
 		{"unreadable store", []string{"--store", garbage}, 3},
+		{"invalid now", []string{"--store", path, "--now", "2026-13-01T00:00:00Z"}, 2},
 		{"ok", []string{"--store", path, "--since", "2026-01-01T10:00:00Z", "--until", "2026-01-01T20:00:00Z", "--now", "2026-01-01T20:00:00Z", "--bucket", "6h"}, 0},
 	}
 	for _, c := range cases {
@@ -107,5 +111,189 @@ func TestEfficiencyFaceTextReport(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("text report missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// effJSON runs the face with --json over args and returns the decoded payload.
+func effJSON(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	if code := efficiencyFace(append(args, "--json"), &out); code != 0 {
+		t.Fatalf("exit = %d: %s", code, out.String())
+	}
+	var env struct {
+		Kind    string         `json:"kind"`
+		Payload map[string]any `json:"payload"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out.String())
+	}
+	if env.Kind != "view.efficiency" {
+		t.Fatalf("kind = %q, want view.efficiency", env.Kind)
+	}
+	return env.Payload
+}
+
+// effPath is the CLI's flags for the main fixture's [10h, 20h) window observed at 20h.
+func effPath(path string) []string {
+	return []string{"--store", path, "--since", "2026-01-01T10:00:00Z", "--until", "2026-01-01T20:00:00Z", "--now", "2026-01-01T20:00:00Z"}
+}
+
+// TestEfficiencyBucketsExactSpendTokensAndHours checks the 6h buckets over the main fixture:
+// each slice's spend, tokens, run-hours, landings and build view, and that they reconcile
+// with the summary.
+func TestEfficiencyBucketsExactSpendTokensAndHours(t *testing.T) {
+	path, _ := effMainFixture(t)
+	p := effJSON(t, append(effPath(path), "--bucket", "6h")...)
+	buckets := p["buckets"].([]any)
+	if len(buckets) != 3 {
+		t.Fatalf("buckets = %d, want 3", len(buckets))
+	}
+	type want struct {
+		from, to string
+		hours    float64
+		landed   float64
+		tokens   float64
+		spend    float64
+		attempts float64
+	}
+	wants := []want{
+		{"2026-01-01T10:00:00Z", "2026-01-01T12:00:00Z", 2.25, 0, 100, 1.0, 0},
+		{"2026-01-01T12:00:00Z", "2026-01-01T18:00:00Z", 2.5, 3, 100, 1.0, 2},
+		{"2026-01-01T18:00:00Z", "2026-01-01T20:00:00Z", 2, 0, 0, 0, 0},
+	}
+	get := func(m map[string]any, path ...string) any {
+		var v any = m
+		for _, k := range path {
+			v = v.(map[string]any)[k]
+		}
+		return v
+	}
+	var hours float64
+	for i, w := range wants {
+		b := buckets[i].(map[string]any)
+		if b["from"] != w.from || b["to"] != w.to {
+			t.Fatalf("bucket %d spans %v..%v, want %s..%s", i, b["from"], b["to"], w.from, w.to)
+		}
+		if got := get(b, "utilization", "total_run_hours").(float64); !near(got, w.hours) {
+			t.Fatalf("bucket %d run hours = %v, want %v", i, got, w.hours)
+		}
+		hours += get(b, "utilization", "total_run_hours").(float64)
+		if got := b["distinct_landed_items"].(float64); got != w.landed {
+			t.Fatalf("bucket %d landed = %v, want %v", i, got, w.landed)
+		}
+		if got := get(b, "tokens", "total"); w.tokens == 0 && got != nil {
+			t.Fatalf("bucket %d tokens = %v, want null (no reported runs)", i, got)
+		} else if w.tokens != 0 && got.(float64) != w.tokens {
+			t.Fatalf("bucket %d tokens = %v, want %v", i, got, w.tokens)
+		}
+		if got := get(b, "spend", "total"); w.spend == 0 && got != nil {
+			t.Fatalf("bucket %d spend = %v, want null", i, got)
+		} else if w.spend != 0 && got.(float64) != w.spend {
+			t.Fatalf("bucket %d spend = %v, want %v", i, got, w.spend)
+		}
+		if got := get(b, "build", "landed_build_attempts").(float64); got != w.attempts {
+			t.Fatalf("bucket %d attempts = %v, want %v", i, got, w.attempts)
+		}
+	}
+	sum := p["summary"].(map[string]any)
+	if !near(hours, get(sum, "utilization", "total_run_hours").(float64)) {
+		t.Fatalf("bucket run hours %v do not reconcile with the summary %v", hours, get(sum, "utilization", "total_run_hours"))
+	}
+	if got := get(sum, "tokens", "total").(float64); got != 200 {
+		t.Fatalf("summary tokens = %v, want 200 (buckets 100 + 100)", got)
+	}
+}
+
+// TestEfficiencyBucketRetryAndMedianAreBucketLocal checks the second bucket's retry and median
+// come from its own landings, not the window's.
+func TestEfficiencyBucketRetryAndMedianAreBucketLocal(t *testing.T) {
+	path, _ := effMainFixture(t)
+	p := effJSON(t, append(effPath(path), "--bucket", "6h")...)
+	b := p["buckets"].([]any)[1].(map[string]any)["build"].(map[string]any)
+	if got := b["retry_multiplier"].(float64); !near(got, 2.0/3.0) {
+		t.Fatalf("bucket retry = %v, want 2/3", got)
+	}
+	if got := b["median_landed_build_duration_ms"].(float64); got != 2250000 {
+		t.Fatalf("bucket median = %v, want 2250000 ms (mean of 3600000 and 900000)", got)
+	}
+	first := p["buckets"].([]any)[0].(map[string]any)["build"].(map[string]any)
+	if first["retry_multiplier"] != nil {
+		t.Fatalf("empty bucket retry = %v, want null", first["retry_multiplier"])
+	}
+}
+
+// TestEfficiencyBucketsReconcileDeepStraddlers checks a >24h straddler is clamped into every
+// bucket it crosses, and the buckets' hours still sum to the summary's.
+func TestEfficiencyBucketsReconcileDeepStraddlers(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effDeepStraddle(t, db)
+	p := effJSON(t, append(effPath(path), "--bucket", "6h")...)
+	var hours float64
+	for _, raw := range p["buckets"].([]any) {
+		hours += raw.(map[string]any)["utilization"].(map[string]any)["total_run_hours"].(float64)
+	}
+	// deep-in: 1h in [10h, 12h). span-out: 2h + 6h + 2h across the three slices.
+	if !near(hours, 11) {
+		t.Fatalf("bucket run hours = %v, want 11", hours)
+	}
+	sum := p["summary"].(map[string]any)["utilization"].(map[string]any)["total_run_hours"].(float64)
+	if !near(hours, sum) {
+		t.Fatalf("bucket hours %v != summary %v", hours, sum)
+	}
+}
+
+// TestEfficiencyNowOverrideAnchorsActiveRuns checks --now moves the end of the in-flight run.
+func TestEfficiencyNowOverrideAnchorsActiveRuns(t *testing.T) {
+	path, _ := effMainFixture(t)
+	base := effPath(path)
+	at20 := effJSON(t, base...)["summary"].(map[string]any)["utilization"].(map[string]any)["total_run_hours"].(float64)
+	args19 := append([]string{}, base...)
+	args19[len(args19)-1] = "2026-01-01T19:00:00Z"
+	at19 := effJSON(t, args19...)["summary"].(map[string]any)["utilization"].(map[string]any)["total_run_hours"].(float64)
+	if !near(at20, 6.75) || !near(at19, 5.75) {
+		t.Fatalf("run hours at 20h = %v and at 19h = %v, want 6.75 and 5.75", at20, at19)
+	}
+}
+
+// TestEfficiencyRunDispatchesToFace checks the top-level dispatcher routes the efficiency face.
+func TestEfficiencyRunDispatchesToFace(t *testing.T) {
+	path, _ := effMainFixture(t)
+	if code := run(append([]string{"efficiency"}, effPath(path)...)); code != 0 {
+		t.Fatalf("run(efficiency) exit = %d, want 0", code)
+	}
+}
+
+// TestEfficiencyDiscoveryRegistersCommand checks the discovery schema lists the face.
+func TestEfficiencyDiscoveryRegistersCommand(t *testing.T) {
+	for _, c := range tillrViewSchema().Commands {
+		if c.Name == "efficiency" {
+			if c.Group != "History" || !strings.Contains(c.Usage, "--store PATH") {
+				t.Fatalf("efficiency registered as %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("efficiency missing from the discovery schema")
+}
+
+// TestEfficiencyFaceIncompatibleSchemaExits3 checks a store whose schema this binary does not
+// read is refused with exit 3, as the other read-only faces refuse it.
+func TestEfficiencyFaceIncompatibleSchemaExits3(t *testing.T) {
+	path, db := effMainFixture(t)
+	if _, err := db.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, 0)`, store.SchemaVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := efficiencyFace(effPath(path), &out); code != 3 {
+		t.Fatalf("exit = %d, want 3 for an unsupported schema", code)
+	}
+	out.Reset()
+	if code := efficiencyFace(append(effPath(path), "--json"), &out); code != 3 {
+		t.Fatalf("json exit = %d, want 3", code)
+	}
+	if !strings.Contains(out.String(), `"kind":"view.efficiency"`) {
+		t.Fatalf("json refusal missing the view.efficiency kind: %s", out.String())
 	}
 }

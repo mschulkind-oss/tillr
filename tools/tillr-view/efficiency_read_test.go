@@ -289,6 +289,48 @@ func explainPlan(t *testing.T, s *store.Store, query string, args ...any) string
 	return out.String()
 }
 
+// effFullRunCols are the run column expressions of a store with every optional column, as
+// runColumns resolves them on a migrated store.
+var effFullRunCols = struct{ seat, endCause, tokens, cost string }{
+	seat: "COALESCE(seat, '')", endCause: "COALESCE(end_cause, '')", tokens: "usage_tokens", cost: "usage_cost_usd",
+}
+
+// effPlanCase is one production efficiency query, its arguments and the index it must use.
+type effPlanCase struct {
+	name, query string
+	args        []any
+	want        string
+}
+
+// effPlanCases lists every query readEfficiencyData runs, built from the shared production
+// text, with the index each one must be served by.
+func effPlanCases() []effPlanCase {
+	c := effFullRunCols
+	run := func(tail string) string { return efficiencyRunsSQL(c.seat, c.endCause, c.tokens, c.cost, tail) }
+	return []effPlanCase{
+		{"landings", efficiencyLandingSQL, []any{int64(0), int64(1)}, "idx_events_kind_ts"},
+		{"straddle finished", run(efficiencyStraddleWhere(true)), []any{int64(0), int64(0)}, "runs_finished_at"},
+		{"window starts", run(efficiencyWindowStartWhere), []any{int64(0), int64(1)}, "runs_started_at"},
+		{"live", run(efficiencyLiveWhere), []any{int64(1)}, "runs_live"},
+		{"build", run(`WHERE item_id IN (?) AND seat = 'build' ORDER BY item_id, started_at, run_id`), []any{"A"}, "runs_item_started"},
+		{"prior landings", efficiencyPriorLandingSQL(1), []any{"A"}, "idx_events_object_kind_seq"},
+		{"run.finish not-applicable", efficiencyNotApplicableSQL(1), []any{"A"}, "idx_events_object_kind_seq"},
+		{"latest drain.capacity", efficiencyLatestCapacitySQL, nil, "idx_events_kind_seq"},
+		{"window drain.capacity", efficiencyWindowCapacitySQL, []any{int64(0), int64(1)}, "idx_events_kind_ts"},
+	}
+}
+
+// effAssertPlan fails unless plan names want and has no full-table scan of runs or events.
+func effAssertPlan(t *testing.T, plan, want string) {
+	t.Helper()
+	if !strings.Contains(plan, want) {
+		t.Fatalf("plan lacks %s:\n%s", want, plan)
+	}
+	if strings.Contains(plan, "SCAN runs") || strings.Contains(plan, "SCAN events") {
+		t.Fatalf("full scan of runs or events in plan:\n%s", plan)
+	}
+}
+
 func TestEfficiencyPlansUseIndexes(t *testing.T) {
 	path, _ := effFixture(t)
 	s, err := store.OpenRead(context.Background(), path)
@@ -296,27 +338,9 @@ func TestEfficiencyPlansUseIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	cases := []struct {
-		name, query string
-		args        []any
-		want        string
-	}{
-		{"landings", efficiencyLandingSQL, []any{int64(0), int64(1)}, "idx_events_kind_ts"},
-		{"straddle", `SELECT run_id FROM runs ` + efficiencyStraddleWhere(true), []any{int64(0), int64(0)}, "runs_finished_at"},
-		{"window starts", `SELECT run_id FROM runs WHERE started_at >= ? AND started_at < ?`, []any{int64(0), int64(1)}, "runs_started_at"},
-		{"live", `SELECT run_id FROM runs WHERE state IN ('staged', 'running', 'stopping') AND started_at < ?`, []any{int64(1)}, "runs_live"},
-		{"build", `SELECT run_id FROM runs WHERE item_id IN (?) AND seat = 'build' ORDER BY item_id, started_at, run_id`, []any{"A"}, "runs_item_started"},
-		{"prior landings", efficiencyPriorLandingSQL + `?) AND kind = 'land.landing' ORDER BY object_id, seq DESC`, []any{"A"}, "idx_events_object_kind_seq"},
-	}
-	for _, c := range cases {
+	for _, c := range effPlanCases() {
 		t.Run(c.name, func(t *testing.T) {
-			plan := explainPlan(t, s, c.query, c.args...)
-			if !strings.Contains(plan, c.want) {
-				t.Fatalf("plan lacks %s:\n%s", c.want, plan)
-			}
-			if strings.Contains(plan, "SCAN runs") || strings.Contains(plan, "SCAN events") {
-				t.Fatalf("full scan in plan:\n%s", plan)
-			}
+			effAssertPlan(t, explainPlan(t, s, c.query, c.args...), c.want)
 		})
 	}
 }
@@ -331,11 +355,7 @@ func TestEfficiencyLegacyPlanUsesStartedAtIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	plan := explainPlan(t, s, `SELECT run_id FROM runs `+efficiencyStraddleWhere(false), int64(0), int64(0))
-	if !strings.Contains(plan, "runs_started_at") {
-		t.Fatalf("legacy straddle plan lacks runs_started_at:\n%s", plan)
-	}
-	if strings.Contains(plan, "SCAN runs") {
-		t.Fatalf("legacy straddle plan has a full scan of runs:\n%s", plan)
-	}
+	c := effFullRunCols
+	query := efficiencyRunsSQL(c.seat, c.endCause, c.tokens, c.cost, efficiencyStraddleWhere(false))
+	effAssertPlan(t, explainPlan(t, s, query, int64(0), int64(0)), "runs_started_at")
 }

@@ -77,7 +77,7 @@ func readEfficiencyData(r *store.Reader, w efficiencyWindow, nowMs int64) (effic
 
 	// Step 2a/2b/3: runs, deduplicated by run_id.
 	seat, endCause, tokens, cost := runColumns(r)
-	base := `SELECT run_id, COALESCE(item_id, ''), ` + seat + `, state, ` + endCause + `, started_at, finished_at, ` + tokens + `, ` + cost + ` FROM runs `
+	base := efficiencyRunsSQL(seat, endCause, tokens, cost, "")
 	idx, err := hasIndex(r, "runs_finished_at")
 	if err != nil {
 		return d, err
@@ -108,13 +108,13 @@ func readEfficiencyData(r *store.Reader, w efficiencyWindow, nowMs int64) (effic
 		}
 		return rs.Err()
 	}
-	if err := add(base+`WHERE started_at >= ? AND started_at < ?`, w.FromMs, w.ToMs); err != nil {
+	if err := add(base+efficiencyWindowStartWhere, w.FromMs, w.ToMs); err != nil {
 		return d, err
 	}
 	if err := add(base+efficiencyStraddleWhere(idx), w.FromMs, w.FromMs); err != nil {
 		return d, err
 	}
-	if err := add(base+`WHERE state IN ('staged', 'running', 'stopping') AND started_at < ?`, w.ToMs); err != nil {
+	if err := add(base+efficiencyLiveWhere, w.ToMs); err != nil {
 		return d, err
 	}
 
@@ -154,7 +154,7 @@ func markNotApplicable(r *store.Reader, runs []efficiencyRun) error {
 		}
 	}
 	return chunkStrings(ids, func(batch []string) error {
-		rs, err := r.Query(`SELECT DISTINCT object_id FROM events WHERE object_id IN (`+placeholders(len(batch))+`) AND kind = 'run.finish' AND object_type = 'run' AND json_extract(payload, '$.spend_status') = 'not-applicable'`, anyArgs(batch)...)
+		rs, err := r.Query(efficiencyNotApplicableSQL(len(batch)), anyArgs(batch)...)
 		if err != nil {
 			return err
 		}
@@ -257,6 +257,27 @@ func placeholders(n int) string {
 // efficiencyLandingSQL is step 1: the landings in [from, to), via idx_events_kind_ts.
 const efficiencyLandingSQL = `SELECT ts, COALESCE(NULLIF(object_id, ''), json_extract(payload, '$.item_id')), json_extract(payload, '$.result') FROM events WHERE kind = 'land.landing' AND ts >= ? AND ts < ? ORDER BY ts ASC, seq ASC`
 
+// Shared WHERE clauses and query text. The production readers and the EXPLAIN QUERY PLAN
+// tests use these same values, so the plan tests cannot drift from the shipped SQL.
+const (
+	efficiencyWindowStartWhere  = `WHERE started_at >= ? AND started_at < ?`
+	efficiencyLiveWhere         = `WHERE state IN ('staged', 'running', 'stopping') AND started_at < ?`
+	efficiencyLatestCapacitySQL = `SELECT payload FROM events WHERE kind = 'drain.capacity' ORDER BY seq DESC LIMIT 1`
+	efficiencyWindowCapacitySQL = `SELECT json_extract(payload, '$.lane_cap') FROM events WHERE kind = 'drain.capacity' AND ts >= ? AND ts < ?`
+)
+
+// efficiencyRunsSQL projects the run columns (already resolved to expressions by runColumns)
+// from runs with the given tail, e.g. a WHERE clause.
+func efficiencyRunsSQL(seat, endCause, tokens, cost, tail string) string {
+	return `SELECT run_id, COALESCE(item_id, ''), ` + seat + `, state, ` + endCause + `, started_at, finished_at, ` + tokens + `, ` + cost + ` FROM runs ` + tail
+}
+
+// efficiencyNotApplicableSQL is the run.finish provenance lookup in markNotApplicable for n
+// run ids, served by idx_events_object_kind_seq.
+func efficiencyNotApplicableSQL(n int) string {
+	return `SELECT DISTINCT object_id FROM events WHERE object_id IN (` + placeholders(n) + `) AND kind = 'run.finish' AND object_type = 'run' AND json_extract(payload, '$.spend_status') = 'not-applicable'`
+}
+
 // efficiencyStraddleWhere is step 2b: completed runs that finish after from. The unary +
 // on started_at keeps SQLite on runs_finished_at when that index exists; the legacy
 // fallback uses runs_started_at. Parameters: from_ms, from_ms.
@@ -274,7 +295,7 @@ func readBuildRuns(r *store.Reader, items []string, seat, endCause, tokens, cost
 		return nil
 	}
 	return chunkStrings(items, func(batch []string) error {
-		q := `SELECT run_id, COALESCE(item_id, ''), ` + seat + `, state, ` + endCause + `, started_at, finished_at, ` + tokens + `, ` + cost + ` FROM runs WHERE item_id IN (` + placeholders(len(batch)) + `) AND seat = 'build' ORDER BY item_id, started_at, run_id`
+		q := efficiencyRunsSQL(seat, endCause, tokens, cost, `WHERE item_id IN (`+placeholders(len(batch))+`) AND seat = 'build' ORDER BY item_id, started_at, run_id`)
 		rs, err := r.Query(q, anyArgs(batch)...)
 		if err != nil {
 			return err
@@ -296,14 +317,17 @@ func readBuildRuns(r *store.Reader, items []string, seat, endCause, tokens, cost
 }
 
 // efficiencyPriorLandingSQL is step 5's query, served by idx_events_object_kind_seq. The
-// ts < from bound is applied in Go so the planner keeps the object index.
-const efficiencyPriorLandingSQL = `SELECT object_id, ts, json_extract(payload, '$.result') FROM events WHERE object_id IN (`
+// ts < from bound is applied in Go so the planner keeps the object index. Only land.landing
+// events count: a non-landing event with a result of landed must not move a watermark.
+func efficiencyPriorLandingSQL(n int) string {
+	return `SELECT object_id, ts, json_extract(payload, '$.result') FROM events WHERE object_id IN (` + placeholders(n) + `) AND kind = 'land.landing' ORDER BY object_id, seq DESC`
+}
 
 // readPriorLandings is step 5: the latest landed timestamp before from, per item, via
 // idx_events_object_kind_seq.
 func readPriorLandings(r *store.Reader, items []string, fromMs int64, prev map[string]int64) error {
 	return chunkStrings(items, func(batch []string) error {
-		q := efficiencyPriorLandingSQL + placeholders(len(batch)) + `)`
+		q := efficiencyPriorLandingSQL(len(batch))
 		rs, err := r.Query(q, anyArgs(batch)...)
 		if err != nil {
 			return err
@@ -348,7 +372,7 @@ func readCapacity(r *store.Reader, w efficiencyWindow) (efficiencyCapacity, erro
 	}
 	if c.Source == "" {
 		var raw *string
-		err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'drain.capacity' ORDER BY seq DESC LIMIT 1`).Scan(&raw)
+		err := r.QueryRow(efficiencyLatestCapacitySQL).Scan(&raw)
 		if err == nil && raw != nil {
 			var p struct {
 				LaneCap *int `json:"lane_cap"`
@@ -364,7 +388,7 @@ func readCapacity(r *store.Reader, w efficiencyWindow) (efficiencyCapacity, erro
 		c.Source = "unrecorded"
 	}
 	// Capacity samples inside the window that disagree with the resolved value.
-	rs, err := r.Query(`SELECT json_extract(payload, '$.lane_cap') FROM events WHERE kind = 'drain.capacity' AND ts >= ? AND ts < ?`, w.FromMs, w.ToMs)
+	rs, err := r.Query(efficiencyWindowCapacitySQL, w.FromMs, w.ToMs)
 	if err != nil {
 		return c, err
 	}

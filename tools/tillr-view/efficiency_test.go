@@ -304,3 +304,182 @@ func TestComputeEfficiencyLegacyStoreMatchesMigrated(t *testing.T) {
 		t.Fatal("legacy store without usage columns must report no spend or tokens, not zero")
 	}
 }
+
+// effDropStmts are the statements that make a migrated fixture a legacy store: no
+// runs_finished_at index and no end_cause or usage columns.
+var effDropStmts = []string{
+	`DROP INDEX IF EXISTS runs_finished_at`,
+	`ALTER TABLE runs DROP COLUMN end_cause`,
+	`ALTER TABLE runs DROP COLUMN usage_tokens`,
+	`ALTER TABLE runs DROP COLUMN usage_cost_usd`,
+}
+
+func effExec(t *testing.T, db *sql.DB, stmts ...string) {
+	t.Helper()
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+// effDeepStraddle seeds the >24h straddlers over [10h, 20h): a build started 25h before the
+// window that finishes 1h inside it, and a design run that spans past the window's end.
+func effDeepStraddle(t *testing.T, db *sql.DB) {
+	t.Helper()
+	effRunRow(t, db, "deep-in", "S", "build", "exited", "done", effAt(-15), effAt(11), 1, 0.1)
+	effRunRow(t, db, "span-out", "T", "design", "exited", "done", effAt(5), effAt(25), 1, 0.1)
+}
+
+func TestComputeEfficiencyRetryDenominatorTwoItems(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	// P lands with two build attempts; Q lands on a design-only cycle with no build.
+	effRunRow(t, db, "p1", "P", "build", "failed", "failed", effAt(10.5), effAt(11), 1, 0.1)
+	effRunRow(t, db, "p2", "P", "build", "exited", "done", effAt(11.5), effAt(11.75), 1, 0.1)
+	effRunRow(t, db, "q1", "Q", "design", "exited", "done", effAt(13), effAt(13.5), 1, 0.1)
+	effLandingResult(t, db, "P", effAt(12), "landed")
+	effLandingResult(t, db, "Q", effAt(15), "landed")
+	c := effCompute(t, path, effWindow(t), effAt(20)).Summary.Cycle
+	if c.Items != 2 || c.BuildAttempts != 2 || c.ItemsWithBuild != 1 || c.ItemsWithoutBuild != 1 {
+		t.Fatalf("cycle = %+v, want 2 items, 2 attempts, 1 with build, 1 without", c)
+	}
+	if c.RetryMultiplier == nil || *c.RetryMultiplier != 1.0 {
+		t.Fatalf("retry = %v, want exactly 1.0 over both distinct landed items", c.RetryMultiplier)
+	}
+}
+
+func TestComputeEfficiencyRetryZeroBuildWindow(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effRunRow(t, db, "q1", "Q", "design", "exited", "done", effAt(13), effAt(13.5), 1, 0.1)
+	effRunRow(t, db, "r1", "R", "design", "exited", "done", effAt(14), effAt(14.5), 1, 0.1)
+	effLandingResult(t, db, "Q", effAt(15), "landed")
+	effLandingResult(t, db, "R", effAt(16), "landed")
+	c := effCompute(t, path, effWindow(t), effAt(20)).Summary.Cycle
+	if c.Items != 2 || c.BuildAttempts != 0 || c.ItemsWithBuild != 0 || c.ItemsWithoutBuild != 2 {
+		t.Fatalf("cycle = %+v, want 2 landed items and no builds", c)
+	}
+	if c.RetryMultiplier == nil || *c.RetryMultiplier != 0.0 {
+		t.Fatalf("retry = %v, want 0.0 (not null) when landed items exist", c.RetryMultiplier)
+	}
+	if c.MedianBuildMs != nil {
+		t.Fatalf("median = %v, want nil with no build samples", *c.MedianBuildMs)
+	}
+}
+
+func TestComputeEfficiencyDeepStraddlersMigratedStore(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effDeepStraddle(t, db)
+	sum := effCompute(t, path, effWindow(t), effAt(20)).Summary
+	// deep-in contributes [10h, 11h) = 1h; span-out contributes [10h, 20h) = 10h.
+	if !near(sum.Util.TotalRunHours, 11) {
+		t.Fatalf("run hours = %v, want 11 from the two straddlers", sum.Util.TotalRunHours)
+	}
+	if sum.Util.InFlightRuns != 0 {
+		t.Fatalf("in-flight = %d, want 0", sum.Util.InFlightRuns)
+	}
+}
+
+func TestComputeEfficiencyDeepStraddlersLegacyStore(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effDeepStraddle(t, db)
+	effExec(t, db, effDropStmts...)
+	sum := effCompute(t, path, effWindow(t), effAt(20)).Summary
+	if !near(sum.Util.TotalRunHours, 11) {
+		t.Fatalf("legacy run hours = %v, want 11 without runs_finished_at", sum.Util.TotalRunHours)
+	}
+}
+
+func TestComputeEfficiencyRefusedAndSquashConflictOnlyInTotal(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effRunRow(t, db, "a1", "A", "build", "exited", "done", effAt(11), effAt(11.5), 1, 0.1)
+	effLandingResult(t, db, "A", effAt(12), "landed")
+	effLandingResult(t, db, "B", effAt(13), "refused")
+	effLandingResult(t, db, "C", effAt(14), "squash-conflict")
+	sum := effCompute(t, path, effWindow(t), effAt(20)).Summary
+	l := sum.Landing
+	if l.DistinctLandedItems != 1 || l.LandedEvents != 1 || l.TotalLandingEvents != 3 {
+		t.Fatalf("landing = %+v, want 1 landed item and 3 total events", l)
+	}
+	if sum.Cycle.Items != 1 {
+		t.Fatalf("cycle items = %d, want only the landed item", sum.Cycle.Items)
+	}
+}
+
+func TestComputeEfficiencyZeroCostVersusUnreportedVersusNotApplicable(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	// Z reports an explicit $0.00; N is an unreported NULL (agy-style); NA is a NULL the
+	// run.finish marks not-applicable.
+	effRunRow(t, db, "z", "Z", "design", "exited", "done", effAt(11), effAt(11.5), 0, 0.0)
+	effRunRow(t, db, "n", "N", "design", "exited", "done", effAt(12), effAt(12.5), nil, nil)
+	effRunRow(t, db, "na", "NA", "build", "exited", "done", effAt(13), effAt(13.5), nil, nil)
+	effEvent(t, db, effAt(13.5), "run.finish", "run", "na", `{"spend_status":"not-applicable"}`)
+	sum := effCompute(t, path, effWindow(t), effAt(20)).Summary
+	sp := sum.Spend
+	if sp.ReportedRuns != 1 || sp.UnreportedRuns != 1 || sp.NotApplicable != 1 || !sp.LowerBound {
+		t.Fatalf("spend provenance = %+v, want 1 reported, 1 unreported, 1 not-applicable", sp)
+	}
+	if sp.Total == nil || *sp.Total != 0 {
+		t.Fatalf("spend total = %v, want an explicit 0 (not null)", sp.Total)
+	}
+	tk := sum.Tokens
+	if tk.ReportedRuns != 1 || tk.UnreportedRuns != 1 || tk.NotApplicable != 1 {
+		t.Fatalf("token provenance = %+v, want 1 reported, 1 unreported, 1 not-applicable", tk)
+	}
+}
+
+func TestComputeEfficiencyPriorLandingIgnoresNonLandingEvents(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effLandingResult(t, db, "H", effAt(9), "landed")
+	// A non-landing event carrying result=landed must not move H's watermark to 9.5h.
+	effEvent(t, db, effAt(9.5), "item.note", "item", "H", `{"result":"landed"}`)
+	effRunRow(t, db, "h1", "H", "build", "exited", "done", effAt(9.2), effAt(9.4), 1, 0.1)
+	effLandingResult(t, db, "H", effAt(12), "landed")
+	c := effCompute(t, path, effWindow(t), effAt(20)).Summary.Cycle
+	if c.BuildAttempts != 1 || c.RetryMultiplier == nil || *c.RetryMultiplier != 1.0 {
+		t.Fatalf("cycle = %+v, want the 9.2h build inside the cycle after the real 9h landing", c)
+	}
+}
+
+func TestComputeEfficiencyRuntimeConfigCapacityAndUncappedUtilization(t *testing.T) {
+	path, db := effFixture(t)
+	// The telemetry sample says 2 lanes; the runtime config's ordinary_lanes = 1 takes precedence.
+	effCapacity(t, db, effAt(9), 2)
+	effExec(t, db, `CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+		`INSERT INTO drain_runtime_config (key, value_json, source, updated_at, updated_by) VALUES ('ordinary_lanes', '1', 'operator', '2026-01-01T00:00:00Z', 'test')`)
+	// Two runs cover the whole window: 20 run-hours on one configured lane is 2.0, not capped.
+	effRunRow(t, db, "w1", "W", "build", "exited", "done", effAt(10), effAt(20), 1, 0.1)
+	effRunRow(t, db, "w2", "X", "design", "exited", "done", effAt(10), effAt(20), 1, 0.1)
+	sum := effCompute(t, path, effWindow(t), effAt(20)).Summary
+	if sum.Capacity.Lanes == nil || *sum.Capacity.Lanes != 1 || sum.Capacity.Source != "runtime_config" {
+		t.Fatalf("capacity = %+v, want runtime_config 1 over the telemetry 2", sum.Capacity)
+	}
+	if sum.Util.LaneUtilization == nil || !near(*sum.Util.LaneUtilization, 2.0) {
+		t.Fatalf("utilization = %v, want an uncapped 2.0", sum.Util.LaneUtilization)
+	}
+}
+
+func TestComputeEfficiencyLegacyStoreMissingSeat(t *testing.T) {
+	path, db := effFixture(t)
+	effCapacity(t, db, effAt(9), 2)
+	effRunRow(t, db, "s1", "A", "build", "exited", "done", effAt(11), effAt(12), 1, 0.1)
+	effRunRow(t, db, "u1", "U", "build", "failed", "failed", effAt(14), effAt(14.5), 1, 0.1)
+	effLandingResult(t, db, "A", effAt(12), "landed")
+	effExec(t, db, `DROP INDEX IF EXISTS runs_item_started`, `ALTER TABLE runs DROP COLUMN seat`)
+	rep := effCompute(t, path, effWindow(t), effAt(20))
+	if rep.Summary.Cycle.Items != 1 || rep.Summary.Cycle.BuildAttempts != 0 {
+		t.Fatalf("cycle = %+v, want the landed item with no seat-attributed build", rep.Summary.Cycle)
+	}
+	if !near(rep.Summary.Util.TotalRunHours, 1.5) {
+		t.Fatalf("run hours = %v, want 1.5 without a seat column", rep.Summary.Util.TotalRunHours)
+	}
+	if len(rep.Leaks) != 1 || rep.Leaks[0].Bucket != "unknown-seat:failed" {
+		t.Fatalf("leaks = %+v, want a single unknown-seat:failed bucket", rep.Leaks)
+	}
+}

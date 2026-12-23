@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,6 +55,23 @@ func efficiencyFace(args []string, out io.Writer) int {
 		return exitFor(err)
 	}
 	defer s.Close()
+	if err := efficiencySchemaGate(s); err != nil {
+		var mismatch schemaMismatch
+		if errors.As(err, &mismatch) {
+			fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
+			if *asJSON {
+				raw, encErr := record.Encode(envelope("view.efficiency", refusal{
+					GeneratedAt: time.Now().UTC(),
+					Snapshot:    snapshot{SchemaVersion: mismatch.version, Source: sourceStore},
+				}))
+				if encErr == nil {
+					fmt.Fprintln(out, string(raw))
+				}
+			}
+			return record.ExitIncompatible
+		}
+		return exitFor(err)
+	}
 	rep, err := computeEfficiency(s, w, now.UnixMilli())
 	if err != nil {
 		return storeFailure(err)
@@ -69,6 +87,21 @@ func efficiencyFace(args []string, out io.Writer) int {
 	}
 	fmt.Fprint(out, efficiencyText(rep))
 	return record.ExitOK
+}
+
+// efficiencySchemaGate answers schemaMismatch for a store whose schema this binary does not
+// read, the same refusal openStore gives the other read-only faces (§5.1 exit 3).
+func efficiencySchemaGate(s *store.Store) error {
+	return s.ReadTx(context.Background(), func(r *store.Reader) error {
+		version, err := r.SchemaVersion()
+		if err != nil {
+			return err
+		}
+		if !schemaSupported(version) {
+			return schemaMismatch{version: version}
+		}
+		return nil
+	})
 }
 
 // efficiencyText is the human report: the window, the summary, the leaks, and the buckets.
