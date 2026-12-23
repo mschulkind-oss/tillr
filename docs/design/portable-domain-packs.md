@@ -2,7 +2,7 @@
 title: "Portable domain packs, lockfile SHA pinning, no-fork overrides, and secret-by-pointer credentials"
 author: "Agent"
 date: 2026-12-06
-updated: 2026-12-22
+updated: 2026-12-23
 status: accepted
 stage: DECIDED
 next: "Finish CLI/domainpolicy/gate wiring, bind the embedded git-lean policy pack to the existing charter bundle without duplication, and prove the complete non-Git chart path per portable-domain-packs-plan.md."
@@ -142,7 +142,7 @@ Borrowed from Gas City's `internal/gitcred` (`cmd_import_credential.go`), `inter
   - `source = "env:<VAR_NAME>"` (validated against `^[A-Z_][A-Z0-9_]*$`),
   - `source = "file:<PATH>"` (must be `0600`, read at exec time), or
   - `source = "helper"` with `argv = ["..."]` (non-interactive JSON credential provider with secret-safe error codes and a `10s` timeout).
-- **Literal-secret refusal:** `tillr pack check` and `tillr credential add` actively reject values matching secret prefixes (`ghp_`, `github_pat_`, `sk-`, `AKIA`, `xoxb-`, PEM headers) with a clear error directing the user to a pointer.
+- **Literal-secret refusal:** `tillr pack check`, `tillr pack resolve`, and `tillr credential add` actively reject values matching secret prefixes (`ghp_`, `github_pat_`, `sk-`, `AKIA`, `xoxb-`, PEM headers) in pack files or `credentials.toml` with a clear error directing the user to a pointer.
 - **Ambient secret stripping:** Orchestrator-invoked pack commands and hooks strip inherited environment variables whose names contain `TOKEN`, `SECRET`, `PASSWORD`, `PRIVATE_KEY`, `API_KEY`, `ACCESS_KEY`, or `CREDENTIAL`, injecting *only* credentials explicitly declared in the pack's `requires_credentials = ["<slot>"]` and bound in `credentials.toml`. Failure logs redact resolved secret values before writing events.
 
 ---
@@ -163,7 +163,7 @@ The pack layer and charter bundles solve adjacent problems. A **charter bundle**
 
 ## 6. Completeness and Operational Invariants
 
-- **Degenerate inputs:** No `pack.toml` in a repo resolves cleanly to the embedded `builtin://git-lean` policy. Unknown keys in `pack.toml` or `packs.lock`, dangling `[[patches.*]]` targets, diamond SHA conflicts, or literal secrets fail `tillr pack check` with exit 2.
+- **Degenerate inputs:** No `pack.toml` in a repo resolves cleanly to the embedded `builtin://git-lean` policy. Unknown keys in `pack.toml` or `packs.lock`, dangling `[[patches.*]]` targets, diamond SHA conflicts, or literal secrets (including in `credentials.toml`) fail `tillr pack check` and `tillr pack resolve` with exit 2.
 - **Defaults (with units):** `helper_timeout = "10s"`, cache dir `$XDG_CACHE_HOME/tillr/packs` (or the jail's configured durable cache root), lockfile path `packs.lock` beside `pack.toml`.
 - **Trigger:** Network fetch runs **only** on explicit `tillr pack sync` / `tillr pack lock`; local read-only verification (`tillr pack check` / `domainpolicy.Compile`) runs on `tillr drain loop --check`, drain startup, pass-boundary reload, and directory-mode `tillr-gate` (`checks` and `plan --registry <dir>`).
 - **Concurrency & ordering:** Import bindings resolve in deterministic lexicographical order; pack cache extraction writes to a temp directory and atomically renames into `<cache>/<tree_sha256>` so concurrent readers never observe partial trees.
