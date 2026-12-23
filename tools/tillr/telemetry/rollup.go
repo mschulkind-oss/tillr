@@ -149,14 +149,25 @@ func Append(ctx context.Context, db *sql.DB, samples []Sample) error {
 		return fmt.Errorf("telemetry: prepare append: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
+	var lastID int64
 	for _, s := range samples {
 		payload := s.Payload
 		if payload == "" {
 			payload = "{}"
 		}
-		if _, err := stmt.ExecContext(ctx, s.Kind, s.SubjectKey, s.TSMillis, s.Value, boolInt(s.IsError), payload); err != nil {
+		res, err := stmt.ExecContext(ctx, s.Kind, s.SubjectKey, s.TSMillis, s.Value, boolInt(s.IsError), payload)
+		if err != nil {
 			return fmt.Errorf("telemetry: append %s: %w", s.Kind, err)
 		}
+		if lastID, err = res.LastInsertId(); err != nil {
+			return fmt.Errorf("telemetry: read sample id for %s: %w", s.Kind, err)
+		}
+		if err := applyControlRoomSample(ctx, tx, Sample{Kind: s.Kind, TSMillis: s.TSMillis, Value: s.Value, IsError: s.IsError, Payload: payload}); err != nil {
+			return fmt.Errorf("telemetry: project %s: %w", s.Kind, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, ControlRoomWatermarkSQL, fmt.Sprint(lastID)); err != nil {
+		return fmt.Errorf("telemetry: record control-room watermark: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("telemetry: commit append: %w", err)

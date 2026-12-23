@@ -286,6 +286,12 @@ func (d *DB) Append(ctx context.Context, s Sample) (int64, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE telemetry_samples SET seq=? WHERE id=?`, seq, seq); err != nil {
 		return 0, fmt.Errorf("telemetrydb: assigning seq for %s: %w", s.Kind, err)
 	}
+	if err := telemetry.ApplyControlRoomSample(ctx, tx, s.Kind, ts, value, isError, payload); err != nil {
+		return 0, fmt.Errorf("telemetrydb: projecting append %s: %w", s.Kind, err)
+	}
+	if _, err := tx.ExecContext(ctx, telemetry.ControlRoomWatermarkSQL, fmt.Sprint(seq)); err != nil {
+		return 0, fmt.Errorf("telemetrydb: recording projection watermark: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("telemetrydb: commit append %s: %w", s.Kind, err)
 	}

@@ -47,6 +47,10 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 			return nil, fmt.Errorf("telemetry: migrate compatibility column %s for %s: %w", column.name, path, err)
 		}
 	}
+	if err := migrateControlRoomRollups(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("telemetry: migrate control-room rollups for %s: %w", path, err)
+	}
 	return db, nil
 }
 

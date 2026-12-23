@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS telemetry_rollup_samples (
   bucket TEXT NOT NULL,
   PRIMARY KEY (sample_id, bucket)
 );
+CREATE TABLE IF NOT EXISTS control_room_rollups (
+  bucket          TEXT NOT NULL CHECK (bucket IN ('hour','day')),
+  bucket_start_ms INTEGER NOT NULL,
+  kind            TEXT NOT NULL,
+  sample_count    INTEGER NOT NULL DEFAULT 0,
+  sum_value       REAL NOT NULL DEFAULT 0,
+  min_value       REAL NOT NULL DEFAULT 0,
+  max_value       REAL NOT NULL DEFAULT 0,
+  error_count     INTEGER NOT NULL DEFAULT 0,
+  values_json     TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (bucket, bucket_start_ms, kind)
+);
 CREATE TABLE IF NOT EXISTS telemetry_rollup_marks (
   bucket          TEXT NOT NULL,
   kind            TEXT NOT NULL,

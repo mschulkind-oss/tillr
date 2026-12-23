@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"path/filepath"
 	"sort"
@@ -560,14 +559,39 @@ func projectControlRoomEfficiencySQL(
 	var laneGateCPU []efficiencyEventSample
 	var contentionTS []int64
 	telemetryPath := filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db")
-	laneCPUSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.lane-cpu")
+	// Efficiency sums and percentiles come from the bounded control_room_rollups rows
+	// (at most 24 hourly and 7 daily buckets per kind). Raw telemetry samples are not
+	// replayed and no state.db watermark is consulted.
+	rollups, err := telemetry.ReadControlRoomRollups(context.Background(), telemetryPath, time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond))
 	if err != nil {
 		return nil, err
 	}
-	fastGateSamples, err := telemetry.ReadTelemetryWindow(context.Background(), telemetryPath, time.UnixMilli(minWindowMS), time.UnixMilli(nowMS).Add(time.Millisecond), "drain.fast-gate-timing")
-	if err != nil {
-		return nil, err
+	var rollupFastGate, rollupLaneGate []efficiencyEventSample
+	for _, row := range rollups {
+		if row.Count <= 0 {
+			continue
+		}
+		// Hourly buckets cover the last 24 hours; a daily bucket that reaches into that
+		// span would count the same samples twice, so only older daily buckets are used.
+		if row.Bucket == telemetry.Bucket1d && row.BucketStartMilli+24*time.Hour.Milliseconds() > nowMS-24*time.Hour.Milliseconds() {
+			continue
+		}
+		values := row.Values
+		if len(values) == 0 {
+			values = []float64{row.Sum / float64(row.Count)}
+		}
+		for _, value := range values {
+			sample := efficiencyEventSample{tsMS: row.BucketStartMilli, value: value}
+			switch row.Kind {
+			case "drain.fast-gate-timing":
+				rollupFastGate = append(rollupFastGate, sample)
+			case "drain.lane-cpu":
+				rollupLaneGate = append(rollupLaneGate, sample)
+			}
+		}
 	}
+	fastGateCPU = append(fastGateCPU, rollupFastGate...)
+	laneGateCPU = append(laneGateCPU, rollupLaneGate...)
 
 	rows, err := r.Query(`SELECT kind, ts,
 		CASE WHEN kind = 'drain.fast-gate-timing' AND json_valid(payload) THEN json_extract(payload, '$.total_cpu_ms') END,
@@ -592,14 +616,14 @@ func projectControlRoomEfficiencySQL(
 			}
 			switch kind {
 			case "drain.fast-gate-timing":
-				if len(fastGateSamples) > 0 {
+				if len(rollupFastGate) > 0 {
 					continue
 				}
 				if fastCPU != nil && *fastCPU >= 0 {
 					fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: tsMS, value: float64(*fastCPU)})
 				}
 			case "drain.lane-cpu":
-				if len(laneCPUSamples) > 0 {
+				if len(rollupLaneGate) > 0 {
 					continue
 				}
 				if laneCat != nil && (*laneCat == "pre-gate" || *laneCat == "post-gate") && laneCPU != nil && *laneCPU >= 0 {
@@ -613,24 +637,6 @@ func projectControlRoomEfficiencySQL(
 			return nil, err
 		}
 	}
-	for _, sample := range fastGateSamples {
-		var fact struct {
-			TotalCPUMS *int64 `json:"total_cpu_ms"`
-		}
-		if json.Unmarshal([]byte(sample.Payload), &fact) == nil && fact.TotalCPUMS != nil && *fact.TotalCPUMS >= 0 {
-			fastGateCPU = append(fastGateCPU, efficiencyEventSample{tsMS: sample.TSMillis, value: float64(*fact.TotalCPUMS)})
-		}
-	}
-	for _, sample := range laneCPUSamples {
-		var fact struct {
-			Category  string `json:"category"`
-			CPUTimeMS int64  `json:"cpu_time_ms"`
-		}
-		if json.Unmarshal([]byte(sample.Payload), &fact) == nil && (fact.Category == "pre-gate" || fact.Category == "post-gate") && fact.CPUTimeMS >= 0 {
-			laneGateCPU = append(laneGateCPU, efficiencyEventSample{tsMS: sample.TSMillis, value: float64(fact.CPUTimeMS)})
-		}
-	}
-
 	windows := []struct {
 		label string
 		dur   time.Duration
