@@ -53,8 +53,9 @@ observation, uncontrolled divergence, stale fixture or abandoned reachability as
 Do not add a new driver or duplicate harness: repair the smallest shared seam or a specific
 adapter where a retained case fails.
 
-**Designer ruling (2026-12-23, answering `conflict-run-item-tasks-reliability-campaign-rc1-a4-n1`;
-subject to owner overturn):** [Task 4](../design/drain-deterministic-simulation-plan.md#task-4-control-delivery-clock-and-competing-examiners)
+**Designer ruling (2026-12-23, answering `conflict-run-item-tasks-reliability-campaign-rc1-a4-n1`
+and `conflict-run-item-tasks-reliability-campaign-rc1-a6-n1`; subject to owner overturn):**
+[Task 4](../design/drain-deterministic-simulation-plan.md#task-4-control-delivery-clock-and-competing-examiners)
 (`tools/tillr-drain/drain/dst_delivery_test.go`, covering store-event wake/scan delivery,
 fallback timer fan-out, duplicate/stale `run.ResumeKind` history folding, and competing-examiner
 ownership) was landed in `93870586` under the owner-approved
@@ -68,7 +69,8 @@ the `bin/pi-forks` fork-delivery subsystem, but `bd2ffa38` accidentally deleted
 previously landed adapter and its schedule-selector wiring is in scope for `rc1` and does not
 violate the no-new-driver boundary:
 
-1. Restore `tools/tillr-drain/drain/dst_delivery_test.go` from `a85713ed` per
+1. Restore `tools/tillr-drain/drain/dst_delivery_test.go` from
+   `git show a85713ed:tools/tillr-drain/drain/dst_delivery_test.go` per
    [Task 4](../design/drain-deterministic-simulation-plan.md#task-4-control-delivery-clock-and-competing-examiners),
    reusing `fixtureWriteError` from `tools/tillr-drain/drain/git_helpers_test.go` rather than
    redeclaring it, and reconciling any current-tree behavioral drift (such as `dst.ReplayAgainst`
@@ -94,11 +96,13 @@ violate the no-new-driver boundary:
     `tools/tillr-drain/retired-tests.json`); all fixed receipt, hook, delivery, collection and
     owner cases replay from clean fixtures, and each adapter checks safety immediately and its
     bounded recovery outcome.
-  - **c2:** Every retained case in the replay record names its own source revision, fixture
-    version, complete exact resolved action sequence (no truncated ellipses or ambiguous
-    multi-case groupings), real dependencies and observed exclusions; skipped env-gated replay
-    loaders (`TILLR_DST_CASE` / `TILLR_DST_REDUCE_CASE`), zero-match `TestDSTSavedCases` globs,
-    helpers, timeouts and malformed archives are not counted as product passes.
+  - **c2:** Every retained case in the tracked replay record
+    (`docs/reference/reliability-rc1-replay-record.md`, not an ephemeral scratch file) names its
+    own source revision, fixture version, complete exact resolved action sequence (no truncated
+    ellipses or ambiguous multi-case groupings), real dependencies and observed exclusions;
+    skipped env-gated replay loaders (`TILLR_DST_CASE` / `TILLR_DST_REDUCE_CASE`), zero-match
+    `TestDSTSavedCases` globs, helpers, timeouts and malformed archives are not counted as
+    product passes.
   - **c3:** The relevant shared-driver (`internal/dst`), fixed adapter
     (`TestResumeRestartAfterLandingReceipt`, `TestHookCompletionRestartAfterMove`,
     `TestHookCompletionReplayControls`, `TestDST*`, `FuzzDSTSchedule` seeds), architecture
