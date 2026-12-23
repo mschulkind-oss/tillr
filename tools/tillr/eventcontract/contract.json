@@ -19,6 +19,7 @@
         "loop.evidence.recorded",
         "statemachine.transition",
         "statemachine.transition.refused",
+        "store.charter.set",
         "store.definition.set",
         "store.judge-grants-archived",
         "watch.alert.acknowledged",

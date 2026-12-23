@@ -140,19 +140,23 @@ func definitionFailure(err error) int {
 	return storeFailure(err)
 }
 
-func definitionFace(args []string) (record.Envelope, int) {
-	fs := newFlagSet("definition")
-	path := fs.String("store", "", "existing store whose definition to read or replace")
-	input := fs.String("set", "", "validated definition file to replace the stored declaration")
+// definitionFace retains the old internal test/call spelling as an alias for the
+// preferred charter face.
+func definitionFace(args []string) (record.Envelope, int) { return charterFace(args) }
+
+func charterFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("charter")
+	path := fs.String("store", "", "existing store whose charter to read or replace")
+	input := fs.String("set", "", "validated charter file to replace the stored declaration (definition JSON remains an alias)")
 	charter := fs.String("charter", "", "charter name or bundle path to replace the stored declaration")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
 	if *path == "" {
-		return record.Envelope{}, usagef("definition needs --store <path>")
+		return record.Envelope{}, usagef("charter needs --store <path>")
 	}
 	if *input != "" && *charter != "" {
-		return record.Envelope{}, usagef("definition accepts either --set or --charter, not both")
+		return record.Envelope{}, usagef("charter accepts either --set or --charter, not both")
 	}
 	var content []byte
 	setDef := false
@@ -172,7 +176,7 @@ func definitionFace(args []string) (record.Envelope, int) {
 		setDef = true
 	}
 	ctx := context.Background()
-	if env, code := schemaGate(ctx, *path, "definition"); code != record.ExitOK {
+	if env, code := schemaGate(ctx, *path, "charter"); code != record.ExitOK {
 		return env, code
 	}
 	var s *store.Store
@@ -200,7 +204,7 @@ func definitionFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, storeFailure(err)
 	}
 	return record.Envelope{
-		RecordVersion: record.SupportedVersion, Kind: "store.definition", ID: newID(),
+		RecordVersion: record.SupportedVersion, Kind: "store.charter", ID: newID(),
 		Producer:  record.Producer{System: record.System, Utility: utility, Version: version},
 		CreatedAt: time.Now().UTC(), Payload: raw,
 	}, record.ExitOK

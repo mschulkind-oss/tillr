@@ -26,9 +26,10 @@ const (
 )
 
 // syncCharter reads config/tillr/charter.json strictly from trunkRef (defaulting
-// to refs/heads/main) and syncs it into meta['store.definition']. Absent files
-// leave the store on its current/embedded definition. Malformed declarations or
-// OccupiedStatesError leave meta['store.definition'] untouched, record the error
+// to refs/heads/main) and syncs it into the canonical meta['store.charter'] key.
+// Readers retain support for old meta['store.definition'] rows. Absent files leave
+// the store on its current/embedded charter. Malformed declarations or
+// OccupiedStatesError leave the stored charter untouched, record the error
 // in meta['charter.sync.error'] (when tx != nil), and return a charter-sync-failed note.
 func syncCharter(ctx context.Context, r *store.Reader, tx *store.Tx, root, trunkRef string) (*SyncNote, error) {
 	if strings.TrimSpace(root) == "" {

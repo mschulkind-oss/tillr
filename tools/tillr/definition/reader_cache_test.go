@@ -117,3 +117,27 @@ func TestWriterReaderDefinitionIsNeverCached(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWriterReaderCharterIsNeverCached(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		r := tx.Reader()
+		if _, err := definition.ForReader(r); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('store.charter','invalid') ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
+			return err
+		}
+		if _, err := definition.ForReader(r); err == nil {
+			t.Fatal("write reader retained stale valid canonical charter")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

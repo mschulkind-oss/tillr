@@ -560,7 +560,7 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 		if strings.Contains(help, "tillr-store docs") {
 			t.Errorf("%s output invented non-existent `tillr-store docs`:\n%s", flag, help)
 		}
-		for _, face := range []string{"init", "definition", "seed", "check", "recover", "checkpoint", "compact", "adjudicate", "inventory", "events", "trials"} {
+		for _, face := range []string{"init", "charter", "definition", "seed", "check", "recover", "checkpoint", "compact", "adjudicate", "inventory", "events", "trials"} {
 			if !strings.Contains(help, face) {
 				t.Errorf("%s does not name the face %q:\n%s", flag, face, help)
 			}
@@ -578,6 +578,15 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "Usage of tillr-store events") {
 		t.Errorf("events --help does not name the face's flags: %s", out)
+	}
+	for _, face := range []string{"charter", "definition"} {
+		code, out := run(t, face, "--help")
+		if code != 0 {
+			t.Fatalf("%s --help exited %d, want 0: %s", face, code, out)
+		}
+		if !strings.Contains(string(out), face) {
+			t.Errorf("%s --help does not name its face: %s", face, out)
+		}
 	}
 	if code, out = run(t, "bogus", "--help"); code != 2 {
 		t.Errorf("a face that does not exist exited %d, want 2: %s", code, out)

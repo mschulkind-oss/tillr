@@ -34,8 +34,15 @@ func TestInitAndDefinitionCharterFlag(t *testing.T) {
 	if code != record.ExitOK {
 		t.Fatalf("definition read failed with code %d", code)
 	}
-	if string(env.Payload) == "" || !containsString(string(env.Payload), `"definition":"ext-charter"`) {
-		t.Fatalf("unexpected definition payload: %s", env.Payload)
+	if string(env.Payload) == "" || !containsString(string(env.Payload), `"charter":"ext-charter"`) {
+		t.Fatalf("unexpected charter payload: %s", env.Payload)
+	}
+	if env.Kind != "store.charter" {
+		t.Fatalf("definition alias kind = %q", env.Kind)
+	}
+	preferred, code := charterFace([]string{"--store", storePath})
+	if code != record.ExitOK || preferred.Kind != "store.charter" {
+		t.Fatalf("charter face = kind %q, code %d", preferred.Kind, code)
 	}
 
 	// init --charter <dir-path> also works.

@@ -19,7 +19,7 @@ import (
 )
 
 type definitionRecord struct {
-	Name    string `json:"definition"`
+	Name    string `json:"charter"`
 	Version int    `json:"version"`
 	Content string `json:"content"`
 	SHA256  string `json:"sha256"`
@@ -54,7 +54,7 @@ func readDefinitionFace(t *testing.T, path string) definitionRecord {
 	if err := json.Unmarshal(out, &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Kind != "store.definition" {
+	if env.Kind != "store.charter" {
 		t.Fatalf("kind = %q", env.Kind)
 	}
 	return env.Payload
@@ -110,7 +110,7 @@ func TestDefinitionInitAndReplacement(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 	for i, e := range events {
-		if e.Kind != "store.definition.set" {
+		if e.Kind != "store.charter.set" {
 			t.Fatalf("event = %+v", e)
 		}
 		var p struct {

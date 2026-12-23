@@ -97,6 +97,7 @@ func TestTriageGuardTillrAllowlistAndRefusals(t *testing.T) {
 		"tillr watch lint",
 		"tillr watch record-triage --alert a-1",
 		"tillr store inventory",
+		"tillr store charter",
 		"tillr store definition",
 		"tillr store check",
 		"tillr store events",

@@ -16,7 +16,8 @@ func tillrStoreSchema() discovery.Schema {
 		ReservedMetaCommands: []string{discovery.MetaSchema},
 		Commands: []discovery.Command{
 			{Name: "init", Group: "Setup", Short: "Create a store and initialize its schema", Usage: "tillr-store init --store PATH", Example: "tillr-store init --store .tillr/state.db"},
-			{Name: "definition", Group: "Setup", Short: "Inspect the store definition", Usage: "tillr-store definition --store PATH", Example: "tillr-store definition --store .tillr/state.db"},
+			{Name: "charter", Group: "Setup", Short: "Inspect or replace the store charter", Usage: "tillr-store charter --store PATH [--set FILE]", Example: "tillr-store charter --store .tillr/state.db"},
+			{Name: "definition", Group: "Setup", Short: "Compatibility alias for charter", Usage: "tillr-store definition --store PATH [--set FILE]", Example: "tillr-store definition --store .tillr/state.db"},
 			{Name: "seed", Group: "Setup", Short: "Import a record bundle into a fixture store", Usage: "tillr-store seed --store PATH [flags]", Example: "tillr-store seed --store .tillr/state.db"},
 			{Name: "check", Group: "Inspection", Short: "Verify store invariants and report counts and WAL size", Usage: "tillr-store check --store PATH", Example: "tillr-store check --store .tillr/state.db"},
 			{Name: "recover", Group: "Maintenance", Short: "Recover a store", Usage: "tillr-store recover --store PATH [flags]", Example: "tillr-store recover --store .tillr/state.db"},

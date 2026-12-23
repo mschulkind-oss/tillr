@@ -106,8 +106,10 @@ func run(args []string) int {
 		env, code = inventoryFace(rest)
 	case "init":
 		env, code = initFace(rest)
+	case "charter":
+		env, code = charterFace(rest)
 	case "definition":
-		env, code = definitionFace(rest)
+		env, code = charterFace(rest)
 	case "seed":
 		env, code = seedFace(rest)
 	case "check":
@@ -146,7 +148,7 @@ func run(args []string) int {
 	return code
 }
 
-// report is the payload of store.report. Except for definition and inventory, each
+// report is the payload of store.report. Except for charter and inventory, each
 // face emits the same shape describing the store as it stands after the face ran,
 // and action says which face produced it: a consumer that reads schema_version does
 // not have to know which face wrote the record.
@@ -206,8 +208,8 @@ func initFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("init")
 	path := fs.String("store", "", "the store to create")
 	fixture := fs.Bool("fixture", false, "mark the store as a fixture, which is what makes it seedable")
-	definitionPath := fs.String("definition", "", "validated definition file to record in the store")
 	charter := fs.String("charter", "", "charter name or bundle path to record in the store")
+	definitionPath := fs.String("definition", "", "compatibility alias for a charter file to record in the store")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
@@ -713,7 +715,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal and the unknown-face line cannot disagree.
-const faceList = "init, definition, seed, check, recover, checkpoint, compact, adjudicate, inventory, events or trials"
+const faceList = "init, charter (definition alias), seed, check, recover, checkpoint, compact, adjudicate, inventory, events or trials"
 
 const mainHelp = `tillr-store — create, verify, and inspect a tillr SQLite store
 
@@ -723,6 +725,7 @@ Usage:
 
 Daily commands (in task order):
   init        create a store and initialize its schema
+  charter     read or replace the store's charter (definition is an alias)
   seed        import a record bundle into a fixture store
   check       verify store invariants and report counts and WAL size
   inventory   summarize store files, tables, and refs read-only
@@ -730,7 +733,7 @@ Daily commands (in task order):
   events      export raw event envelopes from a cursor
 
 All faces:
-  init, definition, seed, check, recover, checkpoint, compact, adjudicate,
+  init, charter, definition, seed, check, recover, checkpoint, compact, adjudicate,
   inventory, events, trials
 
 Examples:

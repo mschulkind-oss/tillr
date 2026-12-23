@@ -2105,7 +2105,7 @@ func withoutEnvKey(env []string, key string) []string {
 }
 
 // itemDetailPayload is `GET /api/v1/items/{id}/detail`. It reads `body_ref` and
-// `store.definition` in a short ReadTx and closes the SQLite reader before spawning the
+// the canonical `store.charter` declaration (or its legacy `store.definition` alias) in a short ReadTx and closes the SQLite reader before spawning the
 // charter's `detail` hook subprocess.
 func (s *server) itemDetailPayload(_ *store.Reader, req *http.Request) (any, *apiFailure) {
 	id := req.PathValue("id")

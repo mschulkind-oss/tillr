@@ -178,7 +178,7 @@ func allowApplyInCharterIfUnset(t *testing.T, db string) {
 	defer s.Close()
 	var count int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT COUNT(*) FROM meta WHERE key = 'store.definition'`).Scan(&count)
+		return r.QueryRow(`SELECT COUNT(*) FROM meta WHERE key IN ('store.charter', 'store.definition')`).Scan(&count)
 	}); err != nil {
 		t.Fatalf("check charter: %v", err)
 	}

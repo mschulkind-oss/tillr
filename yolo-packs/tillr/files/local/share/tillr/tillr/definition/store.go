@@ -17,12 +17,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const storeKey = "store.definition"
-const SetEvent = "store.definition.set"
+const (
+	StoreKey                 = "store.charter"
+	LegacyDefinitionStoreKey = "store.definition"
+	SetEvent                 = "store.charter.set"
+	LegacySetEvent           = "store.definition.set"
+)
 
 func init() {
-	if err := event.Register(SetEvent, "store"); err != nil {
-		panic(err)
+	for _, kind := range []string{SetEvent, LegacySetEvent} {
+		if err := event.Register(kind, "store"); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -31,12 +37,40 @@ func init() {
 // definition for consumers, omitted from the wire record to avoid two vocabularies.
 // See README.md, "A store's definition", for the storage and reader contract.
 type Record struct {
-	Name    string     `json:"definition"`
+	Name    string     `json:"charter"`
 	Version int        `json:"version"`
 	Content string     `json:"content"`
 	SHA256  string     `json:"sha256"`
 	Default bool       `json:"default"`
 	Parsed  Definition `json:"-"`
+}
+
+// UnmarshalJSON accepts the historical "definition" record field as an alias for
+// "charter". Marshaling Record always emits the canonical spelling.
+func (r *Record) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Charter    *string    `json:"charter"`
+		Definition *string    `json:"definition"`
+		Version    int        `json:"version"`
+		Content    string     `json:"content"`
+		SHA256     string     `json:"sha256"`
+		Default    bool       `json:"default"`
+		Parsed     Definition `json:"-"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if wire.Charter != nil && wire.Definition != nil && *wire.Charter != *wire.Definition {
+		return errors.New("definition: store declaration has conflicting charter and definition names")
+	}
+	name := ""
+	if wire.Charter != nil {
+		name = *wire.Charter
+	} else if wire.Definition != nil {
+		name = *wire.Definition
+	}
+	*r = Record{Name: name, Version: wire.Version, Content: wire.Content, SHA256: wire.SHA256, Default: wire.Default, Parsed: wire.Parsed}
+	return nil
 }
 
 func fromContent(content []byte, isDefault bool) (Record, error) {
@@ -111,7 +145,10 @@ type readerDefinitionKey struct{}
 
 func readStore(r *store.Reader) (Record, error) {
 	var raw string
-	err := r.QueryRow(`SELECT value FROM meta WHERE key = ?`, storeKey).Scan(&raw)
+	err := r.QueryRow(`SELECT value FROM meta WHERE key = ?`, StoreKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = r.QueryRow(`SELECT value FROM meta WHERE key = ?`, LegacyDefinitionStoreKey).Scan(&raw)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return fromEmbeddedGitLean()
 	}
@@ -235,7 +272,7 @@ func SetTx(ctx context.Context, tx *store.Tx, content []byte) (Record, error) {
 	if len(occupied) != 0 {
 		return Record{}, &OccupiedStatesError{Items: occupied}
 	}
-	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, storeKey, string(raw)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, StoreKey, string(raw)); err != nil {
 		return Record{}, err
 	}
 	payload, err := json.Marshal(struct {

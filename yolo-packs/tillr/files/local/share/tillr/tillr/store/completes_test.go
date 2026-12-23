@@ -30,7 +30,7 @@ func TestStoreCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *Tx) error {
-		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, definitionMetaKey, string(rec))
+		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, legacyDefinitionMetaKey, string(rec))
 		return err
 	}); err != nil {
 		t.Fatalf("WriteTx: %v", err)
@@ -41,6 +41,17 @@ func TestStoreCompletes(t *testing.T) {
 		t.Fatalf("hook Completes: %v", err)
 	}
 	if got != "hook" {
-		t.Fatalf("hook Completes = %q, want hook", got)
+		t.Fatalf("legacy hook Completes = %q, want hook", got)
+	}
+
+	if err := s.WriteTx(ctx, func(tx *Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, charterMetaKey, `{"content":"{\"completes\":\"landing\"}"}`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Completes(ctx)
+	if err != nil || got != "landing" {
+		t.Fatalf("canonical charter did not take precedence: %q, %v", got, err)
 	}
 }

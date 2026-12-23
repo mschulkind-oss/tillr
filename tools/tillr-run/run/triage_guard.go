@@ -453,7 +453,7 @@ case "$GROUP" in
         ;;
     store)
         case "$VERB" in
-            inventory|definition|check|events|-h|--help|--version) run_real "$@" ;;
+            inventory|charter|definition|check|events|-h|--help|--version) run_real "$@" ;;
             *) refuse "tillr store $VERB is forbidden on the triage seat" ;;
         esac
         ;;

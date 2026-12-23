@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,7 +46,7 @@ func TestStoreDefinitionRoundTripAndRollback(t *testing.T) {
 	}
 	// A failing event insertion rolls back the declaration too.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`CREATE TRIGGER reject_definition BEFORE INSERT ON events WHEN NEW.kind = 'store.definition.set' BEGIN SELECT RAISE(ABORT, 'reject test event'); END`)
+		_, err := tx.Exec(`CREATE TRIGGER reject_charter BEFORE INSERT ON events WHEN NEW.kind = 'store.charter.set' BEGIN SELECT RAISE(ABORT, 'reject test event'); END`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -65,6 +66,83 @@ func TestStoreDefinitionRoundTripAndRollback(t *testing.T) {
 	events, err := s.Events(ctx, 0)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("events = %+v, %v", events, err)
+	}
+}
+
+func TestStoreCharterCanonicalAndDefinitionCompatibility(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	d, err := definition.GitLean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Name = "canonical-charter"
+	content, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := definition.Set(ctx, s, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wire, []byte(`"charter":"canonical-charter"`)) || bytes.Contains(wire, []byte(`"definition":"canonical-charter"`)) {
+		t.Fatalf("canonical record used a legacy field: %s", wire)
+	}
+	var decoded definition.Record
+	legacyWire := bytes.Replace(wire, []byte(`"charter":`), []byte(`"definition":`), 1)
+	if err := json.Unmarshal(legacyWire, &decoded); err != nil || decoded.Name != rec.Name {
+		t.Fatalf("legacy record decode = %+v, %v", decoded, err)
+	}
+
+	legacyOnly := filepath.Join(t.TempDir(), "legacy.db")
+	legacy, err := store.Open(ctx, legacyOnly, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	if err := legacy.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta (key,value) VALUES (?,?)`, definition.LegacyDefinitionStoreKey, string(legacyWire))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := definition.ForStore(ctx, legacy); err != nil || got.Name != rec.Name {
+		t.Fatalf("legacy key/record read = %+v, %v", got, err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, definition.StoreKey).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("canonical key count = %d", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.Events(ctx, 0)
+	if err != nil || len(events) != 1 || events[0].Kind != definition.SetEvent {
+		t.Fatalf("canonical event = %+v, %v", events, err)
+	}
+}
+
+func TestStoreDefinitionAndCharterEventsAreAccepted(t *testing.T) {
+	for _, kind := range []string{definition.SetEvent, definition.LegacySetEvent} {
+		found, err := event.Lookup(kind)
+		if err != nil || found.Owner != "store" {
+			t.Fatalf("event %q = %+v, %v", kind, found, err)
+		}
 	}
 }
 
@@ -115,7 +193,7 @@ func TestStoreDefinitionCorruptionDoesNotDefault(t *testing.T) {
 			}
 			defer s.Close()
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Exec(`INSERT INTO meta (key,value) VALUES ('store.definition',?)`, value)
+				_, err := tx.Exec(`INSERT INTO meta (key,value) VALUES ('store.charter',?)`, value)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -157,7 +235,7 @@ func TestStoreDefinitionMetadataMustMatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Exec(`INSERT INTO meta (key,value) VALUES ('store.definition',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(raw))
+				_, err := tx.Exec(`INSERT INTO meta (key,value) VALUES ('store.charter',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(raw))
 				return err
 			}); err != nil {
 				t.Fatal(err)
