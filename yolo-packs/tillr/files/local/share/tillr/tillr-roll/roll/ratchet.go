@@ -182,8 +182,13 @@ func CountDeclaredTests(moduleDir string) int {
 		if err != nil {
 			return nil
 		}
-		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
-			return filepath.SkipDir
+		if d.IsDir() {
+			if d.Name() == "node_modules" || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if filepath.Base(moduleDir) == sharedTillrModule && p == filepath.Join(moduleDir, "scenario") {
+				return filepath.SkipDir
+			}
 		}
 		if !d.IsDir() && strings.HasSuffix(p, "_test.go") {
 			if data, rerr := os.ReadFile(p); rerr == nil {
