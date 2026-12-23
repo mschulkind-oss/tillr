@@ -1182,8 +1182,14 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
 	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
-	held, err := l.acquitRedWithPaths(ctx, candidate, gate, reading.RedSHA, reading.Red, intersecting, result)
-	return "", held, err
+	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, reading.Red, intersecting, result, false)
+	if err != nil {
+		return "", false, err
+	}
+	if inherited {
+		return GatePassedInherited, false, nil
+	}
+	return "", held, nil
 }
 
 // promoteVerdictPassInherited rewrites <runDir>/gate.verdict.json (when present) from
@@ -1297,6 +1303,11 @@ func (l *Loop) terminalTrunkFixerState(ctx context.Context, fixerID string) (sta
 }
 
 func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gate GateOutcome, redSHA string, redChecks []string, intersectingPaths []string, result *LoopResult) (bool, error) {
+	held, _, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, redSHA, redChecks, intersectingPaths, result, false)
+	return held, err
+}
+
+func (l *Loop) acquitRedWithPathsOutcome(ctx context.Context, candidate *Candidate, gate GateOutcome, redSHA string, redChecks []string, intersectingPaths []string, result *LoopResult, allowPass bool) (held bool, inherited bool, err error) {
 	// The candidate's diff starts at its red base; it cannot name the earlier
 	// commits that broke that base. Include the whole range since proved green.
 	var green string
@@ -1304,36 +1315,35 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		var err error
 		green, err = heavyGreen(ctx, l.cfg.Root)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 	} else {
 		state, err := l.loadRollingState(ctx)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		green = state.WatermarkSHA
 	}
 	suspectPaths, err := l.rangePaths(ctx, green, redSHA)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	gate.SuspectPaths = append(gate.SuspectPaths, suspectPaths...)
 	note := ""
 
 	fixerID, err := l.routeTrunkFixer(ctx, redSHA, redChecks, gate, note, candidate.ItemID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if fixerState, terminal, stateErr := l.terminalTrunkFixerState(ctx, fixerID); stateErr != nil {
-		return false, stateErr
+		return false, false, stateErr
 	} else if terminal {
-		if err := l.promoteVerdictPassInherited(ctx, *candidate, redSHA, redChecks); err != nil {
-			return false, err
+		if err := l.promoteVerdictPassInheritedWith(ctx, *candidate, redSHA, redChecks, allowPass); err != nil {
+			return false, false, err
 		}
-		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " trunk fixer " + fixerID + " is already " + fixerState + "; inherited failure accepted once")
 		l.reportf("loop: %s acquitted as pass-inherited: existing trunk fixer %s is terminal (%s), so the candidate is not reattached to a completed hold\n",
 			candidate.ItemID, fixerID, fixerState)
-		return false, nil
+		return false, true, nil
 	}
 	if fixerID == candidate.ItemID {
 		detail := fmt.Sprintf("%s already failed on trunk at %s and was added to this fixer because its change touches paths the check reads", strings.Join(redChecks, ", "), shortSHA(redSHA))
@@ -1344,17 +1354,17 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 			}
 		}
 		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
-		return false, nil
+		return false, false, nil
 	}
 	if err := l.recordTrunkRefusal(ctx, *candidate, redSHA, redChecks, fixerID); err != nil {
-		return false, err
+		return false, false, err
 	}
 	reason := "trunk-already-red: " + strings.Join(redChecks, ", ")
 	if len(intersectingPaths) > 0 {
 		reason += " (fixer " + fixerID + "; paths: " + strings.Join(intersectingPaths, ", ") + ")"
 	}
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + fixerID, Reason: reason}); err != nil {
-		return false, err
+		return false, false, err
 	}
 	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, candidate.ItemID, StateBlocked, "")
 	l.mu.Lock()
@@ -1368,7 +1378,7 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		RedSHA:        redSHA,
 		FailingChecks: append([]string(nil), redChecks...),
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // openFixerFor answers an unresolved trunk fixer that already names every one of checks.
@@ -2917,7 +2927,7 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 		if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
 			candidate.ReplayCheckLogs = gate.CheckLogs
 		}
-		held, err := l.acquitRedWithPaths(ctx, candidate, *gate, redState.redSHA, failedTouched, intersecting, result)
+		held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, *gate, redState.redSHA, failedTouched, intersecting, result, true)
 		if err != nil {
 			return false, false, err
 		}
@@ -2929,10 +2939,14 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 			}
 			return true, false, nil
 		}
-		// Auto-revert repaired trunk and moved candidate onto it: refuse so the item
-		// returns to the queue on the reverted tip rather than landing ungated or
-		// abandoning the lane.
-		return false, true, nil
+		if inherited {
+			gate.Outcome = GatePassedInherited
+		} else {
+			// Auto-revert repaired trunk and moved candidate onto it: refuse so the item
+			// returns to the queue on the reverted tip rather than landing ungated or
+			// abandoning the lane.
+			return false, true, nil
+		}
 	}
 	if len(untouched) > 0 {
 		if err := l.promoteVerdictPassInheritedWith(ctx, *candidate, redState.redSHA, untouched, true); err != nil {

@@ -11,10 +11,33 @@ import (
 	"time"
 )
 
+// stripRunReportHeader removes a leading "# run report" metadata header (up to the
+// "---" separator) so adapter metadata (tokens, cost, exit code, run header) is never
+// parsed as an owner decision or written into a design document. A raw "# run report"
+// without a "---" body separator has no body and returns "".
+func stripRunReportHeader(report string) string {
+	trimmed := strings.TrimSpace(report)
+	if !strings.HasPrefix(trimmed, "# run report") {
+		return report
+	}
+	normalized := strings.ReplaceAll(trimmed, "\r\n", "\n")
+	if _, body, ok := strings.Cut(normalized, "\n---\n"); ok {
+		return strings.TrimSpace(body)
+	}
+	if strings.HasSuffix(normalized, "\n---") {
+		return ""
+	}
+	return ""
+}
+
 // OwnerDecision recognizes a question with explicit alternatives in a report. It
 // preserves their wording rather than interpreting or answering the decision.
 // NEXT-ACTOR alone is not a decision: in particular, restaging has no alternatives.
 func OwnerDecision(report string) (string, bool) {
+	report = stripRunReportHeader(report)
+	if strings.TrimSpace(report) == "" || strings.Contains(report, "file://") {
+		return "", false
+	}
 	lines := strings.Split(report, "\n")
 	title := ""
 	options, optionIndent := 0, -1
@@ -80,6 +103,7 @@ var ErrOwnerQuestionNoBlock = errors.New("no document block exists")
 // the next block or heading. It writes no file or store. The origin marker makes a
 // repeated migration or settlement return the existing question without rewriting it.
 func OwnerQuestion(body, itemID, runID, report string, at time.Time) (string, string, error) {
+	report = stripRunReportHeader(report)
 	title, ok := OwnerDecision(report)
 	if !ok {
 		return body, "", fmt.Errorf("report states no question with alternatives")

@@ -1229,3 +1229,124 @@ func TestSeedActiveFixers_ExcludesBlockedAndFaultedFixers(t *testing.T) {
 		t.Fatalf("fresh fixer %s = %+v, want dispatch (must not be starved by blocked %s or faulted %s)", freshID, d, blockedID, faultedID)
 	}
 }
+
+func TestSettleTrunkAlreadyRed_TerminalFixerPromotesPassInherited(t *testing.T) {
+	ctx := context.Background()
+	f, l := oqgp7Fixture(t, "item-a")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	const check = "go-tool/unit"
+	l.cfg.Steps = &oqgp7ReplaySteps{
+		recordingSteps: &recordingSteps{},
+		storePath:      f.storePath,
+		replays:        map[string]ReplayOutcome{base: {Known: true, Red: []string{check}}},
+	}
+	gate := GateOutcome{
+		Outcome:               GateFailed,
+		FailingChecks:         []string{check},
+		CandidateChangedPaths: []string{"src/a.go"},
+		SuspectPaths:          []string{"src/a.go"},
+		CheckReads:            map[string][]string{check: {"src/a.go"}},
+	}
+	first := Candidate{ItemID: "item-a", BaseSHA: base, RunID: "run-item-a-a0", LaneID: "lane-1"}
+	firstHeld, err := l.acquitRedWithPaths(ctx, &first, gate, base, []string{check}, []string{"src/a.go"}, &LoopResult{})
+	if err != nil || !firstHeld || first.TrunkFixer == nil {
+		t.Fatalf("seed acquitRedWithPaths = (held=%v, fixer=%+v, err=%v), want open fixer", firstHeld, first.TrunkFixer, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id LIKE 'fixer-main-%'`, StateResolvedElsewhere); err != nil {
+			return err
+		}
+		_, err := item.SetState(ctx, tx, "item-a", StateInQueue, l.cfg.Now(), item.WaitingOn{})
+		return err
+	})
+	scoped := Candidate{ItemID: "item-a", BaseSHA: base, RunID: "run-item-a-a0b", LaneID: "lane-1"}
+	scopedHeld, err := l.acquitRedWithPaths(ctx, &scoped, gate, base, []string{check}, []string{"src/a.go"}, &LoopResult{})
+	if err != nil || !scopedHeld || scoped.TrunkFixer == nil {
+		t.Fatalf("scoped acquitRedWithPaths = (held=%v, fixer=%+v, err=%v), want scoped open fixer", scopedHeld, scoped.TrunkFixer, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateResolvedElsewhere, scoped.TrunkFixer.FixerID); err != nil {
+			return err
+		}
+		_, err := item.SetState(ctx, tx, "item-a", StateInQueue, l.cfg.Now(), item.WaitingOn{})
+		return err
+	})
+	c := Candidate{ItemID: "item-a", BaseSHA: base, RunID: "run-item-a-a1"}
+	out, held, err := l.settleTrunkAlreadyRed(ctx, &c, gate, &LoopResult{})
+	if err != nil {
+		t.Fatalf("settleTrunkAlreadyRed: %v", err)
+	}
+	if out != GatePassedInherited || held {
+		t.Fatalf("settleTrunkAlreadyRed = (%q, held=%v), want (%q, false)", out, held, GatePassedInherited)
+	}
+	if c.RefusalDetail != "" {
+		t.Fatalf("terminal fixer pass-inherited leaked refusal detail %q", c.RefusalDetail)
+	}
+}
+
+func TestSettleGatePassedRedHeavy_TerminalFixerPromotesPassInherited(t *testing.T) {
+	ctx := context.Background()
+	f, l := oqgp7Fixture(t, "item-a")
+	red := ownerCommit(t, f.root, "red.txt")
+	const check = "go-test:tools/tillr-drain:./drain:TestRed"
+	l.cfg.Steps = &s3RedHeavySteps{
+		oqgp7ReplaySteps: &oqgp7ReplaySteps{recordingSteps: &recordingSteps{}, storePath: f.storePath},
+		judgeRequiredFn: func(context.Context, string, string, string) (HeavyCheck, error) {
+			return HeavyCheck{CheckID: check, Result: "fail"}, nil
+		},
+	}
+	// Seed and close both the unscoped and scoped trunk fixers for (red, check).
+	unscopedID, err := l.routeTrunkFixer(ctx, red, []string{check}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/red.go"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateResolvedElsewhere, unscopedID)
+		return err
+	})
+	scopedID, err := l.routeTrunkFixer(ctx, red, []string{check}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/red.go"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateResolvedElsewhere, scopedID)
+		return err
+	})
+	// Record the red heavy run on trunk so activeRedHeavyChecks sees it.
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	heavyPayload, err := json.Marshal(HeavyRun{
+		TipSHA: red,
+		Checks: []HeavyCheck{{CheckID: check, Result: "fail", Reads: []string{"tools/tillr-drain/drain/"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "heavy.json"), heavyPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := Candidate{ItemID: "item-a", BaseSHA: red, RunID: "run-item-a-a1"}
+	gate := GateOutcome{
+		Outcome:               GatePassed,
+		CandidateChangedPaths: []string{"tools/tillr-drain/drain/red.go"},
+	}
+	held, refused, err := l.settleGatePassedRedHeavy(ctx, &c, &gate, &LoopResult{})
+	if err != nil {
+		t.Fatalf("settleGatePassedRedHeavy: %v", err)
+	}
+	if held || refused {
+		t.Fatalf("settleGatePassedRedHeavy = (held=%v, refused=%v), want (false, false)", held, refused)
+	}
+	if gate.Outcome != GatePassedInherited {
+		t.Fatalf("gate.Outcome = %q, want %q", gate.Outcome, GatePassedInherited)
+	}
+	if c.RefusalDetail != "" {
+		t.Fatalf("terminal fixer pass-inherited leaked refusal detail %q", c.RefusalDetail)
+	}
+}

@@ -84,3 +84,31 @@ func TestOwnerQuestionForACompanionPlanTaskReportsNoDirectiveBlock(t *testing.T)
 		t.Fatalf("err = %v, want ErrOwnerQuestionNoBlock", err)
 	}
 }
+
+func TestRawRunReportAndWorktreeURIRejectedByOwnerDecision(t *testing.T) {
+	rawNoSep := "# run report\ntokens: 12345\ncost usd: 0.42\n\nShould we choose between A and B?\nNEXT-ACTOR: owner\nRESULT: blocked\n"
+	if _, ok := OwnerDecision(rawNoSep); ok {
+		t.Fatal("raw # run report without --- separator was accepted as an owner decision")
+	}
+	withWorktreeURI := "# run report\ntokens: 12345\n---\nShould we choose between A and B?\nSee file:///workspace/.tillr/items/foo/worktree/docs/plan.md\nNEXT-ACTOR: owner\nRESULT: blocked\n"
+	if _, ok := OwnerDecision(withWorktreeURI); ok {
+		t.Fatal("report containing file:// URI was accepted as an owner decision")
+	}
+}
+
+func TestOwnerQuestionStripsRunReportHeader(t *testing.T) {
+	body := "# Requests\n\n### Feature\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/a/\" -->\n- **c1:** Build it.\n"
+	report := "# run report\ntokens: 9999\ncost usd: 0.12\n---\nWhich delivery should we use?\n\nOptions:\n- A: local\n- B: upstream\nNEXT-ACTOR: owner\nRESULT: blocked\n"
+	got, _, err := OwnerQuestion(body, "item-a", "run-item-a-a3", report, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"# run report", "tokens: 9999", "cost usd: 0.12"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("emitted question retained %q:\n%s", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "Which delivery should we use?") {
+		t.Errorf("emitted question missing body:\n%s", got)
+	}
+}
