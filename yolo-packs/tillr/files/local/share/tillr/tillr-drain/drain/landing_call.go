@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -505,7 +506,7 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	if d.RunRequest.ReadOnlyGroup != "" {
 		artifactDir = run.NodeDir(laneDir, rec.RunID)
 	}
-	session, err := ReadSessionID(artifactDir)
+	session, err := landingOfferSession(l.cfg.Root, rec.RunID, artifactDir)
 	if err != nil {
 		return landingCall{}, err
 	}
@@ -1689,9 +1690,17 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 		}
 		returned.Detail = answer.Text
 		spec.Returned = &returned
+		if d.RunRequest.SessionTurn && !strings.Contains(d.RunRequest.ResumePrompt, answer.Text) {
+			// A resumed run in another session must still carry the answer in its prompt.
+			if d.RunRequest.ResumePrompt == "" {
+				d.RunRequest.ResumePrompt = answer.Text
+			} else {
+				d.RunRequest.ResumePrompt += "\n\n" + answer.Text
+			}
+		}
 		return nil
 	}
-	if call.ItemID != d.ItemID || spec.SessionID != call.SessionID || call.Worktree != l.laneTarget(d.LaneID) {
+	if call.ItemID != d.ItemID || call.Worktree != l.laneTarget(d.LaneID) {
 		return Externalf("run %s does not reopen the session for landing call %s", d.RunRequest.RunID, call.CallID)
 	}
 	if call.Transcript != "" {
@@ -2060,7 +2069,7 @@ func reconcileStagedLandingAnswerForResume(ctx context.Context, storePath, durab
 // Reconcile from the adapter's delivery marker or Pi's persisted transcript.
 // Settlement can be retried after the result is saved but before this transaction.
 func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {
-	if !d.RunRequest.SessionTurn || d.Returned == nil || d.Returned.WorkerSession == nil || d.Returned.WorkerSession.SessionID == "" {
+	if !d.RunRequest.SessionTurn || d.Returned == nil {
 		return nil
 	}
 	dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
@@ -2068,9 +2077,22 @@ func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {
 	if err != nil || answer.CallID == "" || call.Capability != run.EndingCallSuspends {
 		return err
 	}
-	session := d.Returned.WorkerSession.SessionID
-	if call.SessionID != session || call.Worktree != l.laneTarget(d.LaneID) || call.ItemID != d.ItemID {
+	session, err := l.deliverySession(d)
+	if err != nil || session == "" {
+		return err
+	}
+	if call.Worktree != l.laneTarget(d.LaneID) || call.ItemID != d.ItemID {
 		return Externalf("landing delivery identity changed for %s: call=(session %q, worktree %q, item %q), returned=(session %q, worktree %q, item %q)", d.RunRequest.RunID, call.SessionID, call.Worktree, call.ItemID, session, l.laneTarget(d.LaneID), d.ItemID)
+	}
+	if call.SessionID != session {
+		// A tool-result replay is staged only when the call's session was reopened; a run
+		// in another session without landing-answer.json has no delivery to record.
+		if _, err := os.Stat(filepath.Join(dir, landingAnswerFile)); err == nil {
+			return Externalf("staged landing answer session mismatch for %s: call %s expected session %q, run staged session %q", d.RunRequest.RunID, call.CallID, call.SessionID, session)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 	marker, err := os.ReadFile(filepath.Join(dir, "landing-delivery"))
 	if err != nil && !os.IsNotExist(err) {
@@ -2321,6 +2343,92 @@ func (l *Loop) landingRefusalRepeats(ctx context.Context, c Candidate, refusal r
 
 func callAlreadyAnsweredDetail(f ItemFault) bool {
 	return strings.HasSuffix(f.Detail, "already has a "+callAnswered+" event")
+}
+
+// landingOfferSession resolves the offer's session from the run's immutable staged
+// copy first (as captureSession does), falling back to the lane-local artifact dir.
+func landingOfferSession(root, runID, artifactDir string) (string, error) {
+	if root != "" {
+		id, err := ReadSessionID(RunDir(root, runID))
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return id, nil
+		}
+	}
+	return ReadSessionID(artifactDir)
+}
+
+// deliverySession is the session the delivery run actually ran under: its immutable
+// staged copy, else the returned worker session.
+func (l *Loop) deliverySession(d Decision) (string, error) {
+	if l.cfg.Root != "" {
+		id, err := ReadSessionID(RunDir(l.cfg.Root, d.RunRequest.RunID))
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return id, nil
+		}
+	}
+	if d.Returned != nil && d.Returned.WorkerSession != nil {
+		return d.Returned.WorkerSession.SessionID, nil
+	}
+	return "", nil
+}
+
+var landingDeliveryIdentityDetail = regexp.MustCompile(`landing delivery identity changed for \S+: call=\(session "([^"]*)", worktree "([^"]*)", item "([^"]*)"\), returned=\(session "([^"]*)", worktree "([^"]*)", item "([^"]*)"\)`)
+
+// landingDeliverySessionOnlyDetail reports whether a settle-failed detail is a
+// session-only landing delivery identity mismatch: same worktree and item, different session.
+func landingDeliverySessionOnlyDetail(detail string) bool {
+	m := landingDeliveryIdentityDetail.FindStringSubmatch(detail)
+	if m == nil {
+		return false
+	}
+	callSession, callWorktree, callItem := m[1], m[2], m[3]
+	retSession, retWorktree, retItem := m[4], m[5], m[6]
+	return callSession != "" && retSession != "" && callSession != retSession &&
+		callWorktree != "" && callWorktree == retWorktree && callItem != "" && callItem == retItem
+}
+
+// releaseLandingDeliveryIdentitySettleFaults clears settle-failed holds that record only a
+// session mismatch on the same worktree and item; the item re-settles under the
+// delivery run's own session.
+func (l *Loop) releaseLandingDeliveryIdentitySettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason != ReasonSettleFailed || !landingDeliverySessionOnlyDetail(f.Detail) {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: session-only landing delivery identity mismatch no longer blocks settlement\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
 }
 
 // releaseCallAlreadyAnsweredSettleFaults clears settle-failed holds written when

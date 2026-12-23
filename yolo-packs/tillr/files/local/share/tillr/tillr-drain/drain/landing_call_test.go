@@ -2325,3 +2325,76 @@ func TestResumeReconcilesStaleAnsweredLandingCall(t *testing.T) {
 		}
 	})
 }
+
+func TestLandingDeliveryIdentitySettleFaultClears(t *testing.T) {
+	t.Parallel()
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	sessionOnly := `settle: landing delivery identity changed for run-item-a-a2-r1-n2: call=(session "aaea", worktree "/lane/wt", item "item-a"), returned=(session "4e08", worktree "/lane/wt", item "item-a")`
+	crossWorktree := `settle: landing delivery identity changed for run-item-b-a2-r1-n2: call=(session "aaea", worktree "/lane/wt", item "item-b"), returned=(session "4e08", worktree "/other/wt", item "item-b")`
+	crossItem := `settle: landing delivery identity changed for run-item-c-a2-r1-n2: call=(session "aaea", worktree "/lane/wt", item "item-c"), returned=(session "4e08", worktree "/lane/wt", item "item-d")`
+	stagedMismatch := `settle: staged landing answer session mismatch for run-item-e-a2-r1-n2: call call-1 expected session "aaea", run staged session "4e08"`
+	for id, detail := range map[string]string{"item-a": sessionOnly, "item-b": crossWorktree, "item-c": crossItem, "item-e": stagedMismatch} {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: id, RunID: "run-" + id + "-a2-r1-n2", LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.releaseLandingDeliveryIdentitySettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("session-only identity hold still active: %+v", faults["item-a"])
+		}
+		for _, id := range []string{"item-b", "item-c", "item-e"} {
+			if _, ok := faults[id]; !ok {
+				t.Fatalf("%s hold was cleared but must stay held", id)
+			}
+		}
+		return nil
+	})
+}
+
+func TestLandingOfferSessionPrefersRunDirSnapshot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	lane := t.TempDir()
+	const runID = "run-item-a-a1-n1"
+	if err := os.MkdirAll(RunDir(root, runID), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(root, runID), run.SessionIDFile), []byte("9f1c2d3e-4a5b-4c6d-8e7f-001122334455\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, run.SessionIDFile), []byte("1a2b3c4d-5e6f-4a7b-8c9d-aabbccddeeff\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := landingOfferSession(root, runID, lane)
+	if err != nil || got != "9f1c2d3e-4a5b-4c6d-8e7f-001122334455" {
+		t.Fatalf("snapshot session = %q, %v; want the RunDir session", got, err)
+	}
+	got, err = landingOfferSession(root, "run-without-snapshot", lane)
+	if err != nil || got != "1a2b3c4d-5e6f-4a7b-8c9d-aabbccddeeff" {
+		t.Fatalf("fallback session = %q, %v; want the lane session", got, err)
+	}
+}
+
+func TestLandingDeliverySessionOnlyDetail(t *testing.T) {
+	t.Parallel()
+	if !landingDeliverySessionOnlyDetail(`settle: landing delivery identity changed for r: call=(session "a", worktree "/w", item "i"), returned=(session "b", worktree "/w", item "i")`) {
+		t.Fatal("session-only mismatch not matched")
+	}
+	for _, detail := range []string{
+		`settle: landing delivery identity changed for r: call=(session "a", worktree "/w", item "i"), returned=(session "a", worktree "/w", item "i")`,
+		`settle: landing delivery identity changed for r: call=(session "a", worktree "/w", item "i"), returned=(session "b", worktree "/x", item "i")`,
+		`settle: staged landing answer session mismatch for r: call c expected session "a", run staged session "b"`,
+	} {
+		if landingDeliverySessionOnlyDetail(detail) {
+			t.Fatalf("matched non-session-only detail: %s", detail)
+		}
+	}
+}
