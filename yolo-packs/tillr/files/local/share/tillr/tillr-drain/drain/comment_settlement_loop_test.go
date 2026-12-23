@@ -146,6 +146,8 @@ func setupCommentSettleLoop(t *testing.T, indexFile string, steps *commentSettle
 	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
+	// Context compaction is a separate background actor, not a comment reply.
+	l.cfg.CompactionScout = &stubCompactionScout{body: "Fixture context digest."}
 	l.cfg.Report = os.Stdout
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.QuestionsCmd = []string{"cat", indexFile}
