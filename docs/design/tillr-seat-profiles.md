@@ -2,7 +2,7 @@
 title: "Drain Seat Profiles and One-Command Switching"
 status: accepted
 stage: BUILT
-updated: 2026-12-22
+updated: 2026-12-23
 tags:
   - tillr
   - drain
@@ -21,7 +21,7 @@ vantage:
 
 # Drain Seat Profiles and One-Command Switching
 
-**Status:** Built, with companion implementation plan in [`tillr-seat-profiles-plan.md`](./tillr-seat-profiles-plan.md). Slice 1 (`e1590b4ecd38`) shipped profile resolution and startup selection; Slice 2 (`d8d8fa65f79e`, [`D-DSP19`](#D-DSP19)) shipped uniform `TILLR_DRAIN_<OPTION>` defaults and `[drain] <option>` keys; [quota profile switching](../reference/tillr-quota-profile-switching.md) (`40a6ef03fa9c`, `b66f99ad3989`, `67086b705273`, `ee4d4c67f8fb`, `8ee8f09ce437`) shipped ordered profile lists and in-flight switching behavior; tasks `sp1`–`sp6` shipped policy metadata and refusal, the profile faces, stored live selection, the seat catalog, read surfaces, and walkthrough updates. Task `sp7` (`e64c50f98d47`, [`D-DSP20`](#D-DSP20)) completed fresh-session interrupted-run routing: `ResolveInterruptedBackend` in [`backend_move.go`](../../tools/tillr-drain/internal/policy/backend_move.go) is wired through whole-item and workflow planning, while same-session continuations and candidate-repair routing retain their recorded backend.
+**Status:** Built, with companion implementation plan in [`tillr-seat-profiles-plan.md`](./tillr-seat-profiles-plan.md). Slice 1 (`e1590b4ecd38`) shipped profile resolution and startup selection; Slice 2 (`d8d8fa65f79e`, [`D-DSP19`](#D-DSP19)) shipped uniform `TILLR_DRAIN_<OPTION>` defaults and `[drain] <option>` keys; [quota profile switching](../reference/tillr-quota-profile-switching.md) (`40a6ef03fa9c`, `b66f99ad3989`, `67086b705273`, `ee4d4c67f8fb`, `8ee8f09ce437`) shipped ordered profile lists and in-flight switching behavior; tasks `sp1`–`sp6` shipped policy metadata and refusal, the profile faces, stored live selection, the seat catalog, read surfaces, and walkthrough updates. Task `sp7` (`e64c50f98d47`, [`D-DSP20`](#D-DSP20)) completed fresh-session interrupted-run routing: `ResolveInterruptedBackend` in [`backend_move.go`](../../tools/tillr-drain/internal/policy/backend_move.go) is wired through whole-item and workflow planning, while same-session continuations and candidate-repair routing retain their recorded backend. Re-verified ready for graduation on `3c4e57cec785` (2026-12-23): this specification stands as written with no design conflict, and the pre-existing `statemap` trunk drift reported against base `c851bf1a7e62` (where `169e36ccf6ba` updated [`tools/tillr-roll/roll/roll-lifecycle.sm`](../../tools/tillr-roll/roll/roll-lifecycle.sm) without regenerating [`docs/reference/roll-lifecycle-transitions.md`](../reference/roll-lifecycle-transitions.md)) was cleared on trunk by `4d6734c63e3f` (`go run -C tools/statemap ./cmd/statemap-repo-check --liveness` exits 0 on `3c4e57cec785`). The graduation build creating the new `docs/reference/tillr-seat-profiles.md` reference should run from a trunk base containing `4d6734c63e3f` rather than stale base `c851bf1a7e62`.
 
 > **In short.** Give each complete assignment of seats to backends a name, keep one file per name in the person's own configuration directory outside any repository, and let one command switch a running drain between them. A profile can be defined and held, so it is checked whenever it is read but cannot be selected.
 
