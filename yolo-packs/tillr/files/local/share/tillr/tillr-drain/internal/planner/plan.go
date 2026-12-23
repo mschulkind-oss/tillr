@@ -2057,9 +2057,6 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			if policyPkg.IsDispatchAction(decision.Action) {
 				p.claimReopenProbesForDecision(decision)
 			}
-		} else if lc := lifecycleFor(def, item.Kind); p.Tick.FullProofPending && item.State == lc.Ready && !drainmodel.IsTrunkFixer(item.ItemID) {
-			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonTrunkProofPending, From: "held", Attempt: p.nextAttempt(item.ItemID)}
-			identifyDecision(&decision)
 		} else if lc := lifecycleFor(def, item.Kind); item.State == lc.Ready && p.notDue(item) {
 			decision = p.decide(item, edges[item.ItemID])
 			identifyDecision(&decision)

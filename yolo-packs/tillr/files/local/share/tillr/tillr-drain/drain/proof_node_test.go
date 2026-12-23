@@ -37,14 +37,14 @@ func TestProofNode(t *testing.T) {
 		t.Fatalf("scheduleQueueWork = %+v, want proof ahead of item-unstarted-1", ordered)
 	}
 
-	// Verify Loop's planner holds unstarted item-unstarted-1 while full proof is pending.
+	// Verify Loop's planner still dispatches ready non-fixer item-unstarted-1 while full proof is pending (OQ-GP7).
 	pending, err := hasActiveQueueFullProof(ctx, f.storePath, "main", tip)
 	if err != nil || !pending {
 		t.Fatalf("hasActiveQueueFullProof = (%v, %v), want (true, nil)", pending, err)
 	}
 	plans := mustPlan(t, l)
-	if len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].decision.Reason != "trunk-proof-pending" {
-		t.Fatalf("mustPlan decisions while full proof pending = %+v, want hold/trunk-proof-pending", plans)
+	if len(plans) != 1 || plans[0].decision.Action != ActionDispatch {
+		t.Fatalf("mustPlan decisions while full proof pending = %+v, want dispatch", plans)
 	}
 
 	// Run full proof: chk-a passes, chk-b stalls (no-verdict -> NoteException, never red).

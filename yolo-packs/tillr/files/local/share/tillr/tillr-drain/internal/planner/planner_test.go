@@ -365,3 +365,79 @@ func TestPlanDispatchesReadyItemAndRespectsLaneCapacity(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanDispatchesOrdinaryAndExpressWithFullProofPending(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pi"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pol := &policyPkg.Policy{
+		Root:     dir,
+		Backends: map[string]policyPkg.Backend{"pi": {Adapter: "./pi"}},
+		Seats:    map[string]string{"build": "pi"},
+	}
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	const fixerID = "fixer-main-abc123"
+	items := []struct {
+		id      string
+		rank    string
+		express int
+	}{
+		{"item-ordinary", "r-00010", 0},
+		{"item-express", "r-00020", 1},
+		{fixerID, "r-00030", 0},
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range items {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, ?, 1)`, row.id, row.id, row.rank, row.express); err != nil {
+				return err
+			}
+			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", row.id, map[string]any{"item_id": row.id, "state": "in-queue"}, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	lanes := []string{"lane-1", "lane-2"}
+	pass := Pass{Now: now.Format(time.RFC3339Nano), FullProofPending: true, ItemWorktrees: true, AvailableLanes: &lanes, ExpressLimit: 1}
+	var decisions []Decision
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		envs, err := Plan(r, pass, pol, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions = append(decisions, d)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(decisions) != len(items) {
+		t.Fatalf("got %d decisions, want %d", len(decisions), len(items))
+	}
+	if decisions[0].ItemID != fixerID {
+		t.Errorf("first decision is for %s, want trunk fixer %s", decisions[0].ItemID, fixerID)
+	}
+	for _, d := range decisions {
+		if d.Action != drainmodel.ActionDispatch {
+			t.Errorf("%s: got %s (%s), want dispatch with full proof pending", d.ItemID, d.Action, d.Reason)
+		}
+	}
+}
