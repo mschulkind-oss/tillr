@@ -1,0 +1,199 @@
+package item_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// rankOf reads one item's stored rank.
+func rankOf(t *testing.T, s *store.Store, id string) string {
+	t.Helper()
+	var rank string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT rank FROM items WHERE item_id=?`, id).Scan(&rank)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rank
+}
+
+// The split-part path: a part filed before a ranked parent lands in the gap
+// between an immutable roadmap row whose key is at the 64-byte cap and the parent.
+func TestSplitPartsSettleInBoundedGapBehindFullLengthRoadmapRank(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	var parentID string
+	roadmapLo := "r-0005" + strings.Repeat("z", 58)
+	const parentRank = "r-00060"
+	roadmapRanks := map[string]string{"item-roadmap-lo": roadmapLo}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-lo','lo','in-queue',?,'docs/roadmap.md',0)`, roadmapLo); err != nil {
+			return err
+		}
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words: []byte("Split me."), Title: "Split me", Destination: item.Destination{To: "last"},
+			At: syncAt, By: "owner", Via: "cli",
+		})
+		if err != nil {
+			return err
+		}
+		var body struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &body); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE items SET rank=? WHERE item_id=?`, parentRank, body.ItemID)
+		parentID = body.ItemID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stmt := item.SplitStatement{
+		Parts: []item.SplitPart{
+			{Label: "alpha", Title: "Handle alpha", Share: "Handle the alpha case.", Leaves: map[string]string{"beta": "Handle the beta case."}, Required: boolPtr(true)},
+			{Label: "beta", Title: "Handle beta", Share: "Handle the beta case.", Leaves: map[string]string{"alpha": "Handle the alpha case."}, Required: boolPtr(true)},
+		},
+		Coverage: map[string][]item.SplitCoverage{},
+	}
+	var partIDs map[string]string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		partIDs, err = item.FileSplit(ctx, tx, parentID, stmt, syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("FileSplit before a ranked parent: %v", err)
+	}
+
+	alpha := rankOf(t, s, partIDs["alpha"])
+	beta := rankOf(t, s, partIDs["beta"])
+	for label, rank := range map[string]string{"alpha": alpha, "beta": beta} {
+		if rank == "" || len(rank) > 64 || rank <= roadmapLo || rank >= parentRank {
+			t.Fatalf("part %s rank %q is not between roadmap %q and parent %q", label, rank, roadmapLo, parentRank)
+		}
+	}
+	if alpha >= beta {
+		t.Fatalf("parts out of order: alpha %q, beta %q", alpha, beta)
+	}
+	if got := rankOf(t, s, parentID); got != parentRank {
+		t.Fatalf("parent rank changed from %q to %q", parentRank, got)
+	}
+	assertRanksUnchanged(t, s, roadmapRanks)
+}
+
+// The open-tail path used by request filing during settlement: a non-roadmap tail
+// at the 64-byte cap, filed with To:last.
+func TestRequestFiledPastFullLengthTailKeepsRoadmapRank(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	tail := "r-00500" + strings.Repeat("m", 57)
+	roadmapRanks := map[string]string{"item-roadmap-500": "r-00500"}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-500','r','in-queue','r-00500','docs/roadmap.md',0)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-tail','tail','in-queue',?,0)`, tail)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var newID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words: []byte("Follow up."), Title: "Follow up", Destination: item.Destination{To: "last"},
+			At: syncAt, By: "owner", Via: "cli",
+		})
+		if err != nil {
+			return fmt.Errorf("FileRequest To:last after a full-length tail: %w", err)
+		}
+		var body struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &body); err != nil {
+			return err
+		}
+		newID = body.ItemID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rankOf(t, s, newID); got == "" || got <= tail || len(got) > 64 {
+		t.Fatalf("new request rank %q does not follow tail %q", got, tail)
+	}
+	assertRanksUnchanged(t, s, roadmapRanks)
+}
+
+// An unranked tail must not block respacing of the ranked, non-roadmap prefix.
+func TestUnrankedTailRespacesRankedPrefixWithoutRoadmapChange(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	full := strings.Repeat("z", 64)
+	roadmapRanks := map[string]string{"item-roadmap-500": "r-00500"}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range []string{
+			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-500','r','in-queue','r-00500','docs/roadmap.md',0)`,
+			fmt.Sprintf(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-prefix','p','in-queue','%s',0)`, full),
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-unranked','u','in-queue','',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-alert','a','in-queue','',0)`,
+		} {
+			if _, err := tx.Exec(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Place(ctx, tx, "item-alert", item.Destination{To: "last"}, syncAt, "tillr-alert-route", "tillr-drain")
+		return err
+	}); err != nil {
+		t.Fatalf("place last after an unranked tail: %v", err)
+	}
+	if got := rankOf(t, s, "item-unranked"); got != "" {
+		t.Fatalf("unranked row was ranked %q", got)
+	}
+	if got := rankOf(t, s, "item-alert"); got == "" || got <= rankOf(t, s, "item-prefix") {
+		t.Fatalf("alert rank %q does not follow the ranked prefix", got)
+	}
+	assertRanksUnchanged(t, s, roadmapRanks)
+}
+
+// A genuinely empty roadmap-bounded gap still refuses, with no store mutation.
+func TestTiedRoadmapGapStillRefusesWithoutMutation(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	before := map[string]string{"item-roadmap-a": "r-00500", "item-roadmap-b": "r-00500", "item-zz": ""}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range []string{
+			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-a','a','in-queue','r-00500','docs/roadmap.md',0)`,
+			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-b','b','in-queue','r-00500','docs/roadmap.md',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-zz','z','in-queue','',0)`,
+		} {
+			if _, err := tx.Exec(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Place(ctx, tx, "item-zz", item.Destination{Before: "item-roadmap-b"}, syncAt, "tillr-alert-route", "tillr-drain")
+		return err
+	})
+	var ee *item.ExitError
+	if !errors.As(err, &ee) || ee.Rule != "placement-gap-exhausted" {
+		t.Fatalf("Place into a tied roadmap gap: err = %v, want rule placement-gap-exhausted", err)
+	}
+	assertRanksUnchanged(t, s, before)
+}

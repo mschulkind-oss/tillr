@@ -293,7 +293,7 @@ func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarg
 	if keys := tiedRunKeys(rest, pos); keys != nil {
 		return "", keys
 	}
-	if keys := unrankedTailKeys(rest, pos); keys != nil {
+	if keys := unrankedTailKeys(target, rest, pos); keys != nil {
 		return "", keys
 	}
 	return "", intervalInsertionKeys(target, rest, pos, preserveTarget)
@@ -326,28 +326,21 @@ func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, pres
 				}
 				hi = rest[index].rank
 			}
-			fresh := make([]string, 0, width)
-			cursor := lo
-			for i := start; i < end; i++ {
+			roadmapped := false
+			for i := start; i < end && !roadmapped; i++ {
 				if i != pos {
 					index := i
 					if index > pos {
 						index--
 					}
-					if rest[index].roadmap {
-						fresh = nil
-						break
-					}
+					roadmapped = rest[index].roadmap
 				}
-				next, ok := betweenKeys(cursor, hi)
-				if !ok {
-					fresh = nil
-					break
-				}
-				fresh = append(fresh, next)
-				cursor = next
 			}
-			if len(fresh) != width {
+			if roadmapped {
+				continue
+			}
+			fresh, ok := allocateIntervalKeys(lo, hi, width)
+			if !ok || len(fresh) != width {
 				continue
 			}
 			keys := make([]string, len(rest)+1)
@@ -393,38 +386,29 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 					continue
 				}
 			}
-			fresh := make([]string, 0, width)
-			cursor := lo
-			valid := true
-			for i := start; i < end; i++ {
+			roadmapped := false
+			for i := start; i < end && !roadmapped; i++ {
 				if i != pos {
 					index := i
 					if index > pos {
 						index--
 					}
-					if rest[index].roadmap {
-						valid = false
-						break
-					}
+					roadmapped = rest[index].roadmap
 				}
-				if i == pos {
-					fresh = append(fresh, target.rank)
-					cursor = target.rank
-					continue
-				}
-				upper := hi
-				if i < pos {
-					upper = target.rank
-				}
-				next, ok := betweenKeys(cursor, upper)
-				if !ok {
-					valid = false
-					break
-				}
-				fresh = append(fresh, next)
-				cursor = next
 			}
-			if !valid || len(fresh) != width {
+			if roadmapped {
+				continue
+			}
+			left, okLeft := allocateIntervalKeys(lo, target.rank, pos-start)
+			right, okRight := allocateIntervalKeys(target.rank, hi, end-pos-1)
+			if !okLeft || !okRight {
+				continue
+			}
+			fresh := make([]string, 0, width)
+			fresh = append(fresh, left...)
+			fresh = append(fresh, target.rank)
+			fresh = append(fresh, right...)
+			if len(fresh) != width {
 				continue
 			}
 			keys := make([]string, len(rest)+1)
@@ -449,8 +433,23 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 // keys without limit. Empty hi means the list's end, not an unranked neighbour.
 func betweenKeys(lo, hi string) (string, bool) {
 	if hi == "" {
-		key := lo + "m"
-		return key, len(key) <= 64
+		if key := lo + "m"; len(key) <= 64 {
+			return key, true
+		}
+		// lo is already at the 64-byte cap, so the open tail is advanced by
+		// changing its first byte that is below 'z' to the midpoint above it.
+		alphabet := RankAlphabet
+		if strings.ContainsRune(lo, '-') {
+			alphabet = validRankChars
+		}
+		last := len(alphabet) - 1
+		for i := 0; i < len(lo); i++ {
+			digit := strings.IndexByte(alphabet, lo[i])
+			if digit >= 0 && digit < last {
+				return lo[:i] + string(alphabet[(digit+last+1)/2]), true
+			}
+		}
+		return "", false
 	}
 	if lo >= hi {
 		return "", false
@@ -467,23 +466,113 @@ func betweenKeys(lo, hi string) (string, bool) {
 	if strings.ContainsRune(lo, '-') || strings.ContainsRune(hi, '-') {
 		alphabet = validRankChars
 	}
+	last := len(alphabet) - 1
 	if common < len(lo) {
 		a := strings.IndexByte(alphabet, lo[common])
 		b := strings.IndexByte(alphabet, hi[common])
 		if b-a > 1 {
 			candidate = lo[:common] + string(alphabet[(a+b)/2])
-			return candidate, true
+			return candidate, len(candidate) <= 64
+		}
+		// The gap is one byte wide at common: any key that keeps hi[common] below
+		// its last byte or extends lo's suffix sits between lo and hi.
+		for i := common + 1; i < len(lo); i++ {
+			digit := strings.IndexByte(alphabet, lo[i])
+			if digit >= 0 && digit < last {
+				candidate = lo[:i] + string(alphabet[(digit+last+1)/2])
+				return candidate, len(candidate) <= 64
+			}
+		}
+		if len(hi) > common+1 {
+			return hi[:common+1], true
 		}
 		return "", false
 	}
 	for i := common; i < len(hi); i++ {
 		digit := strings.IndexByte(alphabet, hi[i])
 		if digit > 0 {
-			candidate = hi[:i] + string(alphabet[(digit-1)/2]) + "m"
-			return candidate, len(candidate) <= 64
+			prefix := hi[:i] + string(alphabet[(digit-1)/2])
+			if len(prefix)+1 <= 64 {
+				return prefix + "m", true
+			}
+			return prefix, len(prefix) <= 64
+		}
+	}
+	if len(hi) > common+1 {
+		return hi[:common+1], true
+	}
+	return "", false
+}
+
+// allocateIntervalKeys fills count strictly ascending keys inside (lo, hi) by
+// binary bisection, so respaced keys stay near log2(count) bytes deep instead of
+// forming a sequential chain. ok is false when some bisection step has no gap.
+func allocateIntervalKeys(lo, hi string, count int) ([]string, bool) {
+	if count == 0 {
+		return nil, true
+	}
+	dst := make([]string, count)
+	if fillIntervalKeys(lo, hi, dst) {
+		return dst, true
+	}
+	// Bisection can pick a midpoint that leaves an empty sub-gap even when the
+	// whole interval has room (for example ("a", "a0000") with three keys). The
+	// sequential chain takes the first key above lo each time and still fits.
+	fresh, ok := greedyIntervalKeys(lo, hi, count)
+	if !ok {
+		return nil, false
+	}
+	return fresh, true
+}
+
+// greedyIntervalKeys takes the smallest key above the cursor each time. The
+// smallest admissible successor leaves the most room for the keys after it, so
+// the greedy sequence fits whenever any ascending sequence of count keys fits.
+func greedyIntervalKeys(lo, hi string, count int) ([]string, bool) {
+	alphabet := RankAlphabet
+	if strings.ContainsRune(lo, '-') || strings.ContainsRune(hi, '-') {
+		alphabet = validRankChars
+	}
+	dst := make([]string, 0, count)
+	cursor := lo
+	for range count {
+		next, ok := successorKey(cursor, alphabet)
+		if !ok || (hi != "" && next >= hi) {
+			return nil, false
+		}
+		dst = append(dst, next)
+		cursor = next
+	}
+	return dst, true
+}
+
+// successorKey returns the smallest key above g that is at most 64 bytes long.
+// Extending g by its first byte is smallest; at the 64-byte cap, the last byte
+// that is not the alphabet's maximum is raised and everything after it dropped.
+func successorKey(g, alphabet string) (string, bool) {
+	if len(g) < 64 {
+		return g + alphabet[:1], true
+	}
+	for i := len(g) - 1; i >= 0; i-- {
+		digit := strings.IndexByte(alphabet, g[i])
+		if digit >= 0 && digit < len(alphabet)-1 {
+			return g[:i] + string(alphabet[digit+1]), true
 		}
 	}
 	return "", false
+}
+
+func fillIntervalKeys(lo, hi string, dst []string) bool {
+	if len(dst) == 0 {
+		return true
+	}
+	mid := len(dst) / 2
+	key, ok := betweenKeys(lo, hi)
+	if !ok {
+		return false
+	}
+	dst[mid] = key
+	return fillIntervalKeys(lo, key, dst[:mid]) && fillIntervalKeys(key, hi, dst[mid+1:])
 }
 
 // scopedInsertionKeys is insertionKeys for a narrowed sync (allowed non-nil). When
@@ -511,7 +600,7 @@ func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowe
 		rest[pos-1].id < target.id && target.id < rest[pos].id {
 		return rest[pos].rank, nil
 	}
-	if allowed == nil || (len(keys) > 0 && scopedPlacementRefusal(target.id, "", rest, pos, keys, allowed) == nil) {
+	if len(keys) > 0 && (allowed == nil || scopedPlacementRefusal(target.id, "", rest, pos, keys, allowed) == nil) {
 		return key, keys
 	}
 	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target.id, "", rest, pos, back, allowed) == nil {
@@ -655,7 +744,7 @@ func tiedRunKeys(rest []orderedItem, pos int) []string {
 // relative position. Give only the new item a key above the ranked prefix;
 // leave every unrelated unranked row empty. An empty, non-nil result means the
 // ranked prefix has no room for another key and is a hard refusal boundary.
-func unrankedTailKeys(rest []orderedItem, pos int) []string {
+func unrankedTailKeys(target orderedItem, rest []orderedItem, pos int) []string {
 	start := len(rest)
 	for start > 0 && rest[start-1].rank == "" {
 		start--
@@ -669,7 +758,16 @@ func unrankedTailKeys(rest []orderedItem, pos int) []string {
 	}
 	key, ok := betweenKeys(lo, "")
 	if !ok {
-		return []string{}
+		// The ranked prefix has no open tail key, so respace only that prefix.
+		// Every unranked row stays empty, and roadmap rows stay hard boundaries.
+		prefix := intervalInsertionKeys(target, rest[:start], start, false)
+		if len(prefix) == 0 {
+			return []string{}
+		}
+		keys := make([]string, len(rest)+1)
+		copy(keys[:start], prefix[:start])
+		keys[pos] = prefix[start]
+		return keys
 	}
 	keys := make([]string, len(rest)+1)
 	for i, v := range rest {
