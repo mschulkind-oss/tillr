@@ -36,6 +36,9 @@ func returnedSessionFixtureWith(t *testing.T, cause, gateOutput string) (refusal
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
 	seedRunRecordFiles(t, f.root, dir, first.decision.RunRequest.RunID, "", base)
 	target := l.laneTarget(first.decision.LaneID)
+	// The fixture added the deny-list on trunk after creating this lane. Start
+	// the candidate from its recorded base, as a real first dispatch would.
+	runGit(t, target, "merge", "--ff-only", base)
 	if cause != RefusalNoOp {
 		writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")
 		runGit(t, target, "add", "candidate.txt")
@@ -114,7 +117,7 @@ printf 'RESULT: done\n'
 			result := &LoopResult{}
 			outcome := l.settle(context.Background(), d, rec, log, base, "tick", l.cfg.Now(), result, nil, nil, false)
 			if outcome.err != nil || outcome.stop != "" {
-				t.Fatalf("settle: %+v", outcome)
+				t.Fatalf("settle: %+v; error: %v", outcome, outcome.err)
 			}
 			if steps.gates != 1 || steps.lands != 1 {
 				t.Fatalf("second commit not gated and landed: %+v", steps)
