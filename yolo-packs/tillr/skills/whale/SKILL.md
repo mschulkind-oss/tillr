@@ -29,7 +29,7 @@ Use the harness's wake-driven background facilities, not polling loops:
 
 - Keep one `tillr-watch wait` bell armed. Re-arm exit-mode watchers with the returned `--seen-through` sequence; restart a streaming watcher when its rules change.
 - Read the unified duty briefing from `tillr-drain`. It owns ticket triage, drain health, watch alerts, and trunk or roll hygiene with responsibility-specific cadence and pressure.
-- Start no independent check-in timer or reminder scheduler. `tillr-watch wait` exposes alert events and foreground delivery; it does not maintain a second whale clock.
+- Start no independent check-in timer or reminder scheduler except for a **temporary silent safety-net check every 2 hours**. Check only watcher freshness, time since the last landing, active proof age and progress, loop state, and free space in `/tmp`. Stay quiet when healthy. Retire the check once `drain-landing-throughput-stalled`, the `trunk-proof-stalled` wall-budget check, and the `/tmp`/ENOSPC watch rules have all landed and passed fault-injection tests.
 - Run an initial check-in immediately using [`checkin-playbook.md`](./checkin-playbook.md).
 
 ## Every duty briefing
@@ -41,6 +41,8 @@ The check-in report must give pulse, idle-lane reasons and caps, queue runway, t
 ## Every `tillr-watch` wake
 
 Keep the watcher armed according to its mode, then spawn a fresh asynchronous alert-triage subagent with [`alert-playbook.md`](./alert-playbook.md), the alert payload, and applicable standing owner guidelines. Every wake is both incident triage and rule audit. Verify the report, fix real faults or noisy rules immediately, and reload the watcher after rule changes.
+
+**Settling an alert does not close a live outage.** Filing a fix item or settling a `tillr-watch` alert is not recovery. If trunk is red, `/tmp` headroom is low, or ordinary lanes are at `0/N` with actionable work, keep recovery active until the binary is rolled, the proof and trunk issues are resolved, `/tmp` headroom stays adequate, and ordinary dispatch resumes. Route incoming Flapboard wakes to a bounded asynchronous worker so ticket triage stays responsive without starving recovery.
 
 ## Scope and routine filings
 
