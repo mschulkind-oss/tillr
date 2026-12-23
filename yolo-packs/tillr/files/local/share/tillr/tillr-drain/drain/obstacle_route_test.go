@@ -68,6 +68,10 @@ func obstacleFixture(t *testing.T, steps *obstacleSteps, ids ...string) (refusal
 		t.Fatalf("claim: %v %v", err, ok)
 	}
 	seedRunRecordFiles(t, f.root, l.laneDirPath(work.Decision.LaneID), work.Decision.RunRequest.RunID, "", base)
+	// The fake stager records metadata but does not update the checkout. Match
+	// real staging so a clean lane is not mistaken for a stale completed run.
+	runGit(t, l.laneTarget(work.Decision.LaneID), "merge", "--ff-only", base)
+	writeForkFile(t, filepath.Join(l.laneDirPath(work.Decision.LaneID), FenceFile), "")
 	return f, l, work
 }
 
@@ -266,11 +270,9 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 // drain.seat-escalated events do not override the planner's backend selection.
 func TestASeatObstacleRoutesDirectlyToDesignSeat(t *testing.T) {
 	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
-	// The fixture lane predates the item block. Start at the recorded base and
-	// leave a real attempt, rather than treating that older checkout as one.
+	// A seat obstacle needs a real attempt to preserve for the design seat.
 	target := l.laneTarget(work.Decision.LaneID)
 	writeForkFile(t, filepath.Join(l.laneDirPath(work.Decision.LaneID), FenceFile), "attempt.txt\n")
-	runGit(t, target, "merge", "--ff-only", work.BaseSHA)
 	writeForkFile(t, filepath.Join(target, "attempt.txt"), "attempted lock order\n")
 	runGit(t, target, "add", "attempt.txt")
 	runGit(t, target, "commit", "-qm", "try lock order")
