@@ -7,21 +7,21 @@ planning-actions: none
 depends-on:
   - tiered-storage-and-event-compaction.md
 tags: [plan, storage, sqlite, compaction, telemetry, archive, performance, drain]
-summary: "Fresh implementation plan against 3537bed9b836829a43a22f16795490721fc858ee for the remaining Tier-2 gaps, payload-blob rollout, cold history, semantic compaction, read faces, and migration/status tooling."
+summary: "Reconciled implementation plan at 8625133ab868: the Tier-2 writer/upkeep task is already built, with the reader audit, payload-blob rollout, cold history, semantic compaction, read faces, and migration/status tooling remaining."
 ---
 
 # Tiered storage and semantic event compaction - implementation plan
 
 **Design:** [`tiered-storage-and-event-compaction.md`](./tiered-storage-and-event-compaction.md)
 
-**Tree surveyed at:** `3537bed9b836829a43a22f16795490721fc858ee` (2026-12-22)
+**Tree surveyed at:** `8625133ab86898f823edda20f41f126b6ce02aeb` (2026-12-23)
 
-This plan owns the remaining implementation of the decided three-tier design. The original `ts1`–`ts8` and `ts4b` task identities are retired; the replacement identities below are intentionally fresh so completed `ts1` work is not re-dispatched and later plan reconciliation can see only the remaining work.
+This plan owns the remaining implementation of the decided three-tier design. The original `ts1`–`ts8` and `ts4b` task identities are retired. Replacement task `ts-r2` is also retired because `91d68de7` landed its complete writer-boundary and automatic-upkeep contract on the surveyed tree; `ts-r3` and `ts-r4` through `ts-r8` remain active.
 
 ## Ground truth on the surveyed tree
 
-- **Tier-2 foundations have landed.** The seven `[storage]` retention and compaction settings are strict and tested in [`tools/tillr/settings/storage.go`](../../tools/tillr/settings/storage.go). [`tools/tillr/telemetry/`](../../tools/tillr/telemetry/) owns `telemetry_samples`, five-minute/hour/day rollups, retention compaction, and separate read handles. [`tools/tillr-drain/internal/telemetrydb/`](../../tools/tillr-drain/internal/telemetrydb/) and [`tools/tillr-drain/internal/upkeep/telemetry.go`](../../tools/tillr-drain/internal/upkeep/telemetry.go) provide the sibling database, writer, independent checkpoint owner, and event/threshold rollup upkeep. The design's Tier-2 benchmark and initial routing are therefore prerequisites, not tasks to reconstruct.
-- **The Tier-2 writer and reader boundary is only partially complete.** Production writers use `telemetrydb.AppendSample` for the twelve high-churn kinds named by [`D-TS6`](./tiered-storage-and-event-compaction.md#D-TS6), while the comments and hard-coded path derivation in `telemetrydb`, `upkeep`, `watch`, `view`, `trace`, and CLI readers still need one audited boundary. `drain.system-cpu` is already implemented in [`tools/tillr-drain/internal/telemetry/system_cpu.go`](../../tools/tillr-drain/internal/telemetry/system_cpu.go), but the `telemetrydb` package contract comment does not yet enumerate the complete ruled set. Mixed reads must retain Tier-1 kinds such as `drain.heavy-progress`; they must not route them into the droppable Tier-2 retention policy.
+- **Tier-2 writers and automatic upkeep have landed.** The seven `[storage]` retention and compaction settings are strict and tested in [`tools/tillr/settings/storage.go`](../../tools/tillr/settings/storage.go). [`tools/tillr/telemetry/`](../../tools/tillr/telemetry/) owns `telemetry_samples`, rollups, retention compaction, and separate read handles. `91d68de7` completed the twelve-kind `D-TS6` classifier in [`tools/tillr-drain/internal/telemetrydb/kinds.go`](../../tools/tillr-drain/internal/telemetrydb/kinds.go), routed production samplers through `telemetrydb.AppendSample`, centralized sibling-path derivation, and made [`internal/upkeep/telemetry.go`](../../tools/tillr-drain/internal/upkeep/telemetry.go) consume storage retention settings while preserving independent checkpoint and non-fatal failure behavior. Task `ts-r2` is therefore cancelled rather than re-dispatched.
+- **The Tier-2 reader boundary remains partial.** Hard-coded path derivation in `watch`, `view`, `trace`, and CLI readers still needs one audited boundary, and mixed reads must retain Tier-1 kinds such as `drain.heavy-progress` on `state.db`. `drain.system-cpu` and the other production writers already use the landed Tier-2 boundary.
 - **Payload blob offloading is unbuilt.** Store schema version `9`, [`tools/tillr/event/append.go`](../../tools/tillr/event/append.go), and [`tools/tillr/store/write.go`](../../tools/tillr/store/write.go) still write every event inline. There is no `events.payload_sha256`, `payload_blobs`, blob eligibility registry, threshold option, or shared resolver yet. The plan therefore keeps substrate and per-kind rollout as separate tasks and reviews the raw-SQL readers before any kind is opted in.
 - **Cold history is unbuilt.** There is no `history.db`, summary schema, archive manifest, compaction batch receipt, compaction lock, or crash-safe five-phase handoff. [`tools/tillr-store/compact.go`](../../tools/tillr-store/compact.go) remains a delete-first gzip JSONL pruner with a broad `housekeepingEventKinds` list; it is incompatible with the decided semantic compaction contract and must be replaced, not extended.
 - **Cold read and operator faces are unbuilt.** No `--include-history` surface, history summary reader, `tillr-store migrate-tiers`, `rebuild-history`, `verify-archive`, or tier-aware `status` report exists. Read-only opens do not yet know how to treat missing cold databases.
@@ -38,19 +38,16 @@ This plan owns the remaining implementation of the decided three-tier design. Th
 
 ### Task ts-r2: Finish and lock down the Tier-2 writer boundary and automatic upkeep
 
-Audit the complete production producer list against the exact [`D-TS6`](./tiered-storage-and-event-compaction.md#D-TS6) set in [`tools/tillr-drain/`](../../tools/tillr-drain/): `drain.process-cpu`, `drain.system-cpu`, `drain.read-face-timing`, `drain.lane-cpu`, `drain.loop-pass`, `drain.fast-gate-timing`, `drain.capacity`, `drain.cgroup-pids`, `drain.tmp-usage`, `drain.slot-idle`, `drain.slot-idle-cleared`, and `drain.store-busy`. Centralize the allowlist and one `state.db`-to-`telemetry.db` path resolver so writers and upkeep cannot drift, and make the package contract and tests enumerate all twelve kinds. Route no other event kind into Tier 2: loop liveness remains in `drain_sessions`, and the four non-droppable domain-state families named by `D-TS6` remain in `state.db`.
-
-Make retention values come from `settings.Storage` rather than the duplicated constants in `internal/upkeep/telemetry.go` while preserving the established `24h / 14d / 90d` defaults and row-count trigger. Keep the existing non-fatal failure contract: telemetry open, append, rollup, checkpoint, and `SQLITE_BUSY` failures are reported and dropped without pausing the drain loop. Add a positive test for all twelve routed kinds and negative tests proving the domain-state families cannot be classified as telemetry.
-
+- **Cancelled by ruling:** `docs/design/tiered-storage-and-event-compaction.md#D-TS6` - designer's reconciliation on 2026-12-23 (the owner may overturn it): the complete twelve-kind writer classifier, centralized sibling-path resolver, settings-driven retention upkeep, non-fatal failure handling, and cross-tier tests landed in `91d68de7`, leaving no repository delta for this task.
 - **After:** none
 - **Seat:** build
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** One exported or package-private classifier in `tools/tillr-drain/internal/telemetrydb/` recognizes exactly the twelve `D-TS6` kinds, and every production sampler uses `telemetrydb.AppendSample` or a typed wrapper rooted there; the tests fail on both an omitted kind and an extra kind.
-  - **c2:** `telemetrydb`, `internal/upkeep/telemetry.go`, and their callers derive the same database path through one resolver; `settings.Storage.RawRetentionHours`, `Rollup5mDays`, and `Rollup1hDays` drive upkeep, with the design defaults preserved.
-  - **c3:** Upkeep continues after telemetry open/write/rollup/checkpoint failures, reports a diagnostic, and never retries inside the operational hot loop. Tests cover row-count and age triggers, independent checkpointing, and the no-cross-database transaction invariant.
-  - **c4:** `drain.backend-probe`, CI/live-environment probe transitions, and `drain.heavy-progress` remain on Tier 1 and no production `drain.heartbeat` writer is introduced; `TestArchitecture`, `just format`, and `just pack-sync` pass.
-- **Verify:** `go -C tools/tillr-drain test ./internal/telemetrydb ./internal/upkeep -run 'Test.*(Telemetry|Retention|Rollup|Kind|Route|Checkpoint|Failure)' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go run -C tools/tillr ./cmd/pack-sync-check`
+  - **c1:** Cancelled (already built in `91d68de7`): [`IsTier2Kind`](../../tools/tillr-drain/internal/telemetrydb/kinds.go) recognizes exactly the twelve `D-TS6` kinds, and production writers use `AppendSample` or a typed wrapper rooted in `telemetrydb`.
+  - **c2:** Cancelled (already built in `91d68de7`): upkeep and writers derive `telemetry.db` through `telemetrydb.SiblingPath`, and `settings.Storage` retention values drive rollup/prune windows while preserving defaults.
+  - **c3:** Cancelled (already built in `91d68de7`): failure, retention-trigger, checkpoint, and no-cross-database-transaction tests cover the non-fatal telemetry upkeep contract.
+  - **c4:** Cancelled (already built in `91d68de7`): Tier-1 domain-state families remain outside the exact classifier and no production `drain.heartbeat` writer was introduced.
+- **Verify:** No work to dispatch; the landed evidence is `91d68de7` and its recorded writer/upkeep tests on that commit.
 
 ### Task ts-r3: Complete the Tier-2 reader audit and isolate hot reads from cold history
 
@@ -176,4 +173,4 @@ Document the optional maintenance pause for a final `compact --vacuum` only afte
 
 ## Completion shape
 
-The design is complete when all eight replacement tasks are landed in dependency order: Tier-2 writer and reader boundaries are exact, large payloads are deduplicated only behind audited per-kind opt-ins, terminal history is represented by verified summaries plus immutable archives, five-phase compaction and crash recovery are shared by drain and operator tooling, hot read faces never cross into cold storage, and existing stores can be migrated resumably with observable tier status. The observable targets remain the design's `state.db < 50 MB`, `state.db-wal < 8 MB`, complete history, and zero telemetry/archival `SQLITE_BUSY` attribution to the hot operational lock.
+The design is complete when the seven remaining active replacement tasks are landed in dependency order (`ts-r3`, `ts-r4`, `ts-r4b`, `ts-r5`, `ts-r6`, `ts-r7`, and `ts-r8`), with `ts-r2` retained only as a cancelled already-built row: Tier-2 writer and reader boundaries are exact, large payloads are deduplicated only behind audited per-kind opt-ins, terminal history is represented by verified summaries plus immutable archives, five-phase compaction and crash recovery are shared by drain and operator tooling, hot read faces never cross into cold storage, and existing stores can be migrated resumably with observable tier status. The observable targets remain the design's `state.db < 50 MB`, `state.db-wal < 8 MB`, complete history, and zero telemetry/archival `SQLITE_BUSY` attribution to the hot operational lock.
