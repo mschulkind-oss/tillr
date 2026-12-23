@@ -76,14 +76,15 @@ func HoldsWrite() bool {
 
 // ReportIO is CheckIO's observing twin, for a wrapper whose callers are not all converted
 // yet: it never refuses, and when the calling goroutine holds an open write transaction and
-// TILLR_SQLITE_TRACE=1, it writes one `tillr-sqlite ... operation="io-under-write"` line to
-// stderr naming what, so the remaining sites are measured in the log the loop already keeps.
+// TILLR_SQLITE_TRACE=1, it queues one `tillr-sqlite ... operation="io-under-write"` line for
+// the trace delivery goroutine, naming what, so the remaining sites are measured in the log the
+// loop already keeps. The writer never writes the sink itself.
 func ReportIO(what string) {
 	if !HoldsWrite() || os.Getenv("TILLR_SQLITE_TRACE") != "1" {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "tillr-sqlite at=%s pid=%d operation=%q phase=io detail=%q\n",
-		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "io-under-write", what)
+	traceLine(fmt.Sprintf("tillr-sqlite at=%s pid=%d operation=%q phase=io detail=%q",
+		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "io-under-write", what))
 }
 
 // CheckIO is what a wrapper calls before it starts I/O that is not the store's own — a git
@@ -107,17 +108,17 @@ var wholeLogReads atomic.Int64
 func WholeLogReadsUnderWrite() int64 { return wholeLogReads.Load() }
 
 // reportWholeLogUnderWrite records one whole-log read inside a write transaction and, with
-// TILLR_SQLITE_TRACE=1, writes one `tillr-sqlite ... operation="log-read-under-write"` line
-// naming how many events it answered, so the remaining sites are measured in the loop's log
-// the way ReportIO measures I/O. It never refuses: the read is the store's own, and its cost
-// is the log's length, which is the defect to find.
+// TILLR_SQLITE_TRACE=1, queues one `tillr-sqlite ... operation="log-read-under-write"` line for
+// the trace delivery goroutine, naming how many events it answered, so the remaining sites are
+// measured in the loop's log the way ReportIO measures I/O. It never refuses: the read is the
+// store's own, and its cost is the log's length, which is the defect to find.
 func reportWholeLogUnderWrite(events int) {
 	wholeLogReads.Add(1)
 	if os.Getenv("TILLR_SQLITE_TRACE") != "1" {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "tillr-sqlite at=%s pid=%d operation=%q phase=read detail=%q\n",
-		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "log-read-under-write", fmt.Sprintf("events=%d caller=%s", events, outsideCaller()))
+	traceLine(fmt.Sprintf("tillr-sqlite at=%s pid=%d operation=%q phase=read detail=%q",
+		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "log-read-under-write", fmt.Sprintf("events=%d caller=%s", events, outsideCaller())))
 }
 
 // wholeLogReadsOutsideWrite counts the whole-log reads (Reader.Events(0)) made inside a

@@ -170,6 +170,7 @@ type sqliteTraceRecord struct {
 	err             error
 	snapshot, stage string
 	truncated       bool
+	raw             string // A preformatted line, for a diagnostic raised under a write lock.
 }
 type sqliteTraceSpan struct {
 	observer        *sqliteTraceObserver
@@ -206,12 +207,7 @@ func startSQLiteTrace(path, operation string) *sqliteTraceSpan {
 		return nil
 	}
 	o := sqliteTrace
-	o.once.Do(func() {
-		o.buffer = bufio.NewWriterSize(io.Discard, 64<<10)
-		o.started.Store(true)
-		go o.deliver()
-		go o.sample()
-	})
+	o.start()
 	sink := currentSQLiteTraceSink()
 	o.mu.Lock()
 	if len(o.active) == sqliteTraceActiveLimit {
@@ -225,6 +221,28 @@ func startSQLiteTrace(path, operation string) *sqliteTraceSpan {
 	o.mu.Unlock()
 	o.enqueue(s.phaseRecord(s.started, "begin", nil))
 	return s
+}
+
+// start launches the delivery and sampling goroutines once. Every producer calls it before
+// it queues a record, so no record waits on a consumer that was never started.
+func (o *sqliteTraceObserver) start() {
+	o.once.Do(func() {
+		o.buffer = bufio.NewWriterSize(io.Discard, 64<<10)
+		o.started.Store(true)
+		go o.deliver()
+		go o.sample()
+	})
+}
+
+// traceLine queues one preformatted diagnostic line for the delivery goroutine, as a span's
+// phases are queued. It never waits: a full queue is a counted, later-reported loss. A
+// diagnostic raised while the SQLite writer is held uses it, so the sink is never written on
+// the writer's goroutine.
+func traceLine(line string) {
+	o := sqliteTrace
+	o.start()
+	o.pending.Add(1)
+	o.enqueue(sqliteTraceRecord{raw: line, sink: currentSQLiteTraceSink()})
 }
 
 // record queues one phase now, so a span still in flight when its process exits or
@@ -364,6 +382,10 @@ func (o *sqliteTraceObserver) deliver() {
 func (o *sqliteTraceObserver) write(r sqliteTraceRecord) error {
 	w := o.buffer
 	w.Reset(r.sink)
+	if r.raw != "" {
+		fmt.Fprintln(w, r.raw)
+		return w.Flush()
+	}
 	if r.snapshot == "" {
 		fmt.Fprintf(w, "tillr-sqlite at=%s pid=%d tx=%d store=%q operation=%q phase=%s elapsed=%s error=%q", r.at.UTC().Format(time.RFC3339Nano), os.Getpid(), r.id, r.path, r.operation, r.phase, r.at.Sub(r.started), errorText(r.err))
 		if r.detail != "" {
