@@ -484,11 +484,9 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	cmd.Dir = root
 	extraGoEnv := append([]string{"CGO_ENABLED=0", "YOLO_DURABLE_DIR=" + scratch, "GIT_CONFIG_GLOBAL=" + config}, FixerExtraEnv(ctx)...)
 	var goEnv []string
-	if stepTmp, unlockTmp := makeHeavyStepTmp(scratch); stepTmp != "" {
-		defer func() {
-			_ = os.RemoveAll(stepTmp)
-			unlockTmp()
-		}()
+	stepTmp, stepLock, cleanupTmp := makeHeavyStepTmp(scratch)
+	if stepTmp != "" {
+		defer cleanupTmp()
 		goEnv = withHeavyStepTmp(cfg.env(cfg.baseEnv(), extraGoEnv...), stepTmp)
 	} else {
 		goEnv = cfg.env(cfg.baseEnv(), append([]string{"TMPDIR=" + scratch}, extraGoEnv...)...)
@@ -500,7 +498,7 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	var stdout strings.Builder
 	var stderr drainmodel.StderrTail
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	runErr := RunOwnedHeavy(ctx, cmd, "declaration")
+	runErr := RunOwnedHeavy(ctx, cmd, "declaration", stepLock)
 	if CleanupLost(runErr) {
 		return nil, runErr
 	}

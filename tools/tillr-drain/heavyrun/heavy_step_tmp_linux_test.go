@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"testing"
 	"time"
 )
@@ -18,10 +21,19 @@ func TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL(t *testing.T) {
 		if err := os.Mkdir(stepTmp, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		lock, err := os.OpenFile(filepath.Join(stepTmp, scratchclean.LiveLockName), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
 		ctx := context.WithValue(t.Context(), HeavyUnownedKey{}, true)
+		ctx = WithSupervisorStarted(ctx, func(int) { _ = lock.Close() })
 		cmd := exec.CommandContext(ctx, "sh", "-c", `printf 'x\n' > "$1/work.txt"; printf '%s\n' "$1" > "$2"; while true; do sleep 1; done`, "sh", stepTmp, readyFile)
 		cmd.Env = append(os.Environ(), HeavyStepTmpEnv+"="+stepTmp)
-		if err := RunOwnedHeavy(ctx, cmd, "legacy"); err != nil {
+		if err := RunOwnedHeavy(ctx, cmd, "legacy", lock); err != nil {
 			t.Logf("RunOwnedHeavy: %v", err)
 		}
 		return
@@ -89,6 +101,18 @@ func TestHeavySupervisorLifelineCleansStepTmpOnParentSIGKILL(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stepTmp, "work.txt")); err != nil {
 		t.Fatalf("expected work.txt inside %q while running, got err=%v", stepTmp, err)
+	}
+
+	// The helper has closed its own descriptor. A sweeper must still see the
+	// supervisor's lock while the command tree owns the scratch.
+	lock, err := os.Open(filepath.Join(stepTmp, scratchclean.LiveLockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockErr := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	_ = lock.Close()
+	if lockErr != syscall.EWOULDBLOCK {
+		t.Fatalf("live supervisor did not fence its scratch: %v", lockErr)
 	}
 
 	// Kill parent with SIGKILL so no parent defer can run; supervisor lifeline must clean stepTmp.

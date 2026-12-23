@@ -21,12 +21,14 @@ import (
 	"github.com/mschulkind-oss/tillr/procgroup"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const HeavyNiceEnv = "TILLR_HEAVY_NICE"
 const HeavyStepTmpEnv = "TILLR_HEAVY_STEP_TMPDIR"
+const heavyStepLockFDEnv = "TILLR_HEAVY_STEP_LOCK_FD"
 const HeavyStepArtifactsEnv = "TILLR_HEAVY_STEP_ARTIFACTS_DIR"
 const MaxHeavyArtifactsBytes int64 = 16 << 20
 
@@ -198,6 +200,9 @@ func superviseHeavy(args []string) int {
 	owner := os.NewFile(4, "heavy owner pipe")
 	defer lock.Close()
 	defer owner.Close()
+	if stepLock := inheritedHeavyStepLock(); stepLock != nil {
+		defer stepLock.Close()
+	}
 	stepTmp := os.Getenv(HeavyStepTmpEnv)
 	artifactsDir := os.Getenv(HeavyStepArtifactsEnv)
 	preserveArtifacts := false
@@ -206,7 +211,7 @@ func superviseHeavy(args []string) int {
 			PreserveTmpArtifacts(stepTmp, artifactsDir, MaxHeavyArtifactsBytes)
 		}
 		if stepTmp != "" && filepath.IsAbs(stepTmp) {
-			_ = os.RemoveAll(stepTmp)
+			_ = scratchclean.RemoveAllForce(stepTmp)
 		}
 	}()
 	if _, err := lock.Stat(); err != nil {
@@ -262,7 +267,7 @@ func superviseHeavy(args []string) int {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = []*os.File{lock}
-	env := subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv, "TILLR_HEAVY_LOCK_FD")
+	env := subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv, heavyStepLockFDEnv, "TILLR_HEAVY_LOCK_FD")
 	if args[0] == "declaration" {
 		env = env.WithSet("TILLR_HEAVY_LOCK_FD", "3")
 	}
@@ -310,6 +315,9 @@ func superviseStep(args []string) int {
 	}
 	owner := os.NewFile(3, "step owner pipe")
 	defer owner.Close()
+	if stepLock := inheritedHeavyStepLock(); stepLock != nil {
+		defer stepLock.Close()
+	}
 	stepTmp := os.Getenv(HeavyStepTmpEnv)
 	artifactsDir := os.Getenv(HeavyStepArtifactsEnv)
 	preserveArtifacts := false
@@ -318,7 +326,7 @@ func superviseStep(args []string) int {
 			PreserveTmpArtifacts(stepTmp, artifactsDir, MaxHeavyArtifactsBytes)
 		}
 		if stepTmp != "" && filepath.IsAbs(stepTmp) {
-			_ = os.RemoveAll(stepTmp)
+			_ = scratchclean.RemoveAllForce(stepTmp)
 		}
 	}()
 	if _, err := owner.Stat(); err != nil {
@@ -342,7 +350,7 @@ func superviseStep(args []string) int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv).Apply(cmd)
+	subprocenv.FromHost().WithStrip(HeavyNiceEnv, HeavyStepTmpEnv, HeavyStepArtifactsEnv, heavyStepLockFDEnv).Apply(cmd)
 	started := make(chan int, 1)
 	stopReaping := ReapWhileSupervising(started)
 	err := RunCheckGroupStarted(cmd, func(pid int) { started <- pid })
@@ -408,10 +416,10 @@ func TerminateHeavySupervisorGroup(pid int, startTicks string, grace time.Durati
 }
 
 func RunSupervisedTree(cmd *exec.Cmd) error {
-	return runSupervisedTree(context.Background(), cmd)
+	return runSupervisedTree(context.Background(), cmd, nil)
 }
 
-func runSupervisedTree(ctx context.Context, cmd *exec.Cmd) error {
+func runSupervisedTree(ctx context.Context, cmd *exec.Cmd, stepLock *os.File) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -431,6 +439,7 @@ func runSupervisedTree(ctx context.Context, cmd *exec.Cmd) error {
 	cmd.Path = self
 	cmd.Args = append([]string{self}, argv...)
 	cmd.ExtraFiles = append(cmd.ExtraFiles, owner)
+	passHeavyStepLock(cmd, stepLock)
 	err = func() error {
 		defer owner.Close()
 		return runHeavySupervisorGroupContext(ctx, cmd)
@@ -443,11 +452,35 @@ func runSupervisedTree(ctx context.Context, cmd *exec.Cmd) error {
 	return err
 }
 
-func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
+// passHeavyStepLock keeps the proof root fenced even after the allocating
+// process dies, until the supervisor has reaped the command tree and removed scratch.
+func passHeavyStepLock(cmd *exec.Cmd, lock *os.File) {
+	env := subprocenv.FromBase(cmd.Environ()).WithStrip(heavyStepLockFDEnv)
+	if lock != nil {
+		env = env.WithSet(heavyStepLockFDEnv, strconv.Itoa(3+len(cmd.ExtraFiles)))
+		cmd.ExtraFiles = append(cmd.ExtraFiles, lock)
+	}
+	env.Apply(cmd)
+}
+
+func inheritedHeavyStepLock() *os.File {
+	fd, err := strconv.Atoi(os.Getenv(heavyStepLockFDEnv))
+	if err != nil || fd < 4 {
+		return nil
+	}
+	syscall.CloseOnExec(fd)
+	return os.NewFile(uintptr(fd), "heavy step scratch lock")
+}
+
+func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string, stepLocks ...*os.File) error {
+	var stepLock *os.File
+	if len(stepLocks) > 0 {
+		stepLock = stepLocks[0]
+	}
 	// A required check at a candidate's gate is not the runner's: its subreaper
 	// supervisor ends the whole tree before the call returns.
 	if unowned, _ := ctx.Value(HeavyUnownedKey{}).(bool); unowned {
-		return runSupervisedTree(ctx, cmd)
+		return runSupervisedTree(ctx, cmd, stepLock)
 	}
 	ownership, ok := ctx.Value(HeavyOwnershipKey{}).(HeavyOwnership)
 	if !ok {
@@ -474,6 +507,7 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string) error {
 	cmd.Path = self
 	cmd.Args = append([]string{self}, argv...)
 	cmd.ExtraFiles = append(cmd.ExtraFiles, ownership.Lock, ownership.Owner)
+	passHeavyStepLock(cmd, stepLock)
 	err = runHeavySupervisorGroupContext(ctx, cmd)
 	if _, observeErr := os.Stat(ownership.Guard); observeErr == nil || !os.IsNotExist(observeErr) {
 		return &heavyCleanupUnconfirmed{detail: fmt.Sprintf("cleanup not acknowledged; checkout retained; independently recover descendants named by %s before clearing that guard", ownership.Guard)}

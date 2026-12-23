@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -30,43 +28,6 @@ func heavyArtifactsDir(only string) string {
 		return "th-artifacts"
 	}
 	return "th-artifacts-" + only
-}
-
-var heavyStepTmpSeq atomic.Uint64
-
-func makeHeavyStepTmp(fallbackDir string) (string, func()) {
-	// Built under a staging name the sweeper does not parse, locked, then renamed
-	// to its th- name, so the sweeper never sees the final name without the lock.
-	parent := gate.ResolveEphemeralDir(fallbackDir)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", func() {}
-	}
-	seq := heavyStepTmpSeq.Add(1)
-	stage := filepath.Join(parent, fmt.Sprintf(".stage-th-%d-%d", os.Getpid(), seq))
-	dir := filepath.Join(parent, fmt.Sprintf("th-%d-%d", os.Getpid(), seq))
-	if err := os.Mkdir(stage, 0o700); err != nil {
-		return "", func() {}
-	}
-	lockFile, err := os.OpenFile(filepath.Join(stage, ".tillr-live.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		_ = os.RemoveAll(stage)
-		return "", func() {}
-	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lockFile.Close()
-		_ = os.RemoveAll(stage)
-		return "", func() {}
-	}
-	if err := os.Rename(stage, dir); err != nil {
-		_ = lockFile.Close()
-		_ = os.RemoveAll(stage)
-		return "", func() {}
-	}
-	return dir, func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-		removeOwnLock(lockFile, filepath.Join(dir, ".tillr-live.lock"))
-	}
 }
 
 func withHeavyStepTmp(env []string, tmp string) []string {
@@ -352,17 +313,17 @@ func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd.Dir = dir
 		childEnv := cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
-		if stepTmp, unlockTmp := makeHeavyStepTmp(cfg.LaneRoot); stepTmp != "" {
+		stepTmp, stepLock, cleanupTmp := makeHeavyStepTmp(cfg.LaneRoot)
+		if stepTmp != "" {
 			artDest := ""
 			if logs != "" {
 				artDest = filepath.Join(logs, heavyArtifactsDir(only))
 			}
 			defer func() {
-				defer unlockTmp()
+				defer cleanupTmp()
 				if stepFailed && artDest != "" {
 					PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
 				}
-				_ = os.RemoveAll(stepTmp)
 			}()
 			childEnv = withHeavyStepTmp(childEnv, stepTmp)
 			if artDest != "" {
@@ -393,7 +354,7 @@ func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd.Stdout = &stdout
 		stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
 		stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
-		runErr := RunOwnedHeavy(runCtx, cmd, "declaration")
+		runErr := RunOwnedHeavy(runCtx, cmd, "declaration", stepLock)
 		stopProgressWatch()
 		stopLogWatch()
 		if checkProgressPath != "" {
@@ -616,17 +577,4 @@ func readDisabledFailures(path string) []heavy.DisabledTest {
 		out[i].Output = slice
 	}
 	return out
-}
-
-// removeOwnLock unlinks the lock file at path only while the path still names the
-// inode held through lockFile. A directory replaced mid-run may carry a lock of its
-// own at the same path; that file is not ours to remove.
-func removeOwnLock(lockFile *os.File, path string) {
-	held, err := lockFile.Stat()
-	if err != nil {
-		return
-	}
-	if at, err := os.Lstat(path); err == nil && os.SameFile(held, at) {
-		_ = os.Remove(path)
-	}
 }

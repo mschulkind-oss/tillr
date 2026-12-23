@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -140,9 +141,28 @@ while true; do sleep 1; done
 		}
 	}
 
-	t.Run("pass", func(t *testing.T) { runCase(t, "pass") })
-	t.Run("fail", func(t *testing.T) { runCase(t, "fail") })
-	t.Run("cancel", func(t *testing.T) { runCase(t, "cancel") })
+	for i := 0; i < 2; i++ {
+		for _, mode := range []string{"pass", "fail", "cancel"} {
+			t.Run(fmt.Sprintf("%s-%d", mode, i), func(t *testing.T) {
+				runCase(t, mode)
+				if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+					t.Fatalf("heavy scratch after %s: %v (%v)", mode, entries, err)
+				}
+				if runtime.GOOS == "linux" {
+					fds, err := os.ReadDir("/proc/self/fd")
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, fd := range fds {
+						target, _ := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+						if strings.HasPrefix(target, root+string(os.PathSeparator)) {
+							t.Errorf("heavy scratch FD %s still open after %s: %s", fd.Name(), mode, target)
+						}
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
