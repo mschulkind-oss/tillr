@@ -1107,6 +1107,11 @@ func decodeAllowedPaths(stored string) ([]string, error) {
 }
 
 // itemExists reports whether the store holds this item.
+// ItemExists reports whether the store holds an item with this ID, in any state.
+func ItemExists(ctx context.Context, r *store.Reader, id string) (bool, error) {
+	return itemExists(ctx, r, id)
+}
+
 func itemExists(ctx context.Context, r *store.Reader, id string) (bool, error) {
 	var found int
 	if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id = ?`, id).Scan(&found); err != nil {

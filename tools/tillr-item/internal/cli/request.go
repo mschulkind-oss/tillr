@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,20 +70,40 @@ func runIDOrEnv(v string) string {
 	return strings.TrimSpace(os.Getenv("TILLR_RUN_ID"))
 }
 
-func blockedByWithEnvDefault(blockedBy []string, independent bool) []string {
+// envDefaultDependency is TILLR_ITEM_ID when the request should default to depending on it: the
+// filer did not pass --independent, did not already name it in --blocked-by, and the variable
+// is set. The caller adds it only when the store holds that item (D-IRAS4).
+func envDefaultDependency(blockedBy []string, independent bool) string {
 	if independent {
-		return blockedBy
+		return ""
 	}
 	envItemID := strings.TrimSpace(os.Getenv("TILLR_ITEM_ID"))
 	if envItemID == "" {
-		return blockedBy
+		return ""
 	}
 	for _, id := range blockedBy {
 		if strings.TrimSpace(id) == envItemID {
-			return blockedBy
+			return ""
 		}
 	}
-	return append(blockedBy, envItemID)
+	return envItemID
+}
+
+// withStoredDefaultDependency adds the default dependency to the explicit ones only when the
+// store holds that item, and reports the default it skipped otherwise. It runs inside the
+// filing transaction, before the request's input hash is computed (D-IRAS4).
+func withStoredDefaultDependency(ctx context.Context, tx *store.Tx, explicit []string, defaultID string) ([]string, bool, error) {
+	if defaultID == "" {
+		return explicit, false, nil
+	}
+	exists, err := item.ItemExists(ctx, tx.Reader(), defaultID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !exists {
+		return explicit, true, nil
+	}
+	return append(slices.Clone(explicit), defaultID), false, nil
 }
 
 // requestWorkflowForSeat is the workflow a request runs when no workflow is named: the
@@ -269,7 +290,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	blockedBy = blockedByWithEnvDefault(blockedBy, *independent)
+	envDefault := envDefaultDependency(blockedBy, *independent)
 	topics, err = item.NormalizeTopics(topics)
 	if err != nil {
 		return rejectionOrFailure(err, at)
@@ -341,9 +362,15 @@ func requestFace(args []string) (record.Envelope, int) {
 	}
 	defer s.Close()
 	var result record.Envelope
+	skippedDefault := false
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		f := filing
 		var err error
-		result, err = item.FileRequest(ctx, tx, filing)
+		f.BlockedBy, skippedDefault, err = withStoredDefaultDependency(ctx, tx, filing.BlockedBy, envDefault)
+		if err != nil {
+			return err
+		}
+		result, err = item.FileRequest(ctx, tx, f)
 		if err != nil {
 			return err
 		}
@@ -357,6 +384,10 @@ func requestFace(args []string) (record.Envelope, int) {
 			return rejectionOrFailure(item.Rejectionf("store-busy", "", "the store's writer lock did not become available; no request was filed"), at)
 		}
 		return rejectionOrFailure(err, at)
+	}
+	if skippedDefault {
+		// Printed only after the filing commits, so a refused or failed filing never claims a skip.
+		fmt.Fprintf(os.Stderr, "notice: TILLR_ITEM_ID=%s names no stored item, so the request files without that dependency\n", envDefault)
 	}
 	if sidecar && len(filing.Alerts) > 0 {
 		var answer struct {

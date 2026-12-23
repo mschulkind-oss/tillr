@@ -14,47 +14,39 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestBlockedByWithEnvDefault(t *testing.T) {
-	t.Run("env set adds default", func(t *testing.T) {
+func TestEnvDefaultDependency(t *testing.T) {
+	t.Run("env set names the default", func(t *testing.T) {
 		t.Setenv("TILLR_ITEM_ID", "item-lane-1")
-		got := blockedByWithEnvDefault(nil, false)
-		want := []string{"item-lane-1"}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
+		if got := envDefaultDependency(nil, false); got != "item-lane-1" {
+			t.Fatalf("got %q, want item-lane-1", got)
 		}
 	})
 
-	t.Run("env set with independent leaves empty", func(t *testing.T) {
+	t.Run("env set with independent names nothing", func(t *testing.T) {
 		t.Setenv("TILLR_ITEM_ID", "item-lane-1")
-		got := blockedByWithEnvDefault(nil, true)
-		if len(got) != 0 {
-			t.Fatalf("got %v, want empty", got)
+		if got := envDefaultDependency(nil, true); got != "" {
+			t.Fatalf("got %q, want empty", got)
 		}
 	})
 
-	t.Run("env unset leaves empty", func(t *testing.T) {
+	t.Run("env unset names nothing", func(t *testing.T) {
 		t.Setenv("TILLR_ITEM_ID", "")
-		got := blockedByWithEnvDefault(nil, false)
-		if len(got) != 0 {
-			t.Fatalf("got %v, want empty", got)
+		if got := envDefaultDependency(nil, false); got != "" {
+			t.Fatalf("got %q, want empty", got)
 		}
 	})
 
-	t.Run("env set and already in blockedBy does not duplicate", func(t *testing.T) {
+	t.Run("env set and already in blockedBy names nothing", func(t *testing.T) {
 		t.Setenv("TILLR_ITEM_ID", "item-lane-1")
-		got := blockedByWithEnvDefault([]string{"item-lane-1"}, false)
-		want := []string{"item-lane-1"}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
+		if got := envDefaultDependency([]string{"item-lane-1"}, false); got != "" {
+			t.Fatalf("got %q, want empty", got)
 		}
 	})
 
-	t.Run("env set appends alongside other blockedBy", func(t *testing.T) {
+	t.Run("env set alongside other blockedBy still names the default", func(t *testing.T) {
 		t.Setenv("TILLR_ITEM_ID", "item-lane-1")
-		got := blockedByWithEnvDefault([]string{"item-other-2"}, false)
-		want := []string{"item-other-2", "item-lane-1"}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
+		if got := envDefaultDependency([]string{"item-other-2"}, false); got != "item-lane-1" {
+			t.Fatalf("got %q, want item-lane-1", got)
 		}
 	})
 }
