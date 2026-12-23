@@ -17,7 +17,7 @@ Use this skill whenever the owner asks for a deep-dive retrospective on a multi-
 
 ## The 6-Scout Parallel Fan-Out
 
-Pick the time window (e.g., last roll/launch timestamp `T0` → `now`) and launch these **6 read-only scouts in parallel** (all strictly read-only: no `.tillr/state.db`, Git, or process mutations; prepend `PATH=/workspace/.yolo/durable/bin:$PATH` and strip `.yolo/bin/launch`):
+Pick the time window (e.g., last roll/launch timestamp `T0` → `now`) and launch these **6 read-only scouts in parallel** (all strictly read-only: no `.tillr/state.db`, Git, or process mutations; prepend the jail durable `bin` directory to `PATH` (the `jail-mechanics` skill gives its location) and strip `.yolo/bin/launch`):
 
 ### Scout 1 — Stall, Admission & Fixer Diagnosis
 - Live snapshot: `tillr-view statusline`, running loop PID + `vcs.revision` vs. `HEAD`, `df -h /tmp`, 2s `/sys/fs/cgroup/cpu.stat` `effective_cores_used` + `cpu.pressure` + `memory.pressure`.
