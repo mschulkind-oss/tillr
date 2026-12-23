@@ -228,6 +228,11 @@ type purePassSlotSteps struct {
 }
 
 func (s *purePassSlotSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	// Publish the tip we report so cache refreshes and the next lane reset
+	// agree on the landed base.
+	if _, err := heavyGitOutput(ctx, s.fixture.root, "merge", "--ff-only", c.HeadSHA); err != nil {
+		return LandOutcome{}, err
+	}
 	s.mu.Lock()
 	s.landed = append(s.landed, c)
 	s.mu.Unlock()
