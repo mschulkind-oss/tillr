@@ -411,6 +411,9 @@ func planRoadmapRanks(
 						out.governingFile[id] = d.Path
 					}
 					entry = append(entry, id)
+				}
+				if len(dm.companion.tasksByParent[target]) > 0 {
+					claimed[target] = true
 					for _, tid := range dm.companion.tasksByParent[target] {
 						if out.governingFile[tid] == "" {
 							out.governingFile[tid] = d.Path

@@ -1183,7 +1183,10 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		// Only a whole sync can observe that a roadmap no longer parks this document.
 		unpark := !in.Partial && stored.State == "not-started" && !b.parked
 		park := stored.State == "in-queue" && b.parked && d.HasState("not-started")
-		if in.Partial || (stored.State != d.Ready && !unpark) {
+		// A parked block sits outside any milestone, and a finished row is terminal: keep the
+		// stored milestone there. A configured roadmap's partial sync moves unfinished blocks.
+		partialNoRoadmap := in.Partial && len(in.Roadmaps) == 0
+		if partialNoRoadmap || finished(stored.State) || (b.parked && stored.State != d.Ready) {
 			desired.RoadmapMilestone = stored.RoadmapMilestone
 			desired.Topics = withMilestoneTopic(b.payload.Topics, desired.RoadmapMilestone)
 		}
