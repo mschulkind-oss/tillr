@@ -59,6 +59,8 @@ symbol holdrules For
 symbol holdrules Rules
 symbol holdrules Unknown
 symbol lanestate HeldByLane
+symbol lanestate LifecycleColumn
+symbol lanestate LifecycleExpr
 symbol lanestate HeldLane
 symbol lanestate ReadForItems
 symbol obstacles ReadForItems

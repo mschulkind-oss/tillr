@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -186,7 +187,7 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	add(ordinary)
 	last := &out[len(out)-1]
 	effectiveOrdinary := asInt(last.Value)
-	last.Status = laneStatus(ctx, storePath, live, effectiveOrdinary)
+	last.Status = laneStatus(ctx, storePath, live, effectiveOrdinary, false)
 
 	express := configSetting{Key: runtimeconfig.ExpressLanes, Value: int(cfg.Lanes.Express), Source: sourceBuiltinDefault}
 	if cfg.Lanes.Express > 0 {
@@ -194,6 +195,9 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	}
 	add(express)
 	out[len(out)-1].Status = settledStatus(live)
+	if live {
+		out[len(out)-1].Status = laneStatus(ctx, storePath, live, int(cfg.Lanes.Express), true)
+	}
 
 	commentsMax := configSetting{
 		Key:    "comments_max_running",
@@ -266,29 +270,36 @@ func settledStatus(live bool) string {
 	return "settled (no loop running)"
 }
 
-// laneStatus reports the target against the lanes that hold a run now, so a
-// lowered target shows its draining lanes.
-func laneStatus(ctx context.Context, storePath string, live bool, target int) string {
+// laneStatus reports one pool's target against its active and draining lanes, and
+// names the reason each draining lane is still finishing. Retired rows count nowhere.
+func laneStatus(ctx context.Context, storePath string, live bool, target int, express bool) string {
 	if !live {
 		return fmt.Sprintf("settled (no loop running; %d at the next start)", target)
 	}
-	active := 0
+	var pool lanestate.PoolStatus
 	if s, err := store.OpenRead(ctx, storePath); err == nil {
 		defer s.Close()
 		_ = s.ReadTx(ctx, func(r *store.Reader) error {
-			var exists bool
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='lanes')`).Scan(&exists); err != nil || !exists {
-				return err
+			ord, exp, err := lanestate.Status(r)
+			if express {
+				pool = exp
+			} else {
+				pool = ord
 			}
-			return r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE run_id IS NOT NULL AND run_id != '' AND lane_id NOT LIKE 'express-%'`).Scan(&active)
+			return err
 		})
 	} else if errors.Is(err, fs.ErrNotExist) {
 		return "settled"
 	}
-	if active > target {
-		return fmt.Sprintf("%d active, %d draining toward target %d", active, active-target, target)
+	out := fmt.Sprintf("%d active of target %d", pool.Active, target)
+	if len(pool.Draining) > 0 {
+		parts := make([]string, 0, len(pool.Draining))
+		for _, d := range pool.Draining {
+			parts = append(parts, d.LaneID+" ("+d.Reason+")")
+		}
+		out += fmt.Sprintf(", %d draining: %s", len(pool.Draining), strings.Join(parts, ", "))
 	}
-	return fmt.Sprintf("%d active of target %d", active, target)
+	return out
 }
 
 func collectGatePolicy(ctx context.Context, root, storePath string, polState *policy.PolicyState) (*configGatePolicy, error) {

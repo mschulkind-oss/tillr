@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -236,7 +237,11 @@ type passLaneContext struct {
 func passLanes(r *store.Reader, now time.Time) ([]string, map[string]bool, map[string]bool, error) {
 	known := map[string]bool{}
 	busy := map[string]bool{}
-	rows, err := r.Query(`SELECT lane_id, state, leased_until FROM lanes ORDER BY lane_id`)
+	hasLifecycle, err := lanestate.LifecycleColumn(r)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rows, err := r.Query(`SELECT lane_id, state, leased_until FROM lanes WHERE ` + lanestate.LifecycleExpr(hasLifecycle) + ` <> 'retired' ORDER BY lane_id`)
 	if isMissingTable(err) {
 		return nil, known, busy, nil
 	}

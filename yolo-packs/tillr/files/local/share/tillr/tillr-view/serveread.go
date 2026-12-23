@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-item/intakemeta"
@@ -1646,7 +1647,13 @@ func readLanesIn(r *store.Reader, loopDir string) ([]storeLane, error) {
 }
 
 func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([]storeLane, error) {
-	rows, err := r.Query(`SELECT lane_id, state, COALESCE(run_id, ''), leased_until FROM lanes ORDER BY lane_id`)
+	// Introspect rather than migrate: a read-only store that predates lanes.lifecycle
+	// reads every lane as active. Retired rows are kept for history and count nowhere.
+	hasLifecycle, err := lanestate.LifecycleColumn(r)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT lane_id, state, COALESCE(run_id, ''), leased_until FROM lanes WHERE ` + lanestate.LifecycleExpr(hasLifecycle) + ` <> 'retired' ORDER BY lane_id`)
 	if err != nil {
 		return nil, err
 	}
