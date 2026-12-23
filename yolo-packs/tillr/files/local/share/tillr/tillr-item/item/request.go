@@ -226,6 +226,7 @@ func normalizeRequest(f *RequestFiling) error {
 		return err
 	}
 	criteria := []string{}
+	own := map[string]bool{}
 	for _, c := range f.Criteria {
 		c = strings.TrimSpace(c)
 		if c == "" {
@@ -235,8 +236,12 @@ func normalizeRequest(f *RequestFiling) error {
 			return Rejectionf("criterion-braces", "", "a --criterion carries a literal `{{`, which the brief template reads as a placeholder")
 		}
 		criteria = append(criteria, c)
+		// A fixed criterion repeated here is not the filer's own; expansion merges it.
+		if !slices.Contains(requestCriteria, c) {
+			own[c] = true
+		}
 	}
-	if len(criteria) > MaxRequestFilerCriteria {
+	if len(own) > MaxRequestFilerCriteria {
 		return Rejectionf("too-many-criteria", "", "a request carries %d fixed criteria and at most %d of its own", len(requestCriteria), MaxRequestFilerCriteria)
 	}
 	f.Criteria = criteria
