@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -42,6 +43,8 @@ func whyFace(args []string) int {
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print rows and summary as JSON")
 	aboveCutoff := fs.Bool("above-cutoff", false, "show only items admitted by the active milestone cutoff")
+	charterFlag := fs.String("charter", "", "charter name or bundle directory/definition path (overrides .tillr.toml [charter])")
+	workflowsDirFlag := fs.String("workflows-dir", "", "directory containing workflow *.json files (overrides charter and default workflows)")
 	fs.Usage = func() { whyUsage(fs) }
 	// Go flags stop at the first positional. Accept the named item before or after flags.
 	itemID := ""
@@ -96,6 +99,16 @@ func whyFace(args []string) int {
 	if err := checkStoreSchemaVersion(s, *path); err != nil {
 		return fail(err)
 	}
+	defName := ""
+	if decl, derr := definition.ForStore(ctx, s); derr == nil {
+		defName = decl.Name
+	}
+	restoreCharter := setupcheck.RegisterCharterOverride(*root, setupcheck.CharterOverride{
+		CharterRef:      *charterFlag,
+		WorkflowsDir:    *workflowsDirFlag,
+		FallbackCharter: defName,
+	})
+	defer restoreCharter()
 	var questions drain.QuestionSource
 	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
 		questions = &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
