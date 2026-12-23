@@ -114,6 +114,14 @@ func (l *Loop) registerActiveTriage(runID, slot string) {
 	l.triageMu.Unlock()
 }
 
+// unregisterActiveTriage removes runID from the in-process active set without
+// waking the triage or GC actors. Callers use it on pre-launch failure paths.
+func (l *Loop) unregisterActiveTriage(runID string) {
+	l.triageMu.Lock()
+	delete(l.triageActive, runID)
+	l.triageMu.Unlock()
+}
+
 func (l *Loop) releaseTriageRun(runID, slot string) {
 	l.releaseAdHocCapSlot(runID)
 	l.triageMu.Lock()
@@ -868,8 +876,25 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	eval, closeStaleEval := l.watchEvaluator(ctx, wStore)
 	defer closeStaleEval()
 	for _, sc := range stale {
-		var itemID string
-		var outcomeKind string
+		// Re-check liveness: a run registered since the scan owns its claim.
+		if l.isTriageRunActive(sc.claim.ActiveRunID) {
+			continue
+		}
+		// Clear the claim first, as a compare-and-swap on the run ID the scan
+		// read. The single UPDATE is the linearization point: a claim that
+		// settled or changed since the scan is left alone, and only the pass
+		// that clears it files the defect.
+		if err := eval.RecordTriageFailure(ctx, sc.claim.AlertID, watch.TriageFailureOptions{
+			RunID:               sc.claim.ActiveRunID,
+			Finding:             sc.reason,
+			ActionNeeded:        fmt.Sprintf("inspect stale triage claim %s for alert %s (%s)", sc.claim.ActiveRunID, sc.claim.AlertID, sc.claim.RuleID),
+			ExpectedActiveRunID: sc.claim.ActiveRunID,
+		}); err != nil {
+			if !errors.Is(err, watch.ErrTriageClaimChanged) {
+				l.reportf("loop: alert triage stale claim escalation failed for %s: %v\n", sc.claim.AlertID, err)
+			}
+			continue
+		}
 		// Stale active_triage_run_id claims are tillr-internal store/runtime defects,
 		// so never file them into a consumer repository's work queue.
 		if l.cfg.Root == "" || invariants.IsTillrSourceRepo(l.cfg.Root) {
@@ -877,19 +902,7 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 			title := fmt.Sprintf("Fix stale alert triage claim for rule %s", sc.claim.RuleID)
 			words := fmt.Sprintf("Alert %s (rule %s, subject %s) had stale active_triage_run_id %s: %s.\n",
 				sc.claim.AlertID, sc.claim.RuleID, sc.claim.SubjectKey, sc.claim.ActiveRunID, sc.reason)
-			itemID = l.fileTriageDefectForRule(ctx, wStore, sc.claim.SubjectKey, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
-			if itemID != "" {
-				outcomeKind = "fix-fault"
-			}
-		}
-		if err := eval.RecordTriageFailure(ctx, sc.claim.AlertID, watch.TriageFailureOptions{
-			RunID:        sc.claim.ActiveRunID,
-			Finding:      sc.reason,
-			ActionNeeded: fmt.Sprintf("inspect stale triage claim %s for alert %s (%s)", sc.claim.ActiveRunID, sc.claim.AlertID, sc.claim.RuleID),
-			ItemID:       itemID,
-			OutcomeKind:  outcomeKind,
-		}); err != nil {
-			l.reportf("loop: alert triage stale claim escalation failed for %s: %v\n", sc.claim.AlertID, err)
+			_ = l.fileTriageDefectForRule(ctx, wStore, sc.claim.SubjectKey, sc.claim.RuleID, sc.claim.AlertID, dedupKey, title, words)
 		}
 	}
 }
@@ -1194,7 +1207,11 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			l.releaseTriageSlot(slot)
 			return
 		}
+		// Register before the durable claim: a recovery pass that reads
+		// active_triage_run_id = runID must already see it as live.
+		l.registerActiveTriage(runID, slot)
 		if err := eval.ClaimTriage(ctx, ep.AlertID, runID); err != nil {
+			l.unregisterActiveTriage(runID)
 			l.releaseAdHocCapSlot(runID)
 			l.releaseTriageSlot(slot)
 			if !errors.Is(err, watch.ErrTriageAlreadyClaimed) && !errors.Is(err, watch.ErrTriageNotEligible) {
@@ -1209,28 +1226,35 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 		req.MaxTurns = l.resolveTriageMaxTurns(req.MaxTurns)
 
 		if err := l.stageTriageBrief(ctx, wStore, ep, slot, runID, backendName, req.TimeoutMS, policy); err != nil {
-			l.releaseAdHocCapSlot(runID)
-			l.releaseTriageSlot(slot)
-			dedupKey := "triage-stage-failed:" + ep.RuleID
-			itemID := l.fileTriageDefectForRule(ctx, wStore, ep.SubjectKey, ep.RuleID, ep.AlertID, dedupKey,
-				fmt.Sprintf("Fix alert triage brief staging failure for %s", ep.RuleID),
-				fmt.Sprintf("Failed to stage triage brief for alert %s (%s): %v\n", ep.AlertID, ep.RuleID, err))
+			// runID stays registered until the claim is cleared, so recovery
+			// never reads this live claim as missing from runs.
+			itemID := ""
 			outcomeKind := ""
-			if itemID != "" {
-				outcomeKind = "fix-fault"
+			if ctx.Err() == nil {
+				dedupKey := "triage-stage-failed:" + ep.RuleID
+				itemID = l.fileTriageDefectForRule(ctx, wStore, ep.SubjectKey, ep.RuleID, ep.AlertID, dedupKey,
+					fmt.Sprintf("Fix alert triage brief staging failure for %s", ep.RuleID),
+					fmt.Sprintf("Failed to stage triage brief for alert %s (%s): %v\n", ep.AlertID, ep.RuleID, err))
+				if itemID != "" {
+					outcomeKind = "fix-fault"
+				}
 			}
-			_ = eval.RecordTriageFailure(ctx, ep.AlertID, watch.TriageFailureOptions{
+			if rfErr := eval.RecordTriageFailure(context.WithoutCancel(ctx), ep.AlertID, watch.TriageFailureOptions{
 				RunID:        runID,
 				Finding:      fmt.Sprintf("triage brief staging failed: %v", err),
 				ActionNeeded: fmt.Sprintf("inspect triage staging for alert %s (%s)", ep.AlertID, ep.RuleID),
 				ItemID:       itemID,
 				OutcomeKind:  outcomeKind,
-			})
+			}); rfErr != nil {
+				l.reportf("loop: alert triage staging failure escalation failed for %s: %v\n", ep.AlertID, rfErr)
+			}
+			l.releaseAdHocCapSlot(runID)
+			l.releaseTriageSlot(slot)
+			l.unregisterActiveTriage(runID)
 			continue
 		}
 
 		l.recordTriageCooldown(debounceKeys, now, cooldown)
-		l.registerActiveTriage(runID, slot)
 		l.triageWG.Add(1)
 		go func(ep watch.EligibleTriageEpisode, slot, runID string, req run.Request) {
 			defer l.triageWG.Done()

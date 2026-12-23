@@ -22,6 +22,10 @@ var ErrTriageAlreadyClaimed = errors.New("alert triage already claimed")
 // ErrTriageNotEligible reports that an episode is not in an untriaged eligible state.
 var ErrTriageNotEligible = errors.New("alert is not eligible for triage")
 
+// ErrTriageClaimChanged reports that a compare-and-swap on active_triage_run_id
+// found the claim settled or held by another run, so nothing was written.
+var ErrTriageClaimChanged = errors.New("alert triage claim changed")
+
 // ErrInvalidTriageOutcome reports an invalid or refused triage outcome.
 var ErrInvalidTriageOutcome = errors.New("invalid triage outcome")
 
@@ -675,6 +679,10 @@ type TriageFailureOptions struct {
 	ActionNeeded string
 	ItemID       string
 	OutcomeKind  string // optional; "fix-fault" or "fix-rule" when ItemID != ""
+	// ExpectedActiveRunID, when set, makes the failure a compare-and-swap on
+	// active_triage_run_id: nothing is written unless the episode still holds
+	// this run as its active claim. Empty keeps the unconditional behavior.
+	ExpectedActiveRunID string
 }
 
 // RecordTriageFailure clears active_triage_run_id and escalates the episode to
@@ -755,7 +763,8 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			return sql.NullString{String: s, Valid: true}
 		}
 
-		if _, err := tx.Exec(`UPDATE alert_episodes SET
+		expected := strings.TrimSpace(opts.ExpectedActiveRunID)
+		query := `UPDATE alert_episodes SET
 			settlement_state='investigated',
 			investigated_by='tillr-triage',
 			investigated_at=?,
@@ -773,10 +782,25 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			active_triage_run_id=NULL,
 			escalated_to='operator-session',
 			bundle_json=?
-			WHERE alert_id=?`,
-			nowMs, opts.Finding, opts.Finding,
-			nullStr(opts.OutcomeKind), nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID); err != nil {
+			WHERE alert_id=?`
+		args := []any{nowMs, opts.Finding, opts.Finding,
+			nullStr(opts.OutcomeKind), nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID}
+		if expected != "" {
+			query += ` AND active_triage_run_id = ?`
+			args = append(args, expected)
+		}
+		res, err := tx.Exec(query, args...)
+		if err != nil {
 			return err
+		}
+		if expected != "" {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("%w: alert %s (expected active run %s)", ErrTriageClaimChanged, alertID, expected)
+			}
 		}
 		body := map[string]any{
 			"alert_id":      alertID,
