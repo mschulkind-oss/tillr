@@ -129,6 +129,187 @@ fingerprint, the items held and "undiagnosed".
 that could not resolve; 383 of 1,083 child logs carried the same error line, and a re-admitted
 item died 8 seconds after launch.
 
+### 4.1 Tier 2 Dispatch, Attachment, Worktree, and `inputs_hash` Isolation (`D-FD4`)
+
+*Designer's decision (the owner may overturn this).* The ordinary item planner
+(`planner.RecordPassDecision` writing `storelog.DispatchRow` in
+[`tools/tillr-drain/internal/planner/dispatches.go`](../../tools/tillr-drain/internal/planner/dispatches.go))
+is item-keyed and is **not** used to dispatch a Tier 2 diagnosis run. Instead, Tier 2 follows the
+drain's existing ad-hoc non-item system-run pattern (`dispatchAlertTriage` in
+[`tools/tillr-drain/drain/alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go) and
+`compactionScoutRunner.RunScout` in
+[`tools/tillr-drain/drain/node_brief.go`](../../tools/tillr-drain/drain/node_brief.go)):
+
+- **Attachment and durable once-per-fingerprint claim.** A Tier 2 run is attached solely to the
+  `diagnosis_tickets` row keyed by `fingerprint` (never to a blocked item and never via a synthetic
+  roadmap item). Before launch, an atomic SQLite transaction claims the ticket with
+  `UPDATE diagnosis_tickets SET diagnosis_run_id = ?, updated_at = ? WHERE fingerprint = ? AND status = 'open' AND diagnosis_run_id = ''`
+  and proceeds only when `RowsAffected == 1`, emitting `drain.diagnosis-ticket-updated`
+  (`object_type = "drain"`, `object_id = fingerprint`). A ticket qualifies for Tier 2 claim when
+  `status = 'open'`, `diagnosis_run_id = ''`, `cause = ''`, and the failure crossed a diagnosis
+  trigger recorded by `diagnosis.Classify`: a T1 literal cause, T2 repetition under unchanged
+  `inputs_hash`, a repeat after a verified-clear wait (`Admission.Diagnose == true`), or T3 fleet
+  recurrence (`>= 3` distinct items in the current drain session after the Tier 1 re-probe passed
+  without producing a probe ticket). A first unknown failure returns to its worker session per
+  [`D-JL10`](../reference/tillr-judge-and-lifecycle.md#D-JL10) and is never claimed for Tier 2.
+- **Run identity and `run.Request`.** The run id is `diag-<fp12>-<unixMillis>` (where `<fp12>` is
+  the first 12 hex characters of `fingerprint`, or the full fingerprint if shorter). The request is
+  built via `Policy.Request("", slot, runID, backendName)` with empty `ItemID` (`""`, which
+  [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go) stores as SQL `NULL` in
+  `runs.item_id`), `Seat = item.SeatDesign`, `Access = run.AccessReadOnly`, `WorkingDir = "work"`,
+  and `ReadOnlyGroup = ""`. Capacity and drained-state accounting reuse
+  `(*Loop).tryAcquireAdHocCapSlot` / `(*Loop).releaseAdHocCapSlot` (`l.scale.extraRuns`,
+  `seat = item.SeatDesign`, `pool = "diagnosis"`) and `l.triageWG` (`l.signalTriageWake` on
+  completion), adding zero fields and zero mutexes to `struct Loop`.
+- **Slot, working directory, and non-landing boundary.** The run executes in an ad-hoc slot
+  `<lane-root>/diag-<fp12>/` (`LaneID = "diag-<fp12>"`) outside the ordinary item pool, never
+  touching any blocked item's worktree or the main checkout. Staging creates
+  `<lane-root>/diag-<fp12>/work`, `run.DurableDir(laneDir, runID)`, and
+  `<lane-root>/diag-<fp12>/brief.md` naming the read-only repository root, the fingerprint, the
+  failing `inputs_hash`, the triggering stage and quoted error lines, the durable log paths of the
+  failed run(s), the list of held item ids, and the JSON output path. The run launches via
+  `l.cfg.Steps.Run(ctx, req)` and settles directly in the diagnosis completion handler — never
+  entering `examineWorkerEnd`, gate verification, or `tillr-land` — so it may inspect logs and run
+  reproduction commands in its scratch `work` directory and cannot land a fix.
+- **Avoiding the diagnosed `inputs_hash`.** The dispatcher walks `Policy.SeatList(item.SeatDesign)`
+  in order, skipping infrastructure-closed and quota-shut backends. For each candidate backend it
+  computes `diagnosis.ComputeInputsHash` using the same `(Model, Provider, EnvKeys, BaseTip, GateIdentity)`
+  derivation as `laneDiagnosisInputs` in
+  [`tools/tillr-drain/internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go)
+  and selects the first open backend whose hash differs from `ticket.InputsHash` (and from
+  `ticket.SuspendedInputsHash` when non-empty). If no open `design`-seat backend yields a different
+  `inputs_hash` (including when the `design` seat is unmapped or all its backends are closed), no
+  Tier 2 run is claimed; the ticket stays `open` with `cause = ''` and surfaces as `"undiagnosed"`.
+
+### 4.2 Tier 2 Output Contract and Validation (`D-FD5`)
+
+*Designer's decision (the owner may overturn this).* The brief instructs the Tier 2 design-seat
+run to write a strict JSON object to `filepath.Join(run.DurableDir(laneDir, runID), "diagnosis.json")`
+(or, if it writes no file, to emit a single fenced `json` block in its final report). Settlement
+reads `diagnosis.json` from `run.DurableDir(laneDir, runID)` first; when that file is absent, it
+extracts the final fenced `json` block from `l.readRunReport(rec)` (unwrapped like `scoutReportBody`
+in [`tools/tillr-drain/drain/node_brief.go`](../../tools/tillr-drain/drain/node_brief.go)).
+
+The JSON payload has one schema mapped directly onto `diagnosis_tickets`:
+
+```json
+{
+  "outcome": "diagnosed",
+  "cause": "one-claim root cause statement",
+  "quoted_evidence": "verbatim error lines from the failing log or reproduction",
+  "implicated_inputs": ["model"],
+  "clearing_condition": "field:model@bad-model-id",
+  "remedy": "the item, configuration change, or owner decision that clears the condition",
+  "escalation_reason": ""
+}
+```
+
+`outcome` is `"diagnosed"` or `"escalate"`. Settlement validates the decoded payload mechanically
+in `tools/tillr-drain/internal/diagnosis/`:
+
+1. **Repeat-fingerprint check first.** If the diagnosis run itself failed (non-zero exit, runner
+   error, or timeout) and `diagnosis.Fingerprint` over its failing stage and stderr/error lines
+   equals the ticket's `fingerprint`, Tier 3 escalates immediately with no second diagnosis run.
+2. **Explicit escalation (`outcome == "escalate"`).** Escalates immediately via Tier 3 using
+   `escalation_reason` (defaulting to a descriptive fallback if empty).
+3. **Completed diagnosis (`outcome == "diagnosed"`).** All five ticket fields must be valid:
+   - `cause`: non-empty single claim (trimmed, single line).
+   - `quoted_evidence`: non-empty verbatim quote.
+   - `implicated_inputs`: non-empty string array naming `inputs_hash` or `RunFields` keys (`model`,
+     `provider`, `env_keys`, `brief_rev`, `base_tip`, `gate_identity`, `item_block`,
+     `workflow_definition`, `allowed_paths`, `backend_policy`, `tillr_build`, or `env_key_*` /
+     `tool_*`).
+   - `clearing_condition`: must parse via `diagnosis.ParseCondition` to a checkable kind
+     (`ConditionFieldPair`, `ConditionRetryAfter`, `ConditionQuotaReset`, or `ConditionLockHolder`).
+     Any uncheckable prose (such as `"wait a while"`) or bare duration (`"duration:10m"`) parses as
+     `ConditionUnstated` and is **refused**.
+   - `remedy`: non-empty description of the item, configuration change, or owner decision that
+     produces the clearing condition.
+4. **Fail-closed on invalid or failed runs.** A non-zero exit, timeout, missing/malformed JSON, or
+   rejected field validation never writes a partial diagnosis and never claims a second Tier 2 run;
+   it escalates immediately via Tier 3.
+
+### 4.3 Per-Failure Cost Accounting (`D-FD6`)
+
+*Designer's decision (the owner may overturn this).* Because Tier 2 sets `req.ItemID = ""`,
+`tillr-run` writes `runs.item_id = NULL`, so blocked items' `ItemSpend`
+([`tools/tillr-drain/internal/runhistory/item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go))
+is never charged for a diagnosis run (honoring [Landing principle 5](./landing-principles.md#5-only-verdicts-charge)
+and [`D-FD3`](#D-FD3)).
+
+To report cost per failure directly on the ticket:
+
+- `DiagnosisDDL` in [`tools/tillr-drain/schema/ddl/ddl.go`](../../tools/tillr-drain/schema/ddl/ddl.go)
+  adds two nullable columns to `diagnosis_tickets`: `diagnosis_tokens INTEGER` and
+  `diagnosis_cost_usd REAL` (with an idempotent additive `ALTER TABLE diagnosis_tickets ADD COLUMN`
+  migration helper for existing SQLite stores created before those columns existed).
+- On Tier 2 settlement (whether diagnosed or escalated), the drain records `rec.Usage.Tokens` and
+  `rec.Usage.CostUSD` onto the ticket row, falling back to `reclaimedusage.ForRun`
+  ([`tools/tillr-drain/internal/reclaimedusage/reclaimed_usage.go`](../../tools/tillr-drain/internal/reclaimedusage/reclaimed_usage.go))
+  or the `runs` row for `diagnosis_run_id` when `rec.Usage == nil`. Unmeasured values remain SQL
+  `NULL` (never silently `0`).
+- `drain.diagnosis-ticket-updated` carries `diagnosis_run_id`, `diagnosis_tokens`, and
+  `diagnosis_cost_usd` (omitted when nil), and drain logs plus `tillr-drain why` surface per-failure
+  cost alongside the ticket's `fingerprint`. HTTP responses from `tools/tillr-view` preserve the
+  existing `withoutPrices` filter ([`tools/tillr-view/priceless.go`](../../tools/tillr-view/priceless.go)).
+
+### 4.4 Tier 3 Escalation, Ticket Lifecycle, Durable Clearing, and `"undiagnosed"` Surface (`D-FD7`)
+
+*Designer's decision (the owner may overturn this).*
+
+- **Ticket statuses and holding invariant.** `tools/tillr-drain/internal/diagnosis/` defines three
+  statuses: `TicketStatusOpen = "open"`, `TicketStatusEscalated = "escalated"`, and
+  `TicketStatusClosed = "closed"`. Both `"open"` and `"escalated"` are **holding states** in
+  `Admit`, `SuspendedBy`, and `Load`, so escalating a ticket never silently admits blocked items or
+  lifts a T3 `inputs_hash` suspension. Only `"open"` with `diagnosis_run_id == ""` is eligible for
+  Tier 2 claim, structurally preventing a second diagnosis run.
+- **Tier 3 handoff to the existing escalation ladder.** When Tier 3 triggers (diagnosis cannot
+  conclude, fails validation, requires a policy decision, or fails with the diagnosed fingerprint),
+  settlement never writes partial `cause`, `quoted_evidence`, `implicated_inputs`, or unvalidated
+  `clearing_condition` onto `diagnosis_tickets` (honoring [Section 4.2](#42-tier-2-output-contract-and-validation-d-fd5)
+  step 4). Instead, it updates `diagnosis_tickets` to `status = 'escalated'` (retaining
+  `diagnosis_run_id`, recording per-failure cost per [`D-FD6`](#D-FD6), storing the escalation
+  reason in `remedy`, and leaving `cause`, `quoted_evidence`, `implicated_inputs`, and any
+  pre-existing validated `clearing_condition` untouched), computes the ladder rung via
+  `escalation.RouteEscalation`
+  ([`tools/tillr-drain/internal/escalation/whale.go`](../../tools/tillr-drain/internal/escalation/whale.go)
+  — routing machinery faults to the whale and genuine owner policy questions through committed
+  `question-open`, never emitting a direct `conflict-owner` or `obstacle-owner` hold), and records
+  **one** deduplicated `item.Conflict` via `item.RecordConflict`
+  ([`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict.go)) keyed by
+  `conflict_id = "conflict-diagnosis-" + fingerprint` on the first affected item (quoting the
+  fingerprint, all held item ids, `diagnosis_run_id`, and the escalation reason plus any run
+  diagnostics — never one conflict per blocked item). When no affected item row exists in the store,
+  settlement emits `drain.diagnosis-ticket-updated` with `status = "escalated"` and the ladder
+  `mover` so the escalation remains visible without inventing a synthetic item or new escalation
+  path.
+- **Durable ticket closing and T3 suspension lifting.** `diagnosis.CloseTicketTx` transitions a
+  holding ticket (`open` or `escalated`) to `status = 'closed'`, clears `suspended_inputs_hash = ''`,
+  sets `closed_at = now.Unix()` and `updated_at = now.Unix()`, and appends
+  `drain.diagnosis-ticket-closed`. Before `diagnosis.Load` and planning in each pass (and before
+  the idle early-return when holding tickets carry time-based `retry-after` / `quota-reset`
+  conditions), `diagnosis.ReconcileClearedTicketsTx` evaluates `ConditionClear` for every holding
+  ticket (`status IN ('open', 'escalated')`) against live `Facts` whose `Fields` map merges
+  `RunFields(...)` with the current `inputs_hash` and probe fields (`model`, `provider`, `env_keys`,
+  `brief_rev`, `base_tip`, `gate_identity`, `env_key_*`, `tool_*`), closing every verified-clear
+  ticket (holding tickets whose `clearing_condition` is `ConditionUnstated` remain held until closed
+  explicitly). Because `closed_at` is persisted, `diagnosis.Load` ignores pre-closure observations,
+  lifting any T3 `inputs_hash` suspension and re-admitting every item blocked by the ticket in the
+  same pass. When a previously closed ticket is reopened by a new failure in `RecordFailureTx`,
+  stale `cause`, `quoted_evidence`, `implicated_inputs`, `remedy`, `diagnosis_run_id`,
+  `suspended_inputs_hash`, `diagnosis_tokens`, and `diagnosis_cost_usd` are reset and the classified
+  `tier` from `diagnosis.Classify` is recorded on `failure_observations`.
+- **`"undiagnosed"` surface.** [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go),
+  [`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go),
+  [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go), and drain loop status output
+  enrich `diagnosis-ticket-held` and `diagnosis-fleet-suspended` holds from `diagnosis_tickets`:
+  when a holding ticket exists with `cause == ""` and `diagnosis_run_id == ""`, the output names
+  the `fingerprint`, the held items, and `"undiagnosed"`; when diagnosed, it surfaces `cause`,
+  `clearing_condition`, `remedy`, and (on CLI/drain output) per-failure cost; when escalated, it
+  surfaces `"escalated"` and the ladder mover. When no `diagnosis_tickets` row exists for a stored
+  dispatch reference (such as minimal fixture rows), the existing fallback wording
+  (`blocked by diagnosis ticket <fingerprint>`) is preserved.
+
 ---
 
 ## 5. Built reconciliation (2026-12-22)
@@ -155,3 +336,7 @@ All decisions below are the designer's (which the owner may overturn); they buil
 | <a id="D-FD1"></a>`D-FD1` | **Designer's decision (the owner may overturn this), reconciled 2026-12-22.** Time-based retry, cooldown and expiring-bench readmission are one mechanism and are removed. A durable hold is kept; its clock is not. The owner's explicit [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) spend circuit breaker (four failed attempts or 15M cumulative tokens) is a later, narrow exception: it stops churn and routes intervention to the whale, but does not authorize readmission on elapsed time. **Rejected:** a cooldown kept "only for transient failures", because nothing can know in advance that a failure is transient. | 2026-11-17; reconciled 2026-12-22 | [Section 3](#3-admission-after-a-failure) | Partly; `fd2`, with [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) shipped separately |
 | <a id="D-FD2"></a>`D-FD2` | **Designer's decision (the owner may overturn this).** Determinism is established by observation (T1 to T3), never classified in advance. | 2026-11-17, designer | [Section 2](#2-the-four-tests) | Partly; helper and tests shipped, planner routing remains `fd4` |
 | <a id="D-FD3"></a>`D-FD3` | **Designer's decision (the owner may overturn this), reconciled 2026-12-22.** The loop dispatches the diagnosis itself, on the design seat; a wait exists only where the loop can check that the condition has cleared; destinations are existing machinery (the deduplicated ticket of [principle 9](./landing-principles.md#9-fix-the-machinery-never-hand-carry-the-work) keyed by fingerprint, and the current [escalation ladder](./escalation-ladder.md)), with no new ticket kind, failure vocabulary or direct owner hold. | 2026-11-17; reconciled 2026-12-22 | [Section 4](#4-diagnosis) | Tier 1 built; Tier 2/3 remain `fd4` |
+| <a id="D-FD4"></a>`D-FD4` | **Designer's decision (the owner may overturn this).** Tier 2 diagnosis runs are fingerprint-keyed ad-hoc system runs attached to `diagnosis_tickets.diagnosis_run_id` (no synthetic roadmap item and no item-keyed `storelog.DispatchRow`), claimed atomically with `WHERE status = 'open' AND diagnosis_run_id = ''`, launched via `Steps.Run` with `ItemID = ""`, `Seat = item.SeatDesign`, `Access = run.AccessReadOnly` in `<lane-root>/diag-<fp12>/work` under `tryAcquireAdHocCapSlot`/`triageWG`, and restricted to the first open `design`-seat backend whose computed `inputs_hash` differs from the diagnosed ticket's `inputs_hash` and `suspended_inputs_hash`. | 2026-12-22, designer | [Section 4.1](#41-tier-2-dispatch-attachment-worktree-and-inputs_hash-isolation-d-fd4) | No |
+| <a id="D-FD5"></a>`D-FD5` | **Designer's decision (the owner may overturn this).** Tier 2 diagnosis output is a strict JSON object read from `diagnosis.json` in `run.DurableDir(laneDir, runID)` (falling back to the last fenced `json` block in `readRunReport`), validating single-claim `cause`, verbatim `quoted_evidence`, non-empty `implicated_inputs`, `diagnosis.ParseCondition`-checkable `clearing_condition`, and non-empty `remedy`; malformed output, validation refusal, non-zero exit, or a repeat of the diagnosed fingerprint escalates immediately via Tier 3 with no second diagnosis run. | 2026-12-22, designer | [Section 4.2](#42-tier-2-output-contract-and-validation-d-fd5) | No |
+| <a id="D-FD6"></a>`D-FD6` | **Designer's decision (the owner may overturn this).** Tier 2 diagnosis cost is recorded per failure via nullable `diagnosis_tokens` and `diagnosis_cost_usd` columns on `diagnosis_tickets` (and `drain.diagnosis-ticket-updated` payloads), never charged to blocked items' `ItemSpend` (via `req.ItemID = ""` -> `runs.item_id = NULL`), leaving unmeasured cost `NULL` rather than `0` and preserving `tools/tillr-view/priceless.go` HTTP stripping. | 2026-12-22, designer | [Section 4.3](#43-per-failure-cost-accounting-d-fd6) | No |
+| <a id="D-FD7"></a>`D-FD7` | **Designer's decision (the owner may overturn this).** `diagnosis_tickets` supports `open`, `escalated` (both holding states in `Admit`/`SuspendedBy`/`Load`), and `closed`; Tier 3 transitions the ticket to `escalated` without writing partial diagnosis fields, routes via `escalation.RouteEscalation` (`whale` or committed `question-open`, never direct owner holds), and records one deduplicated `item.RecordConflict` (`conflict-diagnosis-<fingerprint>`) on the first affected item; `CloseTicketTx` + pre-admission `ReconcileClearedTicketsTx` evaluate every holding ticket (`open` or `escalated`), close verified-clear tickets, set `closed_at`, lift T3 suspensions, and re-admit held items; open tickets with empty `cause` and empty `diagnosis_run_id` render `"undiagnosed"` with fingerprint and held items in `why`, `waiting`, and drain output. | 2026-12-22, designer | [Section 4.4](#44-tier-3-escalation-ticket-lifecycle-durable-clearing-and-undiagnosed-surface-d-fd7) | No |
