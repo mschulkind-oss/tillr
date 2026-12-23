@@ -84,7 +84,7 @@ check that compares it to its source refuses correct work until someone repairs 
 | Derived copy | Source |
 | :--- | :--- |
 | The pack mirror under `yolo-packs/tillr/` | `tools/tillr*` |
-| The module list, kept in more than one file | the `tools/` directory |
+| The module list (historically duplicated; now one manifest) | `tools/tillr/modules/modules.json` |
 
 The fix has one shape: the copy becomes a function the pipeline computes, and nothing asks a worker
 to remember it ([Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline)).
@@ -194,8 +194,13 @@ build, the backend policy, and the base commit.
   `tools/tillr/modules/modules.json`; the pack, documentation, test, and build readers derive their
   views from that manifest rather than keeping independent module lists.
 
-This is the direction [`tillr-selfhosted-build.md`](tillr-selfhosted-build.md) leans for the
-mirror; that document's questions stay there and are not reopened here.
+`D-TC5` is complete independently of mirror-retirement delivery. Its current implementation is
+pre-gate regeneration plus one manifest: `StagePackMirror` keeps a candidate's committed mirror in
+sync, and the manifest keeps module consumers in sync. [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2)
+answers a separate distribution question: whether a later delivery mechanism may replace the
+committed mirror entirely. Settling or building that replacement is not a prerequisite for the
+completed convergence rule; it is follow-on work owned by the
+[self-hosted build plan](tillr-selfhosted-build-plan.md#task-s4-deliver-tillr-from-git-on-host-launch-and-retire-the-committed-pack-source-mirror).
 
 ### 3.5 A seat names its harness, and the harness names the model
 

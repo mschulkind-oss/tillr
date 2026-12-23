@@ -73,12 +73,12 @@ Implement the second unit of [`tillr-convergence.md` Section 4](./tillr-converge
 
 ### Task tc3: Consolidate the tillr module list into one home
 
-[`D-TC5`](./tillr-convergence.md#decision-ledger) is already built in the surveyed tree. [`tools/tillr/modules/modules.json`](../../tools/tillr/modules/modules.json) is the authoritative manifest: `tools/tillr/packsync`, `tools/tillr/packdocs`, `tools/tillr/tillrdocs`, and `tests/tillr_build_test.go` derive their module views from it, and the test asserts structure rather than a fixed module count. Full pack-mirror retirement is not this task; [`OQ-SH2`](./tillr-selfhosted-build.md#OQ-SH2) routes that separate work to Task `s4` in the self-hosted build plan.
+[`D-TC5`](./tillr-convergence.md#D-TC5) is already built in the surveyed tree. [`tools/tillr/modules/modules.json`](../../tools/tillr/modules/modules.json) is the authoritative manifest: `tools/tillr/packsync`, `tools/tillr/packdocs`, `tools/tillr/tillrdocs`, and `tests/tillr_build_test.go` derive their module views from it, and the test asserts structure rather than a fixed module count. `StagePackMirror` separately enforces pre-gate regeneration while the committed mirror remains. Full pack-mirror retirement is not this task or a `D-TC5` prerequisite; [`OQ-SH2`](./tillr-selfhosted-build.md#OQ-SH2) routes that independent delivery work to Task `s4` in the self-hosted build plan.
 
 - **After:** none
 - **Seat:** design
 - **Waits on questions:** none
-- **Cancelled by ruling:** `docs/design/tillr-convergence.md#D-TC5` - designer's reconciliation on 2026-12-22 (the owner may overturn it): the current tree already meets both criteria, leaving no repository build delta for this task.
+- **Cancelled by ruling:** `docs/design/tillr-convergence.md#D-TC5` - designer's reconciliation on 2026-12-22 (the owner may overturn it): the current tree already meets both criteria independently of mirror retirement, leaving no repository build delta for this task.
 - **Verify:** `go -C tools/tillr test -timeout 60s ./modules -run '^TestManifestStructureAndRepoConsistency$' && go test -timeout 60s -count=1 tests/tillr_build_test.go -run '^TestLoadBuildModules$'`
 - **Criteria:**
   - **c1:** `packsync`, `packdocs`, `tillrdocs`, and `tests/tillr_build_test.go` read or derive the tillr module list from the one authoritative manifest rather than maintaining duplicate hardcoded lists.
