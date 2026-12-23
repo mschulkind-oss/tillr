@@ -180,8 +180,8 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		defer cancel()
 		if _, err := retryOnBusy(cleanup, nil, onBusy, func() error {
 			return e.EndWait(cleanup, opts.owner, start)
-		}); err != nil && resultErr == nil {
-			code, resultErr = waitStoreFailure(cleanup, err)
+		}); err != nil {
+			code, resultErr = endWaitCleanupResult(code, resultErr, err, stderr)
 		}
 	}()
 	// Track only what this process has printed. The durable seen cursor remains
@@ -614,6 +614,37 @@ func waitStoreFailure(ctx context.Context, err error) (int, error) {
 		return record.ExitNegative, err
 	}
 	return waitStoreErrorCode, fmt.Errorf("waiter stopped on store error; alerts are not being delivered: %w", err)
+}
+
+// endWaitCleanupResult decides what the waiter reports when clearing its waiting
+// marker fails. An honest result already decided (notices delivered, or a quiet
+// timeout) keeps its code when the cleanup only ran out of its budget or met a
+// busy lock: the marker is advisory and the result is still true. Any other store
+// failure is a real one and keeps the store-error classification.
+func endWaitCleanupResult(code int, resultErr, cleanupErr error, stderr io.Writer) (int, error) {
+	if resultErr != nil {
+		return code, resultErr
+	}
+	if waitCleanupTransient(cleanupErr) {
+		fmt.Fprintf(stderr, "tillr watch: could not clear the waiting marker before exit: %s; result unchanged: %v\n", waitCleanupCause(cleanupErr), cleanupErr)
+		return code, nil
+	}
+	return waitStoreFailure(context.Background(), cleanupErr)
+}
+
+// waitCleanupCause names only the cause the error supports: a busy write lock
+// when the store reported one, otherwise that the cleanup budget ended first.
+func waitCleanupCause(err error) string {
+	if store.IsBusy(err) {
+		return "the store write lock was held past the cleanup budget"
+	}
+	return "the cleanup budget ended first"
+}
+
+// waitCleanupTransient reports a cleanup failure caused by time or a held write
+// lock rather than by the store itself.
+func waitCleanupTransient(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || store.IsBusy(err)
 }
 
 func retryOnBusy(ctx context.Context, deadline <-chan time.Time, onBusy func(error), fn func() error) (timedOut bool, err error) {
