@@ -2,7 +2,7 @@
 title: "tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr - build plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-08
+updated: 2026-12-23
 planning-actions: none
 summary: "Six-task build plan for tillr-hosted-ci-watch.md: Tasks s1 through s4 landed (f8847346, 857904f3, 46d640fa, 33447833, 645bdcfb, 010e6195, 08e99f9a, 65531ede); Task s5 carries the repository adapter/configuration, and proposed Task s6 separates local-comparison status, serialized cross-path repair reuse, and worker-brief changes from the shipped baseline."
 depends-on:
