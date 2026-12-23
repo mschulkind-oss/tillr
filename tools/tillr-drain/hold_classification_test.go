@@ -35,6 +35,12 @@ func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
 		capacity.ReasonOther: true,
 		// prepausecompact's compaction-trigger reasons ride drain.prepause-compact events, not holds.
 		prepausecompact.ReasonGateWait: true, prepausecompact.ReasonQuotaPause: true, prepausecompact.ReasonScalePause: true,
+		// detachedpool's recovery reclaim and retention reasons ride the RecoveryReport and
+		// drain.detached-slot-recovery events, not holds (docs/design/detached-slot-orphan-recovery.md D-DSOR5).
+		"live-pool-owner": true, "live-process-holder": true, "missing-owner-lock": true,
+		"ownership-inspection-failed": true, "non-owned-registration": true, "locked-worktree": true,
+		"attached-branch": true, "dirty-worktree": true, "dirty-check-failed": true,
+		"deferred-pass-cap": true, "remove-failed": true, "abandoned-detached-slot": true,
 	}
 	isActionHold := func(expr ast.Expr) bool {
 		switch e := expr.(type) {

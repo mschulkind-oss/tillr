@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/basereplaymemo"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
@@ -580,6 +581,10 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, rep
 		removeWorktree(wt)
 		removedAny = true
 	}
+
+	// Slots removed above may leave their sibling owner leases behind; drop the
+	// leases whose slot is gone and that no live pool still holds.
+	detachedpool.CleanOrphanOwnerLocks(replayParent)
 
 	if removedAny && repoRoot != "" {
 		_ = exec.Command("git", "-C", repoRoot, "worktree", "prune").Run()

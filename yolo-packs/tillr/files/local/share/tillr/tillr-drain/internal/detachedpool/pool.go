@@ -93,17 +93,22 @@ type Pool struct {
 	inUse   map[string]bool
 	cleaned map[string]bool
 	parents map[string]bool
-	closed  bool
-	created atomic.Int64
+	// slotLocks holds the per-slot owner lease (flock on the sibling
+	// .<slot>.owner.lock file) for every slot this pool created, keyed by
+	// filepath.Clean(slot dir). See docs/design/detached-slot-orphan-recovery.md.
+	slotLocks map[string]*os.File
+	closed    bool
+	created   atomic.Int64
 }
 
 // New constructs a Pool for cfg.
 func New(cfg Config) *Pool {
 	return &Pool{
-		cfg:     cfg,
-		inUse:   map[string]bool{},
-		cleaned: map[string]bool{},
-		parents: map[string]bool{},
+		cfg:       cfg,
+		inUse:     map[string]bool{},
+		cleaned:   map[string]bool{},
+		parents:   map[string]bool{},
+		slotLocks: map[string]*os.File{},
 	}
 }
 
@@ -337,7 +342,9 @@ func (p *Pool) Close() {
 			for _, dir := range idle {
 				_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "unlock", dir)
 				_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "remove", "--force", dir)
-				_ = os.RemoveAll(dir)
+				if err := os.RemoveAll(dir); err == nil {
+					p.releaseSlotLock(dir)
+				}
 			}
 			_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "prune")
 			return nil
@@ -432,9 +439,15 @@ func (p *Pool) createSlot(ctx context.Context, parent, wantRev string) (string, 
 		if err != nil {
 			return fmt.Errorf("creating detached worktree directory under %s: %w", parent, err)
 		}
+		lock, err := acquireOwnerLock(dir)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return err
+		}
 		cmd := p.gitCmd(ctx, p.cfg.RepoRoot, "worktree", "add", "--detach", "--force", dir, wantRev)
 		cmd.WaitDelay = 30 * time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
+			releaseOwnerLock(dir, lock)
 			if p.cfg.UnlockWorktree != nil {
 				if _, _, _, uerr := p.cfg.UnlockWorktree(context.WithoutCancel(ctx), p.cfg.RepoRoot, "", dir); uerr == nil {
 					_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "remove", "--force", dir)
@@ -447,6 +460,12 @@ func (p *Pool) createSlot(ctx context.Context, parent, wantRev string) (string, 
 			_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "prune")
 			return fmt.Errorf("checking out %s: %w: %s", shortSHA(wantRev), err, strings.TrimSpace(string(out)))
 		}
+		p.mu.Lock()
+		if p.slotLocks == nil {
+			p.slotLocks = map[string]*os.File{}
+		}
+		p.slotLocks[filepath.Clean(dir)] = lock
+		p.mu.Unlock()
 		p.created.Add(1)
 		return nil
 	})
@@ -464,9 +483,26 @@ func (p *Pool) destroySlot(dir string) {
 	if err := p.withRegistryLock(context.Background(), func() error {
 		_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "unlock", dir)
 		_ = p.gitRun(context.Background(), p.cfg.RepoRoot, "worktree", "remove", "--force", dir)
-		return os.RemoveAll(dir)
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		p.releaseSlotLock(dir)
+		return nil
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-drain: cleaning detached worktree %s: %v\n", dir, err)
+	}
+}
+
+// releaseSlotLock unlinks the owner lease of dir (after the slot is gone) and
+// drops the pool's descriptor, releasing the flock.
+func (p *Pool) releaseSlotLock(dir string) {
+	clean := filepath.Clean(dir)
+	p.mu.Lock()
+	lock := p.slotLocks[clean]
+	delete(p.slotLocks, clean)
+	p.mu.Unlock()
+	if lock != nil {
+		releaseOwnerLock(clean, lock)
 	}
 }
 
