@@ -96,11 +96,12 @@ type efficiencySummary struct {
 
 // efficiencyReport is the engine's summary answer.
 type efficiencyReport struct {
-	Summary efficiencySummary `json:"summary"`
-	Leaks   []efficiencyLeak  `json:"top_non_landed_leaks"`
-	LeakCnt int               `json:"total_leak_buckets"`
-	FromMs  int64             `json:"from_ms"`
-	ToMs    int64             `json:"to_ms"`
+	Summary efficiencySummary     `json:"summary"`
+	Leaks   []efficiencyLeak      `json:"top_non_landed_leaks"`
+	LeakCnt int                   `json:"total_leak_buckets"`
+	Buckets []efficiencyBucketOut `json:"buckets,omitempty"`
+	FromMs  int64                 `json:"from_ms"`
+	ToMs    int64                 `json:"to_ms"`
 }
 
 // computeEfficiency reads everything it needs in one ReadTx on the store and returns the
@@ -165,6 +166,9 @@ func aggregateEfficiency(d efficiencyData, w efficiencyWindow, nowMs int64) effi
 
 	// Leaks (summary level).
 	rep.Leaks, rep.LeakCnt = leaksOf(d, landedSet, w, nowMs)
+
+	// Buckets (D-EF5): the same attribution, sliced on the UTC-aligned grid.
+	rep.Buckets = bucketsOf(d, landedSet, w, nowMs)
 	return rep
 }
 

@@ -126,6 +126,8 @@ func run(args []string) int {
 		env, code = serveFace(rest)
 	case "perf-log":
 		env, code = perfLogFace(rest)
+	case "efficiency":
+		return efficiencyFace(rest, os.Stdout)
 	default:
 		return usagef("unknown face %q: want %s", face, faceList)
 	}
@@ -466,7 +468,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "status, statusline, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart or perf-log"
+const faceList = "status, statusline, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart, efficiency or perf-log"
 
 const rootHelp = `tillr-view: inspect a tillr board, its runs, and its event log.
 

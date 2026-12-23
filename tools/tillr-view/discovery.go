@@ -131,6 +131,13 @@ func tillrViewSchema() discovery.Schema {
 				Usage:   "tillr-view perf-log --store PATH",
 				Example: "tillr-view perf-log --store .tillr/state.db",
 			},
+			{
+				Name:    "efficiency",
+				Group:   "History",
+				Short:   "Report drain efficiency over a time window",
+				Usage:   "tillr-view efficiency --store PATH [--window 24h | --since RFC3339 --until RFC3339] [--bucket 1h|6h|1d] [--top N] [--json]",
+				Example: "tillr-view efficiency --store .tillr/state.db --window 7d --bucket 1d",
+			},
 		},
 	}
 }

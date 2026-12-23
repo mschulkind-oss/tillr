@@ -17,6 +17,7 @@ face run
 face trace
 face serve
 face restart
+face efficiency
 face perf-log
 route GET /api/v1/
 route GET /api/v1/admin/tables
