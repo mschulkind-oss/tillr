@@ -254,23 +254,34 @@ case $guard_rc in
 esac
 max_nudges=$("$ending_guard" max-nudges)
 nudges=0
+conv_id=
 turn_prompt=$prompt
 nudge_file=$(lane_path "$brief" ending-nudge.md)
 turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
+all_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-all.XXXXXX") || refuse "cannot create scratch file for the combined turn envelopes"
 : >"$err"
+: >"$all_out"
 while :; do
     rc=0
-    "$@" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+    if [ -n "$conv_id" ]; then
+        "$@" --resume "$conv_id" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+    else
+        "$@" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+    fi
+    cat "$turn_out" >>"$all_out"
+    printf '\n' >>"$all_out"
     if [ "$rc" -ne 0 ] || ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"SUCCESS"' "$turn_out"; then
         break
     fi
     if "$ending_guard" satisfied; then break; fi
     if [ -n "${TILLR_PAUSE_REQUEST:-}" ] && [ -e "$TILLR_PAUSE_REQUEST" ]; then break; fi
     if [ "$nudges" -ge "$max_nudges" ]; then break; fi
+    next_conv=$(sed -n 's/.*"conversation_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$turn_out" | head -n 1)
+    if [ -n "$next_conv" ]; then conv_id=$next_conv; fi
     nudges=$((nudges + 1))
     "$ending_guard" nudge >"$nudge_file"
     turn_prompt=$nudge_file
 done
-cat "$turn_out"
-rm -f -- "$turn_out"
+cat "$all_out"
+rm -f -- "$turn_out" "$all_out"
 exit "$rc"
