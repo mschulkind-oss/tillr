@@ -454,12 +454,9 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	}
 	// Focused replays consume the same capacity as declaration suites. Acquire
 	// before allocating scratch so queued or cancelled replays cannot fill tmpfs.
-	rev, err := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	isRolling := ctx.Value(HeavyOwnershipKey{}) != nil || isRollingWorktree(cfg.LaneRoot, dir)
-	runCtx, releaseSlot, err := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, id, rev, isRolling)
+	// Standalone module directories need not be Git worktrees, so no revision
+	// is required to share the slot; cancellation follows the caller's context.
+	runCtx, releaseSlot, err := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, id, "", false)
 	if err != nil {
 		return nil, err
 	}

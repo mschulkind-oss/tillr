@@ -9,6 +9,22 @@ import (
 	"time"
 )
 
+func TestFocusedGoReplayAcceptsStandaloneModule(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/standalone\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "standalone_test.go"), []byte("package standalone\nimport \"testing\"\nfunc TestSelected(t *testing.T) {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	heavyStepTmpRoot(t)
+	ctx := context.WithValue(t.Context(), HeavyUnownedKey{}, true)
+	checks, err := JudgeHeavyGo(ctx, HeavyJudgeConfig{LaneRoot: t.TempDir()}, dir, "go-test:.:example.com/standalone:TestSelected")
+	if err != nil || len(checks) != 1 || checks[0].Result != "pass" {
+		t.Fatalf("standalone focused replay = %+v, err = %v", checks, err)
+	}
+}
+
 func TestFocusedGoReplayCancelledAtSlotBeforeScratchAllocation(t *testing.T) {
 	dir, _ := initGatespansGitRepo(t)
 	// A queued replay must observe cancellation before allocating even its disk scratch.

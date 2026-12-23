@@ -62,6 +62,9 @@ capacity repair now carries this fresh evidence; no worker was signaled.
 | Clear ten matching infrastructure-repeat faults | Two retries accepted; eight design paths returned to loop settlement | Helped |
 | Replay continuation acceptance tests | All three still fail | Failed |
 | Reconcile stale settlement receipts | Completed output still retained; two repair workers resumed | Unresolved |
+| Bound focused replays and select ephemeral scratch | Local suites pass; first normal roll failed unrelated drain fixtures, tracked by `item-request-c7eb666883` | Not deployed |
+| Replay normal roll on successor trunk | Exposed a new Git-worktree prerequisite in focused replays and an undeclared scratch-cleanup import | Failed |
+| Remove that prerequisite and declare the import | Standalone replay, classifier, selection, and architecture regression tests pass | Awaiting normal roll |
 
 ## Root Causes (Verified vs. Suspected)
 
