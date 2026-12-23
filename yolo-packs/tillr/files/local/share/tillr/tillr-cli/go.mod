@@ -13,6 +13,7 @@ require (
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/klauspost/compress v1.18.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mschulkind-oss/tillr-item v0.0.0 // indirect
 	github.com/mschulkind-oss/tillr-land v0.0.0 // indirect
