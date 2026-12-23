@@ -109,3 +109,34 @@ func writeScaleFixtureFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestScaleFacePersistsMinLanesAndReportsJSON(t *testing.T) {
+	_, path := configFixture(t)
+	for _, tc := range []struct {
+		flag string
+		want float64
+	}{{"4", 4}, {"0", 0}} {
+		code, out := runScaleFace(t, "--store", path, "--min-lanes", tc.flag, "--json")
+		var res map[string]any
+		if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res["min_lanes"] != tc.want || res["ordinary_lanes"] != nil {
+			t.Fatalf("scale --min-lanes %s --json: exit %d: %s", tc.flag, code, out)
+		}
+		rows, err := runtimeconfig.Read(context.Background(), path)
+		if err != nil || rows[runtimeconfig.MinLanes].Value != tc.want {
+			t.Fatalf("saved settings = %v, error %v; want min_lanes %v", rows, err, tc.want)
+		}
+	}
+	if code, _ := runScaleFace(t, "--store", path, "--min-lanes", "-2"); code != 2 {
+		t.Errorf("negative minimum: exit %d, want 2", code)
+	}
+	if code, _ := runScaleFace(t, "--store", path, "--min-lanes", "3", "--wait"); code != 2 {
+		t.Errorf("minimum with --wait: exit %d, want 2", code)
+	}
+	if code, out := runScaleFace(t, "--store", path, "--lanes", "2", "--min-lanes", "-1"); code != 0 {
+		t.Fatalf("scale with unchanged minimum: exit %d: %s", code, out)
+	}
+	rows, err := runtimeconfig.Read(context.Background(), path)
+	if err != nil || rows[runtimeconfig.MinLanes].Value != float64(0) {
+		t.Fatalf("minimum changed despite refusal or -1: rows %v, error %v", rows, err)
+	}
+}

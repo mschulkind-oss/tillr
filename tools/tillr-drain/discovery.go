@@ -38,7 +38,7 @@ func tillrDrainSchema() discovery.Schema {
 				Name:    "scale",
 				Group:   "Loop & Control",
 				Short:   "Change ordinary or express running-agent limits",
-				Usage:   "tillr-drain scale (--root DIR | --store PATH) [--max-agents N] [--express M] [--pause] [--wait]",
+				Usage:   "tillr-drain scale (--root DIR | --store PATH) [--max-agents N] [--express M] [--min-lanes N] [--pause] [--wait]",
 				Example: "tillr-drain scale --root . --max-agents 4",
 			},
 			{
