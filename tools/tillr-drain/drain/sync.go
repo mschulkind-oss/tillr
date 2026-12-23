@@ -499,7 +499,10 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 		itemStates = make(map[string]string, len(rows))
 		for _, row := range rows {
 			itemStates[row.ItemID] = row.State
-			if !needsQuestions && !finishedState(declaredDef, row.State) && !itemIsComment(row.ItemID) && row.DesignDoc != "" {
+			// An item that records question waits needs the index even with no design
+			// document, so its waits are read at the trunk the pass plans with.
+			waitsOnQuestions := row.QuestionWaits != nil && len(row.QuestionWaits.Refs) > 0
+			if !needsQuestions && !finishedState(declaredDef, row.State) && !itemIsComment(row.ItemID) && (row.DesignDoc != "" || waitsOnQuestions) {
 				needsQuestions = true
 			}
 		}
@@ -532,9 +535,9 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 		}
 	}
 
-	tip := l.cachedTrunkTip()
+	tip := l.syncedTrunkSHA()
 	if tip == "" {
-		tip = l.syncedTrunkSHA()
+		tip = l.cachedTrunkTip()
 	}
 	if tip != "" {
 		if saved, ok := LoadSavedQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, true); ok {

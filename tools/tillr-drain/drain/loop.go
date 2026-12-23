@@ -1742,7 +1742,7 @@ func (l *Loop) resetPassQuestions(ctx context.Context) {
 		l.cfg.Root,
 		l.syncedTrunkSHA(),
 		l.cfg.QuestionsCmd,
-		l.lastGoodQuestions,
+		l.lastGoodAtTip(l.syncedTrunkSHA()),
 		func() bool {
 			_, refreshing := l.actors.IndexRefreshSince()
 			return refreshing
@@ -1794,6 +1794,23 @@ func (l *Loop) lastGoodQuestions() *VantageQuestions {
 	}
 	l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: q, TrunkSHA: sha, ReadAt: readAt})
 	return q
+}
+
+// lastGoodAtTip answers the last good index only when it was read at trunkSHA. An index
+// read at an older trunk commit may lack a question that landed since, so a pass planning
+// at trunkSHA never answers from it: the question state is unknown until a refresh at that
+// commit lands, and the pass holds the affected items on questions-unknown in the meantime.
+func (l *Loop) lastGoodAtTip(trunkSHA string) func() *VantageQuestions {
+	return func() *VantageQuestions {
+		if trunkSHA == "" {
+			return nil
+		}
+		snap, ok := l.actors.LastGoodIndex()
+		if !ok || snap.TrunkSHA != trunkSHA {
+			return nil
+		}
+		return snap.Questions
+	}
 }
 
 // lastGoodSource is lastGoodQuestions as a QuestionSource that refuses when no index has
