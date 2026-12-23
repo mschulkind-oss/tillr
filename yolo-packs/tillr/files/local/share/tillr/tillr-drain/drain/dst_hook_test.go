@@ -413,16 +413,16 @@ func replayHookMove(t *testing.T, answer string) dst.Result {
 	m := hookManifest(t)
 	var results []dst.Result
 	var dir string
-	for _, execution := range []string{"original", "replay"} {
-		t.Run(execution, func(t *testing.T) {
-			var expected *dst.Result
-			if len(results) == 1 {
-				expected = &results[0]
-			}
-			r, path := executeHookMove(t, answer, c, m, expected)
-			results = append(results, r)
-			dir = path
-		})
+	// Both executions are one proof, not independently selectable subtests.
+	// A targeted -run must not filter out the replay we compare below.
+	for execution := 0; execution < 2; execution++ {
+		var expected *dst.Result
+		if len(results) == 1 {
+			expected = &results[0]
+		}
+		r, path := executeHookMove(t, answer, c, m, expected)
+		results = append(results, r)
+		dir = path
 	}
 	if len(results) != 2 {
 		raw, _ := json.Marshal(results)
