@@ -904,7 +904,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			}
 			storeDir = filepath.Dir(absStore)
 		}
-		if _, err := prepareTriageExecCmd(cmd, adapterPath, cmdArgs[1:], repoRoot, root, laneDir, workDir, durableDir, traceDir, storeDir); err != nil {
+		if _, err := prepareTriageExecCmd(cmd, adapterPath, cmdArgs[1:], repoRoot, root, laneDir, workDir, durableDir, traceDir, storeDir, triageAllocatedTmpDirs(spillDir, runTmpDir, ownRunTmpDir)...); err != nil {
 			logFile.Close()
 			return record.Envelope{}, err
 		}
@@ -1987,4 +1987,18 @@ func removeOwnLock(lockFile *os.File, path string) {
 	if at, err := os.Lstat(path); err == nil && os.SameFile(held, at) {
 		_ = os.Remove(path)
 	}
+}
+
+// triageAllocatedTmpDirs lists the temp dirs this run allocated itself: its spill dir, and its run
+// temp dir only when this run created that dir. An inherited TILLR_RUN_TMPDIR was not allocated by
+// this run, so it never earns a writable carve-out inside a triage namespace.
+func triageAllocatedTmpDirs(spillDir, runTmpDir string, ownRunTmpDir bool) []string {
+	var out []string
+	if spillDir != "" {
+		out = append(out, spillDir)
+	}
+	if ownRunTmpDir && runTmpDir != "" {
+		out = append(out, runTmpDir)
+	}
+	return out
 }

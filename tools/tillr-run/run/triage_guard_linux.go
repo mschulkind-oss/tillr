@@ -139,6 +139,86 @@ func triagePiSessionDirs(env []string) ([]string, error) {
 	return dirs, nil
 }
 
+// triageTempDirEnvKeys are the environment keys whose values a triage run writes temp files into.
+// Each is read on its own: TMPDIR, TILLR_RUN_TMPDIR and GOTMPDIR need not be equal.
+var triageTempDirEnvKeys = []string{"TMPDIR", "TILLR_RUN_TMPDIR", "GOTMPDIR"}
+
+// triageWritableTempDirs returns the effective temp dirs of a triage run that must stay writable
+// inside its mount namespace, so a pre-model temp file (the Pi feature probe's mktemp under spill
+// pressure) can be created. A key's value counts only when it is one of the temp dirs this run
+// allocated (allocated: its spill dir and its run temp dir), so a directory that merely shares a
+// name such as run-tmp elsewhere in the checkout never qualifies. It must also lie under the
+// repository root or the lane root, where the namespace binds read-only, and must not be a path the
+// namespace keeps read-only: the root, the lane root, the store, the workdir, an ancestor of any of
+// them, or another lane's or the store's contents.
+func triageWritableTempDirs(env, allocated []string, root, store, laneRoot, laneDir, workDir string) []string {
+	allowed := map[string]bool{}
+	for _, dir := range allocated {
+		if strings.TrimSpace(dir) != "" {
+			allowed[canonicalPathWithMissing(dir)] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, key := range triageTempDirEnvKeys {
+		value := strings.TrimSpace(lookupEnvValue(env, key))
+		if value == "" {
+			continue
+		}
+		clean := canonicalPathWithMissing(value)
+		if clean == "" || !allowed[clean] || seen[clean] {
+			continue
+		}
+		if !isUnderAny(clean, root, laneRoot) {
+			continue
+		}
+		if triageTempDirProtected(clean, root, laneRoot, laneDir, workDir, store) {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+// isUnderAny reports whether p lies under one of the non-empty dirs.
+func isUnderAny(p string, dirs ...string) bool {
+	for _, dir := range dirs {
+		if dir != "" && isUnder(p, canonicalPathWithMissing(dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+// triageTempDirProtected reports whether a temp dir would re-mount a path the namespace keeps
+// read-only or writable only for its own purpose. A temp dir inside the workdir is refused, since
+// the workdir is re-mounted read-only over the repository view. Otherwise the run's own laneDir is
+// never protected, and a temp dir is refused when it is the root, the lane root, the store or the
+// workdir, or an ancestor of one of them, and when it sits inside the lane root (another lane), the
+// store (items, loop) or the workdir.
+func triageTempDirProtected(clean, root, laneRoot, laneDir, workDir, store string) bool {
+	if workDir != "" {
+		cw := canonicalPathWithMissing(workDir)
+		if clean == cw || isUnder(clean, cw) {
+			return true
+		}
+	}
+	for _, p := range []string{root, laneRoot, workDir, store} {
+		if p == "" {
+			continue
+		}
+		cp := canonicalPathWithMissing(p)
+		if clean == cp || isUnder(cp, clean) {
+			return true
+		}
+	}
+	if laneDir != "" && isUnder(clean, canonicalPathWithMissing(laneDir)) {
+		return false
+	}
+	return isUnderAny(clean, laneRoot, store, workDir)
+}
+
 func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string, writableDirs ...string) []MountOp {
 	var mounts []MountOp
 	activeLaneRoot := laneRoot
@@ -211,7 +291,7 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 	return mounts
 }
 
-func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string) (bool, error) {
+func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir string, allocatedTmp ...string) (bool, error) {
 	if !CanUseReadOnlyMountNS() {
 		if err := prepareTriageSymlinkView(root, workDir); err != nil {
 			return false, err
@@ -250,6 +330,7 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 		return false, err
 	}
 	writableDirs = append(writableDirs, piSessionDirs...)
+	writableDirs = append(writableDirs, triageWritableTempDirs(cmd.Env, allocatedTmp, root, storeDir, activeLaneRoot, laneDir, workDir)...)
 	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir, writableDirs...)
 	return PrepareReadOnlyMountCmd(cmd, ReadOnlyMountConfig{
 		TargetPath: adapterPath,
