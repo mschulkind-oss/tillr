@@ -2,7 +2,7 @@
 title: "Constant-time critical paths across tillr: eliminating history-scaled queries, walks, and folds"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [design, performance, complexity, sqlite, drain, view, watch, land, gate]
 summary: "Comprehensive algorithmic complexity audit across all tillr critical paths and the target architecture to make every hot scheduling, reconciliation, watch, landing, and Observatory path O(1) or O(delta) in historical size, backed by mechanical EXPLAIN QUERY PLAN and scale-invariance guards."
 next: "Execute docs/design/constant-time-critical-paths-plan.md, beginning with the profile-first planner investigation before selecting an optimization seam."
@@ -12,7 +12,7 @@ vantage:
 
 # Constant-time critical paths across `tillr`: eliminating history-scaled queries, walks, and folds
 
-**Status:** 2026-12-22. Decided; partially built on trunk. Audit originally refreshed against commit `bc43aaf041a8` and implementation ownership was re-surveyed at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` (following the initial `c69af0f8` audit).
+**Status:** 2026-12-23. Decided; partially built on trunk. Audit originally refreshed against commit `bc43aaf041a8`; implementation ownership was re-surveyed at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` and confirmed at `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57` (following the initial `c69af0f8` audit).
 
 > **In short.** Too many `tillr` critical paths still scale with total repository history (all events ever written, all landed items, all historical `.tillr/lanes/` directories, or all commits on `main`) instead of active work or recent deltas. Moving every hot path onto incremental projections, cursor-based delta reads, covering and partial indexes paired with Tier-2 telemetry storage, active-set directory indexes, keyset-paginated [Observatory](../reference/observatory-redesign.md) (`tillr-view`) archives, and bounded Git walks makes runtime independent of store age, and mechanical `EXPLAIN QUERY PLAN` plus synthetic `100k`-row scale-invariance tests prevent regressions from ever landing again.
 
@@ -55,7 +55,7 @@ Every critical path in `tillr` must run in $O(1)$, $O(\Delta)$, or $O(\text{acti
 
 ## 2. Complexity Inventory: verified wrong-scaling offenders
 
-The initial audit was verified at commit `c69af0f8` and refreshed against commit `bc43aaf041a8`. Several targeted fixes have already landed on trunk (`c518fd761`, `1fdb75550`, `af13db1d6`, `7ce7f6e51`, `cc0042d09`, and `a47ef7958`); the tables below preserve that audit as the historical baseline. The accepted [companion plan](./constant-time-critical-paths-plan.md) owns the later `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` ground truth and separates landed mechanisms from work that remains.
+The initial audit was verified at commit `c69af0f8` and refreshed against commit `bc43aaf041a8`. Several targeted fixes have already landed on trunk (`c518fd761`, `1fdb75550`, `af13db1d6`, `7ce7f6e51`, `cc0042d09`, and `a47ef7958`); the tables below preserve that audit as the historical baseline. The accepted [companion plan](./constant-time-critical-paths-plan.md) owns the later `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` ground truth, re-checked at `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57`, and separates landed mechanisms from work that remains.
 
 ### 2026-12-22 operational evidence: profile before attribution
 

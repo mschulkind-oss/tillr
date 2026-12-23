@@ -2,11 +2,11 @@
 title: "Constant-time critical paths across tillr: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-23
 planning-actions: none
 depends-on:
   - ./constant-time-critical-paths.md
-summary: "Implementation plan surveyed against 91e69daa9f8993ab85c4a6c8056c3f832db6d0e8 for the remaining history-scaled planner, state, filesystem, Git, Observatory, and regression-guard work, beginning with profile-first attribution of the 2026-12-22 slow-plan incident."
+summary: "Implementation plan re-surveyed against ce3e85189473323ec1e0b05d5e91c3fd1a70ec57 for the remaining history-scaled planner, state, filesystem, Git, Observatory, and regression-guard work, beginning with profile-first attribution of the 2026-12-22 slow-plan incident."
 tags: [plan, performance, complexity, sqlite, drain, view, watch, land, gate]
 vantage:
   status-chip: true
@@ -15,7 +15,9 @@ vantage:
 # Constant-time critical paths across `tillr`: implementation plan
 
 **Design:** [`constant-time-critical-paths.md`](./constant-time-critical-paths.md)
-**Tree surveyed at:** `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8` (2026-12-22)
+**Tree re-surveyed at:** `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57` (2026-12-23)
+
+The re-survey found no task closure: the planner still exposes the uncached history path, `statepartition.ReadSnapshot` still selects terminal tables broadly, active lane consumers still enumerate the lane root, the named Git walks remain unbounded, and the Observatory still contains full-history reads.
 
 All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5)) are settled. This plan introduces no behavioral ruling; it orders the remaining work and records which historical audit findings have already moved.
 
