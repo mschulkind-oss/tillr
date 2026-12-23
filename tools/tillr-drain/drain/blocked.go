@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
@@ -117,12 +118,6 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			d.Seat, d.DeferredBy = "design", backend
 			break
 		}
-		if move == nil {
-			if prior, repeat := designDigestRepeatHold(p, row.ItemID, c.ConflictID); repeat {
-				d.Seat, d.Reason, d.DeferredBy = "whale", ReasonConflictWhale, prior
-				break
-			}
-		}
 		origin := designContinuationWork(c, p.DesignHistory[c.DesignRunID])
 		interrupted := false
 		if origin != nil {
@@ -131,6 +126,13 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 					interrupted = designInterrupted(origin, prior.Class, prior.EndCause)
 					break
 				}
+			}
+		}
+		// An interrupted run wrote no mark and resumes its session, so it is never held.
+		if move == nil && !interrupted {
+			if prior, repeat := designDigestRepeatHold(p, row.ItemID, c); repeat {
+				d.Seat, d.Reason, d.DeferredBy = "whale", ReasonConflictWhale, prior
+				break
 			}
 		}
 		if exclReason, exclDeferred := p.ExclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
@@ -2108,17 +2110,32 @@ func closeStaleExaminationTx(tx *store.Tx, laneID, runID string, at time.Time) e
 	return appendEffect(tx, laneReleasedKind, runID, laneReleased{LaneID: laneID, Cause: laneReleaseExamined}, at)
 }
 
-// designDigestRepeatHold reads the conflict's unanswered marks and answers designDigestRepeatOf
-// for it. A store that cannot be read holds nothing.
-func designDigestRepeatHold(p *planner, itemID, conflictID string) (string, bool) {
-	var marks []designUnanswered
+// designDigestRepeatHold answers the earlier unanswered run this conflict's latest run repeats
+// on unchanged inputs. A store that cannot be read holds nothing, and so does a latest run that
+// ended on a model or transport error: that run resumes with the design seat, not the whale.
+func designDigestRepeatHold(p *planner, itemID string, c item.Conflict) (string, bool) {
+	var prior string
+	var repeat bool
 	_ = p.WithReader(func(r *store.Reader) error {
 		all, err := readDesignUnanswered(r)
 		if err != nil {
 			return err
 		}
-		marks = conflictDesignMarks(all[conflictID], conflictID)
+		if c.DesignRunID != "" {
+			rec, err := terminalRecord(r, c.DesignRunID)
+			if err != nil {
+				return err
+			}
+			if rec != nil && hasPiTransportError(*rec) {
+				return nil
+			}
+		}
+		retries, err := desk.ReadDesignRetries(r)
+		if err != nil {
+			return err
+		}
+		prior, repeat = desk.DesignDigestHoldOf(conflictDesignMarks(all[c.ConflictID], c.ConflictID), retries, itemID)
 		return nil
 	})
-	return designDigestRepeatOf(marks, itemID)
+	return prior, repeat
 }

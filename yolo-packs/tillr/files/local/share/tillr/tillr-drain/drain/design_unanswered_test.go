@@ -172,12 +172,17 @@ func TestAwaitingDesignRunSettlesAfterOperatorReleasesItemToQueue(t *testing.T) 
 // The owner ruled on 2026-11-17 that a gate refusal of a design run's commit is no
 // attempt and has no cap: the refusal goes back to the design seat to fix, as many times
 // as it takes, and never to the owner by count.
-func TestAGateRefusedDesignRunGoesBackToTheDesignSeatEveryTime(t *testing.T) {
+func TestAGateRefusedDesignRunGoesBackToTheDesignSeatOnceThenParksOnRepeat(t *testing.T) {
 	f, l := designConflictFixture(t)
-	for i := 0; i < 3; i++ {
-		design := endDesignRun(t, f, l, RefusalGate)
-		settleDesign(t, l)
-		raisedForDesign(t, f, l, design, "was refused at the gate")
+	design := endDesignRun(t, f, l, RefusalGate)
+	settleDesign(t, l)
+	raisedForDesign(t, f, l, design, "was refused at the gate")
+
+	// An identical refusal repeats unchanged inputs: it parks once on the whale.
+	repeat := endDesignRun(t, f, l, RefusalGate)
+	settleDesign(t, l)
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != repeat {
+		t.Fatalf("an identical gate refusal did not park once on the whale: %+v", c)
 	}
 	// A pass with nothing new to settle writes nothing.
 	before := eventCount(t, f.storePath)

@@ -1,6 +1,10 @@
 package desk
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+)
 
 // A design run whose ending repeats an earlier unanswered ending at the same input digest is
 // held once; the hold names that earlier run.
@@ -61,5 +65,21 @@ func TestDesignDigestRepeatPreservesWarmContradictionDispatch(t *testing.T) {
 	}
 	if _, repeat := DesignDigestRepeatOf(marks, "item-a"); repeat {
 		t.Fatal("changed contradiction key held, want warm continuation")
+	}
+}
+
+// The dispatch hold releases once a drain.retry.design generates a new design run after the
+// latest unanswered mark, and holds again on unchanged inputs afterwards.
+func TestDesignDigestHoldReleasesOnDesignRetry(t *testing.T) {
+	marks := []DesignUnanswered{
+		{ItemID: "item-a", ConflictID: "c1", RunID: "run-1", InputDigest: "d1", seq: 10},
+		{ItemID: "item-a", ConflictID: "c1", RunID: "run-2", InputDigest: "d1", seq: 20},
+	}
+	if prior, held := DesignDigestHoldOf(marks, nil, "item-a"); !held || prior != "run-1" {
+		t.Fatalf("unchanged inputs = (%q, %v), want held on run-1", prior, held)
+	}
+	retries := []DesignRetryAt{{Seq: 30, Retry: runhistory.Retry{ItemID: "item-a", ReraisesConflict: "c1"}}}
+	if prior, held := DesignDigestHoldOf(marks, retries, "item-a"); held {
+		t.Fatalf("retry after the latest mark still held on %q", prior)
 	}
 }

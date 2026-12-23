@@ -176,7 +176,11 @@ func (l *Loop) settleDesignStatement(ctx context.Context, c item.Conflict, runID
 	if err != nil {
 		return err
 	}
-	if earlier, repeat := designRepeatOf(marks, mark); repeat {
+	earlier, repeat := designRepeatOf(marks, mark)
+	if !repeat {
+		earlier, repeat = designDigestRepeatOf(append(conflictDesignMarks(marks, c.ConflictID), mark), c.ItemID)
+	}
+	if repeat {
 		l.routeDesignRepeat(ctx, &c, &mark, earlier)
 	} else {
 		raise(&c)

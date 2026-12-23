@@ -127,6 +127,11 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					}
 				}
 				f.RepeatOf, _ = designRepeatOf(itemDesignMarks(marks, id), designUnanswered{RunID: f.RunID, Cause: f.Cause, Key: f.Key})
+				if f.RepeatOf == "" {
+					// The same inputs as an earlier unanswered run of this conflict: park once on the whale.
+					candidate := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: f.RunID, Cause: f.Cause, Key: f.Key, InputDigest: digest}
+					f.RepeatOf, _ = designDigestRepeatOf(append(conflictDesignMarks(marks[c.ConflictID], c.ConflictID), candidate), c.ItemID)
+				}
 				if pin, err := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+c.DesignRunID+"^{commit}"); err == nil {
 					if pin = strings.TrimSpace(pin); pin != "" && pin != f.Base {
 						f.Head = pin

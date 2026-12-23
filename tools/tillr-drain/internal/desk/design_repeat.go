@@ -401,3 +401,26 @@ func DesignDigestRepeatOf(marks []DesignUnanswered, itemID string) (string, bool
 	}
 	return "", false
 }
+
+// DesignDigestHoldOf answers the dispatch hold for one conflict: the earlier unanswered run
+// whose input digest the conflict's latest run repeats, when no drain.retry.design generates
+// a new design run after that latest run. retries are the store's design retries, oldest
+// first. A retry, or an input change that alters the digest, releases the hold.
+func DesignDigestHoldOf(marks []DesignUnanswered, retries []DesignRetryAt, itemID string) (string, bool) {
+	prior, repeat := DesignDigestRepeatOf(marks, itemID)
+	if !repeat {
+		return "", false
+	}
+	var latest DesignUnanswered
+	runIDs := map[string]bool{}
+	for _, m := range marks {
+		runIDs[m.RunID] = true
+		if m.ItemID == itemID && m.seq >= latest.seq {
+			latest = m
+		}
+	}
+	if DesignRetryGenerationOf(retries, itemID, latest.ConflictID, runIDs) > latest.seq {
+		return "", false
+	}
+	return prior, true
+}
