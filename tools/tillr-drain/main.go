@@ -472,6 +472,7 @@ func planFace(args []string) int {
 	path := fs.String("store", "", "the store to read")
 	input := fs.String("input", "", "the drain.pass to plan")
 	output := fs.String("output", "", "the file the drain.decision records are written to")
+	profileOutput := fs.String("profile-output", "", "optional JSON planner attribution profile")
 	root := fs.String("root", ".", questionsRootHelp)
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	if err := parseFlags(fs, args); err != nil {
@@ -528,6 +529,10 @@ func planFace(args []string) int {
 		return fail(err)
 	}
 
+	profile := &drain.PlanProfile{}
+	if *profileOutput != "" {
+		tick.Profile = profile
+	}
 	var decisions []record.Envelope
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
@@ -538,6 +543,15 @@ func planFace(args []string) int {
 	}
 	if err := writeDecisions(*output, decisions); err != nil {
 		return fail(err)
+	}
+	if *profileOutput != "" {
+		raw, err := json.MarshalIndent(profile, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(*profileOutput, append(raw, '\n'), 0o644); err != nil {
+			return fail(err)
+		}
 	}
 	return record.ExitOK
 }

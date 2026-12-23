@@ -83,6 +83,7 @@ const (
 
 type (
 	Pass                  = internalplanner.Pass
+	PlanProfile           = internalplanner.PlanProfile
 	Decision              = internalplanner.Decision
 	LaneLease             = internalplanner.LaneLease
 	itemRow               = internalplanner.ItemRow

@@ -3,6 +3,7 @@ package planner
 import (
 	"os/exec"
 	"strings"
+	"time"
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -30,13 +31,27 @@ func (p *planner) returnedJudgeLane(itemID string, e *ReturnedEnding) string {
 		return ""
 	}
 	var headStr string
+	fastStart := time.Now()
 	if out, ferr, handled := boundaryPkg.RevParseFast(c.Worktree, "rev-parse", "HEAD"); handled {
+		p.Tick.Profile.addSeam("git", time.Since(fastStart), 0)
+		if p.Tick.Profile != nil {
+			p.Tick.Profile.mu.Lock()
+			p.Tick.Profile.Counters.GitBoundaries++
+			p.Tick.Profile.mu.Unlock()
+		}
 		if ferr != nil {
 			return ""
 		}
 		headStr = strings.TrimSpace(out)
 	} else {
+		start := time.Now()
 		head, err := exec.Command("git", "-C", c.Worktree, "rev-parse", "HEAD").Output()
+		p.Tick.Profile.addSeam("git", time.Since(start), 0)
+		if p.Tick.Profile != nil {
+			p.Tick.Profile.mu.Lock()
+			p.Tick.Profile.Counters.GitBoundaries++
+			p.Tick.Profile.mu.Unlock()
+		}
 		if err != nil {
 			return ""
 		}

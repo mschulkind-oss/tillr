@@ -122,6 +122,9 @@ func (t Pass) ExpressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimi
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.
 type Pass struct {
+	// Profile optionally records planner wall, CPU, store, Git, child-wait and work-count
+	// attribution. Nil leaves the ordinary planning path unchanged.
+	Profile *PlanProfile `json:"-"`
 	// ObserveQueue records claim and idle facts from the same snapshot as the items.
 	ObserveQueue func(*store.Reader, map[string]item.WaitingOn) error `json:"-"`
 	// Comments is the repository's shared settings, not a caller-supplied pass field.

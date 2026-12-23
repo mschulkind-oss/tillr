@@ -357,10 +357,22 @@ printf 'RESULT: done\n'
 
 	// 1. `plan` names each item's own directory.
 	planOut := filepath.Join(scratch(t, "plan"), "decisions.json")
+	profileOut := filepath.Join(scratch(t, "plan"), "profile.json")
 	tickFile := tick(t, "2026-11-27T00:00:00Z", []string{"lane-1"}, 2, policyPath)
-	code, out := invoke(t, "plan", "--root", root, "--store", storePath, "--input", tickFile, "--output", planOut)
+	code, out := invoke(t, "plan", "--root", root, "--store", storePath, "--input", tickFile, "--output", planOut, "--profile-output", profileOut)
 	if code != 0 {
 		t.Fatalf("plan exited %d:\n%s", code, out)
+	}
+	profileRaw, err := os.ReadFile(profileOut)
+	if err != nil {
+		t.Fatalf("reading planner profile: %v", err)
+	}
+	var profile drain.PlanProfile
+	if err := json.Unmarshal(profileRaw, &profile); err != nil {
+		t.Fatalf("decoding planner profile: %v\n%s", err, profileRaw)
+	}
+	if profile.WallNS <= 0 || profile.Counters.Decisions == 0 || len(profile.Seams) == 0 {
+		t.Fatalf("planner profile lacks attribution: %+v", profile)
 	}
 	planRaw, err := os.ReadFile(planOut)
 	if err != nil {

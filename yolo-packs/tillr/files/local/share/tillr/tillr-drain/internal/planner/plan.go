@@ -75,7 +75,17 @@ import (
 // than dispatching it on a guess. That is the deliberate direction: a caller that forgot
 // to read the index gets held items with a reason, not a silent "no questions".
 func Plan(r *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource) ([]record.Envelope, error) {
+	tick.Profile.begin()
+	defer tick.Profile.finish()
+	start := time.Now()
 	d, err := definition.ForReader(r)
+	if tick.Profile != nil {
+		tick.Profile.observeReader(r)
+		tick.Profile.addSeam("sqlite_store", time.Since(start), 0)
+		tick.Profile.mu.Lock()
+		tick.Profile.Counters.StoreReadBoundaries++
+		tick.Profile.mu.Unlock()
+	}
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
@@ -90,6 +100,8 @@ var planDefinitionCalls atomic.Pointer[atomic.Int64]
 var planItemsHook atomic.Pointer[func()]
 
 func planDefinition(r *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	tick.Profile.begin()
+	defer tick.Profile.finish()
 	if counter := planDefinitionCalls.Load(); counter != nil {
 		counter.Add(1)
 	}
@@ -97,6 +109,8 @@ func planDefinition(r *store.Reader, tick Pass, policy *policyPkg.Policy, questi
 }
 
 func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	tick.Profile.begin()
+	defer tick.Profile.finish()
 	if counter := planDefinitionCalls.Load(); counter != nil {
 		counter.Add(1)
 	}
@@ -137,6 +151,10 @@ func planWithDetails(r *store.Reader, tick Pass, policy *policyPkg.Policy, quest
 }
 
 func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+	tick.Profile.begin()
+	defer tick.Profile.finish()
+	questions = tick.Profile.wrapQuestions(questions)
+	readTx = tick.Profile.wrapReadTx(readTx)
 	if err := tick.Check(); err != nil {
 		return nil, err
 	}
@@ -221,6 +239,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}); err != nil {
 		return nil, err
 	}
+	tick.Profile.setCounts(len(items), len(openItemIDs), -1)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		designerByDoc := map[string]*desk.LastDesigner{}
@@ -477,11 +496,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if tick.StartRefs != nil && len(tick.StartRefs.GitEnv) > 0 {
 				gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 			}
-			if tick.StartRefs != nil {
-				green, err = tick.StartRefs.Proved(gitCtx, root, gatePolicy.LaneBase)
-			} else {
-				green, err = lanepool.ProvedLaneBase(gitCtx, root, gatePolicy.LaneBase)
-			}
+			tick.Profile.addGit(func() {
+				if tick.StartRefs != nil {
+					green, err = tick.StartRefs.Proved(gitCtx, root, gatePolicy.LaneBase)
+				} else {
+					green, err = lanepool.ProvedLaneBase(gitCtx, root, gatePolicy.LaneBase)
+				}
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -512,7 +533,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 					gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 				}
 			}
-			unproved, err = lanepool.UnprovedBlockersFromCommits(gitCtx, root, green, tip, states, plannedEdges, commits)
+			tick.Profile.addGit(func() {
+				unproved, err = lanepool.UnprovedBlockersFromCommits(gitCtx, root, green, tip, states, plannedEdges, commits)
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -1303,6 +1326,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return nil, storelog.ReadFailure(err)
 			}
 		}
+		tick.Profile.setCounts(-1, -1, len(decisions))
 		if details != nil {
 			details.RetryLaneWait = p.RetryLaneWait
 			details.WorkerLanes = p.WorkerLanes
