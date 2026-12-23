@@ -687,7 +687,7 @@ func TestRoutingRequestIdeaAndTriage(t *testing.T) {
 		if err := r.QueryRow(`SELECT item_id, payload_json, idempotency_key FROM external_ticket_outbox WHERE external_id='FAKE-1'`).Scan(&outItemID, &payloadJSON, &idemKey); err != nil {
 			return err
 		}
-		wantIdem := fmt.Sprintf("tillr:triage:flapboard:lnk-flapboard-FAKE-1-%s:%s:FAKE-1", itemID1, itemID1)
+		wantIdem := wantOutboundKey("triage", "flapboard", "FAKE-1", "lnk-flapboard-FAKE-1-"+itemID1)
 		if idemKey != wantIdem {
 			t.Fatalf("idemKey=%q, want %q", idemKey, wantIdem)
 		}

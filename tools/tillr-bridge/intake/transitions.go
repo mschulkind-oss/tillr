@@ -18,7 +18,19 @@ type LifecycleFact struct {
 }
 
 // ProjectTransition derives one external status update only from committed local facts.
+// Every projected outbound comment is refused when it carries an internal tillr ID (D-ETB14).
 func ProjectTransition(fact LifecycleFact) (contract.UpdateRequest, error) {
+	req, err := projectTransition(fact)
+	if err != nil {
+		return req, err
+	}
+	if err := RejectInternalIDs(req.Comment); err != nil {
+		return contract.UpdateRequest{}, err
+	}
+	return req, nil
+}
+
+func projectTransition(fact LifecycleFact) (contract.UpdateRequest, error) {
 	fact.Route = strings.TrimSpace(fact.Route)
 	if fact.Route == "" || !triageRoutes[fact.Route] {
 		return contract.UpdateRequest{}, fmt.Errorf("triage-route-required")

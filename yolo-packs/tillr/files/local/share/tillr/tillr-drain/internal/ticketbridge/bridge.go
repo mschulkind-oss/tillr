@@ -289,7 +289,7 @@ func EnqueueInProgress(tx *store.Tx, repoRoot, itemID string, at time.Time) erro
 		if !syncEnabled[l.BridgeName] {
 			continue
 		}
-		idemKey := fmt.Sprintf("tillr:in-progress:%s:%s:%s:%s:dispatch", l.BridgeName, l.LinkID, itemID, l.ExternalID)
+		idemKey := outboundKey("in-progress", l.BridgeName, l.ExternalID, l.LinkID, "dispatch")
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "in_progress",
@@ -316,13 +316,13 @@ func EnqueueNeedsInfo(tx *store.Tx, itemID, question, holdKey string, at time.Ti
 	if holdKey == "" {
 		holdKey = fmt.Sprintf("%d", at.UTC().UnixMilli())
 	}
-	cleaned := StripInternalPaths(question)
+	cleaned := redactInternalIDs(StripInternalPaths(question))
 	if cleaned == "" {
 		cleaned = "Item is blocked waiting on requester clarification."
 	}
-	comment := fmt.Sprintf("Needs info for %s:\n\n%s", itemID, cleaned)
+	comment := fmt.Sprintf("Needs info:\n\n%s", cleaned)
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:needs-info:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, holdKey)
+		idemKey := outboundKey("needs-info", l.BridgeName, l.ExternalID, l.LinkID, holdKey)
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "needs_info",
@@ -370,7 +370,7 @@ func EnqueueResolved(tx *store.Tx, itemID, trunkAfter string, at time.Time) erro
 		comment = fmt.Sprintf("Landed on trunk in commit `%s`.", trunkAfter)
 	}
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:resolved:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, idemSuffix)
+		idemKey := outboundKey("resolved", l.BridgeName, l.ExternalID, l.LinkID, idemSuffix)
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "resolved",
@@ -401,9 +401,9 @@ func EnqueueWontfix(tx *store.Tx, itemID, reason string, at time.Time) error {
 	if err != nil || len(links) == 0 {
 		return err
 	}
-	comment := fmt.Sprintf("Closed in tillr without landing: %s", strings.TrimSpace(reason))
+	comment := fmt.Sprintf("Closed in tillr without landing: %s", redactInternalIDs(strings.TrimSpace(reason)))
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:wontfix:%s:%s:%s:%s:%s", l.BridgeName, l.LinkID, itemID, l.ExternalID, strings.TrimSpace(reason))
+		idemKey := outboundKey("wontfix", l.BridgeName, l.ExternalID, l.LinkID, strings.TrimSpace(reason))
 		payload := map[string]any{
 			"external_id":     l.ExternalID,
 			"status":          "wontfix",

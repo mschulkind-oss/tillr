@@ -103,10 +103,13 @@ func enqueueTriageUpdate(tx *store.Tx, bridge, externalID, linkID, itemID string
 	if dec.Question != "" {
 		comment = dec.Question
 	}
-	if (dec.Route == TriageRouteDuplicate || dec.Route == TriageRouteClosed) && dec.CanonicalRef != "" {
+	if (dec.Route == TriageRouteDuplicate || dec.Route == TriageRouteClosed) && dec.CanonicalRef != "" && !internalIDPattern.MatchString(dec.CanonicalRef) {
 		comment = fmt.Sprintf("%s (canonical: %s)", comment, dec.CanonicalRef)
 	}
-	idemKey := fmt.Sprintf("tillr:triage-route:%s:%s:%s:%s:%d", bridge, linkID, itemID, externalID, dec.RouteVersion)
+	if err := RejectInternalIDs(comment); err != nil {
+		return err
+	}
+	idemKey := outboundKey("triage-route", bridge, externalID, linkID, fmt.Sprintf("%d", dec.RouteVersion))
 	update, err := ProjectTransition(LifecycleFact{Route: dec.Route, ItemID: itemID, Question: dec.Question})
 	if err != nil {
 		return err

@@ -625,9 +625,9 @@ func enqueueWontfixOnClose(tx *store.Tx, itemID, reason string, at time.Time) er
 	if err != nil || len(links) == 0 {
 		return err
 	}
-	comment := fmt.Sprintf("Closed in tillr without landing: %s", strings.TrimSpace(reason))
+	comment := fmt.Sprintf("Closed in tillr without landing: %s", redactInternalIDs(strings.TrimSpace(reason)))
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:wontfix:%s:%s:%s:%s:%s", l.bridgeName, l.linkID, itemID, l.externalID, strings.TrimSpace(reason))
+		idemKey := outboundKey("wontfix", l.bridgeName, l.externalID, l.linkID, strings.TrimSpace(reason))
 		payloadMap := map[string]any{
 			"external_id":     l.externalID,
 			"status":          "wontfix",
@@ -688,7 +688,7 @@ func enqueueResolvedOnCommit(tx *store.Tx, itemID, sha string, at time.Time) err
 
 func enqueueResolvedRows(tx *store.Tx, itemID string, links []ticketInboundLink, sha, idemSuffix, comment string, at time.Time) error {
 	for _, l := range links {
-		idemKey := fmt.Sprintf("tillr:resolved:%s:%s:%s:%s:%s", l.bridgeName, l.linkID, itemID, l.externalID, idemSuffix)
+		idemKey := outboundKey("resolved", l.bridgeName, l.externalID, l.linkID, idemSuffix)
 		payloadMap := map[string]any{
 			"external_id":     l.externalID,
 			"status":          "resolved",

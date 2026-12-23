@@ -417,7 +417,7 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 	if linkDir != "inbound" || linkStatus != "open" || linkCursor != "c42" || linkActive != 1 || ingestEvents != 1 {
 		t.Fatalf("unexpected link row: dir=%q status=%q cursor=%q active=%d", linkDir, linkStatus, linkCursor, linkActive)
 	}
-	wantIdem := fmt.Sprintf("tillr:triage:gh:lnk-gh-42-%s:%s:42", out.ItemID, out.ItemID)
+	wantIdem := wantOutboundKey("triage", "gh", "42", "lnk-gh-42-"+out.ItemID)
 	if outboxOp != "update" || outboxState != "pending" || outboxIdem != wantIdem {
 		t.Fatalf("unexpected outbox row: op=%q state=%q idem=%q", outboxOp, outboxState, outboxIdem)
 	}

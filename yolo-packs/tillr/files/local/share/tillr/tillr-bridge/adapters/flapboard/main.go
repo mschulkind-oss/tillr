@@ -157,6 +157,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return contract.ExitUsage
 		}
+		if m := internalIDViolation(r.Comment, r.IdempotencyKey); m != "" {
+			return rejectInternalID(stdout, m)
+		}
 		var url string
 		if r.Status != "" || len(r.AddLabels) > 0 || len(r.RemoveLabels) > 0 {
 			updateArgs := []string{r.ExternalID}
@@ -224,6 +227,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "file":
 		var r contract.FileRequest
 		_ = json.Unmarshal(mustJSON(payload), &r)
+		if m := internalIDViolation(r.Title, r.Body, r.IdempotencyKey); m != "" {
+			return rejectInternalID(stdout, m)
+		}
 		args := []string{"file", "--project", choose(r.TargetProject, project(cfg)), "--title", r.Title}
 		if r.Kind != "" {
 			args = append(args, "--kind", r.Kind)
