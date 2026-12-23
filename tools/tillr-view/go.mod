@@ -8,6 +8,7 @@ require (
 	github.com/mschulkind-oss/tillr-drain v0.0.0
 	github.com/mschulkind-oss/tillr-gate v0.0.0
 	github.com/mschulkind-oss/tillr-item v0.0.0
+	github.com/mschulkind-oss/tillr-run v0.0.0
 	modernc.org/sqlite v1.64.0
 )
 

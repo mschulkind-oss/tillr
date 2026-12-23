@@ -70,4 +70,5 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE INDEX IF NOT EXISTS runs_started_at ON runs (started_at);
 CREATE INDEX IF NOT EXISTS runs_lane_started ON runs (lane_id, started_at);
+CREATE INDEX IF NOT EXISTS runs_finished_at ON runs (finished_at, started_at);
 `
