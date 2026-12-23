@@ -130,6 +130,18 @@ func (l *Loop) originDeadline(ctx context.Context) time.Time {
 	return time.Time{}
 }
 
+// originSyncWakeNow reports whether a due origin sync should wake the trigger
+// at once. An active landing keeps the sync armed without a zero-wait loop.
+func (l *Loop) originSyncWakeNow(ctx context.Context, at time.Time) bool {
+	sup := originwatch.FromContext(ctx)
+	if sup == nil || !sup.Due(at) {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.gateLand.Land.Active
+}
+
 func (l *Loop) runOriginSync(ctx context.Context, result *LoopResult) error {
 	sup := originwatch.FromContext(ctx)
 	if sup == nil {

@@ -370,6 +370,9 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 		}
 	}
+	if l.originSyncWakeNow(ctx, at) {
+		wait = 0
+	}
 	if wait < 0 {
 		wait = 0
 	}
