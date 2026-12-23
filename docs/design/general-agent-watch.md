@@ -2,7 +2,7 @@
 title: "Any agent can wait on structured conditions and wake on deduplicated episodes without tillr"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [watch, alerting, agents, tillr, contracts, design]
 summary: "Separate the watch engine from the tillr store along two seams, an observation-source interface and a standalone watch state file, so any agent can watch files, logs, Git refs or processes and wake on deduplicated episodes, while existing tillr rules keep their meaning as one source adapter. Slices 1 through 7 and Task s10 are built on HEAD; OQ-GW1 keeps the binary in a standalone tillr-branded pack, OQ-GW2 permits bounded direct-argv command probes without an inserted shell, and OQ-GW3 moves store-mode watch state to a sidecar."
 next: "Build the remaining Tasks s8 (standalone pack) and s9 (bounded command source) in general-agent-watch-plan.md at lower priority than the drain's own work."
@@ -197,6 +197,15 @@ under [OQ-GW2](#OQ-GW2))*:
 | `git` | A repository on disk (`repo`): `ref.updated` observations on ref movements, plus commit distance and age between two refs (`git_refs`, `lag_behind`). | Watches on `<gitdir>/refs`, `<gitdir>/HEAD` and `<gitdir>/packed-refs`, plus a fallback ticker. |
 | `process` | A local process named by `pid`, `pid_file` or POSIX `fcntl` `lock_file`, with start-time identity so a reused pid is never mistaken for the original (`process.alive` / `process.exited`, `poll_every` default `2s`, minimum `500ms`). | A poll ticker (and lock/pid parent directory watch when file-backed). |
 | `command` | A declared probe argument vector (`argv` string array) run directly on an interval (`every >= 5s`, `timeout <= 30s`, `<= 256 KiB` output cap; Task `s9`). The watcher performs no command-string parsing and inserts no shell; the configured executable may itself be a shell or interpreter, and the author is responsible for that choice and for making the probe read-only. The probe runs only to collect input, never in response to an alert. | A poll ticker. |
+
+The command-source boundary is literal and testable: `argv` is the only execution form, `argv[0]`
+is resolved as the executable, and every later element reaches it unchanged. Thus
+`["curl", "-fsS", "https://example.invalid/status"]`, `["sh", "probe.sh"]`, and
+`["sh", "-c", "printf ok"]` are all valid argument arrays when the author deliberately configures
+them. A scalar `command = "curl ..."` (or scalar `argv = "curl ..."`) is invalid, and no code
+path may split, expand, prepend `sh -c` to, or otherwise reinterpret a configured vector. The
+watcher promises direct invocation and bounds; it does not promise that an explicitly chosen
+interpreter is observationally safe.
 
 ### 4.3 Projections without a tillr store
 
