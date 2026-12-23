@@ -1322,6 +1322,14 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if err := l.startDefinition(ctx); err != nil {
 		return faultResult(result, err)
 	}
+	originCtx, originSup, originErr := l.startOriginWatch(ctx)
+	if originErr != nil {
+		return faultResult(result, originErr)
+	}
+	if originSup != nil {
+		defer originSup.Close()
+		ctx = originCtx
+	}
 	if err := l.ensureAuthorityDirs(ctx); err != nil {
 		return faultResult(result, err)
 	}

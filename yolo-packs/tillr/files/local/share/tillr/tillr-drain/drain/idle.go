@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -56,6 +57,8 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "drain"
 	case ReadFaceTimingKind:
 		return objectType == "read_face"
+	case OriginWatchExitedKind, OriginWatchLineSkippedKind, OriginFetchFailedKind, OriginDivergedKind, OriginFastForwardedKind:
+		return objectType == "origin"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"
 	default:
@@ -507,6 +510,9 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 			}
 		}
 	}
+	if retry := l.originDeadline(ctx); retry.After(at) && (nextExpiry.IsZero() || retry.Before(nextExpiry)) {
+		nextExpiry = retry
+	}
 	if !l.nonLanding && l.gatePolicy.LandingStrategy != "after-merge" && trunkSHA != "" {
 		if step, ok := l.cfg.Steps.(RollingStep); ok && step.RollingConfigured() && rollingWatermark != trunkSHA {
 			if rollingLastRunAt.IsZero() {
@@ -543,6 +549,9 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
 		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() || l.heavyInFlight() || l.infrastructureStreak() > 0 ||
 		l.hasStageFaults() || l.completions.Len() > 0 {
+		return false
+	}
+	if sup := originwatch.FromContext(ctx); sup != nil && sup.Due(at) {
 		return false
 	}
 	if !idle.nextExpiry.IsZero() && !at.Before(idle.nextExpiry) {

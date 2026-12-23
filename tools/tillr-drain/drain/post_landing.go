@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
+	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -35,9 +36,208 @@ import (
 )
 
 const (
-	postLandingKind = "drain.post-landing-action"
-	rollPendingKind = "drain.roll-pending"
+	postLandingKind            = "drain.post-landing-action"
+	rollPendingKind            = "drain.roll-pending"
+	OriginWatchExitedKind      = "drain.origin-watch-exited"
+	OriginWatchLineSkippedKind = "drain.origin-watch-line-skipped"
+	OriginFetchFailedKind      = "drain.origin-fetch-failed"
+	OriginDivergedKind         = "drain.origin-diverged"
+	OriginFastForwardedKind    = "drain.origin-fast-forwarded"
 )
+
+func (l *Loop) startOriginWatch(ctx context.Context) (context.Context, *originwatch.Supervisor, error) {
+	cfg, err := settings.ReadWithOverlay(l.cfg.Root)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if len(cfg.Origin.Watchers) == 0 {
+		return ctx, nil, nil
+	}
+	if l.nonLanding {
+		return ctx, nil, Usagef("origin watch %q refuses a non-landing definition", cfg.Origin.Watchers[0].Name)
+	}
+	remote, ref, err := pushDestination(ctx, l.cfg.Root, cfg.Push)
+	if err != nil {
+		return ctx, nil, Usagef("origin watch %q cannot resolve fetch target: %v", cfg.Origin.Watchers[0].Name, err)
+	}
+	if _, err := l.git(ctx, l.cfg.Root, "remote", "get-url", remote); err != nil {
+		return ctx, nil, Usagef("origin watch %q cannot resolve fetch target %s %s: %v", cfg.Origin.Watchers[0].Name, remote, ref, err)
+	}
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	if branch == ref || branch == "" {
+		return ctx, nil, Usagef("origin watch %q cannot resolve fetch branch %q", cfg.Origin.Watchers[0].Name, ref)
+	}
+	sup, err := originwatch.Start(ctx, originwatch.Options{
+		Root:      l.cfg.Root,
+		BridgeBin: l.cfg.BridgeBin,
+		Watchers:  cfg.Origin.Watchers,
+		Since: func(ctx context.Context) (string, error) {
+			return l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		},
+		ResolveBranch: func(context.Context, string) (string, error) { return branch, nil },
+		Wake:          l.actors.SignalPass,
+		Record:        l.recordOriginTelemetry,
+		Report:        l.reportf,
+	})
+	if err != nil {
+		return ctx, nil, err
+	}
+	return originwatch.WithContext(ctx, sup), sup, nil
+}
+
+func (l *Loop) recordOriginTelemetry(ctx context.Context, tel originwatch.Telemetry) {
+	if tel.Kind == "" || l.cfg.Store == "" {
+		return
+	}
+	payload := map[string]any{"entry": tel.Entry}
+	if tel.Prefix != "" {
+		payload["prefix"] = tel.Prefix
+	}
+	if tel.Kind == OriginWatchExitedKind {
+		payload["exit_code"] = tel.Exit
+	}
+	if tel.Stderr != "" {
+		payload["stderr_tail"] = tel.Stderr
+	}
+	for k, v := range tel.Payload {
+		payload[k] = v
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	at := l.cfg.Now().UTC()
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		l.reportf("loop: record %s: %v\n", tel.Kind, err)
+		return
+	}
+	defer s.Close()
+	id := tel.Entry
+	if err := l.writeTx(ctx, s, func(tx *store.Tx) error {
+		tx.SuppressNotify()
+		_, err := tx.Append(event.Event{Kind: tel.Kind, ObjectType: "origin", ObjectID: &id, Payload: body, At: at})
+		return err
+	}); err != nil {
+		l.reportf("loop: record %s: %v\n", tel.Kind, err)
+	}
+}
+
+func (l *Loop) originDeadline(ctx context.Context) time.Time {
+	if sup := originwatch.FromContext(ctx); sup != nil {
+		return sup.NextRetry()
+	}
+	return time.Time{}
+}
+
+func (l *Loop) runOriginSync(ctx context.Context, result *LoopResult) error {
+	sup := originwatch.FromContext(ctx)
+	if sup == nil {
+		return nil
+	}
+	attempt, ok := sup.Begin(l.cfg.Now().UTC())
+	if !ok {
+		return nil
+	}
+	l.mu.Lock()
+	landing := l.gateLand.Land.Active
+	l.mu.Unlock()
+	if landing {
+		return nil
+	}
+	cfg, err := settings.ReadWithOverlay(l.cfg.Root)
+	if err != nil {
+		return err
+	}
+	remote, ref, err := pushDestination(ctx, l.cfg.Root, cfg.Push)
+	if err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	if _, err := l.git(ctx, l.cfg.Root, "fetch", remote, ref); err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	fetched, err := l.revParse(ctx, l.cfg.Root, "FETCH_HEAD")
+	if err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	local, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	inLocal, err := l.gitIsAncestor(ctx, fetched, local)
+	if err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	inFetched, err := l.gitIsAncestor(ctx, local, fetched)
+	if err != nil {
+		return l.failOriginSync(sup, attempt, err)
+	}
+	classification := originwatch.Classify(local, fetched, inLocal, inFetched)
+	switch classification {
+	case originwatch.AlreadyContained:
+		sup.Terminal(attempt)
+	case originwatch.Diverged:
+		sup.Terminal(attempt)
+		l.recordOriginTelemetry(ctx, originwatch.Telemetry{Kind: OriginDivergedKind, Entry: attempt.Entry, Payload: map[string]any{"from": local, "remote": fetched}})
+	case originwatch.FastForward:
+		trunkBranch := strings.TrimPrefix(l.trunkRef(), "refs/heads/")
+		checkedOut, err := l.git(ctx, l.cfg.Root, "symbolic-ref", "--short", "-q", "HEAD")
+		if err != nil {
+			return l.failOriginSync(sup, attempt, fmt.Errorf("origin fast-forward requires %s checked out: %w", trunkBranch, err))
+		}
+		if strings.TrimSpace(checkedOut) != trunkBranch {
+			return l.failOriginSync(sup, attempt, fmt.Errorf("origin fast-forward requires %s checked out, got %s", trunkBranch, strings.TrimSpace(checkedOut)))
+		}
+		if _, err := l.git(ctx, l.cfg.Root, "merge", "--ff-only", fetched); err != nil {
+			return l.failOriginSync(sup, attempt, err)
+		}
+		trunkRef := l.trunkRef()
+		if !strings.HasPrefix(trunkRef, "refs/") {
+			trunkRef = "refs/heads/" + trunkRef
+		}
+		moved, err := l.git(ctx, l.cfg.Root, "show-ref", "--hash", "--verify", trunkRef)
+		if err != nil {
+			return l.failOriginSync(sup, attempt, fmt.Errorf("verify origin fast-forward of %s: %w", trunkRef, err))
+		}
+		if strings.TrimSpace(moved) != fetched {
+			return l.failOriginSync(sup, attempt, fmt.Errorf("origin fast-forward left %s at %s, want %s", trunkRef, strings.TrimSpace(moved), fetched))
+		}
+		sup.Terminal(attempt)
+		l.recordOriginTelemetry(ctx, originwatch.Telemetry{Kind: OriginFastForwardedKind, Entry: attempt.Entry, Payload: map[string]any{"from": local, "to": fetched}})
+		if _, err := l.observeTrunk(ctx, fetched); err != nil {
+			return err
+		}
+		if _, err := l.refreshDocuments(ctx, result); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *Loop) gitIsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
+	_, err := l.git(ctx, l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant)
+	if err == nil {
+		return true, nil
+	}
+	if strings.Contains(err.Error(), "exit status 1") {
+		return false, nil
+	}
+	return false, err
+}
+
+func (l *Loop) failOriginSync(sup *originwatch.Supervisor, attempt originwatch.Attempt, syncErr error) error {
+	n, next := sup.Failed(attempt, l.cfg.Now().UTC())
+	l.recordOriginTelemetry(context.Background(), originwatch.Telemetry{
+		Kind: OriginFetchFailedKind, Entry: attempt.Entry,
+		Payload: map[string]any{"sha": attempt.SHA, "error": syncErr.Error(), "attempt": n, "next_retry_at": next.Format(time.RFC3339Nano)},
+	})
+	l.reportf("loop: origin sync %s failed (attempt %d; retry %s): %v\n", attempt.Entry, n, next.Format(time.RFC3339), syncErr)
+	return nil
+}
+
+func originwatchEventKinds() []string {
+	return []string{OriginWatchExitedKind, OriginWatchLineSkippedKind, OriginFetchFailedKind, OriginDivergedKind, OriginFastForwardedKind}
+}
 
 // pushTimeout bounds one push. The jail's git broker may ask the human and wait; a push that
 // has not finished by then is recorded as failed and retried at the next trigger, rather than
