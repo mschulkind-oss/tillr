@@ -305,11 +305,13 @@ func TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer(t *testing.T) {
 // the tip via moveLaneOntoTip (or leaves it on base on conflict), attaches the check
 // output, and files no fixer and no hold. Doubt keeps the ordinary refusal.
 func TestGateRefusalCheckRemovedAtTip(t *testing.T) {
+	t.Parallel()
 	const gateWhenUnitDeclared = `if [ -f tools/gate/checks/unit.json ]; then
 ` + failingGateBody + `fi
 exit 0
 `
 	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
+		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
@@ -382,6 +384,7 @@ exit 0
 	})
 
 	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
+		t.Parallel()
 		// Rebase replays the first commit, which conflicts with the trunk edit.
 		// The second restores the first line and changes only the last one, so the
 		// squash merges cleanly and the active gate does not enter conflict repair.
@@ -458,6 +461,7 @@ fi
 	})
 
 	t.Run("doubt_unreadable_tip_dir_keeps_ordinary_refusal", func(t *testing.T) {
+		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
@@ -499,6 +503,7 @@ fi
 	})
 
 	t.Run("doubt_unmatched_failing_id_keeps_ordinary_refusal", func(t *testing.T) {
+		t.Parallel()
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt
@@ -541,6 +546,7 @@ printf 'RESULT: done\n'
 	})
 
 	t.Run("doubt_tip_equal_to_base_keeps_ordinary_refusal", func(t *testing.T) {
+		t.Parallel()
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt

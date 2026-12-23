@@ -929,7 +929,9 @@ func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string
 		if len(fields) < 3 || fields[1] != "blob" {
 			continue
 		}
-		raw, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-p", fields[2]).Output()
+		blobCmd := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-p", fields[2])
+		env.Apply(blobCmd)
+		raw, err := blobCmd.Output()
 		if err != nil {
 			return nil, false
 		}

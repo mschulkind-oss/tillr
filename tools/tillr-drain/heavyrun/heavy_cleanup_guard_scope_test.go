@@ -7,9 +7,23 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 )
+
+// deadGuardTokenSeq numbers every dead-supervisor guard token this process issues. The
+// token combines it with the process ID, so tokens are unique across concurrent sibling
+// shard processes (distinct PIDs) and across rapid same-process calls (distinct
+// counters), without depending on the wall clock's resolution.
+var deadGuardTokenSeq atomic.Uint64
+
+// deadGuardStartTicks returns a decimal uint64 StartTicks value that is unique to this
+// call: the PID in the high 32 bits and a per-process counter in the low 32 bits.
+func deadGuardStartTicks() string {
+	seq := deadGuardTokenSeq.Add(1) & 0xffffffff
+	return strconv.FormatUint(uint64(uint32(os.Getpid()))<<32|seq, 10)
+}
 
 // deadSupervisorGuard writes a prior run's guard whose supervisor has exited and
 // returns the guard path and the checkout it names. Its owner token is unique to this
@@ -25,7 +39,7 @@ func deadSupervisorGuard(t *testing.T, root, name string) (string, string) {
 	if err := os.MkdirAll(checkout, 0755); err != nil {
 		t.Fatal(err)
 	}
-	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: strconv.FormatInt(time.Now().UnixNano(), 10), Checkout: checkout}
+	marker := HeavyCleanupMarker{PID: 2147483646, StartTicks: deadGuardStartTicks(), Checkout: checkout}
 	guard := filepath.Join(dir, name)
 	if err := os.WriteFile(guard, []byte(marker.Format()), 0600); err != nil {
 		t.Fatal(err)
@@ -184,5 +198,43 @@ func TestDeadSupervisorGuardOwnerTokensAreUnique(t *testing.T) {
 	}
 	if a, b := cleanupOwnerToken(markerOf(first)), cleanupOwnerToken(markerOf(second)); a == b {
 		t.Fatalf("two dead supervisors share owner token %q", a)
+	}
+
+	// Concurrent callers, as parallel tests and sibling shard processes produce, must
+	// never be issued the same StartTicks, even when they request tokens in the same
+	// clock tick.
+	const workers, perWorker = 32, 200
+	got := make([][]string, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticks := make([]string, 0, perWorker)
+			for range perWorker {
+				ticks = append(ticks, deadGuardStartTicks())
+			}
+			got[w] = ticks
+		}()
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, ticks := range got {
+		for _, tick := range ticks {
+			if seen[tick] {
+				t.Fatalf("StartTicks %q issued twice across concurrent callers", tick)
+			}
+			seen[tick] = true
+			value, err := strconv.ParseUint(tick, 10, 64)
+			if err != nil {
+				t.Fatalf("StartTicks %q is not a uint64 decimal: %v", tick, err)
+			}
+			if value>>32 != uint64(uint32(os.Getpid())) {
+				t.Fatalf("StartTicks %q does not carry this process's PID %d", tick, os.Getpid())
+			}
+		}
+	}
+	if len(seen) != workers*perWorker {
+		t.Fatalf("issued %d distinct tokens, want %d", len(seen), workers*perWorker)
 	}
 }
