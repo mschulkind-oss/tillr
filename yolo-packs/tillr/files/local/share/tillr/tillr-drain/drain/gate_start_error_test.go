@@ -16,14 +16,15 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func writeGateVerdictFixture(t *testing.T, root, runID, triagePath string) {
+// gateVerdictSource encodes the candidate-bound gate.verdict.json a real tillr-gate run
+// writes into its run directory, and returns the file holding it. The fake gate program
+// copies it there during execution, after startOrAttachDetachedGate has cleared any
+// pre-launch artifacts, so it is never consumed before the gate runs.
+func gateVerdictSource(t *testing.T, runID, baseSHA, triagePath string) string {
 	t.Helper()
-	runDir := RunDir(root, runID)
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	payload, err := json.Marshal(map[string]any{
 		"verdict_id": "verdict-" + runID,
+		"base_sha":   baseSHA,
 		"result":     "error",
 		"checks": []map[string]any{{
 			"check_id": "gate:python3",
@@ -46,9 +47,18 @@ func writeGateVerdictFixture(t *testing.T, root, runID, triagePath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(runDir, GateVerdictRecord), raw, 0o644); err != nil {
+	src := filepath.Join(t.TempDir(), GateVerdictRecord)
+	if err := os.WriteFile(src, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return src
+}
+
+// gateWritingVerdict is a fake gate program that writes the candidate-bound verdict into
+// the run directory while it executes, then fails with body.
+func gateWritingVerdict(t *testing.T, src, dst, body string) string {
+	t.Helper()
+	return executable(t, `cp '`+src+`' '`+dst+`'; `+body)
 }
 
 // A gate that exits before judging because its program is missing in the candidate's
@@ -70,9 +80,13 @@ func TestProcessStepsGateClassifiesStartFailure(t *testing.T) {
 	if err := os.WriteFile(triagePath, []byte(triageBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writeGateVerdictFixture(t, f.root, c.RunID, triagePath)
+	if err := os.MkdirAll(RunDir(f.root, c.RunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	verdictSrc := gateVerdictSource(t, c.RunID, c.BaseSHA, triagePath)
+	verdictDst := filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord)
 
-	steps.GateProgram = executable(t,
+	steps.GateProgram = gateWritingVerdict(t, verdictSrc, verdictDst,
 		`echo "tillr-gate run: the gate program exited 2, which is not a verdict: it refused to judge, so the tree was neither passed nor failed: `+triagePath+`" >&2; `+
 			`echo "tillr-loop gate: tillr-gate run answered exit 4: no judgment was made" >&2; exit 4`)
 	got, err := steps.Gate(context.Background(), c)
@@ -88,7 +102,7 @@ func TestProcessStepsGateClassifiesStartFailure(t *testing.T) {
 	if err := os.WriteFile(triagePath, []byte(interruptedTriage), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	steps.GateProgram = executable(t,
+	steps.GateProgram = gateWritingVerdict(t, verdictSrc, verdictDst,
 		`echo "tillr-gate run: the gate program was killed by a signal rather than answering (signal: terminated); nothing was judged: `+triagePath+`" >&2; exit 4`)
 	got, err = steps.Gate(context.Background(), c)
 	if err != nil || got.Outcome != GateErrored || got.ErrorDetail != "" {
@@ -102,7 +116,7 @@ func TestProcessStepsGateClassifiesStartFailure(t *testing.T) {
 	if err := os.WriteFile(triagePath, []byte(startedTriage), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	steps.GateProgram = executable(t, `echo "tillr-loop gate: tillr-gate run answered exit 4: no judgment was made" >&2; exit 4`)
+	steps.GateProgram = gateWritingVerdict(t, verdictSrc, verdictDst, `echo "tillr-loop gate: tillr-gate run answered exit 4: no judgment was made" >&2; exit 4`)
 	got, err = steps.Gate(context.Background(), c)
 	if err != nil || got.Outcome != GateErrored || got.ErrorDetail != "" {
 		t.Fatalf("gate that failed after starting answered %+v / %v, want re-gated no-verdict", got, err)
