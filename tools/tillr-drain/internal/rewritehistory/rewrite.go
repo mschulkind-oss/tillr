@@ -389,27 +389,44 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		// Check keep-refs or commit-map or three-way replay.
 		if keptOID, ok := keepByRun[info.RunID]; ok && keptOID != "" {
 			if mapped, _, _ := commitMap.Lookup(info.HeadSHA); mapped == "" {
-				// Adopt kept commit; re-parent onto bNew if its parent differs.
-				parent, _ := repo.FirstParent(ctx, keptOID)
-				hNew := keptOID
-				if parent != bNew && repo.Exists(ctx, keptOID) {
-					replayed, rerr := repo.ReplayCandidate(ctx, nil, Candidate{
-						BaseOld: parent, HeadOld: keptOID, BaseNew: bNew,
+				// Adopt the kept commit, replaying it onto bNew. A paired retirement keeps
+				// its worker commit replayed first, so the pair is re-bound together.
+				kc := Candidate{BaseOld: info.BaseSHA, HeadOld: keptOID, WorkerHeadOld: info.WorkerHeadSHA, BaseNew: bNew}
+				if info.WorkerHeadSHA == "" || info.WorkerHeadSHA == keptOID {
+					kc.WorkerHeadOld = ""
+					kc.BaseOld, _ = repo.FirstParent(ctx, keptOID)
+				}
+				kept, aerr := adoptKeptHead(ctx, repo, keptOID, kc)
+				if aerr != nil {
+					return res, fmt.Errorf("adopting kept head of candidate %s (%s): %w", info.RunID, info.ItemID, aerr)
+				}
+				if kept.Conflict != nil {
+					// Never adopt a kept head still parented on the old trunk under the new base:
+					// that manufactures a non-ancestor gate refusal on every restart.
+					conflicts = append(conflicts, plannedConflict{
+						info: info,
+						conflict: ConflictedCandidate{
+							ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+							BaseOld: info.BaseSHA, HeadOld: info.HeadSHA, BaseNew: newTip,
+							Paths: kept.Conflict.Paths, Reason: "rewrite-merge-conflict",
+						},
 					})
-					if rerr == nil && replayed.Conflict == nil && replayed.HeadNew != "" {
-						hNew = replayed.HeadNew
-					}
+					continue
 				}
 				raw := copyMap(info.CandidateRaw)
 				raw["base_sha"] = bNew
-				raw["head_sha"] = hNew
+				raw["head_sha"] = kept.HeadNew
 				raw["observed_trunk"] = newTip
+				if err := translateCarriedRaw(ctx, repo, raw, kept); err != nil {
+					return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
+				}
 				carries = append(carries, plannedCarry{
 					info: info,
 					carried: CarriedCandidate{
 						ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
-						BaseOld: info.BaseSHA, BaseNew: bNew, HeadOld: info.HeadSHA, HeadNew: hNew,
-						Adopted: true,
+						BaseOld: info.BaseSHA, BaseNew: bNew, HeadOld: info.HeadSHA, HeadNew: kept.HeadNew,
+						WorkerHeadNew: kept.WorkerHeadNew,
+						Adopted:       true,
 					},
 					raw: raw,
 				})
@@ -459,8 +476,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		raw["base_sha"] = replayed.BaseNew
 		raw["head_sha"] = replayed.HeadNew
 		raw["observed_trunk"] = newTip
-		if replayed.WorkerHeadNew != "" {
-			raw["worker_head_sha"] = replayed.WorkerHeadNew
+		if err := translateCarriedRaw(ctx, repo, raw, replayed); err != nil {
+			return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
 		}
 		carries = append(carries, plannedCarry{
 			info: info,
@@ -692,9 +709,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 						_ = os.WriteFile(p, []byte(pc.carried.BaseNew+"\n"), 0644)
 					}
 				}
-				verdictPath := filepath.Join(runDir, "gate.verdict.json")
-				if _, verr := os.Stat(verdictPath); verr == nil {
-					_ = os.Rename(verdictPath, filepath.Join(runDir, "gate.verdict.pre-rewrite.json"))
+				if err := archiveStaleGateRecords(runDir); err != nil {
+					return res, fmt.Errorf("archiving gate records for %s: %w", pc.info.RunID, err)
 				}
 			}
 		}
@@ -1131,11 +1147,14 @@ func acquireLandLock(ctx context.Context, commonDir string) (func(), error) {
 	return lock.Release, nil
 }
 
+// pendingCandidateKinds are the planner events that bind a candidate to a run. Retirement and
+// prepared events carry the candidate flat; holds, lanes, and advances carry it under "candidate".
 var pendingCandidateKinds = []string{
 	runhistory.DispatchStartedKind,
 	runhistory.DispatchStagedKind,
 	runhistory.CandidateReadyKind,
 	runhistory.CandidatePreparedKind,
+	runhistory.CandidateRetirementKind,
 	runhistory.CandidateCarriedKind,
 	runhistory.CandidateRewriteConflictKind,
 	runhistory.ExaminationDoneKind,
@@ -1144,6 +1163,11 @@ var pendingCandidateKinds = []string{
 	"drain.candidate-assigned",
 	"drain.candidate-discarded",
 	"drain.candidate-regate",
+	"drain.candidate-release-started",
+	"drain.candidate-lane",
+	"drain.red-cap",
+	"drain.trunk-path-dirty",
+	"drain.gate-stall",
 	"drain.node-advanced",
 	"drain.graph-changed",
 }
@@ -1153,7 +1177,14 @@ func readPendingCandidates(r *store.Reader) (map[string]*pendingCandidateInfo, e
 	if err != nil {
 		return nil, err
 	}
+	return foldPendingCandidates(events), nil
+}
+
+// foldPendingCandidates folds candidate-bearing events in sequence order into the pending run map.
+func foldPendingCandidates(events []event.Event) map[string]*pendingCandidateInfo {
 	byRun := map[string]*pendingCandidateInfo{}
+	// discarded runs ignore later dirty-trunk holds, as the planner's fold does.
+	discarded := map[string]bool{}
 	for _, e := range events {
 		if e.ObjectID == nil {
 			continue
@@ -1161,8 +1192,9 @@ func readPendingCandidates(r *store.Reader) (map[string]*pendingCandidateInfo, e
 		switch e.Kind {
 		case runhistory.DispatchStartedKind, "drain.node-advanced", "drain.graph-changed":
 			var w struct {
-				BaseSHA  string `json:"base_sha"`
-				Decision struct {
+				BaseSHA   string         `json:"base_sha"`
+				Candidate map[string]any `json:"candidate"`
+				Decision  struct {
 					ItemID     string `json:"item_id"`
 					LaneID     string `json:"lane_id"`
 					RunRequest *struct {
@@ -1174,13 +1206,23 @@ func readPendingCandidates(r *store.Reader) (map[string]*pendingCandidateInfo, e
 			if json.Unmarshal(e.Payload, &w) != nil || w.Decision.RunRequest == nil {
 				continue
 			}
-			byRun[*e.ObjectID] = &pendingCandidateInfo{
+			next := &pendingCandidateInfo{
 				ItemID:   w.Decision.ItemID,
 				RunID:    w.Decision.RunRequest.RunID,
 				LaneID:   w.Decision.LaneID,
 				Worktree: w.Decision.RunRequest.Worktree,
 				BaseSHA:  w.BaseSHA,
 			}
+			if prev := byRun[*e.ObjectID]; prev != nil && prev.HasCandidate && e.Kind != runhistory.DispatchStartedKind {
+				// A node or graph advance re-derives the run record; keep the carried or prepared
+				// candidate it does not restate, so a rewritten pair is not reverted to the stale one.
+				copied := *prev
+				next = &copied
+			}
+			if w.Candidate != nil {
+				applyCandidateMap(next, w.Candidate)
+			}
+			byRun[*e.ObjectID] = next
 		case runhistory.DispatchStagedKind:
 			if info := byRun[*e.ObjectID]; info != nil {
 				var st struct {
@@ -1196,38 +1238,129 @@ func readPendingCandidates(r *store.Reader) (map[string]*pendingCandidateInfo, e
 					}
 				}
 			}
-		case runhistory.CandidateReadyKind, runhistory.CandidatePreparedKind, runhistory.CandidateCarriedKind, "drain.gated", "drain.judge.landed":
+		case runhistory.CandidateReadyKind, runhistory.CandidatePreparedKind, runhistory.CandidateRetirementKind, runhistory.CandidateCarriedKind, "drain.gated", "drain.judge.landed":
 			if info := byRun[*e.ObjectID]; info != nil {
 				var raw map[string]any
 				if json.Unmarshal(e.Payload, &raw) == nil {
 					applyCandidateMap(info, raw)
 				}
 			}
+		case "drain.red-cap", "drain.gate-stall", "drain.candidate-release-started", "drain.candidate-lane", "drain.candidate-assigned":
+			if info := byRun[*e.ObjectID]; info != nil {
+				applyEmbeddedCandidate(info, e.Payload)
+			}
+		case "drain.trunk-path-dirty":
+			if info := byRun[*e.ObjectID]; info != nil && !discarded[*e.ObjectID] {
+				applyEmbeddedCandidate(info, e.Payload)
+			}
 		case "drain.candidate-regate":
 			if info := byRun[*e.ObjectID]; info != nil {
 				info.Done = false
 			}
-		case "drain.candidate-assigned":
+		case runhistory.ExaminationDoneKind, runhistory.CandidateRewriteConflictKind:
 			if info := byRun[*e.ObjectID]; info != nil {
-				var wrap struct {
-					Candidate map[string]any `json:"candidate"`
-				}
-				if json.Unmarshal(e.Payload, &wrap) == nil && wrap.Candidate != nil {
-					applyCandidateMap(info, wrap.Candidate)
-				}
+				info.Done = true
 			}
-		case runhistory.ExaminationDoneKind, runhistory.CandidateRewriteConflictKind, "drain.candidate-discarded":
+		case "drain.candidate-discarded":
+			discarded[*e.ObjectID] = true
 			if info := byRun[*e.ObjectID]; info != nil {
 				info.Done = true
 			}
 		}
 	}
-	return byRun, nil
+	return byRun
+}
+
+// applyEmbeddedCandidate binds the candidate a payload wraps under "candidate", the shape
+// the planner's hold, lane and assignment events share.
+func applyEmbeddedCandidate(info *pendingCandidateInfo, payload []byte) {
+	var wrap struct {
+		Candidate map[string]any `json:"candidate"`
+	}
+	if json.Unmarshal(payload, &wrap) == nil && wrap.Candidate != nil {
+		applyCandidateMap(info, wrap.Candidate)
+	}
+}
+
+// adoptKeptHead replays a kept candidate onto c.BaseNew. An unpaired head already parented on
+// c.BaseNew is adopted as is. A paired retirement always replays its worker commit first. A
+// replay conflict is returned on the Replayed, never as an unreparented head.
+func adoptKeptHead(ctx context.Context, repo Repo, keptOID string, c Candidate) (Replayed, error) {
+	paired := c.WorkerHeadOld != "" && c.WorkerHeadOld != c.HeadOld
+	if !paired {
+		if !repo.Exists(ctx, keptOID) {
+			return Replayed{}, fmt.Errorf("kept head %s is missing from git objects", keptOID)
+		}
+		if parent, _ := repo.FirstParent(ctx, keptOID); parent == c.BaseNew {
+			return Replayed{BaseNew: c.BaseNew, HeadNew: keptOID, Adopted: true}, nil
+		}
+	}
+	replayed, err := repo.ReplayCandidate(ctx, nil, c)
+	if err != nil {
+		return Replayed{}, err
+	}
+	if replayed.Conflict == nil && replayed.HeadNew == "" {
+		return Replayed{}, fmt.Errorf("replay of kept head %s produced no head", keptOID)
+	}
+	return replayed, nil
+}
+
+// translateCarriedRaw rewrites the pre-rewrite worker and retirement bindings of a carried
+// candidate to the replayed commits. recoverRetirement checks retirement_tree_sha strictly against
+// the replayed head. An unpaired replay has no retirement, so both stale bindings are dropped.
+func translateCarriedRaw(ctx context.Context, repo Repo, raw map[string]any, replayed Replayed) error {
+	if replayed.WorkerHeadNew == "" {
+		delete(raw, "worker_head_sha")
+		delete(raw, "retirement_tree_sha")
+		return nil
+	}
+	raw["worker_head_sha"] = replayed.WorkerHeadNew
+	if rt, _ := raw["retirement_tree_sha"].(string); rt != "" {
+		tree, err := repo.TreeOf(ctx, replayed.HeadNew)
+		if err != nil {
+			return fmt.Errorf("retirement tree of replayed head: %w", err)
+		}
+		raw["retirement_tree_sha"] = tree
+	}
+	return nil
+}
+
+// staleGateRecords are the detached supervisor gate files a trunk rewrite leaves behind; a
+// re-gate must not read them as the pre-rewrite verdict's successors.
+var staleGateRecords = []string{"gate.face.json", "gate.done.json", "gate.detached.json", "gate.spec.json"}
+
+// archiveStaleGateRecords moves the gate plan and verdict aside as pre-rewrite records and
+// removes the stale detached gate files. A missing file is not an error; any other failure is.
+func archiveStaleGateRecords(runDir string) error {
+	for _, name := range []string{storelog.GateVerdictRecord, storelog.GatePlanRecord} {
+		src := filepath.Join(runDir, name)
+		if _, err := os.Stat(src); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		dst := filepath.Join(runDir, strings.TrimSuffix(name, ".json")+".pre-rewrite.json")
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+	}
+	for _, name := range staleGateRecords {
+		if err := os.Remove(filepath.Join(runDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func applyCandidateMap(info *pendingCandidateInfo, raw map[string]any) {
 	info.HasCandidate = true
-	info.CandidateRaw = raw
+	// Merge keys non-destructively: a later partial candidate keeps the bindings it does not restate.
+	merged := copyMap(info.CandidateRaw)
+	for k, v := range raw {
+		merged[k] = v
+	}
+	info.CandidateRaw = merged
 	if v, ok := raw["base_sha"].(string); ok && v != "" {
 		info.BaseSHA = v
 	}
