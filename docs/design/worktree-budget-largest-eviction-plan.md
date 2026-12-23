@@ -2,19 +2,20 @@
 title: "Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-23
 planning-actions: none
 depends-on:
   - worktree-budget-largest-eviction.md
-summary: "Surveyed at commit 9ddbc54153dd (wbe1 landed at f34f64c6abe2), 6e0c0d43342d (wbe2 pending), and f82843327526: wbe1 updates collectIdleWorktrees and collectOnePoolRunScratch for largest-first overshoot eviction and protections; wbe2 remains pending and will share one store-backed inUse helper with tools/tillr-drain/why.go and ignore stale preserve holds; wbe3 is already built in c982be3ed41063cd5e0be4c90635f105946e11b9 and 453670130844f4fffa9e02b3b290719672a816b9, protecting active-attempt scratch and durably capturing/executing n1 statements on n2 landing."
+  - conflict-check-pass-lost-candidate.md
+summary: "Surveyed at commit 9ddbc54153dd (wbe1 landed at f34f64c6abe2), 6e0c0d43342d (wbe2 pending), f82843327526 (wbe3 core landed in c982be3ed41063cd5e0be4c90635f105946e11b9, 453670130844f4fffa9e02b3b290719672a816b9, and 31dcb9a3), and 55637b0afa07 (orphaned n2 conflict-answer recovery parity reconciled with D-CCPL2, pending via filed request). wbe2 remains pending to share one store-backed inUse helper with tools/tillr-drain/why.go and ignore stale preserve holds."
 ---
 
 # Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots - implementation plan
 
 **Design:** [`worktree-budget-largest-eviction.md`](./worktree-budget-largest-eviction.md)
-**Tree surveyed at:** `9ddbc54153dd` (2026-12-09; `wbe1` landed at `f34f64c6abe2`; `wbe2` surveyed at `6e0c0d43342d` on 2026-12-17; `wbe3` surveyed at `f82843327526` on 2026-12-22)
+**Tree surveyed at:** `9ddbc54153dd` (2026-12-09; `wbe1` landed at `f34f64c6abe2`; `wbe2` surveyed at `6e0c0d43342d` on 2026-12-17; `wbe3` surveyed at `f82843327526` on 2026-12-22 and orphaned `n2` recovery parity reconciled at `55637b0afa07` on 2026-12-23)
 
-Decisions [`D-WBE1`](./worktree-budget-largest-eviction.md#D-WBE1)–[`D-WBE7`](./worktree-budget-largest-eviction.md#D-WBE7) are designer's decisions (synthesized from filed alert and consumer requests and code inspection), which the owner may overturn. Task `wbe1` is built at `f34f64c6abe2`, `wbe3` is built in `c982be3ed41063cd5e0be4c90635f105946e11b9` and `453670130844f4fffa9e02b3b290719672a816b9`, and only `wbe2` remains pending; none waits on an open question.
+Decisions [`D-WBE1`](./worktree-budget-largest-eviction.md#D-WBE1)–[`D-WBE7`](./worktree-budget-largest-eviction.md#D-WBE7) are designer's decisions (synthesized from filed alert and consumer requests and code inspection), which the owner may overturn. Task `wbe1` is built at `f34f64c6abe2`; `wbe3` core capture/execution and validation-first capture ordering landed in `c982be3ed41063cd5e0be4c90635f105946e11b9`, `453670130844f4fffa9e02b3b290719672a816b9`, and `31dcb9a3`, while the orphaned `n2` recovery parity (reconciled with [`D-CCPL2`](./conflict-check-pass-lost-candidate.md#D-CCPL2)) is tracked as a filed request; `wbe2` remains pending. None waits on an open question.
 
 ## Ground truth on HEAD (`9ddbc54153dd`)
 
@@ -89,7 +90,7 @@ Run `just format` and `just pack-sync` before committing.
 
 ### Task wbe3: Protect active-attempt scratch and capture/execute `n1` design statements on `n2` landing
 
-**Built; retired from active dispatch.** `c982be3ed41063cd5e0be4c90635f105946e11b9` protects unfinished-attempt scratch while retaining prior-attempt reclamation, and `453670130844f4fffa9e02b3b290719672a816b9` durably captures and executes `n1` design statements through `n2` landing. Their mirrored `yolo-packs/tillr/` changes landed in the same commits, and the regression tests are present in [`tools/tillr-drain/drain/worktree_collect_test.go`](../../tools/tillr-drain/drain/worktree_collect_test.go) and [`tools/tillr-drain/drain/design_statement_capture_gc_test.go`](../../tools/tillr-drain/drain/design_statement_capture_gc_test.go). No further `wbe3` build work remains; the settled implementation requirements are retained below as the acceptance record.
+**Core built; orphaned `n2` recovery parity tracked via filed request.** `c982be3ed41063cd5e0be4c90635f105946e11b9` protects unfinished-attempt scratch while retaining prior-attempt reclamation, `453670130844f4fffa9e02b3b290719672a816b9` durably captures and executes `n1` design statements through `n2` landing, and `31dcb9a3` enforces validation-before-capture ordering in `settleConflictAnswerMechanical`. Their mirrored `yolo-packs/tillr/` changes landed in the same commits, and the regression tests are present in [`tools/tillr-drain/drain/worktree_collect_test.go`](../../tools/tillr-drain/drain/worktree_collect_test.go) and [`tools/tillr-drain/drain/design_statement_capture_gc_test.go`](../../tools/tillr-drain/drain/design_statement_capture_gc_test.go). The remaining `D-WBE7` orphaned `n2` conflict-answer check recovery parity in `tools/tillr-drain/drain/blocked.go` (`orphanedConflictCheck`, `readOrphanedConflictChecks`, `reconcileOrphanedConflictCheck`, `settleOrphanedConflictCheck`, reconciled with [`D-CCPL2`](./conflict-check-pass-lost-candidate.md#D-CCPL2)) and its regression test in `tools/tillr-drain/drain/design_statement_capture_gc_test.go` are pending via a filed request (this plan task stays retired from roadmap dispatch). The settled implementation requirements are retained below as the acceptance record.
 
 Update [`tools/tillr-drain/drain/worktree_collect.go`](../../tools/tillr-drain/drain/worktree_collect.go), [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go), [`tools/tillr-drain/drain/node_brief.go`](../../tools/tillr-drain/drain/node_brief.go), [`tools/tillr-drain/internal/judgesettle/candidate.go`](../../tools/tillr-drain/internal/judgesettle/candidate.go), [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go), and tests under `tools/tillr-drain/drain/` per [Section 2.6](./worktree-budget-largest-eviction.md#26-protect-current-unfinished-attempt-scratch-from-lru-bound-gc-d-wbe6) ([`D-WBE6`](./worktree-budget-largest-eviction.md#D-WBE6)) and [Section 2.7](./worktree-budget-largest-eviction.md#27-capture-n1-design-seat-statements-into-durable-run-artifacts-and-execute-them-on-n2-landing-d-wbe7) ([`D-WBE7`](./worktree-budget-largest-eviction.md#D-WBE7)) so that:
 
