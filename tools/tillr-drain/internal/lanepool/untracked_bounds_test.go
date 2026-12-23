@@ -260,3 +260,60 @@ func TestPreserveWorkUsesNormalUntrackedModeAndPreservesNestedUntrackedFiles(t *
 		}
 	}
 }
+
+func TestSnapshotWorkUpdatesModifiedDeletedAndStagedTrackedFiles(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h, wt := boundsHost(t, preserved.UntrackedBounds{})
+	gitRun := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+
+	// Seed a second tracked file so we can test deletion alongside modification.
+	writeTestFile(t, filepath.Join(wt, "delete-me.txt"), "remove me\n")
+	gitRun("add", "delete-me.txt")
+	gitRun("commit", "-qm", "seed delete-me")
+
+	// (e) Clean worktree (0 changed tracked files).
+	cleanSnap, err := h.SnapshotWork(ctx, "lane-1", "run-clean")
+	if err != nil {
+		t.Fatalf("SnapshotWork on clean worktree: %v", err)
+	}
+	if cleanSnap.Tree == "" || len(cleanSnap.Files) != 0 {
+		t.Fatalf("clean SnapshotWork files = %+v, want empty", cleanSnap.Files)
+	}
+
+	// (a) Modified tracked file, (b) deleted tracked file, (c) newly staged file, (d) untracked file.
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "modified content\n")
+	if err := os.Remove(filepath.Join(wt, "delete-me.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(wt, "staged-new.txt"), "staged new\n")
+	gitRun("add", "staged-new.txt")
+	writeTestFile(t, filepath.Join(wt, "untracked.txt"), "untracked\n")
+
+	snap, err := h.SnapshotWork(ctx, "lane-1", "run-dirty")
+	if err != nil {
+		t.Fatalf("SnapshotWork on dirty worktree: %v", err)
+	}
+	if !treeHas(t, wt, snap.Tree, "base.txt") {
+		t.Error("snapshot tree missing modified base.txt")
+	}
+	if treeHas(t, wt, snap.Tree, "delete-me.txt") {
+		t.Error("snapshot tree still contains deleted delete-me.txt")
+	}
+	if !treeHas(t, wt, snap.Tree, "staged-new.txt") {
+		t.Error("snapshot tree missing staged-new.txt")
+	}
+	if !treeHas(t, wt, snap.Tree, "untracked.txt") {
+		t.Error("snapshot tree missing untracked.txt")
+	}
+	if got := strings.TrimSpace(gitRun("show", snap.Tree+":base.txt")); got != "modified content" {
+		t.Fatalf("snapshot base.txt = %q, want %q", got, "modified content")
+	}
+}

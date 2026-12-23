@@ -793,8 +793,20 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 		return snapshot, err
 	}
 	snapshot.Untracked = preserved.InventoryUntracked(target, untrackedPaths)
-	if _, err := git("add", "-u", "--", "."); err != nil {
+	changedTracked, err := h.git(ctx, target, "diff", "--name-only", "--no-renames", "--diff-filter=MDT", "-z", snapshot.Head)
+	if err != nil {
 		return snapshot, err
+	}
+	var tracked []string
+	for _, path := range strings.Split(changedTracked, "\x00") {
+		if path != "" {
+			tracked = append(tracked, path)
+		}
+	}
+	if len(tracked) > 0 {
+		if _, err := h.updateTrackedPaths(ctx, target, name, tracked); err != nil {
+			return snapshot, drainmodel.Externalf("preserving %s: staging tracked updates: %v", runID, err)
+		}
 	}
 	// The temporary index starts at HEAD, so a file the lane staged as new is untracked to
 	// it; its working copy joins the paths below. Staging already hashed those files.
@@ -845,7 +857,16 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 
 // addPaths stages exactly paths (never a pathspec pattern) into the index file.
 func (h RepoHost) addPaths(ctx context.Context, target, index string, paths []string) (string, error) {
-	cmd := gitCommandContext(ctx, h.GitEnv, "-C", target, "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return h.runIndexPathspec(ctx, target, index, paths, "add", "--pathspec-from-file=-", "--pathspec-file-nul")
+}
+
+// updateTrackedPaths stages modified, deleted, and type-changed tracked paths into the index file.
+func (h RepoHost) updateTrackedPaths(ctx context.Context, target, index string, paths []string) (string, error) {
+	return h.runIndexPathspec(ctx, target, index, paths, "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul")
+}
+
+func (h RepoHost) runIndexPathspec(ctx context.Context, target, index string, paths []string, args ...string) (string, error) {
+	cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target, "--literal-pathspecs"}, args...)...)
 	subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0").Apply(cmd)
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	out, err := cmd.CombinedOutput()
