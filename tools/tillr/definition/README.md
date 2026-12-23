@@ -1,13 +1,12 @@
-# Definition files
+# Charter files
 
-A **definition** is the data that turns tillr's core into one use: its item states,
+A **charter** is the data that turns tillr's core into one use: its item states,
 allowed state moves, dispatch conditions, completion rule, and optional hook program.
-The vocabulary's word for this layer is **charter**
-([OQ-VO4](../../../docs/design/tillr-vocabulary.md#OQ-VO4)), and the embedded one is
-**git-landing** ([OQ-VO5](../../../docs/design/tillr-vocabulary.md#OQ-VO5)); the code and
-its flags say "definition", as
-[the direction document](../../../docs/design/tillr-core-and-git-landing.md#the-words-this-document-uses)
-does.
+The retained Go package name `definition`, its `Definition` type, the `definition.json`
+filename, and the CLI `--definition` spelling are compatibility aliases
+([OQ-VO4](../../../docs/design/tillr-vocabulary.md#OQ-VO4)). The embedded charter is
+**git-lean**. An item's definition is separate: its title, reason, criteria, and
+dependencies.
 
 This package reads and validates that data and answers an open store's declaration.
 The store utility records and reports it. Item state, apply, close, reopen, and
@@ -20,9 +19,10 @@ program.
 
 `Read(io.Reader)` accepts exactly one JSON object; `Load(path)` opens a file and
 uses the same reader. Both return a validated `Definition` or an error, never a
-partial definition. `Definition.Validate()` checks an already constructed value;
-it does not apply defaults. `GitLean()` reads the embedded
-[git-lean definition](./builtin/git-lean/definition.json) afresh, so mutating one result
+partial charter. `Definition.Validate()` checks an already constructed value;
+it does not apply defaults. The legacy type name remains for Go compatibility.
+`GitLean()` reads the embedded
+[git-lean charter](./builtin/git-lean/definition.json) afresh, so mutating one result
 cannot change later reads. The sole Go spelling of that name is `GitLeanName`.
 
 The reader rejects unknown keys, including keys inside transitions and hooks;
@@ -33,13 +33,13 @@ or empty state names, and state references that are not declared. An error names
 offending key or invalid encoding.
 The package recognizes version 1 only.
 
-## A store's definition
+## A store's charter
 
 `ForStore(ctx, store)` is the shared reader for an already open store. It returns a
-`Record`: name, version, exact source content as a string, lowercase SHA-256 of
-that content, and a `Default` flag. Its `Parsed` field carries the validated
+`Record`: charter name, version, exact source content as a string, lowercase SHA-256
+of that content, and a `Default` flag. Its `Parsed` field carries the validated
 `Definition` for Go consumers and is omitted from JSON. The store utility prints
-this same record as its `store.definition` payload.
+this same record as its `store.charter` payload.
 
 `ForReader(reader)` reads the same declaration inside a caller's existing transaction.
 Item validation and writes therefore use one consistent declaration even when another
@@ -50,20 +50,22 @@ unioned state and finished sets across kinds, and `HasState`, `IsFinished`, and
 `Allows` answer vocabulary membership and listed moves;
 a same-state write is not a move and need not have a listed self-transition.
 
-The declaration is one JSON record at key `store.definition` in the `meta`
-table. An absent row means the embedded Git-landing definition (`Default: true`),
-so a store with no declaration reads without a migration.
-An invalid declaration or metadata that disagrees with its content is an error,
-never a reason to use the default.
+New declarations are one JSON record at key `store.charter` in the `meta` table.
+Readers resolve a retained `store.definition` row when the canonical key is absent,
+without rewriting the store. An absent row means the embedded Git-landing charter
+(`Default: true`), so a store with no declaration reads without a migration. The wire
+record emits `charter`; its decoder also accepts the old `definition` field. An invalid
+declaration or metadata that disagrees with its content is an error, never a reason to
+use the default.
 
 `Set(ctx, store, content)` validates bytes before starting a write transaction, then
 checks all current item states, replaces the declaration, and appends
-`store.definition.set` atomically. The event names `old_sha256` and `new_sha256`;
-the old hash names the embedded content when there was no declaration.
-`OccupiedStatesError` names every item and current state the replacement would
-drop. A store with no item table has no items to check. No file, Git, or
-process work runs under SQLite's write lock. See the
-[store utility's usage and refusal behavior](../../tillr-store/README.md#the-stores-definition).
+`store.charter.set` atomically. The event names `old_sha256` and `new_sha256`; retained
+`store.definition.set` events remain part of the event contract. The old hash names the
+embedded content when there was no declaration. `OccupiedStatesError` names every item
+and current state the replacement would drop. A store with no item table has no items
+to check. No file, Git, or process work runs under SQLite's write lock. See the
+[store utility's usage and refusal behavior](../../tillr-store/README.md#the-stores-charter).
 
 ## Keys, types, defaults, and readers
 

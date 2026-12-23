@@ -10,7 +10,7 @@ summary: "What a tillr charter is, what the default git-landing charter declares
 
 A **charter** is the layer that turns `tillr`'s core queue and workflow engine into one specific use. The core handles SQLite storage, items, criteria, dependency edges, lane leases, workflow graphs, and event logging. A charter supplies the rules that vary from one use to another: what states an item can have, which state means ready for dispatch, which states count as finished, which state transitions are allowed, what prerequisites an item needs before it starts, and whether an item ends by landing a Git commit or by calling a hook program.
 
-In the vocabulary, this layer is called a **charter**; in the Go code (`tools/tillr/definition/`) and CLI flags (`--definition`), it is called a **definition**. When you initialize a store with `tillr store init --store .tillr/state.db` and omit `--definition`, `tillr` uses the embedded **`git-lean`** charter (`tools/tillr/definition/builtin/git-lean/definition.json`).
+The public vocabulary calls this layer a **charter**. The Go package `definition`, JSON filename `definition.json`, and CLI flag/face spellings `--definition` and `store definition` are retained compatibility aliases. When you initialize a store with `tillr store init --store .tillr/state.db` and omit `--charter`, `tillr` uses the embedded **`git-lean`** charter (`tools/tillr/definition/builtin/git-lean/definition.json`).
 
 ---
 
@@ -25,13 +25,13 @@ The embedded `git-landing` charter configures `tillr` for landing changes in a G
 - **Prerequisites:** `design-document`, `design-questions`, and `owner-clean`. Before dispatching an item, the planner checks that its design document exists, has no unanswered questions, and that the owner checkout has no dirty paths blocking a landing.
 - **Completion:** `completes` is `"landing"`, `retention` is `"keep"`, and `hooks` is `null`.
 
-Every store records its active charter in SQLite (`meta` key `store.definition`). You can inspect it at any time with:
+Every store records its active charter in SQLite (`meta` key `store.charter`; readers still accept `store.definition`). You can inspect it at any time with:
 
 ```console
-$ tillr store definition --store .tillr/state.db
+$ tillr store charter --store .tillr/state.db
 ```
 
-You can also replace a store's charter later with `tillr store definition --store .tillr/state.db --set revised.json`. That command validates the JSON first, checks that no existing item sits in a state the new charter removes, and records a `store.definition.set` event atomically.
+You can replace a store's charter later with `tillr store charter --store .tillr/state.db --set revised.json`. That command validates the JSON first, checks that no existing item sits in a state the new charter removes, and records a `store.charter.set` event atomically. Historical `store.definition` rows and `store.definition.set` events remain readable, and the `definition` face remains an alias.
 
 ---
 
@@ -41,7 +41,7 @@ Write a custom charter when you want `tillr`'s queue, isolated lanes, workflow g
 
 When a charter sets `"completes": "hook"` and names a hook program under `"hooks"`, `tillr drain loop` skips Git repository startup checks, item block syncing, trunk history, Git worktree staging, the gate, and the lander. Instead, once an item's workflow finishes, the loop calls your hook program's `complete-item` subcommand, which records criterion verdicts in the store and returns the finished state to move the item into.
 
-> **What is built vs. not yet built.** The charter JSON format, `tillr store init --definition`, `tillr store definition --set`, and `completes: "hook"` with `complete-item` are built and working today. Moving the remaining Git-landing Go code inside `tillr-drain` behind the charter's hook, calling the `detail` and `after-completion` hooks, and drawing observatory views from the charter's finished states are designed in [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md#82-what-is-built-and-what-is-not) and are **not yet built**.
+> **What is built vs. not yet built.** The charter JSON format, `tillr store init --charter`, `tillr store charter --set`, and `completes: "hook"` with `complete-item` are built and working today; `--definition` and the `definition` face are retained aliases. Moving the remaining Git-landing Go code inside `tillr-drain` behind the charter's hook, calling the `detail` and `after-completion` hooks, and drawing observatory views from the charter's finished states are designed in [The core and the `git-landing` charter](../design/tillr-core-and-git-landing.md#82-what-is-built-and-what-is-not) and are **not yet built**.
 
 ---
 
@@ -226,7 +226,7 @@ print(json.dumps({"state": state, "reason": reason, "resolves_via": "doc:charter
 
 ### Step 4: Initialize, file an item, and run the loop
 
-Create `HELLO.txt`, an item record `item-1.json`, validate the workflow, initialize the store with `--definition charter.json`, apply the item, and run `tillr drain loop`:
+Create `HELLO.txt`, an item record `item-1.json`, validate the workflow, initialize the store with `--charter charter.json`, apply the item, and run `tillr drain loop`:
 
 ```console
 $ printf 'hello\n' > HELLO.txt
@@ -253,10 +253,10 @@ $ cat > item-1.json <<'JSON'
 }
 JSON
 $ tillr watch lint . --charter charter.json --workflows config/tillr/workflows --policy config/tillr/backend-policy.json
-$ tillr store init --store .tillr/state.db --definition charter.json
+$ tillr store init --store .tillr/state.db --charter charter.json
 {"record_version":1,"kind":"store.report",...,"payload":{"action":"init","schema_version":6,...,"integrity":"ok"}}
-$ tillr store definition --store .tillr/state.db
-{"record_version":1,"kind":"store.definition",...,"payload":{"definition":"file-check","version":1,...,"default":false}}
+$ tillr store charter --store .tillr/state.db
+{"record_version":1,"kind":"store.charter",...,"payload":{"charter":"file-check","version":1,...,"default":false}}
 $ tillr item apply --store .tillr/state.db --input item-1.json --now 2026-11-25T00:00:00Z
 {"record_version":1,"kind":"item.record","id":"item-check-1",...,"payload":{"item_id":"check-hello",...,"state":"queued",...}}
 $ tillr drain loop --root "$PWD" --store "$PWD/.tillr/state.db" --lanes 1 --exit-when-drained

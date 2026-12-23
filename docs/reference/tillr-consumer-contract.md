@@ -81,7 +81,7 @@ flags across the consumer-callable faces are:
 - `--lane-root` - directory holding leased run lanes
 - `--backends-dir` - directory holding backend adapters
 - `--since` - event sequence cursor
-- `--definition` - lifecycle definition (charter) file on `tillr-store init`
+- `--charter` - charter file on `tillr-store init` (`--definition` is a retained alias)
 
 No face defines a format flag; JSON records are the default output.
 
@@ -214,3 +214,6 @@ These are not part of the consumer contract and may change without notice:
   records the runner's `runner_pid` / `runner_start` on `runs`; `tillr run status` reports stored
   `running` rows whose runner and marked worker processes are dead as `state: "interrupted"` and
   `end_cause: "interrupted"` without modifying the store.
+- **2026-12-23:** Added the additive `--charter` flag on `tillr-store init` and the `charter` face
+  (`store.charter` record, `store.charter.set` event). `--definition`, the `definition` face,
+  `store.definition`, `store.definition.set`, and `definition.json` remain accepted as aliases.

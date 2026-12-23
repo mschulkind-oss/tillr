@@ -19,7 +19,7 @@ loop, and any post-gate loop. Items have no prerequisites, so they dispatch stra
 
 ## State machine
 
-[`definition.json`](definition.json) declares these states:
+The retained filename [`definition.json`](definition.json) contains this charter and declares these states:
 
 | State | Role |
 | --- | --- |
@@ -52,7 +52,7 @@ tree. Either way, keep the `brief_template` path in [`definition.json`](./defini
 1. Initialize the store with the charter:
 
    ```sh
-   tillr store init --store .tillr/state.db --definition config/tillr/charters/git-lean/definition.json
+   tillr store init --store .tillr/state.db --charter config/tillr/charters/git-lean/definition.json
    ```
 
 2. Check both workflows. The check reports nodes, depth, and fan-out:

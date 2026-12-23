@@ -59,9 +59,9 @@ Two smaller terms also appear in configuration:
 
 ## 3. Charters: how tillr adapts to different workflows
 
-A **charter** is the layer that turns `tillr`'s core queue and workflow engine into one specific use. It declares the item states a store allows, which state means ready for dispatch, which states count as finished, which state transitions are valid, which prerequisites an item needs before dispatch, and how an item finishes (either by landing a Git commit or by calling a hook program). In the Go code and CLI flags, a charter is called a **definition** (`--definition`).
+A **charter** is the layer that turns `tillr`'s core queue and workflow engine into one specific use. It declares the item states a store allows, which state means ready for dispatch, which states count as finished, which state transitions are valid, which prerequisites an item needs before dispatch, and how an item finishes (either by landing a Git commit or by calling a hook program). The retained Go package and JSON filename use **definition**; the public CLI uses `--charter`, while `--definition` remains an alias.
 
-When you initialize a store without `--definition`, `tillr` uses the built-in **`git-landing`** charter. That default charter sets up six states (`not-started`, `blocked`, `in-queue`, `landed`, `resolved-elsewhere`, `closed`), dispatches items from `in-queue`, checks prerequisites (`design-document`, `design-questions`, `owner-clean`), and finishes items by landing a commit on your trunk branch.
+When you initialize a store without `--charter`, `tillr` uses the built-in **`git-lean`** charter. That default charter sets up six states (`not-started`, `blocked`, `in-queue`, `landed`, `resolved-elsewhere`, `closed`), dispatches items from `in-queue`, checks prerequisites (`design-document`, `design-questions`, `owner-clean`), and finishes items by landing a commit on your trunk branch.
 
 You write a **custom charter** when you want `tillr`'s queue, isolated lanes, workflow graphs, and event tracking for work that does not land in Git - for example, triaging bug reports, running scheduled investigations, or verifying findings through a hook program (`completes: "hook"`). See [Charters: how they work and how to write your own](./guide/charters.md) for a step-by-step walkthrough and a runnable example.
 
@@ -174,9 +174,9 @@ tillr-drain  tillr-drain: probe-backend, workflow, why, workers, policy, plan, o
 tillr-gate   tillr-gate: change, checks, classify, enable, plan, run, shadow
 tillr-item   tillr-item: apply, rank, dep, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict or judge
 tillr-land   tillr-land: pass or one
-tillr-loop   tillr-loop: the Git-landing definition's hook program.
+tillr-loop   tillr-loop: the Git-landing charter's hook program.
 tillr-run    tillr-run: exec, pause, request, lanes, status, release, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-stop-at-gap, pi-compact, pi-landing-call-held or extract-report
-tillr-store  tillr-store: init, definition, seed, check, recover, checkpoint, inventory, events or trials
+tillr-store  tillr-store: init, charter (`definition` alias), seed, check, recover, checkpoint, inventory, events or trials
 tillr-trace  usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
 tillr-view   tillr-view: status, events, heavy-misses, waiting, alarms, passes, lanes, running, run, trace, serve, restart or perf-log
 tillr-watch  Usage:

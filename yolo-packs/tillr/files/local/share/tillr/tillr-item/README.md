@@ -362,12 +362,12 @@ earlier one is refused as `amendment-stale`.
 ## State invariants
 
 Item states, finished states, the ready/blocked/closed roles, and allowed moves come
-from [the store's definition](https://github.com/mschulkind-oss/tillr/blob/main/tillr/definition/README.md), not from the item utility.
-Print the declaration with `tillr store definition --store <path>`. Stores without a
-recorded declaration use the embedded Git-landing definition, without a migration.
+from [the store's charter](https://github.com/mschulkind-oss/tillr/blob/main/tillr/definition/README.md), not from the item utility.
+Print the charter with `tillr store charter --store <path>` (`definition` is an alias).
+Stores without a recorded declaration use the embedded Git-landing charter, without a migration.
 
-A distinct move must be listed in that definition; an unlisted move is refused as
-`transition-not-allowed`, naming the source, destination, and definition. Leaving a
+A distinct move must be listed in that charter; an unlisted move is refused as
+`transition-not-allowed`, naming the source, destination, and charter. Leaving a
 finished state additionally requires `--reason` and `--by` on `state` or `apply`;
 the update event records `lifecycle_reason` and `lifecycle_by`. The closed role still
 uses `close` and `reopen`, and a blocked-role state write still needs waiting metadata.

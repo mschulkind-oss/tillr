@@ -99,16 +99,16 @@ template = "config/tillr/charters/git-lean/brief-template.md"
 
 ### 2. Initialize or migrate the store and verify
 
-For a new store, initialize it with the `git-lean` definition:
+For a new store, initialize it with the `git-lean` charter:
 
 ```sh
-tillr store init --store .tillr/state.db --definition config/tillr/charters/git-lean/definition.json
+tillr store init --store .tillr/state.db --charter config/tillr/charters/git-lean/definition.json
 ```
 
-When migrating an existing store, close or move any items in states that `git-lean` omits (such as `stopped`), then replace the stored definition:
+When migrating an existing store, close or move any items in states that `git-lean` omits (such as `stopped`), then replace the stored charter:
 
 ```sh
-tillr store definition --store .tillr/state.db --set config/tillr/charters/git-lean/definition.json
+tillr store charter --store .tillr/state.db --set config/tillr/charters/git-lean/definition.json
 ```
 
 Verify the charter, workflow files, and store alignment before starting the drain:

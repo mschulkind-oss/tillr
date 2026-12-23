@@ -44,8 +44,8 @@ protocol, [`OQ-FQ1`](#decision-ledger), and `D-FQ1`–`D-FQ5`. Only
 implementation slices are the designer's decisions, which the owner may overturn. The commands
 behind the behavior claims are in [Evidence](#evidence).
 
-> **In short.** tillr is a general core plus one definition per use, and Git landing is the first
-> definition. A second project uses the core through commands and records, never through Go
+> **In short.** tillr is a general core plus one charter per use, and Git landing is the first
+> charter. A second project uses the core through commands and records, never through Go
 > packages or SQL, and tillr announces every change to that surface.
 
 **Why it matters.** A consumer builds against what this document promises. A promise that is stale
@@ -89,9 +89,9 @@ Read, in this order:
 Where the real thing differs from what this document says, that is a defect in tillr or in this
 document. [Section 2.4](#24-how-requests-and-answers-travel) says how a reply travels.
 
-A **definition** is the layer that turns tillr's core into one use, and the **landing definition**
+A **charter** is the layer that turns tillr's core into one use, and the **landing charter**
 is the one for Git landing. [The vocabulary](../design/tillr-vocabulary.md) names the layer a **charter**
-and the first use **`git-landing`**; the code and the flag `--definition` keep the older word.
+and the first use **`git-lean`**; the retained `definition` Go package, JSON filename, and `--definition` flag are compatibility aliases for the older word.
 
 ---
 
@@ -228,20 +228,20 @@ report) for callers passing `--backends-dir`.
 
 ### 1.3 What tillr will not change
 
-Each row says what holds inside the landing definition. By the owner's decision rule, a choice
-that suits Git landing and chafes against another use belongs to each definition and not to the
-core, so several of these open up in a consumer's own definition. The reasons are in
+Each row says what holds inside the landing charter. By the owner's decision rule, a choice
+that suits Git landing and chafes against another use belongs to each charter and not to the
+core, so several of these open up in a consumer's own charter. The reasons are in
 [Section 6](#6-why-the-boundary-is-where-it-is).
 
-| | Request | Holds inside the landing definition | What a consumer does | Standing |
+| | Request | Holds inside the landing charter | What a consumer does | Standing |
 | :--- | :--- | :--- | :--- | :--- |
-| C1 | New item states per kind | The closed seven-state model. Lifecycle belongs to the definition, so another definition names its own | Names its own finished states in its definition file, as the worked example does | Built: item-page finished projection, per-state finished counts (`finished_by_state` in [`status.go`](../../tools/tillr-view/status.go) and [`serve.go`](../../tools/tillr-view/serve.go)), and per-kind lifecycles (`kinds` / `default_kind`, [`OQ-CK1`](../design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1)) |
-| C2 | Reopening a landed or resolved-elsewhere item | Both are terminal | Lists the move in its own definition's valid moves. Reopening a `closed` item works in the landing definition | Built: the definition's policy |
+| C1 | New item states per kind | The closed seven-state model. Lifecycle belongs to the charter, so another charter names its own | Names its own finished states in its charter file, as the worked example does | Built: item-page finished projection, per-state finished counts (`finished_by_state` in [`status.go`](../../tools/tillr-view/status.go) and [`serve.go`](../../tools/tillr-view/serve.go)), and per-kind lifecycles (`kinds` / `default_kind`, [`OQ-CK1`](../design/tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1)) |
+| C2 | Reopening a landed or resolved-elsewhere item | Both are terminal | Lists the move in its own charter's valid moves. Reopening a `closed` item works in the landing charter | Built: the charter's policy |
 | C3 | A running step that rewrites the graph freely | Bounded replacement only, no model-written wiring (`D-IG2`, `D-IG3`, `D-IG5`, `D-IG9`) | Keeps its graph in its dispatcher, or one tillr item per finding | Built as charter `graph_policy` (`allow_downstream_insert` and `allow_append_after_finished` in [`definition.go`](../../tools/tillr/definition/definition.go); `InsertGraph` in [`graph_insert.go`](../../tools/tillr-drain/internal/flowgraph/graph_insert.go) and [`graph_proposal.go`](../../tools/tillr-drain/drain/graph_proposal.go)) |
 | C4 | An uncertain outside effect as a state inside a graph | No node changes anything outside its worktree | Keeps its send step and its uncertain state. Outside a graph, `blocked` with a waiter works | Built as charter `release-run` ([`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2), [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | C5 | Deadlines and clocks in the plan | No timers | Orders and times work in its dispatcher | Withdrawn |
 | C6 | A Go library as the connection | Processes and records | Calls the commands in [Section 2](#2-the-contract-between-tillr-and-a-consumer) | Withdrawn |
-| C7 | Completion by "an artifact recorded and judged" | A landing completes an item; another definition completes on its hook's recorded verdict | Declares `completes: "hook"` in its definition file | Built |
+| C7 | Completion by "an artifact recorded and judged" | A landing completes an item; another charter completes on its hook's recorded verdict | Declares `completes: "hook"` in its charter file | Built |
 | C8 | A second loop and keeper beside the first, in one root | The keeper finds a loop by its working directory and locks per root (`FindLoop` in [`tools/tillr-drain/keep/keep.go`](../../tools/tillr-drain/keep/keep.go)) | Runs a loop with its own store and root | Withdrawn |
 
 ---
@@ -268,7 +268,7 @@ A consumer may rely on these. A change to any of them is announced as
   - `tillr-drain why` and `plan`, which only read; and `tillr-drain once` and `loop` on the
     consumer's own store and root.
 - **Flags:** `--store`, `--input`, `--now`, `--root`, `--item`, `--lane-root`, `--backends-dir`,
-  `--since`, and `--definition` on `tillr-store init`. No face defines `--format`. Store access is
+  `--since`, and `--charter` (with `--definition` as an alias) on `tillr-store init`. No face defines `--format`. Store access is
   always explicit: no standalone face opens the live store on its own.
 - **Exit codes** ([exit.go](../../tools/tillr/record/exit.go)): 0 done, 1 a negative decision, 2
   usage, 3 store or record version incompatible, 4 an outside dependency prevented a decision,
@@ -478,14 +478,14 @@ consumer, a fresh machine and the tests all use them that way.
 enforces it with loader checks: no cycles, no timers, no wiring a model wrote, no node that changes
 anything outside its worktree, and one item with one outcome.
 
-**Outcomes per kind.** The landing definition's seven states are closed on purpose: one projector
+**Outcomes per kind.** The landing charter's seven states are closed on purpose: one projector
 (the function that turns stored state into displayed state) keeps the board, the counts and the
 planner in agreement. A consumer that needs "inconclusive" kept apart from "rejected" names its own
 finished states in its own definition; the core does not grow a state for each use.
 
-**Reopening.** In the landing definition `landed` and `resolved-elsewhere` are final, so that a
+**Reopening.** In the landing charter `landed` and `resolved-elsewhere` are final, so that a
 finished item never quietly returns to the queue. A finding that comes back is a new item that
-names the old one, unless the consumer's definition lists the move.
+names the old one, unless the consumer's charter lists the move.
 
 **Graph changes.** A node is fixed once its run is recorded. A planning node may propose replacing
 one later node that has not started with a tracked workflow; the drain applies the proposal in one
@@ -522,7 +522,7 @@ the stores separate.
 
 tillr answers a consumer's requests by building ([OQ-FQ1](#decision-ledger)), so this section maps
 each request to what the tree does. Nothing is declined ([`D-FQ5`](#decision-ledger)): a tension
-between Git landing and another use puts the choice in the definition, so the answer is the
+between Git landing and another use puts the choice in the charter, so the answer is the
 extension point. "Next unit" is the unbuilt list in
 [the direction document](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units).
 
@@ -644,7 +644,7 @@ a person works the queue by hand, so a request that serves only unattended opera
 2. **The concern behind the graph caps.** `D-IG4` gives one reason: runaway expansion, and the
    spend that follows it. Expansion is already finite another way, because a cycle among workflow
    files is refused. The guard proposed in its place is the graph's size shown before its first
-   node runs, and a budget a definition may set that leads to a named next step for the owner,
+   node runs, and a budget a charter may set that leads to a named next step for the owner,
    never a silent refusal.
 3. **Leases for `run exec`.** With `timeout_ms` above 0 the run is killed at its wall and its lane
    is leased to the start plus the wall plus 300 seconds (`LeaseGraceMS` in

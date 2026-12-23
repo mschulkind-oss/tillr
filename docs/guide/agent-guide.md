@@ -8,7 +8,7 @@ summary: "Self-contained operating reference for an AI agent running tillr in a 
 
 # Agent operating guide: commands, exit codes, and rules
 
-This page is the operating reference for an agent running `tillr` in a repository. For what `tillr` is, why to use it, and how Git landing works, see the [user guide](../guide.md). To install the `tillr` binaries and skills in a `yolo` jail from the pack, see [Setting up tillr in a yolo jail from the pack](../guide.md#5-setting-up-tillr-in-a-yolo-jail-from-the-pack). For charters (`--definition`), see [the charter guide](./charters.md).
+This page is the operating reference for an agent running `tillr` in a repository. For what `tillr` is, why to use it, and how Git landing works, see the [user guide](../guide.md). To install the `tillr` binaries and skills in a `yolo` jail from the pack, see [Setting up tillr in a yolo jail from the pack](../guide.md#5-setting-up-tillr-in-a-yolo-jail-from-the-pack). For charters (`--charter`; `--definition` is an alias), see [the charter guide](./charters.md).
 
 ---
 
@@ -34,8 +34,8 @@ Every `tillr <noun> ...` command forwards directly to `tillr-<noun> ...` on `PAT
 ### Store (`tillr store`)
 
 ```console
-$ tillr store init --store .tillr/state.db [--definition <charter.json>]
-$ tillr store definition --store .tillr/state.db [--set <revised.json>]
+$ tillr store init --store .tillr/state.db [--charter <charter.json>]
+$ tillr store charter --store .tillr/state.db [--set <revised.json>]
 $ tillr store check --store .tillr/state.db
 $ tillr store inventory --root . [--json]
 $ tillr store events --store .tillr/state.db --output <events.json> [--since <seq>]

@@ -30,9 +30,9 @@ never a stored state.
 
 ## Stored state and displayed state
 
-The stored vocabulary and its permitted moves belong to the store's lifecycle
-definition (package `definition` in [`tools/tillr/definition`](../../tools/tillr/definition/)).
-The default definition, `git-landing`
+The stored vocabulary and its permitted moves belong to the store's charter
+(the retained `definition` package in [`tools/tillr/definition`](../../tools/tillr/definition/)).
+The default charter, `git-landing`
 ([`git-lean`](../../tools/tillr/definition/builtin/git-lean/definition.json)), declares six
 states. The table gives their meaning and what the view shows when no run or
 candidate is live.
@@ -46,7 +46,7 @@ candidate is live.
 | `resolved-elsewhere` | `resolved_elsewhere` | The intent was satisfied by another path |
 | `closed` | `closed` | The work is no longer wanted; its record is retained |
 
-`landed`, `resolved-elsewhere` and `closed` are the definition's finished
+`landed`, `resolved-elsewhere` and `closed` are the charter's finished
 states: a finished item satisfies the items that depend on it.
 
 `ProjectItemState` in [`serveread.go`](../../tools/tillr-view/serveread.go) is
@@ -113,7 +113,7 @@ each require a reason and an actor. Close accepts `not-started`, `in-queue` or
 `blocked`. It records the prior state, reason, date and actor, and leaves
 blocked metadata intact. Reopen restores the saved state, including `blocked`.
 Ordinary state writes cannot enter or leave `closed`; they are refused with the
-command to use. A definition update may carry `closed` through without
+command to use. A charter update may carry `closed` through without
 reopening the item.
 
 Each of these operations updates the row and appends an event in one
@@ -126,7 +126,7 @@ Three state names - `abandoned`, `deleted` and `in-progress` - are frozen:
 a stored row holding one stays readable and can move to a declared state, and
 no write may produce one (`checkState` in
 [`lifecycle_policy.go`](../../tools/tillr-item/item/lifecycle_policy.go)). A
-frozen name is a state-rule rejection; a name the definition does not declare is
+frozen name is a state-rule rejection; a name the charter does not declare is
 a usage error. The view reads `in-progress` as queued. It never reads the
 undeclared name `completed` as landed: such a row displays as not started, or as
 queued when a candidate accompanies it.
@@ -160,6 +160,6 @@ other editable fields are not frozen by it.
 | Working requires a live run | [serve internal tests](../../tools/tillr-view/serve_internal_test.go), `TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore` |
 | Seven displayed states | [view tests](../../tools/tillr-view/serve_internal_test.go), `TestProjectItemStateNeverInventsAnEighthState` |
 
-To re-verify, read the lifecycle definition, the writers named above and the
+To re-verify, read the lifecycle charter, the writers named above and the
 ordered projection. This document does not describe a store that declares a
-lifecycle definition other than `git-landing`.
+lifecycle charter other than `git-landing`.

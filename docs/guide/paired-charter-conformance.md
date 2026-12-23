@@ -43,7 +43,7 @@ separate from the hook: if both call the same receipt selector, both can accept 
 wrong run.
 
 1. **Start with known inputs.** In a disposable root, run `tillr watch lint`, `tillr store init`
-   with `--definition`, `tillr item apply` and `tillr drain loop --check`. Run the loop without
+   with `--charter` (`--definition` is an alias), `tillr item apply` and `tillr drain loop --check`. Run the loop without
    `--check` with one lane and `--exit-when-drained`. Save the inputs independently of the
    commands so that you can recompute each expected result.
 2. **Reconstruct the attempt.** Export `tillr store events --store "$db" --since 0 --output events.json`.

@@ -21,7 +21,7 @@ example=${TILLR_EXAMPLE:-$HOME/.local/share/tillr/tillr/examples/recorded-verdic
 cp -R "$example/." .
 chmod +x stub-adapter.sh extract-report prepare.sh hook.sh stage.sh
 sh prepare.sh
-tillr store init --store .tillr/state.db --definition definition.json
+tillr store init --store .tillr/state.db --charter definition.json
 tillr item apply --store .tillr/state.db --input findings/finding-confirmed.json --now 2026-11-18T00:00:00Z
 tillr item apply --store .tillr/state.db --input findings/finding-rejected.json --now 2026-11-18T00:00:00Z
 tillr item apply --store .tillr/state.db --input findings/finding-inconclusive.json --now 2026-11-18T00:00:00Z
@@ -89,7 +89,7 @@ promises the `tillr` dispatcher spelling and the `store init`, `item apply`,
 `item show`, `item verdict`, and `drain loop` faces used here on your own store and
 root. `item list` and its `--state` filter work in this example, but that
 contract's explicit face list does not include them. Definition selection with
-`--definition` and hook completion are documented in the
+`--charter` (with `--definition` retained as an alias) and hook completion are documented in the
 [definition package](../../definition/README.md); they are the integration
 exercised here, not an expanded stability promise from this example. Python helpers
 and example output files are example internals, not consumer contracts.

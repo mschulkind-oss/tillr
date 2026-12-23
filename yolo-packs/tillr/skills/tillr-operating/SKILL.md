@@ -19,7 +19,7 @@ procedure below spells out its launch flags so it can attach to the right reposi
 Every face takes the store it acts on, and a face invoked without one says so.
 `tillr store init` creates a store with every module's tables and binds its charter
 (`git-landing` by default, or a custom charter file for workflows that finish through a hook
-without Git landing; `tillr store definition` inspects it). Nothing here initializes a
+without Git landing; `tillr store charter` inspects it, while `definition` is an alias). Nothing here initializes a
 repository on your behalf, and no binary does it implicitly.
 
 **Two-doors intake standard (Principle Zero):**
@@ -255,7 +255,7 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 cat > consumer/charter.json <<JSON
 {"definition":"standalone","version":1,"states":["not-started","blocked","in-queue","done","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["done","closed"],"transitions":[{"from":"not-started","to":"in-queue"},{"from":"in-queue","to":"done"}],"prerequisites":[],"completes":"hook","retention":"keep","brief_template":"","hooks":{"argv":["/bin/true"],"names":["complete-item"]}}
 JSON
-tillr store init --store "$STORE" --definition consumer/charter.json
+tillr store init --store "$STORE" --charter consumer/charter.json
 
 cat > consumer/item.json <<JSON
 {"record_version":1,"kind":"item.record","id":"consumer-item-1","producer":{"system":"tillr","utility":"item","version":"0.1.0"},"created_at":"$NOW","payload":{"item_id":"item-1","title":"Run a nightly check","body_ref":"briefs/item-1.md","state":"not-started","criteria":[{"criterion_id":"c1","text":"The check exits 0","state":"open"}],"blocked_by":[]}}
@@ -592,10 +592,11 @@ The record of what happened (`tillr store events` exports raw event envelopes by
 alongside `tillr view status` for current board and green-proof state, `tillr view waiting`
 for held items and lanes, `tillr view passes` for per-pass decisions and timings,
 `tillr view lanes` and `tillr view running` for active work and leases, `tillr view run` for one run's wall-time split
-(`model_ms`, `tool_ms`, and `uncovered_ms`) and chronological drain scheduling decisions (`schedule`), `tillr view trace`
+(`model_ms`, `tool_ms`, `tool_active_ms`, and unioned `slot_wait_ms` from
+`slot-waits.jsonl`) and chronological drain scheduling decisions (`schedule`), `tillr view trace`
 and `tillr view perf-log` for run spans and observatory latency logs, and `tillr view serve`
-for the read-only web observatory (where `/run/<id>` renders the same wall-time split
-and interleaved time-order stream). Where an event was never recorded, the absence is the
+for the read-only web observatory (where `/run/<id>` renders the same wall-time split,
+`slot_wait` spans, and interleaved time-order stream). Where an event was never recorded, the absence is the
 finding - never reconstruct history from memory.
 
 For a scheduled check-in, run `tillr view alarms --store <store>`. Exit 0 means no active
