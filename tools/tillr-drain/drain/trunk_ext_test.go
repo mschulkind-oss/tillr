@@ -586,7 +586,6 @@ printf 'RESULT: done\n'
 // tip and this change's to fix"), rebases the lane onto the tip via moveLaneOntoTip
 // when clean (or stays on base on conflict), and files no fixer for the removed checks.
 func TestGateRefusalMixedTipChecks(t *testing.T) {
-	t.Parallel()
 	const mixedFailingGateBody = `dir=$(dirname "$TILLR_GATE_SPANS_OUT")
 mkdir -p "$dir"
 printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""},{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
@@ -594,7 +593,6 @@ printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{
 exit 1
 `
 	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
-		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
@@ -659,7 +657,6 @@ exit 0
 	})
 
 	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
-		t.Parallel()
 		// Rebase replays the first commit, which conflicts with the trunk edit.
 		// The second restores the first line and changes only the last one.
 		const conflictAdapter = `set -e
