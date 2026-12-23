@@ -42,6 +42,7 @@ type cliConfig struct {
 	progressInterval float64
 	hasProgInterval  bool
 	proveDisabled    []string
+	excludePackages  []string
 	slotClass        string
 	help             bool
 }
@@ -61,7 +62,7 @@ func printUsage() {
                          [--scratch SCRATCH] [--timeout TIMEOUT]
                          [--shard-timeout SECONDS] [--progress-file PROGRESS_FILE]
                          [--progress-interval SECONDS] [--prove-disabled SELECTOR]
-                         [--slot-class ordinary|proof] [module]
+                         [--exclude-package IMPORT_PATH] [--slot-class ordinary|proof] [module]
 
 Build each Go package once; balance independent test processes on recorded durations.
 
@@ -90,6 +91,8 @@ options:
                         minimum seconds between completion progress snapshots (default 60)
   --slot-class CLASS    ordinary (default) or proof, the slot class reserved for the trunk proof;
                         a lane worker (TILLR_RUN_ID set) is refused proof on repository modules
+  --exclude-package IMPORT_PATH
+                        omit this import path and its subpackages (repeatable)
   --prove-disabled SELECTOR
                         run this disabled test anyway (repeatable); the list is the
                         [gate] disabled_tests file in .tillr.toml
@@ -224,6 +227,15 @@ func parseArgs(args []string) (cliConfig, error) {
 				return cfg, err
 			}
 			cfg.proveDisabled = append(cfg.proveDisabled, val)
+		case "--exclude-package":
+			val, err := nextVal(name)
+			if err != nil {
+				return cfg, err
+			}
+			if val == "" {
+				return cfg, fmt.Errorf("argument %s: expected a non-empty package import path", name)
+			}
+			cfg.excludePackages = append(cfg.excludePackages, val)
 		case "--progress-file":
 			val, err := nextVal(name)
 			if err != nil {
@@ -466,6 +478,7 @@ func RunCLI(args []string) int {
 		return 1
 	}
 	opts.Disabled = disabled
+	opts.ExcludePackages = cfg.excludePackages
 	opts.Landlock = cfg.landlock
 	opts.SharedVerdicts = cfg.sharedVerdicts
 	opts.FailFast = cfg.failFast

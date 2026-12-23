@@ -186,6 +186,53 @@ func TestParseArgsFlagsBeforeAndAfterModule(t *testing.T) {
 	}
 }
 
+func TestRunCLIExcludePackageKeepsSiblingTests(t *testing.T) {
+	root := requireTempDir(t)
+	mod := filepath.Join(root, "module")
+	write := func(rel, contents string) {
+		t.Helper()
+		path := filepath.Join(mod, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module fixture\n\ngo 1.23\n")
+	const failing = `package fixture
+import "testing"
+func TestExcluded(t *testing.T) { t.Fatal("excluded package ran") }
+`
+	write("scenario/scenario_test.go", failing)
+	write("scenario/nested/scenario_test.go", failing)
+	write("scenariohelper/unit_test.go", `package fixture
+import "testing"
+func TestUnit(t *testing.T) {}
+`)
+	write("durations.json", "{}")
+	for _, mode := range []string{"uncached", "cached"} {
+		t.Run(mode, func(t *testing.T) {
+			events := filepath.Join(root, mode+".jsonl")
+			args := []string{mod, "--exclude-package", "fixture/scenario", "--scratch", root,
+				"--durations", filepath.Join(mod, "durations.json"), "--events", events}
+			if mode == "cached" {
+				args = append(args, "--cache")
+			}
+			if code, out, stderr := runCLIInSubprocess(t, args, nil, ""); code != 0 {
+				t.Fatalf("shards exited %d: %s\n%s", code, out, stderr)
+			}
+			data, err := os.ReadFile(events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(data, []byte(`"Test":"TestUnit"`)) || bytes.Contains(data, []byte(`"Test":"TestExcluded"`)) {
+				t.Fatalf("unexpected selected tests: %s", data)
+			}
+		})
+	}
+}
+
 func TestRunCLIUsesTier1ScratchWhenUnset(t *testing.T) {
 	root := t.TempDir()
 	tier1 := filepath.Join(root, "tier1")
