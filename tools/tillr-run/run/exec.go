@@ -749,6 +749,15 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(env, "TILLR_EVIDENCE_FILE="+evidence)
 	}
 	env = append(withoutEnv(env, "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
+	// Automatic garbage collection after a commit would rewrite objects under the lane's
+	// shared Git directory, including the read-only authority refs the lane is confined from.
+	// Disabling it for the worker's environment keeps commits quiet without touching any
+	// repository or worktree configuration.
+	env, err = withGitConfigEntry(env, "gc.auto", "0")
+	if err != nil {
+		logFile.Close()
+		return record.Envelope{}, err
+	}
 	env = goflags.EnsureTrimpathSlice(env)
 	if req.Seat == triageSeatName {
 		if req.RunID != "" && lookupEnvValue(env, "TILLR_TRACE_DIR") == "" {
